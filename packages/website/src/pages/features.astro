@@ -8,11 +8,16 @@ import Layout from "../layouts/Layout.astro";
 import { startingSyncPrice } from "../pricing";
 import "../styles/features.css";
 
-// Tool names match the app's launcher labels (packages/app/src/mini-apps/registry.ts).
+// Tool names match the app's launcher labels (packages/app/src/mini-apps/catalog.ts
+// and packages/app/src/mini-apps/registry.ts).
 const tools = [
   {
     name: "Explorer",
-    text: "Organize notes, contacts, files, and structured records such as driver's licenses and passports in nested folders. Import and download files, and recover items moved to Trash.",
+    text: "Organize notes, contacts, files, and structured records in nested folders—including driver's licenses, passports, birth certificates, credit cards, passcodes, insurance policies, vehicles, licenses, medications, eyeglass prescriptions, blood-pressure and weight trackers, tools, appliances, to-do lists, and .env and JSON files alongside images, PDFs, audio, and video. Import and download files, and recover items moved to Trash.",
+  },
+  {
+    name: "Calendar",
+    text: "Create personal and shared calendars with recurring events and search, alongside dates surfaced from your vault such as birthdays, expirations and renewals, and to-do due dates.",
   },
   {
     name: "Notes",
@@ -23,8 +28,20 @@ const tools = [
     text: "Keep names, nicknames, and profile photos. Add a Tearleads user by their identity link to tie the contact to their verified identity.",
   },
   {
+    name: "Search",
+    text: "Search local folder names, document types, titles, text, structured fields, and attachment names across all folders or a chosen folder, with type and Trash filters. Sensitive fields stay excluded.",
+  },
+  {
+    name: "Favorites",
+    text: "Star folders and documents in Explorer to keep frequently used items in one quick-access list.",
+  },
+  {
+    name: "Shared with Me",
+    text: "Browse folders shared with you across organizations, check your permission level, pause or resume sync per organization, or request to leave an organization.",
+  },
+  {
     name: "Identity Manager",
-    text: "Create and switch identities, back up your recovery phrase, set a PIN lock, and review active sessions.",
+    text: "Create and switch identities, back up your recovery phrase, set a PIN lock, enable TOTP two-factor authentication, pair and manage devices, and review active sessions.",
   },
   {
     name: "Backup / Restore",
@@ -33,6 +50,14 @@ const tools = [
   {
     name: "Org Manager",
     text: "Manage your organization's roster, groups, access grants, usage, and billing.",
+  },
+  {
+    name: "Settings",
+    text: "Configure privacy telemetry consent, thumbnail generation, start screen, light and dark themes, desktop layout, and network mode.",
+  },
+  {
+    name: "System Monitor",
+    text: "Inspect local logs, sync status, API requests, security-verification incidents, and environment details, and copy a diagnostic report when needed.",
   },
 ] as const;
 ---
@@ -72,6 +97,12 @@ const tools = [
         caption="Explorer, root folder"
         alt="Explorer showing the root folder: the Contacts and Trash folders, then a credit card, notes, a birth certificate, and a tool, each with its type."
       />
+      <Screenshot
+        name="calendar"
+        crop="2880 / 1658"
+        caption="Calendar, month view"
+        alt="Calendar showing a populated month grid with recurring and upcoming Family calendar events."
+      />
     </section>
 
     <section class="site-section" id="on-your-device" aria-labelledby="device-title">
@@ -106,6 +137,13 @@ const tools = [
           </div>
         </div>
       </div>
+      <Screenshot
+        name="vehicle-detail"
+        crop="2880 / 1658"
+        tabletZoom
+        caption="Explorer, vehicle record"
+        alt="A vehicle record in Explorer showing its photo avatar, year, make, model, VIN, license plate, registration expiration, and purchase details."
+      />
     </section>
 
     <section class="site-section" id="sync-and-sharing" aria-labelledby="sharing-title">

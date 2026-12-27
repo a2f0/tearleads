@@ -35,7 +35,7 @@ use super::tests_metadata_guards::NoRoster;
 
 pub(super) fn build_mini_online_source() -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 8,
+        "schemaVersion": 9,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "contacts": [
             { "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } }
@@ -212,6 +212,8 @@ fn run_online_pass<H: HttpPort>(
             container_projections: initial_projs,
             known_keks: StringMap::new(),
             existing_grants: Vec::new(),
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
         },
         NoRoster::None,
     )
@@ -353,7 +355,7 @@ fn online_seeding_fails_cleanly_when_409_doc_projection_is_unavailable() {
     .unwrap_err();
     assert!(matches!(
         err,
-        SeedError::Sync(SyncError::HttpStatus { status: 404, .. })
+        SeedError::Sync(SyncError::HttpStatus(http)) if http.status == 404
     ));
 }
 

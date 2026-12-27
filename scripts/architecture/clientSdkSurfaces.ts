@@ -123,6 +123,7 @@ export const identitySessionClientSurface = [
   `${sdk}/client/identity/index.ts`,
   `${sdk}/client/identity/keyPackage.ts`,
   `${sdk}/client/identity/userIdentities.ts`,
+  `${sdk}/client/session/accountDeletion.ts`,
   `${sdk}/client/session/engineShellSession.ts`,
   `${sdk}/client/session/installDevice.ts`,
   `${sdk}/client/session/sessionLifetime.ts`,

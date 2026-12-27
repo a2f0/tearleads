@@ -98,7 +98,7 @@ export async function folderWithBobsKey<Guest>(
   others: readonly string[] = [],
   share?: (alice: User, folder: Folder) => Promise<Guest>,
 ) {
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await memberOf(world, alice, "bob");
   const { folder, team } = await folderOfGroup(world, alice, bob, "Hidden");
   for (const name of others) {

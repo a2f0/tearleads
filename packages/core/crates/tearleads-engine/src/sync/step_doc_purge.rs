@@ -13,7 +13,7 @@ use tearleads_client::repos::checkpoints::{
     PrincipalPolicyPin, get_principal_policy_checkpoint, list_access_manifest_checkpoints_of_object,
 };
 use tearleads_client::repos::documents::get_document_projection;
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 
 use tearleads_core::keying::KeyingVerificationCode;
 
@@ -41,14 +41,7 @@ use super::{SyncError, is_sha256_hex, validate_path_segment};
 /// Returns `true` iff `err` is an authoritative coded `404 document_not_found`.
 #[must_use]
 pub(super) fn is_authoritative_doc_not_found(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::HttpStatus {
-            status: 404,
-            code: Some(code),
-            ..
-        } if code == "document_not_found"
-    )
+    err.is_not_found_with_code("document_not_found")
 }
 
 /// What is under way.
@@ -160,7 +153,7 @@ impl RecoverDocumentPurgeStep {
                     let raw = require_incoming_response(incoming.take(), "doc_purge_proof")?;
                     let proof = match decode_step_json_response(raw) {
                         Ok(val) => val,
-                        Err(SyncError::HttpStatus { status: 404, .. }) => {
+                        Err(SyncError::HttpStatus(http)) if http.status == 404 => {
                             return Err(SyncError::MissingPurgeProof);
                         }
                         Err(err) => return Err(err),
@@ -279,7 +272,8 @@ impl RecoverDocumentPurgeStep {
             SyncStepProgress::Done(staged) => {
                 commit_warmed_group_policies(deps.storage, staged, deps.exec, deps.env.now_iso)?;
                 deps.exec.note_trust_commit();
-                let people = claim.missing_signers(deps.exec.signer_public_keys());
+                let signers = deps.exec.signers_for_org(Some(&claim.organization_id));
+                let people = claim.missing_signers(&signers);
                 let sub = VouchForSignersStep::new(
                     claim.organization_id.clone(),
                     people,
@@ -354,9 +348,10 @@ impl RecoverDocumentPurgeStep {
                     .map_err(editing_err_to_sync)?;
                 Ok(staged.is_some())
             };
+            let signers = deps.exec.signers_for_org(Some(&claim.organization_id));
             let _ = claim.commit(
                 deps.storage,
-                deps.exec.signer_public_keys(),
+                &signers,
                 deps.exec.group_policies(),
                 &self.document_id,
                 &self.app_kind,
@@ -451,9 +446,10 @@ fn warm_policies<P: StepPorts>(
         }
     }
     let origin = deps.env.api_origin;
+    let org = Some(claim.organization_id.as_str());
     let mut is_anybody_new = false;
-    for person in claim.missing_signers(deps.exec.signer_public_keys()) {
-        let pin = get_trusted_user_identity_pin(deps.storage, origin, &person)?;
+    for person in claim.missing_signers(&deps.exec.signers_for_org(org)) {
+        let pin = get_effective_user_identity_pin(deps.storage, origin, org, &person)?;
         is_anybody_new |= pin.is_none();
     }
     let sub = if is_anybody_new {
@@ -471,13 +467,15 @@ fn warm_signers<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     claim: Box<PurgeClaim>,
 ) -> Result<PurgeRecoveryPhase, SyncError> {
-    let people = claim.missing_signers(deps.exec.signer_public_keys());
-    warm_pinned_root_signers_from_storage(deps, &people)?;
-    let missing = claim.missing_signers(deps.exec.signer_public_keys());
+    let org = Some(claim.organization_id.as_str());
+    let people = claim.missing_signers(&deps.exec.signers_for_org(org));
+    warm_pinned_root_signers_from_storage(deps, org, &people)?;
+    let missing = claim.missing_signers(&deps.exec.signers_for_org(org));
     let attempted = StringSet::new();
+    let sub = Box::new(PeerChainWarmupStep::of_all_in(org, missing, &attempted).holding());
     Ok(PurgeRecoveryPhase::WarmSigners {
         claim,
-        sub: Box::new(PeerChainWarmupStep::of_all(missing, &attempted).holding()),
+        sub,
         attempted,
     })
 }

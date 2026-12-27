@@ -182,18 +182,14 @@ pub struct ContainerMutationPlanHead {
 /// exceeds `MAX_ROTATION_CONTAINER_REKEYS`, or [`SyncError::Protocol`] if missing,
 /// empty, or malformed.
 pub fn parse_descendant_rekeys_required(err: &SyncError) -> Result<Option<Vec<String>>, SyncError> {
-    let SyncError::HttpStatus {
-        status: 409,
-        code: Some(code),
-        body,
-        ..
-    } = err
-    else {
+    let SyncError::HttpStatus(http) = err else {
         return Ok(None);
     };
-    if code != CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED {
+    if http.status != 409 || http.code.as_deref() != Some(CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED)
+    {
         return Ok(None);
     }
+    let body = &http.body;
     let arr = body
         .as_ref()
         .and_then(|b| b.get("requiredContainerIds"))
@@ -222,34 +218,19 @@ pub fn parse_descendant_rekeys_required(err: &SyncError) -> Result<Option<Vec<St
 /// `container_carried_rekey_limit_reached`) into typed [`SyncError`] variants.
 #[must_use]
 pub fn classify_container_mutation_http_error(err: SyncError) -> SyncError {
-    match &err {
-        SyncError::HttpStatus {
-            status: 409,
-            code: Some(code),
-            ..
-        } if code == CODE_CONTAINER_PATH_TOO_DEEP => SyncError::ContainerPathTooDeep,
-        SyncError::HttpStatus {
-            status: 409,
-            code: Some(code),
-            ..
-        } if code == CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED => {
-            SyncError::ContainerCarriedRekeyLimit
-        }
-        _ => err,
+    if err.is_conflict_with_code(CODE_CONTAINER_PATH_TOO_DEEP) {
+        SyncError::ContainerPathTooDeep
+    } else if err.is_conflict_with_code(CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED) {
+        SyncError::ContainerCarriedRekeyLimit
+    } else {
+        err
     }
 }
 
 /// Whether the server refused a change because something it builds on has changed
 /// since this device read it. Reading it again can settle that.
 pub(super) fn is_outdated_state_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::HttpStatus {
-            status: 409,
-            code: Some(code),
-            ..
-        } if code == CODE_CONTAINER_MUTATION_STATE_STALE
-    )
+    err.is_conflict_with_code(CODE_CONTAINER_MUTATION_STATE_STALE)
 }
 
 pub(crate) fn classify_parkable_intent_http_error<'a>(
@@ -261,31 +242,28 @@ pub(crate) fn classify_parkable_intent_http_error<'a>(
             LocalIntentSyncStatus::Blocked,
             REFUTED_FOLDER_ROLE_REFUSAL_CODE,
         )),
-        SyncError::TwoFactorRequired { .. } => {
+        SyncError::TwoFactorRequired(_) => {
             Some((LocalIntentSyncStatus::Denied, "two_factor_required"))
         }
-        SyncError::HttpStatus {
-            status: 403,
-            code: Some(code),
-            ..
-        } if code == "organization_two_factor_required" => {
+        SyncError::HttpStatus(http)
+            if http.status == 403
+                && http.code.as_deref() == Some("organization_two_factor_required") =>
+        {
             Some((LocalIntentSyncStatus::Denied, "two_factor_required"))
         }
-        SyncError::HttpStatus { status: 403, .. } => {
+        SyncError::HttpStatus(http) if http.status == 403 => {
             Some((LocalIntentSyncStatus::Denied, denied_code))
         }
-        SyncError::HttpStatus {
-            status: 404,
-            code: Some(code),
-            ..
-        } if matches!(
-            code.as_str(),
-            "container_not_found" | "container_unavailable"
-        ) =>
+        SyncError::HttpStatus(http)
+            if http.status == 404
+                && matches!(
+                    http.code.as_deref(),
+                    Some("container_not_found" | "container_unavailable")
+                ) =>
         {
             Some((LocalIntentSyncStatus::Unavailable, "destination_deleted"))
         }
-        SyncError::HttpStatus { status: 404, .. } => Some((
+        SyncError::HttpStatus(http) if http.status == 404 => Some((
             LocalIntentSyncStatus::Unavailable,
             "remote_not_found_uncoded",
         )),
@@ -295,13 +273,9 @@ pub(crate) fn classify_parkable_intent_http_error<'a>(
             "carried_rekey_limit_reached",
         )),
         SyncError::ContainerMoveCycle => Some((LocalIntentSyncStatus::Blocked, "container_cycle")),
-        SyncError::HttpStatus {
-            status: status @ (400 | 409 | 422),
-            code,
-            ..
-        } => {
-            let refusal = if *status == 409 {
-                match code.as_deref() {
+        SyncError::HttpStatus(http) if matches!(http.status, 400 | 409 | 422) => {
+            let refusal = if http.status == 409 {
+                match http.code.as_deref() {
                     Some(CODE_CONTAINER_PATH_TOO_DEEP) => "path_too_deep",
                     Some(CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED) => {
                         "carried_rekey_limit_reached"
@@ -379,19 +353,14 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
 #[must_use]
 pub fn is_already_purged_or_missing_doc_error(err: &SyncError) -> bool {
     match err {
-        SyncError::HttpStatus {
-            status: 404,
-            code: Some(c),
-            ..
-        } => matches!(
-            c.as_str(),
-            "document_not_found" | "document_purged" | "document_already_purged"
+        SyncError::HttpStatus(http) if http.status == 404 => matches!(
+            http.code.as_deref(),
+            Some("document_not_found" | "document_purged" | "document_already_purged")
         ),
-        SyncError::HttpStatus {
-            status: 409 | 410,
-            code: Some(c),
-            ..
-        } => matches!(c.as_str(), "document_purged" | "document_already_purged"),
+        SyncError::HttpStatus(http) if matches!(http.status, 409 | 410) => matches!(
+            http.code.as_deref(),
+            Some("document_purged" | "document_already_purged")
+        ),
         _ => false,
     }
 }
@@ -402,14 +371,7 @@ pub fn is_already_purged_or_missing_doc_error(err: &SyncError) -> bool {
 /// never tears down local state.
 #[must_use]
 pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::HttpStatus {
-            status: 404,
-            code: Some(c),
-            ..
-        } if c == "container_not_found"
-    )
+    err.is_not_found_with_code("container_not_found")
 }
 
 /// Whether the user lacks the access, as to something moved to another's folder.
@@ -418,8 +380,9 @@ pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
 pub(crate) fn is_forbidden_error(err: &SyncError) -> bool {
     matches!(
         err,
-        SyncError::HttpStatus { status: 403, code, .. }
-            if code.as_deref() != Some("organization_two_factor_required")
+        SyncError::HttpStatus(http)
+            if http.status == 403
+                && http.code.as_deref() != Some("organization_two_factor_required")
     )
 }
 
@@ -441,8 +404,6 @@ pub(super) fn is_impossible_unlink_error(err: &SyncError) -> bool {
 /// An answer that contradicts a signature is for the user to hear instead.
 pub(super) fn keeps_one_item(err: &SyncError) -> bool {
     is_forbidden_error(err)
-        || matches!(
-            err,
-            SyncError::HttpStatus { status: 409, .. } | SyncError::ContainerAuthorAccess(_)
-        )
+        || err.is_http_status(409)
+        || matches!(err, SyncError::ContainerAuthorAccess(_))
 }

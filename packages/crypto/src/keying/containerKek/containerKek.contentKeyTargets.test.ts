@@ -1,15 +1,10 @@
 import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
-import { createVerifiedDocumentAccessEvent } from "../access/accessEvent.testFixtures";
-import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
+import { userGrant } from "../containerAccess/containerAccessScenario.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { createVerifiedAttachmentBinding } from "../documentAccess/attachmentAccessEvent.testFixtures";
-import { createDocumentLinkSetManifestFixture } from "../documentAccess/documentLinkSetManifest.testFixtures";
-import type {
-  DocumentAccessEventBody,
-  VerifiedContainerKekState,
-} from "../index";
+import type { VerifiedContainerKekState } from "../index";
 import {
   computeBlobContentKeyTargetHash,
   computeDocumentContentKeyTargetHash,
@@ -17,68 +12,80 @@ import {
   deriveDocumentKekTargets,
 } from "../index";
 import { createVerifiedContainerKekStateFixture } from "./containerKek.testFixtures";
-import { fixtureContainerKekMaterialId as kekId } from "./containerKekMaterial.testFixtures";
+import {
+  createKeyedContainerFixture,
+  createLinkedDocumentFixture,
+} from "./containerKekScenario.testFixtures";
 
-test("deriveDocumentKekTargets resolves every linked container KEK target", async () => {
+async function createWriterContainerWithKek(
+  containerId: string,
+  writerUserId: string,
+  writerSigning: ReturnType<typeof generateSigningSeedAndKeyPair>,
+) {
+  const manifest = await createKeyedContainerFixture({
+    containerId,
+    directGrants: [userGrant(writerUserId, "write")],
+    signer: writerSigning,
+    signerUserId: writerUserId,
+  });
+  const kekState = await createVerifiedContainerKekStateFixture({
+    manifest,
+    recipientUserId: writerUserId,
+  });
+  return { manifest, kekState };
+}
+
+async function arrangeTwoContainerDocument(input: {
+  readonly firstContainerId: string;
+  readonly secondContainerId: string;
+  readonly documentId: string;
+}) {
   const writerUserId = "writer-user";
   const writerSigning = generateSigningSeedAndKeyPair();
-  const firstContainer = await createContainerManifestFixture({
-    containerId: "container-a",
-    containerKeyEpochId: await kekId("container-a-key-epoch-1", "container-a"),
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const secondContainer = await createContainerManifestFixture({
-    containerId: "container-b",
-    containerKeyEpochId: await kekId("container-b-key-epoch-1", "container-b"),
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const body: DocumentAccessEventBody = {
-    blobRewraps: [],
-    eventType: "document.link",
-    containerId: firstContainer.state.containerId,
-    containerManifestHash: firstContainer.manifestHash,
-  };
-  const event = await createVerifiedDocumentAccessEvent({
-    body,
-    dependencyManifestHashes: [firstContainer.manifestHash],
-    objectId: "document-1",
-    organizationId: firstContainer.state.organizationId,
-    previousManifestHash: null,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const documentManifest = await createDocumentLinkSetManifestFixture({
-    documentId: "document-1",
-    event,
+  const { manifest: firstContainer, kekState: firstKekState } =
+    await createWriterContainerWithKek(
+      input.firstContainerId,
+      writerUserId,
+      writerSigning,
+    );
+  const { manifest: secondContainer, kekState: secondKekState } =
+    await createWriterContainerWithKek(
+      input.secondContainerId,
+      writerUserId,
+      writerSigning,
+    );
+  const documentManifest = await createLinkedDocumentFixture({
+    documentId: input.documentId,
+    primaryContainer: firstContainer,
     linkedContainerIds: [
       secondContainer.state.containerId,
       firstContainer.state.containerId,
     ],
-    organizationId: firstContainer.state.organizationId,
+    signer: writerSigning,
+    signerUserId: writerUserId,
   });
-  const firstKekState = await createVerifiedContainerKekStateFixture({
-    manifest: firstContainer,
-    recipientUserId: writerUserId,
-  });
-  const secondKekState = await createVerifiedContainerKekStateFixture({
-    manifest: secondContainer,
-    recipientUserId: writerUserId,
+  return {
+    writerUserId,
+    writerSigning,
+    firstContainer,
+    secondContainer,
+    firstKekState,
+    secondKekState,
+    documentManifest,
+  };
+}
+
+test("deriveDocumentKekTargets resolves every linked container KEK target", async () => {
+  const {
+    firstContainer,
+    secondContainer,
+    firstKekState,
+    secondKekState,
+    documentManifest,
+  } = await arrangeTwoContainerDocument({
+    firstContainerId: "container-a",
+    secondContainerId: "container-b",
+    documentId: "document-1",
   });
 
   const result = await deriveDocumentKekTargets({
@@ -133,109 +140,53 @@ test("deriveDocumentKekTargets resolves every linked container KEK target", asyn
 // Two containers, a document linked into both and one linked into the
 // second, and an active binding of one shared blob from each document.
 async function arrangeSharedBlobBindings() {
-  const writerUserId = "writer-user";
-  const writerSigning = generateSigningSeedAndKeyPair();
-  const firstContainer = await createContainerManifestFixture({
-    containerId: "blob-container-a",
-    containerKeyEpochId: await kekId(
-      "blob-container-a-key-epoch-1",
-      "blob-container-a",
-    ),
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const secondContainer = await createContainerManifestFixture({
-    containerId: "blob-container-b",
-    containerKeyEpochId: await kekId(
-      "blob-container-b-key-epoch-1",
-      "blob-container-b",
-    ),
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const firstDocumentEvent = await createVerifiedDocumentAccessEvent({
-    body: {
-      blobRewraps: [],
-      eventType: "document.link",
-      containerId: firstContainer.state.containerId,
-      containerManifestHash: firstContainer.manifestHash,
-    },
-    dependencyManifestHashes: [firstContainer.manifestHash],
-    objectId: "blob-document-a",
-    organizationId: firstContainer.state.organizationId,
-    previousManifestHash: null,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const secondDocumentEvent = await createVerifiedDocumentAccessEvent({
-    body: {
-      blobRewraps: [],
-      eventType: "document.link",
-      containerId: secondContainer.state.containerId,
-      containerManifestHash: secondContainer.manifestHash,
-    },
-    dependencyManifestHashes: [secondContainer.manifestHash],
-    objectId: "blob-document-b",
-    organizationId: firstContainer.state.organizationId,
-    previousManifestHash: null,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const firstDocumentManifest = await createDocumentLinkSetManifestFixture({
-    documentId: "blob-document-a",
-    event: firstDocumentEvent,
-    linkedContainerIds: [
-      secondContainer.state.containerId,
-      firstContainer.state.containerId,
-    ],
-    organizationId: firstContainer.state.organizationId,
-  });
-  const secondDocumentManifest = await createDocumentLinkSetManifestFixture({
-    documentId: "blob-document-b",
-    event: secondDocumentEvent,
-    linkedContainerIds: [secondContainer.state.containerId],
-    organizationId: firstContainer.state.organizationId,
-  });
-  const firstKekState = await createVerifiedContainerKekStateFixture({
-    manifest: firstContainer,
-    recipientUserId: writerUserId,
-  });
-  const secondKekState = await createVerifiedContainerKekStateFixture({
-    manifest: secondContainer,
-    recipientUserId: writerUserId,
-  });
-  const firstBinding = await createVerifiedAttachmentBinding({
-    bindingId: "binding-a",
-    blobId: "blob-shared",
+  const {
+    writerUserId,
+    writerSigning,
+    firstContainer,
+    secondContainer,
+    firstKekState,
+    secondKekState,
     documentManifest: firstDocumentManifest,
+  } = await arrangeTwoContainerDocument({
+    firstContainerId: "blob-container-a",
+    secondContainerId: "blob-container-b",
+    documentId: "blob-document-a",
+  });
+  const secondDocumentManifest = await createLinkedDocumentFixture({
+    documentId: "blob-document-b",
+    primaryContainer: secondContainer,
+    organizationId: firstContainer.state.organizationId,
     signer: writerSigning,
     signerUserId: writerUserId,
-    slotId: "slot-a",
-    writePath: [firstContainer],
   });
-  const secondBinding = await createVerifiedAttachmentBinding({
-    bindingId: "binding-b",
-    blobId: "blob-shared",
-    documentManifest: secondDocumentManifest,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-    slotId: "slot-b",
-    writePath: [secondContainer],
-  });
+  const bindBlob = (
+    bindingId: string,
+    slotId: string,
+    documentManifest: typeof firstDocumentManifest,
+    container: typeof firstContainer,
+  ) =>
+    createVerifiedAttachmentBinding({
+      bindingId,
+      blobId: "blob-shared",
+      documentManifest,
+      signer: writerSigning,
+      signerUserId: writerUserId,
+      slotId,
+      writePath: [container],
+    });
+  const firstBinding = await bindBlob(
+    "binding-a",
+    "slot-a",
+    firstDocumentManifest,
+    firstContainer,
+  );
+  const secondBinding = await bindBlob(
+    "binding-b",
+    "slot-b",
+    secondDocumentManifest,
+    secondContainer,
+  );
 
   return {
     firstContainer,

@@ -1,11 +1,10 @@
-import { expect, spyOn } from "bun:test";
-import {
-  getPrincipalPolicyOperation,
-  isGetPrincipalPolicyOperationResponse,
-} from "@tearleads/validators/operation";
+import { spyOn } from "bun:test";
 import { testApiClient } from "../test/helpers/apiClientTestHarness";
+import {
+  expectCancelledContextChanged,
+  runPrincipalPolicyDeadlineRequest,
+} from "../test/helpers/client/principalHistoryTestHelpers";
 import { ApiRequestRuntime } from "./apiRequestRuntime";
-import { principalHistoryRequest } from "./principalHistoryRequest";
 
 testApiClient(
   "caller cancellation wins when a late transport also exceeds its deadline",
@@ -25,19 +24,11 @@ testApiClient(
     );
     Object.assign(request, { reportFailure });
     try {
-      const result = await principalHistoryRequest(runtime, {
-        method: "GET",
-        path: "/principal",
-        requestTimeoutMs: 100,
-        operation: getPrincipalPolicyOperation,
-        validator: isGetPrincipalPolicyOperationResponse,
-        options: { signal: controller.signal, reportErrors: false },
+      const result = await runPrincipalPolicyDeadlineRequest(runtime, 100, {
+        reportErrors: false,
+        signal: controller.signal,
       });
-      expect(result).toMatchObject({
-        ok: false,
-        kind: "cancelled",
-        code: "principal_history_context_changed",
-      });
+      expectCancelledContextChanged(result);
     } finally {
       request.mockRestore();
     }

@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { parseArtifactSigner } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { registerSeedIdentity } from "../harness/registration";
 import { World } from "../harness/world";
+
+keepPersistentDeviceBacking("restarts enrolled and recovered devices");
 
 let world: World | null = null;
 const extraDevices: Device[] = [];

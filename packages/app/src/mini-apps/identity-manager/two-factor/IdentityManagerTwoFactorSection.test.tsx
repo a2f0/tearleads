@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import type { TwoFactorStatus } from "@tearleads/client-sdk";
 import { readRecordField } from "@tearleads/client-sdk/engine-workflows";
 import {
@@ -104,19 +105,34 @@ function mockTwoFactorDependencies(
   model: Model = SIGNED_IN,
   legacyTwoFactorCalls: string[] = [],
 ) {
+  const signingPublicKey = new Uint8Array(32).fill(2);
+  const signingFingerprint = createHash("sha256")
+    .update(signingPublicKey)
+    .digest("hex");
+  const identitySnapshot = {
+    encapsulationKeyPair:
+      model === SIGNED_IN_SEEDLESS
+        ? null
+        : {
+            publicKey: new Uint8Array(32).fill(3),
+            secretKey: new Uint8Array(32).fill(4),
+          },
+    signingFingerprint,
+    signingKeyPair:
+      model === SIGNED_IN_SEEDLESS
+        ? null
+        : {
+            signingPrivateKey: new Uint8Array(32).fill(1),
+            signingPublicKey,
+          },
+  };
   const sdkSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
     identity: {
-      signingFingerprint: "fp-1",
-      signingKeyPair:
-        model === SIGNED_IN_SEEDLESS
-          ? null
-          : {
-              signingPrivateKey: new Uint8Array(32).fill(1),
-              signingPublicKey: new Uint8Array(32).fill(2),
-            },
+      ...identitySnapshot,
+      snapshot: identitySnapshot,
       subscribe: () => () => {},
     },
-    session: { setContext: () => {} },
+    session: { captureSignIn: () => () => true, setContext: () => {} },
     twoFactor: {
       beginSetup: async () => {
         legacyTwoFactorCalls.push("legacy:setup");

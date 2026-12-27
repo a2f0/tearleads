@@ -7,8 +7,8 @@ use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -96,9 +96,12 @@ impl World {
 
     /// Whether the engine stored what the server said of the stranger.
     fn knows_the_stranger(&mut self) -> bool {
-        get_trusted_user_identity_pin(&mut self.db, ORIGIN, STRANGER)
+        get_effective_user_identity_pin(&mut self.db, ORIGIN, Some(FOREIGN), STRANGER)
             .unwrap()
             .is_some()
+            || get_effective_user_identity_pin(&mut self.db, ORIGIN, Some(HOME), STRANGER)
+                .unwrap()
+                .is_some()
     }
 
     fn refusals(&mut self) -> Vec<(String, String, Option<String>)> {
@@ -211,7 +214,7 @@ fn a_new_document_is_sent_to_a_folder_shared_from_another_organization() {
     let (sent, result) = promote(&mut world, server);
     assert!(sent.iter().any(|req| req.url.ends_with("/documents")));
     assert!(
-        matches!(result, Err(SyncError::HttpStatus { status: 500, .. })),
+        matches!(result, Err(SyncError::HttpStatus(ref http)) if http.status == 500),
         "{result:?}"
     );
     assert!(world.knows_the_stranger() && world.refusals().is_empty());
@@ -254,7 +257,7 @@ fn a_folder_served_in_another_organization_takes_its_groups_with_it() {
     let other = make_root_plan(&mut TestRng(77), FOREIGN, "ctr-other", &world.stranger);
     let signers = signer_keys_for(&[&world.alice, &world.stranger]);
     let mut answer = |asked: &Value, along: &Value| {
-        let (policy, _, _) = make_group_policy(&mut TestRng(78), "grp-theirs", &["stranger"]);
+        let (policy, _, _) = make_group_policy(&mut TestRng(78), "grp-theirs", &[STRANGER]);
         let mut staged = StagedGroupPolicyWarmup::default();
         let _ = staged.policies.insert("grp-theirs".to_owned(), policy);
         let target = ProjectionTarget::ContainerBatch {

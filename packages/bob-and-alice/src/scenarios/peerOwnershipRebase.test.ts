@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { documentWrite } from "../harness/transport";
 import { until } from "../harness/until";
@@ -9,6 +10,10 @@ import {
   type VersionVectorSpan,
 } from "../harness/versionVectors";
 import { World } from "../harness/world";
+
+keepPersistentDeviceBacking(
+  "restarts offline devices and reads/relays queued updates via SQL",
+);
 
 let world: World | null = null;
 afterEach(() => {

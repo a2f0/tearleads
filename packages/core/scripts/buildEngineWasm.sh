@@ -87,6 +87,7 @@ build_engine() {
       --flatten \
       --rereloop \
       -Oz -Oz \
+      --merge-similar-functions \
       "${size_options[@]}" \
       "${features[@]}" \
       "$wasm_file" -o "$wasm_file"

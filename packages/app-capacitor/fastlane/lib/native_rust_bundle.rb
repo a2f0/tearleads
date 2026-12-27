@@ -21,6 +21,10 @@ IOS_NATIVE_REQUIRED_SYMBOLS = %w[
   tearleads_native_engine_open_persistent
   tearleads_native_engine_proto_call
   tearleads_native_engine_close
+  tearleads_native_engine_enable_native_sync
+  tearleads_native_engine_poll_events
+  tearleads_native_engine_run_background_sync
+  tearleads_native_engine_cancel_background_sync
 ].freeze
 ANDROID_NATIVE_JNI_LIBS_DIR = File.join(CORE_PACKAGE_DIR, 'pkg/mobile/android/jniLibs')
 ANDROID_NATIVE_ABIS = %w[arm64-v8a x86_64].freeze

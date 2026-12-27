@@ -10,7 +10,7 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
-    TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageReadStep;
@@ -164,6 +164,17 @@ impl WasmSyncRuntime {
                 if !self.driver.has_open_replay() {
                     let raised =
                         upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin);
+                    if let Ok(ref stored) = raised
+                        && stored.provenance >= IdentityPinProvenance::Link
+                    {
+                        if let Some(exec) = self.executor.as_mut() {
+                            exec.clear_superseded_observed_user(
+                                &stored.user_id,
+                                &stored.signing_key_fingerprint,
+                            );
+                        }
+                        self.note_shared_org_rotation_wanted(None, now_ms);
+                    }
                     return finish_now(
                         raised
                             .map_err(SyncError::from)
@@ -250,7 +261,7 @@ impl WasmSyncRuntime {
         let body = self
             .build_step_sync_client(&mut http, &clock)
             .and_then(|mut client| client.get_json(&st.path, true));
-        if matches!(body, Err(SyncError::PreparationExhausted { .. }))
+        if matches!(body, Err(SyncError::PreparationExhausted(_)))
             && st.preparation_attempts < DEFAULT_MAX_PREPARATION_ATTEMPTS
         {
             st.preparation_attempts += 1;
@@ -312,6 +323,17 @@ impl WasmSyncRuntime {
         match progress {
             Ok(VerifiedReadProgress::Get(path)) => Ok(VerifiedReadProgress::Get(path)),
             Ok(VerifiedReadProgress::Done(output)) => {
+                if let VerifiedReadResult::UserIdentity(ref pin) = output
+                    && pin.provenance >= IdentityPinProvenance::Link
+                {
+                    if let Some(exec) = self.executor.as_mut() {
+                        exec.clear_superseded_observed_user(
+                            &pin.user_id,
+                            &pin.signing_key_fingerprint,
+                        );
+                    }
+                    self.note_shared_org_rotation_wanted(None, host.now_ms());
+                }
                 Ok(VerifiedReadProgress::Done(output.encode()?))
             }
             Err(err) => {

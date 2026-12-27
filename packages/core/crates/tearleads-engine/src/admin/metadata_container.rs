@@ -236,7 +236,6 @@ where
         &[&container],
         Some(&directory.administrators),
         signers,
-        &mut Vec::new(),
         now_iso,
     )?;
     let policies = &directory.policies;

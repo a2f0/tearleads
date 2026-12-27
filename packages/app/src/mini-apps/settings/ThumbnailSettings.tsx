@@ -7,6 +7,7 @@ import {
 import { useOptionalTearleads } from "../../providers/sdk/TearleadsProvider";
 import { setThumbnailsEnabled } from "../../providers/sdk/thumbnails/thumbnailPreference";
 import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
+import "./SettingsApp.css";
 import "./ThumbnailSettings.css";
 
 /** The part of `tearleads.thumbnails` the setting reads and changes. */
@@ -109,7 +110,7 @@ export function ThumbnailSettingsPanel({
   return (
     <fieldset className="app-settings-group">
       <legend>Thumbnails</legend>
-      <label className="thumbnail-settings-toggle" htmlFor={switchId}>
+      <label className="app-settings-toggle" htmlFor={switchId}>
         <MiniAppCheckbox
           aria-describedby={hintId}
           checked={enabled}
@@ -119,7 +120,7 @@ export function ThumbnailSettingsPanel({
         />
         Generate thumbnails
       </label>
-      <p className="thumbnail-settings-hint" id={hintId}>
+      <p className="app-settings-hint" id={hintId}>
         Draws small previews of images and PDFs on this device as they are added
         or synced. Thumbnails are never synced.
       </p>
@@ -135,7 +136,7 @@ export function ThumbnailSettingsPanel({
         </MiniAppButton>
       </div>
       {status && (
-        <p className="thumbnail-settings-hint" role="status">
+        <p className="app-settings-hint" role="status">
           {status}
         </p>
       )}

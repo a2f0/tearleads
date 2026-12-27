@@ -1,36 +1,31 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { attachmentBindings } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   bindForTest,
   buildBind,
   stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
-import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
+  buildDocumentLinkRequest,
+  rootDocumentWithChild,
+} from "../../../test/helpers/documentLinkMutation";
+import { DOCUMENT_CONCURRENCY_TIMEOUT_MS } from "../../../test/helpers/documents/concurrencyFixtures";
 import {
-  holdAccessManifestHeadForUpdate,
-  waitForPostgresLockWait,
-} from "../../../test/helpers/postgresConcurrency";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { getCurrentAccessManifestHead } from "../../access/read/accessManifestStore";
-import { routeApp } from "../../routeApp";
+  postDocumentRoute,
+  readStoredAccessManifestHeadHash,
+} from "../../../test/helpers/documents/routeFixtures";
+import { queueBehindAccessManifestHead } from "../../../test/helpers/postgresConcurrency";
 import { BlobMutationError } from "../../services/blobs/blobMutations";
 
 async function fixture() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const document = await createDocument({ owner, root });
+  const {
+    child,
+    createdDocument: document,
+    owner,
+    root,
+  } = await rootDocumentWithChild();
   const blobId = crypto.randomUUID();
   const stagedBlob = await stageBlob(owner, blobId);
   const { request: bind } = await buildBind({
@@ -46,17 +41,6 @@ async function fixture() {
     owner,
     root,
   });
-  const post = (path: string, request: unknown) =>
-    Promise.resolve(
-      routeApp.request(path, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${owner.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(request),
-      }),
-    );
   return {
     document,
     link,
@@ -74,7 +58,8 @@ async function fixture() {
         );
       }
     },
-    linkDocument: () => post(`/documents/${document.id}/link`, link),
+    linkDocument: () =>
+      postDocumentRoute(owner.token, document.id, "link", link),
   };
 }
 
@@ -83,44 +68,25 @@ for (const first of ["bind", "link"] as const) {
     `${first} wins the attachment/link race without exposing an unwrapped binding`,
     async () => {
       const input = await fixture();
-      const lock = await holdAccessManifestHeadForUpdate({
-        objectKind: "document",
+      const responses = await queueBehindAccessManifestHead({
         objectId: input.document.id,
+        objectKind: "document",
+        requests:
+          first === "bind"
+            ? [input.bind, input.linkDocument]
+            : [input.linkDocument, input.bind],
       });
-      let firstResponse: Promise<Response> | undefined;
-      let secondResponse: Promise<Response> | undefined;
-      try {
-        firstResponse = first === "bind" ? input.bind() : input.linkDocument();
-        await waitForPostgresLockWait({
-          blockerPid: lock.backendPid,
-          queryFragment: "access_manifest_heads",
-        });
-        secondResponse = first === "bind" ? input.linkDocument() : input.bind();
-        await waitForPostgresLockWait({
-          blockerPid: lock.backendPid,
-          queryFragment: "access_manifest_heads",
-          minimumWaiters: 2,
-        });
-      } finally {
-        await lock.release();
-      }
-      if (!firstResponse || !secondResponse)
-        throw new Error("Expected both concurrent requests");
-      const responses = await Promise.all([firstResponse, secondResponse]);
       expect({
-        status: responses[0].status,
-        body: await responses[0].json(),
+        status: responses[0]?.status,
+        body: await responses[0]?.json(),
       }).toMatchObject({ status: 200 });
       expect({
-        status: responses[1].status,
-        body: await responses[1].json(),
+        status: responses[1]?.status,
+        body: await responses[1]?.json(),
       }).toMatchObject({ status: 409 });
-      const head = await getCurrentAccessManifestHead(
-        "document",
-        input.document.id,
-        db,
-      );
-      expect(head?.manifestHash).toBe(
+      expect(
+        await readStoredAccessManifestHeadHash("document", input.document.id),
+      ).toBe(
         first === "link"
           ? input.link.expectedManifestHash
           : input.document.manifestHash,
@@ -131,6 +97,6 @@ for (const first of ["bind", "link"] as const) {
         .where(eq(attachmentBindings.documentId, input.document.id));
       expect(bindings).toHaveLength(first === "bind" ? 1 : 0);
     },
-    30_000,
+    DOCUMENT_CONCURRENCY_TIMEOUT_MS,
   );
 }

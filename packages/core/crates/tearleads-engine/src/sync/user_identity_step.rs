@@ -1,18 +1,23 @@
 //! Resumable form of [`super::auth::fetch_and_pin_verified_user_identity`].
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, upsert_org_observed_identity_pin,
+    upsert_trusted_user_identity_pin,
 };
 
 use super::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_unpinned};
-use super::verified_read::{VerifiedReadProgress, VerifiedReadStep, take_read_response};
+use super::http::SyncHttpClient;
+use super::verified_read::{
+    VerifiedReadProgress, VerifiedReadStep, run_verified_read, take_read_response,
+};
 use super::{SyncError, validate_path_segment};
 
 /// Fetches, checks, and pins one user's root identity.
 #[derive(Debug, Clone)]
 pub struct UserIdentityReadStep {
+    organization_id: Option<String>,
     user_id: String,
     provenance: IdentityPinProvenance,
     signing_key_fingerprint: Option<String>,
@@ -23,14 +28,41 @@ pub struct UserIdentityReadStep {
 }
 
 impl UserIdentityReadStep {
-    /// Prepares a read that refuses an identity other than `expected`.
+    /// Prepares a global read that refuses an identity other than `expected`.
     #[must_use]
     pub fn new(
         user_id: &str,
         provenance: IdentityPinProvenance,
         expected: ExpectedUserIdentityFingerprints<'_>,
     ) -> Self {
+        Self::with_organization(None, user_id, provenance, expected)
+    }
+
+    /// Prepares a read scoped to `organization_id` so `Observed` pins write to
+    /// `organization_observed_identity_pins` while `Link`/`SelfPin` write globally.
+    #[must_use]
+    pub fn for_organization(
+        organization_id: Option<&str>,
+        user_id: &str,
+        provenance: IdentityPinProvenance,
+        expected: ExpectedUserIdentityFingerprints<'_>,
+    ) -> Self {
+        Self::with_organization(
+            organization_id.filter(|id| !id.is_empty()),
+            user_id,
+            provenance,
+            expected,
+        )
+    }
+
+    fn with_organization(
+        organization_id: Option<&str>,
+        user_id: &str,
+        provenance: IdentityPinProvenance,
+        expected: ExpectedUserIdentityFingerprints<'_>,
+    ) -> Self {
         Self {
+            organization_id: organization_id.map(str::to_owned),
             user_id: user_id.to_owned(),
             provenance,
             signing_key_fingerprint: expected.signing_key_fingerprint.map(str::to_owned),
@@ -74,8 +106,41 @@ impl VerifiedReadStep for UserIdentityReadStep {
                 signed_bundle_fingerprint: self.signed_bundle_fingerprint.as_deref(),
             },
         )?;
-        Ok(VerifiedReadProgress::Done(
-            upsert_trusted_user_identity_pin(storage, &pin)?,
-        ))
+        let stored = if self.provenance == IdentityPinProvenance::Observed
+            && let Some(org_id) = self.organization_id.as_deref()
+        {
+            upsert_org_observed_identity_pin(storage, org_id, &pin)?
+        } else {
+            upsert_trusted_user_identity_pin(storage, &pin)?
+        };
+        Ok(VerifiedReadProgress::Done(stored))
     }
+}
+
+/// Organization-scoped variant of [`super::auth::fetch_and_pin_user_identity`]:
+/// stores `Observed` pins in `organization_observed_identity_pins` when
+/// `organization_id` is non-empty, and `Link`/`SelfPin` pins globally.
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, invalid keys, or pin equivocation.
+pub fn fetch_and_pin_user_identity_for_org<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    organization_id: Option<&str>,
+    user_id: &str,
+    provenance: IdentityPinProvenance,
+    now_iso: &str,
+) -> Result<TrustedUserIdentityPin, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let mut step = UserIdentityReadStep::for_organization(
+        organization_id,
+        user_id,
+        provenance,
+        ExpectedUserIdentityFingerprints::default(),
+    );
+    run_verified_read(&mut step, storage, client, now_iso)
 }

@@ -1,38 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { act, cleanup, waitFor } from "@testing-library/react";
 import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
-import type { AppDiagnostics } from "../../host/AppDiagnostics";
-import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
-  LocalKeyringLockProvider,
-  useLocalKeyringLock,
-} from "./LocalKeyringLockProvider";
+  BLOB_STORE_SCOPE,
+  mountLocalKeyringLockWithPin,
+  withTestIndexedDb,
+} from "../../../test/helpers/providers/localKeyringLockTestFixtures";
+import type { AppDiagnostics } from "../../host/AppDiagnostics";
 import { pinCodeConfigKey } from "./localKeyringLockSupport";
 
-type LocalKeyringLock = ReturnType<typeof useLocalKeyringLock>;
 type CapturedError = Parameters<AppDiagnostics["captureError"]>;
-const BLOB_STORE_SCOPE = { namespace: "tearleads.blob-store" };
 const PIN_CODE = "824913";
 const WRONG_PIN_CODE = "111111";
 // The database createBrowserLocalKeyringManifestStore opens with IndexedDB
 // present; the wrapping-key keystore lives in a separate database.
 const MANIFEST_DATABASE_NAME = "tearleads-local-keyring-manifests";
-
-function LockProbe({
-  onReady,
-}: {
-  readonly onReady: (lock: LocalKeyringLock) => void;
-}) {
-  const lock = useLocalKeyringLock();
-
-  useEffect(() => {
-    onReady(lock);
-  }, [lock, onReady]);
-
-  return null;
-}
 
 // The lock provider mounts outside LogProvider, so this is the only path a
 // PIN-action failure has off the device.
@@ -112,76 +94,31 @@ function createManifestWriteFailableIndexedDb(): {
   };
 }
 
-async function withFakeIndexedDb(
-  indexedDB: IDBFactory,
-  run: () => Promise<void>,
-): Promise<void> {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
-  try {
-    Reflect.set(globalThis, "indexedDB", indexedDB);
-    globalThis.localStorage.clear();
-    await run();
-  } finally {
-    globalThis.localStorage.clear();
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
-}
-
-/** Mounts the provider, seeds one manifest, and enables the PIN. */
-async function mountWithPinEnabled(
-  diagnostics: AppDiagnostics,
-): Promise<{ readonly current: LocalKeyringLock | null }> {
-  const lockRef: { current: LocalKeyringLock | null } = { current: null };
-  render(
-    <AppHostConfigProvider
-      value={createHostConfigForTest({
-        apiBaseUrl: "http://api.example.test",
-        diagnostics,
-        wsUrl: "ws://events.example.test",
-      })}
-    >
-      <LocalKeyringLockProvider>
-        <LockProbe
-          onReady={(lock) => {
-            lockRef.current = lock;
-          }}
-        />
-      </LocalKeyringLockProvider>
-    </AppHostConfigProvider>,
-  );
-  await waitFor(() => {
-    expect(lockRef.current?.canManagePinCode).toBe(true);
-    expect(lockRef.current?.createLocalKeyring).toBeFunction();
-  });
-
-  const keyring = lockRef.current?.createLocalKeyring?.();
-  if (!keyring) {
-    throw new Error("Expected local keyring factory.");
-  }
-  (await keyring.getOrCreateSession(BLOB_STORE_SCOPE)).dispose();
-  await act(async () => {
-    await expect(lockRef.current?.setPinCode(PIN_CODE)).resolves.toBe(true);
-  });
-  await waitFor(() => {
-    expect(lockRef.current?.pinCodeEnabled).toBe(true);
-  });
-  return lockRef;
-}
-
 afterEach(() => {
   cleanup();
 });
 
-test("clearPinCode with a wrong PIN keeps the PIN and reports nothing", async () => {
+async function withPinEnabledCase(
+  run: (ctx: {
+    readonly lockRef: Awaited<
+      ReturnType<typeof mountLocalKeyringLockWithPin>
+    >["lockRef"];
+    readonly recorder: ReturnType<typeof createDiagnosticsRecorder>;
+  }) => Promise<void>,
+  indexedDB: IDBFactory = createFakeIndexedDb(),
+): Promise<void> {
   const recorder = createDiagnosticsRecorder();
-  await withFakeIndexedDb(createFakeIndexedDb(), async () => {
-    const lockRef = await mountWithPinEnabled(recorder.diagnostics);
+  await withTestIndexedDb(indexedDB, async () => {
+    const { lockRef } = await mountLocalKeyringLockWithPin({
+      hostConfig: { diagnostics: recorder.diagnostics },
+      pinCode: PIN_CODE,
+    });
+    await run({ lockRef, recorder });
+  });
+}
 
+test("clearPinCode with a wrong PIN keeps the PIN and reports nothing", async () => {
+  await withPinEnabledCase(async ({ lockRef, recorder }) => {
     await act(async () => {
       await expect(lockRef.current?.clearPinCode(WRONG_PIN_CODE)).resolves.toBe(
         false,
@@ -214,10 +151,7 @@ test("clearPinCode with a wrong PIN keeps the PIN and reports nothing", async ()
 });
 
 test("clearPinCode with the right PIN disables the PIN", async () => {
-  const recorder = createDiagnosticsRecorder();
-  await withFakeIndexedDb(createFakeIndexedDb(), async () => {
-    const lockRef = await mountWithPinEnabled(recorder.diagnostics);
-
+  await withPinEnabledCase(async ({ lockRef, recorder }) => {
     await act(async () => {
       await expect(lockRef.current?.clearPinCode(PIN_CODE)).resolves.toBe(true);
     });
@@ -242,12 +176,9 @@ test("clearPinCode with the right PIN disables the PIN", async () => {
 });
 
 test("clearPinCode reports a manifest store failure during the rewrap", async () => {
-  const recorder = createDiagnosticsRecorder();
   const { failManifestWrites, indexedDB } =
     createManifestWriteFailableIndexedDb();
-  await withFakeIndexedDb(indexedDB, async () => {
-    const lockRef = await mountWithPinEnabled(recorder.diagnostics);
-
+  await withPinEnabledCase(async ({ lockRef, recorder }) => {
     // Verification only reads manifests, so the correct PIN still passes the
     // pre-check; the rewrap's saveManifest is what hits the failure.
     const writeError = new Error("IndexedDB write failed.");
@@ -273,5 +204,5 @@ test("clearPinCode reports a manifest store failure during the rewrap", async ()
       );
     });
     expect(recorder.captured).toHaveLength(1);
-  });
+  }, indexedDB);
 });

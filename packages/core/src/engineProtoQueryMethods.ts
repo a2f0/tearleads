@@ -17,6 +17,7 @@ import {
   buildListPendingWritesRequest,
   mapCompletedDownloadItem,
   mapContactSummary,
+  mapDocumentSyncStateResponse,
   mapIdentityCandidate,
   mapPendingDownloadItem,
   mapPendingWritesResponse,
@@ -55,6 +56,7 @@ export type EngineProtoQueryMethodKey =
   | "listItemWindow"
   | "listPendingWrites"
   | "loadDocumentSummary"
+  | "loadDocumentSyncState"
   | "queryCalendar"
   | "queryCalendarDetailed"
   | "searchDocuments"
@@ -169,6 +171,7 @@ function createPendingQueueProtoMethods(
   | "listDownloadHistory"
   | "listPendingDownloads"
   | "listPendingWrites"
+  | "loadDocumentSyncState"
 > {
   return {
     clearDownloadHistory() {
@@ -204,6 +207,11 @@ function createPendingQueueProtoMethods(
         ),
       );
     },
+    loadDocumentSyncState(localId) {
+      return mapDocumentSyncStateResponse(
+        clients.queries.loadDocumentSyncState({ localId }),
+      );
+    },
   };
 }
 
@@ -217,6 +225,7 @@ function createAsyncPendingQueueProtoMethods(
   | "listDownloadHistory"
   | "listPendingDownloads"
   | "listPendingWrites"
+  | "loadDocumentSyncState"
 > {
   return {
     async clearDownloadHistory() {
@@ -248,6 +257,11 @@ function createAsyncPendingQueueProtoMethods(
         await clients.queries.listPendingWrites(
           buildListPendingWritesRequest(options),
         ),
+      );
+    },
+    async loadDocumentSyncState(localId) {
+      return mapDocumentSyncStateResponse(
+        await clients.queries.loadDocumentSyncState({ localId }),
       );
     },
   };

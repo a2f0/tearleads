@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createContainerMutationRequest,
@@ -10,20 +9,31 @@ import {
   apiBaseUrl,
   type CapturedHttpCall,
   captureHttpCall,
+  recordedRoute,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  createErrorTrackingClient,
+  createRenewingSessionClient,
+  expectAuthorizedGetCalls,
+  expiredSessionResponse,
+} from "../test/helpers/client/httpTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { errorMessage } from "./requestInternals";
 
-function expiredSessionResponse(): Response {
-  return HttpResponse.json(
-    {
-      code: SESSION_ERROR_CODES.refreshRequired,
-      error: "Session expired",
-    },
-    { status: 401, statusText: "Unauthorized" },
-  );
+function unauthorizedExpiredSession(): Response {
+  return expiredSessionResponse("Session expired", "Unauthorized");
+}
+
+function createThrowingRenewalClient(method: "get" | "post", path: string) {
+  server.use(http[method](`${apiBaseUrl}${path}`, unauthorizedExpiredSession));
+  const { client, errors } = createErrorTrackingClient();
+  client.setAuthToken("stale-token");
+  client.setOnSessionExpired(() => {
+    throw new Error("local key unavailable");
+  });
+  return { client, errors };
 }
 
 testApiClient(
@@ -31,10 +41,9 @@ testApiClient(
   async () => {
     const calls: CapturedHttpCall[] = [];
     server.use(
-      http.get(`${apiBaseUrl}/`, async ({ request }) => {
-        calls.push(await captureHttpCall(request));
-        return HttpResponse.json({ message: "ok" });
-      }),
+      recordedRoute("get", "/", calls, () =>
+        HttpResponse.json({ message: "ok" }),
+      ),
     );
 
     const client = new ApiClient(`${apiBaseUrl}/`);
@@ -63,10 +72,9 @@ testApiClient(
   async () => {
     const calls: CapturedHttpCall[] = [];
     server.use(
-      http.get(`${apiBaseUrl}/`, async ({ request }) => {
-        calls.push(await captureHttpCall(request));
-        return HttpResponse.json({ message: "ok" });
-      }),
+      recordedRoute("get", "/", calls, () =>
+        HttpResponse.json({ message: "ok" }),
+      ),
     );
 
     const client = new ApiClient(apiBaseUrl);
@@ -138,47 +146,30 @@ testApiClient("caches user identity requests until auth changes", async () => {
   expect(second).toEqual(first);
   expect(third).toEqual(first);
   expect(fourth).toEqual(first);
-  expect(
-    calls.map((call) => ({
-      authorization: call.authorization,
-      input: call.url,
-      method: call.method,
-    })),
-  ).toEqual([
-    {
-      authorization: "Bearer token-1",
-      input: `${apiBaseUrl}/auth/user-identity/user-1`,
-      method: "GET",
-    },
-    {
-      authorization: "Bearer token-2",
-      input: `${apiBaseUrl}/auth/user-identity/user-1`,
-      method: "GET",
-    },
+  expectAuthorizedGetCalls(calls, "/auth/user-identity/user-1", [
+    "token-1",
+    "token-2",
   ]);
 });
 
 testApiClient("uses auth session management routes", async () => {
   const calls: CapturedHttpCall[] = [];
   const sessionId = "a".repeat(64);
+  const expectedSession = {
+    id: sessionId,
+    createdAt: "2026-05-22T12:00:00.000Z",
+    ipAddresses: ["198.51.100.10"],
+    isCurrent: true,
+    lastActiveAt: "2026-05-22T12:05:00.000Z",
+    lastActiveIp: "198.51.100.10",
+    signingKeyFingerprint: "signing-fingerprint",
+  };
   server.use(
     http.all(`${apiBaseUrl}/auth/*`, async ({ request }) => {
       calls.push(await captureHttpCall(request));
 
       if (request.method === "GET" && request.url.endsWith("/sessions")) {
-        return HttpResponse.json({
-          sessions: [
-            {
-              id: sessionId,
-              createdAt: "2026-05-22T12:00:00.000Z",
-              ipAddresses: ["198.51.100.10"],
-              isCurrent: true,
-              lastActiveAt: "2026-05-22T12:05:00.000Z",
-              lastActiveIp: "198.51.100.10",
-              signingKeyFingerprint: "signing-fingerprint",
-            },
-          ],
-        });
+        return HttpResponse.json({ sessions: [expectedSession] });
       }
 
       return HttpResponse.json({ message: "ok" });
@@ -189,17 +180,7 @@ testApiClient("uses auth session management routes", async () => {
   client.setAuthToken("abc");
 
   expect(await client.listSessions()).toEqual({
-    sessions: [
-      {
-        id: sessionId,
-        createdAt: "2026-05-22T12:00:00.000Z",
-        ipAddresses: ["198.51.100.10"],
-        isCurrent: true,
-        lastActiveAt: "2026-05-22T12:05:00.000Z",
-        lastActiveIp: "198.51.100.10",
-        signingKeyFingerprint: "signing-fingerprint",
-      },
-    ],
+    sessions: [expectedSession],
   });
   expect(await client.destroySession(sessionId)).toEqual({ message: "ok" });
   expect(await client.logout()).toEqual({ message: "ok" });
@@ -284,56 +265,29 @@ testApiClient(
   async () => {
     const calls: CapturedHttpCall[] = [];
     server.use(
-      http.get(
-        `${apiBaseUrl}/auth/user-identity/:userId`,
-        async ({ params, request }) => {
-          calls.push(await captureHttpCall(request));
-          if (request.headers.get("authorization") === "Bearer stale-token") {
-            return expiredSessionResponse();
-          }
-
-          const { userId } = params as { userId: string };
-          return HttpResponse.json(createUserIdentityResponse(userId));
-        },
-      ),
+      recordedRoute("get", "/auth/user-identity/:userId", calls, (params) => {
+        if (calls.at(-1)?.authorization === "Bearer stale-token") {
+          return unauthorizedExpiredSession();
+        }
+        const { userId } = params as { userId: string };
+        return HttpResponse.json(createUserIdentityResponse(userId));
+      }),
     );
 
-    const client = new ApiClient(apiBaseUrl);
-    const errors: string[] = [];
-    let refreshCalls = 0;
-    client.setAuthToken("stale-token");
-    client.setOnError((message) => {
-      errors.push(message);
-    });
-    client.setOnSessionExpired(() => {
-      refreshCalls += 1;
-      client.setAuthToken("fresh-token");
-      return true;
+    const { client, errors, renewals } = createRenewingSessionClient({
+      initialToken: "stale-token",
+      renewedToken: "fresh-token",
     });
 
     await expect(client.getUserIdentity("user-1")).resolves.toEqual(
       createUserIdentityResponse("user-1"),
     );
 
-    expect(refreshCalls).toBe(1);
+    expect(renewals.count).toBe(1);
     expect(errors).toEqual([]);
-    expect(
-      calls.map((call) => ({
-        authorization: call.authorization,
-        input: call.url,
-        method: call.method,
-      })),
-    ).toEqual([
-      {
-        authorization: "Bearer stale-token",
-        input: `${apiBaseUrl}/auth/user-identity/user-1`,
-        method: "GET",
-      },
-      {
-        authorization: "Bearer fresh-token",
-        input: `${apiBaseUrl}/auth/user-identity/user-1`,
-        method: "GET",
-      },
+    expectAuthorizedGetCalls(calls, "/auth/user-identity/user-1", [
+      "stale-token",
+      "fresh-token",
     ]);
   },
 );
@@ -341,21 +295,10 @@ testApiClient(
 testApiClient(
   "reports the session error when renewal throws synchronously",
   async () => {
-    server.use(
-      http.get(`${apiBaseUrl}/auth/user-identity/:userId`, () =>
-        expiredSessionResponse(),
-      ),
+    const { client, errors } = createThrowingRenewalClient(
+      "get",
+      "/auth/user-identity/:userId",
     );
-
-    const client = new ApiClient(apiBaseUrl);
-    const errors: string[] = [];
-    client.setAuthToken("stale-token");
-    client.setOnError((message) => {
-      errors.push(message);
-    });
-    client.setOnSessionExpired(() => {
-      throw new Error("local key unavailable");
-    });
 
     await expect(client.getUserIdentity("user-1")).resolves.toBeNull();
 
@@ -371,21 +314,10 @@ testApiClient(
 testApiClient(
   "suppresses the session refresh error when reportErrors is false",
   async () => {
-    server.use(
-      http.post(`${apiBaseUrl}/documents/:documentId/sync`, () =>
-        expiredSessionResponse(),
-      ),
+    const { client, errors } = createThrowingRenewalClient(
+      "post",
+      "/documents/:documentId/sync",
     );
-
-    const client = new ApiClient(apiBaseUrl);
-    const errors: string[] = [];
-    client.setAuthToken("stale-token");
-    client.setOnError((message) => {
-      errors.push(message);
-    });
-    client.setOnSessionExpired(() => {
-      throw new Error("local key unavailable");
-    });
 
     const result = await client.syncDocumentResult(
       "doc-1",
@@ -402,27 +334,17 @@ testApiClient(
 
 testApiClient("does not renew expired sessions for logout", async () => {
   server.use(
-    http.post(`${apiBaseUrl}/auth/logout`, () => {
-      return expiredSessionResponse();
-    }),
+    http.post(`${apiBaseUrl}/auth/logout`, () => unauthorizedExpiredSession()),
   );
 
-  const client = new ApiClient(apiBaseUrl);
-  const errors: string[] = [];
-  let refreshCalls = 0;
-  client.setAuthToken("stale-token");
-  client.setOnError((message) => {
-    errors.push(message);
-  });
-  client.setOnSessionExpired(() => {
-    refreshCalls += 1;
-    client.setAuthToken("fresh-token");
-    return true;
+  const { client, errors, renewals } = createRenewingSessionClient({
+    initialToken: "stale-token",
+    renewedToken: "fresh-token",
   });
 
   await expect(client.logout()).resolves.toBeNull();
 
-  expect(refreshCalls).toBe(0);
+  expect(renewals.count).toBe(0);
   expect(errors).toEqual([
     "POST /auth/logout: 401 Unauthorized: Session expired",
   ]);

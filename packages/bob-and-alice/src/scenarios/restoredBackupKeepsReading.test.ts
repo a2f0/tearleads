@@ -1,9 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { openAsHeld, readFolderName, readText } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { type SharedDocument, World } from "../harness/world";
+
+keepPersistentDeviceBacking("restarts devices over restored backups");
 
 // A backup is a file that anybody can have written, so a restore takes over no
 // group, member or key that the file calls verified. The device asks the server for
@@ -138,6 +141,12 @@ test("the first sync after a restore shows folders and notes where the server ha
 
   const phone = await current.newDevice(bob);
   await phone.holdFolder(own.id);
+  // Wait for the initial metadata pull before renaming: renaming an unhydrated
+  // folder writes at Lamport 0 and can lose LWW tie-breaking to "Diary".
+  await until(
+    async () => (await readFolderName(phone, own.id)) === "Diary",
+    "phone to read Diary's initial name",
+  );
   await (await phone.tree()).renameContainer(own.id, "Journal");
   await phone.idle();
 

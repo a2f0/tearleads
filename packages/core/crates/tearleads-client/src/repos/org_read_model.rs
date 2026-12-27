@@ -178,11 +178,11 @@ pub fn load_org_directory_users<S: StoragePort + ?Sized>(
     for row in &res.rows {
         let raw_status = req_text(row, table, "status")?;
         let Some(status) = OrgDirectoryUserStatus::parse(&raw_status) else {
-            return Err(RepoError::CorruptRow {
+            return Err(RepoError::corrupt_row(
                 table,
-                column: "status",
-                detail: format!("invalid directory user status {raw_status}"),
-            });
+                "status",
+                format!("invalid directory user status {raw_status}"),
+            ));
         };
         let mut r = super::RowReader::new(row, table);
         let rec = OrgDirectoryUserRow {
@@ -252,11 +252,11 @@ pub fn load_org_groups<S: StoragePort + ?Sized>(
                 member_count,
             }),
             _ => {
-                return Err(RepoError::CorruptRow {
+                return Err(RepoError::corrupt_row(
                     table,
-                    column: "state_hash",
-                    detail: "partially populated group verified state columns".to_owned(),
-                });
+                    "state_hash",
+                    "partially populated group verified state columns".to_owned(),
+                ));
             }
         };
         let mut r = super::RowReader::new(row, table);
@@ -279,11 +279,11 @@ fn parse_group_member_row(row: &SqlRow) -> Result<OrgGroupMemberRow, RepoError> 
     let table = "organization_read_model_group_members";
     let raw_role = req_text(row, table, "role")?;
     let Some(role) = OrgGroupMemberRole::parse(&raw_role) else {
-        return Err(RepoError::CorruptRow {
+        return Err(RepoError::corrupt_row(
             table,
-            column: "role",
-            detail: format!("invalid group member role {raw_role}"),
-        });
+            "role",
+            format!("invalid group member role {raw_role}"),
+        ));
     };
     let mut r = super::RowReader::new(row, table);
     let rec = OrgGroupMemberRow {
@@ -375,11 +375,11 @@ pub fn load_org_container_grants<S: StoragePort + ?Sized>(
                 OrgContainerGrantSubject::Group { id: subject_id }
             }
             _ => {
-                return Err(RepoError::CorruptRow {
+                return Err(RepoError::corrupt_row(
                     table,
-                    column: "subject_type",
-                    detail: format!("invalid grant subject binding ({subject_type})"),
-                });
+                    "subject_type",
+                    format!("invalid grant subject binding ({subject_type})"),
+                ));
             }
         };
         let mut r = super::RowReader::new(row, table);

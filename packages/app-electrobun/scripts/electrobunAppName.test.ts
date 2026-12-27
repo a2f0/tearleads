@@ -25,10 +25,18 @@ console.log(JSON.stringify({
   name: config.app.name,
   title: JSON.parse(config.build.bun.define.TEARLEADS_ELECTROBUN_APP_NAME),
   identifier: config.app.identifier,
+  showTestSystemWarning:
+    config.build.views.mainview.define[
+      "process.env.BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING"
+    ],
 }));`,
       ],
       {
-        env: { ...process.env, ELECTROBUN_RELEASE_TIER: tier },
+        env: {
+          ...process.env,
+          BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING: undefined,
+          ELECTROBUN_RELEASE_TIER: tier,
+        },
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -44,6 +52,12 @@ console.log(JSON.stringify({
       name,
       title: name,
       identifier: "com.tearleads.app",
+      showTestSystemWarning:
+        tier === "staging"
+          ? '"true"'
+          : tier === "production"
+            ? '"false"'
+            : "undefined",
     });
   },
 );

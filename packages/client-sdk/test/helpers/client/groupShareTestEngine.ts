@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import {
   generateKemSeedAndKeyPair,
@@ -87,6 +88,18 @@ export function createGroupShareEngine(
       command: EngineClientCommand,
     ): Promise<EngineClientCommandResult> {
       switch (command.method) {
+        case "openIdentity":
+          return {
+            kind: "identityOpened",
+            result: {
+              encapsulationFingerprint: createHash("sha256")
+                .update(command.keyPairs.encapsulationPublicKey)
+                .digest("hex"),
+              signingFingerprint: createHash("sha256")
+                .update(command.keyPairs.signingPublicKey)
+                .digest("hex"),
+            },
+          };
         case "getDeviceEnrollment":
           return { enrollment: null, kind: "deviceEnrollment" };
         case "syncInstallCredentials":

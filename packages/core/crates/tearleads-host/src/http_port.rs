@@ -51,6 +51,7 @@ impl NativeHttpConfig {
 pub struct NativeHttpPort {
     api_origin: String,
     api_origin_lower: String,
+    api_is_loopback: bool,
     max_response_bytes: usize,
     agent: ureq::Agent,
 }
@@ -64,6 +65,16 @@ impl fmt::Debug for NativeHttpPort {
     }
 }
 
+fn apply_headers<B>(
+    mut builder: ureq::RequestBuilder<B>,
+    headers: &[HttpHeader],
+) -> ureq::RequestBuilder<B> {
+    for header in headers {
+        builder = builder.header(header.name.as_str(), header.value.as_str());
+    }
+    builder
+}
+
 impl NativeHttpPort {
     /// Builds a [`NativeHttpPort`] with `rustls` (`ring` + `WebPKI` roots), zero
     /// automatic redirects (preventing cross-origin Bearer leaks or HTTPS
@@ -74,6 +85,8 @@ impl NativeHttpPort {
     /// `config.max_response_bytes == 0`.
     pub fn new(config: NativeHttpConfig) -> Result<Self, HostError> {
         let normalized = validate_api_origin(&config.api_origin)?;
+        let (_, api_host) = extract_url_origin(&normalized)?;
+        let api_is_loopback = is_loopback_host(&api_host);
         if config.max_response_bytes == 0 {
             return Err(HostError::InvalidInput(
                 "max_response_bytes must be >= 1".to_owned(),
@@ -95,6 +108,7 @@ impl NativeHttpPort {
         Ok(Self {
             api_origin_lower: normalized.to_ascii_lowercase(),
             api_origin: normalized,
+            api_is_loopback,
             max_response_bytes: config.max_response_bytes,
             agent,
         })
@@ -123,7 +137,19 @@ impl NativeHttpPort {
                 "HTTP transport only allows https:// or loopback http:// URLs".to_owned(),
             ));
         }
-        if is_http && !is_loopback_host(&host) {
+        let target_is_loopback = is_loopback_host(&host);
+        if !self.api_is_loopback {
+            if is_http {
+                return Err(PortError::InvalidInput(format!(
+                    "refusing plaintext http:// request to '{host}' when API origin is non-loopback"
+                )));
+            }
+            if target_is_loopback {
+                return Err(PortError::InvalidInput(format!(
+                    "refusing loopback request to '{host}' when API origin is non-loopback"
+                )));
+            }
+        } else if is_http && !target_is_loopback {
             return Err(PortError::InvalidInput(format!(
                 "refusing plaintext http:// request to non-loopback host '{host}'"
             )));
@@ -139,49 +165,45 @@ impl NativeHttpPort {
         }
         Ok(resolved)
     }
-}
 
-impl HttpPort for NativeHttpPort {
-    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
-        let url = self.resolve_and_validate_url(request)?;
-        let response = match request.method {
-            HttpMethod::Get => {
-                let mut builder = self.agent.get(&url);
-                for header in &request.headers {
-                    builder = builder.header(header.name.as_str(), header.value.as_str());
-                }
-                builder.call()
-            }
-            HttpMethod::Delete => {
-                let mut builder = self.agent.delete(&url);
-                for header in &request.headers {
-                    builder = builder.header(header.name.as_str(), header.value.as_str());
-                }
-                builder.call()
-            }
-            HttpMethod::Post => {
-                let mut builder = self.agent.post(&url);
-                for header in &request.headers {
-                    builder = builder.header(header.name.as_str(), header.value.as_str());
-                }
-                builder.send(request.body.as_slice())
-            }
-            HttpMethod::Put => {
-                let mut builder = self.agent.put(&url);
-                for header in &request.headers {
-                    builder = builder.header(header.name.as_str(), header.value.as_str());
-                }
-                builder.send(request.body.as_slice())
-            }
-            HttpMethod::Patch => {
-                let mut builder = self.agent.patch(&url);
-                for header in &request.headers {
-                    builder = builder.header(header.name.as_str(), header.value.as_str());
-                }
-                builder.send(request.body.as_slice())
-            }
+    /// Executes one HTTP request using an explicit per-request response body cap.
+    ///
+    /// Takes `&self` (sharing `ureq::Agent`'s internal connection pool safely
+    /// across concurrent sync worker threads).
+    ///
+    /// # Errors
+    /// Returns [`PortError::InvalidInput`] for forbidden schemes/origins,
+    /// [`PortError::Network`] on transport failures, or [`PortError::Io`] when
+    /// the response exceeds `max_response_bytes`.
+    pub fn send_with_max_bytes(
+        &self,
+        request: &HttpRequest,
+        max_response_bytes: usize,
+    ) -> Result<HttpResponse, PortError> {
+        if max_response_bytes == 0 {
+            return Err(PortError::InvalidInput(
+                "max_response_bytes must be >= 1".to_owned(),
+            ));
         }
-        .map_err(|err| PortError::Network(format!("HTTP transport failed: {err}")))?;
+        let url = self.resolve_and_validate_url(request)?;
+        let response =
+            match request.method {
+                HttpMethod::Get => apply_headers(self.agent.get(&url), &request.headers).call(),
+                HttpMethod::Delete if request.body.is_empty() => {
+                    apply_headers(self.agent.delete(&url), &request.headers).call()
+                }
+                HttpMethod::Delete => {
+                    apply_headers(self.agent.delete(&url).force_send_body(), &request.headers)
+                        .send(request.body.as_slice())
+                }
+                HttpMethod::Post => apply_headers(self.agent.post(&url), &request.headers)
+                    .send(request.body.as_slice()),
+                HttpMethod::Put => apply_headers(self.agent.put(&url), &request.headers)
+                    .send(request.body.as_slice()),
+                HttpMethod::Patch => apply_headers(self.agent.patch(&url), &request.headers)
+                    .send(request.body.as_slice()),
+            }
+            .map_err(|err| PortError::Network(format!("HTTP transport failed: {err}")))?;
 
         let status = response.status().as_u16();
         let headers: Vec<HttpHeader> = response
@@ -195,7 +217,18 @@ impl HttpPort for NativeHttpPort {
             })
             .collect();
 
-        let cap = u64::try_from(self.max_response_bytes).unwrap_or(u64::MAX);
+        if let Some(declared) = headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case("content-length"))
+            .and_then(|h| h.value.trim().parse::<u64>().ok())
+            && declared > u64::try_from(max_response_bytes).unwrap_or(u64::MAX)
+        {
+            return Err(PortError::Io(format!(
+                "HTTP response content-length ({declared} bytes) exceeded max size of {max_response_bytes} bytes"
+            )));
+        }
+
+        let cap = u64::try_from(max_response_bytes).unwrap_or(u64::MAX);
         let mut reader = response
             .into_body()
             .into_reader()
@@ -204,10 +237,9 @@ impl HttpPort for NativeHttpPort {
         reader
             .read_to_end(&mut body)
             .map_err(|err| PortError::Network(format!("HTTP body read failed: {err}")))?;
-        if body.len() > self.max_response_bytes {
+        if body.len() > max_response_bytes {
             return Err(PortError::Io(format!(
-                "HTTP response body exceeded max size of {} bytes",
-                self.max_response_bytes
+                "HTTP response body exceeded max size of {max_response_bytes} bytes"
             )));
         }
 
@@ -216,5 +248,11 @@ impl HttpPort for NativeHttpPort {
             headers,
             body,
         })
+    }
+}
+
+impl HttpPort for NativeHttpPort {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
+        self.send_with_max_bytes(request, self.max_response_bytes)
     }
 }

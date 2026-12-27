@@ -2,9 +2,10 @@
 
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
-    get_trusted_user_identity_pin, list_user_device_chain_heads, upsert_trusted_user_identity_pin,
+    list_user_device_chain_heads, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 
 use crate::admin::roster_vouching::RosterRecipientAdmission;
 use crate::admin_roster_vouching_fixtures::{
@@ -80,7 +81,7 @@ fn roster_vouching_refuses_a_device_list_that_contradicts_the_local_checkpoint()
         assert_eq!(incidents.len(), 1, "{incidents:?}");
         assert_eq!(incidents[0].code, code);
         assert_eq!(incidents[0].object_id.as_deref(), Some(DAVE));
-        let pin = get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE).unwrap();
+        let pin = get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), DAVE).unwrap();
         assert!(pin.is_none());
         assert_eq!(list_user_device_chain_heads(&mut db).unwrap(), heads);
 

@@ -255,7 +255,7 @@ impl OrgReadModelReconciler {
                     has_more: page.has_more,
                 }
             }
-            Err(err @ RepoError::CorruptRow { .. }) => ReconcileEvent::BindingCorruption(err),
+            Err(err @ RepoError::CorruptRow(_)) => ReconcileEvent::BindingCorruption(err),
             Err(err) => return Err(SyncError::Repo(err)),
         };
         match transition_reconcile(self.state.clone(), event)? {
@@ -327,21 +327,17 @@ where
 pub(crate) fn is_presentation_access_denied(err: &SyncError) -> bool {
     matches!(
         err,
-        SyncError::HttpStatus {
-            status: 403 | 404,
-            code: Some(code),
-            ..
-        } if code == ORGANIZATION_PRESENTATION_ACCESS_DENIED_CODE
+        SyncError::HttpStatus(http)
+            if matches!(http.status, 403 | 404)
+                && http.code.as_deref() == Some(ORGANIZATION_PRESENTATION_ACCESS_DENIED_CODE)
     )
 }
 
 fn is_invalid_cursor_error(err: &SyncError) -> bool {
     matches!(
         err,
-        SyncError::HttpStatus {
-            status: 400,
-            code: Some(code),
-            ..
-        } if code == ORGANIZATION_READ_MODEL_CURSOR_INVALID_CODE
+        SyncError::HttpStatus(http)
+            if http.status == 400
+                && http.code.as_deref() == Some(ORGANIZATION_READ_MODEL_CURSOR_INVALID_CODE)
     )
 }

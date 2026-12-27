@@ -207,9 +207,9 @@ where
 {
     let behind = || SyncError::RecipientBehind(Recipient::User(enrollment.user_id.clone()));
     let answer = match client.get_json("/auth/device-state/keys", true) {
-        Err(SyncError::HttpStatus {
-            status: 403 | 404, ..
-        }) => return Err(behind()),
+        Err(SyncError::HttpStatus(http)) if matches!(http.status, 403 | 404) => {
+            return Err(behind());
+        }
         answer => answer?,
     };
     let device = decode_enrollment_keys(enrollment)?;

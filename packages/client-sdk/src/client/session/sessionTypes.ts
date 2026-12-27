@@ -1,4 +1,9 @@
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
+import type {
+  AccountDeletionStatus,
+  DeleteAccountInput,
+  DeleteAccountResult,
+} from "./accountDeletion";
 import type { SessionRegistrationRefusal } from "./sessionIdentityTrust";
 
 export type { SessionRegistrationRefusal } from "./sessionIdentityTrust";
@@ -252,6 +257,8 @@ export interface Session {
     options?: CreateOrganizationOptions,
   ): Promise<SessionCreateOrganizationResult | null>;
   destroySession(sessionId: string): Promise<boolean>;
+  deleteAccount(input?: DeleteAccountInput): Promise<DeleteAccountResult>;
+  getAccountDeletionStatus(): Promise<AccountDeletionStatus>;
   listSessions(): Promise<UserSession[]>;
   /**
    * Signs in. An identity with two-factor turned on needs `twoFactor`, or a

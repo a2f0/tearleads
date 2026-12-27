@@ -137,22 +137,8 @@ fn remote_org_roster_mutations_hide_unverified_leave_requests() {
     stored_with_extra["extraWireField"] = json!("kept-by-directory-lane");
     let verified_json = stored_with_extra.to_string();
     seed_directory_with_leave_request(&host, &members_hash, &verified_json);
-    {
-        let mut storage = HostStoragePort::new(&host);
-        save_leave_request_check(
-            &mut storage,
-            &LeaveRequestCheck {
-                organization_id: ORG_ID,
-                user_id: BOB_ID,
-                request: &verified_json,
-                members_state_hash: &members_hash,
-                identity_trust_domain: API,
-                device_chain_version: Some(1),
-                genuine: true,
-            },
-        )
-        .unwrap();
-    }
+    let fp = "a".repeat(64);
+    seed_leave_check(&host, &members_hash, &verified_json, &fp);
     assert_eq!(
         run_roster_mutation(&host, &mut state, &update_profile, &forged)["requestedAt"],
         "2026-04-01T12:00:00.000Z"
@@ -177,34 +163,43 @@ fn has_slice_invalidation(result: &Value, slice: &str) -> bool {
     })
 }
 
+fn seed_leave_check(
+    host: &crate::test_host::NativeCallbackHost,
+    members_hash: &str,
+    request: &str,
+    fp: &str,
+) {
+    let mut storage = HostStoragePort::new(host);
+    save_leave_request_check(
+        &mut storage,
+        &LeaveRequestCheck {
+            organization_id: ORG_ID,
+            user_id: BOB_ID,
+            request,
+            members_state_hash: members_hash,
+            identity_trust_domain: API,
+            root_signing_key_fingerprint: Some(fp),
+            root_recovery_key_fingerprint: Some(fp),
+            device_chain_version: Some(1),
+            genuine: true,
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 fn trust_epoch_advance_requeues_leave_request_checks_and_invalidates_org_manager() {
     let (host, mut state) = setup_sync(true);
     let members_hash = "c".repeat(64);
     let req_json = sample_leave_request("2026-04-01T12:00:00.000Z").to_string();
     seed_directory_with_leave_request(&host, &members_hash, &req_json);
-    {
-        let mut storage = HostStoragePort::new(&host);
-        save_leave_request_check(
-            &mut storage,
-            &LeaveRequestCheck {
-                organization_id: ORG_ID,
-                user_id: BOB_ID,
-                request: &req_json,
-                members_state_hash: &members_hash,
-                identity_trust_domain: API,
-                device_chain_version: Some(1),
-                genuine: true,
-            },
-        )
-        .unwrap();
-    }
+    let fp = "a".repeat(64);
+    seed_leave_check(&host, &members_hash, &req_json, &fp);
     // Initial step records the starting trust epoch with nothing unchecked.
     let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
     assert!(!has_slice_invalidation(&step1, "org-manager"));
 
     // Another verified read advances BOB's device chain checkpoint and bumps trust_epoch.
-    let fp = "a".repeat(64);
     exec_sql(
         &host,
         r#"INSERT INTO "user_device_chain_checkpoints"

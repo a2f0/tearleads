@@ -20,6 +20,10 @@ import {
   createUserRoot,
   UserDeviceChainFixture,
 } from "./userDeviceState.testFixtures";
+import {
+  createHeadroomStateHashes,
+  createRetiredDevicesFixture,
+} from "./userDeviceStateScenario.testFixtures";
 import { activeUserDevices } from "./userDeviceStateTransition";
 import { unwrapUserKeyEpochSecret } from "./userKeyEnvelopes";
 import {
@@ -266,15 +270,11 @@ test("root recovers into reserved headroom after a compromised device hits devic
   const [template] = base.devices;
   if (!template) throw new Error("missing device");
 
-  const retired = Array.from(
-    { length: MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES - base.devices.length },
-    (_, index) => ({
-      ...template,
-      deviceId: crypto.randomUUID(),
-      signingKeyFingerprint: `a${index.toString(16).padStart(63, "0")}`,
-      encapsulationKeyFingerprint: `b${index.toString(16).padStart(63, "0")}`,
-      removedVersion: 1,
-    }),
+  const retired = createRetiredDevicesFixture(
+    template,
+    MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES - base.devices.length,
+    "a",
+    "b",
   );
   chain.progress = {
     ...base,
@@ -282,12 +282,10 @@ test("root recovers into reserved headroom after a compromised device hits devic
       ...base.head,
       version: MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION,
     },
-    stateHashes: Array.from(
-      { length: MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION },
-      (_, index) =>
-        index === MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION - 1
-          ? (base.stateHashes[0] ?? "c".repeat(64))
-          : `d${index.toString(16).padStart(63, "0")}`,
+    stateHashes: createHeadroomStateHashes(
+      MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION,
+      base.stateHashes[0] ?? "c".repeat(64),
+      "d",
     ),
     devices: [...retired, ...base.devices],
   };

@@ -9,16 +9,18 @@ use tearleads_client::repos::attachments::{
 use zeroize::Zeroizing;
 
 use crate::blobs::BlobStorePort;
+use crate::sync::SyncError;
 use crate::sync::attachments::{
     BlobAttachmentSummaryWire, DocumentAttachmentSlotIntent, HydrateAttachmentsInput,
-    hydrate_document_attachments, list_document_attachments as list_remote_document_attachments,
+    hydrate_document_attachments_with_authorizations,
+    list_document_attachments as list_remote_document_attachments,
 };
 use crate::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use crate::sync::http::SyncHttpClient;
 
 use super::SeedError;
 use super::documents::{
-    PreparedAttachment, SeedDocument, append_note_addition, pending_file_addition,
+    PreparedAttachment, SeedDocument, append_note_addition, pending_file_addition_with_row_ids,
 };
 use super::ordered_json::OrderedFields;
 use super::spec::{SeedFileAddition, SeedNoteAddition};
@@ -101,6 +103,57 @@ where
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
+    verify_document_attachments_online_with_resolver(
+        storage,
+        blob_store,
+        sync_client,
+        crypto,
+        local_id,
+        document_id,
+        organization_id,
+        fixture_key,
+        prepared,
+        document_authorization,
+        |_manifest_hash| Ok(document_authorization.clone()),
+        signer_public_keys,
+        container_keks_by_epoch_id,
+        now_iso,
+    )
+}
+
+/// Variant of [`verify_document_attachments_online`] that resolves a
+/// per-binding [`DocumentWriteAuthorizationEvidence`] by each binding's cited
+/// `document_manifest_hash`, supporting documents whose attachments were bound
+/// prior to subsequent link-set epochs (e.g. `linkedDocuments`).
+///
+/// # Errors
+/// Returns [`SeedError`] on missing binding, authorization lookup failure,
+/// signature/decryption refusal, or byte mismatch.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_document_attachments_online_with_resolver<S, B, H, K, C, F>(
+    storage: &mut S,
+    blob_store: &mut B,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    local_id: &str,
+    document_id: &str,
+    organization_id: &str,
+    fixture_key: &str,
+    prepared: &[PreparedAttachment],
+    document_authorization: &DocumentWriteAuthorizationEvidence,
+    resolve_authorization: F,
+    signer_public_keys: &crate::sync::WriterKeyMap,
+    container_keks_by_epoch_id: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    now_iso: &str,
+) -> Result<u64, SeedError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    F: FnMut(&str) -> Result<DocumentWriteAuthorizationEvidence, SyncError>,
+{
     let slots: Vec<DocumentAttachmentSlotIntent> = prepared
         .iter()
         .map(|att| DocumentAttachmentSlotIntent {
@@ -123,7 +176,7 @@ where
             }),
     );
     let mut rejected = StringSet::new();
-    let _ = hydrate_document_attachments(
+    let _ = hydrate_document_attachments_with_authorizations(
         storage,
         sync_client,
         blob_store,
@@ -140,6 +193,7 @@ where
             rejected_served_bindings: &mut rejected,
             now_iso,
         },
+        resolve_authorization,
     )?;
 
     let remote_bindings = list_remote_document_attachments(sync_client, document_id)?;
@@ -188,6 +242,7 @@ pub(super) fn apply_expected_note_additions(
 pub(super) fn apply_expected_file_additions(
     base: &SeedDocument,
     additions: &[SeedFileAddition],
+    relative_row_keys: &[String],
 ) -> SeedDocument {
     let mut expected = base.clone();
     let mut fields: StringMap<String> = expected
@@ -202,9 +257,18 @@ pub(super) fn apply_expected_file_additions(
         .into_iter()
         .map(|r| StringMap::from_pairs(r.iter().map(|(k, v)| (k.to_owned(), v.to_owned()))))
         .collect();
+    let empty_ids = StringSet::new();
     for (idx, add) in additions.iter().enumerate() {
         let later = additions.get(idx + 1..).unwrap_or(&[]);
-        if let Some(pending) = pending_file_addition(&fields, &rows, add, later) {
+        if let Some(pending) = pending_file_addition_with_row_ids(
+            &fields,
+            &rows,
+            &empty_ids,
+            &[],
+            add,
+            later,
+            relative_row_keys,
+        ) {
             for (k, v) in pending.fields.iter() {
                 fields.insert(k.to_owned(), v.to_owned());
             }

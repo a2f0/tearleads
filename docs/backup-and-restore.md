@@ -105,9 +105,17 @@ by anybody who gets hold of it.
    Backup**.
 3. When the app reports success, select **Reload App** to reopen the restored
    database and rebuild the local views.
-4. Sign in, if the app asks for it. On a device that has never signed in,
-   Explorer opens on a new, empty folder until then. The restored folders are
-   under the other **/** in its sidebar. The app says so after the restore.
+4. Sign in, if the app asks for it. An honest backup carries the user's
+   ML-DSA-87-signed root creation statement (`personal_root_proofs`), so a new
+   device that has unlocked the same identity verifies the personal root offline
+   and opens Explorer directly on the restored folders before its first sign-in.
+   If the backup lacks a verifiable personal-root proof (for example, an older
+   file or a personal organization this device has already replaced), Explorer
+   opens on a new, empty folder until sign-in, and the app says so after the
+   restore. A device that has already recorded a replacement keeps that fence
+   (`superseded_container_bindings`) when restoring an older backup; a
+   brand-new device restoring a pre-replacement backup cannot know about the
+   replacement until its first sign-in.
 
 Selecting a file reads only its 56-byte header to check format, version, and
 whether a password is required. During restore, the SDK authenticates every
@@ -132,11 +140,23 @@ it:
   checkpoints. Until then the device opens and edits the notes that it holds,
   but it shares nothing and changes no group.
 - **How far the server had got:** see [below](#how-far-the-server-had-got).
-- **Which root folder is the user's:** new notes go there. The device keeps what
-  it knows itself. If it has never signed in, or if the file lacks the root folder
-  of the user's personal organization, it makes a new folder until the next
-  sign-in. The content then moves to the real one. A note in it is sent when the
-  user has confirmed its new place.
+- **Which root folder is the user's:** new notes go there. Cached
+  `verified_session_roots` bindings are device-local: exports leave them out,
+  any `verified_session_roots` rows inside a backup file are ignored, and a
+  device that has already synced keeps its own verified pins on restore (so
+  shared-organization root pins are never weakened). Instead, a backup carries
+  the user's ML-DSA-87-signed epoch-1 `container.create` statement
+  (`personal_root_proofs`), merged on restore: on a device that has already
+  signed in, an older or tampered file never removes a valid proof this device
+  already holds (before first sign-in, an existing proof is kept whenever the
+  file lacks one). The engine cryptographically verifies each proof offline
+  against the unlocked local identity's own root signing public key. Upgraded
+  installs backfill `personal_root_proofs` from stored verified manifests or one
+  background root check. If no valid proof matches (or the file lacks the
+  personal root folder), a new device opens a new local folder until the next
+  sign-in verifies the root from the server.
+  The content then moves to the real one. A note in it is sent when the user has
+  confirmed its new place.
 - **Whom the user has checked:** a file can bring the identities of other people,
   but not that the user has verified them. On a new device the user opens their
   [identity links](./glossary/principals.md#identity-link) again. The sign-in

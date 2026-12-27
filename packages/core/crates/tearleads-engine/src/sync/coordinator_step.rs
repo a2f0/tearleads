@@ -6,8 +6,9 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketFrame,
     WebSocketPort,
 };
+use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::{
-    find_document_by_server_id, list_document_container_links,
+    DocumentSyncFailure, find_document_by_server_id, get_document, list_document_container_links,
 };
 use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
 use tearleads_core::canonical::StringSet;
@@ -24,7 +25,7 @@ use super::realtime::RealtimeEffects;
 
 /// The documents `d` whose edits may be sent. Those that were refused wait until a
 /// listing gives their user "write" again. It is unsigned, but this only asks.
-const MAY_BE_SENT: &str = "(COALESCE(d.sync_failure_code, '') = ''
+const MAY_BE_SENT: &str = "(COALESCE(d.sync_failure_code, '') IN ('', 'blob_bytes_missing')
                        OR (d.sync_failure_code = 'write_access_denied'
                            AND d.effective_access_level IN ('write', 'admin')))";
 
@@ -50,6 +51,7 @@ impl SyncEngine {
         self.pause_gate.clear_parked();
         self.lane_failures.clear();
         self.purge_hint_document_ids.clear();
+        self.attachment_repair_document_ids.clear();
         self.restored_document_lane_ids.clear();
         self.held_citations.bundles.clear();
         self.held_citations.kek_levels.clear();
@@ -354,8 +356,7 @@ impl SyncEngine {
                 }
             }
         }
-        self.record_purge_hints(&effects.purge_hint_document_ids);
-        Ok(())
+        self.apply_post_sync_realtime_effects(storage, &app_kind, effects)
     }
 
     /// Updates cached un-clearable fenced fallback generations from a completed root crawl.
@@ -376,8 +377,7 @@ impl SyncEngine {
         )
     }
 
-    /// Enqueues durable locally authored outbound writes (queued history updates
-    /// and pending attachment uploads) without issuing read-only discovery probes.
+    /// Enqueues durable outbound writes and requested attachment repairs.
     pub fn enqueue_durable_outbound_syncs<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -432,6 +432,7 @@ impl SyncEngine {
             }
         }
         self.enqueue_pending_attachments(storage, app_kind, limit);
+        self.enqueue_requested_attachment_repairs(storage, app_kind, limit);
     }
 
     /// Enqueues durable pending attachment uploads for documents whose writes may
@@ -469,8 +470,9 @@ impl SyncEngine {
         }
     }
 
-    /// Requests attachment sync when a document just recovered from
-    /// `write_access_denied` back to a clean synced state with pending uploads.
+    /// Requests attachment sync when a document recovered from
+    /// `write_access_denied` with pending uploads, or still holds
+    /// `blob_bytes_missing` so hydration can reconcile removed/rebound slots.
     ///
     /// # Errors
     /// Returns [`SyncError`] if local SQLite lookups fail.
@@ -481,18 +483,15 @@ impl SyncEngine {
         local_id: &str,
         document_id: &str,
     ) -> Result<(), SyncError> {
-        let recovered =
-            tearleads_client::repos::documents::get_document(storage, app_kind, local_id)?
-                .is_some_and(|rec| {
-                    matches!(
-                        rec.sync_failure,
-                        tearleads_client::repos::documents::DocumentSyncFailure::None
-                    ) && rec.document_id.as_deref() == Some(document_id)
-                });
-        if recovered
-            && !tearleads_client::repos::attachments::list_pending_attachments(storage, local_id)?
-                .is_empty()
-        {
+        let Some(rec) = get_document(storage, app_kind, local_id)?
+            .filter(|rec| rec.document_id.as_deref() == Some(document_id))
+        else {
+            return Ok(());
+        };
+        let needs_wake = rec.sync_failure.is_blob_bytes_missing()
+            || (matches!(rec.sync_failure, DocumentSyncFailure::None)
+                && !list_pending_attachments(storage, local_id)?.is_empty());
+        if needs_wake {
             self.request_attachment_sync(local_id.to_owned(), document_id.to_owned());
         }
         Ok(())

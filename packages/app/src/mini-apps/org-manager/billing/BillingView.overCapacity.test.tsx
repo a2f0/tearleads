@@ -4,6 +4,10 @@ import type {
   SyncSubscriptionOption,
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  createBillingViewFixture,
+  createBillingViewProps,
+} from "../../../../test/helpers/org-manager/billingFixtures";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import {
   getOrgManagerPeriodEndsLabel,
@@ -44,57 +48,27 @@ const OPTIONS: SyncSubscriptionOption[] = [
   },
 ];
 
-const BASE_VIEW: OrganizationBillingView = {
+const BASE_VIEW = createBillingViewFixture({
   status: "trialing",
   canSync: true,
   isLocal: false,
   isTrialing: true,
-  isActive: false,
   trialDaysRemaining: 3,
   trialEndsAtMs: Date.UTC(2026, 7, 3),
-  currentPeriodStartsAtMs: null,
-  currentPeriodEndsAtMs: null,
   seatCount: 10,
   assignedSeatCount: 10,
   currentUserHasSyncSeat: true,
-  syncSeatUnavailable: false,
-  pendingSeatCount: null,
-  canCancelDirectly: false,
-  subscriptionSource: null,
-  needsAttention: false,
-};
+});
 
 const PROPS: BillingViewProps & { readonly view: OrganizationBillingView } = {
+  ...createBillingViewProps({
+    purchaseAvailable: true,
+    canSubscribe: true,
+    minimumSeatCount: 11,
+    options: OPTIONS,
+  }),
   view: BASE_VIEW,
-  loading: false,
-  error: null,
-  isOrgAdmin: true,
-  purchaseAvailable: true,
-  restoreAvailable: false,
-  canSubscribe: true,
-  minimumSeatCount: 11,
-  options: OPTIONS,
-  managementUrl: null,
-  busy: null,
-  activationPending: false,
-  actionError: null,
-  actionErrorIsOptionsError: false,
-  optionsRetryAvailable: false,
-  onManageSubscription: () => undefined,
-  onStartTrial: () => undefined,
-  onSubscribe: () => undefined,
-  onRestore: () => undefined,
-  onRetryOptions: () => undefined,
 };
-
-test("native options explain when the roster exceeds every tier", () => {
-  const view = render(<BillingView {...PROPS} />);
-
-  expect(
-    view.getByText(ORG_MANAGER_LABELS.billingCheckoutOverCapacity),
-  ).toBeDefined();
-  expect(view.queryByText(ORG_MANAGER_LABELS.billingNoOptions)).toBeNull();
-});
 
 function activePlanProps(
   seatCount: number,
@@ -117,6 +91,25 @@ function activePlanProps(
   };
 }
 
+function expectButtonDisabled(
+  view: ReturnType<typeof render>,
+  name: string,
+  disabled: boolean,
+): void {
+  expect(
+    (view.getByRole("button", { name }) as HTMLButtonElement).disabled,
+  ).toBe(disabled);
+}
+
+test("native options explain when the roster exceeds every tier", () => {
+  const view = render(<BillingView {...PROPS} />);
+
+  expect(
+    view.getByText(ORG_MANAGER_LABELS.billingCheckoutOverCapacity),
+  ).toBeDefined();
+  expect(view.queryByText(ORG_MANAGER_LABELS.billingNoOptions)).toBeNull();
+});
+
 test("an active native subscription renders a plan switcher", () => {
   const chosen: string[] = [];
   const view = render(
@@ -126,13 +119,7 @@ test("an active native subscription renders a plan switcher", () => {
     />,
   );
 
-  expect(
-    (
-      view.getByRole("button", {
-        name: ORG_MANAGER_LABELS.billingCurrentPlan,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
+  expectButtonDisabled(view, ORG_MANAGER_LABELS.billingCurrentPlan, true);
   expect(view.queryByText(ORG_MANAGER_LABELS.billingSubscribe)).toBeNull();
   const [firstUpgrade] = view.getAllByRole("button", {
     name: ORG_MANAGER_LABELS.billingUpgradePlan,
@@ -160,39 +147,15 @@ test("a non-tier capacity does not masquerade as a current plan", () => {
 test("a deferred downgrade stays scheduled while the paid tier is current", () => {
   const view = render(<BillingView {...activePlanProps(5, 1)} />);
 
-  expect(
-    (
-      view.getByRole("button", {
-        name: ORG_MANAGER_LABELS.billingPlanScheduled,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  expect(
-    (
-      view.getByRole("button", {
-        name: ORG_MANAGER_LABELS.billingUpgradePlan,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(false);
-  expect(
-    (
-      view.getByRole("button", {
-        name: ORG_MANAGER_LABELS.billingCurrentPlan,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
+  expectButtonDisabled(view, ORG_MANAGER_LABELS.billingPlanScheduled, true);
+  expectButtonDisabled(view, ORG_MANAGER_LABELS.billingUpgradePlan, false);
+  expectButtonDisabled(view, ORG_MANAGER_LABELS.billingCurrentPlan, true);
 });
 
 test("an immediate upgrade waits for its effective event", () => {
   const view = render(<BillingView {...activePlanProps(1, 5)} />);
 
-  expect(
-    (
-      view.getByRole("button", {
-        name: ORG_MANAGER_LABELS.billingPlanUpdating,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
+  expectButtonDisabled(view, ORG_MANAGER_LABELS.billingPlanUpdating, true);
 });
 
 test("a scheduled tier below the roster stays visible as a conflict", () => {
@@ -203,20 +166,8 @@ test("a scheduled tier below the roster stays visible as a conflict", () => {
   expect(
     view.getByText(ORG_MANAGER_LABELS.billingPlanScheduledCapacityConflict),
   ).toBeDefined();
-  expect(
-    (
-      view.getByRole("button", {
-        name: ORG_MANAGER_LABELS.billingCurrentPlan,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  expect(
-    (
-      view.getByRole("button", {
-        name: ORG_MANAGER_LABELS.billingUpgradePlan,
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(false);
+  expectButtonDisabled(view, ORG_MANAGER_LABELS.billingCurrentPlan, true);
+  expectButtonDisabled(view, ORG_MANAGER_LABELS.billingUpgradePlan, false);
 });
 
 test("an active subscription shows current seat usage and its period end", () => {
@@ -285,22 +236,7 @@ test("an active user without a seat sees the seat-specific sync state", () => {
 
 test("a local organization shows no seats or period date", () => {
   const view = render(
-    <BillingView
-      {...PROPS}
-      view={{
-        ...BASE_VIEW,
-        assignedSeatCount: 0,
-        canSync: false,
-        currentUserHasSyncSeat: false,
-        isLocal: true,
-        isTrialing: false,
-        needsAttention: false,
-        seatCount: 0,
-        status: "local",
-        trialDaysRemaining: null,
-        trialEndsAtMs: null,
-      }}
-    />,
+    <BillingView {...PROPS} view={createBillingViewFixture()} />,
   );
 
   expect(view.queryByText(/licensed seat/)).toBeNull();

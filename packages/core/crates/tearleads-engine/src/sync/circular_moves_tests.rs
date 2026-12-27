@@ -176,7 +176,7 @@ fn a_circle_in_kept_copies_is_read_from_the_server_first() {
         status_resp(503, &json!({ "error": "unavailable" }))
     });
     assert!(
-        matches!(refused, Err(SyncError::HttpStatus { status: 503, .. })),
+        matches!(refused, Err(SyncError::HttpStatus(ref http)) if http.status == 503),
         "{refused:?}"
     );
     assert_eq!(circle.parent_of("ctr-child").as_deref(), Some("ctr-dest"));

@@ -27,6 +27,7 @@ import {
 } from "./autoAuthentication";
 import { IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE } from "./identityAcknowledgmentMismatch";
 import {
+  ACCOUNT_DELETED_MESSAGE,
   ACCOUNT_SUSPENDED_MESSAGE,
   describeAuthenticationFailure,
   SIGN_IN_DATABASE_UNAVAILABLE_MESSAGE,
@@ -313,6 +314,14 @@ test("a suspended account, and a local database that will not open, are named in
       expect(await view.result.current.authenticate()).toBe(false);
     });
     expect(view.result.current.error).toBe(ACCOUNT_SUSPENDED_MESSAGE);
+
+    refusal.error = Object.assign(new Error("This account has been deleted."), {
+      name: "AccountDeletedError",
+    });
+    await act(async () => {
+      expect(await view.result.current.authenticate()).toBe(false);
+    });
+    expect(view.result.current.error).toBe(ACCOUNT_DELETED_MESSAGE);
 
     // What the provider throws when the database a sign-in needs stays shut.
     refusal.error = new CryptoSessionProvider.SignInDatabaseUnavailableError(

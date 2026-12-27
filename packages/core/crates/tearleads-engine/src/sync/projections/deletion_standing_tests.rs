@@ -240,7 +240,7 @@ fn the_grant_stays_if_the_later_state_cannot_be_read() {
     let (checked, _) = check(&mut world, &proof, Some(&team));
     let err = checked.unwrap_err();
     assert!(
-        matches!(err, SyncError::HttpStatus { status: 403, .. }),
+        matches!(err, SyncError::HttpStatus(ref http) if http.status == 403),
         "{err:?}"
     );
 }

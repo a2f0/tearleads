@@ -73,7 +73,8 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         request: RemoteContainerMutationRequest,
     ) -> Result<RemoteContainerMutationResponse, Self::Error> {
-        let decoded = decode_remote_container_mutation_request(&request)?;
+        let decoded =
+            decode_remote_container_mutation_request(&request, self.state.open_root_identity())?;
         let raw = start_container_mutation_decoded_raw(
             self.host,
             self.state,
@@ -90,7 +91,8 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         request: RemoteAuthWorkflowRequest,
     ) -> Result<RemoteAuthWorkflowResponse, Self::Error> {
-        let parsed = decode_remote_auth_workflow_request(&request)?;
+        let parsed =
+            decode_remote_auth_workflow_request(&request, self.state.open_root_identity())?;
         let raw = start_auth_spec_raw(
             self.host,
             self.state,
@@ -107,7 +109,8 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         request: RemoteOrgWorkflowRequest,
     ) -> Result<RemoteOrgWorkflowResponse, Self::Error> {
-        let decoded = decode_remote_org_workflow_request(&request)?;
+        let decoded =
+            decode_remote_org_workflow_request(&request, self.state.open_root_identity())?;
         let raw = start_org_workflow_decoded_raw(
             self.host,
             self.state,

@@ -145,7 +145,7 @@ where
         now_iso,
     ) {
         Ok(proj) => proj,
-        Err(SyncError::HttpStatus { status: 403, .. }) => {
+        Err(SyncError::HttpStatus(http)) if http.status == 403 => {
             record_adopt_failure(
                 storage,
                 app_kind,

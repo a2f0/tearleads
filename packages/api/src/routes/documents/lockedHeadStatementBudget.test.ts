@@ -1,84 +1,57 @@
 import { expect, test } from "bun:test";
-import {
-  db,
-  getDefaultApiDatabaseKind,
-  withDatabaseStatementCounter,
-} from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
+import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
-import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  linkDocumentToChild,
+  rootDocumentWithChild,
 } from "../../../test/helpers/documentLinkMutation";
-import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
+  countDatabaseStatements,
+  postDocumentRoute,
+} from "../../../test/helpers/documents/routeFixtures";
 import { getCurrentAccessManifestHead } from "../../access/read/accessManifestStore";
 import { listDocumentsCurrentlyLinkedToContainers } from "../../access/read/currentDocumentLinks";
-import { routeApp } from "../../routeApp";
-
-function post(token: string, path: string, body: unknown) {
-  return routeApp.request(path, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-}
 
 test.each(["link", "unlink"] as const)(
   "%s reuses the rows selected by its unchanged head lock plan",
   async (operation) => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
-    const child = await createChildContainer({ parent: root, signer: owner });
-    const document = await createDocument({ owner, root });
-    const link = await buildDocumentLinkRequest({
+    const {
       child,
       createdDocument: document,
       owner,
       root,
-    });
-    let request = link;
-    if (operation === "unlink") {
-      const response = await post(
-        owner.token,
-        `/documents/${document.id}/link`,
-        link,
-      );
-      expect(response.status, await response.clone().text()).toBe(200);
-      const body = await response.json();
-      invariant(
-        isDocumentLinkSetMutationResponse(body),
-        "expected link response",
-      );
-      request = await buildDocumentUnlinkRequest({
-        child,
-        linkedDocument: withDocumentMutationArtifacts(link, body),
-        owner,
-        root,
-      });
-    }
-    const counter = { statements: 0 };
-    const response = await withDatabaseStatementCounter(counter, () =>
-      post(owner.token, `/documents/${document.id}/${operation}`, request),
+    } = await rootDocumentWithChild();
+    const request =
+      operation === "unlink"
+        ? await buildDocumentUnlinkRequest({
+            child,
+            linkedDocument: (
+              await linkDocumentToChild({
+                child,
+                createdDocument: document,
+                owner,
+                root,
+              })
+            ).linkedDocument,
+            owner,
+            root,
+          })
+        : await buildDocumentLinkRequest({
+            child,
+            createdDocument: document,
+            owner,
+            root,
+          });
+    const { result: response, statements } = await countDatabaseStatements(() =>
+      postDocumentRoute(owner.token, document.id, operation, request),
     );
     expect(response.status, await response.clone().text()).toBe(200);
-    const body = await response.json();
-    invariant(
-      isDocumentLinkSetMutationResponse(body),
-      "expected mutation response",
-    );
+    const body: unknown = await response.json();
+    if (!isDocumentLinkSetMutationResponse(body)) {
+      throw new Error("Expected document link-set mutation response");
+    }
     expect(body.id).toBe(document.id);
     expect(body.manifestHash).toBe(request.expectedManifestHash);
     expect(body.targetHash).toBe(request.contentKeyBundle.targetHash);
@@ -109,12 +82,12 @@ test.each(["link", "unlink"] as const)(
     console.info(
       "locked-head-link-set",
       JSON.stringify({
-        operation,
         childFirst,
-        statements: counter.statements,
+        operation,
+        statements,
       }),
     );
-    expect(counter.statements).toBeLessThanOrEqual(
+    expect(statements).toBeLessThanOrEqual(
       (operation === "link" ? 44 : 43 - Number(childFirst)) +
         (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );

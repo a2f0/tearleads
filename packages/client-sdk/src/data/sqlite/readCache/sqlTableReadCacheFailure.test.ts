@@ -18,36 +18,30 @@ test("failed transaction statements and COMMIT timeouts invalidate sqlTableReadC
     },
   });
 
-  const cache = createSqlTableReadCache<string>("trusted_user_identity_pins");
-  const initialEpoch = readSqlTableEpoch(execSql, "trusted_user_identity_pins");
-  cache.set(execSql, initialEpoch, "user-1", "pin-1", false);
-  expect(cache.get(execSql, "user-1", false)).toEqual({
+  const cache = createSqlTableReadCache<string>("organization_founders");
+  const initialEpoch = readSqlTableEpoch(execSql, "organization_founders");
+  cache.set(execSql, initialEpoch, "org-1", "founder-1", false);
+  expect(cache.get(execSql, "org-1", false)).toEqual({
     hit: true,
-    value: "pin-1",
+    value: "founder-1",
   });
 
   // 1. A failed statement inside an open transaction bumps read-cache epochs.
   await execSql("BEGIN IMMEDIATE");
   failNext = true;
   await expect(execSql("SELECT 1")).rejects.toThrow("Timed out");
-  const afterMidTxFail = readSqlTableEpoch(
-    execSql,
-    "trusted_user_identity_pins",
-  );
+  const afterMidTxFail = readSqlTableEpoch(execSql, "organization_founders");
   expect(afterMidTxFail).toBeGreaterThan(initialEpoch);
 
   // 2. A failed/timed-out COMMIT also bumps read-cache epochs so uncommitted or
   //    uncertain transaction results cannot remain cached.
-  cache.set(execSql, afterMidTxFail, "user-1", "pin-2", false);
+  cache.set(execSql, afterMidTxFail, "org-1", "founder-2", false);
   failNext = true;
   await expect(execSql("COMMIT")).rejects.toThrow("Timed out");
-  const afterCommitFail = readSqlTableEpoch(
-    execSql,
-    "trusted_user_identity_pins",
-  );
+  const afterCommitFail = readSqlTableEpoch(execSql, "organization_founders");
   expect(afterCommitFail).toBeGreaterThan(afterMidTxFail);
   await execSql("ROLLBACK");
-  expect(cache.get(execSql, "user-1", false)).toEqual({
+  expect(cache.get(execSql, "org-1", false)).toEqual({
     epoch: expect.any(Number),
     hit: false,
   });

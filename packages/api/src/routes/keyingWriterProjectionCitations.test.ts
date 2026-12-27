@@ -1,21 +1,21 @@
 import { expect, test } from "bun:test";
 import type { VerifiedContainerKekState } from "@tearleads/crypto";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import {
   isContainerWriterProjectionResponse,
   isDocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import { authenticate } from "../../test/helpers/authenticate";
 import { buildContainerGrantRequest } from "../../test/helpers/containerGrantMutation";
+import { postJson } from "../../test/helpers/containerMutationRoutes";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
   createDocument,
+  registeredRoot,
   type StoredRootFixture,
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { moveContainer } from "../../test/helpers/keyingWriterProjectionMove";
-import { registerUser } from "../../test/helpers/registerUser";
+import { registeredUser } from "../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
   decodeServedDocumentProjection,
@@ -23,7 +23,6 @@ import {
   queryDocumentWriterProjectionRequest,
 } from "../../test/helpers/servedWriterProjection";
 import { withStoredContainerMutation } from "../../test/helpers/storedContainerMutation";
-import { routeApp } from "../routeApp";
 
 // A container manifest pins the parent manifest it was created under, and
 // that pin lags once the parent's head advances. A mutation on the child is
@@ -67,13 +66,10 @@ async function postShare(input: ShareInput): Promise<Response> {
     recipient: input.recipient,
     signer: input.signer,
   });
-  return routeApp.request(`/containers/${input.container.containerId}/share`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${input.signer.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
+  return postJson({
+    path: `/containers/${input.container.containerId}/share`,
+    request,
+    token: input.signer.token,
   });
 }
 
@@ -83,30 +79,31 @@ async function shareContainer(input: ShareInput): Promise<StoredContainer> {
   return await storedContainer(await response.json());
 }
 
-async function registerReader(): Promise<TestUser> {
-  const reader = createTestUser();
-  await registerUser(reader);
-  await authenticate(reader);
-  return reader;
+async function createParentAndChild(root: StoredRootFixture, owner: TestUser) {
+  const parent = await storedContainer(
+    await createChildContainer({ parent: root, signer: owner }),
+  );
+  const child = await storedContainer(
+    await createChildContainer({
+      parent: { bundle: parent.bundle, kekState: parent.kekState },
+      parentPath: [root.bundle],
+      signer: owner,
+    }),
+  );
+  return { child, parent };
 }
 
 async function createLineage(root: StoredRootFixture, owner: TestUser) {
-  const reader = await registerReader();
-  const secondReader = await registerReader();
+  const reader = await registeredUser();
+  const secondReader = await registeredUser();
   const rootContainer: StoredContainer = {
     bundle: root.bundle,
     containerId: root.kekState.containerId,
     kekState: root.kekState,
   };
-  const parent1 = await storedContainer(
-    await createChildContainer({ parent: root, signer: owner }),
-  );
-  const child1 = await storedContainer(
-    await createChildContainer({
-      parent: { bundle: parent1.bundle, kekState: parent1.kekState },
-      parentPath: [rootContainer.bundle],
-      signer: owner,
-    }),
+  const { child: child1, parent: parent1 } = await createParentAndChild(
+    root,
+    owner,
   );
   // The parent advances; the child's next event is committed against it.
   const parent2 = await shareContainer({
@@ -170,10 +167,7 @@ async function loadContainerProjection(
 }
 
 test("a child can be shared after its parent's head advanced", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const lineage = await createLineage(root, owner);
   expect(lineage.child2.bundle.manifestHash).not.toBe(
     lineage.child1.bundle.manifestHash,
@@ -190,20 +184,11 @@ test("a child can be shared after its parent's head advanced", async () => {
 });
 
 test("a document authored through a newer parent grant verifies from its signed citations", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const bob = await registerReader();
-  const root = await bootstrapRoot(owner);
-  const parent1 = await storedContainer(
-    await createChildContainer({ parent: root, signer: owner }),
-  );
-  const child1 = await storedContainer(
-    await createChildContainer({
-      parent: { bundle: parent1.bundle, kekState: parent1.kekState },
-      parentPath: [root.bundle],
-      signer: owner,
-    }),
+  const { owner, root } = await registeredRoot();
+  const bob = await registeredUser();
+  const { child: child1, parent: parent1 } = await createParentAndChild(
+    root,
+    owner,
   );
   const parent2 = await shareContainer({
     accessLevel: "write",
@@ -243,7 +228,7 @@ test("a document authored through a newer parent grant verifies from its signed 
     history: [parent1.bundle],
     parentKekState: root.kekState,
     path: [root.bundle],
-    recipient: await registerReader(),
+    recipient: await registeredUser(),
     signer: owner,
   });
   const response = await queryDocumentWriterProjectionRequest(
@@ -265,20 +250,8 @@ test("a document authored through a newer parent grant verifies from its signed 
 });
 
 test("POST /containers/:containerId/share refuses a path that does not start at a root", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const parent = await storedContainer(
-    await createChildContainer({ parent: root, signer: owner }),
-  );
-  const child = await storedContainer(
-    await createChildContainer({
-      parent: { bundle: parent.bundle, kekState: parent.kekState },
-      parentPath: [root.bundle],
-      signer: owner,
-    }),
-  );
+  const { owner, root } = await registeredRoot();
+  const { child, parent } = await createParentAndChild(root, owner);
 
   // Every element is a current head and every edge matches, so only the
   // missing root distinguishes this path from a valid one. Accepting it
@@ -287,7 +260,7 @@ test("POST /containers/:containerId/share refuses a path that does not start at 
     container: child,
     parentKekState: parent.kekState,
     path: [parent.bundle],
-    recipient: await registerReader(),
+    recipient: await registeredUser(),
     signer: owner,
   });
 
@@ -296,10 +269,7 @@ test("POST /containers/:containerId/share refuses a path that does not start at 
 });
 
 test("POST /containers/writer-projections/query serves the ancestor heads a child event cites", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const { child1, child2, parent1, parent2, parent3, rootContainer } =
     await createLineage(root, owner);
 
@@ -317,21 +287,9 @@ test("POST /containers/writer-projections/query serves the ancestor heads a chil
 });
 
 test("a child can be moved after its parent's head advanced and its projection serves the cited source ancestors", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const reader = await registerReader();
-  const parent1 = await storedContainer(
-    await createChildContainer({ parent: root, signer: owner }),
-  );
-  const child = await storedContainer(
-    await createChildContainer({
-      parent: { bundle: parent1.bundle, kekState: parent1.kekState },
-      parentPath: [root.bundle],
-      signer: owner,
-    }),
-  );
+  const { owner, root } = await registeredRoot();
+  const reader = await registeredUser();
+  const { child, parent: parent1 } = await createParentAndChild(root, owner);
   const destination = await storedContainer(
     await createChildContainer({ parent: root, signer: owner }),
   );
@@ -378,10 +336,7 @@ test("a child can be moved after its parent's head advanced and its projection s
 });
 
 test("POST /documents/writer-projections/query serves the ancestor heads its container events cite", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const { child2, parent2, parent3, rootContainer } = await createLineage(
     root,
     owner,

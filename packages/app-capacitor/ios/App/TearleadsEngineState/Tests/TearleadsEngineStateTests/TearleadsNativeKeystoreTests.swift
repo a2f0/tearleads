@@ -3,17 +3,22 @@ import Foundation
 import XCTest
 @testable import TearleadsEngineState
 
-private final class StubKeychainStore: TearleadsKeychainStore {
+final class StubKeychainStore: TearleadsKeychainStore {
     var entries: [String: Data] = [:]
     var addCount = 0
     var simulateDuplicateRaceOnce = false
+    var readError: Error?
+    var deleteError: Error?
 
     private func slot(_ service: String, _ account: String) -> String {
         "\(service)\u{0000}\(account)"
     }
 
     func read(service: String, account: String) throws -> Data? {
-        entries[slot(service, account)]
+        if let readError {
+            throw readError
+        }
+        return entries[slot(service, account)]
     }
 
     func addIfAbsent(service: String, account: String, secret: Data) throws -> Bool {
@@ -33,6 +38,9 @@ private final class StubKeychainStore: TearleadsKeychainStore {
     }
 
     func delete(service: String, account: String) throws {
+        if let deleteError {
+            throw deleteError
+        }
         entries.removeValue(forKey: slot(service, account))
     }
 

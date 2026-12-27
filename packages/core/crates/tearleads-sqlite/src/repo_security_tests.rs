@@ -59,11 +59,8 @@ fn checkpoint_repositories_enforce_monotonicity_equivocation_and_org_ownership()
     };
     assert!(matches!(
         advance_access_manifest_checkpoint(&mut conn, &rollback),
-        Err(RepoError::RollbackDetected {
-            stored_version: 2,
-            candidate_version: 1,
-            ..
-        })
+        Err(RepoError::RollbackDetected(rb))
+            if rb.stored_version == 2 && rb.candidate_version == 1
     ));
 
     let equiv = AccessManifestCheckpoint {
@@ -72,7 +69,7 @@ fn checkpoint_repositories_enforce_monotonicity_equivocation_and_org_ownership()
     };
     assert!(matches!(
         advance_access_manifest_checkpoint(&mut conn, &equiv),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     let cp3 = AccessManifestCheckpoint {
@@ -111,7 +108,7 @@ fn checkpoint_repositories_enforce_monotonicity_equivocation_and_org_ownership()
     };
     assert!(matches!(
         record_document_purge_checkpoint(&mut conn, &evil_purge),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 }
 
@@ -146,7 +143,7 @@ fn principal_policy_checkpoints_enforce_org_ownership_and_monotonic_version() {
             "sh5",
             "2026-01-02"
         ),
-        Err(RepoError::OwnershipMismatch { .. })
+        Err(RepoError::OwnershipMismatch(_))
     ));
     assert!(matches!(
         advance_principal_policy_checkpoint(
@@ -158,7 +155,7 @@ fn principal_policy_checkpoints_enforce_org_ownership_and_monotonic_version() {
             "sh3",
             "2026-01-02"
         ),
-        Err(RepoError::RollbackDetected { .. })
+        Err(RepoError::RollbackDetected(_))
     ));
     assert!(matches!(
         advance_principal_policy_checkpoint(
@@ -170,7 +167,7 @@ fn principal_policy_checkpoints_enforce_org_ownership_and_monotonic_version() {
             "sh4-evil",
             "2026-01-02"
         ),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 }
 
@@ -189,7 +186,7 @@ fn principal_policy_owner_only_promotion_and_corrupt_row_guard() {
             "sh1",
             "2026-01-01"
         ),
-        Err(RepoError::OwnershipMismatch { .. })
+        Err(RepoError::OwnershipMismatch(_))
     ));
     let promoted = advance_principal_policy_checkpoint(
         &mut conn,
@@ -224,10 +221,7 @@ fn principal_policy_owner_only_promotion_and_corrupt_row_guard() {
     .unwrap();
     assert!(matches!(
         get_principal_policy_checkpoint(&mut conn, "group", "g-corrupt"),
-        Err(RepoError::CorruptRow {
-            table: "principal_policy_checkpoints",
-            ..
-        })
+        Err(RepoError::CorruptRow(row)) if row.table == "principal_policy_checkpoints"
     ));
 }
 
@@ -274,7 +268,7 @@ fn identity_pins_device_chains_founders_retirements_and_incidents_enforce_anchor
                 ..pin
             }
         ),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     let dc = UserDeviceChainCheckpoint {
@@ -295,7 +289,7 @@ fn identity_pins_device_chains_founders_retirements_and_incidents_enforce_anchor
                 ..dc.clone()
             }
         ),
-        Err(RepoError::RollbackDetected { .. })
+        Err(RepoError::RollbackDetected(_))
     ));
     assert!(matches!(
         advance_user_device_chain_checkpoint(
@@ -305,7 +299,7 @@ fn identity_pins_device_chains_founders_retirements_and_incidents_enforce_anchor
                 ..dc
             }
         ),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     let founder = OrganizationFounderPin {
@@ -323,7 +317,7 @@ fn identity_pins_device_chains_founders_retirements_and_incidents_enforce_anchor
                 ..founder
             }
         ),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     assert!(!is_principal_grant_retired(&mut conn, "org-1", "c-1", "p-1", "sh-1").unwrap());

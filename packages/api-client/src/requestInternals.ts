@@ -20,6 +20,7 @@ import {
 } from "@tearleads/validators/response";
 import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
 import {
+  blockingOrganizationIdsField,
   peerFrontiersField,
   type RequestFailureHints,
   stalePrincipalHeadsField,
@@ -155,6 +156,7 @@ function parsedErrorResponseDescription(
     code,
     detail: error.length === 0 ? "" : `: ${error}`,
     error: error.length === 0 ? null : error,
+    ...blockingOrganizationIdsField(value, schema),
     ...stalePrincipalHeadsField(value, schema),
     ...peerFrontiersField(value, schema),
     ...systemSlotTakenField(value, schema),

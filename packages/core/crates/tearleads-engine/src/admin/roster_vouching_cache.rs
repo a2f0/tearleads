@@ -6,17 +6,15 @@ use std::sync::Arc;
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
-    upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, get_effective_user_identity_pin,
+    upsert_org_observed_identity_pin,
 };
 use tearleads_client::repos::org_anchors::OrganizationFounderPin;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::{ArtifactSigner, StringMap, StringSet, parse_artifact_signer};
 use tearleads_core::identity::user_identity_bundle_fingerprint;
-use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
-use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
 use super::http::AdminHttpClient;
 use super::policy_signer_identities::{authorizing_projection, external_authority_projections};
@@ -36,6 +34,7 @@ use crate::sync::principal_sync::PrincipalPolicySignerKey;
 #[derive(Debug, Clone)]
 pub(super) struct StagedAdmissionCache {
     api_origin: String,
+    organization_id: String,
     now_iso: String,
     durable_pins: StringMap<Option<TrustedUserIdentityPin>>,
     staged_pins: StringMap<TrustedUserIdentityPin>,
@@ -44,9 +43,10 @@ pub(super) struct StagedAdmissionCache {
 }
 
 impl StagedAdmissionCache {
-    pub(super) fn new(api_origin: String, now_iso: String) -> Self {
+    pub(super) fn new(api_origin: String, organization_id: String, now_iso: String) -> Self {
         Self {
             api_origin,
+            organization_id,
             now_iso,
             durable_pins: StringMap::new(),
             staged_pins: StringMap::new(),
@@ -60,7 +60,8 @@ impl StagedAdmissionCache {
     }
 
     /// Loads `user_id`'s durable pin if present; otherwise fetches & stages it
-    /// in memory (without writing `trusted_user_identity_pins`).
+    /// in memory (without writing `trusted_user_identity_pins` or
+    /// `organization_observed_identity_pins`).
     pub(super) fn load_pin<S, H, K>(
         &mut self,
         storage: &mut S,
@@ -145,7 +146,12 @@ impl StagedAdmissionCache {
                 return Ok(Some(pin.clone()));
             }
         } else {
-            let durable = get_trusted_user_identity_pin(storage, &self.api_origin, user_id)?;
+            let durable = get_effective_user_identity_pin(
+                storage,
+                &self.api_origin,
+                Some(&self.organization_id),
+                user_id,
+            )?;
             let _ = self
                 .durable_pins
                 .insert(user_id.to_owned(), durable.clone());
@@ -208,9 +214,10 @@ impl StagedAdmissionCache {
             self.forget_staged();
             return Ok(());
         }
+        let org_id = self.organization_id.clone();
         run_in_savepoint(storage, "commit_vouched_pins", |tx| {
             for pin in &to_commit {
-                let _ = upsert_trusted_user_identity_pin(tx, pin)?;
+                let _ = upsert_org_observed_identity_pin(tx, &org_id, pin)?;
             }
             Ok(())
         })?;
@@ -224,23 +231,7 @@ impl StagedAdmissionCache {
     }
 }
 
-pub(super) fn decode_pin_root_keys(
-    pin: &TrustedUserIdentityPin,
-) -> Result<(Vec<u8>, Vec<u8>), SyncError> {
-    let signing_pk = decode_canonical_base64(&pin.signing_public_key)
-        .ok_or_else(|| SyncError::crypto("pinned signing_public_key is not canonical base64"))?;
-    let recovery_pk = decode_canonical_base64(&pin.encapsulation_public_key).ok_or_else(|| {
-        SyncError::crypto("pinned encapsulation_public_key is not canonical base64")
-    })?;
-    if signing_pk.len() != ML_DSA87_PUBLIC_KEY_BYTES
-        || recovery_pk.len() != ML_KEM1024_PUBLIC_KEY_BYTES
-    {
-        return Err(SyncError::crypto(
-            "pinned user identity keys have invalid lengths",
-        ));
-    }
-    Ok((signing_pk, recovery_pk))
-}
+pub(super) use crate::sync::executor_peer_warmup::decode_pin_public_keys as decode_pin_root_keys;
 
 /// The fingerprint of a pinned identity that identity links and signed policies name.
 ///

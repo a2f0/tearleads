@@ -11,6 +11,10 @@ import { createElement } from "react";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
+import {
+  createDocumentInfo,
+  createRemoteInfoWith,
+} from "./ExplorerDocumentInfoSections.testFixtures";
 
 const nodes = [
   {
@@ -42,44 +46,17 @@ const attributionSegments = [
   },
 ];
 
-export const documentInfo = {
-  attachments: [],
-  local: {
-    accessEpoch: 1,
-    accessStateHash: "access-state-hash",
-    containerId: "container-1",
-    documentId: "document-1",
-    documentKind: "note",
-    lastCommitLsn: "commit-1",
-    localId: "local-document-1",
-    peerPreemptionCount: 0,
-    pendingAttachmentByteLength: 0,
-    pendingAttachmentCount: 0,
-    pendingUpdateCount: 0,
-    syncFailureAttemptedAt: null,
-    syncFailureCode: null,
-    syncFailureMessage: null,
-    syncStatus: "synced" as const,
-    title: "Document",
-    updatedAt: "2026-06-20T10:00:00.000Z",
-    voidUpdateCount: 0,
-  },
-  remoteInfo: {
-    activeAttachmentBindings: [],
-    attributionRevision: 7,
-    attributionStatus: "available",
-    blameRanges: [],
-    fieldBlame: [],
-    characterBlame: {
-      writers: [],
-      totalCharacterCount: 0,
-      unattributedCharacterCount: 0,
-    },
+const baseDocumentInfo = createDocumentInfo({
+  local: { title: "Document" },
+  remoteInfo: null,
+});
+
+export const documentInfo: DocumentInfo & {
+  remoteInfo: NonNullable<DocumentInfo["remoteInfo"]>;
+} = {
+  ...baseDocumentInfo,
+  remoteInfo: createRemoteInfoWith({
     attributionSegments,
-    authorizingContainerPaths: [],
-    contentKeyEpoch: 1,
-    contentKeyTargetCount: 1,
-    contentKeyTargetHash: "content-key-target-hash",
     contributors: [
       {
         opCount: 7,
@@ -87,20 +64,8 @@ export const documentInfo = {
         writerUserId: "writer-1",
       },
     ],
-    currentManifestHash: "document-manifest-hash",
-    documentContainerManifestHistoryCount: 0,
-    documentKekTargetCount: 1,
-    documentKeyTargetHash: "document-key-target-hash",
-    documentManifestContainerPathCount: 0,
-    documentManifestHistoryCount: 0,
-    linkedContainerKeyEpochCount: 0,
-    linkedContainerManifestCount: 0,
-    linkSetManifestHash: "link-set-manifest-hash",
-    manifestEpoch: 1,
-    previousManifestHash: null,
-    referencedPrincipalCount: 1,
-  },
-} satisfies DocumentInfo;
+  }),
+};
 
 export const documentSummary = {
   containerId: "container-1",

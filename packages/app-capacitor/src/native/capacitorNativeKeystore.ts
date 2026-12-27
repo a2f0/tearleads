@@ -5,6 +5,7 @@ import {
   type WrappingKeyKeystore,
 } from "@tearleads/client-sdk";
 import type { AppHostConfigOptions } from "app/host/AppHostConfig";
+import { createCapacitorNativeLocalKeyringManifestStore } from "./capacitorNativeManifestStore";
 import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
 
 export const CAPACITOR_IOS_KEYCHAIN_PROVIDER = "ios-keychain";
@@ -148,10 +149,15 @@ export function resolveCapacitorKeyringHostOptions(input: {
   readonly platform: string;
   readonly plugin: TearleadsEnginePlugin;
   readonly useNativeKeystore: boolean;
-}): Pick<AppHostConfigOptions, "createWrappingKeyKeystore"> {
+}): Pick<
+  AppHostConfigOptions,
+  "createLocalKeyringManifestStore" | "createWrappingKeyKeystore"
+> {
   if (input.useNativeKeystore) {
     const provider = resolveCapacitorKeystoreProvider(input.platform);
     return {
+      createLocalKeyringManifestStore: () =>
+        createCapacitorNativeLocalKeyringManifestStore(input.plugin),
       createWrappingKeyKeystore: () =>
         createCapacitorNativeKeystore(input.plugin, provider),
     };

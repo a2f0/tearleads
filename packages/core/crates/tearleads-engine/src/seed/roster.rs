@@ -91,6 +91,7 @@ impl RegisteredSeedMember {
     fn verified_identity(&self, identity_trust_domain: &str) -> VerifiedUserIdentity {
         VerifiedUserIdentity {
             identity_trust_domain: identity_trust_domain.to_owned(),
+            organization_id: None,
             user_id: self.user_id.clone(),
             signing_public_key: encode_canonical_base64(&self.signing_public_key),
             encapsulation_public_key: encode_canonical_base64(&self.encapsulation_public_key),

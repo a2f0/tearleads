@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import { ORGANIZATION_READ_MODEL_ERROR_CODES } from "../response";
-import { openApiDocument } from "./openApi";
+import {
+  expectOpenApiOperationContract,
+  expectOrganizationProvisioningOpenApiFields,
+  requireOpenApiOperation,
+} from "./operationContract.testUtils";
 import {
   createOrganizationGroupOperation,
   createOrganizationOperation,
@@ -8,31 +12,21 @@ import {
   getOrganizationReadModelOperation,
 } from "./organizations";
 
-const createOrganizationPost = openApiDocument.paths["/organizations"]?.post;
-if (createOrganizationPost?.requestBody === undefined) {
-  throw new Error("Create organization OpenAPI request is missing");
-}
-const requestSchema =
-  createOrganizationPost.requestBody.content["application/json"]?.schema;
-if (requestSchema === undefined) {
-  throw new Error("Create organization OpenAPI JSON request is missing");
-}
+const bearerSecurity = [{ bearerAuth: [] }];
+const readResponses = ["200", "400", "401", "403", "404", "500", "503"];
 
 test("create organization OpenAPI documents its shared contract", () => {
-  expect(createOrganizationPost.operationId).toBe("organizations.create");
-  expect(createOrganizationPost.parameters).toEqual([]);
-  expect(createOrganizationPost.security).toEqual([{ bearerAuth: [] }]);
-  expect(Object.keys(createOrganizationPost.responses)).toEqual([
-    "200",
-    "400",
-    "401",
-    "403",
-    "404",
-    "409",
-    "410",
-    "500",
-    "503",
-  ]);
+  const createOrganizationPost = requireOpenApiOperation(
+    "/organizations",
+    "post",
+  );
+  expectOpenApiOperationContract(createOrganizationPost, {
+    operationId: "organizations.create",
+    parameters: [],
+    responses: ["200", "400", "401", "403", "404", "409", "410", "500", "503"],
+    runtimeRefinements: createOrganizationOperation.runtimeRefinements,
+    security: bearerSecurity,
+  });
   expect(createOrganizationPost.responses["410"]).toMatchObject({
     description: "Gone",
     content: {
@@ -45,83 +39,41 @@ test("create organization OpenAPI documents its shared contract", () => {
       },
     },
   });
-  expect(requestSchema.required).toContain("initialRootContainer");
-  expect(requestSchema.required).toContain("initialRootMetadataDocument");
-  expect(requestSchema.required).toContain(
-    "initialOrganizationMetadataContainer",
-  );
-  expect(requestSchema.required).not.toContain(
-    "initialOrganizationProfileDocument",
-  );
-  const responseSchema =
-    createOrganizationPost.responses["200"]?.content?.["application/json"]
-      ?.schema;
-  expect(responseSchema?.required).toContain("organizationMetadataContainer");
-  expect(responseSchema?.required).toContain("organizationMetadataContainerId");
-  expect(responseSchema?.required).not.toContain("organizationProfileDocument");
-
-  expect(createOrganizationPost["x-tearleads-runtime-refinements"]).toEqual(
-    createOrganizationOperation.runtimeRefinements,
-  );
+  expectOrganizationProvisioningOpenApiFields(createOrganizationPost);
 });
 
 test("organization data usage OpenAPI documents its shared contract", () => {
-  const operation =
-    openApiDocument.paths["/organizations/{organizationId}/data-usage"]?.get;
-  if (operation === undefined) {
-    throw new Error("Organization data usage OpenAPI operation is missing");
-  }
-
-  expect(operation.operationId).toBe("organizations.dataUsage.get");
-  expect(operation.parameters).toHaveLength(1);
-  expect(operation.parameters[0]).toMatchObject({
-    in: "path",
-    name: "organizationId",
-    required: true,
-  });
-  expect(operation.security).toEqual([{ bearerAuth: [] }]);
-  expect(Object.keys(operation.responses)).toEqual([
-    "200",
-    "400",
-    "401",
-    "403",
-    "404",
-    "500",
-    "503",
-  ]);
-  expect(operation["x-tearleads-runtime-refinements"]).toEqual(
-    getOrganizationDataUsageOperation.runtimeRefinements,
+  expectOpenApiOperationContract(
+    requireOpenApiOperation(
+      "/organizations/{organizationId}/data-usage",
+      "get",
+    ),
+    {
+      operationId: "organizations.dataUsage.get",
+      parameterMatches: [
+        { in: "path", name: "organizationId", required: true },
+      ],
+      responses: readResponses,
+      runtimeRefinements: getOrganizationDataUsageOperation.runtimeRefinements,
+      security: bearerSecurity,
+    },
   );
 });
 
 test("organization read-model OpenAPI documents path, query, and response", () => {
-  const operation =
-    openApiDocument.paths["/organizations/{organizationId}/read-model"]?.get;
-  if (operation === undefined) {
-    throw new Error("Organization read-model OpenAPI operation is missing");
-  }
-
-  expect(operation.operationId).toBe("organizations.readModel.get");
-  expect(operation.parameters).toHaveLength(2);
-  expect(operation.parameters[0]).toMatchObject({
-    in: "path",
-    name: "organizationId",
-    required: true,
+  const operation = requireOpenApiOperation(
+    "/organizations/{organizationId}/read-model",
+    "get",
+  );
+  expectOpenApiOperationContract(operation, {
+    operationId: "organizations.readModel.get",
+    parameterMatches: [
+      { in: "path", name: "organizationId", required: true },
+      { in: "query", name: "cursor", required: false },
+    ],
+    responses: readResponses,
+    runtimeRefinements: getOrganizationReadModelOperation.runtimeRefinements,
   });
-  expect(operation.parameters[1]).toMatchObject({
-    in: "query",
-    name: "cursor",
-    required: false,
-  });
-  expect(Object.keys(operation.responses)).toEqual([
-    "200",
-    "400",
-    "401",
-    "403",
-    "404",
-    "500",
-    "503",
-  ]);
   expect(
     operation.responses["400"]?.content?.["application/json"]?.schema,
   ).toMatchObject({
@@ -130,58 +82,50 @@ test("organization read-model OpenAPI documents path, query, and response", () =
     },
     required: ["error"],
   });
-  expect(operation["x-tearleads-runtime-refinements"]).toEqual(
-    getOrganizationReadModelOperation.runtimeRefinements,
-  );
 });
 
 test("organization management OpenAPI documents shared contracts", () => {
-  const createGroup =
-    openApiDocument.paths["/organizations/{organizationId}/groups"]?.post;
-  const deleteGroup =
-    openApiDocument.paths["/organizations/{organizationId}/groups/{groupId}"]
-      ?.delete;
-  const updateProfile =
-    openApiDocument.paths["/organizations/{organizationId}/profile"]?.put;
-  const updateRoster =
-    openApiDocument.paths["/organizations/{organizationId}/roster/{userId}"]
-      ?.put;
-  if (
-    createGroup?.requestBody === undefined ||
-    deleteGroup === undefined ||
-    updateProfile?.requestBody === undefined ||
-    updateRoster?.requestBody === undefined
-  ) {
-    throw new Error("Organization management OpenAPI operations are missing");
-  }
+  const [createGroup, deleteGroup, updateProfile, updateRoster] = [
+    requireOpenApiOperation("/organizations/{organizationId}/groups", "post"),
+    requireOpenApiOperation(
+      "/organizations/{organizationId}/groups/{groupId}",
+      "delete",
+    ),
+    requireOpenApiOperation("/organizations/{organizationId}/profile", "put"),
+    requireOpenApiOperation(
+      "/organizations/{organizationId}/roster/{userId}",
+      "put",
+    ),
+  ] as const;
 
-  expect(createGroup.operationId).toBe("organizations.groups.create");
-  expect(Object.keys(createGroup.responses)).toEqual([
-    "200",
-    "202",
-    "400",
-    "401",
-    "402",
-    "403",
-    "404",
-    "409",
-    "500",
-    "503",
-  ]);
+  expectOpenApiOperationContract(createGroup, {
+    operationId: "organizations.groups.create",
+    responses: [
+      "200",
+      "202",
+      "400",
+      "401",
+      "402",
+      "403",
+      "404",
+      "409",
+      "500",
+      "503",
+    ],
+    runtimeRefinements: createOrganizationGroupOperation.runtimeRefinements,
+  });
   expect(
-    createGroup.requestBody.content["application/json"]?.schema.required,
+    createGroup.requestBody?.content["application/json"]?.schema.required,
   ).toEqual(["groupId", "initialGroupPolicy", "organizationPolicy"]);
-  expect(createGroup["x-tearleads-runtime-refinements"]).toEqual(
-    createOrganizationGroupOperation.runtimeRefinements,
-  );
   expect(deleteGroup.operationId).toBe("organizations.groups.delete");
   expect(deleteGroup.parameters[0]).toMatchObject({ name: "organizationId" });
   expect(deleteGroup.parameters[1]).toMatchObject({ name: "groupId" });
   expect(updateProfile.operationId).toBe("organizations.profile.update");
   expect(
-    updateProfile.requestBody.content["application/json"]?.schema.required,
+    updateProfile.requestBody?.content["application/json"]?.schema.required,
   ).toEqual(["profileDocumentId"]);
   expect(updateRoster.operationId).toBe("organizations.roster.update");
+  expect(updateRoster.requestBody).toBeDefined();
   expect(updateRoster.parameters[0]).toMatchObject({ name: "organizationId" });
   expect(updateRoster.parameters[1]).toMatchObject({ name: "userId" });
   for (const operation of [
@@ -190,6 +134,6 @@ test("organization management OpenAPI documents shared contracts", () => {
     updateProfile,
     updateRoster,
   ]) {
-    expect(operation.security).toEqual([{ bearerAuth: [] }]);
+    expect(operation.security).toEqual(bearerSecurity);
   }
 });

@@ -13,6 +13,7 @@ import SecuritySharingDiagram from "../components/SecuritySharingDiagram.astro";
 import Layout from "../layouts/Layout.astro";
 import {
   apiReferenceListing,
+  databaseReferenceListings,
   docForSlug,
   docPath,
   sourceUrl,
@@ -38,6 +39,7 @@ const contents = [
   { href: "#documents", label: "Documentation" },
 ];
 
+const accessPlanePath = docPath(docForSlug("access-plane"));
 const glossarySyncPath = docPath(docForSlug("glossary/sync"));
 const glossaryAccessPath = docPath(docForSlug("glossary/access"));
 const glossaryPrincipalsPath = docPath(docForSlug("glossary/principals"));
@@ -170,7 +172,7 @@ const zanzibarPaperUrl =
           <span class="security-figure-label">Fig. 1</span> Bob can read Blob B because it is
           bound to Doc D, which links Inbox (C3), where Bob holds a direct write grant.
           Solid lines are signed lookup relationships; dashed lines are key unwraps.
-          The <a class="site-link" href={sourceUrl("docs/access-plane.md")}>access plane specification</a>
+          The <a class="site-link" href={accessPlanePath}>access plane specification</a>
           defines each transition rule.
         </DocsDiagram>
       </section>
@@ -306,7 +308,7 @@ const zanzibarPaperUrl =
         <SectionHeader
           titleId="documents-title"
           title="Documentation"
-          lede="Published directly from the public Tearleads repository, these guides, protocol specifications, bounded TLA+ models, operational limits, and API reference pages define the rules and residual boundaries in detail."
+          lede="Published directly from the public Tearleads repository, these guides, protocol specifications, bounded TLA+ models, unbounded Lean 4 proofs, Kani Rust proof harnesses, Bolero fuzz suites, operational limits, and API and database schema references define the rules and residual boundaries in detail."
         />
         <dl class="site-spec site-spec--wide-key security-documents">
           {technicalDocs.map((doc) => (
@@ -329,6 +331,17 @@ const zanzibarPaperUrl =
               <span class="security-documents-path">{apiReferenceListing.source}</span>
             </dd>
           </div>
+          {databaseReferenceListings.map((listing) => (
+            <div>
+              <dt>
+                <a class="site-link" href={listing.path}>{listing.title}</a>
+              </dt>
+              <dd>
+                {listing.summary}
+                <span class="security-documents-path">{listing.source}</span>
+              </dd>
+            </div>
+          ))}
         </dl>
       </section>
     </ReadingLayout>

@@ -4,14 +4,12 @@ import {
   CommitOrganizationGroupPolicyConflictResponseSchema,
   CommitOrganizationGroupPolicyResponseSchema,
   CurrentPrincipalMemberEnvelopesResponseSchema,
-  ErrorResponseSchema,
-  PaymentRequiredErrorResponseSchema,
   PrincipalPolicyErrorResponseSchema,
   PrincipalPolicyReadResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import { PrincipalHistoryPreparationFailureResponseSchema } from "../response/principalHistoryPreparation";
 import { operationRequestPath, operationRoutePath } from "./definition";
+import { expectSessionContract } from "./operationContract.testUtils";
 import {
   commitOrganizationGroupPolicyOperation,
   getPrincipalMemberEnvelopesOperation,
@@ -23,44 +21,37 @@ import {
 const principalId = "11111111-1111-4111-8111-111111111111";
 
 test("principal policy operations own their HTTP contracts", () => {
-  expect(getPrincipalPolicyOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 403, 409, 500, 503],
-    id: "principals.policy.get",
-    method: "GET",
-    params: PrincipalPolicyPathParamsSchema,
-    path: "/principals/{principalType}/{principalId}/policy",
-    responses: { 200: PrincipalPolicyReadResponseSchema },
-  });
-  expect(getPrincipalPolicyOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
+  expectSessionContract(
+    getPrincipalPolicyOperation,
+    "principals.policy.get",
+    "GET",
+    [400, 401, 403, 409, 500, 503],
+    {
+      params: PrincipalPolicyPathParamsSchema,
+      path: "/principals/{principalType}/{principalId}/policy",
+      responses: { 200: PrincipalPolicyReadResponseSchema },
+    },
+  );
 });
 
 test("compound organization group policy commits declare billing failures", () => {
-  expect(commitOrganizationGroupPolicyOperation).toMatchObject({
-    auth: "session",
-    body: CommitOrganizationGroupPolicyRequestSchema,
-    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
-    id: "organizations.groups.policy.commit",
-    method: "PUT",
-    responses: { 200: CommitOrganizationGroupPolicyResponseSchema },
-  });
-  expect(commitOrganizationGroupPolicyOperation.failureResponses).toEqual({
-    400: PrincipalPolicyErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: PrincipalPolicyErrorResponseSchema,
-    404: PrincipalPolicyErrorResponseSchema,
-    409: CommitOrganizationGroupPolicyConflictResponseSchema,
-    500: ErrorResponseSchema,
-    503: PrincipalHistoryPreparationFailureResponseSchema,
-  });
+  expectSessionContract(
+    commitOrganizationGroupPolicyOperation,
+    "organizations.groups.policy.commit",
+    "PUT",
+    [400, 401, 402, 403, 404, 409, 500, 503],
+    {
+      body: CommitOrganizationGroupPolicyRequestSchema,
+      responses: { 200: CommitOrganizationGroupPolicyResponseSchema },
+    },
+    {
+      400: PrincipalPolicyErrorResponseSchema,
+      403: PrincipalPolicyErrorResponseSchema,
+      404: PrincipalPolicyErrorResponseSchema,
+      409: CommitOrganizationGroupPolicyConflictResponseSchema,
+      503: PrincipalHistoryPreparationFailureResponseSchema,
+    },
+  );
 });
 
 test("principal policy paths derive from the shared path schema", () => {
@@ -88,24 +79,17 @@ test("principal policy paths derive from the shared path schema", () => {
 });
 
 test("principal member envelope reads name one exact state", () => {
-  expect(getPrincipalMemberEnvelopesOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
-    id: "principals.policy.memberEnvelopes.get",
-    method: "GET",
-    params: PrincipalPolicyPathParamsSchema,
-    path: "/principals/{principalType}/{principalId}/policy/member-envelopes",
-    responses: { 200: CurrentPrincipalMemberEnvelopesResponseSchema },
-  });
-  expect(getPrincipalMemberEnvelopesOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
+  expectSessionContract(
+    getPrincipalMemberEnvelopesOperation,
+    "principals.policy.memberEnvelopes.get",
+    "GET",
+    [400, 401, 403, 404, 409, 500, 503],
+    {
+      params: PrincipalPolicyPathParamsSchema,
+      path: "/principals/{principalType}/{principalId}/policy/member-envelopes",
+      responses: { 200: CurrentPrincipalMemberEnvelopesResponseSchema },
+    },
+  );
   const query = getPrincipalMemberEnvelopesOperation.query;
   expect(query.safeParse({ stateHash: "a".repeat(64) }).success).toBe(true);
   for (const invalid of [

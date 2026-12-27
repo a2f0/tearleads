@@ -23,7 +23,8 @@ pub(crate) use self::hydrate::{
 };
 pub(crate) use self::local_files::{
     HeldSlots, cleanup_prior_thumbnails, delete_unnamed_local_file, forget_fetched_again,
-    holds_every_attachment, list_held_slots, store_downloaded_file,
+    holds_every_attachment, list_held_slots, missing_blob_binding_key,
+    repair_attempted_binding_key, store_downloaded_file,
 };
 pub(crate) use self::upload::persist_bound_attachment;
 pub(crate) use self::upload_bind::{
@@ -33,6 +34,8 @@ pub(crate) use self::upload_stage::{
     create_fresh_upload_identity, ensure_persisted_upload_identity, is_part_grant_fresh,
     persist_stage_id,
 };
+#[cfg(test)]
+pub(in crate::sync) use self::verify::resolve_identity_pk;
 pub(crate) use self::verify_anchor::verify_self_authored_adopted_binding;
 pub(crate) use self::wire_http::{
     parse_blob_attachment_bind_ack, parse_document_attachments_list,
@@ -51,7 +54,7 @@ pub use self::envelope::{
 };
 pub use self::hydrate::{
     DocumentAttachmentSlotIntent, HydrateAttachmentsInput, HydratedAttachmentResult,
-    hydrate_document_attachments,
+    hydrate_document_attachments, hydrate_document_attachments_with_authorizations,
 };
 pub use self::keys::{
     BLOB_CONTENT_KEY_KEM_WRAP_SUITE, BlobContentKeyTargetRef, compute_blob_access_manifest_hash,

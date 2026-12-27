@@ -468,7 +468,7 @@ where
             return Ok(unchanged_link_set(document_id, &parsed));
         }
         match post_and_commit_link_set(ports, &path, document_id, sub, now_iso) {
-            Err(conflict @ SyncError::HttpStatus { status: 409, .. }) => {
+            Err(conflict) if conflict.is_http_status(409) => {
                 attempts.start_over(ports.exec, conflict)?;
             }
             done => return done,

@@ -2,8 +2,6 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   containerMetadataDocuments,
-  containers,
-  documents,
   organizationBilling,
   organizationRosterEntries,
   organizations,
@@ -12,24 +10,24 @@ import {
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import {
   type CreateOrganizationRequest,
-  type DocumentCreateRequest,
-  type DocumentSyncRequest,
   isProvisionedDocumentRequest,
   type ProvisionedDocumentRequest,
   type ProvisionedSystemContainerRequest,
 } from "@tearleads/validators/request";
-import {
-  isCreateOrganizationResponse,
-  isDocumentSyncResponse,
-} from "@tearleads/validators/response";
+import { isCreateOrganizationResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  expectOrganizationProvisioningRolledBack,
+  expectProvisionedDocumentSyncReadable,
+  postCreateOrganization,
+  provisionedDocumentObjectId,
+} from "../../../test/helpers/organizations/provisioningFixtures";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { createRouteApp, routeApp } from "../../routeApp";
 
 async function registeredActor(): Promise<{
@@ -37,14 +35,9 @@ async function registeredActor(): Promise<{
   defaultOrganizationId: string;
 }> {
   const user = createTestUser();
-  await registerUser(user);
-  await authenticate(user);
-  const [row] = await db
-    .select({ defaultOrganizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, user.userId));
-  invariant(row, "expected registered user row");
-  return { user, defaultOrganizationId: row.defaultOrganizationId };
+  const defaultOrganizationId =
+    await registerAndAuthenticateWithOrganization(user);
+  return { user, defaultOrganizationId };
 }
 
 function provisionedTrash(
@@ -66,79 +59,19 @@ function provisionedDocumentId(
   return documentId;
 }
 
-function provisionedProfileDocumentId(
-  request: ProvisionedDocumentRequest,
-): string {
-  return documentCreateRequestId(request);
-}
-
-function documentCreateRequestId(request: DocumentCreateRequest): string {
-  const documentId = Reflect.get(request.event, "objectId");
-  invariant(typeof documentId === "string", "expected document id");
-  return documentId;
-}
-
-async function expectProvisionedDocumentReadable(input: {
+function expectProvisionedProfileReadable(input: {
   create: ProvisionedDocumentRequest;
-  documentId: string;
   user: TestUser;
 }) {
   const initialUpdate = input.create.initialSync.outgoingUpdates[0];
   invariant(initialUpdate, "expected initial document update");
-  const { contentKeyBundle: bundle } = input.create;
-  const readRequest = {
-    contentKeyEpoch: bundle.contentKeyEpoch,
-    expectedLinkSetManifestHash: bundle.linkSetManifestHash,
-    expectedTargetHash: bundle.targetHash,
-    localVersionVector: null,
-    outgoingUpdates: [],
-    supportsPullPagination: true,
-  } satisfies DocumentSyncRequest;
-  const response = await routeApp.request(
-    `/documents/${input.documentId}/sync`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.user.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(readRequest),
-    },
-  );
-  expect(response.status).toBe(200);
-  const sync = await response.json();
-  invariant(isDocumentSyncResponse(sync), "expected document sync response");
-  expect(sync.updates).toHaveLength(1);
-  expect(sync.updates[0]?.id).toBe(initialUpdate.id);
-  expect(sync.updates[0]?.encryptedData).toBe(initialUpdate.encryptedData);
-  expect(sync.updates[0]?.partialStartVersionVector).toBe(
-    initialUpdate.partialStartVersionVector,
-  );
-  expect(sync.updates[0]?.partialEndVersionVector).toBe(
-    initialUpdate.partialEndVersionVector,
-  );
-
-  const caughtUpResponse = await routeApp.request(
-    `/documents/${input.documentId}/sync`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.user.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        ...readRequest,
-        localVersionVector: initialUpdate.partialEndVersionVector,
-      }),
-    },
-  );
-  expect(caughtUpResponse.status).toBe(200);
-  const caughtUpSync = await caughtUpResponse.json();
-  invariant(
-    isDocumentSyncResponse(caughtUpSync),
-    "expected caught-up document sync response",
-  );
-  expect(caughtUpSync.updates).toHaveLength(0);
+  return expectProvisionedDocumentSyncReadable({
+    contentKeyBundle: input.create.contentKeyBundle,
+    documentId: provisionedDocumentObjectId(input.create),
+    initialUpdate,
+    user: input.user,
+    verifyCaughtUp: true,
+  });
 }
 
 test("POST /organizations provisions an additional organization for the caller", async () => {
@@ -185,14 +118,7 @@ test("POST /organizations notifies the caller's other sessions to discover the n
   });
   const body = await createOrganizationRequestBody(user);
 
-  const res = await app.request("/organizations", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${user.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  const res = await postCreateOrganization(app, user, body);
 
   expect(res.status).toBe(200);
   expect(publishedEvents).toHaveLength(1);
@@ -217,14 +143,7 @@ test("POST /organizations succeeds when the realtime discovery hint cannot publi
   });
   const body = await createOrganizationRequestBody(user);
 
-  const res = await app.request("/organizations", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${user.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  const res = await postCreateOrganization(app, user, body);
 
   expect(res.status).toBe(200);
 });
@@ -287,13 +206,8 @@ test("POST /organizations atomically stores profile bodies readable on local bil
     .where(eq(organizationBilling.organizationId, body.organizationId));
   expect(billing?.status).toBe("local");
 
-  await expectProvisionedDocumentReadable({
-    documentId: provisionedProfileDocumentId(rosterProfile),
-    create: rosterProfile,
-    user,
-  });
-  await expectProvisionedDocumentReadable({
-    documentId: provisionedProfileDocumentId(organizationProfile),
+  await expectProvisionedProfileReadable({ create: rosterProfile, user });
+  await expectProvisionedProfileReadable({
     create: organizationProfile,
     user,
   });
@@ -317,18 +231,10 @@ test("POST /organizations rolls back when an initial profile body is tampered", 
   const response = await submitCreateOrganization(user, body);
   expect(response.status).toBe(400);
 
-  const [organizationRows, documentRows] = await Promise.all([
-    db
-      .select({ id: organizations.id })
-      .from(organizations)
-      .where(eq(organizations.id, body.organizationId)),
-    db
-      .select({ id: documents.id })
-      .from(documents)
-      .where(eq(documents.id, provisionedProfileDocumentId(profile))),
-  ]);
-  expect(organizationRows).toHaveLength(0);
-  expect(documentRows).toHaveLength(0);
+  await expectOrganizationProvisioningRolledBack({
+    documentId: provisionedDocumentObjectId(profile),
+    organizationId: body.organizationId,
+  });
 });
 
 test("POST /organizations atomically stores provisioned Trash metadata readable on local billing", async () => {
@@ -355,30 +261,12 @@ test("POST /organizations atomically stores provisioned Trash metadata readable 
     .where(eq(containerMetadataDocuments.documentId, documentId));
   expect(metadataBinding?.documentId).toBe(documentId);
 
-  const { contentKeyBundle: trashBundle } = trash.metadataDocument;
-  const readRequest = {
-    contentKeyEpoch: trashBundle.contentKeyEpoch,
-    expectedLinkSetManifestHash: trashBundle.linkSetManifestHash,
-    expectedTargetHash: trashBundle.targetHash,
-    localVersionVector: null,
-    outgoingUpdates: [],
-    supportsPullPagination: true,
-  } satisfies DocumentSyncRequest;
-  const readResponse = await routeApp.request(`/documents/${documentId}/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${user.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(readRequest),
+  await expectProvisionedDocumentSyncReadable({
+    contentKeyBundle: trash.metadataDocument.contentKeyBundle,
+    documentId,
+    initialUpdate,
+    user,
   });
-
-  expect(readResponse.status).toBe(200);
-  const sync = await readResponse.json();
-  invariant(isDocumentSyncResponse(sync), "expected document sync response");
-  expect(sync.updates).toHaveLength(1);
-  expect(sync.updates[0]?.id).toBe(initialUpdate.id);
-  expect(sync.updates[0]?.encryptedData).toBe(initialUpdate.encryptedData);
 });
 
 test("POST /organizations rolls back provisioning when initial Trash metadata is tampered", async () => {
@@ -397,23 +285,11 @@ test("POST /organizations rolls back provisioning when initial Trash metadata is
   const response = await submitCreateOrganization(user, body);
   expect(response.status).toBe(400);
 
-  const [organizationRows, containerRows, documentRows] = await Promise.all([
-    db
-      .select({ id: organizations.id })
-      .from(organizations)
-      .where(eq(organizations.id, body.organizationId)),
-    db
-      .select({ id: containers.id })
-      .from(containers)
-      .where(eq(containers.id, containerId)),
-    db
-      .select({ id: documents.id })
-      .from(documents)
-      .where(eq(documents.id, documentId)),
-  ]);
-  expect(organizationRows).toHaveLength(0);
-  expect(containerRows).toHaveLength(0);
-  expect(documentRows).toHaveLength(0);
+  await expectOrganizationProvisioningRolledBack({
+    containerId,
+    documentId,
+    organizationId: body.organizationId,
+  });
 });
 
 test("POST /organizations leaves the caller's default organization unchanged", async () => {

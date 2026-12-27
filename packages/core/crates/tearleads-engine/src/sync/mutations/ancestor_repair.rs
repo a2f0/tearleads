@@ -481,7 +481,8 @@ where
 }
 
 pub(crate) fn is_fetch_inaccessible_error(err: &SyncError) -> bool {
-    is_rekey_inaccessible_error(err) || matches!(err, SyncError::HttpStatus { status: 404, .. })
+    is_rekey_inaccessible_error(err)
+        || matches!(err, SyncError::HttpStatus(http) if http.status == 404)
 }
 
 /// Only access/key-reachability or HTTP 403 refusals on `POST /containers/{id}/rekey`

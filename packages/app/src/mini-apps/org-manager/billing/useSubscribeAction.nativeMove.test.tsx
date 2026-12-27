@@ -10,7 +10,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { LogProvider } from "../../../providers/logging/LogProvider";
 import { useNativeSubscriptionMove } from "../hooks/useNativeSubscriptionMove";
-import { ORG_MANAGER_LABELS } from "../labels";
+import { IOS_BILLING_NOTICES, ORG_MANAGER_LABELS } from "../labels";
 import {
   type BillingActionScope,
   type BillingActionState,
@@ -36,6 +36,7 @@ function purchases(
   restoreReceipt: RestoreReceipt,
   bindOrganization: PurchasesCapability["bindOrganization"] = () =>
     Promise.resolve(),
+  nativeStore: "app_store" | "play_store" = "play_store",
 ): PurchasesCapability {
   return {
     bindOrganization,
@@ -52,13 +53,13 @@ function purchases(
       if (!organizationId) {
         throw new Error("The native subscription destination was not prepared");
       }
-      if (!(await input.claim(organizationId, "play_store"))) {
+      if (!(await input.claim(organizationId, nativeStore))) {
         throw new Error("The server did not accept the native subscription");
       }
       await bindOrganization({ organizationId });
       return { organizationId };
     },
-    nativeStore: "play_store",
+    nativeStore,
   } as never;
 }
 
@@ -77,7 +78,9 @@ function setup(input: {
   readonly claim: (organizationId: string, store: string) => Promise<boolean>;
   readonly complete?: (organizationId: string) => Promise<boolean>;
   readonly create?: () => Promise<SessionCreateOrganizationResult | null>;
+  readonly nativeStore?: "app_store" | "play_store";
   readonly restore: RestoreReceipt;
+  readonly scopeRef?: { current: BillingActionScope };
 }) {
   let state: BillingActionState = emptyActionState(SCOPE);
   const updateActionState: UpdateActionState = (_scope, update) => {
@@ -98,8 +101,12 @@ function setup(input: {
           input.create ?? (() => Promise.resolve(RESTORED_ORGANIZATION)),
         currentScope: SCOPE,
         nativePurchaseAllowed,
-        purchases: purchases(input.restore, input.bindOrganization),
-        scopeRef: { current: SCOPE },
+        purchases: purchases(
+          input.restore,
+          input.bindOrganization,
+          input.nativeStore,
+        ),
+        scopeRef: input.scopeRef ?? { current: SCOPE },
         updateActionState,
         userId: SCOPE.userId,
       }),
@@ -236,51 +243,33 @@ test("restore stays busy and rejects a receipt without sync", async () => {
   expect(flow.view.result.current.open).toBe(false);
 });
 
-test("restore asks the buyer to retry while identity is settling", async () => {
+test.each([
+  [
+    "asks the buyer to retry while identity is settling",
+    () => new PurchaseIdentityPendingError(),
+    ORG_MANAGER_LABELS.billingIdentityPending,
+  ],
+  [
+    "reports a server claim timeout separately from identity",
+    () =>
+      Object.assign(new Error("claim timed out"), {
+        code: "native-claim-timeout",
+      }),
+    ORG_MANAGER_LABELS.nativeClaimTimedOut,
+  ],
+  [
+    "asks for restart when the provider bridge stalls",
+    () => new PurchaseProviderStalledError(),
+    ORG_MANAGER_LABELS.billingProviderStalled,
+  ],
+] as const)("restore %s", async (_description, createError, expectedLabel) => {
   const flow = setup({
     claim: () => Promise.resolve(true),
-    restore: () => Promise.reject(new PurchaseIdentityPendingError()),
+    restore: () => Promise.reject(createError()),
   });
   startMove(flow.view);
 
-  await waitFor(() =>
-    expect(flow.state().actionError).toBe(
-      ORG_MANAGER_LABELS.billingIdentityPending,
-    ),
-  );
-});
-
-test("restore reports a server claim timeout separately from identity", async () => {
-  const flow = setup({
-    claim: () => Promise.resolve(true),
-    restore: () =>
-      Promise.reject(
-        Object.assign(new Error("claim timed out"), {
-          code: "native-claim-timeout",
-        }),
-      ),
-  });
-  startMove(flow.view);
-
-  await waitFor(() =>
-    expect(flow.state().actionError).toBe(
-      ORG_MANAGER_LABELS.nativeClaimTimedOut,
-    ),
-  );
-});
-
-test("restore asks for restart when the provider bridge stalls", async () => {
-  const flow = setup({
-    claim: () => Promise.resolve(true),
-    restore: () => Promise.reject(new PurchaseProviderStalledError()),
-  });
-  startMove(flow.view);
-
-  await waitFor(() =>
-    expect(flow.state().actionError).toBe(
-      ORG_MANAGER_LABELS.billingProviderStalled,
-    ),
-  );
+  await waitFor(() => expect(flow.state().actionError).toBe(expectedLabel));
 });
 
 test("restore surfaces a server-side claim rejection", async () => {
@@ -444,48 +433,45 @@ test.each([
   },
 );
 
+test("App Store 409 claim conflict uses neutral wording without web mentions", async () => {
+  const flow = setup({
+    claim: () =>
+      Promise.reject(
+        Object.assign(new Error("claim rejected"), { status: 409 }),
+      ),
+    nativeStore: "app_store",
+    restore: () => Promise.resolve({ syncEntitlementActive: true }),
+  });
+  startMove(flow.view);
+
+  await waitFor(() =>
+    expect(flow.state().actionError).toBe(
+      IOS_BILLING_NOTICES.nativeClaimConflict,
+    ),
+  );
+  expect(flow.state().actionError).not.toMatch(/web|browser/i);
+});
+
 test("completes restore after activation switches scope to the restored organization", async () => {
   const scopeRef = { current: SCOPE };
   const complete = mock(() => Promise.resolve(true));
-  let state: BillingActionState = emptyActionState(SCOPE);
-  const updateActionState: UpdateActionState = (_scope, update) => {
-    state = update(state);
-  };
-  const view = renderHook(
-    ({ nativePurchaseAllowed }: { nativePurchaseAllowed: boolean }) =>
-      useNativeSubscriptionMove({
-        activateRestoredOrganization: async (organization) => {
-          scopeRef.current = {
-            generation: 2,
-            organizationId: organization.organizationId,
-            userId: SCOPE.userId,
-          };
-        },
-        checkNativePurchaseEligibility: () =>
-          Promise.resolve({ eligible: true, reason: null }),
-        claimNativeSubscription: () => Promise.resolve(true),
-        completeRestoreOrganization: complete,
-        createRestoreOrganization: () => Promise.resolve(RESTORED_ORGANIZATION),
-        currentScope: SCOPE,
-        nativePurchaseAllowed,
-        purchases: purchases(() =>
-          Promise.resolve({ syncEntitlementActive: true }),
-        ),
-        scopeRef,
-        updateActionState,
+  const flow = setup({
+    activate: async (organization) => {
+      scopeRef.current = {
+        generation: 2,
+        organizationId: organization.organizationId,
         userId: SCOPE.userId,
-      }),
-    {
-      initialProps: { nativePurchaseAllowed: true },
-      wrapper: ({ children }: PropsWithChildren) => (
-        <LogProvider>{children}</LogProvider>
-      ),
+      };
     },
-  );
+    claim: () => Promise.resolve(true),
+    complete,
+    restore: () => Promise.resolve({ syncEntitlementActive: true }),
+    scopeRef,
+  });
 
-  startMove(view);
+  startMove(flow.view);
   await waitFor(() =>
     expect(complete).toHaveBeenCalledWith(RESTORED_ORGANIZATION.organizationId),
   );
-  expect(state.actionError).toBeNull();
+  expect(flow.state().actionError).toBeNull();
 });

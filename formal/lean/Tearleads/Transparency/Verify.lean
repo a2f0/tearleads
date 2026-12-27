@@ -6,9 +6,13 @@ import Tearleads.Transparency.Tree
 `verify_inclusion` and `verify_consistency` from
 `packages/core/crates/tearleads-core/src/transparency/verify.rs`, check for
 check and in the same order, so each refusal carries the `RefusalCode`
-production reports, which is a `KeyingVerificationCode`. Input normalization
-(exact keys, integer and hash shapes) and the log-id and proof-size equality
-checks are outside the model: a proof's sizes are the checkpoint sizes here.
+production reports, which is a `KeyingVerificationCode`.
+`verifyInclusion` and `verifyConsistency` model the core tree verification
+given matched sizes; `verifyInclusionCheckpoint` and
+`verifyConsistencyCheckpoints` wrap them with the checkpoint `logId` equality
+and proof-size vs checkpoint-size checks. Wire input normalization (exact keys,
+integer/hash shapes, and TypeScript's positive-integer check on inclusion proof
+`treeSize`) stays outside the model.
 -/
 
 namespace Tearleads.Transparency
@@ -19,6 +23,7 @@ inductive Code where
   | hashMismatch
   | invalidShape
   | missingDependency
+  | objectMismatch
   | rollback
   deriving DecidableEq, Repr
 
@@ -27,6 +32,7 @@ def Code.name : Code → String
   | .hashMismatch => "hash_mismatch"
   | .invalidShape => "invalid_shape"
   | .missingDependency => "missing_dependency"
+  | .objectMismatch => "object_mismatch"
   | .rollback => "rollback"
 
 /-- A verifier's result: accepted, or refused with the code production
@@ -140,5 +146,52 @@ def verifyConsistency (previousSize : Nat) (previousRoot : Digest) (size : Nat)
       if computedPrevious ≠ previousRoot then .refused .hashMismatch
       else if computedCurrent ≠ currentRoot then .refused .hashMismatch
       else .accepted
+
+/-- A symbolic transparency checkpoint (`Checkpoint` in `transparency.rs`):
+log identifier, tree size, and root digest. -/
+structure Checkpoint where
+  logId : Nat
+  treeSize : Nat
+  rootDigest : Digest
+  deriving DecidableEq, Repr
+
+/-- A symbolic transparency inclusion proof (`InclusionProof` in `transparency.rs`). -/
+structure InclusionProof where
+  treeSize : Nat
+  leafIndex : Nat
+  auditPath : List Digest
+  deriving DecidableEq, Repr
+
+/-- A symbolic transparency consistency proof (`ConsistencyProof` in `transparency.rs`). -/
+structure ConsistencyProof where
+  previousTreeSize : Nat
+  treeSize : Nat
+  nodes : List Digest
+  deriving DecidableEq, Repr
+
+/-- `verify_inclusion` against a `Checkpoint` and `InclusionProof`.
+Checks `proof.treeSize = checkpoint.treeSize` first (`object_mismatch` on
+disagreement), then delegates to `verifyInclusion`. The checkpoint's `logId` is
+not consulted, matching Rust `verify_inclusion`. -/
+def verifyInclusionCheckpoint (leafDigest : Digest) (checkpoint : Checkpoint)
+    (proof : InclusionProof) : Outcome :=
+  if proof.treeSize ≠ checkpoint.treeSize then .refused .objectMismatch
+  else
+    verifyInclusion leafDigest proof.leafIndex checkpoint.treeSize
+      checkpoint.rootDigest proof.auditPath
+
+/-- `verify_consistency` between two `Checkpoint` values and a `ConsistencyProof`.
+Refuses with `object_mismatch` if the checkpoints belong to different logs,
+if `proof.previousTreeSize ≠ previous.treeSize`, or if
+`proof.treeSize ≠ current.treeSize`, in that exact order before delegating to
+`verifyConsistency`. -/
+def verifyConsistencyCheckpoints (previous current : Checkpoint)
+    (proof : ConsistencyProof) : Outcome :=
+  if previous.logId ≠ current.logId then .refused .objectMismatch
+  else if proof.previousTreeSize ≠ previous.treeSize then .refused .objectMismatch
+  else if proof.treeSize ≠ current.treeSize then .refused .objectMismatch
+  else
+    verifyConsistency previous.treeSize previous.rootDigest
+      current.treeSize current.rootDigest proof.nodes
 
 end Tearleads.Transparency

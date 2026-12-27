@@ -5,6 +5,8 @@ import {
   MovedContainerMemory,
 } from "./movedContainerMemory";
 
+const EXPECTED_DESCENDANT_PATH = ["r4", "a", "b", "d"];
+
 test("rewrites moved container and descendant prefixes until TTL expiry", () => {
   const memory = new MovedContainerMemory(MOVED_CONTAINER_TTL_MS);
   memory.remember(
@@ -33,19 +35,13 @@ test("newer ancestor move supersedes an earlier descendant move without revertin
   memory.remember("a", ["r4"], "2026-01-01T00:00:10.000Z", 1_500);
 
   // Stale hint from between T2 and T3 must resolve to [r4, a, b, d], not revert to [r2, a, b, d].
-  expect(memory.resolvePath(["r2", "a", "b", "d"], 2_000)).toEqual([
-    "r4",
-    "a",
-    "b",
-    "d",
-  ]);
+  expect(memory.resolvePath(["r2", "a", "b", "d"], 2_000)).toEqual(
+    EXPECTED_DESCENDANT_PATH,
+  );
   // Fresh hint already carrying [r4, a, b, d] stays at [r4, a, b, d].
-  expect(memory.resolvePath(["r4", "a", "b", "d"], 2_000)).toEqual([
-    "r4",
-    "a",
-    "b",
-    "d",
-  ]);
+  expect(memory.resolvePath(EXPECTED_DESCENDANT_PATH, 2_000)).toEqual(
+    EXPECTED_DESCENDANT_PATH,
+  );
 });
 
 test("older ancestor move does not overwrite a newer descendant move prefix", () => {
@@ -54,12 +50,9 @@ test("older ancestor move does not overwrite a newer descendant move prefix", ()
   memory.remember("a", ["r2"], "2026-01-01T00:00:02.000Z", 1_000);
   memory.remember("b", ["r4", "a"], "2026-01-01T00:00:04.000Z", 1_200);
 
-  expect(memory.resolvePath(["r4", "a", "b", "d"], 2_000)).toEqual([
-    "r4",
-    "a",
-    "b",
-    "d",
-  ]);
+  expect(memory.resolvePath(EXPECTED_DESCENDANT_PATH, 2_000)).toEqual(
+    EXPECTED_DESCENDANT_PATH,
+  );
 });
 
 test("compares ISO timestamps by parsed epoch across fractional-second precisions", () => {

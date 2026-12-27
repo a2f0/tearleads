@@ -45,14 +45,16 @@ pub(super) fn submit_with_containers<H: EngineHostCallbacks>(
     group_head: Option<&PrincipalHeadRef>,
     now_iso: &str,
 ) -> Result<Submission, SyncError> {
+    let org_id = Some(spec.scope.organization_id.as_str());
     let group_policies =
         merge_group_policies(&containers.group_policies, Some(exec.group_policies()));
-    let mut signers = exec.signer_public_keys().clone();
+    let mut signers = exec.signers_for_org(org_id).into_owned();
+    let user_chain_histories = exec.chain_histories_for_org(org_id).into_owned();
     let mut warmed_chains = Vec::new();
     let inputs = RematMutationInputs {
         author: spec.author.loaded()?,
         user_targets,
-        user_chain_histories: Some(exec.trusted_chain_histories()),
+        user_chain_histories: Some(&user_chain_histories),
         caller_keys: &containers.caller_keys,
         group_policies: &group_policies,
         now_iso,
@@ -97,8 +99,11 @@ pub(super) fn submit_with_containers<H: EngineHostCallbacks>(
             &head.state_hash,
         )?;
     }
-    for (root_sig, synced) in &warmed_chains {
-        let _ = exec.register_synced_user_chain(root_sig, synced);
+    for (scope_org, root_sig, synced) in &warmed_chains {
+        let _ = match scope_org.as_deref() {
+            Some(org) => exec.register_org_synced_user_chain(org, root_sig, synced),
+            None => exec.register_synced_user_chain(root_sig, synced),
+        };
     }
     for (epoch_id, kek) in &rewrite.state.temp_keks {
         let _ = exec

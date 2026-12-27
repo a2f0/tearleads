@@ -1,23 +1,24 @@
 //! Repository for `organization_leave_request_checks`: which pending leave
 //! requests this device verified, and against what.
 
-use super::{RepoError, exec_sql, opt_i64_bind, req_text};
+use super::{RepoError, exec_sql, opt_i64_bind, opt_text_bind, req_text};
 use crate::ports::{SqlValue, StoragePort};
 
 /// Holds while a check `c` of the directory user `u` still counts: same request,
-/// same Members head, and no newer device chain of the member is known.
-pub(super) const CURRENT_CHECK_SQL: &str = r#"
-  SELECT 1 FROM "organization_leave_request_checks" c
-  JOIN "organization_read_model_state" s ON s.organization_id = c.organization_id
-  WHERE c.organization_id = u.organization_id
-    AND c.user_id = u.user_id
-    AND c.request = u.leave_request
-    AND c.members_state_hash = s.member_group_state_hash
-    AND NOT EXISTS (
-      SELECT 1 FROM "user_device_chain_checkpoints" k
-      WHERE k.identity_trust_domain = c.identity_trust_domain
-        AND k.user_id = c.user_id
-        AND k.version > c.device_chain_version)"#;
+/// same Members head, and no newer device chain for that root identity is known.
+pub(super) const CURRENT_CHECK_SQL: &str = concat!(
+    r#"SELECT 1 FROM "organization_leave_request_checks" c "#,
+    r#"JOIN "organization_read_model_state" s ON s.organization_id = c.organization_id "#,
+    "WHERE c.organization_id = u.organization_id AND c.user_id = u.user_id ",
+    "AND c.request = u.leave_request AND c.members_state_hash = s.member_group_state_hash ",
+    "AND (c.device_chain_version IS NULL OR (",
+    "c.root_signing_key_fingerprint IS NOT NULL AND c.root_recovery_key_fingerprint IS NOT NULL ",
+    r#"AND NOT EXISTS (SELECT 1 FROM "user_device_chain_checkpoints" k "#,
+    "WHERE k.identity_trust_domain = c.identity_trust_domain AND k.user_id = c.user_id ",
+    "AND k.root_signing_key_fingerprint = c.root_signing_key_fingerprint ",
+    "AND k.root_recovery_key_fingerprint = c.root_recovery_key_fingerprint ",
+    "AND k.version > c.device_chain_version)))",
+);
 
 /// A leave request as the directory holds it, not checked yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +42,12 @@ pub struct LeaveRequestCheck<'a> {
     pub members_state_hash: &'a str,
     /// Identity trust domain of the device chain.
     pub identity_trust_domain: &'a str,
+    /// Root signing key fingerprint of the device chain it was judged against,
+    /// or `None` when the root key signed it or it was refused before chain check.
+    pub root_signing_key_fingerprint: Option<&'a str>,
+    /// Root recovery key fingerprint of the device chain it was judged against,
+    /// or `None` when the root key signed it or it was refused before chain check.
+    pub root_recovery_key_fingerprint: Option<&'a str>,
     /// Version of the member's verified device chain it was judged against, or
     /// `None` when the root key signed it.
     pub device_chain_version: Option<i64>,
@@ -59,11 +66,7 @@ pub fn list_unchecked_leave_requests<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         &format!(
-            r#"SELECT u.user_id, u.leave_request
-               FROM "organization_read_model_directory_users" u
-               WHERE u.organization_id = ?1 AND u.leave_request IS NOT NULL
-                 AND NOT EXISTS ({CURRENT_CHECK_SQL})
-               ORDER BY u.user_id ASC"#
+            r#"SELECT u.user_id, u.leave_request FROM "organization_read_model_directory_users" u WHERE u.organization_id = ?1 AND u.leave_request IS NOT NULL AND NOT EXISTS ({CURRENT_CHECK_SQL}) ORDER BY u.user_id ASC"#
         ),
         vec![SqlValue::Text(organization_id.to_owned())],
     )?;
@@ -90,10 +93,7 @@ pub fn list_organizations_with_unchecked_leave_requests<S: StoragePort + ?Sized>
     let res = exec_sql(
         storage,
         &format!(
-            r#"SELECT DISTINCT u.organization_id
-               FROM "organization_read_model_directory_users" u
-               WHERE u.leave_request IS NOT NULL AND NOT EXISTS ({CURRENT_CHECK_SQL})
-               ORDER BY u.organization_id ASC"#
+            r#"SELECT DISTINCT u.organization_id FROM "organization_read_model_directory_users" u WHERE u.leave_request IS NOT NULL AND NOT EXISTS ({CURRENT_CHECK_SQL}) ORDER BY u.organization_id ASC"#
         ),
         Vec::new(),
     )?;
@@ -117,11 +117,7 @@ pub fn load_verified_leave_request<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         &format!(
-            r#"SELECT u.leave_request
-               FROM "organization_read_model_directory_users" u
-               WHERE u.organization_id = ?1 AND u.user_id = ?2
-                 AND u.leave_request IS NOT NULL
-                 AND EXISTS ({CURRENT_CHECK_SQL} AND c.genuine = 1)"#
+            r#"SELECT u.leave_request FROM "organization_read_model_directory_users" u WHERE u.organization_id = ?1 AND u.user_id = ?2 AND u.leave_request IS NOT NULL AND EXISTS ({CURRENT_CHECK_SQL} AND c.genuine = 1)"#
         ),
         vec![
             SqlValue::Text(organization_id.to_owned()),
@@ -151,22 +147,27 @@ pub fn save_leave_request_check<S: StoragePort + ?Sized>(
     let text = |value: &str| SqlValue::Text(value.to_owned());
     let _ = exec_sql(
         storage,
-        r#"INSERT INTO "organization_leave_request_checks"
-             (organization_id, user_id, request, members_state_hash,
-              identity_trust_domain, device_chain_version, genuine)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-           ON CONFLICT (organization_id, user_id) DO UPDATE SET
-             request = excluded.request,
-             members_state_hash = excluded.members_state_hash,
-             identity_trust_domain = excluded.identity_trust_domain,
-             device_chain_version = excluded.device_chain_version,
-             genuine = excluded.genuine"#,
+        concat!(
+            r#"INSERT INTO "organization_leave_request_checks" "#,
+            "(organization_id, user_id, request, members_state_hash, ",
+            "identity_trust_domain, root_signing_key_fingerprint, ",
+            "root_recovery_key_fingerprint, device_chain_version, genuine) ",
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ",
+            "ON CONFLICT (organization_id, user_id) DO UPDATE SET ",
+            "request = excluded.request, members_state_hash = excluded.members_state_hash, ",
+            "identity_trust_domain = excluded.identity_trust_domain, ",
+            "root_signing_key_fingerprint = excluded.root_signing_key_fingerprint, ",
+            "root_recovery_key_fingerprint = excluded.root_recovery_key_fingerprint, ",
+            "device_chain_version = excluded.device_chain_version, genuine = excluded.genuine",
+        ),
         vec![
             text(check.organization_id),
             text(check.user_id),
             text(check.request),
             text(check.members_state_hash),
             text(check.identity_trust_domain),
+            opt_text_bind(check.root_signing_key_fingerprint),
+            opt_text_bind(check.root_recovery_key_fingerprint),
             opt_i64_bind(check.device_chain_version),
             SqlValue::Integer(i64::from(check.genuine)),
         ],

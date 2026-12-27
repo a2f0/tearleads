@@ -295,30 +295,24 @@ fn bare_404_without_code_is_not_already_gone_and_noop_restore_keeps_slice_revisi
         is_already_deleted_container_error, is_already_purged_or_missing_doc_error,
     };
 
-    let bare_404 = SyncError::HttpStatus {
-        status: 404,
-        code: None,
-        message: "gateway not found".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    };
+    let bare_404 = SyncError::http_status(404, None, "gateway not found".to_owned(), None, None);
     assert!(!is_already_purged_or_missing_doc_error(&bare_404));
     assert!(!is_already_deleted_container_error(&bare_404));
-    let explicit_doc_404 = SyncError::HttpStatus {
-        status: 404,
-        code: Some("document_purged".to_owned()),
-        message: "purged".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    };
+    let explicit_doc_404 = SyncError::http_status(
+        404,
+        Some("document_purged".to_owned()),
+        "purged".to_owned(),
+        None,
+        None,
+    );
     assert!(is_already_purged_or_missing_doc_error(&explicit_doc_404));
-    let explicit_ctr_404 = SyncError::HttpStatus {
-        status: 404,
-        code: Some("container_not_found".to_owned()),
-        message: "missing".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    };
+    let explicit_ctr_404 = SyncError::http_status(
+        404,
+        Some("container_not_found".to_owned()),
+        "missing".to_owned(),
+        None,
+        None,
+    );
     assert!(is_already_deleted_container_error(&explicit_ctr_404));
 
     let (host, mut state) = crate::tests_mutations::setup_local_root();

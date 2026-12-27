@@ -1,54 +1,43 @@
 import { expect, test } from "bun:test";
-import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import {
-  accessManifestHeads,
-  documentUpdates,
-} from "@tearleads/api-shared/schema";
-import {
-  DOCUMENT_SYNC_ERROR_CODES,
-  isDocumentLinkSetMutationResponse,
-} from "@tearleads/validators/response";
-import { and, eq } from "drizzle-orm";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
+import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  commitDocumentLinkSet,
+  rootDocumentWithChild,
 } from "../../../test/helpers/documentLinkMutation";
-import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
-import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
+import { DOCUMENT_CONCURRENCY_TIMEOUT_MS } from "../../../test/helpers/documents/concurrencyFixtures";
 import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
+  expectStoredUpdateAbsent,
+  postDocumentRoute,
+  readStoredAccessManifestHeadHash,
+} from "../../../test/helpers/documents/routeFixtures";
+import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { queueBehindAccessManifestHead } from "../../../test/helpers/postgresConcurrency";
-import { registeredUser } from "../../../test/helpers/registerUser";
-
-const concurrencyTimeoutMs = 30_000;
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a document write queued behind an unlink fails stale",
   async () => {
-    const owner = await registeredUser();
-    const root = await bootstrapRoot(owner);
-    const child = await createChildContainer({ parent: root, signer: owner });
-    const created = await createDocument({ owner, root });
+    const {
+      child,
+      createdDocument: created,
+      owner,
+      root,
+    } = await rootDocumentWithChild();
     const linkRequest = await buildDocumentLinkRequest({
       child,
       createdDocument: created,
       owner,
       root,
     });
-    const linkResponse = await postJson({
-      path: `/documents/${created.id}/link`,
+    const linked = await commitDocumentLinkSet({
+      documentId: created.id,
+      operation: "link",
+      owner,
       request: linkRequest,
-      token: owner.token,
     });
-    expect(linkResponse.status).toBe(200);
-    const linked = await linkResponse.json();
-    if (!isDocumentLinkSetMutationResponse(linked)) {
-      throw new Error("Expected a linked document response");
-    }
 
     const { request: writeRequest, updateId } =
       await createSignedDocumentSyncRequest({
@@ -72,17 +61,9 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         objectKind: "document",
         requests: [
           () =>
-            postJson({
-              path: `/documents/${created.id}/unlink`,
-              request: unlinkRequest,
-              token: owner.token,
-            }),
+            postDocumentRoute(owner.token, created.id, "unlink", unlinkRequest),
           () =>
-            postJson({
-              path: `/documents/${created.id}/sync`,
-              request: writeRequest,
-              token: owner.token,
-            }),
+            postDocumentRoute(owner.token, created.id, "sync", writeRequest),
         ],
       },
     );
@@ -93,25 +74,10 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       error: "Document manifest is stale",
     });
 
-    const [updates, heads] = await Promise.all([
-      db
-        .select({ id: documentUpdates.id })
-        .from(documentUpdates)
-        .where(eq(documentUpdates.id, updateId)),
-      db
-        .select({ manifestHash: accessManifestHeads.manifestHash })
-        .from(accessManifestHeads)
-        .where(
-          and(
-            eq(accessManifestHeads.objectKind, "document"),
-            eq(accessManifestHeads.objectId, created.id),
-          ),
-        ),
-    ]);
-    expect(updates).toHaveLength(0);
-    expect(heads).toEqual([
-      { manifestHash: unlinkRequest.expectedManifestHash },
-    ]);
+    await expectStoredUpdateAbsent(updateId);
+    expect(await readStoredAccessManifestHeadHash("document", created.id)).toBe(
+      unlinkRequest.expectedManifestHash,
+    );
   },
-  concurrencyTimeoutMs,
+  DOCUMENT_CONCURRENCY_TIMEOUT_MS,
 );

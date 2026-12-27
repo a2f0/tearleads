@@ -254,7 +254,7 @@ fn a_detach_gives_up_when_the_access_state_stays_stale() {
     let (sent, result) = device.pass(&["slot"], |_| refused("attachment_access_state_stale"));
 
     assert!(
-        matches!(result, Err(SyncError::HttpStatus { status: 409, .. })),
+        matches!(result, Err(SyncError::HttpStatus(ref http)) if http.status == 409),
         "{result:?}"
     );
     assert_eq!(sent.len(), 4, "one attempt and three after a refresh");

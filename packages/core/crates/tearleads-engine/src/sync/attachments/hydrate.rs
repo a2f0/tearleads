@@ -17,7 +17,7 @@ use super::super::http::SyncHttpClient;
 use super::super::{SyncError, hex_lower};
 use super::envelope::decrypt_blob_v2_bytes;
 use super::keys::unwrap_blob_content_key_from_targets;
-use super::local_files::{HeldSlots, store_downloaded_file};
+use super::local_files::{HeldSlots, missing_blob_binding_key, store_downloaded_file};
 use super::verify::{AttachmentBindingVerifyInput, verify_attachment_binding_and_write_header};
 use super::wire_http::{download_encrypted_blob_bytes, list_document_attachments};
 use super::wire_types::BlobAttachmentSummaryWire;
@@ -112,6 +112,41 @@ where
     B: BlobStorePort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
+    let doc_auth = input.document_authorization.clone();
+    hydrate_document_attachments_with_authorizations(
+        storage,
+        client,
+        blob_store,
+        crypto,
+        input,
+        |_manifest_hash| Ok(doc_auth.clone()),
+    )
+}
+
+/// Variant of [`hydrate_document_attachments`] that resolves a per-binding
+/// [`DocumentWriteAuthorizationEvidence`] from each binding's cited
+/// `document_manifest_hash` (supporting attachments bound before subsequent
+/// document link-set epochs).
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, authorization lookup failure,
+/// verification refusal, AEAD failure, or I/O error.
+pub fn hydrate_document_attachments_with_authorizations<S, H, K, B, C, F>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    blob_store: &mut B,
+    crypto: &C,
+    input: HydrateAttachmentsInput<'_>,
+    mut resolve_authorization: F,
+) -> Result<Vec<HydratedAttachmentResult>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    F: FnMut(&str) -> Result<DocumentWriteAuthorizationEvidence, SyncError>,
+{
     let mut input = input;
     let bindings = list_document_attachments(client, input.document_id)?;
     let mut results = Vec::new();
@@ -127,8 +162,16 @@ where
         ) {
             continue;
         }
+        let binding_auth = resolve_authorization(&binding.document_manifest_hash)?;
         if let Some(hydrated) = hydrate_one_slot(
-            storage, client, blob_store, crypto, slot, binding, &mut input,
+            storage,
+            client,
+            blob_store,
+            crypto,
+            slot,
+            binding,
+            &binding_auth,
+            &mut input,
         )? {
             results.push(hydrated);
         }
@@ -144,6 +187,7 @@ fn hydrate_one_slot<S, H, K, B, C>(
     crypto: &C,
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
+    document_authorization: &DocumentWriteAuthorizationEvidence,
     input: &mut HydrateAttachmentsInput<'_>,
 ) -> Result<Option<HydratedAttachmentResult>, SyncError>
 where
@@ -167,7 +211,7 @@ where
             content_key_epoch: binding.content_key_epoch,
             blob_kek_targets: &binding.blob_kek_targets,
             write_authorization: &binding.write_authorization,
-            document_authorization: input.document_authorization,
+            document_authorization,
             signer_public_keys: input.signer_public_keys,
         })?;
     let (_desc, encrypted_bytes) =
@@ -311,7 +355,10 @@ pub(crate) fn rejected_binding_key(
 }
 
 /// Pairs every slot that needs a download with the binding the server lists. A
-/// file that was refused for a removed slot is not downloaded again.
+/// binding recorded as `409 blob_bytes_missing` is skipped until its
+/// `binding_id` or `content_sha256` changes (even across `retry_lost_files`);
+/// other lost files eligible for retry in `held.lost` are tried once, and
+/// otherwise `should_hydrate_slot` enforces `rejected_served_bindings`.
 pub(crate) fn slots_to_hydrate(
     slots: &[DocumentAttachmentSlotIntent],
     bindings: &[BlobAttachmentSummaryWire],
@@ -322,14 +369,16 @@ pub(crate) fn slots_to_hydrate(
         .iter()
         .filter_map(|slot| {
             let binding = bindings.iter().find(|b| b.slot_id == slot.slot_id)?;
-            let was_refused = held.removed.contains_key(&slot.slot_id)
-                && rejected.contains(&rejected_binding_key(
-                    &slot.slot_id,
-                    &binding.binding_id,
-                    &slot.content_sha256,
-                ));
-            (!was_refused && should_hydrate_slot(slot, binding, &held.by_slot_id, rejected))
-                .then(|| (slot.clone(), binding.clone()))
+            if rejected.contains(&missing_blob_binding_key(
+                &slot.slot_id,
+                &binding.binding_id,
+                &slot.content_sha256,
+            )) {
+                return None;
+            }
+            let should_fetch = held.lost.contains_key(&slot.slot_id)
+                || should_hydrate_slot(slot, binding, &held.by_slot_id, rejected);
+            should_fetch.then(|| (slot.clone(), binding.clone()))
         })
         .collect()
 }
@@ -340,9 +389,6 @@ pub(crate) fn should_hydrate_slot(
     held_slots: &tearleads_core::canonical::StringMap<(String, Option<String>)>,
     rejected: &StringSet,
 ) -> bool {
-    let Some((_, held_blob_id)) = held_slots.get(&slot.slot_id) else {
-        return true;
-    };
     if rejected.contains(&rejected_binding_key(
         &slot.slot_id,
         &binding.binding_id,
@@ -350,6 +396,9 @@ pub(crate) fn should_hydrate_slot(
     )) {
         return false;
     }
+    let Some((_, held_blob_id)) = held_slots.get(&slot.slot_id) else {
+        return true;
+    };
     match held_blob_id {
         None => false,
         Some(local_bid) => local_bid != &binding.blob_id,

@@ -147,16 +147,51 @@
             "alt": "Explorer, listing folders, notes, and records such as a credit card, a birth certificate, and tools."
           },
           {
+            "name": "explorer-grid",
+            "label": "Explorer grid view",
+            "alt": "Explorer in grid view, displaying custom folder icons and document photo thumbnails as tiles."
+          },
+          {
+            "name": "favorites",
+            "label": "Favorites",
+            "alt": "Favorites, pinning frequently used folders and records such as Family, Pepper, a driver's license, and a vehicle."
+          },
+          {
+            "name": "search",
+            "label": "Search",
+            "alt": "Workspace search filtering local encrypted documents and structured records by keyword."
+          },
+          {
+            "name": "search-trash",
+            "label": "Search including Trash",
+            "alt": "Workspace search with Include Trash enabled, surfacing trashed notes and passcodes alongside active items."
+          },
+          {
             "name": "calendar",
             "label": "Calendar",
-            "alt": "Calendar showing a populated month grid with recurring and upcoming Family calendar events."
+            "alt": "Calendar showing a populated month grid with recurring and upcoming Family and Work calendar events."
           },
           {
             "name": "contacts",
             "label": "Contacts",
             "alt": "Contacts: a list of people with their profile photos."
           },
+          {
+            "name": "owner-contact-detail",
+            "label": "Self contact",
+            "alt": "The signed-in owner's populated self-contact with portrait photo and family photo gallery."
+          },
+          {
+            "name": "shared-with-me",
+            "label": "Shared with Me",
+            "alt": "Shared with Me listing the household root and folders shared from Harborlight Studio and 88 Juniper Lane with permissions and sync status."
+          },
           "org-manager",
+          {
+            "name": "org-switcher",
+            "label": "Organization switcher",
+            "alt": "Org Manager's organization switcher listing the active Reyes-Okafor Household workspace and the New Organization action."
+          },
           { "name": "org-manager-roster", "label": "Org Manager: Roster" },
           { "name": "org-manager-groups", "label": "Org Manager: Groups" },
           { "name": "org-manager-grants", "label": "Org Manager: Grants" },
@@ -299,6 +334,11 @@
             "name": "nested-folder-detail",
             "label": "Nested shared folder",
             "alt": "A three-level nested Family/Trips/Lake Kestrel folder listing shared trip notes, a boating license, and a checklist CSV."
+          },
+          {
+            "name": "contact-container-mom",
+            "label": "Contact folder overview",
+            "alt": "The Family/Health/Mom folder rendered in Contact view, showing Rosa Reyes's contact card, birthday, home address, and linked care documents."
           }
         ]
       }

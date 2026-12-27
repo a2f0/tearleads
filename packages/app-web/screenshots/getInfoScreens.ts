@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { seedExpectations } from "./continuity";
+import { openExplorerItemMenu } from "./documentImages";
 
 /*
  * Explorer Get Info, opened from an item's row actions: the key/value panels
@@ -21,19 +22,10 @@ export async function openItemInfo(
   title: string,
   loadedKey: string,
 ): Promise<void> {
-  const actions = scope.getByRole("button", {
-    name: `Actions for ${title}`,
-    exact: true,
-  });
-  await expect(actions).toHaveCount(1, { timeout: 20_000 });
-  await actions.click();
-  // The row menu portals to the document body, outside a window scope.
-  const page = "page" in scope ? scope.page() : scope;
-  await page
-    .locator(".menu")
-    .last()
+  const menu = await openExplorerItemMenu(scope, title);
+  await menu
     .getByRole("button", { name: "Get Info", exact: true })
-    .click();
+    .click({ timeout: 20_000 });
   const panel = scope.getByRole("tabpanel");
   const loadedValue = panel
     .locator("dt")

@@ -6,6 +6,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { stubAuthenticatedDownloadDescriptor } from "../test/helpers/client/laneAndProjectionTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 const documentId = "11111111-1111-4111-8111-111111111111";
@@ -16,27 +17,45 @@ const bytesPath = `${apiBaseUrl}/documents/${documentId}/attachments/recoverable
 const storageUrl = "https://storage.test/recoverable-object?signature=secret";
 const sha256 = "a".repeat(64);
 
+function recoverableDescriptor(byteLength: number) {
+  return {
+    blobId,
+    byteLength,
+    sha256,
+    source: {
+      expiresAt: "2026-01-01T00:00:00.000Z",
+      kind: "signed-url",
+      url: storageUrl,
+    },
+  };
+}
+
+async function expectRecoveredAttachmentText(
+  client: ApiClient,
+  expectedText: string,
+) {
+  const blob = await client.getRecoverableDocumentAttachmentBytes(
+    documentId,
+    blobId,
+  );
+  expect(blob).toMatchObject({
+    blobId,
+    byteLength: expectedText.length,
+    sha256,
+  });
+  await expect(new Response(blob?.encryptedBytes).text()).resolves.toBe(
+    expectedText,
+  );
+}
+
 testApiClient(
   "getRecoverableDocumentAttachmentBytes downloads from a signed URL without credentials",
   async () => {
-    const client = new ApiClient(apiBaseUrl);
-    client.setAuthToken("session-secret");
+    const client = stubAuthenticatedDownloadDescriptor(
+      downloadPath,
+      recoverableDescriptor(9),
+    );
     server.use(
-      http.get(downloadPath, ({ request }) => {
-        expect(request.headers.get("Authorization")).toBe(
-          "Bearer session-secret",
-        );
-        return HttpResponse.json({
-          blobId,
-          byteLength: 9,
-          sha256,
-          source: {
-            expiresAt: "2026-01-01T00:00:00.000Z",
-            kind: "signed-url",
-            url: storageUrl,
-          },
-        });
-      }),
       http.get("https://storage.test/recoverable-object", ({ request }) => {
         expect(request.headers.get("Authorization")).toBeNull();
         expect(request.headers.get("Cookie")).toBeNull();
@@ -44,35 +63,18 @@ testApiClient(
       }),
     );
 
-    const blob = await client.getRecoverableDocumentAttachmentBytes(
-      documentId,
-      blobId,
-    );
-    expect(blob).toMatchObject({ blobId, byteLength: 9, sha256 });
-    await expect(new Response(blob?.encryptedBytes).text()).resolves.toBe(
-      "recovered",
-    );
+    await expectRecoveredAttachmentText(client, "recovered");
   },
 );
 
 testApiClient(
   "getRecoverableDocumentAttachmentBytes falls back to the API bytes route when storage fails",
   async () => {
-    const client = new ApiClient(apiBaseUrl);
-    client.setAuthToken("session-secret");
+    const client = stubAuthenticatedDownloadDescriptor(
+      downloadPath,
+      recoverableDescriptor(8),
+    );
     server.use(
-      http.get(downloadPath, () =>
-        HttpResponse.json({
-          blobId,
-          byteLength: 8,
-          sha256,
-          source: {
-            expiresAt: "2026-01-01T00:00:00.000Z",
-            kind: "signed-url",
-            url: storageUrl,
-          },
-        }),
-      ),
       http.get(
         "https://storage.test/recoverable-object",
         () => new HttpResponse(null, { status: 500 }),
@@ -94,14 +96,7 @@ testApiClient(
       }),
     );
 
-    const blob = await client.getRecoverableDocumentAttachmentBytes(
-      documentId,
-      blobId,
-    );
-    expect(blob).toMatchObject({ blobId, byteLength: 8, sha256 });
-    await expect(new Response(blob?.encryptedBytes).text()).resolves.toBe(
-      "fallback",
-    );
+    await expectRecoveredAttachmentText(client, "fallback");
   },
 );
 

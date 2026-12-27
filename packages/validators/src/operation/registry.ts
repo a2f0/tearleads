@@ -5,7 +5,9 @@ import {
 } from "./attachments";
 import {
   challengeOperation,
+  deleteAccountOperation,
   destroySessionOperation,
+  getAccountDeletionStatusOperation,
   listSessionsOperation,
   logoutOperation,
   registerOperation,
@@ -17,7 +19,10 @@ import {
   receiveRevenueCatWebhookOperation,
   receiveStripeWebhookOperation,
 } from "./billingWebhooks";
-import { getBlobBytesOperation } from "./blobBytes";
+import {
+  getBlobBytesOperation,
+  reportMissingBlobBytesOperation,
+} from "./blobBytes";
 import { getBlobDownloadOperation } from "./blobDownloads";
 import {
   createContainerWithMetadataDocumentOperation,
@@ -158,7 +163,9 @@ import {
 export const protocolOperations: readonly [
   typeof getHealthOperation,
   typeof challengeOperation,
+  typeof deleteAccountOperation,
   typeof destroySessionOperation,
+  typeof getAccountDeletionStatusOperation,
   typeof listSessionsOperation,
   typeof logoutOperation,
   typeof registerOperation,
@@ -179,6 +186,7 @@ export const protocolOperations: readonly [
   typeof getDevicePairingStatusOperation,
   typeof cancelDevicePairingOperation,
   typeof getBlobBytesOperation,
+  typeof reportMissingBlobBytesOperation,
   typeof getBlobDownloadOperation,
   typeof receiveRevenueCatWebhookOperation,
   typeof receiveStripeWebhookOperation,
@@ -263,7 +271,9 @@ export const protocolOperations: readonly [
 ] = [
   getHealthOperation,
   challengeOperation,
+  deleteAccountOperation,
   destroySessionOperation,
+  getAccountDeletionStatusOperation,
   listSessionsOperation,
   logoutOperation,
   registerOperation,
@@ -284,6 +294,7 @@ export const protocolOperations: readonly [
   getDevicePairingStatusOperation,
   cancelDevicePairingOperation,
   getBlobBytesOperation,
+  reportMissingBlobBytesOperation,
   getBlobDownloadOperation,
   receiveRevenueCatWebhookOperation,
   receiveStripeWebhookOperation,

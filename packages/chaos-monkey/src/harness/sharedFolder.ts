@@ -12,9 +12,19 @@ function first(devices: readonly Device[], name: string): Device {
  * Alice and Bob in Alice's organization, with one document in a folder Alice
  * shares with Bob for writing, which Bob's device has already read.
  */
-export async function sharedFolder(world: World) {
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
+export async function sharedFolder(
+  world: World,
+  options?: {
+    readonly persistentAlice?: boolean;
+    readonly persistentBob?: boolean;
+  },
+) {
+  const alice = await world.register("alice", {
+    persistent: options?.persistentAlice,
+  });
+  const bob = await world.register("bob", {
+    persistent: options?.persistentBob,
+  });
   await world.addToOrganization(alice, bob);
   const folder = await world.createFolder(alice, world.root(alice), "Shared");
   const document = await world.createDocument(alice, folder, "seed\n");

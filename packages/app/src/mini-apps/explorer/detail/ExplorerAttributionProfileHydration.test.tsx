@@ -1,242 +1,89 @@
-import { beforeAll, expect, mock, spyOn, test } from "bun:test";
+import { beforeAll, expect, test } from "bun:test";
 import type {
   OrganizationDirectoryAndGroups,
   OrganizationDirectoryUser,
 } from "@tearleads/client-sdk";
-import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/client-sdk";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
+import {
+  ATTRIBUTION_OTHER_ORG_ID,
+  createAttributionDirectoryProjection,
+  createAttributionRosterUser,
+  createAttributionRuntimeSnapshot,
+  deriveAttributionTestRosterSlot,
+  installAttributionHydrationHarness,
+} from "../../../../test/helpers/explorer/attributionHydrationFixtures";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
-import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
-import * as DeviceFirstProvider from "../../../stores/device-first/DeviceFirstProvider";
 import { useExplorerAttributionProfileHydration } from "../hooks/useExplorerOrganizationPresentation";
 
-const ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
-const OTHER_ORGANIZATION_ID = "00000000-0000-4000-8000-000000000002";
-const ROOT_CONTAINER_ID = "root-container-id";
-let rosterProfileSystemSlot: Awaited<
-  ReturnType<typeof deriveOrganizationRosterProfileContainerSystemSlot>
->;
+let rosterProfileSystemSlot = "";
 
 beforeAll(async () => {
-  rosterProfileSystemSlot =
-    await deriveOrganizationRosterProfileContainerSystemSlot({
-      organizationId: ORGANIZATION_ID,
-    });
+  rosterProfileSystemSlot = await deriveAttributionTestRosterSlot();
 });
 
-function rosterUser(
-  index: number,
-  status: "active" | "disabled" = "active",
-): OrganizationDirectoryUser {
-  const userId = `profile-user-${index}`;
-  const disabled = status === "disabled";
-  return {
-    createdAt: "2026-05-20T12:00:00.000Z",
-    disabledAt: disabled ? "2026-05-21T12:00:00.000Z" : null,
-    disabledByUserId: disabled ? "viewer-user-id" : null,
-    twoFactorRequired: false,
-    encapsulationKeyFingerprint: `encapsulation-${userId}`,
-    isPersonalOrganizationOwner: false,
-    isSelf: false,
-    joinedAt: "2026-05-20T12:00:00.000Z",
-    leaveRequest: null,
-    profileDocumentId: `profile-${index}`,
-    signingKeyFingerprint: `signing-${userId}`,
-    status,
-    updatedAt: "2026-05-20T12:00:00.000Z",
-    userId,
-  };
-}
-
-function projection(
-  users: ReadonlyArray<OrganizationDirectoryUser>,
-  organizationId = ORGANIZATION_ID,
-): OrganizationDirectoryAndGroups {
-  return {
-    directory: {
-      currentUser: { isOrgAdmin: true },
-      organizationId,
-      profileDocumentId: null,
-      users: [...users],
-    },
-    groups: [],
-    memberGroupId: "members-group-id",
-    readModelCursor: "cursor-1",
-  };
-}
-
-function runtimeSnapshot(
-  organizationId = ORGANIZATION_ID,
-  containerId = ROOT_CONTAINER_ID,
-  syncPrerequisitesReady = true,
-): RuntimeSnapshot {
-  return {
-    auth: {
-      authToken: "token",
-      isAuthenticated: true,
-      organizationId,
-      userId: "viewer-user-id",
-    },
-    crypto: {
-      encapsulationKeyPair: syncPrerequisitesReady ? {} : null,
-      signingFingerprint: "viewer-signing-fingerprint",
-      signingKeyPair: {},
-    },
-    infra: { dbStatus: "ready" },
-    state: { containerId, domainScope: {}, online: syncPrerequisitesReady },
-  } as unknown as RuntimeSnapshot;
-}
-
-function createTearleadsHarness(
-  remoteSync: (documentId: string) => Promise<boolean> = async () => true,
-) {
-  const requestRemoteSyncAndWait = mock(remoteSync);
-  const findLocalIdByDocumentId = mock(async () => null);
-  const open = mock((input: { documentId?: string | null }) => ({
-    requestRemoteSyncAndWait: () =>
-      requestRemoteSyncAndWait(input.documentId ?? ""),
-  }));
-  const tearleads = {
-    documents: { findLocalIdByDocumentId, open },
-    logError: mock(() => undefined),
-  } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>;
-  return {
-    findLocalIdByDocumentId,
-    open,
-    requestRemoteSyncAndWait,
-    tearleads,
-  };
-}
-
-function createContainerStoreHarness(initiallyReady: boolean) {
-  let containerAvailable = initiallyReady;
-  let snapshot = {
-    nodes: containerAvailable
-      ? [
-          {
-            id: "roster-profile-container",
-            organizationId: ORGANIZATION_ID,
-            parentId: ROOT_CONTAINER_ID,
-            systemSlot: rosterProfileSystemSlot,
-          },
-        ]
-      : [],
-    ready: initiallyReady,
-  };
-  const listeners = new Set<() => void>();
-  const ensureSystemContainer = mock(() =>
-    Promise.resolve(
-      snapshot.ready && containerAvailable
-        ? { id: "roster-profile-container" }
-        : null,
-    ),
-  );
-  const containerStore = {
-    ensureSystemContainer,
-    getSnapshot: () => snapshot,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  } as unknown as ReturnType<
-    typeof DeviceFirstProvider.useDeviceFirstContainerContents
-  >["containerStore"];
-  return {
-    containerStore,
-    ensureSystemContainer,
-    setContainerAvailable(available: boolean) {
-      containerAvailable = available;
-      snapshot = {
-        ...snapshot,
-        nodes: available
-          ? [
-              {
-                id: "roster-profile-container",
-                organizationId: ORGANIZATION_ID,
-                parentId: ROOT_CONTAINER_ID,
-                systemSlot: rosterProfileSystemSlot,
-              },
-            ]
-          : [],
-      };
-      for (const listener of listeners) listener();
-    },
-    setReady(ready: boolean) {
-      containerAvailable = ready;
-      snapshot = {
-        nodes: ready
-          ? [
-              {
-                id: "roster-profile-container",
-                organizationId: ORGANIZATION_ID,
-                parentId: ROOT_CONTAINER_ID,
-                systemSlot: rosterProfileSystemSlot,
-              },
-            ]
-          : [],
-        ready,
-      };
-      for (const listener of listeners) listener();
-    },
-  };
-}
 function installHarnesses(
   initiallyReady: boolean,
   remoteSync?: (documentId: string) => Promise<boolean>,
 ) {
-  const tearleads = createTearleadsHarness(remoteSync);
-  const containers = createContainerStoreHarness(initiallyReady);
-  const useTearleadsSpy = spyOn(
-    TearleadsProvider,
-    "useTearleads",
-  ).mockImplementation(() => tearleads.tearleads);
-  const useDeviceFirstSpy = spyOn(
-    DeviceFirstProvider,
-    "useDeviceFirstContainerContents",
-  ).mockImplementation(
-    () =>
-      ({ containerStore: containers.containerStore }) as unknown as ReturnType<
-        typeof DeviceFirstProvider.useDeviceFirstContainerContents
-      >,
-  );
-  return {
-    containers,
-    open: tearleads.open,
-    requestRemoteSyncAndWait: tearleads.requestRemoteSyncAndWait,
-    restore() {
-      cleanup();
-      useDeviceFirstSpy.mockRestore();
-      useTearleadsSpy.mockRestore();
-    },
-    tearleads,
-  };
+  return installAttributionHydrationHarness({
+    initiallyReady,
+    ...(remoteSync !== undefined ? { remoteSync } : {}),
+    rosterProfileSystemSlot,
+  });
 }
+
+function renderHydrationHook(
+  users: ReadonlyArray<OrganizationDirectoryUser>,
+  appData: RuntimeSnapshot = createAttributionRuntimeSnapshot(),
+) {
+  return renderHook(() =>
+    useExplorerAttributionProfileHydration({
+      appData,
+      enabled: true,
+      readModelProjection: createAttributionDirectoryProjection(users),
+      readModelRevision: 1,
+    }),
+  );
+}
+
+function renderAutoHydrationHook(
+  getAppData: () => RuntimeSnapshot,
+  readModelProjection: OrganizationDirectoryAndGroups,
+) {
+  return renderHook(() => {
+    const requestHydration = useExplorerAttributionProfileHydration({
+      appData: getAppData(),
+      enabled: true,
+      readModelProjection,
+      readModelRevision: 1,
+    });
+    useEffect(() => {
+      requestHydration({
+        contributorUserIds: ["profile-user-0"],
+        documentId: "selected-document-id",
+      });
+    }, [requestHydration]);
+  });
+}
+
 test("attribution hydration retries as prerequisites become ready", async () => {
   const harness = installHarnesses(false);
-  let appData = runtimeSnapshot(ORGANIZATION_ID, ROOT_CONTAINER_ID, false);
+  let appData = createAttributionRuntimeSnapshot({
+    syncPrerequisitesReady: false,
+  });
   try {
-    const view = renderHook(() => {
-      const requestHydration = useExplorerAttributionProfileHydration({
-        appData,
-        enabled: true,
-        readModelProjection: projection([rosterUser(0)]),
-        readModelRevision: 1,
-      });
-      useEffect(() => {
-        requestHydration({
-          contributorUserIds: ["profile-user-0"],
-          documentId: "selected-document-id",
-        });
-      }, [requestHydration]);
-    });
+    const view = renderAutoHydrationHook(
+      () => appData,
+      createAttributionDirectoryProjection([createAttributionRosterUser(0)]),
+    );
     await act(async () => Promise.resolve());
     expect(harness.open).toHaveBeenCalledTimes(0);
     expect(harness.containers.ensureSystemContainer).toHaveBeenCalledTimes(0);
     act(() => harness.containers.setReady(true));
     await act(async () => Promise.resolve());
     expect(harness.open).toHaveBeenCalledTimes(0);
-    appData = runtimeSnapshot();
+    appData = createAttributionRuntimeSnapshot();
     view.rerender();
     await waitFor(() => expect(harness.open).toHaveBeenCalledTimes(1));
     expect(harness.containers.ensureSystemContainer).toHaveBeenCalledTimes(0);
@@ -245,26 +92,16 @@ test("attribution hydration retries as prerequisites become ready", async () => 
     harness.restore();
   }
 });
+
 test("attribution hydration retries when a ready store gains its system container", async () => {
   const harness = installHarnesses(true);
   harness.containers.setContainerAvailable(false);
-  const appData = runtimeSnapshot();
-  const readModelProjection = projection([rosterUser(0)]);
+  const appData = createAttributionRuntimeSnapshot();
+  const readModelProjection = createAttributionDirectoryProjection([
+    createAttributionRosterUser(0),
+  ]);
   try {
-    renderHook(() => {
-      const requestHydration = useExplorerAttributionProfileHydration({
-        appData,
-        enabled: true,
-        readModelProjection,
-        readModelRevision: 1,
-      });
-      useEffect(() => {
-        requestHydration({
-          contributorUserIds: ["profile-user-0"],
-          documentId: "selected-document-id",
-        });
-      }, [requestHydration]);
-    });
+    renderAutoHydrationHook(() => appData, readModelProjection);
     await act(async () => Promise.resolve());
     expect(harness.open).toHaveBeenCalledTimes(0);
     expect(harness.containers.ensureSystemContainer).toHaveBeenCalledTimes(0);
@@ -276,18 +113,14 @@ test("attribution hydration retries when a ready store gains its system containe
     harness.restore();
   }
 });
+
 test("each document keeps its own bounded attribution hydration selection", async () => {
-  const users = Array.from({ length: 65 }, (_, index) => rosterUser(index));
+  const users = Array.from({ length: 65 }, (_, index) =>
+    createAttributionRosterUser(index),
+  );
   const harness = installHarnesses(true);
   try {
-    const view = renderHook(() =>
-      useExplorerAttributionProfileHydration({
-        appData: runtimeSnapshot(),
-        enabled: true,
-        readModelProjection: projection(users),
-        readModelRevision: 1,
-      }),
-    );
+    const view = renderHydrationHook(users);
     const contributorUserIds = users.map((user) => user.userId);
     act(() =>
       view.result.current({ contributorUserIds, documentId: "document-a" }),
@@ -315,18 +148,14 @@ test("each document keeps its own bounded attribution hydration selection", asyn
     harness.restore();
   }
 });
+
 test("a shared profile retains its slot in a full hydration selection", async () => {
   const harness = installHarnesses(true);
-  const users = Array.from({ length: 33 }, (_, index) => rosterUser(index));
+  const users = Array.from({ length: 33 }, (_, index) =>
+    createAttributionRosterUser(index),
+  );
   try {
-    const view = renderHook(() =>
-      useExplorerAttributionProfileHydration({
-        appData: runtimeSnapshot(),
-        enabled: true,
-        readModelProjection: projection(users),
-        readModelRevision: 1,
-      }),
-    );
+    const view = renderHydrationHook(users);
     act(() =>
       view.result.current({
         contributorUserIds: ["profile-user-0"],
@@ -355,9 +184,10 @@ test("a shared profile retains its slot in a full hydration selection", async ()
     harness.restore();
   }
 });
+
 test("an organization switch invalidates pending container resolution", async () => {
   const harness = installHarnesses(true);
-  const user = rosterUser(0);
+  const user = createAttributionRosterUser(0);
   try {
     const view = renderHook(
       (props: {
@@ -372,8 +202,8 @@ test("an organization switch invalidates pending container resolution", async ()
         }),
       {
         initialProps: {
-          appData: runtimeSnapshot(),
-          readModelProjection: projection([user]),
+          appData: createAttributionRuntimeSnapshot(),
+          readModelProjection: createAttributionDirectoryProjection([user]),
         },
       },
     );
@@ -384,8 +214,13 @@ test("an organization switch invalidates pending container resolution", async ()
       }),
     );
     view.rerender({
-      appData: runtimeSnapshot(OTHER_ORGANIZATION_ID, "other-root-id"),
-      readModelProjection: projection([user], OTHER_ORGANIZATION_ID),
+      appData: createAttributionRuntimeSnapshot({
+        containerId: "other-root-id",
+        organizationId: ATTRIBUTION_OTHER_ORG_ID,
+      }),
+      readModelProjection: createAttributionDirectoryProjection([user], {
+        organizationId: ATTRIBUTION_OTHER_ORG_ID,
+      }),
     });
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(harness.open).toHaveBeenCalledTimes(0);
@@ -394,18 +229,12 @@ test("an organization switch invalidates pending container resolution", async ()
     harness.restore();
   }
 });
+
 test("unmount invalidates pending container resolution", async () => {
   const harness = installHarnesses(true);
-  const user = rosterUser(0);
+  const user = createAttributionRosterUser(0);
   try {
-    const view = renderHook(() =>
-      useExplorerAttributionProfileHydration({
-        appData: runtimeSnapshot(),
-        enabled: true,
-        readModelProjection: projection([user]),
-        readModelRevision: 1,
-      }),
-    );
+    const view = renderHydrationHook([user]);
     act(() =>
       view.result.current({
         contributorUserIds: [user.userId],
@@ -420,6 +249,7 @@ test("unmount invalidates pending container resolution", async () => {
     harness.restore();
   }
 });
+
 test("profile sync exhausts each binding once per hydration scope", async () => {
   const attemptsByDocumentId = new Map<string, number>();
   const harness = installHarnesses(true, async (documentId) => {
@@ -428,14 +258,10 @@ test("profile sync exhausts each binding once per hydration scope", async () => 
     return documentId === "profile-0" && attempts === 2;
   });
   try {
-    const view = renderHook(() =>
-      useExplorerAttributionProfileHydration({
-        appData: runtimeSnapshot(),
-        enabled: true,
-        readModelProjection: projection([rosterUser(0), rosterUser(1)]),
-        readModelRevision: 1,
-      }),
-    );
+    const view = renderHydrationHook([
+      createAttributionRosterUser(0),
+      createAttributionRosterUser(1),
+    ]);
     act(() =>
       view.result.current({
         contributorUserIds: ["profile-user-0", "profile-user-1"],
@@ -458,20 +284,14 @@ test("profile sync exhausts each binding once per hydration scope", async () => 
     harness.restore();
   }
 });
+
 test("a later-page disabled contributor cannot displace a selected profile", async () => {
   const harness = installHarnesses(true);
   const users = Array.from({ length: 33 }, (_, index) =>
-    rosterUser(index, index === 32 ? "disabled" : "active"),
+    createAttributionRosterUser(index, index === 32 ? "disabled" : "active"),
   );
   try {
-    const view = renderHook(() =>
-      useExplorerAttributionProfileHydration({
-        appData: runtimeSnapshot(),
-        enabled: true,
-        readModelProjection: projection(users),
-        readModelRevision: 1,
-      }),
-    );
+    const view = renderHydrationHook(users);
     act(() =>
       view.result.current({
         contributorUserIds: users.slice(0, 32).map((user) => user.userId),

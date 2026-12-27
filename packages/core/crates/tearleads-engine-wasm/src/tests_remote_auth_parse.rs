@@ -6,13 +6,14 @@ use tearleads_engine::auth::device_management::{DeviceFieldUpdate, UpdateUserDev
 use tearleads_proto::engine::v1::{
     RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteDeviceActor,
     RemoteDeviceActorKind, RemoteDeviceDescriptor, RemoteDevicePlatform,
-    RemoteProvisionedSystemContainer, RemoteRootKeys, RemoteTwoFactorInput, RemoteTwoFactorMethod,
+    RemoteProvisionedSystemContainer, RemoteTwoFactorInput, RemoteTwoFactorMethod,
 };
 use tearleads_proto::v1::ErrorCode;
 
 use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_auth_devices::field_update_json;
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
+use crate::proto_identity::InstalledRootIdentity;
 use crate::proto_remote_auth::decode_remote_auth_workflow_request;
 
 pub(crate) fn req_with(
@@ -50,13 +51,13 @@ fn base_device_update_req(op: RemoteAuthWorkflowOperation) -> RemoteAuthWorkflow
 }
 
 fn parsed_update(req: &RemoteAuthWorkflowRequest) -> (&'static str, DeviceFieldUpdate) {
-    match decode_remote_auth_workflow_request(req).unwrap() {
-        spec @ AuthWorkflowSpec::UpdateDeviceField { .. } => {
+    match decode_remote_auth_workflow_request(req, None).unwrap() {
+        spec @ AuthWorkflowSpec::UpdateDeviceField(_) => {
             let name = spec.operation_name();
-            let AuthWorkflowSpec::UpdateDeviceField { update, .. } = spec else {
+            let AuthWorkflowSpec::UpdateDeviceField(field) = spec else {
                 unreachable!()
             };
-            (name, update)
+            (name, field.update)
         }
         other => panic!("expected a device field update, got {other:?}"),
     }
@@ -105,7 +106,7 @@ fn a_device_field_update_keeps_its_operation_name_and_value() {
 #[test]
 fn a_descriptor_update_names_its_descriptor_and_a_known_platform() {
     let missing = base_device_update_req(RemoteAuthWorkflowOperation::UpdateDeviceDescriptor);
-    let err = decode_remote_auth_workflow_request(&missing).unwrap_err();
+    let err = decode_remote_auth_workflow_request(&missing, None).unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     assert!(err.message.contains("missing 'descriptor'"));
 
@@ -116,7 +117,7 @@ fn a_descriptor_update_names_its_descriptor_and_a_known_platform() {
         os: None,
     });
     assert_eq!(
-        decode_remote_auth_workflow_request(&conflict)
+        decode_remote_auth_workflow_request(&conflict, None)
             .unwrap_err()
             .code,
         ErrorCode::InvalidArgument
@@ -128,7 +129,7 @@ fn a_descriptor_update_names_its_descriptor_and_a_known_platform() {
         os: None,
     });
     assert_eq!(
-        decode_remote_auth_workflow_request(&bad_plat)
+        decode_remote_auth_workflow_request(&bad_plat, None)
             .unwrap_err()
             .code,
         ErrorCode::InvalidArgument
@@ -174,13 +175,13 @@ fn a_device_field_update_answers_with_the_field_it_wrote() {
     );
 }
 
-pub(crate) fn sample_root_keys() -> RemoteRootKeys {
-    RemoteRootKeys {
+pub(crate) fn sample_open_root_identity() -> InstalledRootIdentity {
+    InstalledRootIdentity::new(tearleads_engine::auth::device_enrollment::RootKeyMaterial {
         signing_public_key: vec![1; 4],
-        signing_secret_key: vec![2; 4],
+        signing_secret_key: zeroize::Zeroizing::new(vec![2; 4]),
         recovery_public_key: vec![3; 4],
-        recovery_secret_key: vec![4; 4],
-    }
+        recovery_secret_key: zeroize::Zeroizing::new(vec![4; 4]),
+    })
 }
 
 fn auth_cases_login_pairing() -> Vec<(&'static str, bool, RemoteAuthWorkflowRequest)> {
@@ -201,7 +202,6 @@ fn auth_cases_login_pairing() -> Vec<(&'static str, bool, RemoteAuthWorkflowRequ
             false,
             req_with(RemoteAuthWorkflowOperation::Login, |r| {
                 r.signing_public_key = Some(vec![1; 4]);
-                r.signing_secret_key = Some(vec![2; 4]);
                 r.two_factor = Some(tf());
                 r.install_session = Some(false);
             }),
@@ -283,7 +283,8 @@ fn auth_cases_recovery_register_and_devices() -> Vec<(&'static str, bool, Remote
             "register",
             false,
             req_with(RemoteAuthWorkflowOperation::Register, |r| {
-                r.root_keys = Some(sample_root_keys());
+                r.root_signing_key_fingerprint =
+                    Some(sample_open_root_identity().signing_fingerprint().to_owned());
                 r.accepted_legal_terms_version = Some("2026-01".to_owned());
                 r.system_containers = vec![RemoteProvisionedSystemContainer {
                     slot_namespace: "contacts".to_owned(),
@@ -299,7 +300,9 @@ fn auth_cases_recovery_register_and_devices() -> Vec<(&'static str, bool, Remote
                 r.user_id = Some("u-1".to_owned());
                 r.signing_public_key = Some(vec![1; 4]);
                 r.recovery_public_key = Some(vec![3; 4]);
-                r.unwrap_secret_key = Some(vec![9; 4]);
+                r.root_signing_key_fingerprint =
+                    Some(sample_open_root_identity().signing_fingerprint().to_owned());
+                r.use_open_root_identity = true;
             }),
         ),
         (
@@ -317,6 +320,7 @@ fn auth_cases_recovery_register_and_devices() -> Vec<(&'static str, bool, Remote
 }
 
 fn auth_cases_two_factor_and_sessions() -> Vec<(&'static str, bool, RemoteAuthWorkflowRequest)> {
+    let open = sample_open_root_identity();
     vec![
         (
             "twoFactorStatus",
@@ -327,16 +331,16 @@ fn auth_cases_two_factor_and_sessions() -> Vec<(&'static str, bool, RemoteAuthWo
             "twoFactorSetup",
             true,
             req_with(RemoteAuthWorkflowOperation::TwoFactorSetup, |r| {
-                r.signing_public_key = Some(vec![1; 4]);
-                r.signing_secret_key = Some(vec![2; 4]);
+                r.signing_public_key = Some(open.keys().signing_public_key.clone());
+                r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
             }),
         ),
         (
             "twoFactorEnable",
             true,
             req_with(RemoteAuthWorkflowOperation::TwoFactorEnable, |r| {
-                r.signing_public_key = Some(vec![1; 4]);
-                r.signing_secret_key = Some(vec![2; 4]);
+                r.signing_public_key = Some(open.keys().signing_public_key.clone());
+                r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
                 r.setup_challenge = Some("ch-1".to_owned());
                 r.two_factor_code = Some("123456".to_owned());
             }),
@@ -377,34 +381,33 @@ fn auth_cases_two_factor_and_sessions() -> Vec<(&'static str, bool, RemoteAuthWo
 
 #[test]
 fn typed_remote_auth_decoder_covers_all_22_operations_and_rejects_malformed_inputs() {
+    let open = sample_open_root_identity();
     let mut cases = auth_cases_login_pairing();
     cases.extend(auth_cases_recovery_register_and_devices());
     cases.extend(auth_cases_two_factor_and_sessions());
     assert_eq!(cases.len(), 22);
     for (expected_op, expected_session, req) in cases {
-        let spec = decode_remote_auth_workflow_request(&req).unwrap();
+        let spec = decode_remote_auth_workflow_request(&req, Some(&open)).unwrap();
         assert_eq!(spec.operation_name(), expected_op);
         let policy = spec.operation().policy();
         assert_eq!(policy.requires_session(), expected_session);
     }
 
-    let approve_enrolled = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::ApproveDevicePairing,
-        |r| {
+    let approve_enrolled = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::ApproveDevicePairing, |r| {
             r.pairing_id = Some("pair-1".to_owned());
             r.user_id = Some("u-1".to_owned());
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
             r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
-        },
-    ))
+        }),
+        None,
+    )
     .unwrap();
     assert!(matches!(
         approve_enrolled,
-        AuthWorkflowSpec::ApproveDevicePairing {
-            actor: OwnedDeviceActor::EnrolledDevice,
-            ..
-        }
+        AuthWorkflowSpec::ApproveDevicePairing(ref approve)
+            if matches!(approve.actor, OwnedDeviceActor::EnrolledDevice)
     ));
 
     let mut unknown_op = RemoteAuthWorkflowRequest::default();
@@ -420,12 +423,43 @@ fn typed_remote_auth_decoder_covers_all_22_operations_and_rejects_malformed_inpu
             r.user_id = Some("u-1".to_owned());
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
-            r.unwrap_secret_key = Some(Vec::new());
+            r.use_open_root_identity = true;
         }),
     ] {
         assert_eq!(
-            decode_remote_auth_workflow_request(&bad).unwrap_err().code,
+            decode_remote_auth_workflow_request(&bad, None)
+                .unwrap_err()
+                .code,
             ErrorCode::InvalidArgument
         );
     }
+}
+
+#[test]
+fn login_without_open_root_flag_omits_open_root_keys() {
+    let open = sample_open_root_identity();
+    for fp in [None, Some(open.signing_fingerprint().to_owned())] {
+        let login = decode_remote_auth_workflow_request(
+            &req_with(RemoteAuthWorkflowOperation::Login, |r| {
+                r.user_id = Some("u-device-only".to_owned());
+                r.root_signing_key_fingerprint = fp.clone();
+            }),
+            Some(&open),
+        )
+        .unwrap();
+        let AuthWorkflowSpec::Login(login_spec) = login else {
+            panic!("expected Login");
+        };
+        let offer = login_spec.offer;
+        assert!(offer.root_keys.is_none());
+        assert_eq!(offer.root_fingerprint, fp);
+    }
+    let missing_fp = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::Login, |r| {
+            r.use_open_root_identity = true;
+        }),
+        Some(&open),
+    )
+    .expect_err("use_open_root_identity requires fingerprint");
+    assert_eq!(missing_fp.code, ErrorCode::InvalidArgument);
 }

@@ -1,4 +1,17 @@
+export type { EngineGroupKeyRefusalSummary as GroupKeyRefusal } from "@tearleads/core/engine-wasm";
 export { EngineLostError } from "../sqlite/engine-worker/engineLostError";
+export {
+  AccountDeletedError,
+  type AccountDeletionBlockingOrganization,
+  type AccountDeletionPersonalBilling,
+  AccountDeletionRequestError,
+  type AccountDeletionStatus,
+  type DeleteAccountInput,
+  type DeleteAccountResult,
+  type DeleteAccountViaEngineOptions,
+  deleteAccount,
+  getAccountDeletionStatus,
+} from "./auth/engineAccountDeletion";
 export {
   DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS,
   type EngineRegisterOutcome,
@@ -12,7 +25,6 @@ export {
 export {
   applyAuthenticatedEngineSession,
   bootstrapEngineLocalRootContainer,
-  buildRootKeysFromIdentity,
   clearEngineSessionAuth,
   ensureAuthenticatedEngineSyncSession,
   ensureUnauthenticatedEngineSyncActive,
@@ -55,15 +67,18 @@ export {
   updateEngineDeviceDescriptor,
 } from "./auth/engineDevicesAndTwoFactor";
 export {
-  type GroupKeyRefusal,
-  getGroupKeyRefusals,
-} from "./auth/engineGroupKeyRefusals";
-export {
   createEngineIdentityLinkForUser,
   resolveEngineVerifiedIdentity,
   verifyEngineIdentityLink,
 } from "./auth/engineIdentityLinks";
-export { bindEngineKeyRotation } from "./auth/engineKeyRotation";
+export {
+  captureOpenRootIdentityBinding,
+  ensureEngineRootIdentity,
+  isSameRootIdentityKeys,
+  type OpenRootIdentityBinding,
+  retryOnceOnStaleEngineRootIdentity,
+  runDirectWithOptionalEngineRootIdentity,
+} from "./auth/engineOpenIdentity";
 export {
   approveEngineDevicePairing,
   cancelEngineDevicePairing,
@@ -188,17 +203,21 @@ export {
 export { isDeviceRemovedError } from "./engineErrorCode";
 export { runEngineSyncStart } from "./engineForegroundWork";
 export {
+  authorUsesOpenRootIdentity,
   buildLiveSyncTarget,
   buildSyncCredentialsPayload,
   computeCredentialsFingerprint,
+  credentialsUsesOpenRootIdentity,
   type EngineLiveSyncSessionTarget,
+  installMissingSyncCredentials,
   type LiveSyncSigner,
+  type OpenRootSigner,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,
+  resolveLiveSyncCallerKeys,
   resolveLiveSyncSigner,
+  resolveOpenRootSigner,
   resolveSignerDeviceId,
-  resolveSignerMaterial,
-  type SignerMaterial,
   type SyncInstallCredentialsPayload,
 } from "./engineLiveSyncCredentials";
 export {

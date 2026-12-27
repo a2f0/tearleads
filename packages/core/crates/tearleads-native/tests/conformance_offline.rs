@@ -1,4 +1,4 @@
-//! Offline black-box C ABI v6 + Protobuf conformance suite.
+//! Offline black-box C ABI v7 + Protobuf conformance suite.
 //!
 //! Runs in BOTH default (commercial) and `--no-default-features` (OSS) builds,
 //! exercising `docs/developer/core-host-runtime-contract.md` using ONLY C ABI

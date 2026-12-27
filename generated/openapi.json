@@ -65,6 +65,152 @@
         "additionalProperties": {},
         "description": "A signed access manifest with the event that produced it, exactly as the API stores it."
       },
+      "AccountDeletionBlockingOrganization": {
+        "type": "object",
+        "properties": {
+          "hasActiveBilling": {
+            "type": "boolean",
+            "description": "True when the organization has active or trialing sync billing."
+          },
+          "memberCount": {
+            "maximum": 1.7976931348623157e+308,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Active roster members currently in the organization."
+          },
+          "organizationId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The blocking shared organization id."
+          }
+        },
+        "required": [
+          "hasActiveBilling",
+          "memberCount",
+          "organizationId"
+        ],
+        "additionalProperties": {},
+        "description": "A shared organization that blocks account deletion because the caller is its sole remaining administrator while other members or active billing remain."
+      },
+      "AccountDeletionPersonalBilling": {
+        "type": "object",
+        "properties": {
+          "canCancelDirectly": {
+            "type": "boolean",
+            "description": "True when the API will cancel a Stripe subscription at period end before deleting the account."
+          },
+          "currentPeriodEndsAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End of the current paid period, or null when not on a paid period."
+          },
+          "hasActiveNativeSubscription": {
+            "type": "boolean",
+            "description": "True when an App Store or Google Play subscription is currently active and must be acknowledged before deletion."
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "trialing",
+                  "active",
+                  "disabled",
+                  "deleting",
+                  "purged"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Current billing status of the personal organization, or null."
+          },
+          "subscriptionSource": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "native",
+                  "stripe"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Store of record (`stripe` or `native`) for the personal organization, or null."
+          }
+        },
+        "required": [
+          "canCancelDirectly",
+          "currentPeriodEndsAt",
+          "hasActiveNativeSubscription",
+          "status",
+          "subscriptionSource"
+        ],
+        "additionalProperties": {},
+        "description": "Billing summary of the caller's personal organization for account deletion preflight."
+      },
+      "AccountDeletionStatusResponse": {
+        "type": "object",
+        "properties": {
+          "blockingSharedOrganizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountDeletionBlockingOrganization"
+            },
+            "description": "Shared organizations where the caller is the sole administrator with other active members or active billing."
+          },
+          "canDelete": {
+            "type": "boolean",
+            "description": "True when neither root-operator standing nor any blocking shared organization prevents deletion."
+          },
+          "defaultOrganizationId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The caller's personal organization id."
+          },
+          "isRootOperator": {
+            "type": "boolean",
+            "description": "True when the caller administers the operator organization."
+          },
+          "leavingSharedOrganizationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Non-blocking active shared organizations whose roster entry will be disabled and seats released."
+          },
+          "personalBilling": {
+            "$ref": "#/components/schemas/AccountDeletionPersonalBilling",
+            "description": "Personal organization billing summary."
+          },
+          "requiresTwoFactor": {
+            "type": "boolean",
+            "description": "True when deleting the account requires a TOTP or recovery code."
+          }
+        },
+        "required": [
+          "blockingSharedOrganizations",
+          "canDelete",
+          "defaultOrganizationId",
+          "isRootOperator",
+          "leavingSharedOrganizationIds",
+          "personalBilling",
+          "requiresTwoFactor"
+        ],
+        "additionalProperties": {},
+        "description": "Preflight evaluation of whether the signed-in user can delete their account and what deletion will affect."
+      },
       "BillingErrorResponse": {
         "type": "object",
         "properties": {
@@ -426,6 +572,10 @@
             "properties": {},
             "additionalProperties": {},
             "description": "The blob's signed write header."
+          },
+          "bytesMissing": {
+            "type": "boolean",
+            "description": "Present and true when the API has verified this bound blob's object-store bytes are missing and needs an authorized holder to upload and bind a replacement."
           }
         },
         "required": [
@@ -442,6 +592,24 @@
         ],
         "additionalProperties": {},
         "description": "One active attachment binding with everything a reader needs to verify and decrypt its blob."
+      },
+      "BlobBytesConflictErrorResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "blob_bytes_missing",
+            "description": "`blob_bytes_missing` when the blob row exists in Postgres but its encrypted bytes are absent from object storage."
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "A 409 conflict reading committed blob bytes."
       },
       "BlobContentKeyBundleRequest": {
         "type": "object",
@@ -1678,6 +1846,10 @@
             "minLength": 1,
             "description": "Hash of the document's current link-set manifest."
           },
+          "hasMissingBlobBytes": {
+            "type": "boolean",
+            "description": "Present and true when at least one active attachment binding on this document references a blob whose object-store bytes were verified missing."
+          },
           "id": {
             "type": "string"
           },
@@ -1722,6 +1894,10 @@
               "write"
             ],
             "description": "The caller's access, derived from signed grants along the linked container paths."
+          },
+          "hasMissingBlobBytes": {
+            "type": "boolean",
+            "description": "Present and true when at least one active attachment binding on this document references a blob whose object-store bytes were verified missing."
           },
           "id": {
             "type": "string"
@@ -3487,6 +3663,124 @@
         ],
         "additionalProperties": {},
         "description": "Every member envelope of a principal's current key epoch."
+      },
+      "DeleteAccountErrorResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "native_subscription_acknowledgement_required",
+              "account_delete_root_forbidden",
+              "sole_admin_shared_organization",
+              "stripe_cancellation_failed",
+              "two_factor_invalid",
+              "two_factor_locked",
+              "two_factor_required"
+            ],
+            "description": "Machine-readable reason why deletion did not proceed."
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1
+          },
+          "organizationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Blocking shared organization ids when `code` is `sole_admin_shared_organization`."
+          }
+        },
+        "required": [
+          "code",
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "A structured refusal from account deletion."
+      },
+      "DeleteAccountRequest": {
+        "type": "object",
+        "properties": {
+          "acknowledgeActiveNativeSubscription": {
+            "type": "boolean",
+            "description": "Must be `true` when the personal organization has an active native store subscription."
+          },
+          "twoFactor": {
+            "$ref": "#/components/schemas/TwoFactorLoginCode",
+            "description": "Current authenticator or recovery code, required whenever two-factor authentication is enabled."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Confirmation payload for permanently deleting the signed-in account."
+      },
+      "DeleteAccountResponse": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "const": true,
+            "description": "Always `true` once the account tombstone has committed."
+          },
+          "deletedAt": {
+            "type": "string",
+            "description": "Server timestamp when the account was tombstoned."
+          },
+          "disabledSharedOrganizationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Shared organizations where the user's roster entry was disabled."
+          },
+          "personalOrganizationId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The user's personal organization id."
+          },
+          "personalOrganizationPurged": {
+            "type": "boolean",
+            "description": "True when the immediate personal-organization data purge completed before returning; false if background maintenance will retry."
+          },
+          "stripeSubscriptionCancelled": {
+            "type": "boolean",
+            "description": "True when a Stripe subscription on the personal organization was cancelled at period end before tombstoning."
+          }
+        },
+        "required": [
+          "deleted",
+          "deletedAt",
+          "disabledSharedOrganizationIds",
+          "personalOrganizationId",
+          "personalOrganizationPurged",
+          "stripeSubscriptionCancelled"
+        ],
+        "additionalProperties": {},
+        "description": "Confirms that the account has been tombstoned, shared memberships disabled, and personal purge triggered."
+      },
+      "DeleteAccountUnauthorizedResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "session_refresh_required",
+              "two_factor_required",
+              "two_factor_invalid"
+            ],
+            "description": "`session_refresh_required` for a stale session; `two_factor_required` or `two_factor_invalid` for second-factor verification failures."
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "A 401 from account deletion: either a stale bearer session or a missing/invalid second-factor code."
       },
       "DeleteOrganizationGroupRequest": {
         "type": "object",
@@ -11959,6 +12253,26 @@
         "additionalProperties": {},
         "description": "Acknowledges a registration by the ids and hashes of what it created, plus a sign-in challenge."
       },
+      "ReportMissingBlobBytesResponse": {
+        "type": "object",
+        "properties": {
+          "blobId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Committed blob id that was checked."
+          },
+          "bytesMissing": {
+            "type": "boolean",
+            "description": "True when the object bytes are confirmed absent from object storage; false when they are present."
+          }
+        },
+        "required": [
+          "blobId",
+          "bytesMissing"
+        ],
+        "additionalProperties": {},
+        "description": "Confirms whether the server verified the blob's object-store bytes as missing."
+      },
       "RevenueCatIncomingWebhookEvent": {
         "anyOf": [
           {
@@ -12310,6 +12624,7 @@
             "type": "string",
             "minLength": 1,
             "x-extensible-enum": [
+              "auth.account.delete",
               "root.access.grant",
               "root.access.revoke",
               "root.auditEvents.list",
@@ -12868,6 +13183,17 @@
             "minLength": 1,
             "description": "The identity's personal organization."
           },
+          "deletedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the user permanently deleted the account, or null."
+          },
           "isRoot": {
             "type": "boolean",
             "description": "True for a platform operator."
@@ -12918,6 +13244,7 @@
         "required": [
           "createdAt",
           "defaultOrganizationId",
+          "deletedAt",
           "isRoot",
           "lastActiveAt",
           "registrationSourceIpAddress",
@@ -16251,12 +16578,13 @@
           "code": {
             "type": "string",
             "enum": [
+              "account_deleted",
               "account_suspended",
               "two_factor_required",
               "two_factor_invalid",
               "two_factor_locked"
             ],
-            "description": "`account_suspended` when the signature was valid but an operator suspended the account; treat it as terminal. `two_factor_required`, `two_factor_invalid`, or `two_factor_locked` when the identity has two-factor on: ask the person for a code."
+            "description": "`account_deleted` when the signature was valid but the account was permanently deleted, or `account_suspended` when an operator suspended it; treat both as terminal. `two_factor_required`, `two_factor_invalid`, or `two_factor_locked` when the identity has two-factor on: ask the person for a code."
           },
           "error": {
             "type": "string"
@@ -16496,6 +16824,172 @@
           }
         },
         "security": []
+      }
+    },
+    "/auth/account/deletion-status": {
+      "get": {
+        "operationId": "auth.account.deletionStatus",
+        "summary": "Get account deletion preflight status",
+        "description": "Reports whether the signed-in user may delete their account right now, whether two-factor confirmation is required, any shared organizations where they are the sole remaining administrator, shared organizations whose roster entry will be disabled on deletion, and personal billing status including whether a direct Stripe subscription will be cancelled or an active native store subscription must be acknowledged.",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeletionStatusResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/auth/account": {
+      "delete": {
+        "operationId": "auth.account.delete",
+        "summary": "Permanently delete the signed-in account",
+        "description": "Permanently deletes the signed-in user's account by cancelling any directly cancellable personal Stripe subscription, tombstoning the identity row while preserving historical device signing keys for shared-organization verification, disabling non-blocking shared-organization roster entries and releasing their seats, scheduling and triggering an immediate personal-organization data purge, and revoking every live session. Refuses platform operators (`409 account_delete_root_forbidden`), sole administrators of shared organizations with other members or active billing (`409 sole_admin_shared_organization`), unacknowledged active native store subscriptions (`409 native_subscription_acknowledgement_required`), missing or invalid second-factor codes (`401` / `429`), and failed Stripe cancellations (`502 stripe_cancellation_failed`) before tombstoning.",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAccountResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAccountUnauthorizedResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAccountErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAccountErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAccountErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/auth/challenge": {
@@ -18199,7 +18693,7 @@
       "post": {
         "operationId": "auth.verify",
         "summary": "Verify an auth challenge",
-        "description": "Completes sign-in by checking the challenge signature, bound to the API origin, against the identity's root signing key or its active device's signing key, then opens a session, bound to that device when a device signed in, and returns its bearer token plus the first WebSocket ticket. Each challenge can be used once. A suspended identity's valid signature is refused with 403 and code `account_suspended`, which clients treat as terminal. An identity with two-factor authentication turned on also needs an authenticator or recovery code, or a device trust token from an earlier sign-in that asked to remember the device: without one the valid signature gets 401 `two_factor_required`, a wrong code 401 `two_factor_invalid`, and repeated wrong codes 429 `two_factor_locked`.",
+        "description": "Completes sign-in by checking the challenge signature, bound to the API origin, against the identity's root signing key or its active device's signing key, then opens a session, bound to that device when a device signed in, and returns its bearer token plus the first WebSocket ticket. Each challenge can be used once. A deleted identity's valid signature is refused with 403 and code `account_deleted`, and a suspended identity's valid signature is refused with 403 and code `account_suspended`; clients treat both as terminal. An identity with two-factor authentication turned on also needs an authenticator or recovery code, or a device trust token from an earlier sign-in that asked to remember the device: without one the valid signature gets 401 `two_factor_required`, a wrong code 401 `two_factor_invalid`, and repeated wrong codes 429 `two_factor_locked`.",
         "tags": [
           "Auth"
         ],
@@ -19270,7 +19764,7 @@
       "get": {
         "operationId": "blobs.bytes.get",
         "summary": "Get committed blob bytes",
-        "description": "Streams a committed blob's encrypted bytes, with its byte length and SHA-256 digest in response headers so the client can verify them. Requires read access through at least one active attachment binding's document.",
+        "description": "Streams a committed blob's encrypted bytes, with its byte length and SHA-256 digest in response headers so the client can verify them. Requires read access through at least one active attachment binding's document; returns `409 blob_bytes_missing` when the committed blob row exists but its object bytes are missing from storage.",
         "tags": [
           "Blobs"
         ],
@@ -19373,7 +19867,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/BlobBytesConflictErrorResponse"
                 }
               }
             },
@@ -19559,6 +20053,106 @@
               }
             },
             "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/blobs/{blobId}/report-missing": {
+      "post": {
+        "operationId": "blobs.bytes.reportMissing",
+        "summary": "Report missing committed blob bytes",
+        "description": "Reports that a committed blob's object-store bytes appear missing (for example after a signed-URL `404`). The server checks read access through an active binding, verifies object-store absence before marking the blob row, and wakes authorized holders to upload and bind a replacement.",
+        "tags": [
+          "Blobs"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "blobId",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportMissingBlobBytesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
           },
           "500": {
             "content": {
@@ -21281,7 +21875,7 @@
       "get": {
         "operationId": "documents.attachments.recoverable.bytes.get",
         "summary": "Get recoverable detached attachment bytes",
-        "description": "Streams a detached attachment blob's encrypted bytes for a document while the blob remains within the retention grace period, with its byte length and SHA-256 digest in response headers. Requires write access through a linked container path on the document.",
+        "description": "Streams a detached attachment blob's encrypted bytes for a document while the blob remains within the retention grace period, with its byte length and SHA-256 digest in response headers. Requires write access through a linked container path on the document; returns `409 blob_bytes_missing` when the blob row exists but its object bytes are missing from storage.",
         "tags": [
           "Documents"
         ],
@@ -21394,7 +21988,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/BlobBytesConflictErrorResponse"
                 }
               }
             },
@@ -27291,7 +27885,7 @@
       "delete": {
         "operationId": "root.identities.suspension.delete",
         "summary": "Lift an identity suspension",
-        "description": "Lifts an identity's suspension so its devices can sign in again. Only root operators may call it, and each request is recorded in the root audit trail.",
+        "description": "Lifts an identity's suspension so its devices can sign in again. Only root operators may call it; attempting to unsuspend a deleted account returns 409, and each request is recorded in the root audit trail.",
         "tags": [
           "Root operator"
         ],
@@ -27359,6 +27953,16 @@
             },
             "description": "Not Found"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -27389,7 +27993,7 @@
       "put": {
         "operationId": "root.identities.suspension.put",
         "summary": "Suspend an identity",
-        "description": "Suspends an identity: its sign-in is refused and every live session is revoked. Only root operators may call it; suspending another root operator returns 409, and every attempt is recorded in the root audit trail. A failed session sweep returns 500 and can be repeated.",
+        "description": "Suspends an identity: its sign-in is refused and every live session is revoked. Only root operators may call it; suspending another root operator or a deleted account returns 409, and every attempt is recorded in the root audit trail. A failed session sweep returns 500 and can be repeated.",
         "tags": [
           "Root operator"
         ],

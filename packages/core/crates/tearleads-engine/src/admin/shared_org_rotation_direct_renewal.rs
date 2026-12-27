@@ -28,10 +28,10 @@ use crate::sync::{SyncError, collect_missing_projection_signer_users};
 fn may_settle(err: &SyncError) -> bool {
     // Whoever signed the folder may have a new device since.
     is_missing_projection_signer(err)
+        || err.is_http_status(409)
         || matches!(
             err,
-            SyncError::HttpStatus { status: 409, .. }
-                | SyncError::RecipientBehind(_)
+            SyncError::RecipientBehind(_)
                 | SyncError::PeopleUnread(_)
                 | SyncError::SignersUnread(_)
                 | SyncError::MembersChanged
@@ -264,7 +264,7 @@ where
                 self.note_folder(folder_id, DirectFolder::TryAgain);
                 // Somebody may have changed their devices since they were read. A server that
                 // refuses a change does not say who.
-                let is_unclear = matches!(err, SyncError::HttpStatus { .. });
+                let is_unclear = matches!(err, SyncError::HttpStatus(_));
                 self.look
                     .forget_chains(|user_id| is_unclear || people.contains(user_id));
                 return Ok(());

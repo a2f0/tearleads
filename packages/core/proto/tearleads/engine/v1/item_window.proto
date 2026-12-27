@@ -64,4 +64,7 @@ message ItemSyncState {
   // The reason that comes first, and the error that belongs to it.
   optional string refusal_code = 7;
   optional string last_error = 8;
+  // The attention category of `refusal_code` (or of `server_rejected` when
+  // `last_error` is set without a refusal code).
+  optional string category = 9;
 }

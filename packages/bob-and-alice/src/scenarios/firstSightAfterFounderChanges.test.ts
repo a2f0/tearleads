@@ -27,13 +27,13 @@ async function enrolledId(device: Device): Promise<string> {
 test("a joined organization stays readable on fresh installs after its founder lost a device and handed it over", async () => {
   const running = await World.create();
   world = running;
-  const alice = await running.register("alice");
+  const alice = await running.register("alice", { persistent: true });
   const bob = await running.register("bob");
   const carol = await running.register("carol");
   const laptop = await running.restartDevice(alice);
   const phone = await running.restartDevice(
     alice,
-    await running.newDevice(alice),
+    await running.newDevice(alice, { persistent: true }),
   );
 
   const second = await phone.sdk.session.createOrganization({
@@ -102,7 +102,7 @@ test("a joined organization stays readable on fresh installs after its founder l
 
   // A backup brings what it knows to an install that has seen nothing.
   const backup = await device.exportBackup();
-  const restored = await running.newDevice(bob);
+  const restored = await running.newDevice(bob, { persistent: true });
   await restored.restoreBackup(backup);
   const restarted = await running.restartDevice(bob, restored);
   expect(await readText(restarted, ref)).toBe("v2 after the handover");

@@ -116,7 +116,9 @@ test("a compromised write collaborator cannot purge shared documents, while an a
 
 test("restoring a pre-purge backup preserves purged documents read-only in Recovery on both fresh and purge-pinned devices while live documents keep syncing", async () => {
   world = await World.create();
-  const { alice, folder, document, aliceDevice } = await sharedFolder(world);
+  const { alice, folder, document, aliceDevice } = await sharedFolder(world, {
+    persistentAlice: true,
+  });
   const liveDoc = await world.createDocument(alice, folder, "living doc\n");
   const liveRef = world.documentRef(liveDoc);
   await world.editDocument(alice, document, "seed\nimportant backup copy\n");
@@ -146,7 +148,7 @@ test("restoring a pre-purge backup preserves purged documents read-only in Recov
   // Case 1: restoring the pre-purge backup onto a fresh online install preserves
   // the purged backup copy read-only in Recovery instead of re-wiping it, while
   // living documents sync normally.
-  const freshOnline = await world.newDevice(alice);
+  const freshOnline = await world.newDevice(alice, { persistent: true });
   await restoreDeviceBackup(freshOnline, backupBytes, "backup-pass");
   const reloadedFresh = await world.reloadDevice(alice, freshOnline, true);
   const freshPurgedLocalId =

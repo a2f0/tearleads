@@ -6,6 +6,10 @@ import {
   OrganizationBillingResponseSchema,
   OrganizationNativePurchaseEligibilityResponseSchema,
 } from "../response";
+import {
+  createOrganizationBillingResponseFixture,
+  expectSchemaPreservesIdentity,
+} from "../response/response.testFixtures";
 import { openApiDocument } from "./openApi";
 import {
   claimNativeOrganizationSubscriptionOperation,
@@ -22,25 +26,13 @@ import { OrganizationPathParamsSchema } from "./organizations";
 
 const organizationId = "11111111-1111-4111-8111-111111111111";
 
-const billingResponse = {
-  organizationId,
-  activeMemberCount: 2,
+const billingResponse = createOrganizationBillingResponseFixture({
   assignedSeatCount: 1,
   assignedUserIds: ["user-1"],
-  currentUserHasSyncSeat: true,
-  status: "active",
-  trialEndsAt: null,
-  provider: "revenuecat",
-  currentPeriodStartsAt: "2026-07-01T00:00:00.000Z",
-  currentPeriodEndsAt: "2026-08-01T00:00:00.000Z",
-  seatCount: 1,
-  pendingSeatCount: null,
-  disabledAt: null,
-  purgeAfter: null,
-  canCancelDirectly: false,
-  subscriptionSource: null,
   futureBillingField: true,
-};
+  organizationId,
+  seatCount: 1,
+});
 
 const historyResponse = {
   organizationId,
@@ -150,19 +142,14 @@ test("organization billing path schemas preserve route compatibility", () => {
 });
 
 test("billing response schemas preserve extensions and runtime identity", () => {
-  const billingResult =
-    OrganizationBillingResponseSchema.safeParse(billingResponse);
-  expect(billingResult.success).toBe(true);
-  if (billingResult.success) {
-    expect(billingResult.data as unknown).toBe(billingResponse);
-  }
-
-  const historyResult =
-    OrganizationBillingHistoryResponseSchema.safeParse(historyResponse);
-  expect(historyResult.success).toBe(true);
-  if (historyResult.success) {
-    expect(historyResult.data as unknown).toBe(historyResponse);
-  }
+  expectSchemaPreservesIdentity(
+    OrganizationBillingResponseSchema,
+    billingResponse,
+  );
+  expectSchemaPreservesIdentity(
+    OrganizationBillingHistoryResponseSchema,
+    historyResponse,
+  );
 });
 
 test("assigned seat cardinality remains an explicit runtime refinement", () => {

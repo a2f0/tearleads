@@ -49,13 +49,13 @@ fn http_err(status: u16) -> SyncError {
 }
 
 fn http_err_with_code(status: u16, code: Option<&str>) -> SyncError {
-    SyncError::HttpStatus {
+    SyncError::http_status(
         status,
-        code: code.map(str::to_owned),
-        message: format!("HTTP {status}"),
-        body: None,
-        retry_after_ms: None,
-    }
+        code.map(str::to_owned),
+        format!("HTTP {status}"),
+        None,
+        None,
+    )
 }
 
 fn put_in_backoff(engine: &mut SyncEngine, kind: SyncLaneKind, err: &SyncError) {

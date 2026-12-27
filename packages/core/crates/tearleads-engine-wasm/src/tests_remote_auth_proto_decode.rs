@@ -27,7 +27,7 @@ use zeroize::Zeroizing;
 use crate::commands_remote_auth_pairing_handoff::encode_approved_pairing_handoff;
 use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor};
 use crate::proto_remote_auth::decode_remote_auth_workflow_request;
-use crate::tests_remote_auth_parse::{actor_with, req_with, sample_root_keys};
+use crate::tests_remote_auth_parse::{actor_with, req_with, sample_open_root_identity};
 
 fn build_valid_pairing_handoff_json(pairing_id: &str) -> String {
     let (dev_sig_pub, dev_sig_sec) = ml_dsa87_keygen(&[0x11_u8; 32]).unwrap();
@@ -113,89 +113,72 @@ fn set_recovery_two_factor(r: &mut RemoteAuthWorkflowRequest, device_token: &str
 
 #[test]
 fn typed_decoder_preserves_security_bearing_login_fields() {
-    let login_explicit =
-        decode_remote_auth_workflow_request(&req_with(RemoteAuthWorkflowOperation::Login, |r| {
+    let open = sample_open_root_identity();
+    let login_explicit = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::Login, |r| {
             r.user_id = Some("u-explicit".to_owned());
-            r.root_keys = Some(sample_root_keys());
+            r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
+            r.use_open_root_identity = true;
             r.descriptor = Some(RemoteDeviceDescriptor {
                 platform: RemoteDevicePlatform::Desktop.into(),
                 os: Some("macOS 15".to_owned()),
             });
             r.challenge_hex = Some("deadbeef".to_owned());
             set_recovery_two_factor(r, "tf-dev-tok");
-        }))
-        .unwrap();
-    let AuthWorkflowSpec::Login {
-        offer,
-        challenge_hex,
-        two_factor,
-        two_factor_device_token,
-        install_session,
-        ..
-    } = login_explicit
-    else {
+        }),
+        Some(&open),
+    )
+    .unwrap();
+    let AuthWorkflowSpec::Login(login) = login_explicit else {
         panic!("expected Login");
     };
-    assert_eq!(offer.user_id.as_deref(), Some("u-explicit"));
-    assert!(!offer.add_device && !offer.sign_in_only);
-    let kept = offer.root_keys.expect("root keys preserved");
-    assert_eq!(
-        kept.signing_public_key,
-        sample_root_keys().signing_public_key
-    );
-    assert_eq!(
-        *kept.signing_secret_key,
-        sample_root_keys().signing_secret_key
-    );
-    assert_eq!(
-        kept.recovery_public_key,
-        sample_root_keys().recovery_public_key
-    );
-    assert_eq!(
-        *kept.recovery_secret_key,
-        sample_root_keys().recovery_secret_key
-    );
-    let described = offer.descriptor.expect("descriptor preserved");
+    assert_eq!(login.offer.user_id.as_deref(), Some("u-explicit"));
+    assert!(!login.offer.add_device && !login.offer.sign_in_only);
+    let kept = login
+        .offer
+        .root_keys
+        .expect("root keys resolved from open identity");
+    assert_eq!(kept.signing_public_key, open.keys().signing_public_key);
+    assert_eq!(*kept.signing_secret_key, *open.keys().signing_secret_key);
+    assert_eq!(kept.recovery_public_key, open.keys().recovery_public_key);
+    assert_eq!(*kept.recovery_secret_key, *open.keys().recovery_secret_key);
+    let described = login.offer.descriptor.expect("descriptor preserved");
     assert_eq!(described.os.as_deref(), Some("macOS 15"));
-    assert_eq!(challenge_hex.as_deref(), Some("deadbeef"));
-    let tf_decoded = two_factor.expect("two_factor preserved");
+    assert_eq!(login.challenge_hex.as_deref(), Some("deadbeef"));
+    let tf_decoded = login.two_factor.expect("two_factor preserved");
     assert_eq!(tf_decoded.code.as_str(), "654321");
     assert_eq!(tf_decoded.method, TwoFactorMethod::RecoveryCode);
     assert!(tf_decoded.remember_device);
     assert!(tf_decoded.single_use_device_token);
     assert_eq!(
-        two_factor_device_token.as_deref().map(String::as_str),
+        login.two_factor_device_token.as_deref().map(String::as_str),
         Some("tf-dev-tok")
     );
-    assert_eq!(install_session, Some(false));
+    assert_eq!(login.install_session, Some(false));
 
-    let login_offered =
-        decode_remote_auth_workflow_request(&req_with(RemoteAuthWorkflowOperation::Login, |r| {
+    let login_offered = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::Login, |r| {
             r.add_device = true;
             r.sign_in_only = true;
             r.root_signing_key_fingerprint = Some("fp-root".to_owned());
             r.install_session = Some(true);
-        }))
-        .unwrap();
-    let AuthWorkflowSpec::Login {
-        offer,
-        install_session,
-        ..
-    } = login_offered
-    else {
+        }),
+        None,
+    )
+    .unwrap();
+    let AuthWorkflowSpec::Login(offered) = login_offered else {
         panic!("expected Login");
     };
-    assert!(offer.add_device && offer.sign_in_only);
-    assert_eq!(offer.root_fingerprint.as_deref(), Some("fp-root"));
-    assert!(offer.root_keys.is_none());
-    assert_eq!(install_session, Some(true));
+    assert!(offered.offer.add_device && offered.offer.sign_in_only);
+    assert_eq!(offered.offer.root_fingerprint.as_deref(), Some("fp-root"));
+    assert!(offered.offer.root_keys.is_none());
+    assert_eq!(offered.install_session, Some(true));
 }
 
 #[test]
 fn typed_decoder_preserves_recovery_and_verified_pairing_handoff_fields() {
-    let recovery = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::RecoverWithSeedPhrase,
-        |r| {
+    let recovery = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::RecoverWithSeedPhrase, |r| {
             r.seed_phrase = Some("abandon ability able".to_owned());
             r.label = Some("Recovered Mac".to_owned());
             r.descriptor = Some(RemoteDeviceDescriptor {
@@ -205,66 +188,52 @@ fn typed_decoder_preserves_recovery_and_verified_pairing_handoff_fields() {
             r.remove_other_devices = true;
             r.expected_root_fingerprint = Some("fp-expected-root".to_owned());
             set_recovery_two_factor(r, "rec-tf-tok");
-        },
-    ))
+        }),
+        None,
+    )
     .unwrap();
-    let AuthWorkflowSpec::RecoverWithSeedPhrase {
-        seed_phrase,
-        label,
-        descriptor,
-        remove_other_devices,
-        two_factor,
-        two_factor_device_token,
-        expected_root_fingerprint,
-        install_session,
-    } = recovery
-    else {
+    let AuthWorkflowSpec::RecoverWithSeedPhrase(rec) = recovery else {
         panic!("expected RecoverWithSeedPhrase");
     };
-    assert_eq!(seed_phrase.as_str(), "abandon ability able");
-    assert_eq!(label.as_deref(), Some("Recovered Mac"));
+    assert_eq!(rec.seed_phrase.as_str(), "abandon ability able");
+    assert_eq!(rec.label.as_deref(), Some("Recovered Mac"));
     assert_eq!(
-        descriptor,
+        rec.descriptor,
         Some(UserDeviceDescriptor {
             platform: UserDevicePlatform::Desktop,
             os: Some("macOS 15".to_owned()),
         })
     );
-    assert!(remove_other_devices);
+    assert!(rec.remove_other_devices);
     assert_eq!(
-        expected_root_fingerprint.as_deref(),
+        rec.expected_root_fingerprint.as_deref(),
         Some("fp-expected-root")
     );
-    assert_eq!(two_factor.unwrap().code.as_str(), "654321");
+    assert_eq!(rec.two_factor.unwrap().code.as_str(), "654321");
     assert_eq!(
-        two_factor_device_token.as_deref().map(String::as_str),
+        rec.two_factor_device_token.as_deref().map(String::as_str),
         Some("rec-tf-tok")
     );
-    assert_eq!(install_session, Some(false));
+    assert_eq!(rec.install_session, Some(false));
 
     let pairing_id = "0123456789abcdef0123456789abcdef";
     let handoff_json = build_valid_pairing_handoff_json(pairing_id);
-    let finish = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::FinishDevicePairing,
-        |r| {
+    let finish = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::FinishDevicePairing, |r| {
             r.pairing_id = Some(pairing_id.to_owned());
             r.pairing_session_handoff_json = Some(handoff_json);
             set_recovery_two_factor(r, "pair-tf-tok");
-        },
-    ))
+        }),
+        None,
+    )
     .unwrap();
-    let AuthWorkflowSpec::FinishDevicePairing {
-        pairing_id: decoded_pid,
-        handoff,
-        two_factor,
-        two_factor_device_token,
-        install_session,
-    } = finish
-    else {
+    let AuthWorkflowSpec::FinishDevicePairing(fin) = finish else {
         panic!("expected FinishDevicePairing");
     };
-    assert_eq!(decoded_pid, pairing_id);
-    let imported = handoff.expect("cryptographically verified handoff decoded");
+    assert_eq!(fin.pairing_id, pairing_id);
+    let imported = fin
+        .handoff
+        .expect("cryptographically verified handoff decoded");
     assert_eq!(imported.pairing_id, pairing_id);
     assert_eq!(
         imported.device_keys.device_id,
@@ -274,20 +243,23 @@ fn typed_decoder_preserves_recovery_and_verified_pairing_handoff_fields() {
         imported.state,
         InitiatorPairingState::Approved(ref ap) if ap.user_id == "11111111-1111-4111-8111-111111111111"
     ));
-    assert_eq!(two_factor.unwrap().method, TwoFactorMethod::RecoveryCode);
     assert_eq!(
-        two_factor_device_token.as_deref().map(String::as_str),
+        fin.two_factor.unwrap().method,
+        TwoFactorMethod::RecoveryCode
+    );
+    assert_eq!(
+        fin.two_factor_device_token.as_deref().map(String::as_str),
         Some("pair-tf-tok")
     );
-    assert_eq!(install_session, Some(false));
+    assert_eq!(fin.install_session, Some(false));
 }
 
 #[test]
 fn typed_decoder_preserves_register_device_state_and_list_devices_fields() {
-    let reg = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::Register,
-        |r| {
-            r.root_keys = Some(sample_root_keys());
+    let open = sample_open_root_identity();
+    let reg = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::Register, |r| {
+            r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
             r.accepted_legal_terms_version = Some("2026-06".to_owned());
             r.user_id = Some("u-reg".to_owned());
             r.root_container_id = Some("rc-1".to_owned());
@@ -303,118 +275,102 @@ fn typed_decoder_preserves_register_device_state_and_list_devices_fields() {
                 name: "Contacts".to_owned(),
                 icon: Some("users".to_owned()),
             }];
-        },
-    ))
+        }),
+        Some(&open),
+    )
     .unwrap();
-    let AuthWorkflowSpec::Register {
-        root_keys,
-        accepted_legal_terms_version,
-        user_id,
-        root_container_id,
-        device_label,
-        device_descriptor,
-        organization_profile_name,
-        roster_profile_nickname,
-        system_containers,
-    } = reg
-    else {
+    let AuthWorkflowSpec::Register(reg) = reg else {
         panic!("expected Register");
     };
-    assert_eq!(root_keys.signing_public_key, vec![1; 4]);
-    assert_eq!(*root_keys.signing_secret_key, vec![2; 4]);
-    assert_eq!(root_keys.recovery_public_key, vec![3; 4]);
-    assert_eq!(*root_keys.recovery_secret_key, vec![4; 4]);
-    assert_eq!(accepted_legal_terms_version, "2026-06");
-    assert_eq!(user_id.as_deref(), Some("u-reg"));
-    assert_eq!(root_container_id.as_deref(), Some("rc-1"));
-    assert_eq!(device_label.as_deref(), Some("Laptop"));
+    assert_eq!(reg.root_keys.signing_public_key, vec![1; 4]);
+    assert_eq!(*reg.root_keys.signing_secret_key, vec![2; 4]);
+    assert_eq!(reg.root_keys.recovery_public_key, vec![3; 4]);
+    assert_eq!(*reg.root_keys.recovery_secret_key, vec![4; 4]);
+    assert_eq!(reg.accepted_legal_terms_version, "2026-06");
+    assert_eq!(reg.user_id.as_deref(), Some("u-reg"));
+    assert_eq!(reg.root_container_id.as_deref(), Some("rc-1"));
+    assert_eq!(reg.device_label.as_deref(), Some("Laptop"));
     assert_eq!(
-        device_descriptor,
+        reg.device_descriptor,
         Some(UserDeviceDescriptor {
             platform: UserDevicePlatform::Cli,
             os: None,
         })
     );
-    assert_eq!(organization_profile_name.as_deref(), Some("Personal"));
-    assert_eq!(roster_profile_nickname.as_deref(), Some("Alice"));
-    assert_eq!(system_containers.len(), 1);
-    assert_eq!(system_containers[0].slot_namespace, "contacts");
-    assert_eq!(system_containers[0].icon.as_deref(), Some("users"));
+    assert_eq!(reg.organization_profile_name.as_deref(), Some("Personal"));
+    assert_eq!(reg.roster_profile_nickname.as_deref(), Some("Alice"));
+    assert_eq!(reg.system_containers.len(), 1);
+    assert_eq!(reg.system_containers[0].slot_namespace, "contacts");
+    assert_eq!(reg.system_containers[0].icon.as_deref(), Some("users"));
 }
 
 #[test]
 fn typed_decoder_preserves_device_list_and_approve_fields() {
-    let list = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::ListDevices,
-        |r| {
+    let open = sample_open_root_identity();
+    let list = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::ListDevices, |r| {
             r.user_id = Some("u-list".to_owned());
-            r.signing_public_key = Some(vec![21, 22]);
-            r.recovery_public_key = Some(vec![23, 24]);
-            r.unwrap_secret_key = Some(vec![25, 26]);
+            r.signing_public_key = Some(open.keys().signing_public_key.clone());
+            r.recovery_public_key = Some(open.keys().recovery_public_key.clone());
+            r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
+            r.use_open_root_identity = true;
             r.current_device_id = Some("dev-cur".to_owned());
-        },
-    ))
+        }),
+        Some(&open),
+    )
     .unwrap();
-    let AuthWorkflowSpec::ListDevices {
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        unwrap_secret_key,
-        current_device_id,
-    } = list
-    else {
+    let AuthWorkflowSpec::ListDevices(list) = list else {
         panic!("expected ListDevices");
     };
-    assert_eq!(user_id, "u-list");
-    assert_eq!(root_signing_public_key, vec![21, 22]);
-    assert_eq!(root_recovery_public_key, vec![23, 24]);
+    assert_eq!(list.user_id, "u-list");
+    assert_eq!(list.root_signing_public_key, open.keys().signing_public_key);
     assert_eq!(
-        unwrap_secret_key.as_deref().map(Vec::as_slice),
-        Some([25_u8, 26].as_slice())
+        list.root_recovery_public_key,
+        open.keys().recovery_public_key
     );
-    assert_eq!(current_device_id.as_deref(), Some("dev-cur"));
+    assert_eq!(
+        list.unwrap_secret_key.as_deref().map(Vec::as_slice),
+        Some(open.keys().recovery_secret_key.as_slice())
+    );
+    assert_eq!(list.current_device_id.as_deref(), Some("dev-cur"));
 
-    let approve_root = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::ApproveDevicePairing,
-        |r| {
+    let approve_root = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::ApproveDevicePairing, |r| {
             r.pairing_id = Some("pair-root".to_owned());
             r.user_id = Some("u-1".to_owned());
-            r.signing_public_key = Some(vec![1; 4]);
-            r.recovery_public_key = Some(vec![3; 4]);
+            r.signing_public_key = Some(open.keys().signing_public_key.clone());
+            r.recovery_public_key = Some(open.keys().recovery_public_key.clone());
             r.actor = Some(actor_with(RemoteDeviceActorKind::Root, |a| {
-                a.root_keys = Some(sample_root_keys());
+                a.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
             }));
             r.label = Some("New Tablet".to_owned());
-        },
-    ))
+        }),
+        Some(&open),
+    )
     .unwrap();
     assert!(matches!(
         approve_root,
-        AuthWorkflowSpec::ApproveDevicePairing {
-            actor: OwnedDeviceActor::Root(_),
-            label: Some(ref lbl),
-            ..
-        } if lbl == "New Tablet"
+        AuthWorkflowSpec::ApproveDevicePairing(ref approve)
+            if matches!(approve.actor, OwnedDeviceActor::Root(_))
+                && approve.label.as_deref() == Some("New Tablet")
     ));
 
-    let remove_with_org = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::RemoveDevice,
-        |r| {
+    let remove_with_org = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::RemoveDevice, |r| {
             r.user_id = Some("u-1".to_owned());
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
             r.target_device_id = Some("d-1".to_owned());
             r.organization_id = Some("org-personal".to_owned());
             r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
-        },
-    ))
+        }),
+        None,
+    )
     .unwrap();
     assert!(matches!(
         remove_with_org,
-        AuthWorkflowSpec::RemoveDevice {
-            organization_id: Some(ref org_id),
-            ..
-        } if org_id == "org-personal"
+        AuthWorkflowSpec::RemoveDevice(ref remove)
+            if remove.organization_id.as_deref() == Some("org-personal")
     ));
 }
 
@@ -443,16 +399,27 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
         }),
-        // REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED (0), root actor missing root_keys, empty org_id
+        // REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED (0), root actor missing root_signing_key_fingerprint, empty org_id
         remove_req(|r| r.actor = Some(actor_with(RemoteDeviceActorKind::Unspecified, |_| {}))),
         remove_req(|r| r.actor = Some(actor_with(RemoteDeviceActorKind::Root, |_| {}))),
         remove_req(|r| {
             r.organization_id = Some(String::new());
             r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
         }),
-        // Missing root_keys on Register
+        // Missing root_signing_key_fingerprint or open identity on Register
         req_with(RemoteAuthWorkflowOperation::Register, |r| {
             r.accepted_legal_terms_version = Some("2026-01".to_owned());
+        }),
+        req_with(RemoteAuthWorkflowOperation::Register, |r| {
+            r.root_signing_key_fingerprint =
+                Some(sample_open_root_identity().signing_fingerprint().to_owned());
+            r.accepted_legal_terms_version = Some("2026-01".to_owned());
+        }),
+        // Missing open root identity when login requests it
+        req_with(RemoteAuthWorkflowOperation::Login, |r| {
+            r.root_signing_key_fingerprint =
+                Some(sample_open_root_identity().signing_fingerprint().to_owned());
+            r.use_open_root_identity = true;
         }),
         // two_factor_method = 0 on disable and regenerate
         req_with(RemoteAuthWorkflowOperation::TwoFactorDisable, |r| {
@@ -475,22 +442,13 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
                 single_use_device_token: false,
             });
         }),
-        // Login with half a root key, or without the recovery key
-        req_with(RemoteAuthWorkflowOperation::Login, |r| {
-            let mut keys = sample_root_keys();
-            keys.signing_secret_key.clear();
-            r.root_keys = Some(keys);
-        }),
-        req_with(RemoteAuthWorkflowOperation::Login, |r| {
-            let mut keys = sample_root_keys();
-            keys.recovery_secret_key.clear();
-            r.root_keys = Some(keys);
-        }),
     ];
 
     for bad in invalid_cases {
         assert_eq!(
-            decode_remote_auth_workflow_request(&bad).unwrap_err().code,
+            decode_remote_auth_workflow_request(&bad, None)
+                .unwrap_err()
+                .code,
             ErrorCode::InvalidArgument
         );
     }

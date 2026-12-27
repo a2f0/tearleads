@@ -102,7 +102,7 @@ function applyLeaveOrgFields(
     req.actor = encodeRemoteDeviceActor(input.actor, secrets);
     req.userId = input.userId;
   } else {
-    req.signer = encodePrincipalSigner(input.signer, secrets);
+    req.signer = encodePrincipalSigner(input.signer);
   }
 }
 

@@ -134,6 +134,9 @@ export async function assertOrgManagerCaptureReady(
       await expect(
         scope.getByText("Organization name", { exact: true }).first(),
       ).toBeVisible({ timeout: 60_000 });
+      await expect(
+        scope.locator(".org-manager-detail-header strong"),
+      ).toHaveText(seedExpectations.organizationName, { timeout: 60_000 });
       break;
     case "usage":
       await expect(

@@ -6,7 +6,7 @@
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::identity_pins::{
-    TrustedUserIdentityPin, get_trusted_user_identity_pin,
+    TrustedUserIdentityPin, get_effective_user_identity_pin,
 };
 use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -199,6 +199,7 @@ pub(super) fn retain_used_held_signers(
 pub(super) fn lacks_only_unpinned_signers<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
+    organization_id: &str,
     entries: &[Value],
     signers: &[PrincipalPolicySignerKey],
     held: &[UnstoredIdentity],
@@ -221,7 +222,12 @@ pub(super) fn lacks_only_unpinned_signers<S: StoragePort + ?Sized>(
         && unknown.iter().all(|user_id| {
             !held.iter().any(|p| p.user_id() == user_id)
                 && matches!(
-                    get_trusted_user_identity_pin(storage, api_origin, user_id),
+                    get_effective_user_identity_pin(
+                        storage,
+                        api_origin,
+                        Some(organization_id),
+                        user_id
+                    ),
                     Ok(None)
                 )
         })

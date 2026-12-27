@@ -45,8 +45,8 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         "async-proto-seed",
       );
 
-      expect((await asyncHost.version()).tableCount).toBe(88);
-      expect((await asyncHost.migrateSchema()).schemaVersion).toBe(30);
+      expect((await asyncHost.version()).tableCount).toBe(90);
+      expect((await asyncHost.migrateSchema()).schemaVersion).toBe(32);
       expect((await asyncHost.getDatabaseCharacteristics()).tableCount).toBe(
         native.getDatabaseCharacteristics().tableCount,
       );
@@ -242,6 +242,9 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       expect(
         (await asyncHost.loadDocumentSummary("async-doc-1"))?.security,
       ).toMatchObject({ peerPreemptionCount: 0 });
+      expect(
+        await asyncHost.loadDocumentSyncState("async-doc-1"),
+      ).toMatchObject({ pendingUpdateCount: 2, status: "pending" });
       expect(
         (await asyncHost.deleteDocument("async-doc-1", { force: true }))
           .deleted,

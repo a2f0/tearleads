@@ -11,6 +11,8 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   EngineClientCommand["method"]
 > = new Set<EngineClientCommand["method"]>([
   "version",
+  "openIdentity",
+  "closeIdentity",
   "listContainers",
   "getContainer",
   "readDocument",
@@ -60,6 +62,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "queryCalendarDetailed",
   "listCalendarSources",
   "listPendingWrites",
+  "loadDocumentSyncState",
   "getBlobThumbnail",
   "listBlobsNeedingThumbnails",
   "listContactIdentityCandidates",

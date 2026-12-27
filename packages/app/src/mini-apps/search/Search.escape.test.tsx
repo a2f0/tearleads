@@ -1,50 +1,29 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent, type RenderResult, waitFor } from "@testing-library/react";
 import {
-  createSearchShellFixture,
-  installBrowserHistoryHarness,
-  renderRoutedSearchShell,
-} from "../../../test/helpers/searchHistoryRestoreTestUtils";
+  queryDocumentRow,
+  searchAndWaitForDocument,
+  waitForDocumentRow,
+  waitForEnabledCurrentFolderButton,
+  withRoutedSearchShell,
+} from "../../../test/helpers/search/searchShellHarness";
+import { createSpyCleanup } from "../../../test/helpers/search/searchTestHarness";
 import { SEARCH_LABELS } from "./labels";
 
-const activeSpies: Array<{ mockRestore: () => void }> = [];
+const spies = createSpyCleanup();
 
-afterEach(() => {
-  cleanup();
-  while (activeSpies.length > 0) {
-    activeSpies.pop()?.mockRestore();
-  }
-});
-
-type SearchShellView = ReturnType<typeof renderRoutedSearchShell>;
+afterEach(() => spies.reset());
 
 // Mounts routed Search with a query that matches the seeded roadmap note.
 async function withRoadmapResults(
   dbName: string,
-  run: (view: SearchShellView, input: HTMLInputElement) => Promise<void>,
+  run: (view: RenderResult, input: HTMLInputElement) => Promise<void>,
 ): Promise<void> {
-  const history = installBrowserHistoryHarness("/app/search");
-  const { database, sdk } = await createSearchShellFixture(dbName, activeSpies);
-  let view: SearchShellView | null = null;
-  try {
-    const mounted = renderRoutedSearchShell();
-    view = mounted;
-    const input = mounted.getByRole("searchbox") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "994411" } });
-    await waitFor(() => {
-      expect(queryRoadmapRow(mounted)).not.toBeNull();
-    });
-    await run(mounted, input);
-  } finally {
-    view?.unmount();
-    sdk.dispose();
-    database.close();
-    history.restore();
-  }
-}
-
-function queryRoadmapRow(view: SearchShellView): Element | null {
-  return view.container.querySelector('[data-document-local-id="doc-roadmap"]');
+  await withRoutedSearchShell(dbName, spies, async ({ view }) => {
+    const input = view.getByRole("searchbox") as HTMLInputElement;
+    await searchAndWaitForDocument(view, "994411", "doc-roadmap");
+    await run(view, input);
+  });
 }
 
 function pressEscapeOn(element: Element | null): void {
@@ -68,7 +47,7 @@ describe("Search Escape clears the query", () => {
 
       expect(input.value).toBe("");
       expect(document.activeElement).toBe(input);
-      expect(queryRoadmapRow(view)).toBeNull();
+      expect(queryDocumentRow(view, "doc-roadmap")).toBeNull();
       expect(view.getByText(SEARCH_LABELS.emptyPromptTitle)).toBeTruthy();
 
       fireEvent.change(input, { target: { value: "994411" } });
@@ -94,15 +73,7 @@ describe("Search Escape clears the query", () => {
 
       // The folder picker's filter box is portaled, but its keys still reach
       // the Search panel through React.
-      fireEvent.click(
-        await waitFor(() => {
-          const button = view.getByRole("button", {
-            name: /Current folder/,
-          }) as HTMLButtonElement;
-          expect(button.disabled).toBe(false);
-          return button;
-        }),
-      );
+      fireEvent.click(await waitForEnabledCurrentFolderButton(view));
       fireEvent.click(
         view.getByRole("combobox", { name: SEARCH_LABELS.folderPickerLabel }),
       );
@@ -110,9 +81,7 @@ describe("Search Escape clears the query", () => {
       expect(view.queryByRole("listbox")).toBeNull();
       expect(input.value).toBe("994411");
 
-      await waitFor(() => {
-        expect(queryRoadmapRow(view)).not.toBeNull();
-      });
+      await waitForDocumentRow(view, "doc-roadmap");
       const header = view.getByRole("button", {
         name: SEARCH_LABELS.nameColumn,
       });

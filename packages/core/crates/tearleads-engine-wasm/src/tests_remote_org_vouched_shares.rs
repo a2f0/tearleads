@@ -1,15 +1,15 @@
 //! A folder is shared with somebody who gave no identity link. The engine asks the
 //! organization who they are before it reads their devices.
 
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 
 use super::*;
 use crate::tests_sync_credentials_device::run_sql;
 
 impl Installs {
     /// Asks for Alice's folder to be shared with Bob.
-    fn ask_to_share(&mut self) -> Value {
+    pub(super) fn ask_to_share(&mut self) -> Value {
         self.device.sign_in();
         let bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
         self.device.ask_access("share", &bob)
@@ -22,7 +22,7 @@ impl Installs {
         assert_eq!(result["ok"], true, "{result}");
         let storage = &mut HostStoragePort::new(&self.device.host);
         assert_eq!(
-            get_trusted_user_identity_pin(storage, API, BOB_ID).unwrap(),
+            get_effective_user_identity_pin(storage, API, Some(ORG_ID), BOB_ID).unwrap(),
             None
         );
         let incidents = list_security_incidents(storage, 10).unwrap();

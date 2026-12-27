@@ -70,6 +70,7 @@ function standing(
 ) {
   return {
     activeDeviceIds,
+    deleted: false,
     suspended,
     twoFactorEnabled: false,
     twoFactorRequiredOrganizationIds,

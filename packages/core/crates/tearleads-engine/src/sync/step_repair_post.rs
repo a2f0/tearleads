@@ -134,7 +134,12 @@ impl RepairDocumentAncestorsStep {
         unique_ids: Vec<String>,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
-        let (served_by_id, reads) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
+        let (served_by_id, reads) = decode_descendant_batch_response(
+            deps,
+            &ctx.primary_plan.head.organization_id,
+            &unique_ids,
+            raw,
+        )?;
         self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, reads, None)
     }
 
@@ -201,8 +206,13 @@ impl RepairDocumentAncestorsStep {
         ctx: Box<RekeyContext>,
         err: SyncError,
     ) -> Result<(), RepairStepError> {
-        let cited =
-            OutdatedRecipients::named_by(deps.storage, &err, deps.exec, &mut self.policy_reads)?;
+        let cited = OutdatedRecipients::named_by(
+            deps.storage,
+            Some(&ctx.primary_plan.head.organization_id),
+            &err,
+            deps.exec,
+            &mut self.policy_reads,
+        )?;
         if cited.is_empty() {
             let classified = classify_container_mutation_http_error(err);
             return Err(classify_rekey_error(

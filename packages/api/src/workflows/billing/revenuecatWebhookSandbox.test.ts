@@ -1,35 +1,27 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  revenuecatWebhookEvents,
-  users,
-} from "@tearleads/api-shared/schema";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
+import { users } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import invariant from "invariant";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { runGetOrganizationBillingWorkflow } from "./organizationBilling";
+import {
+  readWebhookEventOutcome,
+  registerPersonalOrganization,
+} from "../../../test/helpers/billing/revenuecatTransferFixtures";
+import {
+  buildNativeWebhookEvent,
+  expectRevenueCatErrorAlert,
+  seedNativeSubscriptionBinding,
+} from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import { withMutedConsoleWarn } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
+import {
+  expectRevenueCatApplied,
+  laterRevenueCatEvent,
+  readOrganizationBilling,
+  readPendingSeatCount,
+  THIRTY_DAYS_MS,
+} from "../../../test/helpers/revenuecatWebhook";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 
 /** Covers the native-store sandbox lane used by mobile billing tests. */
-
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-
-async function registerOrganizationAdmin(): Promise<{
-  organizationId: string;
-  user: TestUser;
-}> {
-  const user = createTestUser();
-  await registerUser(user);
-  const [registered] = await db
-    .select({ organizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, user.userId));
-  invariant(registered, "expected registered user");
-  return { organizationId: registered.organizationId, user };
-}
 
 function appStorePurchase(input: {
   readonly appUserId: string;
@@ -37,53 +29,21 @@ function appStorePurchase(input: {
   readonly eventId: string;
   readonly organizationId: string;
   readonly store?: string;
-}): RevenueCatWebhookEvent {
-  const now = Date.now();
-  return {
-    app_user_id: input.appUserId,
-    entitlement_ids: ["sync"],
-    event_timestamp_ms: now,
-    expiration_at_ms: now + THIRTY_DAYS_MS,
-    id: input.eventId,
-    original_transaction_id: input.eventId,
-    product_id: "sync_solo_monthly",
-    purchased_at_ms: now,
-    store: input.store ?? "APP_STORE",
-    // A native store purchase carries no transaction metadata, so the org is
-    // bound through the subscriber attribute the client sets before buying.
-    subscriber_attributes: { orgId: { value: input.organizationId } },
-    type: "INITIAL_PURCHASE",
-    ...(input.environment === undefined
-      ? {}
-      : { environment: input.environment }),
-  };
-}
-
-async function readBillingStatus(organizationId: string) {
-  const [billing] = await db
-    .select({
-      providerCustomerId: organizationBilling.providerCustomerId,
-      providerProductId: organizationBilling.providerProductId,
-      providerSubscriptionId: organizationBilling.providerSubscriptionId,
-      seatCount: organizationBilling.seatCount,
-      status: organizationBilling.status,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  invariant(billing, "expected organization billing");
-  return billing;
-}
-
-async function readEventOutcome(eventId: string): Promise<string | undefined> {
-  const [claimed] = await db
-    .select({ outcome: revenuecatWebhookEvents.outcome })
-    .from(revenuecatWebhookEvents)
-    .where(eq(revenuecatWebhookEvents.eventId, eventId));
-  return claimed?.outcome;
+}) {
+  return buildNativeWebhookEvent({
+    appUserId: input.appUserId,
+    ...(input.environment !== undefined
+      ? { environment: input.environment }
+      : {}),
+    eventId: input.eventId,
+    organizationId: input.organizationId,
+    ...(input.store !== undefined ? { store: input.store } : {}),
+    subscriptionId: input.eventId,
+  });
 }
 
 test("a sandbox store purchase does not activate sync on a production tier", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const eventId = crypto.randomUUID();
 
   const outcome = await runRevenueCatWebhookWorkflow(
@@ -99,16 +59,16 @@ test("a sandbox store purchase does not activate sync on a production tier", asy
   );
 
   expect(outcome).toEqual({
-    status: "ignored",
     reason: "Sandbox environment event ignored on a production-only tier",
+    status: "ignored",
   });
-  expect(await readBillingStatus(organizationId)).toMatchObject({
+  expect(await readOrganizationBilling(organizationId)).toMatchObject({
     providerCustomerId: null,
   });
 });
 
 test("a sandbox event is still claimed so RevenueCat stops redelivering it", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const eventId = crypto.randomUUID();
   const event = appStorePurchase({
     appUserId: user.userId,
@@ -122,7 +82,7 @@ test("a sandbox event is still claimed so RevenueCat stops redelivering it", asy
   // Recorded and acknowledged rather than dropped: an unclaimed event would be
   // retried by RevenueCat forever, and an unrecorded one leaves no audit trail
   // of a tester's purchase reaching production.
-  expect(await readEventOutcome(eventId)).toBe("ignored");
+  expect(await readWebhookEventOutcome(eventId)).toBe("ignored");
 
   const redelivered = await runRevenueCatWebhookWorkflow(
     db,
@@ -134,7 +94,7 @@ test("a sandbox event is still claimed so RevenueCat stops redelivering it", asy
 });
 
 test("a sandbox store purchase activates sync on a tier that opts in", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
 
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
@@ -153,41 +113,26 @@ test("a sandbox store purchase activates sync on a tier that opts in", async () 
     organizationId,
     status: "applied",
   });
-  expect(await readBillingStatus(organizationId)).toMatchObject({
+  expect(await readOrganizationBilling(organizationId)).toMatchObject({
     providerCustomerId: user.userId,
     status: "active",
   });
 });
 
 test("a verified native binding accepts a delayed initial event outside the default organization", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const eventId = crypto.randomUUID();
-  const replacement = await registerOrganizationAdmin();
+  const replacement = await registerPersonalOrganization();
   await db
     .update(users)
     .set({ defaultOrganizationId: replacement.organizationId })
     .where(eq(users.id, user.userId));
-  await db
-    .update(organizationBilling)
-    .set({
-      provider: "revenuecat",
-      providerCustomerId: user.userId,
-      providerProductId: "sync_solo_monthly",
-      providerSubscriptionId: eventId,
-      seatCount: 1,
-      status: "active",
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  await db.insert(revenuecatWebhookEvents).values({
-    appUserId: user.userId,
-    eventId: crypto.randomUUID(),
-    eventTimestamp: new Date(0),
-    eventType: "INITIAL_PURCHASE",
+  await seedNativeSubscriptionBinding({
+    buyerId: user.userId,
     organizationId,
-    originalTransactionId: eventId,
-    outcome: "applied",
-    productId: "sync_solo_monthly",
+    seatCount: 1,
     store: "TEST_STORE",
+    subscriptionId: eventId,
   });
 
   const outcome = await runRevenueCatWebhookWorkflow(
@@ -211,11 +156,10 @@ test("a verified native binding accepts a delayed initial event outside the defa
 });
 
 test("an unknown paid native product is retried with an operator alert", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const eventId = crypto.randomUUID();
-  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-  try {
-    const outcome = await runRevenueCatWebhookWorkflow(db, {
+  await expectRevenueCatErrorAlert(
+    {
       ...appStorePurchase({
         appUserId: user.userId,
         environment: "PRODUCTION",
@@ -223,22 +167,17 @@ test("an unknown paid native product is retried with an operator alert", async (
         organizationId,
       }),
       product_id: "sync_unmapped_monthly",
-    });
-
-    expect(outcome).toEqual({
-      status: "retry",
+    },
+    {
       reason: "Event product is not a configured sync billing tier",
-    });
-    expect(errorSpy).toHaveBeenCalledWith(
-      `RevenueCat paid grant ${eventId} was not applied: Event product is not a configured sync billing tier`,
-    );
-  } finally {
-    errorSpy.mockRestore();
-  }
+      status: "retry",
+    },
+    `RevenueCat paid grant ${eventId} was not applied: Event product is not a configured sync billing tier`,
+  );
 });
 
 test("a production store purchase still activates sync", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
 
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
@@ -260,72 +199,59 @@ test("a production store purchase still activates sync", async () => {
 });
 
 test("a bound native renewal survives a buyer default-organization change", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const initial = appStorePurchase({
     appUserId: user.userId,
     environment: "PRODUCTION",
     eventId: crypto.randomUUID(),
     organizationId,
   });
-  expect(await runRevenueCatWebhookWorkflow(db, initial)).toMatchObject({
-    organizationId,
-    status: "applied",
-  });
-  const replacement = await registerOrganizationAdmin();
+  await expectRevenueCatApplied(initial, organizationId);
+  const replacement = await registerPersonalOrganization();
   await db
     .update(users)
     .set({ defaultOrganizationId: replacement.organizationId })
     .where(eq(users.id, user.userId));
 
-  const outcome = await runRevenueCatWebhookWorkflow(db, {
-    ...initial,
-    event_timestamp_ms: initial.event_timestamp_ms + 1,
-    expiration_at_ms: (initial.expiration_at_ms ?? 0) + THIRTY_DAYS_MS,
-    id: crypto.randomUUID(),
-    type: "RENEWAL",
-  });
-
-  expect(outcome).toMatchObject({ organizationId, status: "applied" });
-  expect(await readBillingStatus(organizationId)).toMatchObject({
+  await expectRevenueCatApplied(
+    laterRevenueCatEvent(initial, initial.event_timestamp_ms + 1, {
+      expiration_at_ms: (initial.expiration_at_ms ?? 0) + THIRTY_DAYS_MS,
+      type: "RENEWAL",
+    }),
+    organizationId,
+  );
+  expect(await readOrganizationBilling(organizationId)).toMatchObject({
     providerCustomerId: user.userId,
     status: "active",
   });
 });
 
 test("a native product change stays pending until its effective event", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const initial = appStorePurchase({
     appUserId: user.userId,
     environment: "PRODUCTION",
     eventId: crypto.randomUUID(),
     organizationId,
   });
-  expect(await runRevenueCatWebhookWorkflow(db, initial)).toMatchObject({
+  await expectRevenueCatApplied(initial, organizationId);
+
+  await expectRevenueCatApplied(
+    laterRevenueCatEvent(initial, initial.event_timestamp_ms + 1, {
+      new_product_id: "sync_team_5_monthly",
+      type: "PRODUCT_CHANGE",
+    }),
     organizationId,
-    status: "applied",
-  });
-
-  const outcome = await runRevenueCatWebhookWorkflow(db, {
-    ...initial,
-    event_timestamp_ms: initial.event_timestamp_ms + 1,
-    id: crypto.randomUUID(),
-    new_product_id: "sync_team_5_monthly",
-    type: "PRODUCT_CHANGE",
-  });
-
-  expect(outcome).toMatchObject({ organizationId, status: "applied" });
-  expect(await readBillingStatus(organizationId)).toMatchObject({
+  );
+  expect(await readOrganizationBilling(organizationId)).toMatchObject({
     providerProductId: "sync_solo_monthly",
     seatCount: 1,
   });
-  expect(
-    (await runGetOrganizationBillingWorkflow(db, organizationId, user.userId))
-      .pendingSeatCount,
-  ).toBe(5);
+  expect(await readPendingSeatCount(organizationId, user.userId)).toBe(5);
 });
 
 test("bound lifecycle grants reuse the immutable native tier", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const initial = appStorePurchase({
     appUserId: user.userId,
     environment: "PRODUCTION",
@@ -343,14 +269,15 @@ test("bound lifecycle grants reuse the immutable native tier", async () => {
   delete lifecycleEvent.original_transaction_id;
   delete lifecycleEvent.product_id;
   for (const [index, type] of types.entries()) {
-    const outcome = await runRevenueCatWebhookWorkflow(db, {
-      ...lifecycleEvent,
-      event_timestamp_ms: initial.event_timestamp_ms + index + 1,
-      id: crypto.randomUUID(),
-      type,
-    });
-    expect(outcome).toMatchObject({ organizationId, status: "applied" });
-    expect(await readBillingStatus(organizationId)).toMatchObject({
+    await expectRevenueCatApplied(
+      laterRevenueCatEvent(
+        lifecycleEvent,
+        initial.event_timestamp_ms + index + 1,
+        { type },
+      ),
+      organizationId,
+    );
+    expect(await readOrganizationBilling(organizationId)).toMatchObject({
       providerProductId: "sync_solo_monthly",
       providerSubscriptionId: initial.original_transaction_id,
       seatCount: 1,
@@ -359,8 +286,8 @@ test("bound lifecycle grants reuse the immutable native tier", async () => {
 });
 
 test("unknown and missing stores require the personal-organization policy", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
-  const replacement = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
+  const replacement = await registerPersonalOrganization();
   await db
     .update(users)
     .set({ defaultOrganizationId: replacement.organizationId })
@@ -377,9 +304,7 @@ test("unknown and missing stores require the personal-organization policy", asyn
     if (store === undefined) {
       delete event.store;
     }
-    const outcome = await runRevenueCatWebhookWorkflow(db, event);
-
-    expect(outcome).toEqual({
+    expect(await runRevenueCatWebhookWorkflow(db, event)).toEqual({
       reason:
         "Native purchases may only fund the buyer's personal organization",
       status: "ignored",
@@ -388,7 +313,7 @@ test("unknown and missing stores require the personal-organization policy", asyn
 });
 
 test("an anonymous native buyer id is claimed without reaching the UUID query", async () => {
-  const { organizationId } = await registerOrganizationAdmin();
+  const { organizationId } = await registerPersonalOrganization();
   const eventId = crypto.randomUUID();
 
   const outcome = await runRevenueCatWebhookWorkflow(
@@ -404,14 +329,14 @@ test("an anonymous native buyer id is claimed without reaching the UUID query", 
   );
 
   expect(outcome).toEqual({
-    status: "ignored",
     reason: "Native purchase buyer is not a Tearleads user",
+    status: "ignored",
   });
-  expect(await readEventOutcome(eventId)).toBe("ignored");
+  expect(await readWebhookEventOutcome(eventId)).toBe("ignored");
 });
 
 test("a store purchase with no environment is treated as production", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
 
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
@@ -434,14 +359,8 @@ test("a store purchase with no environment is treated as production", async () =
 });
 
 test("an ordinary production ignore does not warn as a sandbox drop", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
-  const warnings: unknown[][] = [];
-  const originalWarn = console.warn;
-  console.warn = (...args: unknown[]) => {
-    warnings.push(args);
-  };
-
-  try {
+  const { organizationId, user } = await registerPersonalOrganization();
+  await withMutedConsoleWarn(async (warningSpy) => {
     // CANCELLATION only turns off auto-renew, so it is ignored — routine live
     // traffic that happens to carry an environment. Warning on every such event
     // would drown the signal the sandbox log exists to provide.
@@ -460,21 +379,13 @@ test("an ordinary production ignore does not warn as a sandbox drop", async () =
       { env: {} },
     );
     expect(outcome.status).toBe("ignored");
-    expect(warnings).toEqual([]);
-  } finally {
-    console.warn = originalWarn;
-  }
+    expect(warningSpy).not.toHaveBeenCalled();
+  });
 });
 
 test("an ignored sandbox event is logged so the drop is visible", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
-  const warnings: string[] = [];
-  const originalWarn = console.warn;
-  console.warn = (...args: unknown[]) => {
-    warnings.push(args.map(String).join(" "));
-  };
-
-  try {
+  const { organizationId, user } = await registerPersonalOrganization();
+  await withMutedConsoleWarn(async (warningSpy) => {
     await runRevenueCatWebhookWorkflow(
       db,
       appStorePurchase({
@@ -486,11 +397,9 @@ test("an ignored sandbox event is logged so the drop is visible", async () => {
       new Date(),
       { env: {} },
     );
-  } finally {
-    console.warn = originalWarn;
-  }
-
-  expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain("SANDBOX");
-  expect(warnings[0]).toContain("APP_STORE");
+    expect(warningSpy).toHaveBeenCalledTimes(1);
+    const rendered = (warningSpy.mock.calls[0] ?? []).map(String).join(" ");
+    expect(rendered).toContain("SANDBOX");
+    expect(rendered).toContain("APP_STORE");
+  });
 });

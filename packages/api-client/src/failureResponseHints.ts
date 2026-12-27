@@ -1,7 +1,10 @@
 import type { HttpOperation } from "@tearleads/validators/operation";
 import {
+  ACCOUNT_DELETE_ERROR_CODES,
   ContainerMutationFailureResponseSchema,
+  DeleteAccountErrorResponseSchema,
   DocumentSyncErrorResponseSchema,
+  isDeleteAccountErrorResponse,
   isDocumentPeerRebaseErrorCode,
   isDocumentSyncErrorResponse,
   isDocumentSyncStateStaleErrorResponse,
@@ -58,11 +61,27 @@ export function systemSlotTakenField(
     : {};
 }
 
+// Account deletion refused because the caller is sole admin of shared orgs.
+export function blockingOrganizationIdsField(
+  value: object,
+  schema?: FailureResponseSchema,
+) {
+  return schema === DeleteAccountErrorResponseSchema &&
+    isDeleteAccountErrorResponse(value) &&
+    value.code === ACCOUNT_DELETE_ERROR_CODES.soleAdminSharedOrganization &&
+    value.organizationIds !== undefined
+    ? { blockingOrganizationIds: value.organizationIds }
+    : {};
+}
+
 /** A failure's recovery hints, each set only when its body carried it. */
 export function requestFailureHints(
   input: RequestFailureHints,
 ): RequestFailureHints {
   return {
+    ...(input.blockingOrganizationIds
+      ? { blockingOrganizationIds: input.blockingOrganizationIds }
+      : {}),
     ...(input.stalePrincipalHeads
       ? { stalePrincipalHeads: input.stalePrincipalHeads }
       : {}),

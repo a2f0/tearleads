@@ -19,6 +19,7 @@ use tearleads_proto::engine::v1::{
 use crate::cmd_errors::repo_err;
 use crate::commands_containers_summary::build_container_summaries;
 use crate::commands_document_summaries::list_summaries;
+use crate::commands_pending_writes::view::leading_refusal;
 use crate::commands_pending_writes::{WaitingWrites, list_waiting_writes};
 use crate::commands_queries::{
     ListAllDocumentsCoreInput, all_documents_filter, sql_raw_str, sql_str,
@@ -205,26 +206,12 @@ fn json_array(values: &[String]) -> String {
     serde_json::Value::from(values).to_string()
 }
 
-/// The reason that is shown, with the error of that same reason. What an item waits for comes
-/// after what was refused of it.
-fn leading_refusal(
-    refusals: [(Option<&str>, Option<&str>); 3],
-) -> (Option<SyncRefusalCode>, Option<String>) {
-    let refusals = refusals.map(|(code, error)| (code.and_then(SyncRefusalCode::parse), error));
-    let mut codes = refusals.iter().filter_map(|it| it.0);
-    let first = codes.clone().next();
-    let code = codes
-        .find(|it| *it != SyncRefusalCode::FolderMoveRefused)
-        .or(first);
-    let named = refusals.iter().find(|it| it.0 == code && it.1.is_some());
-    (code, named.and_then(|it| it.1).map(str::to_owned))
-}
-
 /// What waits of the item that `app_kind` and `local_id` name. `is_about` finds its intents.
 fn waiting_state(
     waiting: &WaitingWrites,
     app_kind: &str,
     local_id: &str,
+    fallback_refusal: Option<(&str, Option<&str>)>,
     is_about: impl Fn(&LocalIntentRecord) -> bool,
 ) -> ItemSyncState {
     let mut updates = waiting.queued_updates.iter();
@@ -242,7 +229,7 @@ fn waiting_state(
         state.pending_attachment_bytes += file.byte_length;
     }
     let message = update.and_then(|it| it.sync_failure_message.as_deref());
-    let (code, last_error) = leading_refusal([
+    let (code, last_error) = leading_refusal(&[
         (
             update.and_then(|it| it.sync_failure_code.as_deref()),
             message,
@@ -252,7 +239,16 @@ fn waiting_state(
             intent.and_then(|it| it.failure_code.as_deref()),
             intent.and_then(|it| it.last_error.as_deref()),
         ),
+        (
+            fallback_refusal.map(|(code, _)| code),
+            fallback_refusal.and_then(|(_, msg)| msg),
+        ),
     ]);
+    let effective_code = code.or_else(|| {
+        last_error
+            .is_some()
+            .then_some(SyncRefusalCode::ServerRejected)
+    });
     state.blocked = code.is_some()
         || message.is_some()
         || intent.is_some_and(|it| it.sync_status == LocalIntentSyncStatus::Blocked);
@@ -260,13 +256,46 @@ fn waiting_state(
     state.pending_update_count = update.map_or(0, |it| it.update_count);
     state.refusal_code = code.map(|it| it.as_str().to_owned());
     state.last_error = last_error;
+    state.category = effective_code.map(|it| it.category().as_str().to_owned());
     state
 }
 
+fn load_missing_blob_document_messages<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    doc_ids_json: &str,
+) -> Result<StringMap<Option<String>>, CmdError> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: r#"SELECT local_id, sync_failure_message
+                    FROM "documents"
+                    WHERE app_kind = 'documents'
+                      AND local_id IN (SELECT value FROM json_each(?1))
+                      AND sync_failure_code = ?2"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(doc_ids_json.to_owned()),
+                SqlValue::Text(SyncRefusalCode::BlobBytesMissing.as_str().to_owned()),
+            ],
+        })
+        .map_err(repo_err)?;
+    let mut map = StringMap::new();
+    for row in &res.rows {
+        let local_id = sql_raw_str(row, "local_id");
+        if !local_id.is_empty() {
+            let _ = map.insert(local_id, sql_str(row, "sync_failure_message"));
+        }
+    }
+    Ok(map)
+}
+
 fn folder_item(folder: ContainerSummary, waiting: &WaitingWrites) -> WindowItem {
-    let mut state = waiting_state(waiting, CONTAINER_METADATA_APP_KIND, &folder.id, |it| {
-        it.subject_id == folder.id
-    });
+    let mut state = waiting_state(
+        waiting,
+        CONTAINER_METADATA_APP_KIND,
+        &folder.id,
+        None,
+        |it| it.subject_id == folder.id,
+    );
     state.blocked |= folder.sync_state() == ContainerSyncState::Blocked;
     state.has_pending_intent |= folder.sync_state() == ContainerSyncState::Pending;
     state.local_only = folder.server_created_at.is_none() || folder.metadata_document_id.is_none();
@@ -276,11 +305,19 @@ fn folder_item(folder: ContainerSummary, waiting: &WaitingWrites) -> WindowItem 
     }
 }
 
-fn document_item(document: DocumentSummary, waiting: &WaitingWrites) -> WindowItem {
+fn document_item(
+    document: DocumentSummary,
+    waiting: &WaitingWrites,
+    fallback_refusal: Option<(&str, Option<&str>)>,
+) -> WindowItem {
     let remote_id = document.document_id.as_ref();
-    let mut state = waiting_state(waiting, DOCUMENTS_APP_KIND, &document.local_id, |it| {
-        it.local_id.as_ref() == Some(&document.local_id) || Some(&it.subject_id) == remote_id
-    });
+    let mut state = waiting_state(
+        waiting,
+        DOCUMENTS_APP_KIND,
+        &document.local_id,
+        fallback_refusal,
+        |it| it.local_id.as_ref() == Some(&document.local_id) || Some(&it.subject_id) == remote_id,
+    );
     state.local_only = remote_id.is_none();
     WindowItem {
         item: Some(ItemProto::Document(document)),
@@ -336,12 +373,15 @@ fn list_item_window<H: EngineHostCallbacks>(
         .collect();
     let mut ids: Vec<String> = page.iter().map(|it| it.id.clone()).collect();
     let mut documents = StringMap::new();
+    let mut missing_blob_docs = StringMap::new();
     if !doc_ids.is_empty() {
+        let doc_ids_json = json_array(&doc_ids);
         let these = "p.local_id IN (SELECT value FROM json_each(?1))";
-        for document in list_summaries(storage, these, &json_array(&doc_ids))? {
+        for document in list_summaries(storage, these, &doc_ids_json)? {
             ids.extend(document.document_id.clone());
             let _ = documents.insert(document.local_id.clone(), document);
         }
+        missing_blob_docs = load_missing_blob_document_messages(storage, &doc_ids_json)?;
     }
     let folders: Vec<_> = page.iter().filter_map(|it| it.folder.clone()).collect();
     let mut folders = build_container_summaries(storage, &folders, cache)?.into_iter();
@@ -351,7 +391,14 @@ fn list_item_window<H: EngineHostCallbacks>(
             let folder = encode_container_summary(folders.next()?);
             Some(folder_item(folder, &waiting))
         } else {
-            Some(document_item(documents.remove(&it.id)?, &waiting))
+            let fallback_refusal = missing_blob_docs
+                .get(&it.id)
+                .map(|msg| (SyncRefusalCode::BlobBytesMissing.as_str(), msg.as_deref()));
+            Some(document_item(
+                documents.remove(&it.id)?,
+                &waiting,
+                fallback_refusal,
+            ))
         }
     });
     Ok(ListItemWindowResponse {

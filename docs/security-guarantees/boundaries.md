@@ -84,11 +84,20 @@ transparency log.
   different root with the same id signed by anyone whose identity the device has
   pinned, and the client wraps keys for it. Only a signed statement of the
   current state would close this.
-- **Durable identity pins:** User identity trust uses an exact durable
-  full-bundle pin: any later change to either public key, fingerprint, suite,
-  or format is rejected. Logout and session recreation retain these pins. An
-  intentional fresh-data environment reset must explicitly recreate the local
-  trust store too; an authentication response cannot authorize clearing it.
+- **Durable identity pins:** User identity trust uses exact durable full-bundle
+  pins. Verified global pins (`self` and `link` in `trusted_user_identity_pins`)
+  are immutable: any later change to either public key, fingerprint, suite, or
+  format is rejected. Unverified `observed` pins learned online with an
+  organization context are scoped per organization
+  (`organization_observed_identity_pins`) and reject conflicting `observed`
+  answers within that organization; global `observed` rows in
+  `trusted_user_identity_pins` (restored from a backup, retained from an
+  earlier pre-upgrade install, or stored when no organization ID is available)
+  still take precedence across all organizations. A verified `link` or `self`
+  pin supersedes a conflicting unverified `observed` pin. Logout and session
+  recreation retain these pins. An intentional fresh-data environment reset
+  must explicitly recreate the local trust store too; an authentication
+  response cannot authorize clearing it.
 - **Organization group directory:** The organization policy commits an exact
   sorted directory of current group heads (ordered by UTF-16 code units,
   independent of runtime locale). Group mutations advance the group and this
@@ -122,8 +131,13 @@ transparency log.
 
 A server can name false keys for somebody whom a client has not met. The client
 accepts some identities on first sight. It checks the others against what people
-and organizations have signed, or against an identity link that the user got from
-the person. A wrong identity that is pinned already is never replaced.
+and organizations have signed, or against an identity link that the user got
+from the person. Online observed pins with an organization context are scoped
+per organization, whereas global observed rows in `trusted_user_identity_pins`
+(from restored backups, pre-upgrade installs, or lookups without an
+organization ID) apply across all organizations; an observed pin is never
+replaced by another observed answer, though a verified identity link supersedes
+it, and a verified pin is never replaced.
 [First-contact keys](./first-contact-keys.md) lists each check and its limits.
 
 ### Projection Rows Are Not A Security Boundary

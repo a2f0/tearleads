@@ -160,21 +160,21 @@ fn decode_staged_upload(
             stage_id,
         }),
         _ => {
-            return Err(RepoError::CorruptRow {
-                table: "document_pending_attachments",
-                column: "upload_stage_id",
-                detail: "incomplete multipart upload identity".to_owned(),
-            });
+            return Err(RepoError::corrupt_row(
+                "document_pending_attachments",
+                "upload_stage_id",
+                "incomplete multipart upload identity".to_owned(),
+            ));
         }
     };
     match (blob_id, content_key, iv, epoch, plaintext_sha) {
         (None, None, None, None, None) => {
             if multipart.is_some() {
-                return Err(RepoError::CorruptRow {
-                    table: "document_pending_attachments",
-                    column: "upload_part_size",
-                    detail: "multipart identity present without upload identity".to_owned(),
-                });
+                return Err(RepoError::corrupt_row(
+                    "document_pending_attachments",
+                    "upload_part_size",
+                    "multipart identity present without upload identity".to_owned(),
+                ));
             }
             Ok(None)
         }
@@ -192,11 +192,11 @@ fn decode_staged_upload(
             plaintext_sha256,
             multipart,
         })),
-        _ => Err(RepoError::CorruptRow {
-            table: "document_pending_attachments",
-            column: "upload_blob_id",
-            detail: "incomplete staged upload identity".to_owned(),
-        }),
+        _ => Err(RepoError::corrupt_row(
+            "document_pending_attachments",
+            "upload_blob_id",
+            "incomplete staged upload identity".to_owned(),
+        )),
     }
 }
 

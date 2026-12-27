@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope.testFixtures";
 import {
   MAX_CONTAINER_PATH_LENGTH,
   MAX_DOCUMENT_SYNC_AUTHORIZATION_PATHS,
@@ -14,9 +13,30 @@ import {
   isDocumentSyncRequest,
 } from "./index";
 import {
+  createBlobContentKeyBundle,
   createContainerMutationRequest,
   createDocumentContentKeyBundle,
+  createDocumentLinkRequestBase,
+  createDocumentSyncOutgoingUpdate,
+  createDocumentSyncRequest,
+  DEFAULT_CONTAINER_MANIFEST_REF,
+  expectDocumentVersionVectorRules,
+  expectProcessedCursorRules,
+  expectRejectedMutations,
 } from "./requestTestFixtures";
+
+const INVALID_REKEYS = [{ event: { eventType: "container.rekey" } }];
+
+function createDocumentMutationFixture(
+  overrides: Readonly<Record<string, unknown>> = {},
+) {
+  return createDocumentLinkRequestBase({
+    authorizingContainerPathRefs: [[DEFAULT_CONTAINER_MANIFEST_REF]],
+    containerRekeys: [createContainerMutationRequest()],
+    manifest: { objectId: "doc-1", objectType: "document" },
+    ...overrides,
+  });
+}
 
 test("document content-key bundles enforce the greenfield link maximum", () => {
   const bundle = createDocumentContentKeyBundle();
@@ -34,35 +54,14 @@ test("document content-key bundles enforce the greenfield link maximum", () => {
   ).toBe(false);
 });
 
-function createBlobContentKeyBundle(overrides: Record<string, unknown> = {}) {
-  return {
-    contentKeyEpoch: 1,
-    targetHash: "target-hash",
-    targets: [
-      {
-        bindingId: "550e8400-e29b-41d4-a716-446655440001",
-        documentId: "550e8400-e29b-41d4-a716-446655440002",
-        containerId: "550e8400-e29b-41d4-a716-446655440003",
-        containerManifestHash: "container-manifest-hash",
-        containerKeyEpochId: "container-key-epoch-id",
-        containerKeyEpoch: 1,
-        ...contentKeyEnvelopeFixture("blob"),
-      },
-    ],
-    ...overrides,
-  };
-}
-
 test("isBlobAttachmentBindRequest", () => {
   const validRequest = {
-    event: { eventType: "attachment.bind" },
+    authorizingContainerPathRefs: [[DEFAULT_CONTAINER_MANIFEST_REF]],
     body: { eventType: "attachment.bind" },
-    authorizingContainerPathRefs: [
-      [{ containerId: "container-1", manifestHash: "container-manifest-hash" }],
-    ],
     containerRekeys: [createContainerMutationRequest()],
     contentKeyBundle: createBlobContentKeyBundle(),
     documentVersionVector: "document-version-vector",
+    event: { eventType: "attachment.bind" },
     stagedBlob: {
       stageId: "550e8400-e29b-41d4-a716-446655440004",
       writeHeader: { objectKind: "blob" },
@@ -70,224 +69,106 @@ test("isBlobAttachmentBindRequest", () => {
   };
 
   expect(isBlobAttachmentBindRequest(validRequest)).toBe(true);
-  const { documentVersionVector: _version, ...withoutVersion } = validRequest;
-  expect(isBlobAttachmentBindRequest(withoutVersion)).toBe(false);
-  expect(
-    isBlobAttachmentBindRequest({ ...validRequest, documentVersionVector: "" }),
-  ).toBe(false);
-  expect(
-    isBlobAttachmentBindRequest({
-      ...validRequest,
-      processedThroughUpdateId: "550e8400-e29b-41d4-a716-446655440005",
-    }),
-  ).toBe(true);
-  expect(
-    isBlobAttachmentBindRequest({
-      ...validRequest,
-      processedThroughUpdateId: "not-an-update-id",
-    }),
-  ).toBe(false);
-  expect(
-    isBlobAttachmentBindRequest({
-      ...validRequest,
-      contentKeyBundle: createBlobContentKeyBundle({ targetHash: "" }),
-    }),
-  ).toBe(false);
-  expect(
-    isBlobAttachmentBindRequest({
-      ...validRequest,
-      stagedBlob: { stageId: "", writeHeader: {} },
-    }),
-  ).toBe(false);
-  expect(
-    isBlobAttachmentBindRequest({
-      ...validRequest,
-      containerRekeys: [{ event: { eventType: "container.rekey" } }],
-    }),
-  ).toBe(false);
-  for (const invalidRef of [
-    { previousManifestRef: { containerId: "container-1" } },
-    { previousContainerPathRefs: [{ manifestHash: "manifest-hash" }] },
-  ]) {
-    expect(
-      isBlobAttachmentBindRequest({
-        ...validRequest,
-        containerRekeys: [createContainerMutationRequest(invalidRef)],
-      }),
-    ).toBe(false);
-  }
-  expect(isBlobAttachmentBindRequest(null)).toBe(false);
+  expectDocumentVersionVectorRules(isBlobAttachmentBindRequest, validRequest);
+  expectProcessedCursorRules(isBlobAttachmentBindRequest, validRequest);
+  expectRejectedMutations(isBlobAttachmentBindRequest, validRequest, [
+    { contentKeyBundle: createBlobContentKeyBundle({ targetHash: "" }) },
+    { stagedBlob: { stageId: "", writeHeader: {} } },
+    { containerRekeys: INVALID_REKEYS },
+    {
+      containerRekeys: [
+        createContainerMutationRequest({
+          previousManifestRef: { containerId: "container-1" },
+        }),
+      ],
+    },
+    {
+      containerRekeys: [
+        createContainerMutationRequest({
+          previousContainerPathRefs: [{ manifestHash: "manifest-hash" }],
+        }),
+      ],
+    },
+  ]);
 });
 
 test("isDocumentContentKeyBundleRequest", () => {
-  expect(
-    isDocumentContentKeyBundleRequest(createDocumentContentKeyBundle()),
-  ).toBe(true);
-  expect(
-    isDocumentContentKeyBundleRequest(
-      createDocumentContentKeyBundle({ contentKeyEpoch: 0 }),
-    ),
-  ).toBe(false);
-  expect(
-    isDocumentContentKeyBundleRequest(
-      createDocumentContentKeyBundle({ targets: [{ wrappedKey: "" }] }),
-    ),
-  ).toBe(false);
-  for (const contentKeyCommitment of [
-    undefined,
-    "C".repeat(64),
-    "c".repeat(63),
-  ]) {
-    expect(
-      isDocumentContentKeyBundleRequest(
-        createDocumentContentKeyBundle({ contentKeyCommitment }),
-      ),
-    ).toBe(false);
-  }
-  expect(isDocumentContentKeyBundleRequest(null)).toBe(false);
+  const validBundle = createDocumentContentKeyBundle();
+  expect(isDocumentContentKeyBundleRequest(validBundle)).toBe(true);
+  expectRejectedMutations(isDocumentContentKeyBundleRequest, validBundle, [
+    { contentKeyEpoch: 0 },
+    { targets: [{ wrappedKey: "" }] },
+    { contentKeyCommitment: undefined },
+    { contentKeyCommitment: "C".repeat(64) },
+    { contentKeyCommitment: "c".repeat(63) },
+  ]);
 });
 
 test("isDocumentCreateRequest", () => {
-  const validRequest = {
-    event: { eventType: "document.link" },
-    body: { documentId: "550e8400-e29b-41d4-a716-446655440001" },
-    expectedManifestHash: "manifest-hash",
-    manifest: { objectType: "document", objectId: "doc-1" },
+  const validRequest = createDocumentMutationFixture({
     previousManifest: null,
-    targetContainerPathRefs: [
-      { containerId: "container-1", manifestHash: "container-manifest-hash" },
-    ],
-    authorizingContainerPathRefs: [
-      [{ containerId: "container-1", manifestHash: "container-manifest-hash" }],
-    ],
-    containerRekeys: [createContainerMutationRequest()],
-    contentKeyBundle: createDocumentContentKeyBundle(),
-  };
+  });
 
   expect(isDocumentCreateRequest(validRequest)).toBe(true);
-  expect(
-    isDocumentCreateRequest({
-      ...validRequest,
-      expectedManifestHash: "",
-    }),
-  ).toBe(false);
-  expect(
-    isDocumentCreateRequest({
-      ...validRequest,
-      contentKeyBundle: createDocumentContentKeyBundle({
-        targetHash: "",
-      }),
-    }),
-  ).toBe(false);
-  expect(
-    isDocumentCreateRequest({
-      ...validRequest,
-      containerRekeys: [{ event: { eventType: "container.rekey" } }],
-    }),
-  ).toBe(false);
-  expect(isDocumentCreateRequest(null)).toBe(false);
+  expectRejectedMutations(isDocumentCreateRequest, validRequest, [
+    { expectedManifestHash: "" },
+    { contentKeyBundle: createDocumentContentKeyBundle({ targetHash: "" }) },
+    { containerRekeys: INVALID_REKEYS },
+  ]);
 });
 
 test("isContainerCreateWithMetadataDocumentRequest", () => {
   const validRequest = {
     container: createContainerMutationRequest(),
-    metadataDocument: {
-      event: { eventType: "document.link" },
-      body: { documentId: "550e8400-e29b-41d4-a716-446655440001" },
-      expectedManifestHash: "manifest-hash",
-      manifest: { objectType: "document", objectId: "doc-1" },
+    metadataDocument: createDocumentLinkRequestBase({
+      manifest: { objectId: "doc-1", objectType: "document" },
       previousManifest: null,
-      targetContainerPathRefs: [
-        { containerId: "container-1", manifestHash: "container-manifest-hash" },
-      ],
-      contentKeyBundle: createDocumentContentKeyBundle(),
-    },
+    }),
   };
 
   expect(isContainerCreateWithMetadataDocumentRequest(validRequest)).toBe(true);
-  expect(
-    isContainerCreateWithMetadataDocumentRequest({
-      ...validRequest,
-      container: { event: { eventType: "container.create" } },
-    }),
-  ).toBe(false);
-  expect(
-    isContainerCreateWithMetadataDocumentRequest({
-      ...validRequest,
-      metadataDocument: { event: { eventType: "document.link" } },
-    }),
-  ).toBe(false);
-  expect(isContainerCreateWithMetadataDocumentRequest(null)).toBe(false);
+  expectRejectedMutations(
+    isContainerCreateWithMetadataDocumentRequest,
+    validRequest,
+    [
+      { container: { event: { eventType: "container.create" } } },
+      { metadataDocument: { event: { eventType: "document.link" } } },
+    ],
+  );
 });
 
 test("isDocumentLinkSetMutationRequest", () => {
-  const validRequest = {
-    event: { eventType: "document.link" },
-    body: { documentId: "550e8400-e29b-41d4-a716-446655440001" },
-    expectedManifestHash: "manifest-hash",
-    manifest: { objectType: "document", objectId: "doc-1" },
-    targetContainerPathRefs: [
-      { containerId: "container-1", manifestHash: "container-manifest-hash" },
-    ],
-    authorizingContainerPathRefs: [
-      [{ containerId: "container-1", manifestHash: "container-manifest-hash" }],
-    ],
-    containerRekeys: [createContainerMutationRequest()],
-    contentKeyBundle: createDocumentContentKeyBundle(),
-  };
+  const validRequest = createDocumentMutationFixture();
 
   expect(isDocumentLinkSetMutationRequest(validRequest)).toBe(true);
-  expect(
-    isDocumentLinkSetMutationRequest({
-      ...validRequest,
-      targetContainerPathRefs: undefined,
-    }),
-  ).toBe(false);
-  expect(
-    isDocumentLinkSetMutationRequest({
-      ...validRequest,
-      authorizingContainerPathRefs: [
-        { containerId: "container-1", manifestHash: "container-manifest-hash" },
-      ],
-    }),
-  ).toBe(false);
-  expect(
-    isDocumentLinkSetMutationRequest({
-      ...validRequest,
-      containerRekeys: [{ event: { eventType: "container.rekey" } }],
-    }),
-  ).toBe(false);
-  expect(isDocumentLinkSetMutationRequest(null)).toBe(false);
+  expectRejectedMutations(isDocumentLinkSetMutationRequest, validRequest, [
+    { targetContainerPathRefs: undefined },
+    { authorizingContainerPathRefs: [DEFAULT_CONTAINER_MANIFEST_REF] },
+    { containerRekeys: INVALID_REKEYS },
+  ]);
 });
 
 test("document link mutations bound post-link authorization references", () => {
-  const reference = {
-    containerId: "container-1",
-    manifestHash: "container-manifest-hash",
-  };
   const authorizingPath = Array.from(
     { length: MAX_CONTAINER_PATH_LENGTH },
-    () => reference,
+    () => DEFAULT_CONTAINER_MANIFEST_REF,
   );
-  const validRequest = {
-    authorizingContainerPathRefs: Array.from(
-      { length: MAX_DOCUMENT_SYNC_AUTHORIZATION_PATHS - 1 },
-      () => authorizingPath,
-    ),
-    body: { documentId: "550e8400-e29b-41d4-a716-446655440001" },
-    contentKeyBundle: createDocumentContentKeyBundle(),
-    event: { eventType: "document.link" },
-    expectedManifestHash: "manifest-hash",
-    manifest: { objectType: "document", objectId: "doc-1" },
+  const authorizingContainerPathRefs = Array.from(
+    { length: MAX_DOCUMENT_SYNC_AUTHORIZATION_PATHS - 1 },
+    () => authorizingPath,
+  );
+  const validRequest = createDocumentLinkRequestBase({
+    authorizingContainerPathRefs,
+    manifest: { objectId: "doc-1", objectType: "document" },
     targetContainerPathRefs: authorizingPath,
-  };
+  });
 
   expect(isDocumentLinkSetMutationRequest(validRequest)).toBe(true);
   expect(
     isDocumentLinkSetMutationRequest({
       ...validRequest,
       authorizingContainerPathRefs: [
-        ...validRequest.authorizingContainerPathRefs,
+        ...authorizingContainerPathRefs,
         authorizingPath,
       ],
     }),
@@ -295,17 +176,13 @@ test("document link mutations bound post-link authorization references", () => {
 });
 
 test("document link aggregate validation tolerates malformed paths", () => {
-  const validRequest = {
-    event: { eventType: "document.link" },
-    body: { documentId: "550e8400-e29b-41d4-a716-446655440001" },
-    expectedManifestHash: "manifest-hash",
-    manifest: { objectType: "document", objectId: "doc-1" },
+  const validRequest = createDocumentLinkRequestBase({
+    authorizingContainerPathRefs: [null],
+    manifest: { objectId: "doc-1", objectType: "document" },
     targetContainerPathRefs: [
       { containerId: "container-1", manifestHash: "manifest-1" },
     ],
-    authorizingContainerPathRefs: [null],
-    contentKeyBundle: createDocumentContentKeyBundle(),
-  };
+  });
 
   expect(() => isDocumentLinkSetMutationRequest(validRequest)).not.toThrow();
   expect(isDocumentLinkSetMutationRequest(validRequest)).toBe(false);
@@ -315,71 +192,40 @@ test("document link aggregate validation does not rescan oversized path sets", (
   let itemReads = 0;
   const authorizingContainerPathRefs = Array.from(
     { length: MAX_DOCUMENT_SYNC_AUTHORIZATION_PATHS + 1 },
-    () => [
-      { containerId: "container-1", manifestHash: "container-manifest-hash" },
-    ],
+    () => [DEFAULT_CONTAINER_MANIFEST_REF],
   );
   Object.defineProperty(authorizingContainerPathRefs, 0, {
     enumerable: true,
     get: () => {
       itemReads += 1;
-      return [
-        {
-          containerId: "container-1",
-          manifestHash: "container-manifest-hash",
-        },
-      ];
+      return [DEFAULT_CONTAINER_MANIFEST_REF];
     },
   });
 
   expect(
-    isDocumentLinkSetMutationRequest({
-      event: { eventType: "document.link" },
-      body: { documentId: "550e8400-e29b-41d4-a716-446655440001" },
-      expectedManifestHash: "manifest-hash",
-      manifest: { objectType: "document", objectId: "doc-1" },
-      targetContainerPathRefs: [
-        { containerId: "container-1", manifestHash: "manifest-1" },
-      ],
-      authorizingContainerPathRefs,
-      contentKeyBundle: createDocumentContentKeyBundle(),
-    }),
+    isDocumentLinkSetMutationRequest(
+      createDocumentLinkRequestBase({
+        authorizingContainerPathRefs,
+        manifest: { objectId: "doc-1", objectType: "document" },
+        targetContainerPathRefs: [
+          { containerId: "container-1", manifestHash: "manifest-1" },
+        ],
+      }),
+    ),
   ).toBe(false);
   expect(itemReads).toBe(0);
 });
 
 test("isDocumentSyncRequest", () => {
-  const validOutgoingUpdate = {
-    id: "550e8400-e29b-41d4-a716-446655440111",
-    encryptedData: "ciphertext",
-    dependencyVersionVector: "{}",
-    partialStartVersionVector: "{}",
-    partialEndVersionVector: '{"actor":1}',
-    plaintextHash: "plaintext-hash",
-    writeHeader: { updateId: "550e8400-e29b-41d4-a716-446655440111" },
-  };
-  const validRequest = {
-    inlineRekeyCommitId: "a".repeat(64),
-    authorizingContainerPathRefs: [
-      [{ containerId: "container-1", manifestHash: "container-manifest-hash" }],
-    ],
+  const validOutgoingUpdate = createDocumentSyncOutgoingUpdate();
+  const validRequest = createDocumentSyncRequest({
     containerRekeys: [createContainerMutationRequest()],
-    contentKeyEpoch: 1,
-    expectedLinkSetManifestHash: "document-link-set-hash",
-    expectedTargetHash: "target-hash",
-    localVersionVector: null,
+    inlineRekeyCommitId: "a".repeat(64),
     minLsn: "0/16B6C50",
     outgoingUpdates: [validOutgoingUpdate],
-    supportsPullPagination: true,
-  };
+  });
 
   expect(isDocumentSyncRequest(validRequest)).toBe(true);
-  expect(
-    isDocumentSyncRequest({
-      ...validRequest,
-      authorizingContainerPathRefs: undefined,
-    }),
-  ).toBe(false);
   expect(
     isDocumentSyncRequest({
       ...validRequest,
@@ -389,36 +235,12 @@ test("isDocumentSyncRequest", () => {
       outgoingUpdates: [],
     }),
   ).toBe(true);
-  expect(
-    isDocumentSyncRequest({
-      ...validRequest,
-      authorizingContainerPathRefs: undefined,
-      outgoingUpdates: [],
-    }),
-  ).toBe(false);
-  expect(
-    isDocumentSyncRequest({
-      ...validRequest,
-      minLsn: "not-an-lsn",
-    }),
-  ).toBe(false);
-  expect(
-    isDocumentSyncRequest({
-      ...validRequest,
-      outgoingUpdates: [{ id: "550e8400-e29b-41d4-a716-446655440111" }],
-    }),
-  ).toBe(false);
-  expect(
-    isDocumentSyncRequest({
-      ...validRequest,
-      outgoingUpdates: [validOutgoingUpdate, validOutgoingUpdate],
-    }),
-  ).toBe(false);
-  expect(
-    isDocumentSyncRequest({
-      ...validRequest,
-      containerRekeys: [{ event: { eventType: "container.rekey" } }],
-    }),
-  ).toBe(false);
-  expect(isDocumentSyncRequest(null)).toBe(false);
+  expectRejectedMutations(isDocumentSyncRequest, validRequest, [
+    { authorizingContainerPathRefs: undefined },
+    { authorizingContainerPathRefs: undefined, outgoingUpdates: [] },
+    { minLsn: "not-an-lsn" },
+    { outgoingUpdates: [{ id: validOutgoingUpdate.id }] },
+    { outgoingUpdates: [validOutgoingUpdate, validOutgoingUpdate] },
+    { containerRekeys: INVALID_REKEYS },
+  ]);
 });

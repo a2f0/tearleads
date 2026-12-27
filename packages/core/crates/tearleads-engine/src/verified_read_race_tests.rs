@@ -103,6 +103,7 @@ fn overtaken_device_chain_sync_starts_over() {
         "race-chain",
         |fx| {
             DeviceChainSyncStep::new(DeviceChainTarget {
+                organization_id: None,
                 user_id: fx.user_id.to_owned(),
                 root_signing_public_key: fx.root_sign_pk.clone(),
                 root_recovery_public_key: fx.root_rec_pk.clone(),

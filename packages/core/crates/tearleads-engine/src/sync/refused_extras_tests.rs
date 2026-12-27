@@ -165,7 +165,7 @@ fn a_server_that_is_down_is_not_asked_again() {
     let server = Server::new(here, Fault::Offline);
     let (read, queries) = server.read(here, [FOLDER, OTHER], Fault::Offline);
     assert!(
-        matches!(read, Err(SyncError::HttpStatus { status: 503, .. })),
+        matches!(read, Err(SyncError::HttpStatus(ref http)) if http.status == 503),
         "{read:?}"
     );
     assert_eq!(queries, 1);
@@ -348,11 +348,11 @@ fn a_pinned_signer_whose_device_chain_fails_is_left_out() {
         primary_id: FOLDER.into(),
         extra_ids: vec![OTHER.into()],
     };
-    let ownership = SyncError::Repo(RepoError::OwnershipMismatch {
-        scope: format!("principal_policy:group/{TEAM}"),
-        expected_org: ORG.into(),
-        actual_org: "other-org".into(),
-    });
+    let ownership = SyncError::Repo(RepoError::ownership_mismatch(
+        format!("principal_policy:group/{TEAM}"),
+        ORG,
+        "other-org",
+    ));
     assert!(ctr.drop_extras(&ownership));
     assert!(matches!(ctr, ProjectionTarget::Container(ref id) if id == FOLDER));
     let mut doc = ProjectionTarget::DocumentBatch {
@@ -452,7 +452,7 @@ fn a_primary_batch_http_failure_is_not_retried() {
                 json_resp(200, &json!({ "bundles": {}, "omittedBundles": [], "results": results }))
             })
             .unwrap_err();
-        assert!(matches!(err, SyncError::HttpStatus { status: got, .. } if got == status));
+        assert!(matches!(err, SyncError::HttpStatus(http) if http.status == status));
         assert_eq!(queries.get(), 1, "{status}");
     }
 }

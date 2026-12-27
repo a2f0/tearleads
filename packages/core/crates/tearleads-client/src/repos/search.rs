@@ -182,10 +182,12 @@ pub fn upsert_document_search_entry<S: StoragePort + ?Sized>(
                 r#"SELECT search_rowid FROM "document_search_content" WHERE local_id = ?1"#,
                 vec![SqlValue::Text(entry.local_id.clone())],
             )?;
-            let row = inserted.rows.first().ok_or_else(|| RepoError::CorruptRow {
-                table: "document_search_content",
-                column: "search_rowid",
-                detail: "inserted row missing search_rowid".to_owned(),
+            let row = inserted.rows.first().ok_or_else(|| {
+                RepoError::corrupt_row(
+                    "document_search_content",
+                    "search_rowid",
+                    "inserted row missing search_rowid".to_owned(),
+                )
             })?;
             req_i64(row, "document_search_content", "search_rowid")?
         };
@@ -381,10 +383,12 @@ pub fn upsert_container_search_entry<S: StoragePort + ?Sized>(
                 r#"SELECT search_rowid FROM "container_search_content" WHERE container_id = ?1"#,
                 vec![SqlValue::Text(container_id.to_owned())],
             )?;
-            let row = inserted.rows.first().ok_or_else(|| RepoError::CorruptRow {
-                table: "container_search_content",
-                column: "search_rowid",
-                detail: "inserted row missing search_rowid".to_owned(),
+            let row = inserted.rows.first().ok_or_else(|| {
+                RepoError::corrupt_row(
+                    "container_search_content",
+                    "search_rowid",
+                    "inserted row missing search_rowid".to_owned(),
+                )
             })?;
             req_i64(row, "container_search_content", "search_rowid")?
         };

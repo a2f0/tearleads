@@ -15,6 +15,10 @@ import {
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
+import {
+  resolveRootSigningFingerprint,
+  runWithOptionalEngineRootIdentity,
+} from "./engineOpenIdentity";
 
 function mapTwoFactorWorkflowError(error: unknown): never {
   if (error instanceof EngineRemoteWorkflowError) {
@@ -172,22 +176,61 @@ export async function getEngineTwoFactorStatus(
   }
 }
 
-function requireTwoFactorRootSigningKeys(tearleads: Tearleads): {
+interface RootSigningProof {
+  readonly rootSigningKeyFingerprint: string;
   readonly rootSigningPublicKeyBase64: string;
-  readonly rootSigningSecretKeyBase64: string;
-} {
-  const signingKeyPair = tearleads.identity.signingKeyPair;
-  if (!signingKeyPair) {
+}
+
+async function runRootSignedTwoFactorWorkflow(
+  client: EngineClient,
+  tearleads: Tearleads,
+  identitySnapshot: Tearleads["identity"]["snapshot"],
+  buildRequest: (
+    rootSigning: RootSigningProof,
+    claimToken: string,
+  ) =>
+    | {
+        readonly claimToken: string;
+        readonly operation: "twoFactorSetup";
+        readonly rootSigningKeyFingerprint: string;
+        readonly rootSigningPublicKeyBase64: string;
+      }
+    | {
+        readonly claimToken: string;
+        readonly operation: "twoFactorEnable";
+        readonly rememberDevice: boolean;
+        readonly rootSigningKeyFingerprint: string;
+        readonly rootSigningPublicKeyBase64: string;
+        readonly setupChallenge: string;
+        readonly totpCode: string;
+      },
+): Promise<Readonly<Record<string, unknown>>> {
+  const signingKeyPair = identitySnapshot.signingKeyPair;
+  const rootSigningKeyFingerprint =
+    await resolveRootSigningFingerprint(identitySnapshot);
+  if (!signingKeyPair || !rootSigningKeyFingerprint) {
     throw new TwoFactorRequestError(
       "Two-factor setup requires the account root signing key.",
       "two_factor_root_key_required",
       403,
     );
   }
-  return {
-    rootSigningPublicKeyBase64: bytesToBase64(signingKeyPair.signingPublicKey),
-    rootSigningSecretKeyBase64: bytesToBase64(signingKeyPair.signingPrivateKey),
-  };
+  const request = buildRequest(
+    {
+      rootSigningKeyFingerprint,
+      rootSigningPublicKeyBase64: bytesToBase64(
+        signingKeyPair.signingPublicKey,
+      ),
+    },
+    generateEngineClaimToken(),
+  );
+  return runWithOptionalEngineRootIdentity(
+    client,
+    identitySnapshot,
+    true,
+    () => tearleads.identity.snapshot === identitySnapshot,
+    (hooks) => runEngineRemoteAuthWorkflow(client, request, hooks),
+  );
 }
 
 function parseRecoveryCodes(data: Readonly<Record<string, unknown>>): string[] {
@@ -201,14 +244,18 @@ export async function beginEngineTwoFactorSetup(
   client: EngineClient,
   tearleads: Tearleads,
 ): Promise<EngineTwoFactorSetupResult> {
-  const rootSigningKeys = requireTwoFactorRootSigningKeys(tearleads);
-  const claimToken = generateEngineClaimToken();
+  const identitySnapshot = tearleads.identity.snapshot;
   try {
-    const data = await runEngineRemoteAuthWorkflow(client, {
-      claimToken,
-      operation: "twoFactorSetup",
-      ...rootSigningKeys,
-    });
+    const data = await runRootSignedTwoFactorWorkflow(
+      client,
+      tearleads,
+      identitySnapshot,
+      (rootSigning, claimToken) => ({
+        claimToken,
+        operation: "twoFactorSetup",
+        ...rootSigning,
+      }),
+    );
     return {
       setup: {
         otpauthUri:
@@ -232,21 +279,30 @@ export async function enableEngineTwoFactor(
     readonly setupChallenge: string;
   },
 ): Promise<string[]> {
-  const rootSigningKeys = requireTwoFactorRootSigningKeys(tearleads);
-  const claimToken = generateEngineClaimToken();
+  const identitySnapshot = tearleads.identity.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
   try {
-    const data = await runEngineRemoteAuthWorkflow(client, {
-      claimToken,
-      operation: "twoFactorEnable",
-      rememberDevice: input.rememberDevice,
-      ...rootSigningKeys,
-      setupChallenge: input.setupChallenge,
-      totpCode: input.code,
-    });
+    const data = await runRootSignedTwoFactorWorkflow(
+      client,
+      tearleads,
+      identitySnapshot,
+      (rootSigning, claimToken) => ({
+        claimToken,
+        operation: "twoFactorEnable",
+        rememberDevice: input.rememberDevice,
+        ...rootSigning,
+        setupChallenge: input.setupChallenge,
+        totpCode: input.code,
+      }),
+    );
     const deviceToken = readNonEmptyString(
       readRecordField(data, "deviceToken"),
     );
-    if (deviceToken) {
+    if (
+      deviceToken &&
+      sameSignIn() &&
+      tearleads.identity.snapshot === identitySnapshot
+    ) {
       tearleads.session.setContext({ twoFactorDeviceToken: deviceToken });
     }
     notifyTwoFactorCache(client);

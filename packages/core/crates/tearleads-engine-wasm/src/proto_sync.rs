@@ -1,5 +1,9 @@
 //! Stateful Protobuf handlers for `EngineSyncService`.
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native_sync_state.rs"]
+mod native_sync_state;
+
 use tearleads_client::ports::PortError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
@@ -128,6 +132,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 request.confirm_root_child_listing,
                 request.include_active_root_child_lane,
                 org_id.as_deref(),
+                request.clear_principal_policy_caches,
             )
             .map_err(EngineProtoError::from_cmd_err)?;
         let status = encode_current_status(self.state, &effects, None)?;

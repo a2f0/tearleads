@@ -12,7 +12,9 @@ import {
   purchaseTraceEntries,
   renderBillingActions,
 } from "../../../../test/helpers/billingActionsTestKit";
-import { ORG_MANAGER_LABELS } from "../labels";
+import { NON_ADMIN_BILLING_SCOPE } from "../../../../test/helpers/org-manager/billingFixtures";
+import { startPresentedPurchaseAndSwitchUser } from "../../../../test/helpers/org-manager/billingTestHarness";
+import { IOS_BILLING_NOTICES, ORG_MANAGER_LABELS } from "../labels";
 
 afterEach(() => cleanup());
 
@@ -75,29 +77,35 @@ test("server preflight blocks the provider before a native purchase", async () =
   ]);
 });
 
-test("a scope switch leaves a native purchase running", async () => {
-  const purchaseResolvers: Array<(value: SyncPurchaseResult) => void> = [];
-  const purchaseSync = mock((input: { onProviderPresented?: () => void }) => {
-    input.onProviderPresented?.();
-    return new Promise<SyncPurchaseResult>((resolve) => {
-      purchaseResolvers.push(resolve);
-    });
-  });
+test("App Store stripe_subscription_conflict preflight omits web wording", async () => {
   const purchases: PurchasesCapability = {
     ...createPurchases({ syncEntitlementActive: true }),
-    purchaseSync,
+    nativeStore: "app_store",
   };
-  const { result, rerender } = renderBillingActions({ purchases });
+  const { result } = renderBillingActions({
+    checkNativePurchaseEligibility: () =>
+      Promise.resolve({
+        eligible: false,
+        reason: "stripe_subscription_conflict",
+      }),
+    purchases,
+  });
   await waitFor(() => expect(result.current.options).toEqual([OPTION]));
 
   act(() => result.current.subscribe(OPTION));
-  await waitFor(() => expect(purchaseSync).toHaveBeenCalledTimes(1));
 
-  rerender({
-    billingIsActive: false,
-    organizationId: "org-1",
-    userId: "user-2",
-  });
+  await waitFor(() => expect(result.current.busy).toBe(null));
+  expect(result.current.actionError).toBe(IOS_BILLING_NOTICES.stripeConflict);
+  expect(result.current.actionError).not.toMatch(/web|browser/i);
+  expect(purchases.purchaseSync).not.toHaveBeenCalled();
+});
+
+test("a scope switch leaves a native purchase running", async () => {
+  const {
+    purchaseSync,
+    resolvers: purchaseResolvers,
+    result,
+  } = await startPresentedPurchaseAndSwitchUser();
   await waitFor(() => expect(result.current.options).toEqual([OPTION]));
   act(() => result.current.subscribe(OPTION));
   await waitFor(() => expect(purchaseSync).toHaveBeenCalledTimes(2));
@@ -121,12 +129,11 @@ test("a scope switch cancels native identification before provider start", async
   let resolvePurchaseIdentify: (() => void) | undefined;
   const identify = mock(() => {
     identifyCalls += 1;
-    if (identifyCalls === 2) {
-      return new Promise<void>((resolve) => {
-        resolvePurchaseIdentify = resolve;
-      });
-    }
-    return Promise.resolve();
+    return identifyCalls === 2
+      ? new Promise<void>((resolve) => {
+          resolvePurchaseIdentify = resolve;
+        })
+      : Promise.resolve();
   });
   const purchases: PurchasesCapability = {
     ...createPurchases({ syncEntitlementActive: true }),
@@ -194,12 +201,7 @@ test("losing eligibility settles the flow even while identification hangs", asyn
     expect(result.current.busy).toBe(`subscribe:${OPTION.packageId}`),
   );
 
-  rerender({
-    billingIsActive: false,
-    isOrgAdmin: false,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  rerender(NON_ADMIN_BILLING_SCOPE);
 
   await waitFor(() => expect(result.current.busy).toBe(null));
   expect(result.current.actionError).toBe(null);
@@ -224,12 +226,7 @@ test("a cancelled flow's late rejection is traced, never surfaced", async () => 
     result.current.subscribe(OPTION);
   });
   await waitFor(() => expect(rejectPurchase).toBeDefined());
-  rerender({
-    billingIsActive: false,
-    isOrgAdmin: false,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  rerender(NON_ADMIN_BILLING_SCOPE);
   await waitFor(() => expect(result.current.busy).toBe(null));
 
   // The abandoned attempt settles on its own as the pre-sheet abort.

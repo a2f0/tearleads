@@ -26,7 +26,11 @@ const RECOVERY_KEY_TABS: ReadonlyArray<MiniAppTabDescriptor<RecoveryKeyTabId>> =
     { id: "recovery", label: "Recovery" },
   ];
 
-export function IdentityManagerRecoveryKeySection() {
+export function IdentityManagerRecoveryKeySection({
+  locked = false,
+}: {
+  readonly locked?: boolean;
+}) {
   const { seedPhrase, signingFingerprint, signingKeyPair } = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
   const idPrefix = useId();
@@ -104,8 +108,10 @@ export function IdentityManagerRecoveryKeySection() {
           <RecoveryKeyRestoreForm
             key={signingFingerprint ?? "no-identity"}
             busy={restore.busy}
-            canRestore={restore.canRestore}
-            identityTransitionInFlight={restore.identityTransitionInFlight}
+            canRestore={restore.canRestore && !locked}
+            identityTransitionInFlight={
+              restore.identityTransitionInFlight || locked
+            }
             localKeyringLocked={localKeyringLock.isLocked}
             onRestore={restore.restoreRecoveryKey}
             restorePassphrase={restore.restorePassphrase}

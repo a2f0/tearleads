@@ -60,11 +60,11 @@ impl BlobThumbnailStatus {
             "ready" => Ok(Self::Ready),
             "unrenderable" => Ok(Self::Unrenderable),
             "retryable" => Ok(Self::Retryable),
-            other => Err(RepoError::CorruptRow {
-                table: TABLE,
-                column: "status",
-                detail: format!("unknown thumbnail status {other:?}"),
-            }),
+            other => Err(RepoError::corrupt_row(
+                TABLE,
+                "status",
+                format!("unknown thumbnail status {other:?}"),
+            )),
         }
     }
 }
@@ -88,10 +88,12 @@ pub struct BlobThumbnailRecord {
 
 fn req_u32(row: &SqlRow, column: &'static str) -> Result<u32, RepoError> {
     let raw = req_i64(row, TABLE, column)?;
-    u32::try_from(raw).map_err(|_| RepoError::CorruptRow {
-        table: TABLE,
-        column,
-        detail: format!("expected non-negative u32, got {raw}"),
+    u32::try_from(raw).map_err(|_| {
+        RepoError::corrupt_row(
+            TABLE,
+            column,
+            format!("expected non-negative u32, got {raw}"),
+        )
     })
 }
 

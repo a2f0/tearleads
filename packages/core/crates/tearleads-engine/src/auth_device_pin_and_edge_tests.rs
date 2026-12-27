@@ -186,7 +186,7 @@ fn device_chain_fetch_refuses_mismatched_root_identity_pin() {
     let err = fetch_chain(&mut db, &mut client, uid, &root_b).unwrap_err();
     assert!(matches!(
         err,
-        SyncError::Repo(RepoError::EquivocationDetected { .. })
+        SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
     let err_pair = fetch_optional_verified_device_chain_unpersisted(
         &mut db,
@@ -199,7 +199,7 @@ fn device_chain_fetch_refuses_mismatched_root_identity_pin() {
     .unwrap_err();
     assert!(matches!(
         err_pair,
-        SyncError::Repo(RepoError::EquivocationDetected { .. })
+        SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
 }
 
@@ -434,7 +434,7 @@ fn device_removal_preserves_pending_org_rotation_marker_on_non_conflict_failure(
         NOW,
     )
     .unwrap_err();
-    assert!(matches!(err, SyncError::HttpStatus { status: 500, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 500));
     assert_eq!(
         get_pending_personal_org_rotation(&mut db1, ORIGIN, uid).unwrap(),
         Some(2)

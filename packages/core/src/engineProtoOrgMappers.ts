@@ -389,6 +389,9 @@ export function buildGetOrganizationRootRequest(
     identityTrustDomain: input.identityTrustDomain,
     organizationId: input.organizationId ?? "",
     ...(input.ownerUserId !== null ? { ownerUserId: input.ownerUserId } : {}),
+    ...(input.rootSigningPublicKey != null
+      ? { rootSigningPublicKey: input.rootSigningPublicKey }
+      : {}),
   };
 }
 

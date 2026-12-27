@@ -11,57 +11,14 @@ import {
   isProvisionedDocumentRequest,
   isProvisionedSystemContainerRequest,
 } from "./index";
-import { createDocumentContentKeyBundle } from "./requestTestFixtures";
+import {
+  createContainerMutationRequest,
+  createDocumentLinkRequestBase,
+  createDocumentSyncOutgoingUpdate,
+} from "./requestTestFixtures";
 
-function createContainerMutationRequest(
-  overrides: Record<string, unknown> = {},
-) {
-  return {
-    event: { eventType: "container.rekey" },
-    body: { eventType: "container.rekey" },
-    expectedManifestHash: "container-manifest-hash",
-    previousManifestRef: {
-      containerId: "container-1",
-      manifestHash: "previous-container-manifest-hash",
-    },
-    previousContainerPathRefs: [
-      {
-        containerId: "container-1",
-        manifestHash: "previous-container-manifest-hash",
-      },
-    ],
-    principalPolicyRefs: [],
-    keyEpoch: { id: "container-key-epoch-id" },
-    predecessorBridge: null,
-    keyring: null,
-    wraps: [{ containerKeyEpochId: "container-key-epoch-id" }],
-    ...overrides,
-  };
-}
-
-function seedUpdate(encryptedData = "ciphertext") {
-  return {
-    id: "550e8400-e29b-41d4-a716-446655440111",
-    dependencyVersionVector: "{}",
-    encryptedData,
-    partialStartVersionVector: "{}",
-    partialEndVersionVector: '{"actor":1}',
-    plaintextHash: "plaintext-hash",
-    writeHeader: { updateId: "550e8400-e29b-41d4-a716-446655440111" },
-  };
-}
-
-function documentCreate() {
-  return {
-    event: { eventType: "document.link" },
-    body: { documentId: "550e8400-e29b-41d4-a716-446655440001" },
-    expectedManifestHash: "manifest-hash",
-    targetContainerPathRefs: [
-      { containerId: "container-1", manifestHash: "container-manifest-hash" },
-    ],
-    contentKeyBundle: createDocumentContentKeyBundle(),
-  };
-}
+const seedUpdate = (encryptedData = "ciphertext") =>
+  createDocumentSyncOutgoingUpdate({ encryptedData });
 
 const byteLength = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value)).byteLength;
@@ -74,7 +31,7 @@ test("a create seed holds exactly one update and nothing the create names", () =
       { ...seedUpdate(), id: "550e8400-e29b-41d4-a716-446655440112" },
     ],
   };
-  const document = documentCreate();
+  const document = createDocumentLinkRequestBase();
   const container = {
     container: createContainerMutationRequest(),
     metadataDocument: document,
@@ -129,7 +86,7 @@ test("a create seed holds exactly one update and nothing the create names", () =
 });
 
 test("the sync a create seed stands for is held to the sync request limit", () => {
-  const document = documentCreate();
+  const document = createDocumentLinkRequestBase();
   // Size the update so the seed fits but its sync, which adds the create's
   // hashes and path, is one byte over the limit.
   const seedOverhead = byteLength({ outgoingUpdates: [seedUpdate("")] });
@@ -173,7 +130,7 @@ test("the sync a create seed stands for is held to the sync request limit", () =
 
 test("a create seed carries nothing but its update, and malformed parts fail closed", () => {
   const seed = { outgoingUpdates: [seedUpdate()] };
-  const document = documentCreate();
+  const document = createDocumentLinkRequestBase();
   const container = {
     container: createContainerMutationRequest(),
     metadataDocument: document,
@@ -234,7 +191,7 @@ test("a create seed carries nothing but its update, and malformed parts fail clo
 });
 
 test("a provisioned seed's sync is held to the sync request limit too", () => {
-  const document = documentCreate();
+  const document = createDocumentLinkRequestBase();
   const syncOverhead = byteLength(
     documentCreateSeedSyncRequest(document, {
       outgoingUpdates: [seedUpdate("")],
@@ -278,7 +235,7 @@ test("a seed too deeply nested to serialize is refused, not thrown on", () => {
     header = next;
   }
   const seed = { outgoingUpdates: [{ ...seedUpdate(), writeHeader }] };
-  const document = documentCreate();
+  const document = createDocumentLinkRequestBase();
   expect(isDocumentCreateRequest({ ...document, initialSync: seed })).toBe(
     false,
   );

@@ -135,8 +135,14 @@ fn a_member_with_a_second_history_of_devices_gets_no_key() {
         let mut client = signed_in(&mut server);
         let mut trust = ResolvedRotationTrust::new();
         let members = [EVE.to_owned()];
-        let refused =
-            ensure_member_targets_resolved(&mut db, &mut client, &mut trust, &members, NOW_ISO);
+        let refused = ensure_member_targets_resolved(
+            &mut db,
+            &mut client,
+            "org-test",
+            &mut trust,
+            &members,
+            NOW_ISO,
+        );
         let Err(SyncError::Keying(KeyingRefusal { kind, message, .. })) = refused else {
             panic!("{refused:?}");
         };
@@ -163,7 +169,7 @@ fn other_root_keys_than_the_pinned_ones_are_no_refusal_of_the_server() {
     let _ = upsert_trusted_user_identity_pin(&mut db, &pin).unwrap();
     let mut client = signed_in(&mut server);
     let (signing, recovery) = (&other.signing_public_key, &other.recovery_public_key);
-    let read = read_device_chain(&mut db, &mut client, EVE, signing, recovery, NOW_ISO);
+    let read = read_device_chain(&mut db, &mut client, None, EVE, signing, recovery, NOW_ISO);
     let Err(SyncError::Protocol(why)) = read else {
         panic!("the keys were taken, or the server was blamed");
     };

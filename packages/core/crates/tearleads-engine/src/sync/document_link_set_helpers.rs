@@ -14,6 +14,7 @@ use tearleads_client::repos::intent_ops::{
 };
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_core::canonical::StringSet;
 use zeroize::Zeroizing;
 
 use crate::editing::cancelled_moves::is_cancelled;
@@ -325,7 +326,7 @@ where
     }
     let folders = |wanted: bool| {
         let matching = targets.iter().filter(|t| t.operation.is_wanted() == wanted);
-        tearleads_core::canonical::collect_btree_set(matching.map(|t| t.container_id.clone()))
+        StringSet::from_iter(matching.map(|t| t.container_id.clone()))
     };
     let (mut links, mut unlinks) = (folders(true), folders(false));
     if links.is_empty() && unlinks.is_empty() {
@@ -377,7 +378,7 @@ where
     if intent.replace_linked_containers
         && let Some(ref current) = latest_linked
     {
-        unlinks.extend(current.iter().filter(|cid| !links.contains(*cid)).cloned());
+        unlinks.extend(current.iter().filter(|cid| !links.contains(cid)).cloned());
     }
     for cid in unlinks.difference(&links) {
         if let Err(err) = mutate_document_link_set(

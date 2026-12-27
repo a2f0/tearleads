@@ -5,17 +5,13 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import { useMemo } from "react";
 import { Menu } from "../menu/Menu";
 import { MenuItem } from "../menu/MenuItem";
-import { Window } from "./Window";
+import { RenderedWindows } from "./desktop.testUtils";
 import { useWindowToolbarReservation } from "./WindowMenuContext";
 import {
   useRegisteredWindowSidebar,
   useWindowSidebar,
 } from "./WindowSidebarContext";
-import {
-  useWindowActions,
-  useWindowStateData,
-  WindowStateProvider,
-} from "./WindowStateProvider";
+import { useWindowActions, WindowStateProvider } from "./WindowStateProvider";
 
 // Every stylesheet the package ships, as a host page with no reset of its own
 // receives them.
@@ -44,7 +40,6 @@ function LibraryContent() {
 }
 
 function Desktop() {
-  const { windows } = useWindowStateData();
   const { create } = useWindowActions();
   return (
     <>
@@ -57,9 +52,7 @@ function Desktop() {
       >
         Open windows
       </button>
-      {windows.map((entry) => (
-        <Window key={entry.id} windowId={entry.id} />
-      ))}
+      <RenderedWindows />
       <Menu position={{ x: 10, y: 10 }} onClose={() => {}}>
         <MenuItem label="Rename" onClick={() => {}} />
       </Menu>

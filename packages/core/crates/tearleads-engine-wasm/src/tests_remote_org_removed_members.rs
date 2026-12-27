@@ -1,13 +1,15 @@
 //! A person whom another admin has just removed from the organization, while this
 //! device still lists them. The user adds them to a group.
 
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_client::repos::org_read_model::{
     OrgDirectoryUserStatus, load_org_directory_users, purge_org_read_model_projection,
 };
 
 use super::*;
 
+#[path = "tests_remote_org_cross_org_identity.rs"]
+mod cross_org_identity;
 #[path = "tests_remote_org_invented_members.rs"]
 mod invented_members;
 #[path = "tests_remote_org_vouched_joins.rs"]
@@ -186,9 +188,14 @@ impl Installs {
                 self.served_bob().identity(BOB_ID)
             } else if url.contains("/auth/device-states/") {
                 let made_up = |keys: &TestKeys| keys.first_device(BOB_ID, 0xe5).0;
-                self.posing
+                let mut devices = self
+                    .posing
                     .as_ref()
-                    .map_or_else(|| self.bobs_devices.clone(), made_up)
+                    .map_or_else(|| self.bobs_devices.clone(), made_up);
+                if url.contains("afterVersion=1") {
+                    devices["links"] = json!([]);
+                }
+                devices
             } else if is_list {
                 self.list()
             } else if body["containerIds"] == json!([FOLDER_ID]) {
@@ -247,7 +254,12 @@ impl Installs {
         let refused = deliver_json(host, state, self.sent, 403, &refusal);
         let outcome = &refused["lastWorkflowResult"]["data"]["outcome"];
         assert_eq!(outcome, "initial_refusal", "{refused}");
-        let known = get_trusted_user_identity_pin(&mut HostStoragePort::new(host), API, BOB_ID);
+        let known = get_effective_user_identity_pin(
+            &mut HostStoragePort::new(host),
+            API,
+            Some(ORG_ID),
+            BOB_ID,
+        );
         assert!(known.unwrap().is_some());
     }
 

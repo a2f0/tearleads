@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { base64ToBytes } from "@tearleads/encoding";
 import { LEGAL_TERMS_OUTDATED_ERROR_CODE } from "@tearleads/validators/legalTerms";
 import { registerOperation } from "@tearleads/validators/operation";
 import { HttpResponse, http } from "msw";
@@ -8,7 +7,10 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
-import { createRegistrationRequestFixture } from "../test/helpers/provisioningFixtures";
+import {
+  createRegistrationRequestFixture,
+  registerUserWithFixture,
+} from "../test/helpers/provisioningFixtures";
 import { ApiClient } from "./ApiClient";
 
 testApiClient(
@@ -27,25 +29,9 @@ testApiClient(
     client.setOnError(() => undefined);
 
     await expect(
-      client.registerUser(
-        registration.userId,
-        registration.organizationId,
-        registration.rootContainerId,
-        base64ToBytes(registration.signingPublicKey),
-        base64ToBytes(registration.encapsulationPublicKey),
-        registration.initialAdminGroup,
-        registration.initialMemberGroup,
-        registration.initialOrganizationPolicy,
-        registration.initialRootContainer,
-        registration.initialRootMetadataDocument,
-        registration.initialRosterProfileContainer,
-        registration.initialRosterProfileDocument,
-        registration.initialOrganizationMetadataContainer,
-        registration.initialOrganizationProfileDocument,
-        registration.initialSystemContainers,
-        "2000-01-01",
-        registration.initialUserDeviceState,
-      ),
+      registerUserWithFixture(client, registration, {
+        acceptedLegalTermsVersion: "2000-01-01",
+      }),
     ).resolves.toBeNull();
 
     // The SDK reads it back by the operation's own method and path.

@@ -12,13 +12,15 @@ use serde_json::{Value, json};
 use tearleads_client::backup::table::{BackupIndex, BackupRow, BackupSqlValue, BackupTable};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::containers::{
-    quarantine_containers_discovery, upsert_container, upsert_verified_session_root,
+    PersonalRootProof, quarantine_containers_discovery, record_superseded_container_binding,
+    upsert_container, upsert_personal_root_proof, upsert_verified_session_root,
 };
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_client::schema::all_tables;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::backup::database::{read_backup_database, restore_backup_database};
 use tearleads_engine::sync::crypto_dek::unwrap_document_dek_from_targets;
+use tearleads_engine::sync::session_root::verify_personal_root_proof;
 use zeroize::Zeroizing;
 
 use crate::WasmEngineState;
@@ -41,6 +43,8 @@ use crate::tests_session_root::{
 
 #[path = "tests_restored_checkpoints.rs"]
 mod checkpoints;
+#[path = "tests_restored_backup_proofs.rs"]
+mod proofs;
 #[path = "tests_restore_while_syncing.rs"]
 mod while_syncing;
 
@@ -239,15 +243,53 @@ fn is_opened_by(sent: &Value, folder: &ContainerFixture, kek: [u8; 32]) -> bool 
     .is_some()
 }
 
+/// Builds and saves a valid ML-DSA-87 root-key-signed `personal_root_proofs`
+/// row for `(organization_id, root_id)` signed by `signer`.
+fn store_root_proof(
+    host: &NativeCallbackHost,
+    organization_id: &str,
+    root_id: &str,
+    signer: &LiveActor,
+) -> PersonalRootProof {
+    let fixture =
+        build_container_fixture(&mut HostRng::new(host), organization_id, root_id, signer);
+    let event = &fixture.bundle["event"]["event"];
+    let body = &fixture.bundle["event"]["body"];
+    let proof = PersonalRootProof {
+        organization_id: organization_id.to_owned(),
+        container_id: root_id.to_owned(),
+        signer_user_id: signer.author.signer_user_id.clone(),
+        signer_key_fingerprint: signer.signer_fp.clone(),
+        event_json: serde_json::to_string(event).unwrap(),
+        body_json: serde_json::to_string(body).unwrap(),
+        updated_at: NOW.to_owned(),
+    };
+    assert!(verify_personal_root_proof(&proof, &signer.author.signer_public_key).is_some());
+    upsert_personal_root_proof(&mut HostStoragePort::new(host), &proof).unwrap();
+    proof
+}
+
+/// A brand-new migrated database with no identity pins and no session yet.
+fn empty_new_device() -> NativeCallbackHost {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let _ = call_ok(
+        &host,
+        &mut WasmEngineState::new(),
+        "migrateSchema",
+        &json!({}),
+    );
+    host
+}
+
 #[test]
 fn a_restored_backup_does_not_choose_who_reads_new_notes() {
     let (host, _, actor) = device_with_root(Some(ROOT_ID));
+    let folders = folders(&host, &actor);
+    let [root, shared] = &folders;
     prepared_file().restore_onto(&host);
     let mut state = start_authed_engine(&host, &actor, true);
 
-    let folders = folders(&host, &actor);
     let sent = send_new_note(&host, &mut state, &folders);
-    let [root, shared] = &folders;
     assert_eq!(
         (
             is_opened_by(&sent, root, ROOT_CONTAINER_KEK),
@@ -257,19 +299,13 @@ fn a_restored_backup_does_not_choose_who_reads_new_notes() {
     );
 }
 
-/// This device knew no root yet, so the first sign-in has to say which one it is.
+/// Without a valid root-signed proof, a new device learns its root only at sign-in.
 #[test]
 fn a_new_device_learns_its_root_at_the_sign_in_and_not_from_a_backup() {
     let (honest, _, _) = device_with_root(Some(ROOT_ID));
     let honest = BackupFile::of(&honest).with(&honest, "verified_session_roots");
     for (case, file) in [("honest", honest), ("prepared", prepared_file())] {
-        let host = NativeCallbackHost::open_memory().unwrap();
-        let _ = call_ok(
-            &host,
-            &mut WasmEngineState::new(),
-            "migrateSchema",
-            &json!({}),
-        );
+        let host = empty_new_device();
         file.restore_onto(&host);
         assert_eq!(root_without_a_session(&host), None, "{case}");
 
@@ -322,7 +358,8 @@ fn a_backup_without_the_personal_root_does_not_choose_the_shared_one() {
 /// this device, but not the record of who signed it.
 #[test]
 fn a_club_that_is_gone_does_not_hide_the_personal_root() {
-    let (host, _, _) = device_with_root(Some(ROOT_ID));
+    let (host, _, actor) = device_with_root(Some(ROOT_ID));
+    let _ = store_root_proof(&host, ORG_ID, ROOT_ID, &actor);
     hold_club(&host);
     let storage = &mut HostStoragePort::new(&host);
     let _ = quarantine_containers_discovery(storage, &[(CLUB_ROOT, NOW)]).unwrap();
@@ -344,4 +381,110 @@ fn a_personal_root_that_is_gone_is_not_replaced_by_the_shared_one() {
 
     BackupFile::of(&host).restore_onto(&host);
     assert_eq!(root_without_a_session(&host), None);
+}
+
+fn try_ask_root_with_key(
+    host: &NativeCallbackHost,
+    key: &str,
+) -> Result<
+    tearleads_proto::engine::v1::GetOrganizationRootResponse,
+    crate::proto_dispatch::EngineProtoError,
+> {
+    crate::commands_session_root::get_organization_root_core(
+        host,
+        &tearleads_proto::engine::v1::GetOrganizationRootRequest {
+            identity_trust_domain: "https://api.example".to_owned(),
+            organization_id: String::new(),
+            owner_user_id: None,
+            root_signing_public_key: Some(key.to_owned()),
+        },
+    )
+}
+
+fn offline_local_root(host: &NativeCallbackHost, actor: &LiveActor) -> Option<String> {
+    let own_pk =
+        tearleads_core::keying::base64::encode_canonical_base64(&actor.author.signer_public_key);
+    try_ask_root_with_key(host, &own_pk)
+        .unwrap()
+        .local_root_container_id
+}
+
+/// Restoring an older pre-replacement backup onto a device that has already
+/// replaced its personal organization preserves `superseded_container_bindings`
+/// so the replaced root is never revived offline.
+#[test]
+fn restoring_an_older_backup_does_not_revive_a_replaced_personal_root() {
+    let (host, _, actor) = device_with_root(Some(ROOT_ID));
+    let _ = store_root_proof(&host, ORG_ID, ROOT_ID, &actor);
+    let pre_replacement_backup = BackupFile::of(&host);
+
+    let storage = &mut HostStoragePort::new(&host);
+    let _ = storage
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "verified_session_roots" WHERE organization_id = ?1"#.to_owned(),
+            bindings: vec![SqlValue::Text(ORG_ID.to_owned())],
+        })
+        .unwrap();
+    record_superseded_container_binding(storage, ORG_ID, ORG_ID, NOW).unwrap();
+    record_superseded_container_binding(storage, ROOT_ID, ORG_ID, NOW).unwrap();
+
+    pre_replacement_backup.restore_onto(&host);
+    assert_eq!(root_without_a_session(&host), None);
+    assert_eq!(offline_local_root(&host, &actor), None);
+}
+
+/// `find_known_root` falls back to `personal_root_proofs` only when the owner
+/// has a `SelfPin` (never an `Observed` pin), before any network reply.
+#[test]
+fn find_known_root_uses_proof_only_with_self_pin_not_observed() {
+    let (honest, _, actor) = device_with_root(Some(ROOT_ID));
+    let _ = store_root_proof(&honest, ORG_ID, ROOT_ID, &actor);
+    let fresh = empty_new_device();
+    BackupFile::of(&honest).restore_onto(&fresh);
+
+    pin_identity(&fresh, &actor, IdentityPinProvenance::Observed);
+    assert_eq!(
+        ask_root(&fresh, ORG_ID, Some(USER_ID)).root_container_id,
+        None
+    );
+
+    pin_identity(&fresh, &actor, IdentityPinProvenance::SelfPin);
+    assert_eq!(
+        ask_root(&fresh, ORG_ID, Some(USER_ID))
+            .root_container_id
+            .as_deref(),
+        Some(ROOT_ID)
+    );
+
+    // Caller-supplied key is rejected when a SelfPin for the same signer has a different key.
+    let mismatch = empty_new_device();
+    let other_key_same_user = LiveActor::new(79, ORG_ID, USER_ID, "device-other");
+    pin_identity(
+        &mismatch,
+        &other_key_same_user,
+        IdentityPinProvenance::SelfPin,
+    );
+    upsert_container(
+        &mut HostStoragePort::new(&mismatch),
+        &remote_root_row(ROOT_ID, ORG_ID),
+    )
+    .unwrap();
+    let _ = store_root_proof(&mismatch, ORG_ID, ROOT_ID, &actor);
+    assert_eq!(offline_local_root(&mismatch, &actor), None);
+}
+
+/// `get_organization_root_core` rejects malformed or wrong-length `root_signing_public_key`.
+#[test]
+fn get_organization_root_rejects_malformed_or_wrong_length_root_signing_key() {
+    let fresh = empty_new_device();
+    let short_key = tearleads_core::keying::base64::encode_canonical_base64(&[0x55_u8; 32]);
+    for bad in ["not!valid!base64", short_key.as_str()] {
+        let err = try_ask_root_with_key(&fresh, bad).unwrap_err();
+        assert_eq!(
+            err.code,
+            crate::proto_dispatch::EngineProtoError::invalid_argument("").code,
+            "{bad}: {err:?}"
+        );
+        assert!(err.message.contains("rootSigningPublicKey"), "{err:?}");
+    }
 }

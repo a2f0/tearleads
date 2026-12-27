@@ -30,6 +30,7 @@ async function createDistFixture(files: Record<string, string>): Promise<{
 
 test("buildServiceWorker generates the offline precache contract", async () => {
   const { cleanup, distUrl } = await createDistFixture({
+    "boot-recovery.js": "boot recovery",
     "continuity/manifest.json": '{"files":[]}',
     "continuity/tearleads/avatar-rosa-reyes.png": "png",
     "continuity/tearleads/seed.json": "{}",
@@ -40,6 +41,7 @@ test("buildServiceWorker generates the offline precache contract", async () => {
     "index-abc123.js": "console.log('app');",
     "index-abc123.js.map": "{}",
     "index.html": '<div id="root"></div>',
+    "manifest.webmanifest": '{"name":"Tearleads"}',
     [`pdfjs/${pdfjsVersion}/pdf.worker.js`]: "pdf worker",
     [`pdfjs/${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`]: "cmap",
     [`pdfjs/${pdfjsVersion}/standard_fonts/FoxitSerif.pfb`]: "font",
@@ -51,11 +53,13 @@ test("buildServiceWorker generates the offline precache contract", async () => {
   try {
     expect(await listPrecacheFiles(distUrl)).toEqual([
       "/",
+      "/boot-recovery.js",
       "/engine/abc123/engine-worker.js",
       "/engine/abc123/sqlite3.wasm",
       "/engine/abc123/tearleads_engine_wasm.wasm",
       "/index-abc123.css",
       "/index-abc123.js",
+      "/manifest.webmanifest",
       `${pdfRoot}/cmaps/UniJIS-UCS2-H.bcmap`,
       `${pdfRoot}/pdf.worker.js`,
       `${pdfRoot}/standard_fonts/FoxitSerif.pfb`,
@@ -101,7 +105,7 @@ test("buildServiceWorker fails when offline-critical assets are absent", async (
 
   try {
     await expect(buildServiceWorker(distUrl)).rejects.toThrow(
-      `Service worker precache is missing ${pdfRoot}/pdf.worker.js`,
+      `Service worker precache is missing /boot-recovery.js and /manifest.webmanifest and ${pdfRoot}/pdf.worker.js`,
     );
     await expect(buildServiceWorker(distUrl)).rejects.toThrow(
       " and /engine/*/engine-worker.js and /engine/*/sqlite3.wasm and /engine/*/tearleads_engine_wasm.wasm and /tearleads-core-*.wasm - run buildApp and buildStaticAssets first.",

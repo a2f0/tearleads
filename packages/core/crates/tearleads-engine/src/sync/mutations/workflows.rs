@@ -164,12 +164,10 @@ where
                 }
                 return Ok(ack);
             }
-            Err(SyncError::HttpStatus {
-                status: 409,
-                code: Some(ref code),
-                ..
-            }) if code == CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED
-                && attempt == ShareAttempt::Initial =>
+            Err(SyncError::HttpStatus(http))
+                if http.status == 409
+                    && http.code.as_deref() == Some(CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED)
+                    && attempt == ShareAttempt::Initial =>
             {
                 attempt = ShareAttempt::AfterAncestor409;
                 current_projection =

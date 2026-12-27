@@ -84,37 +84,28 @@ export async function loadEngineLocalDocumentInfo(
   readonly contentSnapshot: string | null;
   readonly local: DocumentInfoLocalDetails;
 }> {
-  const [summary, pendingRes, blobRes] = await Promise.all([
+  const [summary, syncStateRes, blobRes] = await Promise.all([
     loadEngineDocumentSummary(engine, localId),
-    engine.dispatch({ method: "listPendingWrites" }),
+    engine.dispatch({ localId, method: "loadDocumentSyncState" }),
     engine.dispatch({ input: { limit: 999 }, method: "listBlobInfo" }),
   ]);
   const voidUpdateCount = summary?.documentId
     ? (await listEngineDocumentFinalVoidUpdateIds(engine, summary.documentId))
         .length
     : 0;
-  const pendingWrites =
-    pendingRes.kind === "pendingWrites" ? pendingRes.result : null;
-  const pendingUpdate =
-    pendingWrites?.queuedUpdates.find((entry) => entry.localId === localId) ??
-    null;
-  const pendingAttachments =
-    pendingWrites?.pendingAttachments.filter(
-      (entry) => entry.localId === localId,
-    ) ?? [];
+  const syncState =
+    syncStateRes.kind === "documentSyncState" ? syncStateRes.state : null;
   const attachments = collectLocalDocumentAttachments(blobRes, localId);
-  const pendingAttachmentByteLength = pendingAttachments.reduce(
-    (sum, att) => sum + att.byteLength,
-    0,
-  );
-  const pendingUpdateCount = pendingUpdate?.updateCount ?? 0;
-  const syncFailureCode = parseSyncRefusalCode(pendingUpdate?.syncFailureCode);
+  const pendingAttachmentByteLength = syncState?.pendingAttachmentBytes ?? 0;
+  const pendingAttachmentCount = syncState?.pendingAttachmentCount ?? 0;
+  const pendingUpdateCount = syncState?.pendingUpdateCount ?? 0;
+  const syncFailureCode = parseSyncRefusalCode(syncState?.refusalCode);
   const hasDocumentId = Boolean(summary?.documentId);
   const syncStatus = resolveLocalSyncStatus(
     hasDocumentId,
     syncFailureCode,
     pendingUpdateCount,
-    pendingAttachments.length,
+    pendingAttachmentCount,
   );
   return {
     attachments,
@@ -131,11 +122,11 @@ export async function loadEngineLocalDocumentInfo(
       localId,
       peerPreemptionCount: 0,
       pendingAttachmentByteLength,
-      pendingAttachmentCount: pendingAttachments.length,
+      pendingAttachmentCount,
       pendingUpdateCount,
-      syncFailureAttemptedAt: null,
+      syncFailureAttemptedAt: syncState?.syncFailureAttemptedAt ?? null,
       syncFailureCode,
-      syncFailureMessage: pendingUpdate?.syncFailureMessage ?? null,
+      syncFailureMessage: syncState?.lastError ?? null,
       syncStatus,
       title: summary?.title ?? null,
       updatedAt: summary?.updatedAt ?? null,

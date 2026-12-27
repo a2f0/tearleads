@@ -2,9 +2,10 @@
 
 use serde_json::json;
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::org_anchors::{OrganizationFounderPin, pin_organization_founder};
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_client::repos::org_read_model::load_org_directory_users;
 use tearleads_core::canonical::device_signer_name;
 
@@ -41,7 +42,7 @@ fn a_request_is_shown_only_after_its_check_and_is_checked_once() {
     assert_eq!(world.shown(), [DAVE]);
     assert_ne!(world.http.requests.len(), 0);
     assert!(
-        get_trusted_user_identity_pin(&mut world.db, ORIGIN, DAVE)
+        get_effective_user_identity_pin(&mut world.db, ORIGIN, Some(ORG_ID), DAVE)
             .unwrap()
             .is_none(),
         "a check pins nobody"
@@ -473,7 +474,7 @@ fn a_device_signed_founder_org_and_members_chain_anchors_leave_checks() {
 
     // 3. Transient 503 fetching the founder's device chain propagates as 503, not Equivocation.
     let err = world.verify_dave_with_alice_device_503(&device_fp);
-    assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 503));
 
     // 4. Mismatched fingerprint is still refused as equivocation.
     world.exec(r#"DELETE FROM "organization_leave_request_checks""#, &[]);

@@ -10,11 +10,7 @@ import {
   uuidStringSchema,
 } from "../schema";
 import { DocumentAttachmentsPathParamsSchema } from "./attachments";
-import {
-  BinaryBodySchema,
-  BlobBytesResponseHeadersSchema,
-  safeIntegerHeaderRuntimeRefinement,
-} from "./blobBytes";
+import { blobBytesOperationCommon } from "./blobBytes";
 import { BlobDownloadResponseSchema } from "./blobDownloads";
 import {
   defineHttpOperation,
@@ -115,17 +111,11 @@ export const getRecoverableDocumentAttachmentDownloadOperation =
 
 export const getRecoverableDocumentAttachmentBytesOperation =
   defineHttpOperation({
-    auth: "session",
-    ...operationFailures([400, 401, 403, 404, 409, 500]),
+    ...blobBytesOperationCommon,
     id: "documents.attachments.recoverable.bytes.get",
     summary: "Get recoverable detached attachment bytes",
     description:
-      "Streams a detached attachment blob's encrypted bytes for a document while the blob remains within the retention grace period, with its byte length and SHA-256 digest in response headers. Requires write access through a linked container path on the document.",
-    method: "GET",
+      "Streams a detached attachment blob's encrypted bytes for a document while the blob remains within the retention grace period, with its byte length and SHA-256 digest in response headers. Requires write access through a linked container path on the document; returns `409 blob_bytes_missing` when the blob row exists but its object bytes are missing from storage.",
     params: RecoverableDocumentAttachmentPathParamsSchema,
     path: "/documents/{documentId}/attachments/recoverable/{blobId}/bytes",
-    responseHeaders: { 200: BlobBytesResponseHeadersSchema },
-    responseMediaTypes: { 200: "application/octet-stream" },
-    responses: { 200: BinaryBodySchema },
-    runtimeRefinements: [safeIntegerHeaderRuntimeRefinement],
   });

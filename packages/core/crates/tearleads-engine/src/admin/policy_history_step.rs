@@ -237,6 +237,7 @@ impl PolicyHistoryReadStep {
         let warmup = Box::new(SignerWarmup::begin(
             storage,
             api_origin,
+            &self.read.organization_id,
             &walk.state.leaf_entries,
             page,
             &mut walk.signers,
@@ -305,6 +306,7 @@ impl PolicyHistoryReadStep {
                 self.unpinned_signers_only = lacks_only_unpinned_signers(
                     storage,
                     api_origin,
+                    &self.read.organization_id,
                     &page.entries,
                     &walk.signers,
                     &walk.held,

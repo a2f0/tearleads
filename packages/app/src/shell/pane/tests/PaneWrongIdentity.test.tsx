@@ -62,12 +62,20 @@ function pinOf(
   storage: Storage,
   userId: string,
 ): { key: unknown; provenance: unknown } | null {
-  const [pin] = storage.execEngineSql(
+  const [globalPin] = storage.execEngineSql(
     'SELECT "signing_key_fingerprint" AS "key", "provenance" FROM "trusted_user_identity_pins" WHERE "user_id" = ?',
     [userId],
   );
-  if (!pin) return null;
-  const { key, provenance } = pin;
+  if (globalPin) {
+    const { key, provenance } = globalPin;
+    return { key, provenance };
+  }
+  const [orgPin] = storage.execEngineSql(
+    'SELECT "signing_key_fingerprint" AS "key", \'observed\' AS "provenance" FROM "organization_observed_identity_pins" WHERE "user_id" = ?',
+    [userId],
+  );
+  if (!orgPin) return null;
+  const { key, provenance } = orgPin;
   return { key, provenance };
 }
 

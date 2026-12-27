@@ -1,33 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { type PropsWithChildren, useEffect } from "react";
-import { Window } from "./Window";
-import {
-  useWindowActions,
-  useWindowStateData,
-  type WindowEntry,
-  WindowStateProvider,
-} from "./WindowStateProvider";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import type { PropsWithChildren } from "react";
+import { renderSeededWindows, renderSingleWindow } from "./desktop.testUtils";
+import type { WindowEntry } from "./WindowStateProvider";
 
 afterEach(cleanup);
 
-function WindowHarness() {
-  const { windows } = useWindowStateData();
-  const { create } = useWindowActions();
-
-  useEffect(() => {
-    create("A", 0, 0);
-    create("B", 20, 20);
-  }, [create]);
-
-  return (
-    <div>
-      {windows.map((window) => (
-        <Window key={window.id} windowId={window.id} />
-      ))}
-    </div>
-  );
-}
+const TWO_WINDOWS = [
+  { title: "A", x: 0, y: 0 },
+  { title: "B", x: 20, y: 20 },
+];
 
 function HostBoundary({
   children,
@@ -38,37 +20,29 @@ function HostBoundary({
   );
 }
 
-function BoundaryHarness() {
-  const { windows } = useWindowStateData();
-  const { create } = useWindowActions();
-
-  useEffect(() => {
-    function Content() {
-      return <p>window content</p>;
-    }
-
-    create("Owned", 0, 0, Content, { appId: "host-app" });
-  }, [create]);
-
-  return (
-    <div>
-      {windows.map((window) => (
-        <Window
-          key={window.id}
-          ContentBoundary={HostBoundary}
-          windowId={window.id}
-        />
-      ))}
-    </div>
-  );
+async function renderTwoWindows() {
+  const view = renderSeededWindows(TWO_WINDOWS);
+  await waitFor(() => {
+    expect(view.getByText("A")).toBeTruthy();
+    expect(view.getByText("B")).toBeTruthy();
+  });
+  const windowA = view.getByText("A").closest<HTMLDivElement>(".window");
+  const windowB = view.getByText("B").closest<HTMLDivElement>(".window");
+  if (!windowA || !windowB) throw new Error("window not found");
+  const maximizeA =
+    windowA.querySelector<HTMLButtonElement>(".window-maximize");
+  if (!maximizeA) throw new Error("maximize button not found");
+  return { maximizeA, view, windowA, windowB };
 }
 
 test("a host's content boundary wraps the window content with its entry", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <BoundaryHarness />
-    </WindowStateProvider>,
-  );
+  function Content() {
+    return <p>window content</p>;
+  }
+  const view = renderSingleWindow("Owned", Content, {
+    createOptions: { appId: "host-app" },
+    windowProps: { ContentBoundary: HostBoundary },
+  });
 
   const boundary = await view.findByRole("region", {
     name: "boundary for host-app",
@@ -77,29 +51,12 @@ test("a host's content boundary wraps the window content with its entry", async 
 });
 
 test("maximizing a background window brings it to the front", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <WindowHarness />
-    </WindowStateProvider>,
-  );
-
-  await waitFor(() => {
-    expect(view.getByText("A")).toBeTruthy();
-    expect(view.getByText("B")).toBeTruthy();
-  });
-
-  const windowA = view.getByText("A").closest<HTMLDivElement>(".window");
-  const windowB = view.getByText("B").closest<HTMLDivElement>(".window");
-  if (!windowA || !windowB) throw new Error("window not found");
-
-  const maximizeButton =
-    windowA.querySelector<HTMLButtonElement>(".window-maximize");
-  if (!maximizeButton) throw new Error("maximize button not found");
+  const { maximizeA, windowA, windowB } = await renderTwoWindows();
 
   expect(windowA.style.zIndex).toBe("1");
   expect(windowB.style.zIndex).toBe("2");
 
-  fireEvent.click(maximizeButton);
+  fireEvent.click(maximizeA);
 
   expect(windowA.className).toContain("window--maximized");
   expect(windowA.style.zIndex).toBe("2");
@@ -107,20 +64,7 @@ test("maximizing a background window brings it to the front", async () => {
 });
 
 test("clicking a background window brings it to the front", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <WindowHarness />
-    </WindowStateProvider>,
-  );
-
-  await waitFor(() => {
-    expect(view.getByText("A")).toBeTruthy();
-    expect(view.getByText("B")).toBeTruthy();
-  });
-
-  const windowA = view.getByText("A").closest<HTMLDivElement>(".window");
-  const windowB = view.getByText("B").closest<HTMLDivElement>(".window");
-  if (!windowA || !windowB) throw new Error("window not found");
+  const { windowA, windowB } = await renderTwoWindows();
 
   expect(windowA.style.zIndex).toBe("1");
   expect(windowB.style.zIndex).toBe("2");
@@ -132,24 +76,9 @@ test("clicking a background window brings it to the front", async () => {
 });
 
 test("maximized window fills its parent via inline styles", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <WindowHarness />
-    </WindowStateProvider>,
-  );
+  const { maximizeA, windowA } = await renderTwoWindows();
 
-  await waitFor(() => {
-    expect(view.getByText("A")).toBeTruthy();
-  });
-
-  const windowA = view.getByText("A").closest<HTMLDivElement>(".window");
-  if (!windowA) throw new Error("window not found");
-
-  const maximizeButton =
-    windowA.querySelector<HTMLButtonElement>(".window-maximize");
-  if (!maximizeButton) throw new Error("maximize button not found");
-
-  fireEvent.click(maximizeButton);
+  fireEvent.click(maximizeA);
 
   expect(windowA.className).toContain("window--maximized");
 
@@ -161,15 +90,7 @@ test("maximized window fills its parent via inline styles", async () => {
 });
 
 test("right-clicking a rendered window title bar opens the window menu", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <WindowHarness />
-    </WindowStateProvider>,
-  );
-
-  await waitFor(() => {
-    expect(view.getByText("A")).toBeTruthy();
-  });
+  const { view } = await renderTwoWindows();
 
   const titleBar = view.getAllByRole("toolbar")[0];
   if (!titleBar) throw new Error("title bar not found");
@@ -181,43 +102,19 @@ test("right-clicking a rendered window title bar opens the window menu", async (
   expect(view.getByText("Move Backward")).toBeTruthy();
 });
 
-function ToolbarHarness({ historyBack }: { historyBack?: boolean }) {
-  const { windows } = useWindowStateData();
-  const { create } = useWindowActions();
-
-  useEffect(() => {
-    create("Routeless", 0, 0, undefined, { appId: "host-app" });
-  }, [create]);
-
-  return (
-    <div>
-      {windows.map((window) => (
-        <Window
-          key={window.id}
-          historyBack={historyBack}
-          windowId={window.id}
-        />
-      ))}
-    </div>
-  );
-}
-
 test("an app window reserves its toolbar row for history Back by default", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <ToolbarHarness />
-    </WindowStateProvider>,
-  );
+  const view = renderSingleWindow("Routeless", undefined, {
+    createOptions: { appId: "host-app" },
+  });
 
   expect(await view.findByRole("toolbar", { name: "Toolbar" })).toBeTruthy();
 });
 
 test("an app window without history Back shows no empty toolbar row", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <ToolbarHarness historyBack={false} />
-    </WindowStateProvider>,
-  );
+  const view = renderSingleWindow("Routeless", undefined, {
+    createOptions: { appId: "host-app" },
+    windowProps: { historyBack: false },
+  });
 
   await view.findByRole("toolbar", { name: "Window controls" });
   expect(view.queryByRole("toolbar", { name: "Toolbar" })).toBeNull();

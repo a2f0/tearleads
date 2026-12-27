@@ -17,6 +17,10 @@ import {
   getFoldedSecondaryTexts,
   mockPhoneRoutedLayout,
 } from "../../../../../test/helpers/compactTableFold";
+import {
+  createTestContainerGroup,
+  createTestContainerSecurity,
+} from "../../../../../test/helpers/explorer/containerInfoFixtures";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import {
   EXPLORER_LABELS,
@@ -32,21 +36,7 @@ import { useExplorerContainerInfo } from "./ExplorerContainerInfoState";
 type Groups = ReadonlyArray<OrganizationGroupSummary>;
 
 function group(groupId: string, name: string): OrganizationGroupSummary {
-  return {
-    createdAt: "2026-05-18T00:00:00.000Z",
-    currentState: {
-      keyEpoch: 1,
-      keyFingerprint: `${groupId}-key-fingerprint`,
-      memberCount: 1,
-      stateHash: `${groupId}-state`,
-      version: 1,
-    },
-    groupId,
-    isBuiltin: name === "Admins",
-    name,
-    nameUnreadable: false,
-    organizationId: "org-1",
-  };
+  return createTestContainerGroup({ groupId, name });
 }
 
 function containerInfo(): ContainerInfo {
@@ -75,14 +65,15 @@ function readModel(): OrganizationDirectoryAndGroups {
   };
 }
 
-test("projection repaint replaces groups and authoritative purge without reloading", async () => {
-  let loadCount = 0;
-  const scope = {};
-  const loadContainerInfo = async () => {
-    loadCount += 1;
-    return containerInfo();
-  };
-  const view = renderHook(
+function renderProjectionInfoHook(
+  loadContainerInfo: () => Promise<ContainerInfo>,
+  initialProps: {
+    projection: OrganizationDirectoryAndGroups | null;
+    revision: number;
+    scope: object | null;
+  },
+) {
+  return renderHook(
     (props: {
       projection: OrganizationDirectoryAndGroups | null;
       revision: number;
@@ -95,13 +86,19 @@ test("projection repaint replaces groups and authoritative purge without reloadi
         organizationReadModelRevision: props.revision,
         organizationReadModelScope: props.scope,
       }),
-    {
-      initialProps: {
-        projection: null as OrganizationDirectoryAndGroups | null,
-        revision: 0,
-        scope,
-      },
+    { initialProps },
+  );
+}
+
+test("projection repaint replaces groups and authoritative purge without reloading", async () => {
+  let loadCount = 0;
+  const scope = {};
+  const view = renderProjectionInfoHook(
+    async () => {
+      loadCount += 1;
+      return containerInfo();
     },
+    { projection: null, revision: 0, scope },
   );
   await waitFor(() => {
     expect(
@@ -138,30 +135,12 @@ test("revision-zero exact-scope transition hides stale container presentation an
     resolveSecondLoad = resolve;
   });
   let loadCount = 0;
-  const loadContainerInfo = () => {
-    loadCount += 1;
-    return loadCount === 1 ? Promise.resolve(containerInfo()) : secondLoad;
-  };
-  const view = renderHook(
-    (props: {
-      projection: OrganizationDirectoryAndGroups | null;
-      revision: number;
-      scope: object | null;
-    }) =>
-      useExplorerContainerInfo({
-        containerId: "container-1",
-        loadContainerInfo,
-        organizationReadModelProjection: props.projection,
-        organizationReadModelRevision: props.revision,
-        organizationReadModelScope: props.scope,
-      }),
-    {
-      initialProps: {
-        projection: readModel() as OrganizationDirectoryAndGroups | null,
-        revision: 1,
-        scope: firstScope as object | null,
-      },
+  const view = renderProjectionInfoHook(
+    () => {
+      loadCount += 1;
+      return loadCount === 1 ? Promise.resolve(containerInfo()) : secondLoad;
     },
+    { projection: readModel(), revision: 1, scope: firstScope },
   );
   await waitFor(() => {
     expect(view.result.current.containerInfo?.remoteInfo).not.toBeNull();
@@ -240,33 +219,7 @@ function securitySyncRemoteInfo(): NonNullable<ContainerInfo["remoteInfo"]> {
     grantRows: [],
     grants: [],
     groups: [],
-    security: {
-      currentContainerKeyEpoch: 1,
-      currentContainerKeyEpochId: "container-key-epoch-1",
-      currentManifestHash: "container-manifest-hash",
-      currentManifestHistoryCount: 2,
-      currentParentContainerKeyEpochId: null,
-      currentReferencedPrincipalCount: 1,
-      path: [
-        {
-          containerId: "container-1",
-          containerKeyEpoch: 3,
-          containerKeyEpochId: "container-key-epoch-1",
-          directGrantCount: 1,
-          eventHash: "event-hash-1",
-          keyEpochHash: "key-epoch-hash-1",
-          keyTargetHash: "key-target-hash-1",
-          manifestHash: "container-manifest-hash",
-          manifestHistoryCount: 2,
-          parentContainerId: null,
-          parentManifestHash: null,
-          recipientTargetCount: 1,
-          referencedPrincipalCount: 1,
-          wrapCount: 1,
-        },
-      ],
-      pathLength: 1,
-    },
+    security: createTestContainerSecurity(3),
     syncCursors: [
       {
         label: "Container contents",

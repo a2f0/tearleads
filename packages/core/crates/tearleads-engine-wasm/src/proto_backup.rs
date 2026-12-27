@@ -105,52 +105,48 @@ fn resolve_enc(
         .map_err(EngineProtoError::from_cmd_err)
 }
 
-trait ExportRequestFields {
-    fn password(&self) -> Option<&str>;
-    fn allow_unencrypted(&self) -> bool;
-    fn include_blobs(&self) -> Option<bool>;
-    fn kdf_iterations(&self) -> Option<u32>;
-    fn database_id(&self) -> Option<&str>;
-    fn signing_fingerprint(&self) -> Option<&str>;
-    fn user_agent(&self) -> Option<&str>;
-    fn encryption(&self) -> Option<&BlobEncryptionOverride>;
+struct RawExportFields<'a> {
+    password: Option<&'a str>,
+    allow_unencrypted: bool,
+    include_blobs: Option<bool>,
+    kdf_iterations: Option<u32>,
+    database_id: Option<&'a str>,
+    signing_fingerprint: Option<&'a str>,
+    user_agent: Option<&'a str>,
+    encryption: Option<&'a BlobEncryptionOverride>,
 }
 
-macro_rules! impl_export_request_fields {
-    ($($ty:ty),+ $(,)?) => {
-        $(impl ExportRequestFields for $ty {
-            fn password(&self) -> Option<&str> { self.password.as_deref() }
-            fn allow_unencrypted(&self) -> bool { self.allow_unencrypted }
-            fn include_blobs(&self) -> Option<bool> { self.include_blobs }
-            fn kdf_iterations(&self) -> Option<u32> { self.kdf_iterations }
-            fn database_id(&self) -> Option<&str> { self.database_id.as_deref() }
-            fn signing_fingerprint(&self) -> Option<&str> { self.signing_fingerprint.as_deref() }
-            fn user_agent(&self) -> Option<&str> { self.user_agent.as_deref() }
-            fn encryption(&self) -> Option<&BlobEncryptionOverride> { self.encryption.as_ref() }
-        })+
+macro_rules! raw_export_fields {
+    ($req:expr) => {
+        RawExportFields {
+            password: $req.password.as_deref(),
+            allow_unencrypted: $req.allow_unencrypted,
+            include_blobs: $req.include_blobs,
+            kdf_iterations: $req.kdf_iterations,
+            database_id: $req.database_id.as_deref(),
+            signing_fingerprint: $req.signing_fingerprint.as_deref(),
+            user_agent: $req.user_agent.as_deref(),
+            encryption: $req.encryption.as_ref(),
+        }
     };
 }
 
-impl_export_request_fields!(ExportBackupRequest, BeginBackupExportRequest);
-
-fn parse_export_req<'a, R: ExportRequestFields>(
+#[inline(never)]
+fn parse_export_req<'a>(
     state: &WasmEngineState,
-    req: &'a R,
+    req: &RawExportFields<'a>,
 ) -> Result<(InstalledBlobEncryption, BackupExportInput<'a>), EngineProtoError> {
     let input = BackupExportInput {
-        password: validate_opt_non_empty(req.password(), "password")?,
-        allow_unencrypted: req.allow_unencrypted(),
-        include_blobs: req.include_blobs().unwrap_or(true),
-        kdf_iterations: req.kdf_iterations(),
-        database_id: validate_opt_non_empty(req.database_id(), "databaseId")?.map(str::to_owned),
-        signing_fingerprint: validate_opt_non_empty(
-            req.signing_fingerprint(),
-            "signingFingerprint",
-        )?
-        .map(str::to_owned),
-        user_agent: validate_opt_non_empty(req.user_agent(), "userAgent")?.map(str::to_owned),
+        password: validate_opt_non_empty(req.password, "password")?,
+        allow_unencrypted: req.allow_unencrypted,
+        include_blobs: req.include_blobs.unwrap_or(true),
+        kdf_iterations: req.kdf_iterations,
+        database_id: validate_opt_non_empty(req.database_id, "databaseId")?.map(str::to_owned),
+        signing_fingerprint: validate_opt_non_empty(req.signing_fingerprint, "signingFingerprint")?
+            .map(str::to_owned),
+        user_agent: validate_opt_non_empty(req.user_agent, "userAgent")?.map(str::to_owned),
     };
-    Ok((resolve_enc(state, req.encryption())?, input))
+    Ok((resolve_enc(state, req.encryption)?, input))
 }
 
 struct FinalizedRestore {
@@ -203,7 +199,7 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
         &mut self,
         request: ExportBackupRequest,
     ) -> Result<ExportBackupResponse, Self::Error> {
-        let (enc, input) = parse_export_req(self.state, &request)?;
+        let (enc, input) = parse_export_req(self.state, &raw_export_fields!(request))?;
         let exported =
             export_backup_core(self.host, &enc, input).map_err(EngineProtoError::from_cmd_err)?;
         Ok(ExportBackupResponse {
@@ -262,7 +258,7 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
         &mut self,
         request: BeginBackupExportRequest,
     ) -> Result<BeginBackupExportResponse, Self::Error> {
-        let (enc, input) = parse_export_req(self.state, &request)?;
+        let (enc, input) = parse_export_req(self.state, &raw_export_fields!(request))?;
         let chunk_size = validate_chunk_size(request.chunk_size_bytes.map(u64::from))
             .map_err(EngineProtoError::from_cmd_err)?;
         let out = begin_backup_export_core(self.host, self.state, enc, input, chunk_size)

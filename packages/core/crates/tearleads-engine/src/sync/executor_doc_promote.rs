@@ -364,11 +364,10 @@ where
             None,
         ) {
             Ok(ack) => break (prepared, ack),
-            Err(SyncError::HttpStatus {
-                status: 409,
-                code: Some(ref code),
-                ..
-            }) if code == "document_manifest_already_exists" => {
+            Err(SyncError::HttpStatus(http))
+                if http.status == 409
+                    && http.code.as_deref() == Some("document_manifest_already_exists") =>
+            {
                 return adopt_conflicted_document_manifest(
                     exec,
                     storage,
@@ -383,8 +382,8 @@ where
                     now_iso,
                 );
             }
-            Err(SyncError::HttpStatus { status: 409, .. })
-                if prepared.used_primed && attempt == 0 =>
+            Err(SyncError::HttpStatus(http))
+                if http.status == 409 && prepared.used_primed && attempt == 0 =>
             {
                 exec.remove_verified_container_projection(container_id);
                 attempt = 1;

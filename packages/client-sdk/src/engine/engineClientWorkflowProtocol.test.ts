@@ -11,7 +11,9 @@ import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 
 describe("EngineClient workflow read-only classification and worker protocol validation", () => {
   test("classifies read-only vs mutating workflow methods accurately", () => {
-    for (const method of [
+    const readOnlyMethods = [
+      "openIdentity",
+      "closeIdentity",
       "beginBackupExport",
       "readBackupExportChunk",
       "finishBackupExport",
@@ -25,10 +27,8 @@ describe("EngineClient workflow read-only classification and worker protocol val
       "measureOrgDeviceDataUsage",
       "getPolicyJournalStatus",
       "takeRemoteWorkflowResult",
-    ] as const) {
-      expect(ENGINE_READ_ONLY_METHODS.has(method)).toBe(true);
-    }
-    for (const method of [
+    ] as const;
+    const mutatingMethods = [
       "finishBackupRestore",
       "setContainerPrimaryDocument",
       "discardRecoveryFolder",
@@ -42,9 +42,13 @@ describe("EngineClient workflow read-only classification and worker protocol val
       "remoteRootAdmin",
       "remoteBillingWorkflow",
       "remoteRootBillingAdmin",
-    ] as const) {
-      expect(ENGINE_READ_ONLY_METHODS.has(method)).toBe(false);
-    }
+    ] as const;
+    expect(
+      readOnlyMethods.filter((m) => !ENGINE_READ_ONLY_METHODS.has(m)),
+    ).toEqual([]);
+    expect(
+      mutatingMethods.filter((m) => ENGINE_READ_ONLY_METHODS.has(m)),
+    ).toEqual([]);
   });
 
   test("validates worker protocol payloads for each workflow command", () => {

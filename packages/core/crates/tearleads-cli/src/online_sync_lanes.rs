@@ -35,10 +35,9 @@ pub(crate) struct DocumentBatchSyncOptions {
 
 fn map_container_projection_err(container_id: &str, err: SyncError) -> CliError {
     match err {
-        SyncError::HttpStatus {
-            status, message, ..
-        } => CliError::Runtime(format!(
-            "failed to load container projection for {container_id} (HTTP {status}): {message}"
+        SyncError::HttpStatus(http) => CliError::Runtime(format!(
+            "failed to load container projection for {container_id} (HTTP {}): {}",
+            http.status, http.message
         )),
         other => CliError::Sync(other),
     }
@@ -46,10 +45,9 @@ fn map_container_projection_err(container_id: &str, err: SyncError) -> CliError 
 
 pub(crate) fn map_document_projection_err(document_id: &str, err: SyncError) -> CliError {
     match err {
-        SyncError::HttpStatus {
-            status, message, ..
-        } => CliError::Runtime(format!(
-            "failed to load document projection for {document_id} (HTTP {status}): {message}"
+        SyncError::HttpStatus(http) => CliError::Runtime(format!(
+            "failed to load document projection for {document_id} (HTTP {}): {}",
+            http.status, http.message
         )),
         other => CliError::Sync(other),
     }

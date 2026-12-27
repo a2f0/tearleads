@@ -1,4 +1,9 @@
-import { registerPlugin } from "@capacitor/core";
+import { type PluginListenerHandle, registerPlugin } from "@capacitor/core";
+
+export interface TearleadsEnginePushEvent {
+  readonly connectionId: string;
+  readonly payloadJson: string;
+}
 
 export interface TearleadsEngineCapabilities {
   readonly hasNativeData: boolean;
@@ -27,7 +32,20 @@ export interface TearleadsEngineKeystoreUnwrapResponse {
   readonly plaintextBase64: string;
 }
 
+export interface TearleadsEngineManifestLoadResponse {
+  readonly manifestJson: string | null;
+}
+
+export interface TearleadsEngineManifestCreateIfAbsentResponse {
+  readonly created: boolean;
+  readonly manifestJson: string;
+}
+
 export interface TearleadsEnginePlugin {
+  addListener(
+    eventName: "enginePush",
+    listenerFunc: (event: TearleadsEnginePushEvent) => void,
+  ): Promise<PluginListenerHandle>;
   engineRpc(options: {
     readonly connectionId: string;
     readonly method: string;
@@ -49,6 +67,18 @@ export interface TearleadsEnginePlugin {
     readonly keyId: string;
     readonly plaintextBase64: string;
   }): Promise<TearleadsEngineKeystoreWrapResponse>;
+  manifestCreateIfAbsent(options: {
+    readonly manifestJson: string;
+    readonly scopeHash: string;
+  }): Promise<TearleadsEngineManifestCreateIfAbsentResponse>;
+  manifestDelete(options: { readonly scopeHash: string }): Promise<void>;
+  manifestLoad(options: {
+    readonly scopeHash: string;
+  }): Promise<TearleadsEngineManifestLoadResponse>;
+  manifestSave(options: {
+    readonly manifestJson: string;
+    readonly scopeHash: string;
+  }): Promise<void>;
   storageWipe(): Promise<void>;
 }
 

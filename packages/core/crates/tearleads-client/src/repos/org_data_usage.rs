@@ -2,7 +2,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
+use super::{RepoError, RowReader, exec_sql, run_in_savepoint};
 
 /// Current schema version for `organization_data_usage_snapshots`.
 pub const ORGANIZATION_DATA_USAGE_PROJECTION_VERSION: i64 = 1;
@@ -48,20 +48,21 @@ fn validate_usage_snapshot(snapshot: &OrganizationDataUsageSnapshot) -> bool {
 fn decode_usage_snapshot(
     row: &crate::ports::SqlRow,
 ) -> Result<OrganizationDataUsageSnapshot, RepoError> {
-    let table = "organization_data_usage_snapshots";
-    Ok(OrganizationDataUsageSnapshot {
-        organization_id: req_text(row, table, "organization_id")?,
-        requester_user_id: req_text(row, table, "requester_user_id")?,
-        projection_version: req_i64(row, table, "projection_version")?,
-        blob_count: req_i64(row, table, "blob_count")?,
-        blob_byte_length: req_i64(row, table, "blob_byte_length")?,
-        document_byte_length: req_i64(row, table, "document_byte_length")?,
-        document_count: req_i64(row, table, "document_count")?,
-        document_update_count: req_i64(row, table, "document_update_count")?,
-        total_byte_length: req_i64(row, table, "total_byte_length")?,
-        category_breakdown_json: req_text(row, table, "category_breakdown_json")?,
-        refreshed_at: req_text(row, table, "refreshed_at")?,
-    })
+    let mut r = RowReader::new(row, "organization_data_usage_snapshots");
+    let rec = OrganizationDataUsageSnapshot {
+        organization_id: r.req_text("organization_id"),
+        requester_user_id: r.req_text("requester_user_id"),
+        projection_version: r.req_i64("projection_version"),
+        blob_count: r.req_i64("blob_count"),
+        blob_byte_length: r.req_i64("blob_byte_length"),
+        document_byte_length: r.req_i64("document_byte_length"),
+        document_count: r.req_i64("document_count"),
+        document_update_count: r.req_i64("document_update_count"),
+        total_byte_length: r.req_i64("total_byte_length"),
+        category_breakdown_json: r.req_text("category_breakdown_json"),
+        refreshed_at: r.req_text("refreshed_at"),
+    };
+    r.finish(rec)
 }
 
 /// Loads an `organization_data_usage_snapshots` row inside a `SAVEPOINT`. If
@@ -95,7 +96,7 @@ pub fn load_org_data_usage_snapshot<S: StoragePort + ?Sized>(
         };
         match decode_usage_snapshot(row) {
             Ok(snapshot) if validate_usage_snapshot(&snapshot) => Ok(Some(snapshot)),
-            Ok(_) | Err(RepoError::CorruptRow { .. }) => {
+            Ok(_) | Err(RepoError::CorruptRow(_)) => {
                 let _ =
                     purge_org_data_usage_snapshots(tx, organization_id, Some(requester_user_id))?;
                 Ok(None)

@@ -14,7 +14,7 @@ android {
         minSdk = rootProject.ext.minSdkVersion
         targetSdk = rootProject.ext.targetSdkVersion
         versionCode = configuredVersionCode()
-        versionName = "1.0"
+        versionName = configuredVersionName()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Match the 64-bit ABIs produced by `packages/core` (`build:mobile:android`)
         // so transitive dependencies cannot inject 32-bit ABI directories lacking
@@ -51,7 +51,9 @@ android {
         }
         release {
             applicationIdSuffix = ".app"
-            signingConfig = hasReleaseKeystore() ? signingConfigs.release : signingConfigs.debug
+            signingConfig = allowDebugSigning() && !hasReleaseKeystore()
+                ? signingConfigs.debug
+                : signingConfigs.release
             minifyEnabled = true
             shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -107,6 +109,25 @@ def hasReleaseKeystore() {
         System.getenv("ANDROID_KEYSTORE_KEY_PASS") != null
 }
 
+def allowDebugSigning() {
+    return findProperty("tearleadsAllowDebugSigning")?.toString()?.trim()?.equalsIgnoreCase("true") ?: false
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def requiresReleaseSigning = taskGraph.allTasks.any { task ->
+        task.project == project &&
+            (task.name ==~ /^(assemble|bundle)(Release|Staging)$|^package(Release|Staging)(Bundle|UniversalApk)?$|^sign(Release|Staging)Bundle$/)
+    }
+    if (requiresReleaseSigning && !hasReleaseKeystore() && !allowDebugSigning()) {
+        throw new GradleException(
+            "Android release/staging signing is not configured. Provide " +
+            "${releaseKeystoreFile()} with ANDROID_KEYSTORE_STORE_PASS and " +
+            "ANDROID_KEYSTORE_KEY_PASS, or pass -PtearleadsAllowDebugSigning=true " +
+            "for a local debug-signed sideload APK."
+        )
+    }
+}
+
 def configuredVersionCode() {
     def rawVersionCode = findProperty("tearleadsVersionCode") ?: System.getenv("ANDROID_VERSION_CODE") ?: "1"
     def cleanedVersionCode = rawVersionCode.toString().trim()
@@ -120,6 +141,22 @@ def configuredVersionCode() {
     }
 
     return versionCode
+}
+
+def configuredVersionName() {
+    def rawVersionName = findProperty("tearleadsVersionName")
+    if (rawVersionName == null) {
+        rawVersionName = System.getenv("ANDROID_VERSION_NAME")
+    }
+    if (rawVersionName == null) {
+        rawVersionName = "1.0"
+    }
+    def cleanedVersionName = rawVersionName.toString().trim()
+    if (cleanedVersionName.isEmpty()) {
+        throw new GradleException("tearleadsVersionName must not be empty")
+    }
+
+    return cleanedVersionName
 }
 
 def revenueCatExpectedVersions = [
@@ -160,6 +197,7 @@ dependencies {
     implementation "androidx.credentials:credentials-play-services-auth:${rootProject.ext.androidxCredentialsVersion}"
     implementation "androidx.media3:media3-exoplayer:${rootProject.ext.androidxMedia3Version}"
     implementation "androidx.media3:media3-session:${rootProject.ext.androidxMedia3Version}"
+    implementation "androidx.work:work-runtime-ktx:${rootProject.ext.androidxWorkVersion}"
     implementation project(':capacitor-android')
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'

@@ -171,7 +171,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         organization_state_hash,
         caller_keys,
     )?;
-    let mut signers = exec.signer_public_keys().clone();
+    let mut signers = exec.signers_for_org(Some(organization_id)).into_owned();
     let client = client.as_sync_client_mut();
     let found = find_metadata_container(storage, client, held, &directory)?;
     let container = current_metadata_container(
@@ -330,7 +330,12 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             rng: &mut *rng,
             held: &mut *held,
         };
-        let is_refreshed = ports.refresh_named_by(&err, &mut reads, now_iso)?;
+        let is_refreshed = ports.refresh_named_by_in(
+            Some(&spec.scope.organization_id),
+            &err,
+            &mut reads,
+            now_iso,
+        )?;
         let is_tried_again = basis.start_over_after(&err) || is_refreshed;
         let refusal = report.ok_or(err);
         if !is_tried_again {
@@ -355,7 +360,10 @@ fn policy_signer<'a, H: EngineHostCallbacks>(
         },
         signing_public_key: &author.signer_public_key,
         signing_secret_key: &author.signer_secret_key,
-        checkpoints: RecipientCheckpoints::load_with_identities(storage)?,
+        checkpoints: RecipientCheckpoints::load_with_identities_for_org(
+            storage,
+            &spec.scope.organization_id,
+        )?,
     })
 }
 
@@ -370,7 +378,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
     organization_state_hash: &str,
     now_iso: &str,
 ) -> Result<CommitAttempt, SyncError> {
-    let user_targets = current_user_targets(storage, exec)?;
+    let user_targets = current_user_targets(storage, exec, Some(&spec.scope.organization_id))?;
     let author = spec.author.loaded()?;
     let mut caller_keys = merge_caller_keys(&spec.caller_keys, Some(exec.caller_keys()));
     let Some(change) = change_to_author(

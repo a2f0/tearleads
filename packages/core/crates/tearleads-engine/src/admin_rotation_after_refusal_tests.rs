@@ -140,7 +140,7 @@ fn a_rotation_after_a_device_removal_goes_on_after_a_refusal() {
     let mut held = HeldProjectionCitations::default();
     http.refusals = vec![503];
     let err = run_flush(&mut db, &mut http, &mut rng, &mut held, &actor).unwrap_err();
-    assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 503));
     assert_eq!(saved_and_told(&mut db), (1, Vec::new()));
     let unanswered = saved_row(&mut db);
 

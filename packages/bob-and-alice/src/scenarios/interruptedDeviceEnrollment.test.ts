@@ -65,7 +65,9 @@ test("an interrupted device enrollment adopts its pre-committed keys after resta
   if (!primary) throw new Error("alice has no primary device");
   expect(await serverActiveDeviceIds(primary, alice.userId)).toHaveLength(1);
 
-  const laptop = await activeWorld.openBlankDevice("alice-laptop");
+  const laptop = await activeWorld.openBlankDevice("alice-laptop", undefined, {
+    persistent: true,
+  });
   extraDevices.push(laptop);
   await laptop.sdk.identity.setKeyPairs(alice.keys);
 
@@ -121,7 +123,11 @@ test("an interrupted seed-phrase recovery adopts its pre-committed keys and a cl
 
   // 1) Server commits PUT /auth/device-state, response drops -> restart adopts
   //    the pre-committed device keys without enrolling a second device.
-  const recovered = await activeWorld.openBlankDevice("seed-recovered");
+  const recovered = await activeWorld.openBlankDevice(
+    "seed-recovered",
+    undefined,
+    { persistent: true },
+  );
   extraDevices.push(recovered);
   const commitGate = recovered.transport.hold(
     "after-response",

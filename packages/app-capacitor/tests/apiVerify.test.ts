@@ -1,18 +1,17 @@
 import { expect, test } from "bun:test";
-import { chmod, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
+import {
+  copyRepoFiles,
+  createRealTempDir,
+  readCallLog,
+  removeDir,
+  runCapturedProcess,
+  writeExecutables,
+} from "./support/shellScriptTestKit";
 
-const repoRoot = resolve(import.meta.dir, "../../..");
 const script = "packages/api/scripts/verifyApi.sh";
 const hostname = "api-staging.fixture.test";
 const address = "192.0.2.7";
-
-async function writeExecutable(path: string, source: string) {
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, source);
-  await chmod(path, 0o755);
-}
 
 // Runs verifyApi.sh against stub nameservers that publish the API record from
 // the given A lookup on (0: never), with curl and sleep recorded, not run.
@@ -24,22 +23,17 @@ async function verify(
   nsFailures = 0,
   trailing = 0,
 ) {
-  const root = await mkdtemp(resolve(tmpdir(), "tearleads-api-verify-"));
+  const root = await createRealTempDir("tearleads-api-verify-");
   const log = resolve(root, "calls.log");
   try {
-    await mkdir(dirname(resolve(root, script)), { recursive: true });
-    await cp(resolve(repoRoot, script), resolve(root, script));
-    await writeExecutable(
-      resolve(root, "terraform/scripts/common.sh"),
-      [
+    await copyRepoFiles(root, [script]);
+    await writeExecutables(root, {
+      "terraform/scripts/common.sh": [
         "load_secrets_env() { export TF_VAR_domain=fixture.test; }",
         "validate_domain_env() { :; }",
         'tier_api_hostname() { echo "api-$1.$TF_VAR_domain"; }',
-      ].join("\n"),
-    );
-    await writeExecutable(
-      resolve(root, "bin/dig"),
-      [
+      ],
+      "bin/dig": [
         "#!/bin/sh",
         'echo "dig|$*" >> "$VERIFY_TEST_LOG"',
         'case "$*" in',
@@ -57,36 +51,26 @@ async function verify(
         "    ;;",
         "  *) exit 9 ;;",
         "esac",
-      ].join("\n"),
-    );
-    for (const command of ["curl", "sleep"])
-      await writeExecutable(
-        resolve(root, "bin", command),
-        `#!/bin/sh\necho "${command}|$*" >> "$VERIFY_TEST_LOG"\n`,
-      );
-    const child = Bun.spawn(["bash", resolve(root, script), "staging"], {
-      env: {
-        PATH: `${root}/bin:/usr/bin:/bin`,
-        VERIFY_TEST_LOG: log,
-        VERIFY_TEST_PUBLISHED_FROM: String(publishedFromLookup),
-        VERIFY_TEST_NS_FAILURES: String(nsFailures),
-        VERIFY_TEST_TRAILING: String(trailing),
-      },
-      stdout: "pipe",
-      stderr: "pipe",
+      ],
+      "bin/curl": '#!/bin/sh\necho "curl|$*" >> "$VERIFY_TEST_LOG"',
+      "bin/sleep": '#!/bin/sh\necho "sleep|$*" >> "$VERIFY_TEST_LOG"',
     });
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    const calls = (await readFile(log, "utf8").catch(() => ""))
-      .trim()
-      .split("\n")
-      .filter(Boolean);
+    const { exitCode, stdout, stderr } = await runCapturedProcess(
+      ["bash", resolve(root, script), "staging"],
+      {
+        env: {
+          PATH: `${root}/bin:/usr/bin:/bin`,
+          VERIFY_TEST_LOG: log,
+          VERIFY_TEST_PUBLISHED_FROM: String(publishedFromLookup),
+          VERIFY_TEST_NS_FAILURES: String(nsFailures),
+          VERIFY_TEST_TRAILING: String(trailing),
+        },
+      },
+    );
+    const calls = await readCallLog(log);
     return { exitCode, stdout, stderr, calls };
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeDir(root);
   }
 }
 

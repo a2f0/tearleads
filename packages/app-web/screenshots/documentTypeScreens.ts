@@ -8,11 +8,14 @@ import {
 } from "./continuity";
 import { openExplorerDocument } from "./documentImages";
 import { openExplorerFolderPath } from "./householdScreens";
-import { assertImagesDecoded } from "./imageReadiness";
+import {
+  assertAtLeastImagesDecoded,
+  assertImagesDecoded,
+} from "./imageReadiness";
 
 /*
- * Detail captures for the remaining document kinds and nested folders added in
- * Continuity schema v8: vehicle, health insurance policy, fishing license,
+ * Detail captures for document kinds and nested folders in the Continuity
+ * dataset: vehicle, health insurance policy, fishing license,
  * eyeglass prescription, medication with intake log, personal to-do list,
  * .env file, JSON file, audio memo, video clip, PDF statement, generic file,
  * and a 3-level nested shared folder.
@@ -55,15 +58,32 @@ function vehicleDetail(expected: VehicleExpectation) {
       expected.fields.licensePlate,
     ]);
     await assertImagesDecoded(
-      scope.locator("img.structured-document-slot-preview-image"),
-      expected.imageCount,
-    );
-    await assertImagesDecoded(
       scope.getByRole("img", {
         name: `Avatar for ${expected.fields.make} ${expected.fields.model}`,
         exact: true,
       }),
       1,
+    );
+    const expectedPdfs =
+      (expected.hasRegistrationPdf ? 1 : 0) + (expected.hasTitlePdf ? 1 : 0);
+    await expect(
+      scope.locator("button.structured-document-slot-preview-button"),
+    ).toHaveCount(expected.imageCount + expectedPdfs, { timeout: 20_000 });
+    if (expected.hasTitlePdf) {
+      await expect(
+        scope.getByRole("button", { name: "Open Title", exact: true }),
+      ).toBeVisible({ timeout: 20_000 });
+    }
+    if (expected.hasRegistrationPdf) {
+      await expect(
+        scope.getByRole("button", { name: "Open Registration", exact: true }),
+      ).toBeVisible({ timeout: 20_000 });
+    }
+    // PDF slots render either a generated first-page thumbnail `<img>` or a
+    // placeholder button; wait for all mounted preview images to decode.
+    await assertAtLeastImagesDecoded(
+      scope.locator("img.structured-document-slot-preview-image"),
+      expected.imageCount,
     );
     const table = scope.getByRole("table", {
       name: "Service History",
@@ -78,6 +98,10 @@ function vehicleDetail(expected: VehicleExpectation) {
 function structuredDetail(
   expected: DocumentTypeExpectation,
   fieldKeys: readonly string[],
+  attachments?: {
+    readonly total?: number;
+    readonly minImages?: number;
+  },
 ) {
   return async (scope: Scope) => {
     await openAtPath(scope, expected.title, expected.folderPath);
@@ -85,6 +109,17 @@ function structuredDetail(
       scope,
       fieldKeys.map((key) => expected.fields[key]),
     );
+    if (attachments?.total) {
+      await expect(
+        scope.locator("button.structured-document-slot-preview-button"),
+      ).toHaveCount(attachments.total, { timeout: 20_000 });
+    }
+    if (attachments?.minImages) {
+      await assertAtLeastImagesDecoded(
+        scope.locator("img.structured-document-slot-preview-image"),
+        attachments.minImages,
+      );
+    }
   };
 }
 
@@ -93,6 +128,15 @@ function medicationDetail(expected: DocumentTypeExpectation) {
     const { medicationName, strength, pharmacy } = expected.fields;
     await openAtPath(scope, expected.title, expected.folderPath);
     await expectReadFieldValues(scope, [medicationName, strength, pharmacy]);
+    if (expected.imageCount > 0) {
+      await expect(
+        scope.locator("button.structured-document-slot-preview-button"),
+      ).toHaveCount(expected.imageCount, { timeout: 20_000 });
+      await assertAtLeastImagesDecoded(
+        scope.locator("img.structured-document-slot-preview-image"),
+        1,
+      );
+    }
     const table = scope.getByRole("table", {
       name: "Intake Log",
       exact: true,
@@ -111,6 +155,14 @@ function personalTodoListDetail(expected: DocumentTypeExpectation) {
       expected.rowCount ?? 0,
       { timeout: 20_000 },
     );
+    await expect
+      .poll(() => scope.locator("li.todo-item--subtask").count(), {
+        timeout: 20_000,
+      })
+      .toBeGreaterThanOrEqual(2);
+    await expect
+      .poll(() => scope.locator(".todo-chip").count(), { timeout: 20_000 })
+      .toBeGreaterThanOrEqual(3);
   };
 }
 
@@ -232,6 +284,7 @@ function findDeepestFolder(
       ...(folder.calendars ?? []).map(({ name }) => name),
     ];
     if (
+      !folder.primaryDocument &&
       path.length >= 2 &&
       itemTitles.length > 0 &&
       (!best || path.length > best.path.length)
@@ -293,15 +346,18 @@ export const DOCUMENT_TYPE_SCREENS = [
   { name: "vehicle-detail", open: vehicleDetail(vehicle) },
   {
     name: "insurance-policy-detail",
-    open: structuredDetail(rootPolicy, ["planName", "memberId", "rxBin"]),
+    open: structuredDetail(rootPolicy, ["planName", "memberId", "rxBin"], {
+      total: rootPolicy.imageCount,
+      minImages: 2,
+    }),
   },
   {
     name: "license-detail",
-    open: structuredDetail(rootLicense, [
-      "holderName",
-      "issuer",
-      "licenseNumber",
-    ]),
+    open: structuredDetail(
+      rootLicense,
+      ["holderName", "issuer", "licenseNumber"],
+      { total: rootLicense.imageCount, minImages: rootLicense.imageCount },
+    ),
   },
   {
     name: "eyeglass-prescription-detail",

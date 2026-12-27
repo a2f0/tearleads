@@ -4,40 +4,51 @@ import { toContentKeyBundleResponse } from "./shared/records";
 import { buildPaginatedSyncPullResponse } from "./syncPullResponse";
 
 const DOCUMENT_ID = "document-1";
+const TARGET_BASE = {
+  containerId: "container-1",
+  containerKeyEpoch: 1,
+  containerKeyEpochId: "container-key-1",
+  containerManifestHash: "container-manifest-1",
+};
+const hex64 = (ch: string) => ch.repeat(64);
+const BUNDLE_SIGNER = {
+  signature: "A".repeat(16),
+  signedAt: "2026-12-04T00:00:00.000Z",
+  signerDeviceId: "device-1",
+  signerKeyFingerprint: hex64("d"),
+  signerUserId: "user-1",
+  version: 1 as const,
+};
+const BUNDLE_MANIFEST_REFS = {
+  authorizingManifestHashes: [hex64("b")],
+  linkSetManifestHash: hex64("a"),
+  openingContainerManifestHashes: [hex64("b")],
+  organizationId: "organization-1",
+  predecessorBridgeHash: null,
+  sealedKeyringHash: null,
+};
 
 function bundle(contentKeyEpoch: number): StoredDocumentContentKeyBundle {
+  const contentKeyCommitment = hex64("c");
   return {
-    bundleHash: "b".repeat(64),
-    contentKeyCommitment: "c".repeat(64),
+    bundleHash: hex64("b"),
+    contentKeyCommitment,
     contentKeyEpoch,
     documentId: DOCUMENT_ID,
     linkSetManifestHash: `manifest-${contentKeyEpoch}`,
     predecessorBridge: null,
     sealedKeyring: null,
     signedBundle: {
-      contentKeyCommitment: "c".repeat(64),
+      ...BUNDLE_MANIFEST_REFS,
+      ...BUNDLE_SIGNER,
+      contentKeyCommitment,
       contentKeyEpoch,
       documentId: DOCUMENT_ID,
-      linkSetManifestHash: "a".repeat(64),
-      authorizingManifestHashes: ["b".repeat(64)],
-      openingContainerManifestHashes: ["b".repeat(64)],
-      organizationId: "organization-1",
-      predecessorBridgeHash: null,
-      sealedKeyringHash: null,
-      signature: "A".repeat(16),
-      signedAt: "2026-12-04T00:00:00.000Z",
-      signerDeviceId: "device-1",
-      signerKeyFingerprint: "d".repeat(64),
-      signerUserId: "user-1",
-      version: 1,
     },
     targetHash: `targets-${contentKeyEpoch}`,
     targets: [
       {
-        containerId: "container-1",
-        containerKeyEpoch: 1,
-        containerKeyEpochId: "container-key-1",
-        containerManifestHash: "container-manifest-1",
+        ...TARGET_BASE,
         wrappedKey: `wrapped-${contentKeyEpoch}`,
         wrappingMetadata: { version: 1 },
       },
@@ -46,25 +57,21 @@ function bundle(contentKeyEpoch: number): StoredDocumentContentKeyBundle {
 }
 
 function entry(sequence: number, contentKeyEpoch: number) {
+  const tag = (prefix: string) => `${prefix}-${sequence}`;
   return {
     sequence,
     update: {
       accessEpoch: 1,
-      authorizationTargets: bundle(contentKeyEpoch).targets.map((target) => ({
-        containerId: target.containerId,
-        containerKeyEpoch: target.containerKeyEpoch,
-        containerKeyEpochId: target.containerKeyEpochId,
-        containerManifestHash: target.containerManifestHash,
-      })),
       authorFingerprint: "fingerprint",
+      authorizationTargets: [{ ...TARGET_BASE }],
       createdAt: "2026-08-23T00:00:00.000Z",
+      dependencyVersionVector: tag("dependencies"),
       documentId: DOCUMENT_ID,
-      encryptedData: `encrypted-${sequence}`,
-      id: `update-${sequence}`,
-      dependencyVersionVector: `dependencies-${sequence}`,
-      partialEndVersionVector: `end-${sequence}`,
-      partialStartVersionVector: `start-${sequence}`,
-      plaintextHash: `plaintext-${sequence}`,
+      encryptedData: tag("encrypted"),
+      id: tag("update"),
+      partialEndVersionVector: tag("end"),
+      partialStartVersionVector: tag("start"),
+      plaintextHash: tag("plaintext"),
       writeHeader: { version: 1 },
     },
     writeHeader: { contentKeyEpoch },

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { moduleDeclaresToken } from "./lintFormalAbstractionMaps";
+import { modelNegativeControls } from "./protocolNegativeControlConfig";
 import {
   NEGATIVE_CONTROLS,
   parseConfig,
@@ -117,6 +118,57 @@ test("matches TLC's exact violation reports", () => {
       "Error: Invariant TypeOK is violated.\n",
     ),
   ).toBe(false);
+});
+
+test("modelNegativeControls parses multi-overrides, prefixes, and rejects malformed inputs", () => {
+  const parsed = modelNegativeControls(
+    "formal/x/Sample",
+    `
+    multi-override | A=FALSE, B=TRUE | liveness:Progress | tests liveness
+    action-check | C=FALSE | action:Monotone | tests action
+    default-invariant | D=TRUE | Safety | tests invariant
+    `,
+  );
+  expect(parsed.map(({ id, module, config }) => [id, module, config])).toEqual([
+    ["multi-override", "formal/x/Sample.tla", "formal/x/Sample.cfg"],
+    ["action-check", "formal/x/Sample.tla", "formal/x/Sample.cfg"],
+    ["default-invariant", "formal/x/Sample.tla", "formal/x/Sample.cfg"],
+  ]);
+  expect(
+    parsed.map(({ constants, expect: check, why }) => [constants, check, why]),
+  ).toEqual([
+    [
+      { A: "FALSE", B: "TRUE" },
+      { kind: "liveness", name: "Progress" },
+      "tests liveness",
+    ],
+    [{ C: "FALSE" }, { kind: "action", name: "Monotone" }, "tests action"],
+    [{ D: "TRUE" }, { kind: "invariant", name: "Safety" }, "tests invariant"],
+  ]);
+
+  for (const [row, expected] of [
+    ["missing-fields | A=FALSE | Safe", "malformed negative-control row"],
+    [
+      "bad-override | A=TRUE=FALSE | Safe | extra equals",
+      "invalid negative-control override",
+    ],
+    [
+      "dup-override | A=TRUE,A=FALSE | Safe | duplicate key",
+      "duplicate negative-control override",
+    ],
+    [
+      "bad-prefix | A=FALSE | temporal:Safe | unknown kind",
+      "invalid negative-control expectation",
+    ],
+    [
+      "extra-colon | A=FALSE | liveness:Foo:Bar | extra colon",
+      "invalid negative-control expectation",
+    ],
+  ] as const) {
+    expect(() => modelNegativeControls("formal/x/Sample", row)).toThrow(
+      expected,
+    );
+  }
 });
 
 test("every registered control names files, constants, and checks that exist", () => {

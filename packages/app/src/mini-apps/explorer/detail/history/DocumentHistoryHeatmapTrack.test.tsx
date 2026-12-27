@@ -11,23 +11,25 @@ afterEach(() => {
   cleanup();
 });
 
+function makeSegment(
+  peerId: string,
+  writerUserId: string,
+  writerKeyFingerprint: string,
+  endCounter: number,
+): Segment {
+  return {
+    authorityKind: "direct",
+    endCounter,
+    peerId,
+    startCounter: 0,
+    writerKeyFingerprint,
+    writerUserId,
+  };
+}
+
 const SEGMENTS: Segment[] = [
-  {
-    authorityKind: "direct",
-    endCounter: 10,
-    peerId: "1",
-    startCounter: 0,
-    writerKeyFingerprint: "0123456789abcdef0123456789abcdef",
-    writerUserId: "ada",
-  },
-  {
-    authorityKind: "direct",
-    endCounter: 12,
-    peerId: "2",
-    startCounter: 0,
-    writerKeyFingerprint: "fedcba9876543210fedcba9876543210",
-    writerUserId: "bob",
-  },
+  makeSegment("1", "ada", "0123456789abcdef0123456789abcdef", 10),
+  makeSegment("2", "bob", "fedcba9876543210fedcba9876543210", 12),
 ];
 
 const STOPS = [
@@ -146,38 +148,10 @@ test("renders a single author lane for single-author history and an Activity lan
 
 test("renders others, active unattributed lane styling, multi-key writer titles, and snapped mouse hover", () => {
   const multiKeySegments: Segment[] = [
-    {
-      authorityKind: "direct",
-      endCounter: 20,
-      peerId: "1",
-      startCounter: 0,
-      writerKeyFingerprint: "fp-ada-laptop",
-      writerUserId: "ada",
-    },
-    {
-      authorityKind: "direct",
-      endCounter: 10,
-      peerId: "2",
-      startCounter: 0,
-      writerKeyFingerprint: "fp-ada-phone",
-      writerUserId: "ada",
-    },
-    {
-      authorityKind: "direct",
-      endCounter: 2,
-      peerId: "3",
-      startCounter: 0,
-      writerKeyFingerprint: "fp-bob",
-      writerUserId: "bob",
-    },
-    {
-      authorityKind: "direct",
-      endCounter: 2,
-      peerId: "4",
-      startCounter: 0,
-      writerKeyFingerprint: "fp-carol",
-      writerUserId: "carol",
-    },
+    makeSegment("1", "ada", "fp-ada-laptop", 20),
+    makeSegment("2", "ada", "fp-ada-phone", 10),
+    makeSegment("3", "bob", "fp-bob", 2),
+    makeSegment("4", "carol", "fp-carol", 2),
   ];
   const stops = [
     { endCounter: 20, peerId: "1", startCounter: 0 }, // Ada laptop

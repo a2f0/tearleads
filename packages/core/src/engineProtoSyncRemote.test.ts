@@ -54,7 +54,7 @@ function runAllTenSliceSnapshots(engine: FullSyncHost): void {
 
   const rt = engine.getSliceSnapshot("runtime");
   expect(rt.slice).toBe("runtime");
-  expect(rt.state.tableCount).toBe(88);
+  expect(rt.state.tableCount).toBe(90);
 
   const ex = engine.getSliceSnapshot("explorer", {
     containerId: root,
@@ -97,7 +97,7 @@ function runAllTenSliceSnapshots(engine: FullSyncHost): void {
   expect(fav.state.containers).toHaveLength(1);
   expect(fav.state.documents).toHaveLength(1);
   expect(engine.getSliceSnapshot("contacts").state.contacts).toEqual([]);
-  expect(engine.getSliceSnapshot("system-monitor").state.tableCount).toBe(88);
+  expect(engine.getSliceSnapshot("system-monitor").state.tableCount).toBe(90);
 }
 
 function drainPendingHttp(engine: FullSyncHost): void {
@@ -161,7 +161,10 @@ function runSyncAndRemoteWorkflows(
 
   expect(engine.syncRequestCrawl().lifecycle).toBe("active");
   expect(
-    engine.syncRefreshRootLane({ confirmRootChildListing: true }).lifecycle,
+    engine.syncRefreshRootLane({
+      clearPrincipalPolicyCaches: true,
+      confirmRootChildListing: true,
+    }).lifecycle,
   ).toBe("active");
   expect(
     engine.syncRequestDocumentSync("doc-sr", "srv-doc-sr", false).lifecycle,

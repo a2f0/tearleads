@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { readDocument } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { World } from "../harness/world";
 import { openPrivateAndSharedFolder } from "./privateAndSharedFolder.testUtils";
+
+keepPersistentDeviceBacking("inspects failedLanes() through harness SQL");
 
 let world: World | null = null;
 afterEach(() => {

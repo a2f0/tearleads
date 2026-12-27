@@ -5,6 +5,7 @@ import { QrCodeIcon } from "../../components/icons/themedIcons";
 import type { PairedDeviceResult } from "../../components/identity/device-pairing/PairThisDevicePanel";
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
 import { useCryptoSession } from "../../providers/crypto/CryptoSessionProvider";
+import { useAccountDeletionLocked } from "../../providers/identity/accountDeletionLock";
 import {
   type CompleteDevicePairingOptions,
   useIdentity,
@@ -174,6 +175,7 @@ export function PairDeviceTrayApp() {
   } = useIdentity();
   const { isAuthenticated } = useCryptoSession();
   const { isLocked } = useLocalKeyringLock();
+  const accountDeletionLocked = useAccountDeletionLocked();
   const { generation, onboarding } = useAutoProvisioningStatus();
   const screensaverActive = useOptionalScreensaver()?.isActive ?? false;
   const { log } = useLog();
@@ -185,6 +187,7 @@ export function PairDeviceTrayApp() {
       onboarding.state.status === "confirming-backup");
   const blocked =
     isLocked ||
+    accountDeletionLocked ||
     screensaverActive ||
     !localIdentityRestoreSettled ||
     generation.status === "running" ||

@@ -1,78 +1,30 @@
 import { expect } from "bun:test";
-import type { ListContainerParentLanesResponse } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   apiBaseUrl,
   type CapturedHttpCall,
-  captureHttpCall,
+  recordedRoute,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
-import { ApiClient } from "./ApiClient";
-
-function emptyContainerPage(): Extract<
-  ListContainerParentLanesResponse["results"][number],
-  { page: unknown }
->["page"] {
-  return {
-    hasMore: false,
-    items: [],
-    nextWatermark: null,
-    tombstones: [],
-  };
-}
+import { createErrorTrackingClient } from "../test/helpers/client/httpTestHelpers";
+import {
+  emptyLanePage,
+  expectInvalidParentLaneBatch,
+} from "../test/helpers/client/laneAndProjectionTestHelpers";
 
 testApiClient(
   "distinguishes idsOnly parent-lane requests and rejects mismatched result shapes",
   async () => {
     const calls: CapturedHttpCall[] = [];
-    server.use(
-      http.post(
-        `${apiBaseUrl}/containers/parent-lanes/query`,
-        async ({ request: httpRequest }) => {
-          calls.push(await captureHttpCall(httpRequest));
-          return HttpResponse.json({
-            results: [
-              {
-                idsPage: {
-                  hasMore: false,
-                  items: [
-                    {
-                      effectiveAccessLevel: "admin",
-                      id: "container-1",
-                      organizationId: "org-1",
-                      parentId: null,
-                    },
-                  ],
-                  nextWatermark: null,
-                },
-                laneId: "root",
-              },
-            ],
-          });
-        },
-      ),
-    );
-
-    const client = new ApiClient(apiBaseUrl);
-    const errors: string[] = [];
-    client.setOnError((message) => {
-      errors.push(message);
-    });
-
-    const idsResult = await client.listContainerParentLanes({
-      lanes: [
-        { idsOnly: true, laneId: "root", parentId: null, watermark: null },
-      ],
-    });
-    expect(idsResult).toEqual({
+    const expectedIdsResult = {
       results: [
         {
           idsPage: {
             hasMore: false,
             items: [
               {
-                effectiveAccessLevel: "admin",
+                effectiveAccessLevel: "admin" as const,
                 id: "container-1",
                 organizationId: "org-1",
                 parentId: null,
@@ -83,15 +35,24 @@ testApiClient(
           laneId: "root",
         },
       ],
+    };
+    server.use(
+      recordedRoute("post", "/containers/parent-lanes/query", calls, () =>
+        HttpResponse.json(expectedIdsResult),
+      ),
+    );
+
+    const { client, errors } = createErrorTrackingClient();
+
+    const idsResult = await client.listContainerParentLanes({
+      lanes: [
+        { idsOnly: true, laneId: "root", parentId: null, watermark: null },
+      ],
     });
+    expect(idsResult).toEqual(expectedIdsResult);
     // Returning an idsPage for a non-idsOnly request is rejected as malformed.
-    await expect(
-      client.listContainerParentLanes({
-        lanes: [{ laneId: "root", parentId: null, watermark: null }],
-      }),
-    ).resolves.toBeNull();
-    expect(errors).toEqual([
-      "Invalid response shape for /containers/parent-lanes/query",
+    await expectInvalidParentLaneBatch(client, errors, [
+      { laneId: "root", parentId: null, watermark: null },
     ]);
     expect(calls).toHaveLength(2);
   },
@@ -104,7 +65,7 @@ testApiClient(
       http.post(`${apiBaseUrl}/containers/parent-lanes/query`, () =>
         HttpResponse.json({
           results: [
-            { laneId: "healthy", page: emptyContainerPage() },
+            { laneId: "healthy", page: emptyLanePage() },
             {
               failure: {
                 error: "Container manifest bundle missing",
@@ -116,11 +77,7 @@ testApiClient(
         }),
       ),
     );
-    const client = new ApiClient(apiBaseUrl);
-    const errors: string[] = [];
-    client.setOnError((message) => {
-      errors.push(message);
-    });
+    const { client, errors } = createErrorTrackingClient();
 
     const result = await client.listContainerParentLanes({
       lanes: [

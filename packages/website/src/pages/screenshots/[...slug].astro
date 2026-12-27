@@ -2,6 +2,7 @@
 import { publicDir } from "astro:config/server";
 import {
   findScreenshot,
+  screenInfo,
   screenshotRoutes,
 } from "@a2f0/agent-tool/screenshots/manifest";
 import StatusNotice from "../../components/StatusNotice.astro";
@@ -42,6 +43,9 @@ const still =
     ? (findScreenshot(manifest, project, "light", screen) ??
       findScreenshot(manifest, project, "dark", screen))
     : undefined;
+const stillAlt = screen
+  ? (screenInfo(manifest, screen).alt ?? heading)
+  : heading;
 ---
 
 <Layout title={title} description={description}>
@@ -68,7 +72,7 @@ const still =
           <img
             class="screenshots-still"
             src={still.src}
-            alt={heading}
+            alt={stillAlt}
             width={still.width}
             height={still.height}
             decoding="async"

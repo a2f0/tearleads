@@ -224,6 +224,7 @@ impl AuthRuntimeScratch {
         if let Some(binding) = self.authenticated_root {
             rt.session_root_binding = Some(binding);
             rt.rejected_reconcile_targets.clear();
+            rt.attempted_root_proof_backfills.get_mut().clear();
             rt.unsettled_deletion_orgs.clear();
             rt.pending_deleted_create_widening.clear();
             let _ = rt.clear_adoption_retry_backoff();
@@ -241,6 +242,7 @@ impl AuthRuntimeScratch {
                 }
                 rt.personal_org_rotation
                     .apply(PersonalOrgRotationEvent::RemovalFinished(outcome));
+                rt.note_shared_org_rotation_wanted(None, now_ms);
             }
         }
         match self.session_transition {

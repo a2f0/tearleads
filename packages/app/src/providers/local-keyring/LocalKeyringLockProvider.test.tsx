@@ -4,137 +4,56 @@ import {
   createBrowserLocalKeyringManifestStore,
   createLocalStorageLocalKeyringManifestStore,
 } from "@tearleads/client-sdk";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { act, cleanup, waitFor } from "@testing-library/react";
 import {
   createFakeIndexedDb,
   createTrackedFakeIndexedDb,
 } from "../../../test/helpers/fakeIndexedDb";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
-import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
-  LocalKeyringLockProvider,
-  useLocalKeyringLock,
-} from "./LocalKeyringLockProvider";
+  BLOB_STORE_SCOPE,
+  IDENTITY_SCOPE,
+  mountLocalKeyringLockWithPin,
+  renderLocalKeyringLock,
+  withTestIndexedDb,
+} from "../../../test/helpers/providers/localKeyringLockTestFixtures";
 import {
   createBrowserLocalKeyringForPinCode,
   pinCodeConfigKey,
   verifyPinCode,
 } from "./localKeyringLockSupport";
 
-type LocalKeyringLock = ReturnType<typeof useLocalKeyringLock>;
-const BLOB_STORE_SCOPE = { namespace: "tearleads.blob-store" };
-const IDENTITY_SCOPE = { namespace: "tearleads.local-identity:test" };
-
-function LockProbe({
-  onReady,
-}: {
-  readonly onReady: (lock: LocalKeyringLock) => void;
-}) {
-  const lock = useLocalKeyringLock();
-
-  useEffect(() => {
-    onReady(lock);
-  }, [lock, onReady]);
-
-  return null;
-}
-
 afterEach(() => {
   cleanup();
 });
 
 test("unlock fails when PIN config exists without a PIN-wrapped manifest", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
   const configKey = pinCodeConfigKey("default");
-  const lockRef: { current: LocalKeyringLock | null } = { current: null };
 
-  try {
-    Reflect.set(globalThis, "indexedDB", originalIndexedDB ?? {});
-    globalThis.localStorage.setItem(configKey, "1");
+  await withTestIndexedDb(
+    "preserve-or-empty",
+    async () => {
+      globalThis.localStorage.setItem(configKey, "1");
+      const lockRef = renderLocalKeyringLock();
 
-    render(
-      <AppHostConfigProvider
-        value={createHostConfigForTest({
-          apiBaseUrl: "http://api.example.test",
-          wsUrl: "ws://events.example.test",
-        })}
-      >
-        <LocalKeyringLockProvider>
-          <LockProbe
-            onReady={(lock) => {
-              lockRef.current = lock;
-            }}
-          />
-        </LocalKeyringLockProvider>
-      </AppHostConfigProvider>,
-    );
+      await waitFor(() => {
+        expect(lockRef.current).toBeTruthy();
+      });
 
-    await waitFor(() => {
-      expect(lockRef.current).toBeTruthy();
-    });
+      const lock = lockRef.current;
+      if (!lock) {
+        throw new Error("Expected local keyring lock context.");
+      }
 
-    const lock = lockRef.current;
-    if (!lock) {
-      throw new Error("Expected local keyring lock context.");
-    }
-
-    await expect(lock.unlock("123456")).resolves.toBe(false);
-  } finally {
-    globalThis.localStorage.removeItem(configKey);
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
+      await expect(lock.unlock("123456")).resolves.toBe(false);
+    },
+    { clearStorage: false, removeStorageKey: configKey },
+  );
 });
 
 test("lock clears only the in-memory PIN unlock state", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
-  const lockRef: { current: LocalKeyringLock | null } = { current: null };
-
-  try {
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-
-    render(
-      <AppHostConfigProvider
-        value={createHostConfigForTest({
-          apiBaseUrl: "http://api.example.test",
-          wsUrl: "ws://events.example.test",
-        })}
-      >
-        <LocalKeyringLockProvider>
-          <LockProbe
-            onReady={(lock) => {
-              lockRef.current = lock;
-            }}
-          />
-        </LocalKeyringLockProvider>
-      </AppHostConfigProvider>,
-    );
-
-    await waitFor(() => {
-      expect(lockRef.current?.canManagePinCode).toBe(true);
-      expect(lockRef.current?.createLocalKeyring).toBeFunction();
-    });
-
-    const keyring = lockRef.current?.createLocalKeyring?.();
-    if (!keyring) {
-      throw new Error("Expected local keyring factory.");
-    }
-    const session = await keyring.getOrCreateSession(BLOB_STORE_SCOPE);
-    session.dispose();
-
-    await act(async () => {
-      await expect(lockRef.current?.setPinCode("824913")).resolves.toBe(true);
-    });
-
-    await waitFor(() => {
-      expect(lockRef.current?.pinCodeEnabled).toBe(true);
-      expect(lockRef.current?.isLocked).toBe(false);
+  await withTestIndexedDb(createFakeIndexedDb(), async () => {
+    const { lockRef } = await mountLocalKeyringLockWithPin({
+      pinCode: "824913",
     });
 
     const unlockedState = lockRef.current;
@@ -172,41 +91,12 @@ test("lock clears only the in-memory PIN unlock state", async () => {
     await act(async () => {
       await expect(lockRef.current?.unlock("824913")).resolves.toBe(true);
     });
-  } finally {
-    globalThis.localStorage.clear();
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
+  });
 });
 
 test("initial mount refresh preserves the active keyring configuration when unchanged", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
-  const lockRef: { current: LocalKeyringLock | null } = { current: null };
-
-  try {
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-    globalThis.localStorage.clear();
-
-    render(
-      <AppHostConfigProvider
-        value={createHostConfigForTest({
-          apiBaseUrl: "http://api.example.test",
-          wsUrl: "ws://events.example.test",
-        })}
-      >
-        <LocalKeyringLockProvider>
-          <LockProbe
-            onReady={(lock) => {
-              lockRef.current = lock;
-            }}
-          />
-        </LocalKeyringLockProvider>
-      </AppHostConfigProvider>,
-    );
+  await withTestIndexedDb(createFakeIndexedDb(), async () => {
+    const lockRef = renderLocalKeyringLock();
 
     await waitFor(() => {
       expect(lockRef.current?.canManagePinCode).toBe(true);
@@ -218,14 +108,7 @@ test("initial mount refresh preserves the active keyring configuration when unch
     const session = await keyring?.getOrCreateSession(BLOB_STORE_SCOPE);
     expect(session).toBeTruthy();
     session?.dispose();
-  } finally {
-    globalThis.localStorage.clear();
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
+  });
 });
 
 // The WebView shells (Capacitor/Electrobun) declare "raw-bytes" because
@@ -235,48 +118,11 @@ test("initial mount refresh preserves the active keyring configuration when unch
 // the PIN keyring's inner keystore must agree on the record shape, or the
 // round-trip fails on the wrapping-key read.
 test("a raw-bytes WebView shell can set, lock, and unlock a PIN", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
-  const lockRef: { current: LocalKeyringLock | null } = { current: null };
-
-  try {
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-    globalThis.localStorage.clear();
-
-    render(
-      <AppHostConfigProvider
-        value={createHostConfigForTest({
-          apiBaseUrl: "http://api.example.test",
-          localKeyringKeyMaterialStorage: "raw-bytes",
-          wsUrl: "ws://events.example.test",
-        })}
-      >
-        <LocalKeyringLockProvider>
-          <LockProbe
-            onReady={(lock) => {
-              lockRef.current = lock;
-            }}
-          />
-        </LocalKeyringLockProvider>
-      </AppHostConfigProvider>,
-    );
-
+  await withTestIndexedDb(createFakeIndexedDb(), async () => {
     // Declaring only the key-material mode must NOT read as host-managed.
-    await waitFor(() => {
-      expect(lockRef.current?.canManagePinCode).toBe(true);
-    });
-
-    const keyring = lockRef.current?.createLocalKeyring?.();
-    if (!keyring) {
-      throw new Error("Expected local keyring factory.");
-    }
-    (await keyring.getOrCreateSession(BLOB_STORE_SCOPE)).dispose();
-
-    await act(async () => {
-      await expect(lockRef.current?.setPinCode("824913")).resolves.toBe(true);
-    });
-    await waitFor(() => {
-      expect(lockRef.current?.pinCodeEnabled).toBe(true);
+    const { lockRef } = await mountLocalKeyringLockWithPin({
+      hostConfig: { localKeyringKeyMaterialStorage: "raw-bytes" },
+      pinCode: "824913",
     });
 
     act(() => {
@@ -299,42 +145,14 @@ test("a raw-bytes WebView shell can set, lock, and unlock a PIN", async () => {
     const session = await unlocked?.loadSession(BLOB_STORE_SCOPE);
     expect(session).toBeTruthy();
     session?.dispose();
-  } finally {
-    globalThis.localStorage.clear();
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
+  });
 });
 
 test("a host-supplied keyring still disables PIN management", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
-  const lockRef: { current: LocalKeyringLock | null } = { current: null };
-
-  try {
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-    globalThis.localStorage.clear();
-
-    render(
-      <AppHostConfigProvider
-        value={createHostConfigForTest({
-          apiBaseUrl: "http://api.example.test",
-          createLocalKeyring: () => createBrowserLocalKeyring(),
-          wsUrl: "ws://events.example.test",
-        })}
-      >
-        <LocalKeyringLockProvider>
-          <LockProbe
-            onReady={(lock) => {
-              lockRef.current = lock;
-            }}
-          />
-        </LocalKeyringLockProvider>
-      </AppHostConfigProvider>,
-    );
+  await withTestIndexedDb(createFakeIndexedDb(), async () => {
+    const lockRef = renderLocalKeyringLock({
+      hostConfig: { createLocalKeyring: () => createBrowserLocalKeyring() },
+    });
 
     await waitFor(() => {
       expect(lockRef.current).toBeTruthy();
@@ -342,41 +160,12 @@ test("a host-supplied keyring still disables PIN management", async () => {
     expect(lockRef.current?.canManagePinCode).toBe(false);
     expect(lockRef.current?.status).toBe("unavailable");
     await expect(lockRef.current?.setPinCode("824913")).resolves.toBe(false);
-  } finally {
-    globalThis.localStorage.clear();
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
+  });
 });
 
 test("setPinCode refuses a PIN that fails the strength policy", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
-  const lockRef: { current: LocalKeyringLock | null } = { current: null };
-
-  try {
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-    globalThis.localStorage.clear();
-
-    render(
-      <AppHostConfigProvider
-        value={createHostConfigForTest({
-          apiBaseUrl: "http://api.example.test",
-          wsUrl: "ws://events.example.test",
-        })}
-      >
-        <LocalKeyringLockProvider>
-          <LockProbe
-            onReady={(lock) => {
-              lockRef.current = lock;
-            }}
-          />
-        </LocalKeyringLockProvider>
-      </AppHostConfigProvider>,
-    );
+  await withTestIndexedDb(createFakeIndexedDb(), async () => {
+    const lockRef = renderLocalKeyringLock();
 
     await waitFor(() => {
       expect(lockRef.current?.canManagePinCode).toBe(true);
@@ -386,14 +175,7 @@ test("setPinCode refuses a PIN that fails the strength policy", async () => {
     await expect(lockRef.current?.setPinCode("111111")).resolves.toBe(false);
     await expect(lockRef.current?.setPinCode("123456")).resolves.toBe(false);
     expect(lockRef.current?.pinCodeEnabled).toBe(false);
-  } finally {
-    globalThis.localStorage.clear();
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
+  });
 });
 
 // Each unlock builds a PIN keystore to try the manifest against, and a correct
@@ -403,14 +185,9 @@ test("setPinCode refuses a PIN that fails the strength policy", async () => {
 // indexedDB.open() once connections have leaked, so the count must not grow
 // with attempts.
 test("repeated PIN verification does not leak IndexedDB connections", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
   const { indexedDB, openConnectionCount } = createTrackedFakeIndexedDb();
 
-  try {
-    Reflect.set(globalThis, "indexedDB", indexedDB);
-    globalThis.localStorage.clear();
-
+  await withTestIndexedDb(indexedDB, async () => {
     (
       await createBrowserLocalKeyringForPinCode({
         keyMaterialStorage: "raw-bytes",
@@ -438,24 +215,11 @@ test("repeated PIN verification does not leak IndexedDB connections", async () =
     }
 
     expect(openConnectionCount()).toBe(afterFirstAttempt);
-  } finally {
-    globalThis.localStorage.clear();
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
+  });
 });
 
 test("PIN verification requires every PIN-wrapped managed scope", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
-
-  try {
-    Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-    globalThis.localStorage.clear();
-
+  await withTestIndexedDb(createFakeIndexedDb(), async () => {
     (
       await createBrowserLocalKeyringForPinCode({
         keyMaterialStorage: undefined,
@@ -485,12 +249,5 @@ test("PIN verification requires every PIN-wrapped managed scope", async () => {
         scopes: [IDENTITY_SCOPE, BLOB_STORE_SCOPE],
       }),
     ).resolves.toBe(false);
-  } finally {
-    globalThis.localStorage.clear();
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
-  }
+  });
 });

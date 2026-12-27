@@ -26,6 +26,7 @@ test("identity manager routes preserve each section", () => {
     "devices",
     "active-sessions",
     "local-data",
+    "delete-account",
   ] as const) {
     expect(parseIdentityManagerRouteSegments([view])).toBe(view);
     expect(formatIdentityManagerRouteSegments(view)).toEqual([view]);

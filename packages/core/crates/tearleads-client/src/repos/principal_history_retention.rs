@@ -7,7 +7,7 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::principal_history_types::{PrincipalHistoryNode, PrincipalHistoryRootDelta};
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text, req_bool, req_i64,
+    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text, req_i64,
     req_text,
 };
 
@@ -50,19 +50,18 @@ pub(super) fn load_nodes_by_hashes<S: StoragePort + ?Sized>(
             bindings,
         )?;
         for row in &res.rows {
-            let hash = req_text(row, table, "hash")?;
-            out.insert(
-                hash.clone(),
-                PrincipalHistoryNode {
-                    scope_id: req_text(row, table, "scope_id")?,
-                    organization_id: req_text(row, table, "organization_id")?,
-                    hash,
-                    reference_count: req_i64(row, table, "reference_count")?,
-                    managed: req_bool(row, table, "managed")?,
-                    left_hash: opt_text(row, table, "left_hash")?,
-                    right_hash: opt_text(row, table, "right_hash")?,
-                },
-            );
+            let mut r = RowReader::new(row, table);
+            let hash = r.req_text("hash");
+            let node = PrincipalHistoryNode {
+                scope_id: r.req_text("scope_id"),
+                organization_id: r.req_text("organization_id"),
+                hash: hash.clone(),
+                reference_count: r.req_i64("reference_count"),
+                managed: r.req_bool("managed"),
+                left_hash: r.opt_text("left_hash"),
+                right_hash: r.opt_text("right_hash"),
+            };
+            out.insert(hash, r.finish(node)?);
         }
     }
     Ok(out)

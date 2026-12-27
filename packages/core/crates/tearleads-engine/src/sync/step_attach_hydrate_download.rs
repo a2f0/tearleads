@@ -11,9 +11,10 @@ use super::attachments::{
     DocumentAttachmentSlotIntent, HeldSlots, HydrateAttachmentsInput,
     decrypt_verified_binding_bytes, rejected_binding_key, store_downloaded_file,
 };
-use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::error::find_header;
+use super::held_people::HeldPeople;
 use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::vouched_users::VouchedUsers;
 use super::{SyncError, hex_lower};
 
 /// Default chunk size (`8 MiB`) for HTTP `Range` downloads from signed URLs so
@@ -112,11 +113,11 @@ pub(super) fn start_blob_download_at<P: StepPorts>(
     if let Some(limit) = limits.max_download_bytes
         && desc.byte_length > limit
     {
-        return Err(SyncError::BlobExceedsHydrationLimit {
-            blob_id: binding.blob_id.clone(),
-            byte_length: desc.byte_length,
-            limit_bytes: limit,
-        });
+        return Err(SyncError::blob_exceeds_hydration_limit(
+            binding.blob_id.clone(),
+            desc.byte_length,
+            limit,
+        ));
     }
     match &desc.source {
         BlobDownloadSourceWire::SignedUrl { url, .. } => {
@@ -146,11 +147,11 @@ pub(super) fn start_blob_download_at<P: StepPorts>(
             if let Some(cap) = limits.unranged_byte_cap
                 && desc.byte_length > cap
             {
-                return Err(SyncError::BlobExceedsHydrationLimit {
-                    blob_id: binding.blob_id.clone(),
-                    byte_length: desc.byte_length,
-                    limit_bytes: cap,
-                });
+                return Err(SyncError::blob_exceeds_hydration_limit(
+                    binding.blob_id.clone(),
+                    desc.byte_length,
+                    cap,
+                ));
             }
             let req = deps.env.build_get_raw_bytes(api_bytes_path, true)?;
             Ok((req, BlobDownloadMode::SingleGet))
@@ -298,17 +299,26 @@ pub(super) struct HydrateSlotTarget<'a> {
     pub(super) organization_id: &'a str,
     pub(super) slots: &'a [DocumentAttachmentSlotIntent],
     pub(super) held: &'a HeldSlots,
-    pub(super) doc_auth: &'a DocumentWriteAuthorizationEvidence,
+    pub(super) slot_names: &'a tearleads_core::canonical::StringMap<String>,
 }
 
 pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
+    doc_projection: &Value,
     target: &HydrateSlotTarget<'_>,
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
     ciphertext: &[u8],
-) -> Result<Option<(String, String)>, SyncError> {
-    let signers = deps.exec.signer_public_keys().clone();
+) -> Result<Option<HydratedAttachmentDownload>, SyncError> {
+    let doc_auth = super::executor_authz::build_attachment_document_authorization(
+        doc_projection,
+        &binding.document_manifest_hash,
+        deps.exec.group_policies(),
+    )?;
+    let signers = deps
+        .exec
+        .signers_for_org(Some(target.organization_id))
+        .into_owned();
     let keks = deps.exec.known_container_keks().clone();
     let input = HydrateAttachmentsInput {
         local_id: target.local_id,
@@ -316,7 +326,7 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
         organization_id: target.organization_id,
         slots: target.slots,
         held_slots: &target.held.by_slot_id,
-        document_authorization: target.doc_auth,
+        document_authorization: &doc_auth,
         signer_public_keys: &signers,
         container_keks_by_epoch_id: &keks,
         rejected_served_bindings: deps.exec.rejected_served_bindings_mut(),
@@ -357,29 +367,52 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
         },
         &plaintext,
     )?;
-    Ok(Some((storage_key, binding.blob_id.clone())))
+    if target.held.by_slot_id.contains_key(&slot.slot_id) {
+        return Ok(None);
+    }
+    let file_name = target
+        .slot_names
+        .get(&slot.slot_id)
+        .cloned()
+        .unwrap_or_else(|| slot.slot_id.clone());
+    Ok(Some(HydratedAttachmentDownload {
+        slot_id: slot.slot_id.clone(),
+        file_name,
+        storage_key,
+        blob_id: binding.blob_id.clone(),
+    }))
 }
 
 pub(super) fn verify_attachment_binding_and_request_download<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
+    deps: &mut StepRuntimeDeps<'_, P>,
     document_id: &str,
     doc_projection: &Value,
     organization_id: &str,
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
+    mut held: HeldPeople,
 ) -> Result<HttpRequest, SyncError> {
+    let vouched = VouchedUsers::compared_for_document(
+        doc_projection,
+        organization_id,
+        &held,
+        deps.exec.group_policies(),
+    )?;
     let binding_doc_auth = super::executor_authz::build_attachment_document_authorization(
         doc_projection,
         &binding.document_manifest_hash,
         deps.exec.group_policies(),
     )?;
+    let signers = held.effective_signers_for_org(deps.exec, Some(organization_id));
     let _verified = binding.verify_binding_and_write_header(
         document_id,
         &slot.slot_id,
         organization_id,
         &binding_doc_auth,
-        deps.exec.signer_public_keys(),
+        &signers,
     )?;
+    drop(signers);
+    held.store_vouched(deps, &vouched)?;
     super::validate_path_segment(&binding.blob_id, "blobId")?;
     deps.env.build_json_request(
         HttpMethod::Get,

@@ -21,21 +21,21 @@ use super::table::{BackupRow, BackupSqlValue, BackupTable, parse_iso_timestamp_m
 use crate::dispatch_bytes;
 use crate::repos::restored_checkpoints::RestoredCheckpoint;
 
-fn str_val(s: &str) -> BackupSqlValue {
+pub(super) fn str_val(s: &str) -> BackupSqlValue {
     BackupSqlValue::String(s.to_owned())
 }
 
-fn num_val(n: f64) -> BackupSqlValue {
+pub(super) fn num_val(n: f64) -> BackupSqlValue {
     BackupSqlValue::Number(n)
 }
 
-fn make_row(fields: Vec<(&str, BackupSqlValue)>) -> BackupRow {
+pub(super) fn make_row(fields: Vec<(&str, BackupSqlValue)>) -> BackupRow {
     BackupRow {
         fields: fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
     }
 }
 
-fn make_table(name: &str, columns: &[&str], rows: Vec<BackupRow>) -> BackupTable {
+pub(super) fn make_table(name: &str, columns: &[&str], rows: Vec<BackupRow>) -> BackupTable {
     BackupTable {
         name: name.to_owned(),
         sql: format!("CREATE TABLE {name} (id TEXT)"),

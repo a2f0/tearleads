@@ -17,11 +17,12 @@ areas:
   release pipeline tests.
 - [`files/`](files/) owns cache staging, native sharing, native cache/storage
   wipe (`clearNativeAppCache.ts`), and native file viewing.
-- [`native/`](native/) owns the `TearleadsEngine` native Rust engine and
-  keystore bridge (`tearleadsEnginePlugin.ts`,
-  `capacitorNativeEngineClient.ts`, `capacitorNativeKeystore.ts`), host config
-  wiring (`capacitorStorageHostOptions.ts`), and fail-closed boot recovery
-  (`storageBootRecoveryState.ts`, `capacitorStorageBoot.tsx`).
+- [`native/`](native/) owns the `TearleadsEngine` native Rust engine,
+  keystore, and manifest store bridge (`tearleadsEnginePlugin.ts`,
+  `capacitorNativeEngineClient.ts`, `capacitorNativeKeystore.ts`,
+  `capacitorNativeManifestStore.ts`, `capacitorNativeManifestStoreState.ts`),
+  host config wiring (`capacitorStorageHostOptions.ts`), and fail-closed boot
+  recovery (`storageBootRecoveryState.ts`, `capacitorStorageBoot.tsx`).
 
 Tests stay beside the adapter or native contract they cover; shared test kits,
 fixtures, and release-script tests live under [`../tests/`](../tests/). Reusable

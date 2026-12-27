@@ -1,16 +1,15 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
 import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
+import { postDocumentCreate } from "../../../test/helpers/documents/routeFixtures";
 import {
   asVerifiedContainerManifest,
-  bootstrapRoot,
   createDocumentRequest,
+  registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
   purgeAndRecover,
   purgeOrganization,
@@ -19,13 +18,11 @@ import {
   storedContainerOrganization,
   storedDocumentOrganization,
 } from "../../../test/helpers/purgedOrganizationRecovery";
-import { routeApp } from "../../routeApp";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import { runStartOrganizationTrialWorkflow } from "../../workflows/billing/organizationBilling";
 
 test("the owner's recovery consumes its reservations, and the head guards the ids after", async () => {
-  const mallory = createTestUser();
-  await registerAndAuthenticateUsers(mallory);
-  const malloryRoot = await bootstrapRoot(mallory);
+  const { owner: mallory, root: malloryRoot } = await registeredRoot();
   let reservedBeforeRecovery: string[] = [];
   await purgeAndRecover(
     async ({ documentId, folderId }) => {
@@ -49,20 +46,14 @@ test("the owner's recovery consumes its reservations, and the head guards the id
       expect((await recovery.device.attempt())?.documentId).toBe(documentId);
       expect(await reservationsOf([folderId, documentId])).toEqual([]);
 
-      const squat = await routeApp.request("/documents", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${mallory.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(
-          await createDocumentRequest({
-            documentId,
-            owner: mallory,
-            root: malloryRoot,
-          }),
-        ),
-      });
+      const squat = await postDocumentCreate(
+        mallory.token,
+        await createDocumentRequest({
+          documentId,
+          owner: mallory,
+          root: malloryRoot,
+        }),
+      );
       expect(squat.status).toBe(409);
       expect(await squat.json()).toEqual({
         code: "document_manifest_already_exists",
@@ -143,8 +134,7 @@ test("a purge of the replacement keeps unrecovered ids reserved and reserves rec
 }, 240_000);
 
 test("a shared organization's purge reserves nothing", async () => {
-  const founder = createTestUser();
-  await registerAndAuthenticateUsers(founder);
+  const founder = await registeredUser();
   const request = await createOrganizationRequestBody(founder);
   expect((await submitCreateOrganization(founder, request)).status).toBe(200);
   await runStartOrganizationTrialWorkflow(
@@ -158,9 +148,7 @@ test("a shared organization's purge reserves nothing", async () => {
 }, 60_000);
 
 test("a personal organization's purge reserves its root for the owner", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticateUsers(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const { organizationId, containerId } = asVerifiedContainerManifest(
     root.bundle,
   ).state;

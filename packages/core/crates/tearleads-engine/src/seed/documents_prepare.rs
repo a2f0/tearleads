@@ -4,7 +4,6 @@
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use loro::LoroDoc;
-use tearleads_client::persistence::calendar::is_valid_iso_calendar_date;
 use tearleads_client::projectors::RawFieldValue;
 
 use crate::crdt::document_shape::{
@@ -13,12 +12,15 @@ use crate::crdt::document_shape::{
 };
 
 use super::SeedError;
-use super::calendar_resolve::resolve_seed_calendar_document;
+use super::calendar_resolve::{
+    is_valid_relative_row_value, resolve_seed_calendar_additions, resolve_seed_calendar_document,
+};
 use super::deterministic::{derive_stable_document_id, seed_digest_bytes, seed_digest_str};
 use super::documents::{
-    AVATAR_PHOTO_FIELD, ContinuityFolder, ContinuityFolderFile, ContinuityFolderNote,
-    ContinuityGroup, ContinuityGroupMember, PendingFileAddition, PreparedAttachment, SeedDocument,
-    seed_file_document, seed_file_rows,
+    AVATAR_PHOTO_FIELD, ContinuityFolder, ContinuityFolderCalendar, ContinuityFolderFile,
+    ContinuityFolderNote, ContinuityGroup, ContinuityGroupMember, PendingFileAddition,
+    PreparedAttachment, SeedDocument, seed_file_document, seed_file_rows,
+    unslotted_seed_attachments,
 };
 use super::ordered_json::{OrderedFields, OrderedJson};
 use super::spec::{
@@ -38,12 +40,15 @@ fn map_continuity_folders(
         for (note_idx, note) in folder.notes.iter().enumerate() {
             notes.push(ContinuityFolderNote {
                 document: SeedDocument {
+                    id: note.id.clone(),
                     key: format!("{folder_prefix}/note/{note_idx}"),
                     kind: "note".to_owned(),
                     text: Some(note.text.clone()),
                     fields: None,
                     rows: None,
-                    attachments: Vec::new(),
+                    row_ids: Vec::new(),
+                    attachments: unslotted_seed_attachments(&note.attachments),
+                    favorite: note.favorite,
                     relative_dates: None,
                 },
                 additions: note.additions.clone(),
@@ -71,11 +76,16 @@ fn map_continuity_folders(
         }
         let mut calendars = Vec::with_capacity(folder.calendars.len());
         for (cal_idx, calendar) in folder.calendars.iter().enumerate() {
-            calendars.push(resolve_seed_calendar_document(
+            let document = resolve_seed_calendar_document(
                 calendar,
                 &format!("{folder_prefix}/calendar/{cal_idx}"),
                 reference_date,
-            )?);
+            )?;
+            let additions = resolve_seed_calendar_additions(calendar, reference_date)?;
+            calendars.push(ContinuityFolderCalendar {
+                document,
+                additions,
+            });
         }
         let children = map_continuity_folders(
             &folder.folders,
@@ -84,10 +94,14 @@ fn map_continuity_folders(
         )?;
         out.push(ContinuityFolder {
             name: folder.name.clone(),
+            icon: folder.icon.clone(),
+            favorite: folder.favorite,
             grants: folder.grants.clone(),
             notes,
             files,
             calendars,
+            linked_documents: folder.linked_documents.clone(),
+            primary_document: folder.primary_document.clone(),
             folders: children,
         });
     }
@@ -327,6 +341,29 @@ pub fn pending_file_addition(
     addition: &SeedFileAddition,
     later: &[SeedFileAddition],
 ) -> Option<PendingFileAddition> {
+    pending_file_addition_with_row_ids(
+        current_fields,
+        current_rows,
+        &StringSet::new(),
+        &[],
+        addition,
+        later,
+        &[],
+    )
+}
+
+/// Variant of [`pending_file_addition`] matching rows by deterministic
+/// `expected_row_ids` against `existing_row_ids`.
+#[must_use]
+pub fn pending_file_addition_with_row_ids(
+    current_fields: &StringMap<String>,
+    current_rows: &[StringMap<String>],
+    existing_row_ids: &StringSet,
+    expected_row_ids: &[String],
+    addition: &SeedFileAddition,
+    later: &[SeedFileAddition],
+    relative_row_keys: &[String],
+) -> Option<PendingFileAddition> {
     let mut fields = OrderedFields::new();
     if let Some(ref add_fields) = addition.fields {
         for (key, value) in add_fields.iter() {
@@ -344,21 +381,33 @@ pub fn pending_file_addition(
         }
     }
     let mut rows = Vec::new();
+    let mut row_indices = Vec::new();
     if let Some(ref add_rows) = addition.rows {
-        for row in add_rows {
-            let already_stored = current_rows.iter().any(|stored| {
-                row.iter()
-                    .all(|(cell, value)| stored.get(cell).map(String::as_str) == Some(value))
-            });
+        for (idx, row) in add_rows.iter().enumerate() {
+            let id_exists = expected_row_ids
+                .get(idx)
+                .is_some_and(|id| existing_row_ids.contains(id.as_str()));
+            // Relative-date rows deduplicate strictly by deterministic row ID.
+            let already_stored = id_exists
+                || (relative_row_keys.is_empty()
+                    && current_rows.iter().any(|stored| {
+                        row.iter()
+                            .all(|(c, v)| stored.get(c).map(String::as_str) == Some(v))
+                    }));
             if !already_stored {
                 rows.push(row.clone());
+                row_indices.push(idx);
             }
         }
     }
     if fields.is_empty() && rows.is_empty() {
         None
     } else {
-        Some(PendingFileAddition { fields, rows })
+        Some(PendingFileAddition {
+            fields,
+            rows,
+            row_indices,
+        })
     }
 }
 
@@ -400,27 +449,50 @@ pub fn founding_seed_matches(
     if stored_rows.len() != expected_rows.len() {
         return false;
     }
-    let dynamic_keys: StringSet = expected_document
+    let rel_keys = expected_document
         .relative_dates
         .as_ref()
-        .map(|r| tearleads_core::canonical::StringSet::from_iter(r.row_keys.iter().cloned()))
-        .unwrap_or_default();
+        .map_or(&[][..], |r| r.row_keys.as_slice());
     for (stored, expected) in stored_rows.iter().zip(expected_rows.iter()) {
-        if stored.fields.len() != expected.len() {
+        let exp_map = expected.to_string_map();
+        if !row_fields_match(&expected_document.kind, &stored.fields, &exp_map, rel_keys) {
             return false;
-        }
-        for (k, v) in expected.iter() {
-            let Some(actual) = stored.fields.get(k) else {
-                return false;
-            };
-            if dynamic_keys.contains(k) {
-                if !is_valid_iso_calendar_date(actual) {
-                    return false;
-                }
-            } else if actual != v {
-                return false;
-            }
         }
     }
     list_document_attachments(doc) == expected_intents
+}
+
+/// Compares one stored document row against its expected seed row, tolerating
+/// valid relative date representations for `relative_row_keys` and optional
+/// non-empty `assignee` on `todo_list` rows across `--roster` vs non-`--roster` runs.
+pub(super) fn row_fields_match(
+    doc_kind: &str,
+    actual: &StringMap<String>,
+    expected: &StringMap<String>,
+    relative_row_keys: &[String],
+) -> bool {
+    let allow_optional_assignee = doc_kind == "todo_list";
+    for (k, exp_v) in expected {
+        match actual.get(k) {
+            Some(act_v) => {
+                if relative_row_keys.iter().any(|rk| rk == k) {
+                    if !is_valid_relative_row_value(k, act_v) {
+                        return false;
+                    }
+                } else if act_v != exp_v {
+                    return false;
+                }
+            }
+            None if allow_optional_assignee && k == "assignee" && !exp_v.trim().is_empty() => {}
+            None => return false,
+        }
+    }
+    for (k, act_v) in actual {
+        if expected.get(k).is_none()
+            && !(allow_optional_assignee && k == "assignee" && !act_v.trim().is_empty())
+        {
+            return false;
+        }
+    }
+    true
 }

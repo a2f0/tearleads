@@ -5,6 +5,7 @@ import type {
 } from "./engineRemoteOrgWorkflowTypes";
 import type { EngineRemoteContainerMutationAuthorInput } from "./engineRemoteWorkflowTypes";
 import { encodeBase64 } from "./engineWasmCodec";
+import { createHashServiceClient } from "./generated/tearleads/core/v1/hash_client";
 import { createPqcClient } from "./index";
 import {
   createNativeCoreTransport,
@@ -22,7 +23,9 @@ export const [ORG_ID, USER_ID, GROUP_ID, CONTAINER_ID, HEX64_A] = [
   "a".repeat(64),
 ] as const;
 
-const pqc = createPqcClient(createNativeCoreTransport());
+const coreTransport = createNativeCoreTransport();
+const pqc = createPqcClient(coreTransport);
+const hash = createHashServiceClient(coreTransport);
 export const DSA_KEYS = pqc.mlDsa87Keygen({
   seed: new Uint8Array(32).fill(5),
 });
@@ -30,6 +33,10 @@ const kem = pqc.mlKem1024Keygen({ seed: new Uint8Array(64).fill(6) });
 export const SIG_PUB_B64 = encodeBase64(DSA_KEYS.publicKey);
 const SIG_SEC_B64 = encodeBase64(DSA_KEYS.secretKey);
 export const KEM_PUB_B64 = encodeBase64(kem.publicKey);
+const SIGNING_FINGERPRINT = Array.from(
+  hash.sha256({ data: DSA_KEYS.publicKey }).digest,
+  (b) => b.toString(16).padStart(2, "0"),
+).join("");
 
 export const AUTHOR: EngineRemoteContainerMutationAuthorInput = {
   organizationId: ORG_ID,
@@ -53,8 +60,8 @@ export const GROUP_COMMIT: EngineRemoteGroupCommitBaseInput = {
 
 export const SIGNER: EngineRemotePrincipalSignerInput = {
   deviceId: DEVICE_ID,
+  rootSigningKeyFingerprint: SIGNING_FINGERPRINT,
   signingPublicKeyBase64: SIG_PUB_B64,
-  signingSecretKeyBase64: SIG_SEC_B64,
   userId: USER_ID,
 };
 
@@ -85,6 +92,12 @@ export function openAuthedRemoteHost(): NativeEngineHost {
     loginWsTicket: { issuedAtMs: nowMs, ticket: "ws-cm-org" },
     token: "tok-cm-org",
     userId: USER_ID,
+  });
+  host.openIdentity({
+    encapsulationPublicKey: kem.publicKey,
+    encapsulationSecretKey: kem.secretKey,
+    signingPublicKey: DSA_KEYS.publicKey,
+    signingSecretKey: DSA_KEYS.secretKey,
   });
   host.syncInstallCredentials({
     author: AUTHOR,

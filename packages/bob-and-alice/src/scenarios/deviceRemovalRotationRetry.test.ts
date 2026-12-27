@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
   loadBuiltinGroupIds,
@@ -9,6 +10,10 @@ import { pairNewDevice } from "../harness/pairing";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 import type { User } from "../harness/worldTypes";
+
+keepPersistentDeviceBacking(
+  "restarts and reloads enrolled devices across retry rounds",
+);
 
 let world: World | null = null;
 afterEach(() => {

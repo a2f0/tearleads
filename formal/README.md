@@ -39,7 +39,7 @@ cryptographic verification, database constraints, or integration tests.
   [`lean/vectors/`](./lean/vectors/) replay `transparency.json` and
   `access.json` through both `cargo test` in `@tearleads/core` and
   `test:protocol-conformance` in `@tearleads/crypto`, and replay
-  `backup_anchors.json` (26 cases), `sync_adoption.json` (61 cases), and
+  `backup_anchors.json` (35 cases), `sync_adoption.json` (61 cases), and
   `sync_http_slots.json` (988 cases) directly through Rust in
   [`lean_backup_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs),
   [`lean_sync_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_sync_vectors.rs),
@@ -49,7 +49,7 @@ cryptographic verification, database constraints, or integration tests.
   ([`packages/core/crates/tearleads-fuzz/`](../packages/core/crates/tearleads-fuzz/))**
   verify production Rust trust-kernel, framing, date-math, checkpoint/epoch
   transition, and sync state-machine predicates directly without modeling
-  indirection. The 22 `#[kani::proof]` harnesses run under real CBMC in CI via
+  indirection. The 23 `#[kani::proof]` harnesses run under real CBMC in CI via
   [`.github/workflows/kani-and-fuzz.yml`](../.github/workflows/kani-and-fuzz.yml)
   (`Kani proofs`) whenever [`packages/core/`](../packages/core/) changes and on
   the nightly schedule; the same workflow runs `libFuzzer` nightly across all

@@ -16,9 +16,9 @@ use zeroize::Zeroizing;
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
-use crate::proto_remote_org::decode_remote_org_workflow_request;
+use crate::proto_remote_org::{DecodedRemoteOrgWorkflow, decode_remote_org_workflow_request};
 use crate::remote_tape::RemoteTapeSpec;
-use crate::tests_remote_auth_parse::{actor_with, sample_root_keys};
+use crate::tests_remote_auth_parse::{actor_with, sample_open_root_identity};
 use crate::tests_remote_container_proto::{HEX64_A, sample_author};
 use crate::tests_remote_org_proto::{decode_spec, org_req, sample_scope, sample_signer};
 
@@ -166,7 +166,7 @@ fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
         leave(|r| r.withdraw = true),
         leave(|r| r.actor = Some(RemoteDeviceActor::default())),
     ] {
-        let refused = decode_remote_org_workflow_request(&bad);
+        let refused = decode_remote_org_workflow_request(&bad, None);
         assert!(matches!(refused, Err(err) if err.code == ErrorCode::InvalidArgument));
     }
 }
@@ -216,7 +216,7 @@ fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
     cases.push(org_req(RemoteOrgWorkflowOperation::CreateGroup, |_| {}));
     for (index, case) in cases.iter().enumerate() {
         assert!(
-            matches!(decode_remote_org_workflow_request(case), Err(e) if e.code == ErrorCode::InvalidArgument),
+            matches!(decode_remote_org_workflow_request(case, None), Err(e) if e.code == ErrorCode::InvalidArgument),
             "case {index}"
         );
     }
@@ -224,23 +224,39 @@ fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
 
 #[test]
 fn org_decoder_preserves_rotation_fields() {
+    let open = sample_open_root_identity();
     let mut rot_req = org_req(RemoteOrgWorkflowOperation::FlushPersonalOrgRotation, |r| {
         r.organization_id = Some("org-1".to_owned());
         r.user_id = Some("u-1".to_owned());
     });
-    rot_req.root_signing_public_key = Some(vec![1; 4]);
-    rot_req.root_recovery_public_key = Some(vec![3; 4]);
+    rot_req.root_signing_public_key = Some(open.keys().signing_public_key.clone());
+    rot_req.root_recovery_public_key = Some(open.keys().recovery_public_key.clone());
     rot_req.actor = Some(actor_with(RemoteDeviceActorKind::Root, |a| {
-        a.root_keys = Some(sample_root_keys());
+        a.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
     }));
     rot_req.current_key_epoch = Some(2);
     rot_req.include_all_members = true;
-    let OrgWorkflowSpec::FlushPersonalOrgRotation(rot) = decode_spec(&rot_req) else {
+    let DecodedRemoteOrgWorkflow::Spec(spec) =
+        decode_remote_org_workflow_request(&rot_req, Some(&open)).unwrap()
+    else {
+        panic!("expected OrgWorkflowSpec");
+    };
+    let OrgWorkflowSpec::FlushPersonalOrgRotation(rot) = *spec else {
         panic!("expected FlushPersonalOrgRotation");
     };
     assert!(matches!(rot.actor, OwnedDeviceActor::Root(_)));
     assert_eq!(rot.explicit_current_key_epoch, Some(2));
     assert!(rot.include_all_members);
+
+    // Fails closed if open root identity is missing or public keys mismatch.
+    let mut bad_pub_req = rot_req.clone();
+    bad_pub_req.root_signing_public_key = Some(vec![9; 4]);
+    for (req, held) in [(&rot_req, None), (&bad_pub_req, Some(&open))] {
+        assert!(matches!(
+            decode_remote_org_workflow_request(req, held),
+            Err(err) if err.code == ErrorCode::InvalidArgument
+        ));
+    }
 }
 
 #[test]
@@ -287,7 +303,7 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
         }),
     ];
     for bad_org in bad_org_cases {
-        let Err(err) = decode_remote_org_workflow_request(&bad_org) else {
+        let Err(err) = decode_remote_org_workflow_request(&bad_org, None) else {
             panic!("expected invalid_argument for malformed org workflow");
         };
         assert_eq!(err.code, ErrorCode::InvalidArgument);
@@ -300,7 +316,7 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
             r.finalize_replacement = true;
             r.native_subscription_restore = true;
         });
-        let err = decode_remote_org_workflow_request(&restore_req).err();
+        let err = decode_remote_org_workflow_request(&restore_req, None).err();
         assert!(err.is_some_and(|err| err.message.contains("unavailable in this build")));
     }
 }
@@ -313,6 +329,6 @@ fn org_decoder_rejects_empty_optional_bytes() {
         r.replaces_organization_id = Some("org-old".to_owned());
         r.replacement_signer_public_key = Some(Vec::new());
     });
-    let refused = decode_remote_org_workflow_request(&bad);
+    let refused = decode_remote_org_workflow_request(&bad, None);
     assert!(matches!(refused, Err(err) if err.code == ErrorCode::InvalidArgument));
 }

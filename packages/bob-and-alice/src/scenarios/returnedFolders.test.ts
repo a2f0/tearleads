@@ -57,7 +57,7 @@ async function expectShown(
 test("folders that a device saw removed come back, whatever changed meanwhile", async () => {
   world = await World.create();
   const alice = await world.register("alice");
-  const bob = await world.register("bob");
+  const bob = await world.register("bob", { persistent: true });
   await world.addToOrganization(alice, bob);
   const hers = world.root(alice);
 

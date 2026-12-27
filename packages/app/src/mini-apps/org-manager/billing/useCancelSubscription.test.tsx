@@ -1,39 +1,25 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import * as LogProvider from "../../../providers/logging/LogProvider";
-import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
+import { afterEach, expect, mock, test } from "bun:test";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { createBillingSpyScope } from "../../../../test/helpers/org-manager/billingTestHarness";
 import { useCancelSubscription } from "./useCancelSubscription";
 
-const spies: { mockRestore: () => void }[] = [];
+const spyScope = createBillingSpyScope();
 
-/** Stubs the log actions and records every `logError` call. */
-function stubLog() {
-  const logged: [string | Error, unknown][] = [];
-  spies.push(
-    spyOn(LogProvider, "useLog").mockReturnValue({
-      log: () => undefined,
-      logError: (message, cause) => {
-        logged.push([message, cause]);
-      },
-    }),
-  );
-  return logged;
-}
-
-afterEach(() => {
-  cleanup();
-  while (spies.length > 0) {
-    spies.pop()?.mockRestore();
-  }
-});
+afterEach(() => spyScope.restore());
 
 function stubCancel(cancelStripeSubscription: unknown) {
-  stubLog();
-  spies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations: { cancelStripeSubscription },
-    } as never),
-  );
+  return spyScope.stubOrganizations({ cancelStripeSubscription });
+}
+
+async function confirmCancellation(
+  cancelStripeSubscription: unknown,
+  refresh: () => Promise<void> = () => Promise.resolve(),
+) {
+  const logged = stubCancel(cancelStripeSubscription);
+  const { result } = renderHook(() => useCancelSubscription({ refresh }));
+  act(() => result.current.ask());
+  await act(async () => result.current.confirm());
+  return { logged, result };
 }
 
 test("cancelling takes two steps so one click cannot end a paid service", async () => {
@@ -76,11 +62,10 @@ test("a scheduled cancellation re-reads billing rather than assuming", async () 
   // Access continues to period end, so `canSync` does NOT flip here — the
   // panel has to re-read to show what actually changed.
   const refresh = mock(() => Promise.resolve());
-  stubCancel(() => Promise.resolve({ cancelAt: 1893456000 }));
-  const { result } = renderHook(() => useCancelSubscription({ refresh }));
-
-  act(() => result.current.ask());
-  await act(async () => result.current.confirm());
+  await confirmCancellation(
+    () => Promise.resolve({ cancelAt: 1893456000 }),
+    refresh,
+  );
 
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 });
@@ -88,20 +73,9 @@ test("a scheduled cancellation re-reads billing rather than assuming", async () 
 test("a failed cancellation keeps the confirm step and surfaces the error", async () => {
   // Returning to idle would look like the click was lost.
   const failure = new Error("500");
-  const logged = stubLog();
-  spies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations: {
-        cancelStripeSubscription: () => Promise.reject(failure),
-      },
-    } as never),
+  const { logged, result } = await confirmCancellation(() =>
+    Promise.reject(failure),
   );
-  const { result } = renderHook(() =>
-    useCancelSubscription({ refresh: () => Promise.resolve() }),
-  );
-
-  act(() => result.current.ask());
-  await act(async () => result.current.confirm());
 
   await waitFor(() => expect(result.current.error).not.toBeNull());
   expect(result.current.phase.kind).toBe("confirming");
@@ -112,13 +86,7 @@ test("a failed cancellation keeps the confirm step and surfaces the error", asyn
 test("nothing cancellable reads as a failure, not a silent no-op", async () => {
   // A null result is a 404 or an unconfigured integration. The admin cannot
   // act on the difference, but a silent return to idle would look broken.
-  stubCancel(() => Promise.resolve(null));
-  const { result } = renderHook(() =>
-    useCancelSubscription({ refresh: () => Promise.resolve() }),
-  );
-
-  act(() => result.current.ask());
-  await act(async () => result.current.confirm());
+  const { result } = await confirmCancellation(() => Promise.resolve(null));
 
   await waitFor(() => expect(result.current.error).not.toBeNull());
   expect(result.current.phase.kind).toBe("confirming");
@@ -129,19 +97,10 @@ test("a refresh failure after a successful cancel is not reported as a failure",
   // GET) must not revert to the confirm step and show "Could not cancel".
   const readFailure = new Error("read failed");
   const refresh = mock(() => Promise.reject(readFailure));
-  const logged = stubLog();
-  spies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations: {
-        cancelStripeSubscription: () =>
-          Promise.resolve({ cancelAt: 1893456000 }),
-      },
-    } as never),
+  const { logged, result } = await confirmCancellation(
+    () => Promise.resolve({ cancelAt: 1893456000 }),
+    refresh,
   );
-  const { result } = renderHook(() => useCancelSubscription({ refresh }));
-
-  act(() => result.current.ask());
-  await act(async () => result.current.confirm());
 
   await waitFor(() => expect(result.current.phase.kind).toBe("scheduled"));
   expect(result.current.error).toBeNull();
@@ -154,13 +113,9 @@ test("a refresh failure after a successful cancel is not reported as a failure",
 });
 
 test("the scheduled phase carries the period-end date for display", async () => {
-  stubCancel(() => Promise.resolve({ cancelAt: 1893456000 }));
-  const { result } = renderHook(() =>
-    useCancelSubscription({ refresh: () => Promise.resolve() }),
+  const { result } = await confirmCancellation(() =>
+    Promise.resolve({ cancelAt: 1893456000 }),
   );
-
-  act(() => result.current.ask());
-  await act(async () => result.current.confirm());
 
   await waitFor(() => expect(result.current.phase.kind).toBe("scheduled"));
   const { phase } = result.current;

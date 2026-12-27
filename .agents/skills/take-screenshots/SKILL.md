@@ -23,8 +23,10 @@ runs until `--apply`; `--json` gives agents the report.
 - From any clone: `agent-tool screenshots <command>` covers that repository.
 - From a matrix workspace: `agent-tool screenshots <command> [checkout...]`;
   with no names it covers every checkout that captures.
-- If the pinned agent-tool predates these commands, run
-  `bunx --bun @a2f0/agent-tool@latest screenshots <command>`.
+- If the checkout's pinned agent-tool predates these commands, run the
+  workspace's pinned `agent-tool` or update the repository's
+  `@a2f0/agent-tool` pin first rather than running an unpinned `@latest`
+  package.
 
 | Command | Does |
 | --- | --- |

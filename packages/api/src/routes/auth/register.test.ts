@@ -6,15 +6,12 @@ import {
   organizations,
   users,
 } from "@tearleads/api-shared/schema";
-import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
+import { toFingerprint } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { submitRegistration } from "../../../test/helpers/api";
+import { registerFreshKeys } from "../../../test/helpers/auth/registrationFixtures";
 import { get } from "../../adapters/keyValueStore";
 import { listOrganizationContainerGrantRows } from "../../workflows/organizations/containerGrants";
 
@@ -23,19 +20,8 @@ function decodeKey(value: string): number[] {
 }
 
 test("POST /auth/register keeps the signing key out of the key/value store", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const fingerprint = await toFingerprint(signingPublicKey);
+  const { body, fingerprint } = await registerFreshKeys();
 
-  const res = await submitRegistration(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
-
-  expect(res.status).toBe(200);
-  const body = await res.json();
   expect(typeof body.userId).toBe("string");
   expect(body.userId.length).toBeGreaterThan(0);
   expect(typeof body.rootMetadataDocumentId).toBe("string");
@@ -48,18 +34,8 @@ test("POST /auth/register keeps the signing key out of the key/value store", asy
 });
 
 test("POST /auth/register creates a user with the source IP", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const fingerprint = await toFingerprint(signingPublicKey);
-
-  const res = await submitRegistration(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
-  expect(res.status).toBe(200);
-  const body = await res.json();
+  const { body, fingerprint, publicKey, signingPublicKey } =
+    await registerFreshKeys();
 
   const [user] = await db.select().from(users).where(eq(users.id, body.userId));
 
@@ -71,17 +47,7 @@ test("POST /auth/register creates a user with the source IP", async () => {
 });
 
 test("POST /auth/register creates reserved admin and member groups in postgres", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-
-  const res = await submitRegistration(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
-  expect(res.status).toBe(200);
-  const body = await res.json();
+  const { body } = await registerFreshKeys();
 
   const [organization] = await db
     .select({
@@ -120,17 +86,7 @@ test("POST /auth/register creates reserved admin and member groups in postgres",
 });
 
 test("POST /auth/register marks the bootstrap admin grant as built-in", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-
-  const res = await submitRegistration(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
-  expect(res.status).toBe(200);
-  const body = await res.json();
+  const { body } = await registerFreshKeys();
 
   const [organization] = await db
     .select({
@@ -165,16 +121,8 @@ test("POST /auth/register marks the bootstrap admin grant as built-in", async ()
 });
 
 test("POST /auth/register returns 409 when key already exists", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-
-  const first = await submitRegistration(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
-  expect(first.status).toBe(200);
+  const { publicKey, signingPrivateKey, signingPublicKey } =
+    await registerFreshKeys();
 
   const second = await submitRegistration(
     signingPublicKey,
@@ -188,10 +136,6 @@ test("POST /auth/register returns 409 when key already exists", async () => {
 });
 
 test("POST /auth/register rolls back organization and container rows on duplicate fingerprint", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-
   const countOrganizations = async () =>
     (await db.select().from(organizations)).length;
   const countContainers = async () =>
@@ -200,12 +144,8 @@ test("POST /auth/register rolls back organization and container rows on duplicat
   const organizationsBefore = await countOrganizations();
   const containersBefore = await countContainers();
 
-  const first = await submitRegistration(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
-  expect(first.status).toBe(200);
+  const { publicKey, signingPrivateKey, signingPublicKey } =
+    await registerFreshKeys();
 
   const organizationsAfterFirst = await countOrganizations();
   const containersAfterFirst = await countContainers();

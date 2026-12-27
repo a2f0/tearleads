@@ -18,6 +18,7 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "queryCalendarDetailed",
   "listCalendarSources",
   "listPendingWrites",
+  "loadDocumentSyncState",
   "confirmHeldPlace",
   "dismissLocalSyncNotice",
   "getBlobThumbnail",
@@ -179,11 +180,13 @@ function isValidConfirmHeldPlaceInput(value: unknown): boolean {
 }
 
 function isValidOrganizationRootInput(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  const rootSigningPublicKey = prop(value, "rootSigningPublicKey");
   return (
-    isPlainRecord(value) &&
     isNonEmptyString(prop(value, "identityTrustDomain")) &&
     isNullableStr(prop(value, "organizationId")) &&
-    isNullableStr(prop(value, "ownerUserId"))
+    isNullableStr(prop(value, "ownerUserId")) &&
+    (rootSigningPublicKey === undefined || isNullableStr(rootSigningPublicKey))
   );
 }
 
@@ -321,6 +324,7 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
     (obj) =>
       isOptPosInt(prop(obj, "limit")) && isOptBool(prop(obj, "withLeavers")),
   ],
+  ["loadDocumentSyncState", (obj) => isNonEmptyString(prop(obj, "localId"))],
   [
     "confirmHeldPlace",
     (obj) => isValidConfirmHeldPlaceInput(prop(obj, "input")),

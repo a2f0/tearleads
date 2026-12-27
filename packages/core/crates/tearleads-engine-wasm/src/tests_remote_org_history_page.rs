@@ -56,7 +56,7 @@ fn the_decoder_reads_the_page() {
 #[test]
 fn the_decoder_refuses_an_unpinned_page() {
     let unpinned = page_request(|r| r.pinned_state_hash = None);
-    let Err(err) = decode_remote_org_workflow_request(&unpinned) else {
+    let Err(err) = decode_remote_org_workflow_request(&unpinned, None) else {
         panic!("expected invalid_argument");
     };
     assert_eq!(err.code, ErrorCode::InvalidArgument);

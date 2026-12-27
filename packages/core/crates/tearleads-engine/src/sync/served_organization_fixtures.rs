@@ -24,23 +24,29 @@ use crate::crdt::{
     create_document_with_peer_id, encode_base64, export_updates_since, import_update_slice,
 };
 use crate::sync::SyncError;
+use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::crypto_records::{DocumentUpdateRecordMeta, decrypt_document_loro_update};
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::hex_lower;
-use crate::sync::mutations::ContainerCreatePlan;
+use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
+use crate::sync::step_recipient_refresh_user_tests::{answer, target_of};
 use crate::sync::step_repair_stale_tests::lane_of;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, share_container_with_writer,
 };
-use crate::sync_container_test_helpers::{
-    SplitMixRng, UserActor, make_root_plan, signer_keys_for, status_resp,
-};
+use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan, signer_keys_for};
+use crate::sync_device_chain_tests::{DeviceChainFixture, device_chain_fixture_for};
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
+use zeroize::Zeroizing;
 
 pub(in crate::sync) const NOW: &str = "2026-04-01T00:00:00.000Z";
-pub(in crate::sync) const STRANGER: &str = "stranger";
+pub(in crate::sync) const STRANGER: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+
+fn stranger_device_chain() -> DeviceChainFixture {
+    device_chain_fixture_for(STRANGER, 0x33)
+}
 
 /// A session that knows no key but the actor's own.
 pub(in crate::sync) fn lane_alone(actor: &UserActor) -> DefaultSyncLaneExecutor {
@@ -53,13 +59,14 @@ pub(in crate::sync) fn lane_alone(actor: &UserActor) -> DefaultSyncLaneExecutor 
 
 /// What the server says of the stranger when the engine asks.
 pub(in crate::sync) fn identity_of(stranger: &UserActor) -> Value {
-    let (author, target) = (&stranger.author, &stranger.target);
+    let chain = stranger_device_chain();
+    let (author, rec_pk) = (&stranger.author, &chain.root_rec_pk);
     json!({
         "userId": STRANGER,
         "signingPublicKey": encode_canonical_base64(&author.signer_public_key),
         "signingKeyFingerprint": hex_lower(&sha256_bytes(&author.signer_public_key)),
-        "encapsulationPublicKey": encode_canonical_base64(&target.public_key),
-        "encapsulationKeyFingerprint": target.key_fingerprint,
+        "encapsulationPublicKey": encode_canonical_base64(rec_pk),
+        "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(rec_pk)),
     })
 }
 
@@ -69,11 +76,14 @@ pub(in crate::sync) fn answer_for_stranger(
     folder: &Value,
     req: &HttpRequest,
 ) -> Option<HttpResponse> {
-    if req.url.ends_with("/auth/user-identity/stranger") {
+    if req
+        .url
+        .ends_with(&format!("/auth/user-identity/{STRANGER}"))
+    {
         return Some(json_resp(200, identity));
     }
-    if req.url.contains("/auth/device-states/stranger") {
-        return Some(status_resp(404, &json!({ "error": "no devices" })));
+    if req.url.contains(&format!("/auth/device-states/{STRANGER}")) {
+        return answer(&stranger_device_chain(), false, req);
     }
     req.url
         .ends_with("/containers/writer-projections/query")
@@ -108,7 +118,19 @@ pub(in crate::sync) fn root_of_stranger(
 ) -> (UserActor, UserActor, ContainerCreatePlan, Value) {
     let mut rng = TestRng(41);
     let alice = UserActor::new(&mut rng, home, "alice", "dev-a");
-    let stranger = UserActor::new(&mut rng, organization_id, STRANGER, "root");
+    let chain = stranger_device_chain();
+    let stranger_enc = derive_user_encryption_key_pair(&chain.ep1_secret).unwrap();
+    let stranger = UserActor {
+        author: ContainerMutationAuthor {
+            organization_id: organization_id.to_owned(),
+            signer_user_id: STRANGER.to_owned(),
+            signer_device_id: "root".to_owned(),
+            signer_public_key: chain.root_sign_pk.clone(),
+            signer_secret_key: Zeroizing::new(chain.root_sign_priv.clone()),
+        },
+        target: target_of(&chain),
+        kem_sk: stranger_enc.secret_key,
+    };
     let made = make_root_plan(&mut rng, organization_id, folder_id, &stranger);
     let (served, _) = share_container_with_writer(
         &mut SplitMixRng(0xF0E),

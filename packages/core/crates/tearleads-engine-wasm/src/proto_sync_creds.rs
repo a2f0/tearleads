@@ -21,8 +21,13 @@ use crate::commands_sync_creds::{
     SyncAuthorInputCore, SyncInstallCredentialsCoreInput, install_credentials_core,
 };
 use crate::host_bridge::EngineHostCallbacks;
-use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError, require_non_empty};
-use crate::proto_remote_auth_shared::opt_string;
+use crate::proto_dispatch::{
+    EngineDispatchCtx, EngineProtoError, require_non_empty, require_opt_non_empty,
+};
+use crate::proto_identity::InstalledRootIdentity;
+use crate::proto_remote_auth_shared::{
+    opt_string, resolve_open_root_identity, verify_root_matches_signing_public_key,
+};
 use crate::proto_sync_helpers::{SYNC_LIFECYCLE_SLICES, encode_current_status};
 
 pub(crate) fn handle_install_credentials<H: EngineHostCallbacks>(
@@ -34,7 +39,7 @@ pub(crate) fn handle_install_credentials<H: EngineHostCallbacks>(
         let status = encode_current_status(ctx.state, &[], None)?;
         return Ok(SyncInstallCredentialsResponse { status });
     }
-    let input = decode_install_credentials_request(request)?;
+    let input = decode_install_credentials_request(request, ctx.state.open_root_identity())?;
     let effects = install_credentials_core(ctx.host, ctx.state, input)
         .map_err(EngineProtoError::from_cmd_err)?;
     let status = encode_current_status(ctx.state, &effects, None)?;
@@ -42,26 +47,41 @@ pub(crate) fn handle_install_credentials<H: EngineHostCallbacks>(
     Ok(SyncInstallCredentialsResponse { status })
 }
 
-fn decode_caller_keys_proto(keys: Option<&SyncCallerUnwrapKeys>) -> CallerUnwrapKeys {
+fn decode_caller_keys_proto(
+    keys: Option<&SyncCallerUnwrapKeys>,
+    open_root_identity: Option<&InstalledRootIdentity>,
+) -> Result<CallerUnwrapKeys, EngineProtoError> {
     let Some(keys) = keys else {
-        return CallerUnwrapKeys::default();
+        return Ok(CallerUnwrapKeys::default());
     };
     let mut user_map = StringMap::new();
     for (fp, bytes) in &keys.user_secret_keys_by_fingerprint {
         user_map.insert(fp.clone(), Zeroizing::new(bytes.clone()));
     }
+    if keys.use_open_root_identity {
+        let fp = require_opt_non_empty(
+            keys.root_signing_key_fingerprint.as_deref(),
+            "callerKeys.rootSigningKeyFingerprint",
+        )?;
+        let open = resolve_open_root_identity(open_root_identity, fp, "callerKeys")?;
+        user_map.insert(
+            open.encapsulation_fingerprint().to_owned(),
+            open.keys().recovery_secret_key.clone(),
+        );
+    }
     let mut group_map = StringMap::new();
     for (epoch_id, bytes) in &keys.group_secret_keys_by_epoch_id {
         group_map.insert(epoch_id.clone(), Zeroizing::new(bytes.clone()));
     }
-    CallerUnwrapKeys {
+    Ok(CallerUnwrapKeys {
         user_secret_keys_by_fingerprint: user_map,
         group_secret_keys_by_epoch_id: group_map,
-    }
+    })
 }
 
 pub(crate) fn decode_author_proto(
     author: Option<&SyncAuthorCredentials>,
+    open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<SyncAuthorInputCore, EngineProtoError> {
     let Some(a) = author else {
         return Err(EngineProtoError::invalid_argument(
@@ -70,6 +90,11 @@ pub(crate) fn decode_author_proto(
     };
     let organization_id = require_non_empty(&a.organization_id, "organizationId")?.to_owned();
     let signer_user_id = require_non_empty(&a.signer_user_id, "signerUserId")?.to_owned();
+    if a.use_enrolled_device_signer && a.use_open_root_identity {
+        return Err(EngineProtoError::invalid_argument(
+            "cannot set both 'useEnrolledDeviceSigner' and 'useOpenRootIdentity'",
+        ));
+    }
     if a.use_enrolled_device_signer {
         return Ok(SyncAuthorInputCore::Enrolled {
             organization_id,
@@ -82,6 +107,28 @@ pub(crate) fn decode_author_proto(
         "signerDeviceId",
     )?
     .to_owned();
+    if a.use_open_root_identity {
+        if a.signer_secret_key.is_some() {
+            return Err(EngineProtoError::invalid_argument(
+                "cannot set 'signerSecretKey' with 'useOpenRootIdentity'",
+            ));
+        }
+        let fp = require_opt_non_empty(
+            a.root_signing_key_fingerprint.as_deref(),
+            "author.rootSigningKeyFingerprint",
+        )?;
+        let open = resolve_open_root_identity(open_root_identity, fp, "author")?;
+        if let Some(pk) = a.signer_public_key.as_ref() {
+            verify_root_matches_signing_public_key(open.keys(), pk)?;
+        }
+        return Ok(SyncAuthorInputCore::Explicit(ContainerMutationAuthor {
+            organization_id,
+            signer_user_id,
+            signer_device_id,
+            signer_public_key: open.keys().signing_public_key.clone(),
+            signer_secret_key: open.keys().signing_secret_key.clone(),
+        }));
+    }
     let signer_public_key = a
         .signer_public_key
         .as_ref()
@@ -233,12 +280,13 @@ pub(crate) fn decode_known_keks_proto<S: std::hash::BuildHasher>(
 
 pub(crate) fn decode_install_credentials_request(
     request: &SyncInstallCredentialsRequest,
+    open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<SyncInstallCredentialsCoreInput, EngineProtoError> {
     let runtime_peer_seed =
         require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?.to_owned();
     Ok(SyncInstallCredentialsCoreInput {
-        author: decode_author_proto(request.author.as_ref())?,
-        caller_keys: decode_caller_keys_proto(request.caller_keys.as_ref()),
+        author: decode_author_proto(request.author.as_ref(), open_root_identity)?,
+        caller_keys: decode_caller_keys_proto(request.caller_keys.as_ref(), open_root_identity)?,
         user_targets: decode_user_targets_proto(&request.user_targets)?,
         group_policies: decode_group_policies_proto(&request.group_policies)?,
         signer_public_keys: decode_signer_public_keys_proto(&request.signer_public_keys)?,

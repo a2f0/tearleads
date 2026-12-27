@@ -1,6 +1,10 @@
-import { mock } from "bun:test";
+import { expect, mock } from "bun:test";
 import { resolve } from "node:path";
 import type { PurchasesPackage } from "@revenuecat/purchases-capacitor";
+import {
+  PurchaseProviderStalledError,
+  PurchasesUnavailableError,
+} from "@tearleads/client-sdk";
 
 export const fixture: {
   cachedPurchases: unknown;
@@ -265,6 +269,69 @@ export function purchaseSync(packageId = "monthly", abortSignal?: AbortSignal) {
     packageId,
     ...(abortSignal ? { abortSignal } : {}),
   });
+}
+
+export async function expectBridgeInvalidRejection(
+  expectedCause: unknown,
+  packageId = "monthly",
+): Promise<void> {
+  const error = await purchaseSync(packageId).catch(
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(PurchasesUnavailableError);
+  expect(error).toMatchObject({
+    cause: expectedCause,
+    code: "bridge-invalid",
+  });
+}
+
+export async function expectTimedOutPurchase(
+  operationTimeoutMs = 5,
+  packageId = "monthly",
+): Promise<void> {
+  await expect(
+    createCapacitorPurchases({ operationTimeoutMs }).purchaseSync({
+      organizationId: "org-1",
+      packageId,
+    }),
+  ).rejects.toBeInstanceOf(PurchaseProviderStalledError);
+}
+
+function activeSyncCustomerInfo(
+  productIdentifier: string,
+  store: "APP_STORE" | "PLAY_STORE",
+) {
+  return {
+    entitlements: {
+      active: {
+        sync: { productIdentifier, store },
+      },
+    },
+  };
+}
+
+export function setupPlatformPurchases(
+  platform: "android" | "ios",
+  packages: PurchasesPackage[],
+  activeSubscription?: {
+    readonly productIdentifier: string;
+    readonly store: "APP_STORE" | "PLAY_STORE";
+  },
+): void {
+  setEnv(
+    platform === "android"
+      ? "VITE_REVENUECAT_ANDROID_API_KEY"
+      : "VITE_REVENUECAT_IOS_API_KEY",
+    platform === "android" ? "android-key" : "ios-key",
+  );
+  fixture.platform = platform;
+  fixture.packages = packages;
+  if (activeSubscription) {
+    fixture.customerInfo = activeSyncCustomerInfo(
+      activeSubscription.productIdentifier,
+      activeSubscription.store,
+    );
+  }
 }
 
 const ENV_KEYS = [

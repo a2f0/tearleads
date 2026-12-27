@@ -1,16 +1,9 @@
 import { expect, test } from "bun:test";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
-import { createVerifiedDocumentAccessEvent } from "../access/accessEvent.testFixtures";
-import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
-import {
-  createVerifiedContainerKekStateFixture,
-  deriveRequiredDocumentKekTargets,
-} from "../containerKek/containerKek.testFixtures";
-import { fixtureContainerKekMaterialId } from "../containerKek/containerKekMaterial.testFixtures";
+import { userGrant } from "../containerAccess/containerAccessScenario.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
-import { createDocumentLinkSetManifestFixture } from "../documentAccess/documentLinkSetManifest.testFixtures";
 import {
   CONTENT_RECORD_ENCRYPTION_SUITE,
   computeContentRecordNonceDomainHash,
@@ -18,7 +11,7 @@ import {
   signWriteHeader,
   verifyWriteHeader,
 } from "../index";
-import { createWriteHeaderFixture } from "./writeHeader.testFixtures";
+import { createDocumentWriteScenario } from "./writeHeaderScenario.testFixtures";
 
 test("write headers are signed, hashed, and verified against expected targets", async () => {
   const signing = generateSigningSeedAndKeyPair();
@@ -111,98 +104,35 @@ test("write headers prove document write access through committed targets", asyn
   const readerSigning = generateSigningSeedAndKeyPair();
   const writerUserId = "writer-user";
   const readerUserId = "reader-user";
-  const organizationId = "organization-write-proof";
-  const documentId = "document-write-proof";
-  const container = await createContainerManifestFixture({
-    containerId: "container-write-proof",
-    containerKeyEpochId: await fixtureContainerKekMaterialId(
-      "container-write-proof-key-1",
-      "container-write-proof",
-    ),
-    directGrants: [
+  const scenario = await createDocumentWriteScenario({
+    organizationId: "organization-write-proof",
+    documentId: "document-write-proof",
+    containers: [
       {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-      {
-        subjectType: "user",
-        subjectId: readerUserId,
-        accessLevel: "read",
+        containerId: "container-write-proof",
+        keyMaterialLabel: "container-write-proof-key-1",
+        directGrants: [
+          userGrant(writerUserId, "write"),
+          userGrant(readerUserId, "read"),
+        ],
       },
     ],
-    organizationId,
-  });
-  const documentEvent = await createVerifiedDocumentAccessEvent({
-    body: {
-      blobRewraps: [],
-      eventType: "document.link",
-      containerId: container.state.containerId,
-      containerManifestHash: container.manifestHash,
-    },
-    dependencyManifestHashes: [container.manifestHash],
-    objectId: documentId,
-    organizationId,
-    previousManifestHash: null,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const documentManifest = await createDocumentLinkSetManifestFixture({
-    documentId,
-    event: documentEvent,
-    linkedContainerIds: [container.state.containerId],
-    organizationId,
-  });
-  const documentKekTargets = await deriveRequiredDocumentKekTargets({
-    containerKekStates: [
-      await createVerifiedContainerKekStateFixture({
-        manifest: container,
-        recipientUserId: writerUserId,
-        recipientUserIds: [writerUserId, readerUserId],
-      }),
-    ],
-    documentManifest,
-    linkedContainerManifests: [container],
-  });
-  const writerHeader = await createWriteHeaderFixture({
-    dependencyManifestHashes: [container.manifestHash],
-    accessManifestHash: documentManifest.manifestHash,
-    objectId: documentId,
-    organizationId,
-    signing: writerSigning,
-    targetHash: documentKekTargets.documentKeyTargetHash,
     writerUserId,
+    writerSigning,
+    recipientUserIds: [writerUserId, readerUserId],
   });
 
-  const verifiedWriter = await verifyWriteHeader({
-    documentAuthorization: {
-      authorizingContainerPaths: [[container]],
-      documentKekTargets,
-      documentManifest,
-    },
-    header: writerHeader,
-    writerPublicKey: writerSigning.signingPublicKey,
-  });
+  const writerHeader = await scenario.signHeader();
+  const verifiedWriter = await scenario.verifyHeader({ header: writerHeader });
   expect(verifiedWriter.ok).toBe(true);
 
-  const readerHeader = await createWriteHeaderFixture({
-    dependencyManifestHashes: [container.manifestHash],
-    accessManifestHash: documentManifest.manifestHash,
+  const readerHeader = await scenario.signHeader({
     contentRecordId: "22222222-2222-4222-8222-222222222222",
-    objectId: documentId,
-    organizationId,
     signing: readerSigning,
-    targetHash: documentKekTargets.documentKeyTargetHash,
     writerUserId: readerUserId,
   });
-
   expectVerificationError(
-    await verifyWriteHeader({
-      documentAuthorization: {
-        authorizingContainerPaths: [[container]],
-        documentKekTargets,
-        documentManifest,
-      },
+    await scenario.verifyHeader({
       header: readerHeader,
       writerPublicKey: readerSigning.signingPublicKey,
     }),

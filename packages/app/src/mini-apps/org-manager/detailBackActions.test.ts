@@ -7,60 +7,47 @@ const NONE = {
   hasSelectedUser: false,
 } as const;
 
-test("roster detail back surfaces with or without history (roster selection is not routed)", () => {
-  const noHistory = resolveOrgManagerDetailBackVisibility({
+test.each([
+  {
+    description:
+      "roster detail back surfaces with or without history (roster selection is not routed)",
+    flag: "showRosterDetailBackAction" as const,
+    selection: { hasSelectedUser: true },
+    view: "directory" as const,
+    withHistory: true,
+  },
+  {
+    // Registering where the host can go back would turn its history pop into a
+    // route push, and Back would alternate between the group and its list.
+    description: "group detail back surfaces only with no history to pop",
+    flag: "showGroupDetailBackAction" as const,
+    selection: { hasSelectedGroup: true },
+    view: "groups" as const,
+    withHistory: false,
+  },
+  {
+    description: "grant detail back surfaces only with no history to pop",
+    flag: "showGrantDetailBackAction" as const,
+    selection: { hasSelectedGrant: true },
+    view: "grants" as const,
+    withHistory: false,
+  },
+])("$description", ({ flag, selection, view, withHistory }) => {
+  const withoutHistory = resolveOrgManagerDetailBackVisibility({
     ...NONE,
-    hasSelectedUser: true,
+    ...selection,
     historyCanGoBack: false,
-    view: "directory",
+    view,
   });
-  const withHistory = resolveOrgManagerDetailBackVisibility({
+  const afterHistory = resolveOrgManagerDetailBackVisibility({
     ...NONE,
-    hasSelectedUser: true,
+    ...selection,
     historyCanGoBack: true,
-    view: "directory",
+    view,
   });
 
-  expect(noHistory.showRosterDetailBackAction).toBe(true);
-  expect(withHistory.showRosterDetailBackAction).toBe(true);
-});
-
-test("group detail back surfaces only with no history to pop", () => {
-  const noHistory = resolveOrgManagerDetailBackVisibility({
-    ...NONE,
-    hasSelectedGroup: true,
-    historyCanGoBack: false,
-    view: "groups",
-  });
-  const withHistory = resolveOrgManagerDetailBackVisibility({
-    ...NONE,
-    hasSelectedGroup: true,
-    historyCanGoBack: true,
-    view: "groups",
-  });
-
-  expect(noHistory.showGroupDetailBackAction).toBe(true);
-  // Registering where the host can go back would turn its history pop into a
-  // route push, and Back would alternate between the group and its list.
-  expect(withHistory.showGroupDetailBackAction).toBe(false);
-});
-
-test("grant detail back surfaces only with no history to pop", () => {
-  const noHistory = resolveOrgManagerDetailBackVisibility({
-    ...NONE,
-    hasSelectedGrant: true,
-    historyCanGoBack: false,
-    view: "grants",
-  });
-  const withHistory = resolveOrgManagerDetailBackVisibility({
-    ...NONE,
-    hasSelectedGrant: true,
-    historyCanGoBack: true,
-    view: "grants",
-  });
-
-  expect(noHistory.showGrantDetailBackAction).toBe(true);
-  expect(withHistory.showGrantDetailBackAction).toBe(false);
+  expect(withoutHistory[flag]).toBe(true);
+  expect(afterHistory[flag]).toBe(withHistory);
 });
 
 test("no back action without a selection", () => {

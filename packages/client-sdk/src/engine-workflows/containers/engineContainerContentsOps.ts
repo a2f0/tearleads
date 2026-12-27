@@ -1,4 +1,5 @@
 import type { ContainerContentsStore, ContainerNode } from "../../client";
+import { isSameRootIdentityKeys } from "../auth/engineOpenIdentity";
 import { waitForHttpSlotFree } from "../engineRemoteWorkflowMatch";
 import { shareFailureReason } from "../engineShareFailure";
 import {
@@ -289,13 +290,17 @@ function createEngineContainerDeleteAndShareOps(
   ): Promise<boolean> => {
     const organizationId = resolveOrgId(containerId);
     if (!organizationId) return false;
+    const runtime = ctx.getRuntime();
+    const isIdentityCurrent = () =>
+      isSameRootIdentityKeys(runtime.crypto, ctx.getRuntime().crypto);
     try {
       return await run({
         apiBaseUrl: ctx.getApiBaseUrl(),
         client: ctx.client,
         containerId,
+        isIdentityCurrent,
         organizationId,
-        runtime: ctx.getRuntime(),
+        runtime,
       });
     } catch (error) {
       if (shareFailureReason(error)) throw error;

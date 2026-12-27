@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { TEST_SHARED_KEY_ROTATION_TIMING } from "../harness/engineDeviceSdk";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
   loadBuiltinGroupIds,
@@ -11,6 +12,10 @@ import { letADayPassSinceKeyLooks } from "../harness/sharedRotationRuns";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 import type { User } from "../harness/worldTypes";
+
+keepPersistentDeviceBacking(
+  "restarts devices and reads/updates key-look rows via SQL",
+);
 
 const LINK_ORIGIN = "https://app.example.test";
 

@@ -12,6 +12,10 @@ import {
   within,
 } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
+import {
+  createDisabledRosterUserFixture,
+  createUserDetailFixture,
+} from "../../../../test/helpers/org-manager/directoryFixtures";
 import { installProfileEditorHost } from "../../../../test/helpers/org-manager/profileEditorHarness";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import type { NamedUserDetail } from "../grants/namedGrants";
@@ -35,32 +39,8 @@ afterEach(() => {
   closeSdkHost();
 });
 
-const rosterUser: NamedUserDetail["user"] = {
-  createdAt: "2026-05-20T12:00:00.000Z",
-  disabledAt: "2026-05-24T12:00:00.000Z",
-  disabledByUserId: "550e8400-e29b-41d4-a716-446655440002",
-  twoFactorRequired: false,
-  encapsulationKeyFingerprint: "encapsulation-fingerprint",
-  isPersonalOrganizationOwner: false,
-  isSelf: false,
-  joinedAt: "2026-05-20T12:00:00.000Z",
-  leaveRequest: null,
-  profileDocumentId: "550e8400-e29b-41d4-a716-446655440001",
-  signingKeyFingerprint: "signing-fingerprint",
-  status: "disabled",
-  updatedAt: "2026-05-24T12:00:00.000Z",
-  userId: "550e8400-e29b-41d4-a716-446655440000",
-};
-
-const detail: NamedUserDetail = {
-  grants: {
-    directGrants: [],
-    groupGrants: [],
-  },
-  groups: [],
-  organizationId: "organization-1",
-  user: rosterUser,
-};
+const rosterUser = createDisabledRosterUserFixture();
+const detail = createUserDetailFixture(rosterUser);
 
 function ToolbarProbe() {
   const actions = useWindowTitleBarActions();
@@ -89,10 +69,10 @@ function TestProviders({ children }: PropsWithChildren) {
   );
 }
 
-function renderUserDetailView(
+function userDetailElement(
   props: Partial<Parameters<typeof UserDetailView>[0]> = {},
 ) {
-  return render(
+  return (
     <UserDetailView
       memberGroupId={null}
       canEditRosterProfile={false}
@@ -110,9 +90,14 @@ function renderUserDetailView(
       rosterProfileEditRequestKey={null}
       syncSeatAssigned={null}
       {...props}
-    />,
-    { wrapper: TestProviders },
+    />
   );
+}
+
+function renderUserDetailView(
+  props: Partial<Parameters<typeof UserDetailView>[0]> = {},
+) {
+  return render(userDetailElement(props), { wrapper: TestProviders });
 }
 
 test("org manager roster detail renders no inline back button", () => {
@@ -246,23 +231,10 @@ test("a roster edit request opens the profile tab", async () => {
     within(tabs).getByRole("tab", { name: ORG_MANAGER_LABELS.groups }),
   );
   view.rerender(
-    <UserDetailView
-      memberGroupId={null}
-      canEditRosterProfile={true}
-      canRevokeGrants={false}
-      detail={detail}
-      twoFactorRequirement={null}
-      pending={false}
-      mutating={false}
-      onRosterProfileDisplayNameChange={() => undefined}
-      openGrantRoute={() => undefined}
-      openGroupRoute={() => undefined}
-      organizationId={detail.organizationId}
-      profileDisplayNamesByUserId={new Map()}
-      revokeGrant={() => undefined}
-      rosterProfileEditRequestKey={1}
-      syncSeatAssigned={null}
-    />,
+    userDetailElement({
+      canEditRosterProfile: true,
+      rosterProfileEditRequestKey: 1,
+    }),
   );
 
   await waitFor(() => {
@@ -334,23 +306,11 @@ test("refreshing detail DTO does not re-register the profile edit toolbar action
   const renderWithDetail = (nextDetail: NamedUserDetail) => (
     <WindowMenuProvider>
       <ActionsObserver />
-      <UserDetailView
-        memberGroupId={null}
-        canEditRosterProfile
-        canRevokeGrants={false}
-        detail={nextDetail}
-        twoFactorRequirement={null}
-        pending={false}
-        mutating={false}
-        onRosterProfileDisplayNameChange={() => undefined}
-        openGrantRoute={() => undefined}
-        openGroupRoute={() => undefined}
-        organizationId={nextDetail.organizationId}
-        profileDisplayNamesByUserId={new Map()}
-        revokeGrant={() => undefined}
-        rosterProfileEditRequestKey={null}
-        syncSeatAssigned={null}
-      />
+      {userDetailElement({
+        canEditRosterProfile: true,
+        detail: nextDetail,
+        organizationId: nextDetail.organizationId,
+      })}
     </WindowMenuProvider>
   );
 

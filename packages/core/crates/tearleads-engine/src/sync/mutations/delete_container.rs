@@ -268,6 +268,8 @@ where
                 exec,
                 storage,
                 client,
+                crypto,
+                rng,
                 held,
                 local_id,
                 document_id,

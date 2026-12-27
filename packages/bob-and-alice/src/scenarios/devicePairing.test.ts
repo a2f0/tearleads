@@ -29,7 +29,7 @@ async function currentDeviceId(device: Device): Promise<string | null> {
 
 test("public-key pairing creates a seedless device that reads, writes, pairs a 3rd device, and loses access when removed", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const aliceRoot = world.root(alice);
   const laptop = await world.restartDevice(alice);
   const folder = await world.createFolder(alice, aliceRoot, "Notes");
@@ -37,7 +37,9 @@ test("public-key pairing creates a seedless device that reads, writes, pairs a 3
   await laptop.idle();
 
   // Device 2 starts completely blank — no seed phrase, no root private keys.
-  const tablet = await world.openBlankDevice("alice-tablet");
+  const tablet = await world.openBlankDevice("alice-tablet", undefined, {
+    persistent: true,
+  });
   const started = await tablet.sdk.devices.startPairing();
   if (started.status !== "started") {
     throw new Error(`Expected pairing to start: ${started.status}`);
@@ -121,7 +123,9 @@ test("public-key pairing creates a seedless device that reads, writes, pairs a 3
     label: "Alice Tablet",
   });
 
-  const phone = await world.openBlankDevice("alice-phone");
+  const phone = await world.openBlankDevice("alice-phone", undefined, {
+    persistent: true,
+  });
   const phoneStart = await phone.sdk.devices.startPairing();
   if (phoneStart.status !== "started") throw new Error("phone start failed");
   const phoneInspect = await tablet.sdk.devices.inspectPairing(
@@ -256,8 +260,8 @@ test("explicit cold recovery mints a new device, discards root keys, and optiona
 test("seedless paired devices can create organizations, create groups, share containers with groups, and request to leave organizations", async () => {
   const activeWorld = await World.create();
   world = activeWorld;
-  const alice = await activeWorld.register("alice");
-  const bob = await activeWorld.register("bob");
+  const alice = await activeWorld.register("alice", { persistent: true });
+  const bob = await activeWorld.register("bob", { persistent: true });
   const aliceLaptop = await activeWorld.restartDevice(alice);
   const bobLaptop = await activeWorld.restartDevice(bob);
 

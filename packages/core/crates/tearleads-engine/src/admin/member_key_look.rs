@@ -62,7 +62,7 @@ pub struct UnfinishedKeyLook {
     phase: KeyLookPhase,
     /// The wraps of each group state, by its hash.
     pub(super) groups: StringMap<Arc<[WrappedMember]>>,
-    chains: StringMap<Arc<ReadMemberChain>>,
+    pub(super) chains: StringMap<Arc<ReadMemberChain>>,
     /// The reasons given by the server that have dropped a kept chain already.
     tried_names: StringSet,
     /// Members whom a verified administrator vouches for, besides the pinned ones.
@@ -160,6 +160,7 @@ impl UnfinishedKeyLook {
             self.refused.clear();
             self.refused_groups.clear();
             self.unreadable_groups.clear();
+            self.admitted.clear();
             self.direct_folders
                 .retain(|_, folder| !matches!(folder, DirectFolder::Refused(_)));
             self.vouching = None;
@@ -206,16 +207,37 @@ impl UnfinishedKeyLook {
         self.chains.get(user_id)
     }
 
-    /// The chains that were read, without those of refused members.
-    pub(super) fn usable_chains(&self) -> impl Iterator<Item = (&str, &ReadMemberChain)> {
-        self.chains
-            .iter()
-            .filter(|(user_id, _)| !self.refused.contains_key(user_id))
-            .map(|(user_id, chain)| (user_id.as_str(), chain.as_ref()))
-    }
-
     pub(super) fn keep(&mut self, user_id: &str, chain: ReadMemberChain) {
         let _ = self.chains.insert(user_id.to_owned(), Arc::new(chain));
+    }
+
+    /// Drops `user_id`'s cached chain, admission, and refusal from this look,
+    /// plus any aliased user whose kept chain was signed by `verified_root_signing_fp`.
+    pub(crate) fn evict_user(
+        &mut self,
+        user_id: &str,
+        verified_root_signing_fp: Option<&str>,
+    ) -> bool {
+        let mut dropped = self.chains.remove(user_id).is_some()
+            | self.admitted.remove(user_id)
+            | self.refused.remove(user_id).is_some();
+        if let Some(fp) = verified_root_signing_fp {
+            let admitted = &mut self.admitted;
+            let refused = &mut self.refused;
+            self.chains.retain(|uid, chain| {
+                if chain.synced.chain.root_signing_key_fingerprint == fp {
+                    let _ = admitted.remove(uid);
+                    let _ = refused.remove(uid);
+                    dropped = true;
+                    return false;
+                }
+                true
+            });
+        }
+        if dropped {
+            self.vouching = None;
+        }
+        dropped
     }
 
     /// Has the keys read again of those who `may_have_changed`. This look reads nobody again

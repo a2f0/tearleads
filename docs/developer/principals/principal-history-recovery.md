@@ -115,14 +115,19 @@ the server and records an incident.
 A saved policy that does not match its own state counts as none. It is read from
 the server again, and the verified one takes its place
 ([`policy_history_persist.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs)).
-The checkpoint stays, so the server cannot answer with an older policy. Damage in
-the earlier states of a saved policy is not repaired: sync refuses the chain of
-a history that takes more than one page, and adds the same saved states to the
-next answer.
+The checkpoint stays, so the server cannot answer with an older policy. Damage
+in the earlier states of a saved policy is not repaired automatically during
+normal sync: sync refuses the chain of a history that takes more than one page,
+and adds the same saved states to the next answer.
 
-**Rebuild Sync State** reads folders and documents again and leaves the saved
-histories alone. Only the
-[recovery of a purged organization](../billing/billing-purge-recovery.md)
+**Rebuild Sync State** clears the saved principal policies and histories
+(all seven derived policy and history SQLite cache tables plus in-memory group
+policies and cited directories) while keeping the checkpoints
+([`principal_key_archive.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_key_archive.rs),
+[`sync_root_refresh_runtime.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_root_refresh_runtime.rs)),
+and then reads folders and documents again so damaged cached histories verify
+fresh from the first page. The
+[recovery of a purged organization](../billing/billing-purge-recovery.md) also
 deletes those of that organization, and keeps the checkpoints
 ([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)).
 

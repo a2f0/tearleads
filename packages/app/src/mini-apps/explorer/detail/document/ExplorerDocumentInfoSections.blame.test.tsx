@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import type { DocumentInfo } from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
-import { createElement } from "react";
+import { type ComponentType, createElement } from "react";
 import {
   ExplorerDocumentInfoBlameSection,
   ExplorerDocumentInfoCharacterBlameSection,
@@ -8,15 +9,36 @@ import {
 } from "./ExplorerDocumentInfoGeneralSections";
 import {
   createDocumentInfo,
-  createRemoteInfo,
+  createRemoteInfoWith,
 } from "./ExplorerDocumentInfoSections.testFixtures";
 
 afterEach(() => cleanup());
 
+function renderBlameSection(
+  Section: ComponentType<{ documentInfo: DocumentInfo }>,
+  remoteOverrides: Parameters<typeof createRemoteInfoWith>[0],
+) {
+  return render(
+    createElement(Section, {
+      documentInfo: createDocumentInfo({
+        remoteInfo: createRemoteInfoWith(remoteOverrides),
+      }),
+    }),
+  );
+}
+
+function expectHiddenBlameSection(
+  Section: ComponentType<{ documentInfo: DocumentInfo }>,
+  remoteOverrides: Parameters<typeof createRemoteInfoWith>[0],
+  selector: string,
+) {
+  const view = renderBlameSection(Section, remoteOverrides);
+  expect(view.container.querySelector(selector)).toBeNull();
+}
+
 test("character blame section lists live-character counts per writer", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], {
+  const view = renderBlameSection(ExplorerDocumentInfoCharacterBlameSection, {
+    characterBlame: {
       writers: [
         {
           writerUserId: "writer-1",
@@ -31,12 +53,8 @@ test("character blame section lists live-character counts per writer", () => {
       ],
       totalCharacterCount: 13,
       unattributedCharacterCount: 2,
-    }),
+    },
   });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoCharacterBlameSection, { documentInfo }),
-  );
 
   expect(view.getByText("8 characters")).toBeTruthy();
   expect(view.getByText("3 characters")).toBeTruthy();
@@ -46,59 +64,45 @@ test("character blame section lists live-character counts per writer", () => {
 });
 
 test("character blame section is hidden when blame is unavailable", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], null),
-  });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoCharacterBlameSection, { documentInfo }),
+  expectHiddenBlameSection(
+    ExplorerDocumentInfoCharacterBlameSection,
+    { characterBlame: null },
+    "table",
   );
-
-  expect(view.container.querySelector("table")).toBeNull();
 });
 
 test("character blame section is hidden for an empty document", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], {
-      writers: [],
-      totalCharacterCount: 0,
-      unattributedCharacterCount: 0,
-    }),
-  });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoCharacterBlameSection, { documentInfo }),
+  expectHiddenBlameSection(
+    ExplorerDocumentInfoCharacterBlameSection,
+    {
+      characterBlame: {
+        writers: [],
+        totalCharacterCount: 0,
+        unattributedCharacterCount: 0,
+      },
+    },
+    "table",
   );
-
-  expect(view.container.querySelector("table")).toBeNull();
 });
 
 test("character blame section shows unattributed-only text", () => {
   // The document has characters but the attribution feed covers none of them yet
   // — surface the unattributed count rather than hiding the section.
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], {
+  const view = renderBlameSection(ExplorerDocumentInfoCharacterBlameSection, {
+    characterBlame: {
       writers: [],
       totalCharacterCount: 4,
       unattributedCharacterCount: 4,
-    }),
+    },
   });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoCharacterBlameSection, { documentInfo }),
-  );
 
   expect(view.getByText("Unattributed")).toBeTruthy();
   expect(view.getByText("4 characters")).toBeTruthy();
 });
 
 test("blame section renders prose runs tinted per writer with a legend", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], undefined, [
+  const view = renderBlameSection(ExplorerDocumentInfoBlameSection, {
+    blameRanges: [
       {
         startIndex: 0,
         endIndex: 2,
@@ -115,12 +119,8 @@ test("blame section renders prose runs tinted per writer with a legend", () => {
         writerKeyFingerprint: "fp-bob",
         authorityKind: "direct",
       },
-    ]),
+    ],
   });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoBlameSection, { documentInfo }),
-  );
 
   expect(view.container.querySelector(".explorer-blame-prose")).toBeTruthy();
   expect(view.getByText("Hi")).toBeTruthy();
@@ -132,9 +132,8 @@ test("blame section renders prose runs tinted per writer with a legend", () => {
 });
 
 test("blame section renders an unattributed run with its legend entry", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], undefined, [
+  const view = renderBlameSection(ExplorerDocumentInfoBlameSection, {
+    blameRanges: [
       {
         startIndex: 0,
         endIndex: 5,
@@ -143,69 +142,44 @@ test("blame section renders an unattributed run with its legend entry", () => {
         writerKeyFingerprint: null,
         authorityKind: null,
       },
-    ]),
+    ],
   });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoBlameSection, { documentInfo }),
-  );
 
   expect(view.getByText("draft")).toBeTruthy();
   expect(view.getByText("Unattributed")).toBeTruthy();
 });
 
 test("blame section is hidden when ranges are unavailable", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], undefined, null),
-  });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoBlameSection, { documentInfo }),
+  expectHiddenBlameSection(
+    ExplorerDocumentInfoBlameSection,
+    { blameRanges: null },
+    ".explorer-blame-prose",
   );
-
-  expect(view.container.querySelector(".explorer-blame-prose")).toBeNull();
 });
 
 test("blame section is hidden for an empty document", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], undefined, []),
-  });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoBlameSection, { documentInfo }),
+  expectHiddenBlameSection(
+    ExplorerDocumentInfoBlameSection,
+    { blameRanges: [] },
+    ".explorer-blame-prose",
   );
-
-  expect(view.container.querySelector(".explorer-blame-prose")).toBeNull();
 });
 
 test("field blame section renders each field's writer with an unattributed row", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo(
-      [],
-      [],
-      undefined,
-      [],
-      [
-        {
-          fieldKey: "firstName",
-          writerUserId: "alice",
-          writerKeyFingerprint: "fp-alice",
-        },
-        {
-          fieldKey: "lastName",
-          writerUserId: null,
-          writerKeyFingerprint: null,
-        },
-      ],
-    ),
+  const view = renderBlameSection(ExplorerDocumentInfoFieldBlameSection, {
+    fieldBlame: [
+      {
+        fieldKey: "firstName",
+        writerUserId: "alice",
+        writerKeyFingerprint: "fp-alice",
+      },
+      {
+        fieldKey: "lastName",
+        writerUserId: null,
+        writerKeyFingerprint: null,
+      },
+    ],
   });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoFieldBlameSection, { documentInfo }),
-  );
 
   // Field keys are humanized for display; the writer identity is on the value
   // cell's tooltip, and an unresolved field shows the Unattributed label.
@@ -216,27 +190,17 @@ test("field blame section renders each field's writer with an unattributed row",
 });
 
 test("field blame section is hidden when field blame is unavailable", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], undefined, [], null),
-  });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoFieldBlameSection, { documentInfo }),
+  expectHiddenBlameSection(
+    ExplorerDocumentInfoFieldBlameSection,
+    { fieldBlame: null },
+    "table",
   );
-
-  expect(view.container.querySelector("table")).toBeNull();
 });
 
 test("field blame section is hidden for a document with no fields", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [],
-    remoteInfo: createRemoteInfo([], [], undefined, [], []),
-  });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoFieldBlameSection, { documentInfo }),
+  expectHiddenBlameSection(
+    ExplorerDocumentInfoFieldBlameSection,
+    { fieldBlame: [] },
+    "table",
   );
-
-  expect(view.container.querySelector("table")).toBeNull();
 });

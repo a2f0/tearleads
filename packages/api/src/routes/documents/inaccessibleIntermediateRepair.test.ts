@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+import { postContainerRoute } from "../../../test/helpers/documents/routeFixtures";
+import {
+  asVerifiedContainerManifest,
+  registeredRoot,
+} from "../../../test/helpers/keyingWriterProjectionKit";
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import { isPathCurrent } from "../../../test/helpers/ownedContainerTree";
 import {
@@ -15,8 +17,21 @@ import {
   createPureApiDocument,
   syncPureApiDocument,
 } from "../../../test/helpers/pureApiDocumentOps";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
+import { registeredUser } from "../../../test/helpers/registerUser";
+
+async function setupRootWithOrgMembers(memberCount: number) {
+  const { owner, root } = await registeredRoot();
+  const rootId = root.kekState.containerId;
+  const organizationId = asVerifiedContainerManifest(root.bundle).state
+    .organizationId;
+  const members = await Promise.all(
+    Array.from({ length: memberCount }, () => registeredUser()),
+  );
+  for (const member of members) {
+    await addOrganizationMember({ actor: owner, member, organizationId });
+  }
+  return { members, owner, rootId };
+}
 
 // #2340 finding 1. root -> intermediate -> leaf, the writer granted on the leaf
 // alone. The writer can never re-key the intermediate (a rekey is authorized
@@ -26,18 +41,12 @@ import { routeApp } from "../../routeApp";
 // depends on no other device.
 
 test("a rotation carries the levels above a granted container, so a leaf-only writer never waits", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const writer = createTestUser();
-  await registerUser(writer);
-  await authenticate(writer);
-  const root = await bootstrapRoot(owner);
-  const rootId = root.kekState.containerId;
-  const organizationId = Reflect.get(root.bundle.state, "organizationId");
-  if (typeof organizationId !== "string")
-    throw new Error("Expected root organization");
-  await addOrganizationMember({ actor: owner, member: writer, organizationId });
+  const {
+    members: [writer],
+    owner,
+    rootId,
+  } = await setupRootWithOrgMembers(1);
+  if (!writer) throw new Error("Expected writer");
 
   const intermediateId = await createPureApiChild(owner, rootId);
   const leafId = await createPureApiChild(owner, intermediateId);
@@ -56,14 +65,12 @@ test("a rotation carries the levels above a granted container, so a leaf-only wr
   // names what it must carry.
   const rootProjection = await fetchContainerProjection(owner, rootId);
   const bare = await buildBareRekeyMutation(owner, rootId);
-  const refused = await routeApp.request(`/containers/${rootId}/rekey`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(bare.request),
-  });
+  const refused = await postContainerRoute(
+    owner.token,
+    rootId,
+    "rekey",
+    bare.request,
+  );
   expect(refused.status).toBe(409);
   expect(await refused.json()).toMatchObject({
     code: "container_descendant_rekeys_required",
@@ -102,23 +109,12 @@ test("a rotation carries the levels above a granted container, so a leaf-only wr
 // `d` is its grantee's own to repair.
 
 test("nested grants: every level above any granted container rides the rotation", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const upper = createTestUser();
-  await registerUser(upper);
-  await authenticate(upper);
-  const lower = createTestUser();
-  await registerUser(lower);
-  await authenticate(lower);
-  const root = await bootstrapRoot(owner);
-  const rootId = root.kekState.containerId;
-  const organizationId = Reflect.get(root.bundle.state, "organizationId");
-  if (typeof organizationId !== "string")
-    throw new Error("Expected root organization");
-  for (const member of [upper, lower]) {
-    await addOrganizationMember({ actor: owner, member, organizationId });
-  }
+  const {
+    members: [upper, lower],
+    owner,
+    rootId,
+  } = await setupRootWithOrgMembers(2);
+  if (!upper || !lower) throw new Error("Expected upper and lower writers");
 
   const chain: string[] = [];
   let parentContainerId = rootId;

@@ -168,9 +168,9 @@ fn the_devices_own_checkpoint_still_refuses_an_older_state() {
     replace_restored_checkpoints(&mut conn, &[restored("container", 9, "a")]).unwrap();
 
     let older = serve(&mut conn, &folder("org", 4, "d"));
-    assert!(matches!(older, Err(RepoError::RollbackDetected { .. })));
+    assert!(matches!(older, Err(RepoError::RollbackDetected(_))));
     let other = serve(&mut conn, &folder("org", 5, "d"));
-    assert!(matches!(other, Err(RepoError::EquivocationDetected { .. })));
+    assert!(matches!(other, Err(RepoError::EquivocationDetected(_))));
     // The caller records a refusal. This is about the file, which nothing has settled.
     assert_eq!(incidents(&mut conn), []);
     assert!(is_open(&mut conn, "container"));

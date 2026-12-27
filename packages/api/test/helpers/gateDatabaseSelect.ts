@@ -1,7 +1,5 @@
-import type {
-  ApiDatabase,
-  DatabaseTransaction,
-} from "@tearleads/api-shared/postgres";
+import type { ApiDatabase } from "@tearleads/api-shared/postgres";
+import { gateTransactionMethod } from "./gateDatabaseTransaction";
 
 function gateSelectBuilder<T extends object>(
   builder: T,
@@ -56,46 +54,31 @@ export function gateTransactionSelectAfterExecution(input: {
   readonly reached: () => void;
   readonly release: Promise<void>;
 }): ApiDatabase {
-  return new Proxy(input.database, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target);
-      if (property !== "transaction" || typeof value !== "function") {
-        return typeof value === "function" ? value.bind(target) : value;
-      }
-      return (callback: (tx: DatabaseTransaction) => Promise<unknown>) =>
-        value.call(target, (tx: DatabaseTransaction) => {
-          let matchCount = 0;
-          const gatedTx = new Proxy(tx, {
-            get(transaction, txProperty) {
-              const txValue = Reflect.get(transaction, txProperty, transaction);
-              if (txProperty !== "select" || typeof txValue !== "function") {
-                return typeof txValue === "function"
-                  ? txValue.bind(transaction)
-                  : txValue;
+  return gateTransactionMethod({
+    database: input.database,
+    methodName: "select",
+    createMethodWrapper: () => {
+      let matchCount = 0;
+      return (original, transaction) =>
+        (...args: unknown[]) =>
+          gateSelectBuilder(
+            original.apply(transaction, args) as object,
+            async (query) => {
+              const toSql = Reflect.get(query, "toSQL", query);
+              if (typeof toSql !== "function") {
+                return;
               }
-              return (...args: unknown[]) =>
-                gateSelectBuilder(
-                  txValue.apply(transaction, args) as object,
-                  async (query) => {
-                    const toSql = Reflect.get(query, "toSQL", query);
-                    if (typeof toSql !== "function") {
-                      return;
-                    }
-                    const sql = String(toSql.call(query).sql);
-                    if (!input.matchesSql(sql)) {
-                      return;
-                    }
-                    matchCount += 1;
-                    if (matchCount === input.occurrence) {
-                      input.reached();
-                      await input.release;
-                    }
-                  },
-                );
+              const sql = String(toSql.call(query).sql);
+              if (!input.matchesSql(sql)) {
+                return;
+              }
+              matchCount += 1;
+              if (matchCount === input.occurrence) {
+                input.reached();
+                await input.release;
+              }
             },
-          }) as DatabaseTransaction;
-          return callback(gatedTx);
-        });
+          );
     },
-  }) as ApiDatabase;
+  });
 }

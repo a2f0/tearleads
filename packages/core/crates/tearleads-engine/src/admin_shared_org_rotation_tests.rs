@@ -241,7 +241,7 @@ fn a_rotation_refused_twice_in_a_row_is_an_error() {
 
     assert_eq!(org.rotate(&mut rng).unwrap().rotated_group_ids, [""; 0]);
     let err = org.rotate(&mut rng).unwrap_err();
-    assert!(matches!(err, SyncError::HttpStatus { status: 409, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 409));
 }
 
 /// The caller has to take over the new keys, even if this run rotates nothing.

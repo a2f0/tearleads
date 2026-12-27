@@ -1,5 +1,5 @@
 //! Minimal black-box 7-effect sync driver (`ureq` HTTP + `tungstenite` WS +
-//! timers + slice invalidation) talking solely through C ABI v6 Protobuf RPCs.
+//! timers + slice invalidation) talking solely through C ABI v7 Protobuf RPCs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read as _};

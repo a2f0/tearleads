@@ -303,7 +303,7 @@ pub(crate) fn set_identity_account_binding_core<H: EngineHostCallbacks>(
     };
     let mut storage = HostStoragePort::new(host);
     upsert_trusted_user_identity_pin(&mut storage, &pin).map_err(|e| match e {
-        RepoError::EquivocationDetected { .. } => ("equivocation_detected", e.to_string()),
+        RepoError::EquivocationDetected(_) => ("equivocation_detected", e.to_string()),
         other => ("repo_error", other.to_string()),
     })
 }

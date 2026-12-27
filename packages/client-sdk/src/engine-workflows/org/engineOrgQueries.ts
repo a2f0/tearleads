@@ -1,4 +1,3 @@
-import { bytesToBase64 } from "@tearleads/encoding";
 import type { PendingBlobDeletionsQuery } from "@tearleads/validators/operation";
 import {
   type PendingBlobDeletionsResponse,
@@ -15,9 +14,13 @@ import type { Tearleads } from "../../Tearleads";
 import type { RootRequestOutcome } from "../../workflows/root";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
+  captureOpenRootIdentityBinding,
+  runWithOptionalEngineRootIdentity,
+} from "../auth/engineOpenIdentity";
+import {
   buildSyncCredentialsPayload,
   installMissingSyncCredentials,
-  resolveEncryptionSecretKeys,
+  resolveLiveSyncCallerKeys,
 } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
@@ -302,10 +305,7 @@ async function resolveLeaveRequestSigner(
   client: EngineClient,
   tearleads: Tearleads,
   apiBaseUrl: string | undefined,
-): Promise<{
-  readonly signer: EngineOrgSigner;
-  readonly userId: string;
-} | null> {
+) {
   const runtime = tearleads.runtime.input();
   const userId = runtime.auth.userId ?? tearleads.session.userId;
   if (!userId) return null;
@@ -328,8 +328,8 @@ function encodeLeaveRequestSigner(signer: EngineOrgSigner, userId: string) {
   return {
     signer: {
       deviceId: "root",
+      rootSigningKeyFingerprint: credentials.rootSigningKeyFingerprint,
       signingPublicKeyBase64: signer.publicKeyBase64,
-      signingSecretKeyBase64: bytesToBase64(credentials.secretKey),
       userId,
     },
   } as const;
@@ -359,26 +359,59 @@ async function askToLeave(
   organizationId: string,
   author: { readonly signer: EngineOrgSigner; readonly userId: string },
 ) {
+  const openRoot = captureOpenRootIdentityBinding(tearleads);
+  const usesOpenRoot = author.signer.credentials.mode === "openRoot";
   const ask = async () => {
-    const data = await runEngineRemoteOrgWorkflow(client, {
-      ...encodeLeaveRequestSigner(author.signer, author.userId),
-      operation: "leaveOrganization",
-      organizationId,
-    });
+    const data = await runWithOptionalEngineRootIdentity(
+      client,
+      openRoot.identity,
+      usesOpenRoot,
+      openRoot.isCurrent,
+      (hooks) =>
+        runEngineRemoteOrgWorkflow(
+          client,
+          {
+            ...encodeLeaveRequestSigner(author.signer, author.userId),
+            operation: "leaveOrganization",
+            organizationId,
+          },
+          hooks,
+        ),
+    );
     return readRecordField(data, "outcome") === "not_ready" ? null : data;
   };
   const data = await ask();
   if (data) return data;
   const { auth, crypto } = tearleads.runtime.input();
+  const callerKeys = resolveLiveSyncCallerKeys(
+    crypto,
+    openRoot.identity.signingFingerprint,
+  );
   const credentials = await buildSyncCredentialsPayload({
-    encryptionKeys: resolveEncryptionSecretKeys(crypto),
+    encryptionKeys: callerKeys.extraEncryptionKeys,
+    openRootSigningFingerprint: callerKeys.openRootSigningFingerprint,
     organizationId: auth.organizationId ?? organizationId,
     signer: author.signer.credentials,
     userId: author.userId,
   });
-  await installMissingSyncCredentials(client, credentials);
+  await installMissingSyncCredentials(client, credentials, openRoot);
   await listOrganizationFolders(client, organizationId);
   return ask();
+}
+
+function leaveOutcomeFromData(
+  data: Readonly<Record<string, unknown>>,
+): OrganizationLeaveRequestResult {
+  const membership = parseOrganizationMembership(
+    readRecordField(data, "membership"),
+  );
+  return membership
+    ? { membership, status: "updated" }
+    : {
+        httpStatus: null,
+        message: "Unexpected leave-organization response.",
+        status: "failed",
+      };
 }
 
 export async function setEngineOrganizationLeaveRequested(
@@ -393,56 +426,32 @@ export async function setEngineOrganizationLeaveRequested(
       await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
     }
     if (!requested) {
-      const data = await runEngineRemoteOrgWorkflow(client, {
-        operation: "leaveOrganization",
-        organizationId,
-        withdraw: true,
-      });
-      const membership = parseOrganizationMembership(
-        readRecordField(data, "membership"),
+      return leaveOutcomeFromData(
+        await runEngineRemoteOrgWorkflow(client, {
+          operation: "leaveOrganization",
+          organizationId,
+          withdraw: true,
+        }),
       );
-      if (!membership) {
-        return {
-          httpStatus: null,
-          message: "Unexpected leave-organization response.",
-          status: "failed",
-        };
-      }
-      return { membership, status: "updated" };
     }
-
     const author = await resolveLeaveRequestSigner(
       client,
       tearleads,
       apiBaseUrl,
     );
-    if (!author) {
+    const data = author
+      ? await askToLeave(client, tearleads, organizationId, author)
+      : null;
+    if (!author || !data) {
       return {
         httpStatus: null,
-        message: "Connect to ask to leave an organization.",
+        message: author
+          ? "Organization membership evidence is not synced locally yet."
+          : "Connect to ask to leave an organization.",
         status: "failed",
       };
     }
-
-    const data = await askToLeave(client, tearleads, organizationId, author);
-    if (!data) {
-      return {
-        httpStatus: null,
-        message: "Organization membership evidence is not synced locally yet.",
-        status: "failed",
-      };
-    }
-    const membership = parseOrganizationMembership(
-      readRecordField(data, "membership"),
-    );
-    if (!membership) {
-      return {
-        httpStatus: null,
-        message: "Unexpected leave-organization response.",
-        status: "failed",
-      };
-    }
-    return { membership, status: "updated" };
+    return leaveOutcomeFromData(data);
   } catch (error: unknown) {
     return {
       httpStatus:

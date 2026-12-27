@@ -2,13 +2,18 @@ import type { EngineRemoteDeviceActorInput } from "@tearleads/core/engine-wasm";
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import type { RootPublicIdentity } from "../../client";
+import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import {
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
 } from "../engineRemoteWorkflow";
-import { buildRootKeysFromIdentity } from "./engineAuthSessionHelpers";
+import { applyAuthenticatedEngineSession } from "./engineAuthSessionHelpers";
+import {
+  closeEngineRootIdentityIfOpen,
+  resolveRootSigningFingerprint,
+} from "./engineOpenIdentity";
 
 export function parseEngineDeviceDescriptor(
   value: unknown,
@@ -53,16 +58,25 @@ export function resolveRootPublicKeys(identity: Tearleads["identity"]): {
   return null;
 }
 
+type RootKeyIdentityView = Pick<
+  Tearleads["identity"],
+  "encapsulationKeyPair" | "signingFingerprint" | "signingKeyPair"
+>;
+
 /**
  * What this install can offer to sign a change to the user's devices with. The
  * engine decides: the device that is enrolled here signs, and the root key only
- * where none ever was.
+ * where none ever was. When root keys are held, names the open root identity
+ * (`openIdentity`) by fingerprint instead of sending root secret keys.
  */
-export function offerDeviceActor(
-  identity: Tearleads["identity"],
-): EngineRemoteDeviceActorInput {
-  const rootKeys = buildRootKeysFromIdentity(identity);
-  return rootKeys ? { kind: "root", ...rootKeys } : { kind: "enrolledDevice" };
+export async function offerDeviceActor(
+  identity: RootKeyIdentityView,
+): Promise<EngineRemoteDeviceActorInput> {
+  const rootSigningKeyFingerprint =
+    await resolveRootSigningFingerprint(identity);
+  return rootSigningKeyFingerprint
+    ? { kind: "root", rootSigningKeyFingerprint }
+    : { kind: "enrolledDevice" };
 }
 
 export function extractApprovedRootIdentity(
@@ -83,4 +97,27 @@ export function extractApprovedRootIdentity(
     signingFingerprint,
     signingPublicKey: base64ToBytes(signingPublicKeyBase64),
   };
+}
+
+/**
+ * Applies the authenticated device-backed session and best-effort closes any
+ * root identity held by the active engine (even if session application returns
+ * false or a second tab opened the root identity).
+ */
+export async function applySessionAndDropWorkerRootKeys(
+  client: EngineClient,
+  tearleads: Tearleads,
+  data: Readonly<Record<string, unknown>>,
+): Promise<boolean> {
+  try {
+    return applyAuthenticatedEngineSession(tearleads, data);
+  } finally {
+    await closeEngineRootIdentityIfOpen(
+      client,
+      (error) => {
+        tearleads.logError("Failed to close open engine root identity", error);
+      },
+      { force: true },
+    );
+  }
 }

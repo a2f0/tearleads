@@ -402,7 +402,7 @@ fn assert_container_checkpoint_rollback_refuses(
     .unwrap_err();
     assert!(matches!(
         rollback_err,
-        SyncError::Repo(RepoError::RollbackDetected { .. })
+        SyncError::Repo(RepoError::RollbackDetected(_))
     ));
 }
 

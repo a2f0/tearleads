@@ -17,14 +17,14 @@ options, and 7-effect host runtime specification, see
 | --- | --- | --- | --- |
 | Contracts & core | [`tearleads-proto`](../../packages/core/crates/tearleads-proto/) | `forbid` | Generated Protobuf types, handler traits, RPC dispatchers, and `Drop` zeroization |
 | Contracts & core | [`tearleads-core`](../../packages/core/crates/tearleads-core/) | `forbid` | Pure Sans-I/O crypto and protocol trust kernel (ML-KEM-1024, ML-DSA-87, canonical JSON, keying verifiers, BIP39) |
-| Contracts & core | [`tearleads-client`](../../packages/core/crates/tearleads-client/) | `forbid` | Pure Sans-I/O client engine: I/O port traits, 88-table SQLite schema & v1–v25 migrations, repositories, `.tbu` v19 header framing, and domain state machines |
+| Contracts & core | [`tearleads-client`](../../packages/core/crates/tearleads-client/) | `forbid` | Pure Sans-I/O client engine: I/O port traits, 90-table SQLite schema & v1–v31 migrations, repositories, `.tbu` v19 header framing, and domain state machines |
 | Contracts & core | [`tearleads-viewmodels`](../../packages/core/crates/tearleads-viewmodels/) | `forbid` | Headless slice-scoped ViewModels (`documents`, `runtime`, `slice`, `slices`, `store`) backed by 5 `viewmodels/v1/*.proto` schemas |
 | Runtime engines | [`tearleads-engine`](../../packages/core/crates/tearleads-engine/) | `forbid` | Native + `wasm32` client runtime: Loro CRDT, 26 document projectors, FTS5 materializer, encrypted blob store v2, `.tbu` v19 backup/restore, VFS projection/note updates, and `SyncEngine` |
 | Runtime engines | [`tearleads-sqlite`](../../packages/core/crates/tearleads-sqlite/) | `deny` | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 208.0, ChaCha20) driver and POSIX VFS (`0600` mode, symlink and temp-file refusal) |
 | Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Shared Protobuf RPC router (`dispatch_bytes`, used by both `tearleads-wasm` and `tearleads-native`) plus non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` |
-| Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC modules (`0` host imports): full core (`tearleads_wasm_bg.wasm`, ≤ 540,000 B gzip) and slim `page-only` helpers (`page/tearleads_page_wasm_bg.wasm`, ≤ 155,000 B gzip) |
+| Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC modules (`0` host imports): full core (`tearleads_wasm_bg.wasm`, ≤ 540,000 B gzip) and slim `page-only` helpers (`page/tearleads_page_wasm_bg.wasm`, ≤ 118,000 B gzip) |
 | Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports (`tearleads_engine_proto_call`) + 5 synchronous `tearleads_host` imports serving stateful Protobuf domain/sync RPCs and all 10 live SQLite-backed ViewModel slices (≤ 2,408,000 B gzip) |
-| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v6 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, and unified Rust engine handles for Electrobun and Capacitor iOS/Android builds |
+| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v7 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, unified Rust engine handles, and the in-process native sync / background sync driver for Electrobun and Capacitor iOS/Android builds |
 | Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
 | Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
 | Verification & perf | [`tearleads-sim`](../../packages/core/crates/tearleads-sim/) | `forbid` | Seeded deterministic multi-device and dishonest-API sync simulator asserting TLA+ safety invariants, and the app's engine runtime on the same server, asserted on its slices and request budgets |
@@ -44,13 +44,14 @@ options, and 7-effect host runtime specification, see
      `@tearleads/client-sdk` npm package.
    - **Slim page helpers (`pkg/page/tearleads_page_wasm_bg.wasm` /
      `pkg/page/inline.js`, Cargo feature `page-only`)**: routes only the
-     stateless browser/renderer helper RPCs (`DocumentProjectorService`,
-     `SliceViewModelService`, the 7 stateless `RuntimeViewModelService`
-     methods, `ClassifyDatabaseErrorChain`, `ParseBackupFileHeader`,
-     `ClassifySyncRefusal`, `HashService` SHA-256/streaming/HMAC,
-     `CanonicalService` JSON/framing/signer helpers, seed-phrase
-     normalization/validation, and pairing-token parse/format), stripping PQC,
-     envelope, keying verification, transparency, and stateful ViewModel
+     stateless browser/renderer helper RPCs (`DocumentProjectorService` in
+     `State` mode, `SliceViewModelService`, the 7 stateless
+     `RuntimeViewModelService` methods, `ClassifyDatabaseErrorChain`,
+     `ParseBackupFileHeader`, `HashService/Sha256`, `IdentityService`
+     seed-phrase normalization/validation and `UserIdentityBundleFingerprint`,
+     and `UserDeviceStateService/ParseDevicePairingToken`), stripping PQC,
+     envelope, keying verification, transparency, canonical/HMAC/streaming-hash
+     helpers, non-`State` document extractors, and stateful ViewModel
      sessions. Downloaded as [a file of its
      own](../../packages/app-web/README.md#the-page-core) by the production web
      app and inlined into Capacitor and Electrobun renderer WebViews.
@@ -63,7 +64,7 @@ options, and 7-effect host runtime specification, see
    directory named by its content) and Capacitor's non-native browser dev shell
    via `AppHostConfig.createEngineClient`. See
    [Co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
-3. **Native C ABI v6 (`tearleads-native` — `@tearleads/core/native`)**: built
+3. **Native C ABI v7 (`tearleads-native` — `@tearleads/core/native`)**: built
    from one manifest ([`native-abi.json`](../../packages/core/native-abi.json))
    into both
    [`generatedNativeAbi.ts`](../../packages/core/src/generatedNativeAbi.ts)
@@ -89,6 +90,11 @@ options, and 7-effect host runtime specification, see
      [`TearleadsEnginePlugin.kt`](../../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt)
      and
      [`TearleadsNativeEngineManager.kt`](../../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsNativeEngineManager.kt).
+     Both mobile shells enable the in-process Rust `NativeSyncDriver` on open
+     handles (`enableNativeSync` + `enginePush` event polling) and expose
+     disabled-by-default opt-in headless background sync (`BackgroundSyncPlugin`
+     over `BGTaskScheduler` on iOS and `WorkManager` on Android) whenever PIN
+     lock is off.
      Fastlane release lanes
      ([`ios.rb`](../../packages/app-capacitor/fastlane/lanes/ios.rb),
      [`android.rb`](../../packages/app-capacitor/fastlane/lanes/android.rb))
@@ -121,10 +127,9 @@ stateful engine through the reactive `EngineClient`:
 
 - **Client SDK bridge
   ([`rustClient.ts`](../../packages/client-sdk/src/data/shared/rustClient.ts))**:
-  lazily constructs `ClientSyncServiceClient`, `ClientBackupServiceClient`,
-  and `ClientPersistenceServiceClient` plus `unwrapRustInvalidArgument`,
-  consumed by SDK backup, document-projection, SQLite-availability, and sync
-  modules under
+  lazily constructs `ClientBackupServiceClient` and
+  `ClientPersistenceServiceClient` plus `unwrapRustInvalidArgument`,
+  consumed by SDK backup and SQLite-availability modules under
   [`packages/client-sdk/src/data/`](../../packages/client-sdk/src/data/).
 - **App Domain ViewModel bridge
   ([`rustViewModels.ts`](../../packages/app-domain/src/utils/rustViewModels.ts))**:

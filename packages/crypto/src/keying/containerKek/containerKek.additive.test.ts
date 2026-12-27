@@ -1,39 +1,26 @@
 import { expect, test } from "bun:test";
-import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
+import { userGrant } from "../containerAccess/containerAccessScenario.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { verifyContainerKekState } from "../index";
+import { createContainerKeyEpochFixture } from "./containerKek.testFixtures";
 import {
-  createContainerKeyEpochFixture,
-  createContainerKeyWrap,
-} from "./containerKek.testFixtures";
-import { fixtureContainerKekMaterialId } from "./containerKekMaterial.testFixtures";
+  createKeyedContainerFixture,
+  createUserWrapFixture,
+} from "./containerKekScenario.testFixtures";
 import { createContainerUserRecipientKey } from "./containerUserRecipientKey.testFixtures";
 
 test("verifyContainerKekState accepts additive wraps on the existing KEK epoch", async () => {
-  const originalManifest = await createContainerManifestFixture({
+  const originalManifest = await createKeyedContainerFixture({
     containerId: "additive-container",
-    containerKeyEpochId: await fixtureContainerKekMaterialId(
-      "additive-container-key-epoch-1",
-      "additive-container",
-    ),
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: "alice",
-        accessLevel: "read",
-      },
-    ],
+    keyMaterialLabel: "additive-container-key-epoch-1",
+    directGrants: [userGrant("alice", "read")],
   });
-  const currentManifest = await createContainerManifestFixture({
+  const currentManifest = await createKeyedContainerFixture({
     containerId: originalManifest.state.containerId,
     containerKeyEpochId: originalManifest.state.containerKeyEpochId,
     directGrants: [
       ...originalManifest.state.directGrants,
-      {
-        subjectType: "user",
-        subjectId: "bob",
-        accessLevel: "read",
-      },
+      userGrant("bob", "read"),
     ],
     epoch: 2,
     previousManifestHash: originalManifest.manifestHash,
@@ -50,22 +37,16 @@ test("verifyContainerKekState accepts additive wraps on the existing KEK epoch",
     keyEpoch,
     userRecipientKeys: [aliceKey, bobKey],
     wraps: [
-      await createContainerKeyWrap({
-        containerKeyEpochId: keyEpoch.id,
-        recipientKind: "user",
-        recipientId: aliceKey.userId,
-        recipientKeyEpochId: aliceKey.recipientKeyEpochId,
-        recipientKeyFingerprint: aliceKey.recipientKeyFingerprint,
-        wrapManifestHash: originalManifest.manifestHash,
-      }),
-      await createContainerKeyWrap({
-        containerKeyEpochId: keyEpoch.id,
-        recipientKind: "user",
-        recipientId: bobKey.userId,
-        recipientKeyEpochId: bobKey.recipientKeyEpochId,
-        recipientKeyFingerprint: bobKey.recipientKeyFingerprint,
-        wrapManifestHash: currentManifest.manifestHash,
-      }),
+      await createUserWrapFixture(
+        keyEpoch.id,
+        aliceKey,
+        originalManifest.manifestHash,
+      ),
+      await createUserWrapFixture(
+        keyEpoch.id,
+        bobKey,
+        currentManifest.manifestHash,
+      ),
     ],
   });
 

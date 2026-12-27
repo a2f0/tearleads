@@ -3,7 +3,10 @@
 use std::collections::HashMap;
 
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
-use tearleads_proto::engine::v1::{ListPendingWritesRequest, ListPendingWritesResponse};
+use tearleads_proto::engine::v1::{
+    ListPendingWritesRequest, ListPendingWritesResponse, PendingWriteObjectKind,
+    PendingWriteOperationKind,
+};
 
 use super::{query_rpc, save_doc};
 use crate::host_bridge::HostStoragePort;
@@ -71,13 +74,11 @@ fn waiting_writes_name_their_organization_and_last_attempt() -> TestRes<()> {
         },
     )?;
 
-    let text = |local_id: &str| {
-        let rows = &waiting.queued_updates;
-        rows.iter().find(|row| row.local_id == local_id)
-    };
-    let file = |local_id: &str| {
-        let rows = &waiting.pending_attachments;
-        rows.iter().find(|row| row.local_id == local_id)
+    let item = |kind: PendingWriteObjectKind, local_id: &str| {
+        waiting
+            .items
+            .iter()
+            .find(|row| row.object_kind() == kind && row.local_id == local_id)
     };
     for (note, organization) in [
         ("filed", Some("org-wait")),
@@ -85,28 +86,60 @@ fn waiting_writes_name_their_organization_and_last_attempt() -> TestRes<()> {
         ("unfiled", Some("org-own")),
         ("bare", None),
     ] {
-        let of_text = text(note).ok_or("no text")?.organization_id.as_deref();
-        assert_eq!(of_text, organization, "the text of {note}");
-        let of_file = file(note).ok_or("no file")?.organization_id.as_deref();
-        assert_eq!(of_file, organization, "the file of {note}");
+        let entry = item(PendingWriteObjectKind::Document, note).ok_or("no note item")?;
+        assert_eq!(
+            entry.organization_id.as_deref(),
+            organization,
+            "the organization of {note}"
+        );
+        assert!(
+            entry
+                .operations
+                .iter()
+                .any(|op| op.kind() == PendingWriteOperationKind::Update),
+            "expected update op for {note}"
+        );
+        assert!(
+            entry
+                .operations
+                .iter()
+                .any(|op| op.kind() == PendingWriteOperationKind::Attachment),
+            "expected attachment op for {note}"
+        );
     }
-    let tried = |local_id: &str| text(local_id)?.sync_failure_attempted_at.as_deref();
-    assert_eq!(tried("filed"), Some(FAILED_AT));
-    assert_eq!(tried("unfiled"), None);
+    let update_tried = |local_id: &str| {
+        item(PendingWriteObjectKind::Document, local_id)?
+            .operations
+            .iter()
+            .find(|op| op.kind() == PendingWriteOperationKind::Update)?
+            .last_attempted_at
+            .as_deref()
+    };
+    assert_eq!(update_tried("filed"), Some(FAILED_AT));
+    assert_eq!(update_tried("unfiled"), None);
     // A folder's own text has no other copy.
-    let folder = |id: &str| Some(text(id)?.organization_id.as_deref());
+    let folder = |id: &str| {
+        Some(
+            item(PendingWriteObjectKind::Container, id)?
+                .organization_id
+                .as_deref(),
+        )
+    };
     assert_eq!(folder("folder-wait"), Some(Some("org-wait")));
     assert_eq!(folder("folder-empty"), Some(None));
-    let intent = |id: &str| {
-        let row = waiting.local_intents.iter().find(|row| row.id == id)?;
-        let organization = waiting.intent_organization_ids.get(id);
+    let moved_doc = |doc_id: &str| {
+        let entry = item(PendingWriteObjectKind::Document, doc_id)?;
+        let op = entry
+            .operations
+            .iter()
+            .find(|op| op.kind() == PendingWriteOperationKind::Move)?;
         Some((
-            organization.map(String::as_str),
-            row.last_attempted_at.as_deref(),
+            entry.organization_id.as_deref(),
+            op.last_attempted_at.as_deref(),
         ))
     };
-    assert_eq!(intent("moved"), Some((Some("org-wait"), Some(TRIED_AT))));
-    assert_eq!(intent("lost"), Some((None, None)));
-    assert_eq!(intent("nameless"), Some((None, None)));
+    assert_eq!(moved_doc("doc-1"), Some((Some("org-wait"), Some(TRIED_AT))));
+    assert_eq!(moved_doc("doc-2"), Some((None, None)));
+    assert_eq!(moved_doc("doc-3"), Some((None, None)));
     Ok(())
 }

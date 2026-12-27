@@ -1,4 +1,4 @@
-//! Pure black-box C ABI v6 transport wrapper for conformance tests.
+//! Pure black-box C ABI v7 transport wrapper for conformance tests.
 //!
 //! Imports ONLY `tearleads_native::tearleads_native_*` symbols and
 //! `tearleads_proto` messages — zero internal Tearleads engine, client, core,
@@ -28,7 +28,7 @@ use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::{ErrorResponse, RpcRequest, RpcResponse, rpc_response};
 
-pub(crate) const EXPECTED_ABI_VERSION: u32 = 6;
+pub(crate) const EXPECTED_ABI_VERSION: u32 = 7;
 pub(crate) const STATUS_OK: i32 = 0;
 pub(crate) const STATUS_ERROR: i32 = 1;
 

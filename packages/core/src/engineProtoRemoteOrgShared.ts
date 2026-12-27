@@ -1,6 +1,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { encodePolicyJournalScope } from "./engineProtoOrgJournalMappers";
-import { decodeSigningKeyPair } from "./engineProtoRemoteAuthShared";
+import {
+  decodeCanonicalBase64Bytes,
+  encodePolicyJournalScope,
+} from "./engineProtoOrgJournalMappers";
 import {
   assertNeverOperation,
   type ProtoInit,
@@ -31,15 +33,13 @@ export const IDENTITY_PIN_PROVENANCE_MAP: ReadonlyMap<
 
 export function encodePrincipalSigner(
   signer: EngineRemotePrincipalSignerInput,
-  secrets: Uint8Array[],
 ): MessageInitShape<typeof RemotePrincipalSignerSchema> {
   return {
     deviceId: signer.deviceId,
-    ...decodeSigningKeyPair(
+    rootSigningKeyFingerprint: signer.rootSigningKeyFingerprint,
+    signingPublicKey: decodeCanonicalBase64Bytes(
       signer.signingPublicKeyBase64,
-      signer.signingSecretKeyBase64,
-      "signer.",
-      secrets,
+      "signer.signingPublicKeyBase64",
     ),
     userId: signer.userId,
   };

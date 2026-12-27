@@ -90,17 +90,16 @@ pub(crate) fn is_retryable_rotation_error(err: &SyncError) -> bool {
     match err {
         SyncError::Port(PortError::Network(_) | PortError::Busy(_))
         | SyncError::Repo(RepoError::Storage(PortError::Busy(_)))
-        | SyncError::PreparationExhausted { .. }
-        | SyncError::RecipientBehind { .. }
-        | SyncError::HttpStatus {
-            status: 401 | 408 | 409 | 500..=599,
-            ..
-        } => true,
-        SyncError::HttpStatus {
-            status: 429, code, ..
-        } => !code
-            .as_deref()
-            .is_some_and(|c| c.starts_with("two_factor_")),
+        | SyncError::PreparationExhausted(_)
+        | SyncError::RecipientBehind { .. } => true,
+        SyncError::HttpStatus(http) => match http.status {
+            401 | 408 | 409 | 500..=599 => true,
+            429 => !http
+                .code
+                .as_deref()
+                .is_some_and(|c| c.starts_with("two_factor_")),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -198,19 +197,19 @@ pub(crate) fn execute_device_removal<H: EngineHostCallbacks>(
     now_iso: &str,
     removal_committed: &Cell<bool>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let AuthWorkflowSpec::RemoveDevice {
+    let AuthWorkflowSpec::RemoveDevice(remove) = spec else {
+        return Err(SyncError::Protocol(
+            "unexpected auth workflow variant in device removal handler".to_owned(),
+        ));
+    };
+    let crate::commands_remote_auth_parse::RemoveDeviceSpec {
         user_id,
         root_signing_public_key,
         root_recovery_public_key,
         actor,
         target_device_id,
         organization_id,
-    } = spec
-    else {
-        return Err(SyncError::Protocol(
-            "unexpected auth workflow variant in device removal handler".to_owned(),
-        ));
-    };
+    } = remove.as_ref();
     let crypto = &PureRustBulkCrypto;
     let api_origin = admin.api_origin().to_owned();
     let signer = DeviceChangeSigner::pick(storage, &api_origin, user_id, actor)?;

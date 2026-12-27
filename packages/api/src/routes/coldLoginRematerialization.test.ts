@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
 import { wrapDekForRecipients } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import {
   isDocumentEditAttributionResponse,
-  isDocumentSyncResponse,
-  isDocumentWriterProjectionResponse,
   isPrincipalPolicyBundleResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { listContainerDocumentPage } from "../../test/helpers/containerDocumentLaneQuery";
+import { postJson } from "../../test/helpers/containerMutationRoutes";
 import {
   readContainerParentLanePage,
   requestContainerParentLanes,
@@ -26,26 +25,16 @@ import {
   type DecryptableStoredRootFixture,
   recoverRegisteredRootKek,
 } from "../../test/helpers/registeredRootKek";
-import { registerAndAuthenticate } from "../../test/helpers/registerUser";
+import { registeredUser } from "../../test/helpers/registerUser";
 import { grantRootThroughRotatedReadGroup } from "../../test/helpers/rotatedReadGroupGrant";
 import {
-  decodeServedDocumentProjection,
-  queryDocumentWriterProjectionRequest,
-} from "../../test/helpers/servedWriterProjection";
+  expectDocumentSyncResponse,
+  postReadOnlyDocumentSync,
+} from "../../test/helpers/routes/writerProjectionFixtures";
+import { expectServedDocumentProjection } from "../../test/helpers/servedWriterProjection";
 import { routeApp } from "../routeApp";
 
 type GrantKind = "direct user" | "rotated group";
-
-async function postJson(path: string, token: string, body: unknown) {
-  return routeApp.request(path, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-}
 
 async function grantColdReader(input: {
   grantKind: GrantKind;
@@ -82,21 +71,30 @@ async function grantColdReader(input: {
     recipientKeyFingerprint: wrapped.keyFingerprint,
     wrappedKey: bytesToBase64(wrapped.wrappedKey),
   });
-  const response = await postJson(
-    `/containers/${input.root.kekState.containerId}/share`,
-    input.owner.token,
-    grantRequest,
-  );
+  const response = await postJson({
+    path: `/containers/${input.root.kekState.containerId}/share`,
+    request: grantRequest,
+    token: input.owner.token,
+  });
   expect(response.status, await response.clone().text()).toBe(200);
   return null;
 }
 
+async function getAuthorizedJson(
+  path: string,
+  token: string,
+): Promise<unknown> {
+  const response = await routeApp.request(path, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
 for (const grantKind of ["direct user", "rotated group"] as const) {
   test(`a cold reader can discover, sync, and attribute a document through a ${grantKind} grant`, async () => {
-    const owner = createTestUser();
-    const reader = createTestUser();
-    await registerAndAuthenticate(owner);
-    await registerAndAuthenticate(reader);
+    const owner = await registeredUser();
+    const reader = await registeredUser();
     const root = await recoverRegisteredRootKek({
       owner,
       root: await bootstrapRoot(owner),
@@ -131,12 +129,10 @@ for (const grantKind of ["direct user", "rotated group"] as const) {
     );
     invariant(discoveredRoot, "expected the granted root in cold discovery");
     for (const reference of discoveredRoot.metadataReferencedPrincipals) {
-      const policyResponse = await routeApp.request(
+      const policy = await getAuthorizedJson(
         `/principals/${reference.principalType}/${reference.principalId}/policy`,
-        { headers: { Authorization: `Bearer ${reader.token}` } },
+        reader.token,
       );
-      expect(policyResponse.status).toBe(200);
-      const policy: unknown = await policyResponse.json();
       invariant(
         isPrincipalPolicyBundleResponse(policy),
         "expected a referenced principal policy",
@@ -179,17 +175,9 @@ for (const grantKind of ["direct user", "rotated group"] as const) {
       created.documentId,
     );
 
-    const projectionResponse = await queryDocumentWriterProjectionRequest(
+    const projection = await expectServedDocumentProjection(
       created.documentId,
       reader.token,
-    );
-    expect(projectionResponse.status).toBe(200);
-    const projection = decodeServedDocumentProjection(
-      await projectionResponse.json(),
-    );
-    invariant(
-      isDocumentWriterProjectionResponse(projection),
-      "expected a document reader projection",
     );
     const rootProjection = projection.authorizingContainerPaths.find(
       (path) => path.containerId === root.kekState.containerId,
@@ -206,34 +194,21 @@ for (const grantKind of ["direct user", "rotated group"] as const) {
       expect(currentRootKek.keyring).not.toBeNull();
     }
 
-    const syncResponse = await postJson(
-      `/documents/${created.documentId}/sync`,
-      reader.token,
-      {
+    const synced = await expectDocumentSyncResponse(
+      await postReadOnlyDocumentSync(reader, created.documentId, {
         contentKeyEpoch: projection.contentKeyBundle.contentKeyEpoch,
-        expectedLinkSetManifestHash: projection.documentManifest.manifestHash,
-        expectedTargetHash: projection.contentKeyBundle.targetHash,
-        localVersionVector: null,
-        outgoingUpdates: [],
-        supportsPullPagination: true,
-      },
-    );
-    expect(syncResponse.status, await syncResponse.clone().text()).toBe(200);
-    const synced: unknown = await syncResponse.json();
-    invariant(
-      isDocumentSyncResponse(synced),
-      "expected a cold reader document sync response",
+        manifestHash: projection.documentManifest.manifestHash,
+        targetHash: projection.contentKeyBundle.targetHash,
+      }),
     );
     expect(synced.updates.map((update) => update.id)).toContain(
       pushed.updateId,
     );
 
-    const attributionResponse = await routeApp.request(
+    const attribution = await getAuthorizedJson(
       `/documents/${created.documentId}/attribution`,
-      { headers: { Authorization: `Bearer ${reader.token}` } },
+      reader.token,
     );
-    expect(attributionResponse.status).toBe(200);
-    const attribution: unknown = await attributionResponse.json();
     invariant(
       isDocumentEditAttributionResponse(attribution),
       "expected document attribution",

@@ -361,13 +361,13 @@ where
 
 /// The server went on refusing the bind because the container had changed.
 pub(crate) fn stale_access_exhausted() -> SyncError {
-    SyncError::HttpStatus {
-        status: 409,
-        code: Some("attachment_access_state_stale".to_owned()),
-        message: "attachment access state stale retries exhausted".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    }
+    SyncError::http_status(
+        409,
+        Some("attachment_access_state_stale".to_owned()),
+        "attachment access state stale retries exhausted".to_owned(),
+        None,
+        None,
+    )
 }
 
 pub(crate) fn persist_bound_attachment<S: StoragePort + ?Sized>(

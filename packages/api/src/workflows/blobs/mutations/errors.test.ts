@@ -68,4 +68,13 @@ test("toMutationError maps stale access state and container unavailability while
     code: undefined,
     status: 409,
   });
+
+  for (const code of ["40P01", "40001"]) {
+    expect(
+      toMutationError(Object.assign(new Error("tx conflict"), { code })),
+    ).toMatchObject({
+      code: undefined,
+      status: 503,
+    });
+  }
 });

@@ -391,7 +391,7 @@ export function createEngineDocumentQueries(
     loadDocumentSummary: (localId, options) =>
       loadEngineDocumentSummary(client, localId, options),
     loadDocumentSyncState: (localId) =>
-      loadEngineDocumentSyncState(client, localId, loadEngineDocumentSummary),
+      loadEngineDocumentSyncState(client, localId),
     async loadOrphanedDocumentSummary(input) {
       const pending = await client.dispatch({ method: "listPendingWrites" });
       if (

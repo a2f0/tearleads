@@ -372,6 +372,7 @@ test("useSystemEnvironment integrates AppRuntimeMachine lifecycle with live runt
           revision: monitorRevision,
           slice: "system-monitor",
           state: {
+            groupKeyRefusals: [],
             pausedOrganizationIds: ["org-paused"],
             recentIncidents: [],
             recentIntents: Array.from({ length: intentCount }, (_, idx) => ({

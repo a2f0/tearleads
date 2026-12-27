@@ -11,7 +11,6 @@ import {
   toFingerprint,
   upsertReferencedUserDeviceHead,
 } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import { userRecipientKey } from "../../../test/helpers/containerGrantMutation";
 import { createContainerKeyWrap } from "../../../test/helpers/containerKeying";
 import {
@@ -22,19 +21,16 @@ import {
   accessManifestFromResponse,
   createChild,
   expectMutationSuccess,
+  headRequestBase,
   kekStateFromResponse,
   postMutation,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { arrangeOwnerRoot } from "../../../test/helpers/containers/createFixtures";
 import type { StoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 
-test("POST /containers/:containerId/rekey materializes a writer KEK rotation", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-
-  const root = await bootstrapRoot(owner);
+async function arrangeChildRekey() {
+  const { owner, root } = await arrangeOwnerRoot();
   const created = await createChild({
     parent: root.bundle,
     parentKekState: root.kekState,
@@ -43,12 +39,18 @@ test("POST /containers/:containerId/rekey materializes a writer KEK rotation", a
   const childBundle = accessManifestFromResponse(created);
   const childKek = kekStateFromResponse(created);
   const request = await buildRekeyRequest({
-    parentKekState: root.kekState,
-    previous: childBundle,
-    previousContainerPath: [root.bundle, childBundle],
-    previousKekState: childKek,
+    ...headRequestBase({
+      ancestors: [root.bundle],
+      head: created,
+      parentKekState: root.kekState,
+    }),
     signer: owner,
   });
+  return { childBundle, childKek, created, owner, request, root };
+}
+
+test("POST /containers/:containerId/rekey materializes a writer KEK rotation", async () => {
+  const { childKek, created, owner, request, root } = await arrangeChildRekey();
 
   const rekeyed = await expectMutationSuccess(
     await postMutation({
@@ -80,23 +82,7 @@ test("POST /containers/:containerId/rekey materializes a writer KEK rotation", a
 });
 
 test("POST /containers/:containerId/rekey rejects recipient-set changes", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
-  const childBundle = accessManifestFromResponse(created);
-  const request = await buildRekeyRequest({
-    parentKekState: root.kekState,
-    previous: childBundle,
-    previousContainerPath: [root.bundle, childBundle],
-    previousKekState: kekStateFromResponse(created),
-    signer: owner,
-  });
+  const { childBundle, created, owner, request } = await arrangeChildRekey();
   const previous = asVerifiedContainerManifest(childBundle);
   const event = request.event as unknown as AccessEvent;
   const body = request.body as {
@@ -148,23 +134,7 @@ test("POST /containers/:containerId/rekey rejects recipient-set changes", async 
 });
 
 test("POST /containers/:containerId/rekey rejects KEK wraps outside the verified target set", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
-  const childBundle = accessManifestFromResponse(created);
-  const request = await buildRekeyRequest({
-    parentKekState: root.kekState,
-    previous: childBundle,
-    previousContainerPath: [root.bundle, childBundle],
-    previousKekState: kekStateFromResponse(created),
-    signer: owner,
-  });
+  const { created, owner, request } = await arrangeChildRekey();
   const ownerRecipientKey = await userRecipientKey(owner);
   const keyEpoch = request.keyEpoch as unknown as ContainerKeyEpoch;
   request.wraps = [

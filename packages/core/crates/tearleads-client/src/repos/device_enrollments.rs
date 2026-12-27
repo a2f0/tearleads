@@ -138,19 +138,20 @@ pub fn get_user_device_enrollment<S: StoragePort + ?Sized>(
     };
     let table = "user_device_enrollments";
     let raw_status = req_text(row, table, "status")?;
-    let status =
-        DeviceEnrollmentStatus::parse(&raw_status).ok_or_else(|| RepoError::CorruptRow {
+    let status = DeviceEnrollmentStatus::parse(&raw_status).ok_or_else(|| {
+        RepoError::corrupt_row(
             table,
-            column: "status",
-            detail: format!("unknown device enrollment status {raw_status}"),
-        })?;
+            "status",
+            format!("unknown device enrollment status {raw_status}"),
+        )
+    })?;
     let chain_version = req_i64(row, table, "chain_version")?;
     if status == DeviceEnrollmentStatus::Enrolled && chain_version <= 0 {
-        return Err(RepoError::CorruptRow {
+        return Err(RepoError::corrupt_row(
             table,
-            column: "chain_version",
-            detail: format!("enrolled device has invalid chain_version {chain_version}"),
-        });
+            "chain_version",
+            format!("enrolled device has invalid chain_version {chain_version}"),
+        ));
     }
     let mut r = super::RowReader::new(row, table);
     let rec = UserDeviceEnrollment {
@@ -176,23 +177,23 @@ fn check_monotonic_chain(
     next: &UserDeviceEnrollment,
 ) -> Result<(i64, String), RepoError> {
     if existing.chain_version > next.chain_version {
-        return Err(RepoError::RollbackDetected {
-            scope: scope.to_owned(),
-            stored_version: existing.chain_version,
-            candidate_version: next.chain_version,
-        });
+        return Err(RepoError::rollback_detected(
+            scope.to_owned(),
+            existing.chain_version,
+            next.chain_version,
+        ));
     }
     if existing.chain_version == next.chain_version
         && existing.chain_version != 0
         && existing.chain_state_hash != next.chain_state_hash
     {
-        return Err(RepoError::EquivocationDetected {
-            scope: scope.to_owned(),
-            detail: format!(
+        return Err(RepoError::equivocation_detected(
+            scope.to_owned(),
+            format!(
                 "conflicting chain_state_hash at version {}",
                 next.chain_version
             ),
-        });
+        ));
     }
     Ok((next.chain_version, next.chain_state_hash.clone()))
 }

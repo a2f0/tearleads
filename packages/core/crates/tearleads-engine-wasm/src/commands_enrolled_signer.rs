@@ -133,13 +133,13 @@ impl RemoteTapeSpec {
             Self::ContainerMutation(spec) => spec.author.awaited(),
             Self::OrgWorkflow(spec) => match &**spec {
                 OrgWorkflowSpec::GroupCommit(commit) => commit.author.awaited(),
-                OrgWorkflowSpec::LeaveOrganization {
-                    payload: LeaveOrgPayload::SignWithEnrolledDevice { user_id, .. },
-                    ..
-                } => Some(AwaitedSigner {
-                    user_id: user_id.clone(),
-                    device_id: None,
-                }),
+                OrgWorkflowSpec::LeaveOrganization(leave) => match &leave.payload {
+                    LeaveOrgPayload::SignWithEnrolledDevice { user_id } => Some(AwaitedSigner {
+                        user_id: user_id.clone(),
+                        device_id: None,
+                    }),
+                    _ => None,
+                },
                 _ => None,
             },
             _ => None,
@@ -166,9 +166,10 @@ impl RemoteTapeSpec {
                     let held = &mut commit.caller_keys;
                     merge_user_keys(&mut held.user_secret_keys_by_fingerprint, keys);
                 }
-                OrgWorkflowSpec::LeaveOrganization { payload, .. } => {
-                    if let LeaveOrgPayload::SignWithEnrolledDevice { user_id } = payload {
-                        *payload = LeaveOrgPayload::Sign {
+                OrgWorkflowSpec::LeaveOrganization(leave) => {
+                    if let LeaveOrgPayload::SignWithEnrolledDevice { user_id } = &mut leave.payload
+                    {
+                        leave.payload = LeaveOrgPayload::Sign {
                             signer: OwnedPrincipalSigner {
                                 user_id: std::mem::take(user_id),
                                 device_id: signer.signer_name,

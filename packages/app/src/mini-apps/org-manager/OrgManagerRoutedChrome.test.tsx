@@ -5,6 +5,7 @@ import {
   WindowToolBar,
 } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { ORG_MANAGER_LABELS } from "./labels";
 import { useOrgManagerRoutedChromeActions } from "./OrgManagerRoutedChrome";
 import type { OrgManagerView } from "./routes";
@@ -68,108 +69,89 @@ function OrgManagerRoutedChromeHarness({
   return <WindowToolBar />;
 }
 
+type HarnessProps = ComponentProps<typeof OrgManagerRoutedChromeHarness>;
+
 function renderChrome(ui: Parameters<typeof render>[0]) {
   return render(<WindowMenuProvider>{ui}</WindowMenuProvider>);
 }
 
-test("groups route exposes the New Group toolbar action only", async () => {
-  const invoked: string[] = [];
-  const view = renderChrome(
-    <OrgManagerRoutedChromeHarness
-      onImportUser={() => invoked.push("import")}
-      onNewGroup={() => invoked.push("new-group")}
-      view="groups"
-    />,
-  );
-
+async function expectDisabledButton(
+  props: HarnessProps,
+  buttonName: string,
+): Promise<void> {
+  const view = renderChrome(<OrgManagerRoutedChromeHarness {...props} />);
   await waitFor(() => {
     expect(
-      view.getByRole("button", { name: ORG_MANAGER_LABELS.newGroupAction }),
-    ).toBeTruthy();
+      (view.getByRole("button", { name: buttonName }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   });
-  expect(
-    view.queryByRole("button", { name: ORG_MANAGER_LABELS.importUserAction }),
-  ).toBeNull();
+}
 
-  fireEvent.click(
-    view.getByRole("button", { name: ORG_MANAGER_LABELS.newGroupAction }),
-  );
-  expect(invoked).toEqual(["new-group"]);
-});
+test.each([
+  {
+    actionLabel: ORG_MANAGER_LABELS.newGroupAction,
+    expectedCall: "new-group",
+    hiddenLabel: ORG_MANAGER_LABELS.importUserAction,
+    routeView: "groups" as const,
+  },
+  {
+    actionLabel: ORG_MANAGER_LABELS.importUserAction,
+    expectedCall: "import",
+    hiddenLabel: ORG_MANAGER_LABELS.newGroupAction,
+    routeView: "directory" as const,
+  },
+])(
+  "$routeView route exposes only its route toolbar action",
+  async ({ actionLabel, expectedCall, hiddenLabel, routeView }) => {
+    const invoked: string[] = [];
+    const view = renderChrome(
+      <OrgManagerRoutedChromeHarness
+        onImportUser={() => invoked.push("import")}
+        onNewGroup={() => invoked.push("new-group")}
+        view={routeView}
+      />,
+    );
 
-test("directory route exposes the Import User toolbar action only", async () => {
+    await waitFor(() => {
+      expect(view.getByRole("button", { name: actionLabel })).toBeTruthy();
+    });
+    expect(view.queryByRole("button", { name: hiddenLabel })).toBeNull();
+
+    fireEvent.click(view.getByRole("button", { name: actionLabel }));
+    expect(invoked).toEqual([expectedCall]);
+  },
+);
+
+test.each([
+  {
+    label: "roster",
+    props: (onBack: () => void): HarnessProps => ({
+      onBackFromRosterDetail: onBack,
+      showRosterDetailBackAction: true,
+      view: "directory",
+    }),
+  },
+  {
+    label: "group",
+    props: (onBack: () => void): HarnessProps => ({
+      onBackFromGroupDetail: onBack,
+      showGroupDetailBackAction: true,
+      view: "groups",
+    }),
+  },
+  {
+    label: "grant",
+    props: (onBack: () => void): HarnessProps => ({
+      onBackFromGrantDetail: onBack,
+      showGrantDetailBackAction: true,
+      view: "grants",
+    }),
+  },
+])("$label detail exposes a Back chrome action", async ({ props }) => {
   const invoked: string[] = [];
   const view = renderChrome(
-    <OrgManagerRoutedChromeHarness
-      onImportUser={() => invoked.push("import")}
-      onNewGroup={() => invoked.push("new-group")}
-      view="directory"
-    />,
-  );
-
-  await waitFor(() => {
-    expect(
-      view.getByRole("button", { name: ORG_MANAGER_LABELS.importUserAction }),
-    ).toBeTruthy();
-  });
-  expect(
-    view.queryByRole("button", { name: ORG_MANAGER_LABELS.newGroupAction }),
-  ).toBeNull();
-
-  fireEvent.click(
-    view.getByRole("button", { name: ORG_MANAGER_LABELS.importUserAction }),
-  );
-  expect(invoked).toEqual(["import"]);
-});
-
-test("roster detail exposes a Back chrome action", async () => {
-  const invoked: string[] = [];
-  const view = renderChrome(
-    <OrgManagerRoutedChromeHarness
-      onBackFromRosterDetail={() => invoked.push("back")}
-      showRosterDetailBackAction
-      view="directory"
-    />,
-  );
-
-  await waitFor(() => {
-    expect(
-      view.getByRole("button", { name: ORG_MANAGER_LABELS.back }),
-    ).toBeTruthy();
-  });
-
-  fireEvent.click(view.getByRole("button", { name: ORG_MANAGER_LABELS.back }));
-  expect(invoked).toEqual(["back"]);
-});
-
-test("group detail exposes a Back chrome action", async () => {
-  const invoked: string[] = [];
-  const view = renderChrome(
-    <OrgManagerRoutedChromeHarness
-      onBackFromGroupDetail={() => invoked.push("back")}
-      showGroupDetailBackAction
-      view="groups"
-    />,
-  );
-
-  await waitFor(() => {
-    expect(
-      view.getByRole("button", { name: ORG_MANAGER_LABELS.back }),
-    ).toBeTruthy();
-  });
-
-  fireEvent.click(view.getByRole("button", { name: ORG_MANAGER_LABELS.back }));
-  expect(invoked).toEqual(["back"]);
-});
-
-test("grant detail exposes a Back chrome action", async () => {
-  const invoked: string[] = [];
-  const view = renderChrome(
-    <OrgManagerRoutedChromeHarness
-      onBackFromGrantDetail={() => invoked.push("back")}
-      showGrantDetailBackAction
-      view="grants"
-    />,
+    <OrgManagerRoutedChromeHarness {...props(() => invoked.push("back"))} />,
   );
 
   await waitFor(() => {
@@ -192,68 +174,29 @@ test("action-less routes reserve a blank toolbar row", async () => {
 });
 
 test("actions stay disabled while a mutation is in flight", async () => {
-  const view = renderChrome(
-    <OrgManagerRoutedChromeHarness mutating view="groups" />,
+  await expectDisabledButton(
+    { mutating: true, view: "groups" },
+    ORG_MANAGER_LABELS.newGroupAction,
   );
-
-  await waitFor(() => {
-    expect(
-      (
-        view.getByRole("button", {
-          name: ORG_MANAGER_LABELS.newGroupAction,
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-  });
 });
 
 test("New Group is disabled without create permission", async () => {
-  const view = renderChrome(
-    <OrgManagerRoutedChromeHarness canCreateGroup={false} view="groups" />,
+  await expectDisabledButton(
+    { canCreateGroup: false, view: "groups" },
+    ORG_MANAGER_LABELS.newGroupAction,
   );
-
-  await waitFor(() => {
-    expect(
-      (
-        view.getByRole("button", {
-          name: ORG_MANAGER_LABELS.newGroupAction,
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-  });
 });
 
 test("Import User is disabled without import permission or while loading", async () => {
-  const view = renderChrome(
-    <OrgManagerRoutedChromeHarness
-      canImportRosterUser={false}
-      view="directory"
-    />,
+  await expectDisabledButton(
+    { canImportRosterUser: false, view: "directory" },
+    ORG_MANAGER_LABELS.importUserAction,
   );
-  await waitFor(() => {
-    expect(
-      (
-        view.getByRole("button", {
-          name: ORG_MANAGER_LABELS.importUserAction,
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-  });
-
   cleanup();
-
-  const loadingView = renderChrome(
-    <OrgManagerRoutedChromeHarness loading view="directory" />,
+  await expectDisabledButton(
+    { loading: true, view: "directory" },
+    ORG_MANAGER_LABELS.importUserAction,
   );
-  await waitFor(() => {
-    expect(
-      (
-        loadingView.getByRole("button", {
-          name: ORG_MANAGER_LABELS.importUserAction,
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-  });
 });
 
 test("withholds the toolbar entirely until org data can load", () => {

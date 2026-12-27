@@ -6,6 +6,7 @@ import type {
   EngineWindowItem,
 } from "@tearleads/core/engine-wasm";
 import type { ContainerDocumentQueries, ContainerItemRow } from "../../client";
+import { parseSyncAttentionCategory } from "../../data/sync/syncAttention";
 import type { EngineClient } from "../../engine";
 import {
   type ContainerDocumentObjectSyncState,
@@ -31,9 +32,14 @@ function wholeNumber(value: number, max = Number.MAX_SAFE_INTEGER): number {
 function shownSyncState(
   state: EngineItemSyncState,
 ): ContainerDocumentObjectSyncState {
+  const refusal = storedRefusal(state.refusalCode, state.lastError);
   return createContainerDocumentObjectSyncState({
     ...state,
-    ...storedRefusal(state.refusalCode, state.lastError),
+    ...refusal,
+    category:
+      refusal.refusalCode !== null || refusal.lastError !== null
+        ? parseSyncAttentionCategory(state.category)
+        : null,
   });
 }
 

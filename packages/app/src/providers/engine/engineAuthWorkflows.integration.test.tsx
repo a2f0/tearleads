@@ -34,6 +34,7 @@ import {
   makeBaseSyncStatus,
   makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
+import { createAuthenticatedEngineTearleads } from "../../../test/helpers/providers/engineTestFixtures";
 import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 
 test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy retries, claim tokens, enrolled devices, and auth errors", async () => {
@@ -144,16 +145,18 @@ test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy r
     expect(tearleads.session.snapshot.twoFactorDeviceToken).toBe(
       "claimed-2fa-dev-token",
     );
-    // The engine gets the root keys and what the page knows, and does the rest itself.
+    // Root keys are installed once in the engine (`openIdentity`) and never sent on login.
+    expect(
+      harness.commands.filter((c) => c.method === "openIdentity"),
+    ).toHaveLength(1);
     expect(seenLoginInputs).toMatchObject([
-      { addDevice: false, challengeHex: "chal-hex-1" },
+      {
+        addDevice: false,
+        challengeHex: "chal-hex-1",
+        rootSigningKeyFingerprint: tearleads.identity.signingFingerprint,
+      },
     ]);
-    expect(seenLoginInputs[0]).toHaveProperty(
-      "rootKeys.signingSecretKeyBase64",
-    );
-    expect(seenLoginInputs[0]).toHaveProperty(
-      "rootKeys.recoverySecretKeyBase64",
-    );
+    expect(seenLoginInputs[0]).not.toHaveProperty("rootKeys");
 
     // TwoFactorLoginError translation.
     nextLoginTwoFactorError = true;
@@ -189,11 +192,7 @@ test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy r
 });
 
 test("device pairing, seed recovery, device management, 2FA, and sessions route through remoteAuthWorkflow", async () => {
-  const tearleads = await createTestTearleads({
-    authenticated: true,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  const tearleads = await createAuthenticatedEngineTearleads();
   const seedPhrase = createIdentitySeedPhrase();
   const rootIdentity = await testEngineIdentityKeys.derivePublic(seedPhrase);
   const expectedRoots: unknown[] = [];

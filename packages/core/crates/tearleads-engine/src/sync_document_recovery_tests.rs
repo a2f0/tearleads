@@ -288,7 +288,7 @@ fn push_handles_409_rekey_bound_400_epoch_ahead_and_authoritative_404_rules() {
 
     let out4 = push_queued_document_updates(&mut db, &mut client, &crypto, &mut rng, &make_req(0))
         .unwrap_err();
-    assert!(matches!(out4, SyncError::HttpStatus { status: 404, .. }));
+    assert!(matches!(out4, SyncError::HttpStatus(http) if http.status == 404));
 
     let out5 = push_queued_document_updates(&mut db, &mut client, &crypto, &mut rng, &make_req(0))
         .unwrap();

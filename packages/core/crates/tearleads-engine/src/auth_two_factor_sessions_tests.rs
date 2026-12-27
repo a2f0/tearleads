@@ -231,15 +231,16 @@ fn two_factor_setup_stops_after_second_403_and_surfaces_org_required_error() {
     let err = begin_two_factor_setup(&mut client, &mut rng, &root_pub, &root_secret).unwrap_err();
     assert!(matches!(
         err,
-        SyncError::HttpStatus { status: 403, code: Some(ref c), .. }
-            if c == TWO_FACTOR_ROOT_KEY_REQUIRED_CODE
+        SyncError::HttpStatus(ref http)
+            if http.status == 403 && http.code.as_deref() == Some(TWO_FACTOR_ROOT_KEY_REQUIRED_CODE)
     ));
 
     let disable_err = disable_two_factor(&mut client, "123456", TwoFactorMethod::Totp).unwrap_err();
     assert!(matches!(
         disable_err,
-        SyncError::HttpStatus { status: 403, code: Some(ref c), .. }
-            if c == TWO_FACTOR_REQUIRED_BY_ORGANIZATION_CODE
+        SyncError::HttpStatus(ref http)
+            if http.status == 403
+                && http.code.as_deref() == Some(TWO_FACTOR_REQUIRED_BY_ORGANIZATION_CODE)
     ));
 
     // Malformed setupChallenge rejected locally without issuing HTTP requests!

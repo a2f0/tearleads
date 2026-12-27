@@ -385,14 +385,17 @@ fn judge_decrypted_update_on_scratch(
 
     match import_update_slice(scratch, plaintext) {
         Ok(()) => Ok(ScratchOutcome::Accepted),
-        Err(EngineCrdtError::ReusedOperationId { peer_id, counter }) => Ok(ScratchOutcome::Void {
+        Err(EngineCrdtError::ReusedOperationId(reused)) => Ok(ScratchOutcome::Void {
             stage: DocumentVoidStage::LoroImport,
-            message: format!("incoming update reused op id {counter}@{peer_id}"),
+            message: format!(
+                "incoming update reused op id {}@{}",
+                reused.counter, reused.peer_id
+            ),
             // Any failed `import_updates` call may leave partial ops or pending
             // dependency entries inside Loro's scratch state, so always mark
             // scratch dirty and force a clean rebuild before the next update.
             mutated_scratch: true,
-            preempted_own_peer: peer_id == own_peer && counter < own_held_counter,
+            preempted_own_peer: reused.peer_id == own_peer && reused.counter < own_held_counter,
         }),
         Err(err) => Ok(ScratchOutcome::Void {
             stage: DocumentVoidStage::LoroImport,
@@ -450,11 +453,7 @@ pub(super) fn build_updated_document_row(
         doc_row.snapshot_end_version
     } else {
         merge_version_vectors(&[doc_row.snapshot_end_version.as_str(), final_frontier]).map_err(
-            |err| RepoError::CorruptRow {
-                table: "documents",
-                column: "snapshot_end_version",
-                detail: err.to_string(),
-            },
+            |err| RepoError::corrupt_row("documents", "snapshot_end_version", err.to_string()),
         )?
     };
     // Raise `committed_version` strictly from accepted remote update spans,
@@ -465,10 +464,8 @@ pub(super) fn build_updated_document_row(
             all_vvs.push(prev);
         }
         all_vvs.extend_from_slice(accepted_end_vvs);
-        let merged = merge_version_vectors(&all_vvs).map_err(|err| RepoError::CorruptRow {
-            table: "documents",
-            column: "committed_version",
-            detail: err.to_string(),
+        let merged = merge_version_vectors(&all_vvs).map_err(|err| {
+            RepoError::corrupt_row("documents", "committed_version", err.to_string())
         })?;
         doc_row.committed_version = Some(merged);
     }

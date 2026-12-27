@@ -7,27 +7,26 @@ use std::fmt;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
-use tearleads_client::repos::attachments::{
-    PendingAttachmentRecord, list_attachment_blob_projections, list_pending_attachments,
-};
-use tearleads_client::repos::document_runtime::restore_attachment_slots;
+use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::attachments::{PendingAttachmentRecord, list_pending_attachments};
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
+use super::SyncError;
 use super::attachments::{
-    AttachmentAccessMaterial, MAX_DOCUMENT_VERSION_REFRESHES, PreparedBindEnvelope,
-    is_multipart_stage_replaceable, parse_document_attachments_list, parse_multipart_stage,
+    AttachmentAccessMaterial, PreparedBindEnvelope, is_multipart_stage_replaceable,
+    parse_document_attachments_list, parse_multipart_stage,
 };
 use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::mutations::stale_document_folders::StaleDocumentFolders;
+use super::mutations::wire_types::is_forbidden_error;
 use super::signed_places::outgoing_for_place;
-use super::step_attach_bind::{
-    BindPostOutcome, settle_adopt_bindings_response, settle_bind_post_response,
-    verify_grant_and_build_put, verify_part_put_etag,
+use super::step_attach_bind::settle_adopt_bindings_response;
+use super::step_attach_repair::{
+    RepairAttachmentTask, is_retryable_repair_error, prepare_repair_upload_start,
 };
 use super::step_attach_stage::{
-    ActiveAttachmentUpload, NextPartAction, PreparedStageStart, build_signed_bind_http_request,
-    prepare_next_part_action, prepare_pending_upload_start,
+    ActiveAttachmentUpload, PreparedStageStart, build_list_attachments_request,
+    prepare_pending_upload_start,
 };
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_http::{
@@ -36,7 +35,6 @@ use super::step_http::{
 };
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::{SyncError, validate_path_segment};
 
 pub(super) enum UploadPendingOutcome {
     Ready {
@@ -106,6 +104,10 @@ pub(super) enum UploadPhase {
         active: Box<ActiveAttachmentUpload>,
         prepared: Box<PreparedBindEnvelope>,
     },
+    AwaitVerifyRepairConflict {
+        active: Box<ActiveAttachmentUpload>,
+        original_err: Box<SyncError>,
+    },
     RefreshBindAccess {
         active: Box<ActiveAttachmentUpload>,
         sub: Box<FetchVerifiedProjectionStep>,
@@ -115,26 +117,42 @@ pub(super) enum UploadPhase {
     HydrateKeksAfterDocSync(Box<HydrateContainerKeksStep>),
 }
 
+/// Work queue distinguishing user-authored pending uploads from in-memory
+/// holder-side missing-blob repair uploads.
+pub(super) enum UploadWork {
+    Pending(VecDeque<PendingAttachmentRecord>),
+    Repair(VecDeque<RepairAttachmentTask>),
+}
+
 /// Resumable sub-machine uploading and binding all pending attachments for a document.
 pub(super) struct UploadPendingAttachmentsStep {
     pub(super) local_id: String,
     pub(super) document_id: String,
     pub(super) doc_projection: Value,
     pub(super) access: AttachmentAccessMaterial,
-    version_round: u32,
-    existing_bindings: StringMap<String>,
-    pending_queue: VecDeque<PendingAttachmentRecord>,
-    need_doc_sync_retry: bool,
+    pub(super) version_round: u32,
+    pub(super) existing_bindings: StringMap<String>,
+    pub(super) existing_binding_missing: StringMap<bool>,
+    pub(super) work: UploadWork,
+    pub(super) retry_after_sync_repairs: Vec<RepairAttachmentTask>,
+    pub(super) active_repair_task: Option<RepairAttachmentTask>,
+    pub(super) deferred_slot_error: Option<SyncError>,
+    pub(super) settled_with_slot_error: bool,
+    pub(super) need_doc_sync_retry: bool,
     pub(super) phase: UploadPhase,
 }
 
 impl fmt::Debug for UploadPendingAttachmentsStep {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let remaining = match &self.work {
+            UploadWork::Pending(q) => q.len(),
+            UploadWork::Repair(q) => q.len(),
+        };
         f.debug_struct("UploadPendingAttachmentsStep")
             .field("local_id", &self.local_id)
             .field("document_id", &self.document_id)
             .field("version_round", &self.version_round)
-            .field("remaining_pending", &self.pending_queue.len())
+            .field("remaining", &remaining)
             .finish_non_exhaustive()
     }
 }
@@ -147,17 +165,38 @@ impl UploadPendingAttachmentsStep {
         doc_projection: Value,
         access: AttachmentAccessMaterial,
     ) -> Self {
-        Self {
+        Self::build(
             local_id,
             document_id,
             doc_projection,
             access,
-            version_round: 0,
-            existing_bindings: StringMap::new(),
-            pending_queue: VecDeque::new(),
-            need_doc_sync_retry: false,
-            phase: UploadPhase::StartRound,
-        }
+            UploadWork::Pending(VecDeque::new()),
+        )
+    }
+
+    #[must_use]
+    pub(super) fn for_repair(
+        local_id: String,
+        document_id: String,
+        doc_projection: Value,
+        access: AttachmentAccessMaterial,
+        tasks: Vec<RepairAttachmentTask>,
+    ) -> Self {
+        Self::build(
+            local_id,
+            document_id,
+            doc_projection,
+            access,
+            UploadWork::Repair(tasks.into_iter().collect()),
+        )
+    }
+
+    pub(super) const fn is_repair_mode(&self) -> bool {
+        matches!(self.work, UploadWork::Repair(_))
+    }
+
+    pub(super) const fn settled_with_slot_error(&self) -> bool {
+        self.settled_with_slot_error
     }
 
     #[inline(never)]
@@ -168,8 +207,18 @@ impl UploadPendingAttachmentsStep {
         warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<UploadPendingOutcome>, SyncError> {
         loop {
-            if let Some(progress) = self.step_phase(deps, incoming.take(), warmed_users)? {
-                return Ok(progress);
+            match self.step_phase(deps, incoming.take(), warmed_users) {
+                Ok(Some(progress)) => return Ok(progress),
+                Ok(None) => {}
+                Err(err)
+                    if self.is_repair_mode()
+                        && self.active_repair_task.is_some()
+                        && !is_retryable_repair_error(&err)
+                        && !is_forbidden_error(&err) =>
+                {
+                    self.record_slot_repair_error(deps, err);
+                }
+                Err(err) => return Err(err),
             }
         }
     }
@@ -186,12 +235,17 @@ impl UploadPendingAttachmentsStep {
             UploadPhase::AwaitExistingBindings { pending_rows } => {
                 let raw = require_incoming_response(incoming, "upload_list_bindings")?;
                 let resp = decode_step_json_response(raw)?;
+                let listed = parse_document_attachments_list(&resp)?;
                 self.existing_bindings = StringMap::from_pairs(
-                    parse_document_attachments_list(&resp)?
-                        .into_iter()
-                        .map(|b| (b.slot_id, b.binding_id)),
+                    listed
+                        .iter()
+                        .map(|b| (b.slot_id.clone(), b.binding_id.clone())),
                 );
-                self.pending_queue = pending_rows.into_iter().collect();
+                self.existing_binding_missing =
+                    StringMap::from_pairs(listed.into_iter().map(|b| (b.slot_id, b.bytes_missing)));
+                if let UploadWork::Pending(ref mut queue) = self.work {
+                    *queue = pending_rows.into_iter().collect();
+                }
                 self.phase = UploadPhase::NextPending;
                 Ok(None)
             }
@@ -223,7 +277,15 @@ impl UploadPendingAttachmentsStep {
                 self.enter_after_stage(deps, active, stage)?;
                 Ok(None)
             }
-            other => self.step_parts_and_bind(deps, other, incoming, warmed_users),
+            other @ (UploadPhase::DriveParts { .. }
+            | UploadPhase::AwaitPartGrant { .. }
+            | UploadPhase::AwaitPartPut { .. }
+            | UploadPhase::StartBind { .. }
+            | UploadPhase::AwaitBindPost { .. }
+            | UploadPhase::AwaitVerifyRepairConflict { .. }) => {
+                self.step_parts_and_bind(deps, other, incoming)
+            }
+            other => self.step_retry_phases(deps, other, incoming, warmed_users),
         }
     }
 
@@ -242,11 +304,22 @@ impl UploadPendingAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
-        let pending_rows = list_pending_attachments(deps.storage, &self.local_id)?;
-        if pending_rows.is_empty() {
-            return Ok(Some(self.finished(OutgoingWrites::Send)));
-        }
-        // Asked in every round, since each reads the list of files again.
+        let pending_rows = match &mut self.work {
+            UploadWork::Repair(queue) => {
+                queue.extend(self.retry_after_sync_repairs.drain(..));
+                if queue.is_empty() {
+                    return Ok(Some(self.finished(OutgoingWrites::Send)));
+                }
+                Vec::new()
+            }
+            UploadWork::Pending(_) => {
+                let rows = list_pending_attachments(deps.storage, &self.local_id)?;
+                if rows.is_empty() {
+                    return Ok(Some(self.finished(OutgoingWrites::Send)));
+                }
+                rows
+            }
+        };
         let outgoing = outgoing_attachments(
             deps,
             &self.local_id,
@@ -256,44 +329,24 @@ impl UploadPendingAttachmentsStep {
         if outgoing != OutgoingWrites::Send {
             return Ok(Some(self.finished(outgoing)));
         }
-        // Before any file is sent, as its key could not be wrapped afterwards.
         self.assert_folder_keys_current(deps)?;
-        let app_kind = deps.exec.default_app_kind();
-        let projections = list_attachment_blob_projections(deps.storage, &self.local_id)?;
-        let recorded = tearleads_core::canonical::StringSet::from_iter(restore_attachment_slots(
-            deps.storage,
-            app_kind,
-            &self.local_id,
-            &self.document_id,
-        )?);
-        let all_fresh = pending_rows.iter().all(|row| {
-            !row.requeued
-                && row.upload.is_none()
-                && !recorded.contains(&row.slot_id)
-                && !projections
-                    .iter()
-                    .any(|p| p.slot_id == row.slot_id && p.blob_id.is_some())
-        });
         self.need_doc_sync_retry = false;
-        if all_fresh {
+        if !self.is_repair_mode() && self.all_pending_fresh(deps, &pending_rows)? {
             self.existing_bindings.clear();
-            self.pending_queue = pending_rows.into_iter().collect();
+            self.existing_binding_missing.clear();
+            if let UploadWork::Pending(ref mut queue) = self.work {
+                *queue = pending_rows.into_iter().collect();
+            }
             self.phase = UploadPhase::NextPending;
             return Ok(None);
         }
-        validate_path_segment(&self.document_id, "documentId")?;
-        let req = deps.env.build_json_request(
-            HttpMethod::Get,
-            &format!("/documents/{}/attachments", self.document_id),
-            None,
-            true,
-        )?;
+        let req = build_list_attachments_request(deps, &self.document_id)?;
         self.phase = UploadPhase::AwaitExistingBindings { pending_rows };
         Ok(Some(SyncStepProgress::NeedHttp(req)))
     }
 
     /// Refuses to go on, until the next pass, if the key of a folder is outdated.
-    fn assert_folder_keys_current<P: StepPorts>(
+    pub(super) fn assert_folder_keys_current<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<(), SyncError> {
@@ -306,35 +359,41 @@ impl UploadPendingAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
-        let Some(pending) = self.pending_queue.pop_front() else {
-            if !self.need_doc_sync_retry {
-                return Ok(Some(self.finished(OutgoingWrites::Send)));
+        self.active_repair_task = None;
+        let prepared = match &mut self.work {
+            UploadWork::Repair(queue) => {
+                let Some(task) = queue.pop_front() else {
+                    return self.finish_or_retry_round(deps);
+                };
+                self.active_repair_task = Some(task.clone());
+                prepare_repair_upload_start(
+                    deps,
+                    &self.local_id,
+                    &self.document_id,
+                    &self.access,
+                    &self.existing_bindings,
+                    &self.existing_binding_missing,
+                    task,
+                )?
             }
-            if self.version_round >= MAX_DOCUMENT_VERSION_REFRESHES {
-                return Err(SyncError::Protocol(format!(
-                    "attachment upload exhausted {MAX_DOCUMENT_VERSION_REFRESHES} document version refreshes for {}",
-                    self.document_id
-                )));
+            UploadWork::Pending(queue) => {
+                let Some(pending) = queue.pop_front() else {
+                    return self.finish_or_retry_round(deps);
+                };
+                let expected = self.existing_bindings.get(&pending.slot_id).cloned();
+                prepare_pending_upload_start(
+                    deps,
+                    &self.local_id,
+                    &self.document_id,
+                    &self.access,
+                    expected,
+                    pending,
+                )?
             }
-            self.version_round = self.version_round.saturating_add(1);
-            let app_kind = deps.exec.default_app_kind().to_owned();
-            self.phase = UploadPhase::RunDocSyncRetry(Box::new(DocumentSyncStepMachine::new(
-                app_kind,
-                self.local_id.clone(),
-                self.document_id.clone(),
-            )));
-            return Ok(None);
         };
-        let expected = self.existing_bindings.get(&pending.slot_id).cloned();
-        match prepare_pending_upload_start(
-            deps,
-            &self.local_id,
-            &self.document_id,
-            &self.access,
-            expected,
-            pending,
-        )? {
+        match prepared {
             PreparedStageStart::SkipSlot => {
+                self.active_repair_task = None;
                 self.phase = UploadPhase::NextPending;
                 Ok(None)
             }
@@ -381,108 +440,11 @@ impl UploadPendingAttachmentsStep {
                 Ok(None)
             }
             Err(err) if is_multipart_stage_replaceable(&err) => {
-                validate_path_segment(&self.document_id, "documentId")?;
-                let req = deps.env.build_json_request(
-                    HttpMethod::Get,
-                    &format!("/documents/{}/attachments", self.document_id),
-                    None,
-                    true,
-                )?;
+                let req = build_list_attachments_request(deps, &self.document_id)?;
                 self.phase = UploadPhase::AwaitAdoptBindings { active };
                 Ok(Some(SyncStepProgress::NeedHttp(req)))
             }
             Err(err) => Err(err),
-        }
-    }
-
-    fn step_parts_and_bind<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        phase: UploadPhase,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut StringSet,
-    ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
-        match phase {
-            UploadPhase::DriveParts { mut active } => {
-                match prepare_next_part_action(deps, &mut active)? {
-                    NextPartAction::AllUploaded => {
-                        self.phase = UploadPhase::StartBind { active };
-                        Ok(None)
-                    }
-                    NextPartAction::PutPart { req } => {
-                        self.phase = UploadPhase::AwaitPartPut { active };
-                        Ok(Some(SyncStepProgress::NeedHttp(req)))
-                    }
-                    NextPartAction::RequestGrant {
-                        part_num,
-                        part_bytes,
-                        md5,
-                        req,
-                    } => {
-                        self.phase = UploadPhase::AwaitPartGrant {
-                            active,
-                            part_num,
-                            part_bytes,
-                            md5,
-                        };
-                        Ok(Some(SyncStepProgress::NeedHttp(req)))
-                    }
-                }
-            }
-            UploadPhase::AwaitPartGrant {
-                active,
-                part_num,
-                part_bytes,
-                md5,
-            } => {
-                let raw = require_incoming_response(incoming, "attach_part_grant")?;
-                let req =
-                    verify_grant_and_build_put(deps, &active, raw, part_num, part_bytes, &md5)?;
-                self.phase = UploadPhase::AwaitPartPut { active };
-                Ok(Some(SyncStepProgress::NeedHttp(req)))
-            }
-            UploadPhase::AwaitPartPut { mut active } => {
-                verify_part_put_etag(require_incoming_response(incoming, "attach_part_put")?)?;
-                active.next_part_idx = active.next_part_idx.saturating_add(1);
-                self.phase = UploadPhase::DriveParts { active };
-                Ok(None)
-            }
-            UploadPhase::StartBind { mut active } => {
-                // The document and its groups may have been read again meanwhile.
-                self.assert_folder_keys_current(deps)?;
-                let (req, prepared) =
-                    build_signed_bind_http_request(deps, &self.document_id, &mut active)?;
-                self.phase = UploadPhase::AwaitBindPost {
-                    active,
-                    prepared: Box::new(prepared),
-                };
-                Ok(Some(SyncStepProgress::NeedHttp(req)))
-            }
-            UploadPhase::AwaitBindPost {
-                mut active,
-                prepared,
-            } => {
-                let raw = require_incoming_response(incoming, "attach_bind_post")?;
-                match settle_bind_post_response(deps, &mut active, &prepared, raw)? {
-                    BindPostOutcome::Bound => self.phase = UploadPhase::NextPending,
-                    BindPostOutcome::RefreshAccess => {
-                        deps.exec.remove_verified_doc_projection(&self.document_id);
-                        self.phase = UploadPhase::RefreshBindAccess {
-                            active,
-                            sub: Box::new(FetchVerifiedProjectionStep::document(
-                                self.document_id.clone(),
-                            )),
-                        };
-                    }
-                    BindPostOutcome::DocumentChanged => {
-                        deps.exec.remove_verified_doc_projection(&self.document_id);
-                        self.need_doc_sync_retry = true;
-                        self.phase = UploadPhase::NextPending;
-                    }
-                }
-                Ok(None)
-            }
-            other => self.step_retry_phases(deps, other, incoming, warmed_users),
         }
     }
 }

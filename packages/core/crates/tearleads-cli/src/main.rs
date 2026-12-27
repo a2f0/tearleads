@@ -15,11 +15,15 @@ mod cmd_register;
 mod cmd_seed;
 mod cmd_seed_additions;
 mod cmd_seed_additions_doc;
+mod cmd_seed_external_shares;
 mod cmd_seed_refusals;
 mod cmd_seed_refusals_remote;
+mod cmd_seed_report;
 mod cmd_seed_roster;
+mod cmd_seed_v9;
 mod cmd_storage;
 mod cmd_verify_seed;
+mod cmd_verify_seed_content;
 mod error;
 mod io_ctx;
 mod io_format;
@@ -85,6 +89,10 @@ mod cmd_seed_contacts_slot_tests;
 #[cfg(test)]
 mod cmd_seed_tests;
 #[cfg(test)]
+mod cmd_seed_v9_pull_tests;
+#[cfg(test)]
+mod cmd_seed_v9_tests;
+#[cfg(test)]
 mod keepass_compat_tests;
 #[cfg(test)]
 mod keepass_map_tests;
@@ -92,6 +100,8 @@ mod keepass_map_tests;
 mod keepass_tests;
 #[cfg(test)]
 mod online_sync_doc_lanes_tests;
+#[cfg(test)]
+mod online_sync_keys_org_tests;
 #[cfg(test)]
 mod online_sync_keys_tests;
 #[cfg(test)]

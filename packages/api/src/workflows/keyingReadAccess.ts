@@ -311,6 +311,7 @@ export function resolveWritableDocumentAccess(input: {
 export interface ReadableBlobRow {
   readonly blobId: string;
   readonly byteLength: number;
+  readonly bytesMissingAt: Date | null;
   readonly sha256: string;
   readonly storageKey: string;
 }
@@ -328,6 +329,7 @@ async function listActiveBlobBindings(input: {
       blob: {
         blobId: blobs.id,
         byteLength: blobs.byteLength,
+        bytesMissingAt: blobs.bytesMissingAt,
         sha256: blobs.sha256,
         storageKey: blobs.storageKey,
       },

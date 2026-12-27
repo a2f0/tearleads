@@ -229,10 +229,10 @@ pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
     let scope = format!("{}:{}", bundle.principal_type, bundle.principal_id);
     if let Some((cp_ver, cp_hash)) = durable_checkpoint {
         if incoming_version == cp_ver && bundle.state_hash != cp_hash {
-            return Err(RepoError::EquivocationDetected {
+            return Err(RepoError::equivocation_detected(
                 scope,
-                detail: format!("incoming head conflicts with checkpoint at version {cp_ver}"),
-            });
+                format!("incoming head conflicts with checkpoint at version {cp_ver}"),
+            ));
         }
         if incoming_version < cp_ver {
             return Ok(false);
@@ -244,10 +244,10 @@ pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
         if let Some(prev) = existing.as_ref() {
             if prev.state_hash == bundle.state_hash {
                 if !bundles_content_equal(prev, bundle) {
-                    return Err(RepoError::EquivocationDetected {
-                        scope: scope.clone(),
-                        detail: "conflicting bundle content at identical state_hash".to_owned(),
-                    });
+                    return Err(RepoError::equivocation_detected(
+                        scope.clone(),
+                        "conflicting bundle content at identical state_hash".to_owned(),
+                    ));
                 }
                 index_principal_policy_bundle_references(tx, references)?;
                 return Ok(true);
@@ -259,10 +259,10 @@ pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
                     ))
                 })?;
             if incoming_version == prev_ver {
-                return Err(RepoError::EquivocationDetected {
-                    scope: scope.clone(),
-                    detail: format!("conflicting state_hash at version {prev_ver}"),
-                });
+                return Err(RepoError::equivocation_detected(
+                    scope.clone(),
+                    format!("conflicting state_hash at version {prev_ver}"),
+                ));
             }
             if incoming_version < prev_ver {
                 return Ok(false);
@@ -275,11 +275,10 @@ pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
                 &bundle.state_hash,
             )? && !bundles_content_equal(&retained, bundle)
             {
-                return Err(RepoError::EquivocationDetected {
-                    scope: scope.clone(),
-                    detail: "incoming head content conflicts with retained bundle at state_hash"
-                        .to_owned(),
-                });
+                return Err(RepoError::equivocation_detected(
+                    scope.clone(),
+                    "incoming head content conflicts with retained bundle at state_hash".to_owned(),
+                ));
             }
             let _ = exec_sql(
                 tx,
@@ -299,11 +298,10 @@ pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
             &bundle.state_hash,
         )? && !bundles_content_equal(&retained, bundle)
         {
-            return Err(RepoError::EquivocationDetected {
-                scope: scope.clone(),
-                detail: "incoming head content conflicts with retained bundle at state_hash"
-                    .to_owned(),
-            });
+            return Err(RepoError::equivocation_detected(
+                scope.clone(),
+                "incoming head content conflicts with retained bundle at state_hash".to_owned(),
+            ));
         }
         upsert_bundle_row(tx, bundle, true)?;
         index_principal_policy_bundle_references(tx, references)?;
@@ -326,10 +324,10 @@ pub fn retain_principal_policy_bundle<S: StoragePort + ?Sized>(
         let (kind, id) = (&bundle.principal_type, &bundle.principal_id);
         if let Some(stored) = get_policy_bundle_by_hash(tx, kind, id, &bundle.state_hash)? {
             if !bundles_content_equal(&stored, bundle) {
-                return Err(RepoError::EquivocationDetected {
-                    scope: format!("{}:{}", bundle.principal_type, bundle.principal_id),
-                    detail: "retained bundle content conflicts with stored row".to_owned(),
-                });
+                return Err(RepoError::equivocation_detected(
+                    format!("{}:{}", bundle.principal_type, bundle.principal_id),
+                    "retained bundle content conflicts with stored row".to_owned(),
+                ));
             }
         } else {
             upsert_bundle_row(tx, bundle, false)?;

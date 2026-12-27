@@ -40,6 +40,9 @@ export async function suspendIdentity(
   if (result.kind === "missing") {
     throw new RootIdentityError("User not found", 404);
   }
+  if (result.kind === "deleted") {
+    throw new RootIdentityError("Account deleted", 409);
+  }
   if (result.kind === "root") {
     throw new RootIdentityError(
       "Root identities cannot be suspended; remove them from the operator organization's Admins first",
@@ -60,9 +63,12 @@ export async function liftIdentitySuspension(
   runtime: ApiServiceRuntime,
   userId: string,
 ): Promise<RootIdentitySummary> {
-  const identity = await removeSuspension(runtime, userId);
-  if (!identity) {
+  const result = await removeSuspension(runtime, userId);
+  if (result.kind === "missing") {
     throw new RootIdentityError("User not found", 404);
   }
-  return identity;
+  if (result.kind === "deleted") {
+    throw new RootIdentityError("Account deleted", 409);
+  }
+  return result.identity;
 }

@@ -124,6 +124,7 @@ pub(super) fn apply_single_listed_doc_into_outcome(
         current_access_state_hash: "mh-1".to_owned(),
         effective_access_level: "admin".to_owned(),
         update_count: 1,
+        has_missing_blob_bytes: false,
         created_at: NOW.to_owned(),
         updated_at: NOW.to_owned(),
     };

@@ -17,7 +17,6 @@ import { DEFAULT_PROVISIONED_SYSTEM_CONTAINERS } from "../org/defaultProvisioned
 import { signInRefusalOf, signInWithEngine } from "./engineAuthLoginHelpers";
 import {
   applyAuthenticatedEngineSession,
-  buildRootKeysFromIdentity,
   clearEngineSessionAuth,
   ensureAuthenticatedEngineSyncSession,
   ensureUnauthenticatedEngineSyncActive,
@@ -34,6 +33,10 @@ import {
   type RemoteEngineLogoutOutcome,
   trackSubsequentAuthenticatedSignIn,
 } from "./engineDeviceLogout";
+import {
+  ensureEngineRootIdentity,
+  retryOnceOnStaleEngineRootIdentity,
+} from "./engineOpenIdentity";
 import { engineLocalRootContainerId } from "./engineSessionRoot";
 
 function asStringArray(value: unknown): string[] {
@@ -287,7 +290,7 @@ interface EngineRegisterInput {
 
 function buildRegisterWorkflowRequest(
   input: EngineRegisterInput,
-  rootKeys: NonNullable<ReturnType<typeof buildRootKeysFromIdentity>>,
+  rootSigningKeyFingerprint: string,
   rootContainerId: string | null,
 ): Parameters<typeof runEngineRemoteAuthWorkflow>[1] {
   const deviceDescriptor = mapDeviceDescriptorInput(input.deviceDescriptor);
@@ -299,7 +302,7 @@ function buildRegisterWorkflowRequest(
       ? { organizationProfileName: input.organizationProfileName }
       : {}),
     ...(rootContainerId ? { rootContainerId } : {}),
-    rootKeys,
+    rootSigningKeyFingerprint,
     ...(input.rosterProfileNickname
       ? { rosterProfileNickname: input.rosterProfileNickname }
       : {}),
@@ -323,8 +326,12 @@ export async function registerViaEngine(
   const sameSignIn = tearleads.session.captureSignIn();
   const isCurrent = () =>
     sameSignIn() && tearleads.identity.snapshot === identitySnapshot;
-  const rootKeys = buildRootKeysFromIdentity(tearleads.identity);
-  if (!rootKeys) {
+  const signingFingerprint = identitySnapshot.signingFingerprint;
+  if (
+    !signingFingerprint ||
+    !identitySnapshot.signingKeyPair ||
+    !identitySnapshot.encapsulationKeyPair
+  ) {
     return null;
   }
   const bindingCheck = await checkLocallyBoundRegistration(
@@ -343,21 +350,35 @@ export async function registerViaEngine(
   let data: Readonly<Record<string, unknown>>;
   try {
     refuseIfKeptOffline(tearleads, "register");
-    data = await runEngineRemoteAuthWorkflow(
+    data = await retryOnceOnStaleEngineRootIdentity(
       client,
-      buildRegisterWorkflowRequest(
-        input,
-        rootKeys,
-        engineLocalRootContainerId(tearleads),
-      ),
-      {
-        beforeStart: () =>
-          ensureUnauthenticatedEngineSyncActive(
-            client,
-            apiBaseUrl,
-            identitySnapshot.signingFingerprint,
+      () =>
+        runEngineRemoteAuthWorkflow(
+          client,
+          buildRegisterWorkflowRequest(
+            input,
+            signingFingerprint,
+            engineLocalRootContainerId(tearleads),
           ),
-      },
+          {
+            beforeStart: async () => {
+              if (!isCurrent()) return;
+              await ensureUnauthenticatedEngineSyncActive(
+                client,
+                apiBaseUrl,
+                signingFingerprint,
+              );
+              if (!isCurrent()) return;
+              await ensureEngineRootIdentity(
+                client,
+                identitySnapshot,
+                isCurrent,
+              );
+            },
+            mayStart: () => isCurrent(),
+          },
+        ),
+      () => isCurrent(),
     );
   } catch (error: unknown) {
     if (

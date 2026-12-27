@@ -382,11 +382,11 @@ impl GroupPolicyWarmupStep {
     ) -> Result<PrincipalPolicyCheckpoint, SyncError> {
         validate_path_segment(pid, "principalId")?;
         match get_principal_policy_checkpoint(deps.storage, principal_type, pid)? {
-            Some(cp) if cp.organization_id != org_id => Err(RepoError::OwnershipMismatch {
-                scope: format!("principal_policy:{principal_type}/{pid}"),
-                expected_org: cp.organization_id,
-                actual_org: org_id.to_owned(),
-            }
+            Some(cp) if cp.organization_id != org_id => Err(RepoError::ownership_mismatch(
+                format!("principal_policy:{principal_type}/{pid}"),
+                cp.organization_id,
+                org_id.to_owned(),
+            )
             .into()),
             Some(cp) => Ok(cp),
             None => Ok(PrincipalPolicyCheckpoint {
@@ -434,7 +434,7 @@ impl GroupPolicyWarmupStep {
             && let Some(local_bundle) = Self::try_load_local_group_bundle(deps, pid, hash)?
         {
             let existing_cp = Self::load_checkpoint(deps, "group", pid, org_id)?;
-            if let Ok(signers) = self.resolve_policy_signers(deps.exec, &local_bundle)
+            if let Ok(signers) = self.resolve_policy_signers(deps.exec, org_id, &local_bundle)
                 && let Ok((ver_i64, head_state_hash, policy_ref)) = verify_group_bundle_core(
                     &local_bundle,
                     &signers,
@@ -445,7 +445,7 @@ impl GroupPolicyWarmupStep {
                     &mut self.working_caller,
                 )
                 && self
-                    .check_policy_signer_identities(&local_bundle, None)
+                    .check_policy_signer_identities(org_id, &local_bundle, None)
                     .is_ok()
                 && (policy_ref.key_epoch == target.head.key_epoch
                     || !extract_projection_user_ids(local_bundle.get("currentProjection"))
@@ -456,7 +456,7 @@ impl GroupPolicyWarmupStep {
                         .group_secret_keys_by_epoch_id
                         .contains_key(&group_epoch_id(pid, target.head.key_epoch, hash)))
             {
-                self.record_policy_signers("group", pid, &local_bundle);
+                self.record_policy_signers("group", org_id, pid, &local_bundle);
                 self.record_staged_group(pid, org_id, ver_i64, head_state_hash, policy_ref)?;
                 return Ok(None);
             }

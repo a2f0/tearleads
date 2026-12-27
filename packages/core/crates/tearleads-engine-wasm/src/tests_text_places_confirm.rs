@@ -224,18 +224,23 @@ fn proto_list_pending_writes_and_confirm_held_place_roundtrip() {
             },
         )
         .unwrap();
-    assert_eq!(pending.held_places.len(), 1);
-    assert_eq!(pending.held_places[0].app_kind, "documents");
-    assert_eq!(pending.held_places[0].local_id, NEW_NOTE);
-    assert_eq!(pending.held_places[0].held_path, held_path);
+    let held: Vec<_> = pending
+        .items
+        .iter()
+        .filter(|it| it.held_place.is_some())
+        .collect();
+    assert_eq!(held.len(), 1);
     assert_eq!(
-        pending.held_places[0].container_ids,
-        vec![SHARED_ID.to_owned(), PLANS_ID.to_owned()]
+        (held[0].object_kind(), held[0].local_id.as_str()),
+        (
+            tearleads_proto::engine::v1::PendingWriteObjectKind::Document,
+            NEW_NOTE
+        )
     );
-    assert_eq!(
-        pending.held_places[0].container_names,
-        vec!["Shared Space".to_owned(), "Plans".to_owned()]
-    );
+    let place = held[0].held_place.as_ref().unwrap();
+    assert_eq!(place.held_path, held_path);
+    assert_eq!(place.container_ids, vec![SHARED_ID, PLANS_ID]);
+    assert_eq!(place.container_names, vec!["Shared Space", "Plans"]);
 
     let wrong: ConfirmHeldPlaceResponse = h
         .call(
@@ -270,7 +275,7 @@ fn proto_list_pending_writes_and_confirm_held_place_roundtrip() {
             },
         )
         .unwrap();
-    assert_eq!(after.held_places.len(), 0);
+    assert!(after.items.iter().all(|it| it.held_place.is_none()));
 }
 
 #[test]

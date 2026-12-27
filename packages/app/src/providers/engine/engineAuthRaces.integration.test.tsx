@@ -1,8 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  createEngineClient,
-  type EngineTransportPushHandlers,
-} from "@tearleads/client-sdk";
+import { createEngineClient } from "@tearleads/client-sdk";
 import {
   approveEngineDevicePairing,
   finishEngineDevicePairing,
@@ -24,73 +21,38 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import {
+  createMockIdentityOpenedResult,
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
   makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
+import {
+  createAuthenticatedEngineTearleads,
+  createDeferredRemoteAuthClient,
+  switchToFreshIdentity,
+} from "../../../test/helpers/providers/engineTestFixtures";
 import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
-
-async function switchToFreshIdentity(
-  tearleads: Awaited<ReturnType<typeof createTestTearleads>>,
-) {
-  const seedPhrase = createIdentitySeedPhrase();
-  const { encapsulationKeyPair, signingKeyPair } =
-    generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
-  await tearleads.identity.setKeyPairs({
-    encapsulationKeyPair,
-    seedPhrase,
-    signingKeyPair,
-  });
-}
 
 test("registerViaEngine drops late response and skips binding when identity changes in flight", async () => {
   const tearleads = await createTestTearleads();
-  const pushRef: { current: EngineTransportPushHandlers | null } = {
-    current: null,
-  };
   let bindingWrites = 0;
-  const releaseRef: { current: (() => void) | null } = { current: null };
-  const client = createEngineClient({
-    async close() {},
-    async execute(command) {
+  const { client, release } = createDeferredRemoteAuthClient({
+    buildWorkflowResult: () => ({
+      loginChallenge: "chal-old",
+      organizationId: "org-old",
+      outcome: "registered",
+      rootContainerId: "root-old",
+      userId: "user-old",
+    }),
+    onOtherCommand: async (command) => {
+      if (command.method === "openIdentity") {
+        return createMockIdentityOpenedResult(command.keyPairs);
+      }
       if (command.method === "setIdentityAccountBinding") {
         bindingWrites += 1;
-        return { kind: "closed" };
-      }
-      if (command.method === "remoteAuthWorkflow") {
-        releaseRef.current = () => {
-          pushRef.current?.onSyncStatus?.(
-            makeBaseSyncStatus({
-              lastWorkflowResult: {
-                data: {
-                  loginChallenge: "chal-old",
-                  organizationId: "org-old",
-                  outcome: "registered",
-                  rootContainerId: "root-old",
-                  userId: "user-old",
-                },
-                kind: "remoteAuthWorkflow",
-                ok: true,
-                operation: "register",
-                requestId: 301,
-              },
-              pendingHttpRequestId: null,
-            }),
-          );
-        };
-        return {
-          kind: "syncStatus",
-          status: makeBaseSyncStatus({ pendingHttpRequestId: 301 }),
-        };
       }
       return { kind: "closed" };
-    },
-    subscribePushEvents(handlers) {
-      pushRef.current = handlers;
-      return () => {
-        pushRef.current = null;
-      };
     },
   });
 
@@ -106,7 +68,7 @@ test("registerViaEngine drops late response and skips binding when identity chan
     );
     await new Promise((resolve) => setTimeout(resolve, 10));
     await switchToFreshIdentity(tearleads);
-    releaseRef.current?.();
+    release();
     const outcome = await pending;
     expect(outcome).toBeNull();
     expect(tearleads.session.userId).toBeNull();
@@ -122,51 +84,16 @@ test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth
   const tearleads = await createTestTearleads();
   const seedPhrase = createIdentitySeedPhrase();
   const rootIdentity = await testEngineIdentityKeys.derivePublic(seedPhrase);
-  const pushRef: { current: EngineTransportPushHandlers | null } = {
-    current: null,
-  };
-  let nextId = 400;
-  const releaseRef: { current: (() => void) | null } = { current: null };
-  const client = createEngineClient({
-    async close() {},
-    async execute(command) {
-      if (command.method === "remoteAuthWorkflow") {
-        const requestId = ++nextId;
-        const operation = command.input.operation;
-        releaseRef.current = () => {
-          pushRef.current?.onSyncStatus?.(
-            makeBaseSyncStatus({
-              lastWorkflowResult: {
-                data: {
-                  deviceId: "dev-late",
-                  organizationId: "org-late",
-                  rootSigningKeyFingerprint: rootIdentity.signingFingerprint,
-                  status: "recovered",
-                  token: "tok-late-leak",
-                  userId: "user-late",
-                },
-                kind: "remoteAuthWorkflow",
-                ok: true,
-                operation,
-                requestId,
-              },
-              pendingHttpRequestId: null,
-            }),
-          );
-        };
-        return {
-          kind: "syncStatus",
-          status: makeBaseSyncStatus({ pendingHttpRequestId: requestId }),
-        };
-      }
-      return { kind: "closed" };
-    },
-    subscribePushEvents(handlers) {
-      pushRef.current = handlers;
-      return () => {
-        pushRef.current = null;
-      };
-    },
+  const { client, release } = createDeferredRemoteAuthClient({
+    buildWorkflowResult: () => ({
+      deviceId: "dev-late",
+      organizationId: "org-late",
+      rootSigningKeyFingerprint: rootIdentity.signingFingerprint,
+      status: "recovered",
+      token: "tok-late-leak",
+      userId: "user-late",
+    }),
+    initialRequestId: 400,
   });
 
   try {
@@ -178,7 +105,7 @@ test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth
     );
     await new Promise((resolve) => setTimeout(resolve, 10));
     await switchToFreshIdentity(tearleads);
-    releaseRef.current?.();
+    release();
     const finishOutcome = await finishPending;
     expect(finishOutcome.status).toBe("unavailable");
     expect(tearleads.session.authToken).toBeNull();
@@ -192,7 +119,7 @@ test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth
     );
     await new Promise((resolve) => setTimeout(resolve, 10));
     await switchToFreshIdentity(tearleads);
-    releaseRef.current?.();
+    release();
     const recoverOutcome = await recoverPending;
     expect(recoverOutcome.status).toBe("unavailable");
     expect(tearleads.session.authToken).toBeNull();
@@ -204,11 +131,7 @@ test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth
 });
 
 test("logoutRemoteViaEngine signs out at once beside a hung workflow and honors its wall-clock timeout", async () => {
-  const tearleads = await createTestTearleads({
-    authenticated: true,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  const tearleads = await createAuthenticatedEngineTearleads();
   let afterLogoutCalls = 0;
   let logoutsDispatched = 0;
   const stuckController = new AbortController();
@@ -308,11 +231,7 @@ test("loginViaEngine asks the engine once, and leaves a refused sign-in refused"
 });
 
 test("device-key-only identity lists devices via enrolled device key and routes pairing/device mutations via enrolledDevice", async () => {
-  const tearleads = await createTestTearleads({
-    authenticated: true,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  const tearleads = await createAuthenticatedEngineTearleads();
   const derived = generateIdentityKeyPairsFromSeedPhrase(
     createIdentitySeedPhrase(),
   );
@@ -330,11 +249,12 @@ test("device-key-only identity lists devices via enrolled device key and routes 
   let seenRenameActor: unknown = null;
   let seenDescriptorActor: unknown = null;
   let seenRemoveActor: unknown = null;
-  let seenUnwrapSecret: unknown = null;
+  let seenListUseOpenRoot: unknown = null;
   const harness = createWorkflowTransportHarness({
     onWorkflow: (_kind, operation, input) => {
       if (operation === "listDevices") {
-        seenUnwrapSecret = readRecordField(input, "unwrapSecretKeyBase64");
+        seenListUseOpenRoot = readRecordField(input, "useOpenRootIdentity");
+        expect(input).not.toHaveProperty("unwrapSecretKeyBase64");
         return {
           data: {
             devices: [
@@ -382,9 +302,9 @@ test("device-key-only identity lists devices via enrolled device key and routes 
   try {
     const devices = await listEngineDevices(harness.client, tearleads);
     expect(devices).toHaveLength(1);
-    // Paired/device-key-only installs omit `unwrapSecretKeyBase64` so Rust
+    // Paired/device-key-only installs omit `useOpenRootIdentity` so Rust
     // unwraps with the enrolled device's ML-KEM-1024 secret key.
-    expect(seenUnwrapSecret).toBeUndefined();
+    expect(seenListUseOpenRoot).toBeUndefined();
 
     const inspected = await inspectEngineDevicePairing(harness.client, "tok-2");
     expect(inspected.status).toBe("ready");

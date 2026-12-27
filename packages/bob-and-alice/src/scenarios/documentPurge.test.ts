@@ -226,7 +226,7 @@ test("a signed document purge wipes clean copies and detaches dirty offline edit
 // and verifies the signed purge proof.
 test("a lost purge response completes local teardown from the signed purge proof after restart", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const folder = await world.createFolder(alice, world.root(alice), "Private");
   const document = await world.createDocument(alice, folder, "secret to purge");
   const device = alice.devices[0];

@@ -12,27 +12,24 @@ import type {
   VerifiedAttachmentBinding,
 } from "@tearleads/crypto";
 import { verifyAttachmentDetachEvent } from "@tearleads/crypto";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import { eq, inArray } from "drizzle-orm";
 import {
-  bootstrapRoot,
   buildBindRequest,
   createDocumentFixture,
-  registerOnly,
-  runtime,
   type StoredContainerFixture,
   type StoredDocumentFixture,
   stageEncryptedBlob,
 } from "../../../test/helpers/blobMutationFixtures";
+import {
+  bindMutationForTest,
+  createMutationOwnerDocumentFixture,
+} from "../../../test/helpers/blobs/mutationFixtures";
 import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
 import { createSignedAccessEvent } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createFailingRuntime } from "../../../test/helpers/serviceRuntime";
 import { resolveCurrentBlobKekTargets } from "../../access/read/blobKekTargets";
-import {
-  BlobMutationError,
-  bindBlobAttachment,
-  detachBlobAttachment,
-} from "./blobMutations";
+import { BlobMutationError, detachBlobAttachment } from "./blobMutations";
 
 async function buildDetachRequest(input: {
   readonly binding: VerifiedAttachmentBinding;
@@ -40,51 +37,52 @@ async function buildDetachRequest(input: {
   readonly document: StoredDocumentFixture;
   readonly owner: TestUser;
 }) {
+  const { binding, container, document, owner } = input;
   const body: AttachmentDetachAccessEventBody = {
+    bindingId: binding.bindingId,
+    blobId: binding.blobId,
+    documentId: binding.documentId,
+    documentManifestHash: document.bundle.manifestHash,
     eventType: "attachment.detach",
-    bindingId: input.binding.bindingId,
-    blobId: input.binding.blobId,
-    documentId: input.binding.documentId,
-    slotId: input.binding.slotId,
-    documentManifestHash: input.document.bundle.manifestHash,
+    slotId: binding.slotId,
   };
-  const event = await createSignedAccessEvent({
+  const signed = await createSignedAccessEvent({
     body,
     dependencyManifestHashes: [
-      input.document.bundle.manifestHash,
-      input.container.bundle.manifestHash,
+      document.bundle.manifestHash,
+      container.bundle.manifestHash,
     ],
-    objectId: input.binding.blobId,
+    objectId: binding.blobId,
     objectKind: "blob",
-    organizationId: input.document.bundle.state.organizationId,
+    organizationId: document.bundle.state.organizationId,
     previousManifestHash: null,
-    signer: input.owner,
+    signer: owner,
   });
-  const verifiedDetach = await verifyAttachmentDetachEvent({
-    authorizingContainerPaths: [[input.container.bundle]],
+  const verification = await verifyAttachmentDetachEvent({
+    authorizingContainerPaths: [[container.bundle]],
     body: body as unknown as KeyingCanonicalJson,
-    documentManifest: input.document.bundle,
-    event: event.event,
-    expectedBindingId: input.binding.bindingId,
-    principalPolicies: input.container.principalPolicies ?? [],
-    signerPublicKey: input.owner.signing.signingPublicKey,
+    documentManifest: document.bundle,
+    event: signed.event,
+    expectedBindingId: binding.bindingId,
+    principalPolicies: container.principalPolicies ?? [],
+    signerPublicKey: owner.signing.signingPublicKey,
   });
-  expect(verifiedDetach.ok).toBe(true);
+  expect(verification.ok).toBe(true);
 
   return {
-    event: event.event as unknown as Record<string, unknown>,
-    body,
     authorizingContainerPathRefs: [
       [
         {
-          containerId: input.container.bundle.state.containerId,
-          manifestHash: input.container.bundle.manifestHash,
+          containerId: container.bundle.state.containerId,
+          manifestHash: container.bundle.manifestHash,
         },
       ],
     ],
+    body,
     documentVersionVector: await committedDocumentVersionVector(
-      input.binding.documentId,
+      binding.documentId,
     ),
+    event: signed.event as unknown as Record<string, unknown>,
   };
 }
 
@@ -148,22 +146,17 @@ async function setDocumentAndContainerUpdatedAt(input: {
 }
 
 test("attachment writes tolerate publish failures", async () => {
-  const owner = createTestUser();
   const publishedEvents: Array<Record<string, unknown>> = [];
   const failureRuntime = createFailingRuntime((event) =>
     publishedEvents.push(event),
   );
-  await registerOnly(owner);
-  const container = await bootstrapRoot(owner);
-  const document = await createDocumentFixture({ container, owner });
+  const { container, document, owner } =
+    await createMutationOwnerDocumentFixture();
   const documentId = document.bundle.state.documentId;
   const containerId = container.bundle.state.containerId;
   const firstBlobId = crypto.randomUUID();
   const firstStage = await stageEncryptedBlob(
-    {
-      blobId: firstBlobId,
-      owner,
-    },
+    { blobId: firstBlobId, owner },
     failureRuntime,
   );
   const firstBind = await buildBindRequest({
@@ -181,12 +174,11 @@ test("attachment writes tolerate publish failures", async () => {
     documentId,
     updatedAt: preBindUpdatedAt,
   });
-  const firstResponse = await bindBlobAttachment(failureRuntime, {
+  const firstResponse = await bindMutationForTest({
     blobId: firstBlobId,
-    fingerprint: owner.fingerprint,
+    owner,
     request: firstBind.request,
-    sessionId: "test-session",
-    userId: owner.userId,
+    serviceRuntime: failureRuntime,
   });
   expect(firstResponse.bindingId).toBe(firstBind.verifiedBinding.bindingId);
   expect(firstResponse.writeHeaderHash).toMatch(/^[0-9a-f]{64}$/);
@@ -219,12 +211,10 @@ test("attachment writes tolerate publish failures", async () => {
     slotId: "slot-a",
     stagedBlob: replacementStage,
   });
-  const replacementResponse = await bindBlobAttachment(runtime, {
+  const replacementResponse = await bindMutationForTest({
     blobId: replacementBlobId,
-    fingerprint: owner.fingerprint,
+    owner,
     request: replacementBind.request,
-    sessionId: "test-session",
-    userId: owner.userId,
   });
   expect(replacementResponse.bindingId).toBe(
     replacementBind.verifiedBinding.bindingId,
@@ -296,16 +286,13 @@ test("attachment writes tolerate publish failures", async () => {
 });
 
 test("bind rejects stale slots and targets outside its binding", async () => {
-  const owner = createTestUser();
-  await registerOnly(owner);
-  const container = await bootstrapRoot(owner);
-  const firstDocument = await createDocumentFixture({ container, owner });
+  const {
+    container,
+    document: firstDocument,
+    owner,
+  } = await createMutationOwnerDocumentFixture();
   const secondDocument = await createDocumentFixture({ container, owner });
   const blobId = crypto.randomUUID();
-  const firstStage = await stageEncryptedBlob({
-    blobId,
-    owner,
-  });
   const firstBind = await buildBindRequest({
     blobId,
     container,
@@ -313,15 +300,9 @@ test("bind rejects stale slots and targets outside its binding", async () => {
     expectedBindingId: null,
     owner,
     slotId: "slot-a",
-    stagedBlob: firstStage,
+    stagedBlob: await stageEncryptedBlob({ blobId, owner }),
   });
-  await bindBlobAttachment(runtime, {
-    blobId,
-    fingerprint: owner.fingerprint,
-    request: firstBind.request,
-    sessionId: "test-session",
-    userId: owner.userId,
-  });
+  await bindMutationForTest({ blobId, owner, request: firstBind.request });
 
   const replacementBlobId = crypto.randomUUID();
   const staleReplacement = await buildBindRequest({
@@ -331,18 +312,13 @@ test("bind rejects stale slots and targets outside its binding", async () => {
     expectedBindingId: null,
     owner,
     slotId: "slot-a",
-    stagedBlob: await stageEncryptedBlob({
-      blobId: replacementBlobId,
-      owner,
-    }),
+    stagedBlob: await stageEncryptedBlob({ blobId: replacementBlobId, owner }),
   });
   await expect(
-    bindBlobAttachment(runtime, {
+    bindMutationForTest({
       blobId: staleReplacement.verifiedBinding.blobId,
-      fingerprint: owner.fingerprint,
+      owner,
       request: staleReplacement.request,
-      sessionId: "test-session",
-      userId: owner.userId,
     }),
   ).rejects.toMatchObject(
     new BlobMutationError(
@@ -362,12 +338,10 @@ test("bind rejects stale slots and targets outside its binding", async () => {
     slotId: "slot-b",
   });
   await expect(
-    bindBlobAttachment(runtime, {
+    bindMutationForTest({
       blobId,
-      fingerprint: owner.fingerprint,
+      owner,
       request: unionTargetsBind.request,
-      sessionId: "test-session",
-      userId: owner.userId,
     }),
   ).rejects.toThrow("Blob content-key target heads are stale");
 
@@ -379,12 +353,10 @@ test("bind rejects stale slots and targets outside its binding", async () => {
     owner,
     slotId: "slot-b",
   });
-  const sharedResponse = await bindBlobAttachment(runtime, {
+  const sharedResponse = await bindMutationForTest({
     blobId,
-    fingerprint: owner.fingerprint,
+    owner,
     request: sharedBind.request,
-    sessionId: "test-session",
-    userId: owner.userId,
   });
   const sharedTargets = await resolveCurrentBlobKekTargets(blobId, db);
   expect(sharedResponse.blobKeyTargetHash).toBe(

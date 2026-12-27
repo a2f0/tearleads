@@ -11,10 +11,8 @@ import {
 } from "../../../test/helpers/blobRewrapReadbackKit";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
-import {
-  buildDocumentLinkRequest,
-  buildDocumentUnlinkRequest,
-} from "../../../test/helpers/documentLinkMutation";
+import { buildDocumentUnlinkRequest } from "../../../test/helpers/documentLinkMutation";
+import { buildLinkRequestWithBlobRewrap } from "../../../test/helpers/documents/blobRewrapFixtures";
 import { createDocument } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { probeTransactions } from "../../../test/helpers/transactionProgress";
@@ -24,16 +22,9 @@ import { createRouteApp } from "../../routeApp";
 
 async function retiredSharedBlob() {
   const fixture = await blobRewrapFixture();
-  const link = await buildDocumentLinkRequest({
+  const link = await buildLinkRequestWithBlobRewrap({
     ...fixture,
-    createdDocument: fixture.document,
-    blobRewraps: [
-      {
-        blobId: fixture.blobId,
-        contentKeyEpoch: 1,
-        targets: [fixture.rootTarget, fixture.childTarget],
-      },
-    ],
+    targets: [fixture.rootTarget, fixture.childTarget],
   });
   const linked = await postBlobRewrap(fixture, "link", link);
   expect(linked.status).toBe(200);
@@ -88,10 +79,10 @@ test("consumed reconciliation returns authentic retired wraps rather than propos
       ({ wrappedKey: _key, wrappingMetadata: _metadata, ...target }) => target,
     ),
   );
-  const request = await buildDocumentLinkRequest({
+  const request = await buildLinkRequestWithBlobRewrap({
     ...fixture,
-    createdDocument: document,
-    blobRewraps: [{ blobId: fixture.blobId, contentKeyEpoch: 1, targets }],
+    document,
+    targets,
   });
   let consumed:
     | Awaited<ReturnType<typeof storeBlobContentKeyBundleInTransaction>>

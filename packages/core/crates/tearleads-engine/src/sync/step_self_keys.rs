@@ -159,7 +159,7 @@ impl SelfKeyEpochRefreshStep {
                 self.phase = SelfKeyRefreshPhase::SyncChain(state);
                 Some(req)
             }
-            ChainSyncProgress::NoChain => None,
+            ChainSyncProgress::NoChain(_) => None,
             ChainSyncProgress::Synced(synced) => self.request_newer_keys(deps, *state, *synced)?,
         };
         Ok(request.map_or(SyncStepProgress::Done(false), SyncStepProgress::NeedHttp))
@@ -211,9 +211,9 @@ impl SelfKeyEpochRefreshStep {
     ) -> Result<bool, SyncError> {
         let resp = match decode_step_json_response(raw) {
             Ok(val) => val,
-            Err(SyncError::HttpStatus {
-                status: 403 | 404, ..
-            }) => return Ok(false),
+            Err(SyncError::HttpStatus(http)) if matches!(http.status, 403 | 404) => {
+                return Ok(false);
+            }
             Err(err) => return Err(err),
         };
         let recovered = open_key_epochs(&resp, deps.crypto, &state.synced, &state.device_enc_sk)?;
@@ -261,6 +261,7 @@ fn prepare_chain_sync<P: StepPorts>(
     let keys = decode_enrollment_keys(&enrollment)?;
     Ok(Some(Box::new(SelfChainFetchState {
         chain: DeviceChainSyncStep::new(DeviceChainTarget {
+            organization_id: None,
             user_id: user_id.clone(),
             root_signing_public_key: root_sig,
             root_recovery_public_key: root_rec,

@@ -72,6 +72,7 @@ async function readProvisioningUser(
 }> {
   const [user] = await db
     .select({
+      deletedAt: users.deletedAt,
       encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
       fingerprint: users.fingerprint,
     })
@@ -80,6 +81,9 @@ async function readProvisioningUser(
     .limit(1);
   if (!user) {
     throw new OrganizationProvisioningError("User not found", 404);
+  }
+  if (user.deletedAt !== null) {
+    throw new OrganizationProvisioningError("Account deleted", 403);
   }
   const { signerDeviceId, signerUserKeyFingerprint } =
     input.initialOrganizationPolicy.state;
@@ -133,6 +137,7 @@ async function resolveProvisioningSignerInTransaction(
 async function assertReplacementReady(
   tx: DatabaseTransaction,
   input: CreateOrganizationRequest,
+  userDefaultOrganizationId: string,
 ): Promise<CreateOrganizationResponse | null> {
   const replacedOrganizationId = input.replacesOrganizationId;
   if (!replacedOrganizationId) return null;
@@ -159,17 +164,11 @@ async function assertReplacementReady(
       409,
     );
   }
-  const userQuery = tx
-    .select({ defaultOrganizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, input.userId))
-    .limit(1);
-  const [user] = await userQuery.for("update");
   if (billing.replacementOrganizationId !== null) {
     const response = billing.replacementProvisioningResponse;
     if (
-      (user?.defaultOrganizationId !== replacedOrganizationId &&
-        user?.defaultOrganizationId !== billing.replacementOrganizationId) ||
+      (userDefaultOrganizationId !== replacedOrganizationId &&
+        userDefaultOrganizationId !== billing.replacementOrganizationId) ||
       !isCreateOrganizationResponse(response) ||
       response.organizationId !== billing.replacementOrganizationId ||
       response.userId !== input.userId
@@ -180,7 +179,7 @@ async function assertReplacementReady(
     }
     return response;
   }
-  if (user?.defaultOrganizationId !== replacedOrganizationId) {
+  if (userDefaultOrganizationId !== replacedOrganizationId) {
     throw new OrganizationProvisioningError(
       "Only a purged personal organization can be replaced",
       409,
@@ -333,6 +332,84 @@ async function finalizeReplacementDefaultOrganization(
   }
 }
 
+async function createOrganizationInTransaction(
+  tx: DatabaseTransaction,
+  input: CreateOrganizationRequest,
+  user: Awaited<ReturnType<typeof readProvisioningUser>>,
+  identityTrustDomain: string,
+): Promise<CreateOrganizationResponse> {
+  // Lock the user row first (before any organization_billing lock) to keep a
+  // single global lock order with account deletion and block in-flight
+  // organization creation once the account is tombstoned. `FOR NO KEY UPDATE`
+  // allows concurrent `FOR KEY SHARE` FK checks (e.g. device-chain commits)
+  // while still mutually excluding account deletion and suspension.
+  const [lockedUser] = await tx
+    .select({
+      defaultOrganizationId: users.defaultOrganizationId,
+      deletedAt: users.deletedAt,
+    })
+    .from(users)
+    .where(eq(users.id, input.userId))
+    .limit(1)
+    .for("no key update");
+  if (!lockedUser) {
+    throw new OrganizationProvisioningError("User not found", 404);
+  }
+  if (lockedUser.deletedAt !== null) {
+    throw new OrganizationProvisioningError("Account deleted", 403);
+  }
+  if (!input.replacesOrganizationId) {
+    // Serialize identical create requests before checking the response. A
+    // concurrent winner records its replay payload while this request is
+    // waiting on the same organization principal lock.
+    await lockPrincipalMutationInTransaction(
+      tx,
+      "organization",
+      input.organizationId,
+    );
+  }
+  // Check replays before validating the live user key epoch so a lost-response
+  // retry still succeeds even if a device removal rotated epochs.
+  const nativeRestoreReplay = await readNativeRestoreReplay(tx, input);
+  if (nativeRestoreReplay) return nativeRestoreReplay;
+  const creationReplay = await readOrganizationCreationReplay(tx, input);
+  if (creationReplay) return creationReplay;
+  const existingReplacement = await assertReplacementReady(
+    tx,
+    input,
+    lockedUser.defaultOrganizationId,
+  );
+  if (existingReplacement) {
+    await finalizeReplacementDefaultOrganization(
+      tx,
+      input,
+      existingReplacement,
+    );
+    return existingReplacement;
+  }
+  const signer = await resolveProvisioningSignerInTransaction(
+    tx,
+    input.userId,
+    user,
+  );
+  validateOrganizationProvisioningUserKeyEpoch(input, signer);
+  const provisioned = await provisionOrganizationInTransaction(
+    tx,
+    input,
+    signer,
+    { initialBilling: "local", identityTrustDomain },
+  );
+  const response: CreateOrganizationResponse = {
+    ...toOrganizationProvisioningResponse(input.userId, provisioned),
+    replacementAuthorization: input.replacementAuthorization ?? null,
+  };
+  await markNativeRestoreDestination(tx, input, response);
+  await recordOrganizationCreationReplay(tx, input, response);
+  await linkReplacementOrganization(tx, input, response);
+  await finalizeReplacementDefaultOrganization(tx, input, response);
+  return response;
+}
+
 /**
  * Provisions an additional organization for an already-registered user. Shares
  * the whole bootstrap sequence with registration via
@@ -378,54 +455,9 @@ export async function runCreateOrganizationWorkflow(
     user.signingPublicKey,
   );
   try {
-    return await db.transaction(async (tx) => {
-      if (!input.replacesOrganizationId) {
-        // Serialize identical create requests before checking the response.
-        // A concurrent winner records its replay payload while this request is
-        // waiting on the same organization principal lock.
-        await lockPrincipalMutationInTransaction(
-          tx,
-          "organization",
-          input.organizationId,
-        );
-      }
-      // Check replays before validating the live user key epoch so a lost-
-      // response retry still succeeds even if a device removal rotated epochs.
-      const nativeRestoreReplay = await readNativeRestoreReplay(tx, input);
-      if (nativeRestoreReplay) return nativeRestoreReplay;
-      const creationReplay = await readOrganizationCreationReplay(tx, input);
-      if (creationReplay) return creationReplay;
-      const existingReplacement = await assertReplacementReady(tx, input);
-      if (existingReplacement) {
-        await finalizeReplacementDefaultOrganization(
-          tx,
-          input,
-          existingReplacement,
-        );
-        return existingReplacement;
-      }
-      const signer = await resolveProvisioningSignerInTransaction(
-        tx,
-        input.userId,
-        user,
-      );
-      validateOrganizationProvisioningUserKeyEpoch(input, signer);
-      const provisioned = await provisionOrganizationInTransaction(
-        tx,
-        input,
-        signer,
-        { initialBilling: "local", identityTrustDomain },
-      );
-      const response: CreateOrganizationResponse = {
-        ...toOrganizationProvisioningResponse(input.userId, provisioned),
-        replacementAuthorization: input.replacementAuthorization ?? null,
-      };
-      await markNativeRestoreDestination(tx, input, response);
-      await recordOrganizationCreationReplay(tx, input, response);
-      await linkReplacementOrganization(tx, input, response);
-      await finalizeReplacementDefaultOrganization(tx, input, response);
-      return response;
-    });
+    return await db.transaction((tx) =>
+      createOrganizationInTransaction(tx, input, user, identityTrustDomain),
+    );
   } catch (error) {
     const provisioningError = toOrganizationProvisioningError(error);
     if (provisioningError) {

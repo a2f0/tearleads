@@ -5,6 +5,7 @@ const SYNC_REFUSAL_LABELS: Readonly<Record<SyncRefusalCode, string>> = {
   attachment_upload_failed: "Attachment upload failed",
   awaiting_parent_listing: "Waiting for parent folder listing",
   billing_paused: "Sync paused for billing",
+  blob_bytes_missing: "Attachment bytes missing on server",
   carried_rekey_limit_reached: "Folder rekey limit reached",
   container_cycle: "Moving this folder would create a cycle",
   destination_deleted: "Move destination unavailable",

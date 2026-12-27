@@ -5,20 +5,17 @@ export interface EngineRemoteTwoFactorInput {
   readonly singleUseDeviceToken?: boolean;
 }
 
-export interface EngineRemoteRootKeysInput {
-  readonly signingPublicKeyBase64: string;
-  readonly signingSecretKeyBase64: string;
-  readonly recoveryPublicKeyBase64: string;
-  readonly recoverySecretKeyBase64: string;
-}
-
 export interface EngineRemoteDeviceDescriptorInput {
   readonly platform: "android" | "cli" | "desktop" | "ios" | "web";
   readonly os?: string;
 }
 
 export type EngineRemoteDeviceActorInput =
-  | ({ readonly kind: "root" } & EngineRemoteRootKeysInput)
+  | {
+      readonly kind: "root";
+      /** Names the open root identity held by the active engine (`openIdentity`). */
+      readonly rootSigningKeyFingerprint: string;
+    }
   | {
       readonly kind: "device";
       readonly deviceId: string;
@@ -44,8 +41,19 @@ export interface EngineRemoteEnrolledAuthorInput {
   readonly useEnrolledDeviceSigner: true;
 }
 
+/** Open root identity held in the worker via `EngineIdentityService/OpenIdentity`. */
+export interface EngineRemoteOpenRootAuthorInput {
+  readonly organizationId: string;
+  readonly signerUserId: string;
+  readonly signerDeviceId: string;
+  readonly rootSigningKeyFingerprint: string;
+  readonly useOpenRootIdentity: true;
+}
+
 export type EngineRemoteAuthorInput =
-  EngineRemoteContainerMutationAuthorInput | EngineRemoteEnrolledAuthorInput;
+  | EngineRemoteContainerMutationAuthorInput
+  | EngineRemoteEnrolledAuthorInput
+  | EngineRemoteOpenRootAuthorInput;
 
 /** Who signs a change of a folder, and whose access it is about. */
 interface EngineRemoteFolderAccessInput {
@@ -116,18 +124,22 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly claimToken: string;
       /** Without it, the engine looks the account up by the root key. */
       readonly userId?: string;
-      /** Names the root key to an engine that is not given it. */
+      /**
+       * Names the open identity's root signing key. When `useOpenRootIdentity`
+       * is true, the engine verifies this matches the open root identity held
+       * via `openIdentity` and decides by the stored device whether the root
+       * key may be used.
+       */
       readonly rootSigningKeyFingerprint?: string;
+      /**
+       * When true, requires an open root identity matching
+       * `rootSigningKeyFingerprint` (failing closed if none is installed).
+       */
+      readonly useOpenRootIdentity?: boolean;
       /** A person asked to use this install with the account. */
       readonly addDevice?: boolean;
       /** The root key opens a session, and this install does not join the devices. */
       readonly signInOnly?: boolean;
-      /**
-       * The root keys, which an install offers whenever it holds them. The engine
-       * decides by the device that it has stored whether to use them. A sign-in
-       * with them makes this install a device of the account.
-       */
-      readonly rootKeys?: EngineRemoteRootKeysInput;
       /** What the list of devices says of this install once it is added. */
       readonly deviceDescriptor?: EngineRemoteDeviceDescriptorInput;
       readonly challengeHex?: string;
@@ -206,7 +218,8 @@ export type EngineRemoteAuthWorkflowInput = {
     }
   | {
       readonly operation: "register";
-      readonly rootKeys: EngineRemoteRootKeysInput;
+      /** Names the open root identity held by the active engine (`openIdentity`). */
+      readonly rootSigningKeyFingerprint: string;
       readonly acceptedLegalTermsVersion: string;
       readonly userId?: string;
       readonly rootContainerId?: string;
@@ -226,7 +239,10 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly userId: string;
       readonly rootSigningPublicKeyBase64: string;
       readonly rootRecoveryPublicKeyBase64: string;
-      readonly unwrapSecretKeyBase64?: string;
+      /** Names the open root identity (`openIdentity`) when `useOpenRootIdentity` is true. */
+      readonly rootSigningKeyFingerprint?: string;
+      /** When true, unwraps with the open root identity's recovery secret key. */
+      readonly useOpenRootIdentity?: boolean;
       readonly currentDeviceId?: string;
       readonly nowIso?: string;
     }
@@ -265,15 +281,15 @@ export type EngineRemoteAuthWorkflowInput = {
   | {
       readonly operation: "twoFactorSetup";
       readonly claimToken: string;
+      readonly rootSigningKeyFingerprint: string;
       readonly rootSigningPublicKeyBase64: string;
-      readonly rootSigningSecretKeyBase64: string;
       readonly nowIso?: string;
     }
   | {
       readonly operation: "twoFactorEnable";
       readonly claimToken: string;
+      readonly rootSigningKeyFingerprint: string;
       readonly rootSigningPublicKeyBase64: string;
-      readonly rootSigningSecretKeyBase64: string;
       readonly setupChallenge: string;
       readonly totpCode: string;
       readonly rememberDevice?: boolean;

@@ -15,6 +15,7 @@ let root = "";
 let home = "";
 let gallery = "";
 let screen = "";
+let homeScreen = "";
 let output = "";
 
 async function run(command: string[], env: NodeJS.ProcessEnv): Promise<void> {
@@ -59,6 +60,9 @@ beforeAll(async () => {
   gallery = await Bun.file(join(output, "screenshots", "index.html")).text();
   screen = await Bun.file(
     join(output, "screenshots", "mobile", "notes", "index.html"),
+  ).text();
+  homeScreen = await Bun.file(
+    join(output, "screenshots", "windowed", "home", "index.html"),
   ).text();
 }, 60_000);
 
@@ -130,6 +134,12 @@ test("the gallery page renders agent-tool's gallery with Tearleads titles", () =
   expect(screen).toContain(
     "<title>Notes, phone screenshot | Tearleads</title>",
   );
+  // The <noscript> fallback image uses the curated alt text when configured,
+  // falling back to the screen heading when no alt text is configured.
+  expect(screen).toContain(
+    'alt="Notes: a list of notes with the time each was modified."',
+  );
+  expect(homeScreen).toContain('alt="Home, desktop screenshot"');
 });
 
 // The module scripts a page loads, other than the shared layout's.

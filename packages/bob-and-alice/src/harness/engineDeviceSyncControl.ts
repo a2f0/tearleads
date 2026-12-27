@@ -6,11 +6,15 @@ import {
 } from "@tearleads/client-sdk";
 import {
   buildSyncCredentialsPayload,
+  captureOpenRootIdentityBinding,
   computeCredentialsFingerprint,
+  credentialsUsesOpenRootIdentity,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,
+  resolveLiveSyncCallerKeys,
   resolveLiveSyncSigner,
   resolveSignerDeviceId,
+  runDirectWithOptionalEngineRootIdentity,
   runEngineSyncStart,
 } from "@tearleads/client-sdk/engine-workflows";
 
@@ -161,11 +165,17 @@ async function applyLiveSyncCredentials(
   });
   const organizationId =
     session.organizationId ?? session.defaultOrganizationId;
+  const openRoot = captureOpenRootIdentityBinding(shell);
   const encryptionKeys = resolveEncryptionSecretKeys(crypto);
+  const callerKeys = resolveLiveSyncCallerKeys(
+    crypto,
+    openRoot.identity.signingFingerprint,
+  );
   const credsKey =
     organizationId && signer
       ? (computeCredentialsFingerprint({
           encryptionKeys,
+          openRootSigningFingerprint: callerKeys.openRootSigningFingerprint,
           organizationId,
           signer,
           userId,
@@ -173,15 +183,23 @@ async function applyLiveSyncCredentials(
       : "";
   if (organizationId && signer && (needsStart || prev?.credsKey !== credsKey)) {
     const creds = await buildSyncCredentialsPayload({
-      encryptionKeys,
+      encryptionKeys: callerKeys.extraEncryptionKeys,
+      openRootSigningFingerprint: callerKeys.openRootSigningFingerprint,
       organizationId,
       signer,
       userId,
     });
-    await engine.dispatch({
-      credentials: creds,
-      method: "syncInstallCredentials",
-    });
+    await runDirectWithOptionalEngineRootIdentity(
+      engine,
+      openRoot,
+      credentialsUsesOpenRootIdentity(creds),
+      async () => {
+        await engine.dispatch({
+          credentials: creds,
+          method: "syncInstallCredentials",
+        });
+      },
+    );
   }
   installedSyncStateByClient.set(engine, {
     credsKey,

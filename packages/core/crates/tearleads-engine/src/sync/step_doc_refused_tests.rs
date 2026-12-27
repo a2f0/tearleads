@@ -203,8 +203,9 @@ fn two_factor_required_403_is_not_treated_as_lost_write_access() {
     assert!(
         matches!(
             pass.result,
-            Err(SyncError::HttpStatus { status: 403, code: Some(ref code), .. })
-                if code == "organization_two_factor_required"
+            Err(SyncError::HttpStatus(ref http))
+                if http.status == 403
+                    && http.code.as_deref() == Some("organization_two_factor_required")
         ),
         "{:?}",
         pass.result

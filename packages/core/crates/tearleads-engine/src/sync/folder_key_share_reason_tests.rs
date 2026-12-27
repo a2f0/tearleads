@@ -13,13 +13,7 @@ use super::{FolderForShare, without_a_key};
 const FOLDER: &str = "folder-1";
 
 fn answered(status: u16) -> SyncError {
-    SyncError::HttpStatus {
-        status,
-        code: None,
-        message: "refused".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    }
+    SyncError::http_status(status, None, "refused".to_owned(), None, None)
 }
 
 fn removed() -> SyncError {
@@ -41,33 +35,29 @@ fn refused() -> [(SyncError, &'static str); 5] {
     [
         (rolled_back(), "rollback"),
         (
-            SyncError::Repo(RepoError::RollbackDetected {
-                scope: bobs(),
-                stored_version: 2,
-                candidate_version: 1,
-            }),
+            SyncError::Repo(RepoError::rollback_detected(bobs(), 2, 1)),
             "rollback",
         ),
         (
-            SyncError::Repo(RepoError::EquivocationDetected {
-                scope: bobs(),
-                detail: "another history".to_owned(),
-            }),
+            SyncError::Repo(RepoError::equivocation_detected(
+                bobs(),
+                "another history".to_owned(),
+            )),
             "equivocation",
         ),
         (
-            SyncError::Repo(RepoError::OwnershipMismatch {
-                scope: "principal_policy:group/team".to_owned(),
-                expected_org: "org-1".to_owned(),
-                actual_org: "org-2".to_owned(),
-            }),
+            SyncError::Repo(RepoError::ownership_mismatch(
+                "principal_policy:group/team".to_owned(),
+                "org-1".to_owned(),
+                "org-2".to_owned(),
+            )),
             "unauthorized",
         ),
         (
-            SyncError::Repo(RepoError::FalseGroupPolicy {
-                organization_id: "org-1".to_owned(),
-                group_id: "team".to_owned(),
-            }),
+            SyncError::Repo(RepoError::false_group_policy(
+                "org-1".to_owned(),
+                "team".to_owned(),
+            )),
             "unauthorized",
         ),
     ]
@@ -90,11 +80,11 @@ fn passing() -> Vec<SyncError> {
 fn lasting() -> Vec<SyncError> {
     let mut lasting = Vec::from([401, 402, 403, 404, 422].map(answered));
     lasting.extend([
-        SyncError::TwoFactorRequired {
-            code: "two_factor_required".to_owned(),
-            message: "a code is needed".to_owned(),
-            retry_after_ms: None,
-        },
+        SyncError::two_factor_required(
+            "two_factor_required".to_owned(),
+            "a code is needed".to_owned(),
+            None,
+        ),
         SyncError::AccountSuspended("suspended".to_owned()),
         SyncError::OwnDevice(OwnDeviceFault::NotEnrolled),
         SyncError::ContainerKekRepairInaccessible {
@@ -102,10 +92,7 @@ fn lasting() -> Vec<SyncError> {
         },
         SyncError::protocol("not what was asked for"),
         #[cfg(feature = "billing")]
-        SyncError::PaymentRequired {
-            organization_id: Some("org-1".to_owned()),
-            message: "pay first".to_owned(),
-        },
+        SyncError::payment_required(Some("org-1".to_owned()), "pay first".to_owned()),
     ]);
     lasting
 }

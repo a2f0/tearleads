@@ -81,7 +81,7 @@ fn principal_policy_bundles_references_and_mutation_journal() {
     let b1_fork = sample_policy_bundle("sh-1-fork", "fp-1");
     assert!(matches!(
         save_current_principal_policy_bundle(&mut db, &b1_fork, 1, Some(1), Some((1, "sh-1")), &[]),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
     assert!(
         !save_current_principal_policy_bundle(&mut db, &b1_fork, 1, Some(2), None, &[]).unwrap()
@@ -118,12 +118,12 @@ fn principal_policy_bundles_references_and_mutation_journal() {
     bad_retained.current_payload_json = r#"{"tampered":true}"#.to_owned();
     assert!(matches!(
         retain_principal_policy_bundle(&mut db, &bad_retained, &[]),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
     // Saving a tampered head matching an existing retained (is_current=0) state_hash is also rejected.
     assert!(matches!(
         save_current_principal_policy_bundle(&mut db, &bad_retained, 3, Some(2), None, &[]),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
     // Advancing past an existing current head without stored_head_version fails closed.
     let b3 = sample_policy_bundle("sh-3", "fp-3");

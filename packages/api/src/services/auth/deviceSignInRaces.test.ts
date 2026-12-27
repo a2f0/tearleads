@@ -151,6 +151,7 @@ test("a reissued session is checked against a fresh standing", async () => {
       token: "first",
       standing: {
         activeDeviceIds: [phone.deviceId],
+        deleted: false,
         suspended: false,
         twoFactorEnabled: false,
         twoFactorRequiredOrganizationIds: [crypto.randomUUID()],

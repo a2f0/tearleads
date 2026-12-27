@@ -8,13 +8,11 @@ import {
 import { generateUserDeviceKeys } from "../../identity/userDeviceKeys";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
-import { KeyingVerificationError } from "../index";
 import { advanceUserDeviceChain } from "./userDeviceChain";
 import {
   assertUserDeviceStateSignature,
   computeUserDeviceStateHash,
   normalizeSignedUserDeviceState,
-  normalizeUnsignedUserDeviceState,
   signUserDeviceState,
   toUnsignedUserDeviceState,
 } from "./userDeviceState";
@@ -22,6 +20,7 @@ import {
   createUserDevices,
   UserDeviceChainFixture,
 } from "./userDeviceState.testFixtures";
+import { normalizeUnsignedStateRefusalCode as refusal } from "./userDeviceStateScenario.testFixtures";
 import type {
   SignedUserDeviceState,
   UnsignedUserDeviceState,
@@ -36,16 +35,6 @@ async function pairedState() {
   const genesis = chain.verified;
   const paired = await chain.apply({ add: [phone], signer: laptop });
   return { chain, genesis, laptop, paired, state: paired.bundle.link.state };
-}
-
-function refusal(value: unknown): string {
-  try {
-    normalizeUnsignedUserDeviceState(value);
-  } catch (error) {
-    if (error instanceof KeyingVerificationError) return error.code;
-    throw error;
-  }
-  return "accepted";
 }
 
 test("the state hash ignores device order and the signature", async () => {

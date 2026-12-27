@@ -4,32 +4,26 @@ import { principalHistoryProgress } from "@tearleads/api-shared/schema";
 import { clearPrincipalPolicySignatureCaches } from "@tearleads/crypto/principal-policy-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
 import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
 import {
   createPolicyTestGroup,
-  createSignedPrincipalState,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalSnapshotVerificationCache";
+import { runWithSaturatedPreparationQueue } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
-import { schedulePrincipalHistoryPreparation } from "../../workflows/principals/principalHistoryScheduler";
 
 test("compound policy preparation saturation explicitly reports rollback", async () => {
   const actor = createTestUser();
-  await registerAndAuthenticateUsers(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const groupId = crypto.randomUUID();
   await createPolicyTestGroup(actor.userId, groupId);
-  const groupPolicy = await createSignedPrincipalState({
-    principalType: "group",
+  const groupPolicy = await signGroupPolicyForActor({
+    actor,
     principalId: groupId,
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
-    members: [{ userId: actor.userId }],
   });
   let preparedPath = "";
   let preparedInit: RequestInit = {};
@@ -57,16 +51,7 @@ test("compound policy preparation saturation explicitly reports rollback", async
     .where(eq(principalHistoryProgress.principalId, organizationId));
   clearPrincipalPolicySignatureCaches();
   clearStoredPolicySnapshotCache();
-  const gate = Promise.withResolvers<void>();
-  // Fill the documented two workers and 64 waiting slots with distinct principals.
-  const waiting = Array.from({ length: 66 }, (_, index) =>
-    schedulePrincipalHistoryPreparation(
-      db,
-      { ...before, principalId: crypto.randomUUID() },
-      () => (index < 2 ? gate.promise : Promise.resolve()),
-    ).catch((error: unknown) => error),
-  );
-  try {
+  await runWithSaturatedPreparationQueue(before, async () => {
     const response = await routeApp.request(preparedPath, preparedInit);
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({
@@ -78,10 +63,7 @@ test("compound policy preparation saturation explicitly reports rollback", async
       await getCurrentPrincipalState("organization", organizationId, db),
     ).toEqual(before);
     expect(await getCurrentPrincipalState("group", groupId, db)).toBeNull();
-  } finally {
-    gate.resolve();
-    await Promise.all(waiting);
-  }
+  });
   const retried = await requestPreparedPrincipalPolicy(
     preparedPath,
     preparedInit,

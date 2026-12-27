@@ -10,6 +10,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
+use super::executor::{scoped_user_id, scoped_user_key};
 use super::executor_chains::TrustedUserChainHistory;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::group_owners::check_stored_group_owners;
@@ -17,7 +18,6 @@ use super::held_people::HeldPeople;
 use super::mutations::GroupPrincipalPolicyRef;
 use super::mutations::projection_signers::{Signatures, named_in_verified_document};
 use super::named_identity::have_had;
-use super::recipient_checkpoints::Recipient;
 use super::remote_reset::run_sync_savepoint;
 use super::root_founders::{Founders, check_organization};
 use super::step_http::StepHttpEnv;
@@ -28,7 +28,9 @@ use super::step_projection_checkpoints::{
     accept_extra_projection, advance_document_manifest_checkpoint,
     enforce_and_advance_projection_checkpoints, enforce_container_projection_checkpoint,
 };
-use super::step_projection_codec::{VerifiedServedBatch, is_served_document};
+use super::step_projection_codec::{
+    VerifiedServedBatch, is_served_document, projection_org_id_for,
+};
 use super::{SyncError, WriterKeyMap};
 
 /// The IDs of users whom something that this device has accepted vouches for.
@@ -40,8 +42,10 @@ pub(super) struct VouchedUsers {
 }
 
 impl VouchedUsers {
-    pub(super) fn contains(&self, user_id: &str) -> bool {
-        self.users.contains(user_id)
+    pub(super) fn contains_in(&self, organization_id: Option<&str>, user_id: &str) -> bool {
+        self.users
+            .contains(&scoped_user_key(organization_id, user_id))
+            || self.users.contains(&scoped_user_key(None, user_id))
     }
 
     /// Those of `held` whose signatures are among `signatures`.
@@ -60,6 +64,7 @@ impl VouchedUsers {
     /// # Errors
     /// Returns [`SyncError::Keying`] if nobody names one of them, or names somebody else.
     pub(super) fn compared(
+        organization_id: Option<&str>,
         signatures: &[Signatures],
         held: &HeldPeople,
         groups: &StringMap<GroupPrincipalPolicyRef>,
@@ -69,13 +74,14 @@ impl VouchedUsers {
             corroborated: StringSet::new(),
         };
         for signed in signatures {
-            let one = Self::compared_one(signed, held, groups)?;
+            let one = Self::compared_one(organization_id, signed, held, groups)?;
             out.extend(&one);
         }
         Ok(out)
     }
 
     pub(super) fn compared_one(
+        organization_id: Option<&str>,
         signed: &Signatures,
         held: &HeldPeople,
         groups: &StringMap<GroupPrincipalPolicyRef>,
@@ -89,7 +95,10 @@ impl VouchedUsers {
             });
         }
         let signers = signed.signers();
-        for person in held.iter().filter(|it| signers.contains(it.user_id())) {
+        for person in held
+            .iter()
+            .filter(|it| it.belongs_to(organization_id) && signers.contains(it.user_id()))
+        {
             let user_id = person.user_id();
             let named = signed.named_by_others(user_id, groups);
             let has_corroboration = !named.is_empty();
@@ -102,9 +111,10 @@ impl VouchedUsers {
                     ),
                 )));
             }
-            let _ = users.insert(user_id.to_owned());
+            let key = scoped_user_key(person.organization_id(), user_id);
+            let _ = users.insert(key.clone());
             if has_corroboration {
-                let _ = corroborated.insert(user_id.to_owned());
+                let _ = corroborated.insert(key);
             }
         }
         Ok(Self {
@@ -128,7 +138,10 @@ impl VouchedUsers {
     ) -> Result<Self, SyncError> {
         let mut users = StringSet::new();
         let mut corroborated = StringSet::new();
-        for person in held.iter() {
+        for person in held
+            .iter()
+            .filter(|it| it.belongs_to(Some(organization_id)))
+        {
             let user_id = person.user_id();
             let named = named_in_verified_document(document, organization_id, user_id, groups);
             if named.is_empty() || !named.into_iter().all(|it| person.matches(it)) {
@@ -139,8 +152,9 @@ impl VouchedUsers {
                     ),
                 )));
             }
-            let _ = users.insert(user_id.to_owned());
-            let _ = corroborated.insert(user_id.to_owned());
+            let key = scoped_user_key(person.organization_id(), user_id);
+            let _ = users.insert(key.clone());
+            let _ = corroborated.insert(key);
         }
         Ok(Self {
             users,
@@ -182,9 +196,23 @@ impl VouchedUsers {
 
     /// Refuses any uncorroborated (first-sight root) vouch that was disproved by
     /// a trusted signer on a contradicting folder in the same batch.
-    pub(super) fn reject_disproved(&self, disproved: &StringSet) -> Result<(), SyncError> {
-        for uid in disproved {
-            if self.users.contains(uid) && !self.corroborated.contains(uid) {
+    pub(super) fn reject_disproved(
+        &self,
+        disproved: &StringSet,
+        disproved_users: &StringSet,
+    ) -> Result<(), SyncError> {
+        for key in &self.users {
+            if self.corroborated.contains(key) {
+                continue;
+            }
+            let uid = scoped_user_id(key);
+            // Intentionally cross-org for uncorroborated first-sight root founders
+            // (`!corroborated`): if any trusted signer in the same batch disproved
+            // `uid` in any org, refuse the uncorroborated founder vouch
+            // (`uncorroborated_root_founder_disproved_by_trusted_extra_is_refused`).
+            // Corroborated org members skip this loop above so a contradiction in
+            // one org never blocks a verified member in another.
+            if disproved.contains(key) || disproved_users.contains(uid) {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::HashMismatch,
                     format!("the identity served for user {uid} was disproved by a served folder"),
@@ -279,17 +307,20 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         Some(&primary),
         env.now_iso,
     )?;
-    let mut vouched = VouchedUsers::compared_one(&primary, held, groups)?;
+    let primary_org = projection_org_id_for(target, false, projection);
+    let mut vouched = VouchedUsers::compared_one(primary_org, &primary, held, groups)?;
     let mut group_refs: Vec<(String, String)> = primary
         .group_refs()
         .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
         .collect();
     let mut accepted = Vec::new();
     let mut disproved = StringSet::new();
+    let mut disproved_users = StringSet::new();
     for (id, extra, signatures) in extras {
+        let extra_org = projection_org_id_for(target, true, &extra);
         let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
             accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
-            VouchedUsers::compared_one(&signatures, held, groups)
+            VouchedUsers::compared_one(extra_org, &signatures, held, groups)
         });
         match compared {
             Ok(more) => {
@@ -308,14 +339,20 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
                         == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
                 {
                     let signers = signatures.signers();
-                    for person in held.iter().filter(|it| signers.contains(it.user_id())) {
+                    for person in held
+                        .iter()
+                        .filter(|it| it.belongs_to(extra_org) && signers.contains(it.user_id()))
+                    {
                         let uid = person.user_id();
-                        let by_trusted = signatures
-                            .named_by_signers(uid, groups, |s| s != uid && !held.contains(s));
+                        let by_trusted = signatures.named_by_signers(uid, groups, |s| {
+                            s != uid && !held.contains_in(extra_org, s)
+                        });
                         if !by_trusted.is_empty()
                             && !by_trusted.into_iter().all(|it| person.matches(it))
                         {
-                            let _ = disproved.insert(uid.to_owned());
+                            let _ =
+                                disproved.insert(scoped_user_key(person.organization_id(), uid));
+                            let _ = disproved_users.insert(uid.to_owned());
                         }
                     }
                 }
@@ -330,7 +367,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         }
     }
     disproved.retain(|uid| !vouched.corroborated.contains(uid));
-    vouched.reject_disproved(&disproved)?;
+    vouched.reject_disproved(&disproved, &disproved_users)?;
     Ok(AcceptedServed {
         extras: accepted,
         group_refs,
@@ -347,7 +384,7 @@ pub(crate) fn of_devices(user_id: &str, err: SyncError) -> SyncError {
                 "the devices served for user {user_id} are refused: {}",
                 refusal.message
             );
-            refusal.devices_of = Some(user_id.into());
+            refusal.devices_of = Some(Box::new(user_id.to_owned()));
             SyncError::Keying(refusal)
         }
         err => err,
@@ -359,7 +396,7 @@ pub(super) fn refused_devices(err: &SyncError) -> Option<&str> {
     let SyncError::Keying(refusal) = err else {
         return None;
     };
-    refusal.devices_of.as_deref()
+    refusal.devices_of.as_deref().map(String::as_str)
 }
 
 /// Compares the devices of `user_id` with `named_states`, the ones that folders name. The
@@ -367,31 +404,31 @@ pub(super) fn refused_devices(err: &SyncError) -> Option<&str> {
 /// the type cannot show that.
 ///
 /// # Errors
-/// Returns [`SyncError::Keying`] if the devices of `user_id` in `histories` have not had
-/// every state that folders name, and [`SyncError::RecipientBehind`] if there are none.
+/// Returns [`SyncError::Keying`] if the server returned no device chain for `user_id`, or
+/// if the devices of `user_id` in `histories` have not had every state that folders name.
 pub(super) fn check_named_devices(
+    organization_id: Option<&str>,
     histories: &StringMap<TrustedUserChainHistory>,
     user_id: &str,
     named_states: &[String],
 ) -> Result<VouchedUsers, SyncError> {
     if have_had(histories, user_id, named_states) {
-        let users = StringSet::from([user_id.to_owned()]);
+        let users = StringSet::from([scoped_user_key(organization_id, user_id)]);
         return Ok(VouchedUsers {
             corroborated: users.clone(),
             users,
         });
     }
-    if !histories.contains_key(user_id) {
-        return Err(SyncError::RecipientBehind(Recipient::User(
-            user_id.to_owned(),
-        )));
-    }
-    let mut refusal = KeyingRefusal::verification(
-        KeyingVerificationCode::HashMismatch,
+    let message = if histories.contains_key(user_id) {
         format!(
             "the devices served for user {user_id} are not the ones that a folder is shared with"
-        ),
-    );
-    refusal.devices_of = Some(user_id.into());
+        )
+    } else {
+        format!(
+            "the server served no device chain for user {user_id} whose device state a folder names"
+        )
+    };
+    let mut refusal = KeyingRefusal::verification(KeyingVerificationCode::HashMismatch, message);
+    refusal.devices_of = Some(Box::new(user_id.to_owned()));
     Err(SyncError::Keying(refusal))
 }

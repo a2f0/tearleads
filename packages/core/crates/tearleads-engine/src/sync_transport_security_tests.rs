@@ -136,7 +136,7 @@ fn put_raw_absolute_never_attaches_bearer_token_and_surfaces_http_errors() {
     let err = client
         .put_raw_absolute("https://r2.storage.example/part/2?sig=bad", &[], Vec::new())
         .unwrap_err();
-    assert!(matches!(err, SyncError::HttpStatus { status: 403, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 403));
 
     // Non-HTTP(S) / relative URLs must fail closed before reaching HttpPort.
     let seen_before = client.http().seen.len();
@@ -229,11 +229,10 @@ fn preparation_202_honors_retry_after_backoff_hook_and_single_attempt_handoff() 
     let no_hook_err = client.get_json("/test/prep-no-hook", false).unwrap_err();
     assert!(matches!(
         no_hook_err,
-        SyncError::PreparationExhausted {
-            attempts: 1,
-            progress_token: Some(ref tok),
-            retry_after_ms: Some(2_000),
-        } if tok == "prog-1"
+        SyncError::PreparationExhausted(ex)
+            if ex.attempts == 1
+                && ex.progress_token.as_deref() == Some("prog-1")
+                && ex.retry_after_ms == Some(2_000)
     ));
     assert_eq!(client.http().seen.len(), 1);
 
@@ -246,11 +245,10 @@ fn preparation_202_honors_retry_after_backoff_hook_and_single_attempt_handoff() 
     let err = client.get_json("/test/prep-handoff", false).unwrap_err();
     assert!(matches!(
         err,
-        SyncError::PreparationExhausted {
-            attempts: 1,
-            progress_token: Some(ref tok),
-            retry_after_ms: Some(2_000),
-        } if tok == "prog-1"
+        SyncError::PreparationExhausted(ex)
+            if ex.attempts == 1
+                && ex.progress_token.as_deref() == Some("prog-1")
+                && ex.retry_after_ms == Some(2_000)
     ));
     // Attempt 1 honored Retry-After: 2 (2000ms); attempt 2 used exponential default 500ms.
     assert_eq!(*delays.borrow(), vec![2_000, 500]);
@@ -321,10 +319,8 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
     .unwrap_err();
     assert!(matches!(
         preflight_err,
-        SyncError::SessionActorChanged {
-            ref expected_user_id,
-            ref actual_user_id,
-        } if expected_user_id == "user-alice" && actual_user_id == "user-bob"
+        SyncError::SessionActorChanged(changed)
+            if changed.expected_user_id == "user-alice" && changed.actual_user_id == "user-bob"
     ));
     assert_eq!(client.http().seen.len(), seen_before);
 
@@ -353,10 +349,7 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
 
     // Unhinted renewal that returns user-bob fails AND best-effort revokes tok-leaked-bob.
     let mismatch_err = auth(&mut client, AuthenticateOptions::default()).unwrap_err();
-    assert!(matches!(
-        mismatch_err,
-        SyncError::SessionActorChanged { .. }
-    ));
+    assert!(matches!(mismatch_err, SyncError::SessionActorChanged(_)));
     assert_logout_sent(client.http().seen.last().unwrap(), "tok-leaked-bob");
 }
 

@@ -1,84 +1,67 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
 import {
-  bootstrapRoot,
   buildBindRequest,
-  createDocumentFixture,
-  registerOnly,
-  runtime,
   stageEncryptedBlob,
 } from "../../../test/helpers/blobMutationFixtures";
-import { BlobMutationError, bindBlobAttachment } from "./blobMutations";
+import {
+  bindMutationForTest,
+  createMutationOwnerDocumentFixture,
+} from "../../../test/helpers/blobs/mutationFixtures";
+import { BlobMutationError } from "./blobMutations";
 
-test("bindBlobAttachment rejects malformed signed event records", async () => {
-  const owner = createTestUser();
-  await registerOnly(owner);
-  const container = await bootstrapRoot(owner);
-  const document = await createDocumentFixture({ container, owner });
-
+async function expectMalformedBindError(input: {
+  readonly expectedMessage: string;
+  readonly mutate: (
+    request: Awaited<ReturnType<typeof buildBindRequest>>["request"],
+  ) => void;
+  readonly withStagedBlob?: boolean;
+}) {
+  const { container, document, owner } =
+    await createMutationOwnerDocumentFixture();
   const blobId = crypto.randomUUID();
-  const malformedBind = await buildBindRequest({
+  const bind = await buildBindRequest({
     blobId,
     container,
     document,
     expectedBindingId: null,
     owner,
     slotId: "slot-a",
+    ...(input.withStagedBlob
+      ? { stagedBlob: await stageEncryptedBlob({ blobId, owner }) }
+      : {}),
   });
-  malformedBind.request.event = {
-    ...malformedBind.request.event,
-    version: "2",
-  };
+  input.mutate(bind.request);
 
   await expect(
-    bindBlobAttachment(runtime, {
-      blobId: malformedBind.verifiedBinding.blobId,
-      fingerprint: owner.fingerprint,
-      request: malformedBind.request,
-      sessionId: "test-session",
-      userId: owner.userId,
+    bindMutationForTest({
+      blobId: bind.verifiedBinding.blobId,
+      owner,
+      request: bind.request,
     }),
-  ).rejects.toMatchObject(
-    new BlobMutationError("Blob event.version is invalid", 400),
-  );
+  ).rejects.toMatchObject(new BlobMutationError(input.expectedMessage, 400));
+}
+
+test("bindBlobAttachment rejects malformed signed event records", async () => {
+  await expectMalformedBindError({
+    expectedMessage: "Blob event.version is invalid",
+    mutate: (request) => {
+      request.event = { ...request.event, version: "2" };
+    },
+  });
 });
 
 test("bindBlobAttachment rejects malformed staged blob write headers", async () => {
-  const owner = createTestUser();
-  await registerOnly(owner);
-  const container = await bootstrapRoot(owner);
-  const document = await createDocumentFixture({ container, owner });
-
-  const blobId = crypto.randomUUID();
-  const malformedBind = await buildBindRequest({
-    blobId,
-    container,
-    document,
-    expectedBindingId: null,
-    owner,
-    slotId: "slot-a",
-    stagedBlob: await stageEncryptedBlob({
-      blobId,
-      owner,
-    }),
+  await expectMalformedBindError({
+    expectedMessage: "Blob write header.version is invalid",
+    mutate: (request) => {
+      if (!request.stagedBlob) {
+        throw new Error("Expected staged blob request");
+      }
+      request.stagedBlob.writeHeader = {
+        ...request.stagedBlob.writeHeader,
+        version: "2",
+      };
+    },
+    withStagedBlob: true,
   });
-  if (!malformedBind.request.stagedBlob) {
-    throw new Error("Expected staged blob request");
-  }
-  malformedBind.request.stagedBlob.writeHeader = {
-    ...malformedBind.request.stagedBlob.writeHeader,
-    version: "2",
-  };
-
-  await expect(
-    bindBlobAttachment(runtime, {
-      blobId: malformedBind.verifiedBinding.blobId,
-      fingerprint: owner.fingerprint,
-      request: malformedBind.request,
-      sessionId: "test-session",
-      userId: owner.userId,
-    }),
-  ).rejects.toMatchObject(
-    new BlobMutationError("Blob write header.version is invalid", 400),
-  );
 });

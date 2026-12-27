@@ -417,7 +417,7 @@ fn verify_signed_blob_write_header(
     Ok(())
 }
 
-fn resolve_identity_pk<'a>(
+pub(in crate::sync) fn resolve_identity_pk<'a>(
     obj: &Value,
     fields: (&str, &str, &str),
     keys: &'a super::super::WriterKeyMap,
@@ -436,9 +436,7 @@ fn resolve_identity_pk<'a>(
         .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.2)))?;
     keys.get(&WriterKeyIdentity::new(uid, did, fp))
         .or_else(|| match parse_artifact_signer(did) {
-            ArtifactSigner::Device { device_id, .. } => {
-                keys.get(&WriterKeyIdentity::new(uid, device_id, fp))
-            }
+            ArtifactSigner::Device { .. } => None,
             ArtifactSigner::Root => keys.get(&WriterKeyIdentity::new(uid, "root", fp)),
         })
         .map(Vec::as_slice)

@@ -45,10 +45,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ClientE
 /// Routes only the browser/renderer page-helper subset of
 /// `tearleads.client.v1.*`.
 pub(crate) fn route_page_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ClientError> {
-    use proto::{
-        ClientBackupServiceHandler as _, ClientPersistenceServiceHandler as _,
-        ClientSyncServiceHandler as _,
-    };
+    use proto::{ClientBackupServiceHandler as _, ClientPersistenceServiceHandler as _};
 
     require_rpc_method(method, ClientError::InvalidArgument)?;
 
@@ -63,11 +60,6 @@ pub(crate) fn route_page_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, Cl
         "tearleads.client.v1.ClientBackupService/ParseBackupFileHeader" => dispatch_unary_rpc(
             payload,
             |req| backup::ClientBackupHandler.parse_backup_file_header(req),
-            ClientError::Decode,
-        ),
-        "tearleads.client.v1.ClientSyncService/ClassifySyncRefusal" => dispatch_unary_rpc(
-            payload,
-            |req| sync::ClientSyncHandler.classify_sync_refusal(req),
             ClientError::Decode,
         ),
         _ => Err(ClientError::Unimplemented(method.to_owned())),

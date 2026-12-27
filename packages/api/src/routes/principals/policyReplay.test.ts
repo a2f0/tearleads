@@ -13,11 +13,10 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import type { PutPrincipalPolicyRequest } from "@tearleads/validators/request";
 import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { groupPolicyPayload } from "../../../test/helpers/groupPolicyPayload";
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import {
   createPolicyTestGroup,
@@ -25,7 +24,12 @@ import {
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principalPolicy";
 import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
+import {
+  registerAndAuthenticateWithOrganization,
+  registeredUser,
+  registerUser,
+} from "../../../test/helpers/registerUser";
 import {
   getCurrentPrincipalState,
   listCurrentPrincipalProjectionMembers,
@@ -33,71 +37,15 @@ import {
 import * as principalStateStore from "../../access/write/principalStateStore";
 import * as groupPolicyName from "../../workflows/principals/groupPolicyName";
 
-type TestPrincipalKem = ReturnType<typeof generateKemSeedAndKeyPair>;
-
 interface TestProjectionMember {
   readonly userId: string;
   readonly role: "admin" | "member";
 }
 
-async function createSignedPolicy(input: {
-  readonly keyEpoch: number;
-  readonly prevStateHash: string | null;
-  readonly principalId: string;
-  readonly principalKem: TestPrincipalKem;
-  readonly projection: TestProjectionMember[];
-  readonly recipients: TestUser[];
-  readonly signedAt: string;
-  readonly signer: TestUser;
-  readonly version: number;
-}) {
-  const memberEnvelopes = await Promise.all(
-    input.recipients.map(async (recipient) => {
-      const [wrappedKey] = await wrapDekForRecipients(
-        input.principalKem.secretKey,
-        [recipient.userEncryptionKem.publicKey],
-      );
-      invariant(wrappedKey, "expected principal member envelope");
-
-      return {
-        userId: recipient.userId,
-        userDeviceStateHash: recipient.userDeviceStateHash,
-        userKeyEpoch: recipient.userKeyEpoch,
-        memberKeyFingerprint: await toFingerprint(
-          recipient.userEncryptionKem.publicKey,
-        ),
-        kemCipherText: bytesToBase64(wrappedKey.kemCipherText),
-        wrappedKey: bytesToBase64(wrappedKey.wrappedKey),
-      };
-    }),
-  );
-
-  return signPrincipalStateBundle({
-    principalType: "group",
-    principalId: input.principalId,
-    version: input.version,
-    prevStateHash: input.prevStateHash,
-    keyEpoch: input.keyEpoch,
-    encapsulationPublicKey: bytesToBase64(input.principalKem.publicKey),
-    keyFingerprint: await toFingerprint(input.principalKem.publicKey),
-    members: input.projection.map((member) => ({ userId: member.userId })),
-    projection: input.projection,
-    payloadCiphertext: await groupPolicyPayload(
-      input.principalId,
-      input.projection,
-    ),
-    signedAt: input.signedAt,
-    signerUserId: input.signer.userId,
-    signerUserKeyFingerprint: input.signer.fingerprint,
-    signingPrivateKey: input.signer.signing.signingPrivateKey,
-    memberEnvelopes,
-  });
-}
-
 async function putPolicy(
   actor: TestUser,
   principalId: string,
-  policy: Awaited<ReturnType<typeof createSignedPolicy>>,
+  policy: PutPrincipalPolicyRequest,
 ) {
   return submitOrganizationGroupPolicyCommit({
     actor,
@@ -109,37 +57,30 @@ async function putPolicy(
 
 test("an exact policy replay succeeds after the signer removes themself", async () => {
   const departingAdmin = createTestUser();
+  const organizationId =
+    await registerAndAuthenticateWithOrganization(departingAdmin);
   const replacementAdmin = createTestUser();
-  await registerUser(departingAdmin);
-  await authenticate(departingAdmin);
   await registerUser(replacementAdmin);
 
   const principalId = crypto.randomUUID();
   await addOrganizationMember({
     actor: departingAdmin,
     member: replacementAdmin,
-    organizationId: await getDefaultOrganizationId(departingAdmin.userId),
+    organizationId,
   });
   await createPolicyTestGroup(departingAdmin.userId, principalId);
-  const initialPolicy = await createSignedPolicy({
+  const initialPolicy = await signGroupPolicyForActor({
+    actor: departingAdmin,
     principalId,
     principalKem: generateKemSeedAndKeyPair(),
     version: 1,
     prevStateHash: null,
     keyEpoch: 1,
     signedAt: "2026-07-15T12:00:00.000Z",
-    signer: departingAdmin,
     projection: [
-      {
-        userId: departingAdmin.userId,
-        role: "admin",
-      },
-      {
-        userId: replacementAdmin.userId,
-        role: "member",
-      },
+      { userId: departingAdmin.userId, role: "admin" },
+      { userId: replacementAdmin.userId, role: "member" },
     ],
-    recipients: [departingAdmin, replacementAdmin],
   });
   const initialResponse = await putPolicy(
     departingAdmin,
@@ -153,21 +94,15 @@ test("an exact policy replay succeeds after the signer removes themself", async 
     "expected initial compound policy bundle",
   );
 
-  const successorPolicy = await createSignedPolicy({
+  const successorPolicy = await signGroupPolicyForActor({
+    actor: departingAdmin,
     principalId,
     principalKem: generateKemSeedAndKeyPair(),
     version: 2,
     prevStateHash: initialBundle.groupPolicy.head.stateHash,
     keyEpoch: 2,
     signedAt: "2026-07-15T12:01:00.000Z",
-    signer: departingAdmin,
-    projection: [
-      {
-        userId: replacementAdmin.userId,
-        role: "admin",
-      },
-    ],
-    recipients: [replacementAdmin],
+    projection: [{ userId: replacementAdmin.userId, role: "admin" }],
   });
   const successorResponse = await putPolicy(
     departingAdmin,
@@ -271,9 +206,7 @@ test.each([
 ])(
   "$name",
   async ({ substituteRecipient }) => {
-    const actor = createTestUser();
-    await registerUser(actor);
-    await authenticate(actor);
+    const actor = await registeredUser();
 
     const principalId = crypto.randomUUID();
     await createPolicyTestGroup(actor.userId, principalId);

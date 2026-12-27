@@ -2,6 +2,7 @@ import type { RootAuditEvent } from "@tearleads/client-sdk";
 import type { RootAuditAction } from "@tearleads/validators/response";
 
 const ROOT_AUDIT_ACTION_LABELS: Record<RootAuditAction, string> = {
+  "auth.account.delete": "Deleted account",
   "root.access.grant": "Granted root",
   "root.access.revoke": "Revoked root",
   "root.auditEvents.list": "Viewed audit trail",

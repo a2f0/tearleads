@@ -331,12 +331,12 @@ export function useOrganizationNames(params: {
     ready,
     refreshRevision,
   });
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   useEffect(() => {
     runOrganizationNameResolution({
       foreignOrganizationIds,

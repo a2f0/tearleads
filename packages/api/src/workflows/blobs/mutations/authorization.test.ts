@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
-import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { accessManifestHeads } from "@tearleads/api-shared/schema";
+import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
+import {
+  captureSyncError,
+  expectContainerShareLockBlocksUpdate,
+  expectManifestHeadUpdateBlocksBehindLock,
+  insertManifestHeads,
+} from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
 import {
   lockAccessManifestHeadsForShare,
   lockAccessManifestHeadsForUpdate,
@@ -54,8 +59,7 @@ test("attachment locks reject client-selected target heads", () => {
       status: 409,
     }),
   );
-  let duplicateError: unknown;
-  try {
+  const duplicateError = captureSyncError(() => {
     assertRequestedBlobTargetHeadsAreKnown({
       documentId: "document",
       linkedContainerIds: ["linked-container"],
@@ -64,9 +68,7 @@ test("attachment locks reject client-selected target heads", () => {
         { containerId: "linked-container", documentId: "document" },
       ],
     });
-  } catch (error) {
-    duplicateError = error;
-  }
+  });
   expect(duplicateError).toMatchObject({
     code: undefined,
     message: "Blob content-key target heads are stale",
@@ -75,8 +77,7 @@ test("attachment locks reject client-selected target heads", () => {
 });
 
 test("attachment locks refuse another document even at a linked container", () => {
-  let foreignDocumentError: unknown;
-  try {
+  const foreignDocumentError = captureSyncError(() => {
     assertRequestedBlobTargetHeadsAreKnown({
       documentId: "document",
       linkedContainerIds: ["linked-container"],
@@ -84,9 +85,7 @@ test("attachment locks refuse another document even at a linked container", () =
         { containerId: "linked-container", documentId: "other-document" },
       ],
     });
-  } catch (error) {
-    foreignDocumentError = error;
-  }
+  });
   expect(foreignDocumentError).toMatchObject({
     code: undefined,
     message: "Blob content-key target heads are stale",
@@ -95,70 +94,37 @@ test("attachment locks refuse another document even at a linked container", () =
 });
 
 test("attachment locks hide cross-organization blob ids", () => {
-  expect(() =>
+  const checkOrg = (actualOrganizationId: string) =>
     assertBlobTargetOrganizationMatches({
-      actualOrganizationId: "other-organization",
+      actualOrganizationId,
       expectedOrganizationId: "request-organization",
-    }),
-  ).toThrow("Blob not found");
-  expect(() =>
-    assertBlobTargetOrganizationMatches({
-      actualOrganizationId: "request-organization",
-      expectedOrganizationId: "request-organization",
-    }),
-  ).not.toThrow();
+    });
+  expect(() => checkOrg("other-organization")).toThrow("Blob not found");
+  expect(() => checkOrg("request-organization")).not.toThrow();
 });
+
+async function seedTwoContainerHeads(): Promise<readonly [string, string]> {
+  const firstId = crypto.randomUUID();
+  const secondId = crypto.randomUUID();
+  await insertManifestHeads(
+    "container",
+    [firstId, secondId],
+    crypto.randomUUID(),
+  );
+  return [firstId, secondId];
+}
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "opposite manifest-head plans serialize without deadlocking",
   async () => {
-    const firstId = crypto.randomUUID();
-    const secondId = crypto.randomUUID();
-    const organizationId = crypto.randomUUID();
-    await db.insert(accessManifestHeads).values(
-      [firstId, secondId].map((objectId) => ({
-        epoch: 1,
-        manifestHash: `manifest:${objectId}`,
-        objectId,
-        objectKind: "container" as const,
-        organizationId,
-      })),
-    );
+    const [firstId, secondId] = await seedTwoContainerHeads();
 
-    let markHeld!: () => void;
-    const held = new Promise<void>((resolve) => {
-      markHeld = resolve;
+    await expectManifestHeadUpdateBlocksBehindLock({
+      acquireLock: (tx) =>
+        lockAccessManifestHeadsForUpdate("container", [firstId, secondId], tx),
+      contenderIds: [secondId, firstId],
+      contenderKind: "container",
     });
-    let releaseHold!: () => void;
-    const hold = new Promise<void>((resolve) => {
-      releaseHold = resolve;
-    });
-    const holder = db.transaction(async (tx) => {
-      await lockAccessManifestHeadsForUpdate(
-        "container",
-        [firstId, secondId],
-        tx,
-      );
-      markHeld();
-      await hold;
-    });
-
-    await held;
-    let contenderSettled = false;
-    const contender = db
-      .transaction((tx) =>
-        lockAccessManifestHeadsForUpdate("container", [secondId, firstId], tx),
-      )
-      .then(() => {
-        contenderSettled = true;
-      });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const settledWhileHeld = contenderSettled;
-    releaseHold();
-    await Promise.all([holder, contender]);
-
-    expect(settledWhileHeld).toBe(false);
-    expect(contenderSettled).toBe(true);
   },
   30_000,
 );
@@ -166,25 +132,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "attachment locks block rekey on a non-authorizing linked target",
   async () => {
-    const authorizingContainerId = crypto.randomUUID();
-    const linkedTargetId = crypto.randomUUID();
-    const organizationId = crypto.randomUUID();
-    await db.insert(accessManifestHeads).values([
-      {
-        epoch: 1,
-        manifestHash: `manifest:${authorizingContainerId}`,
-        objectId: authorizingContainerId,
-        objectKind: "container",
-        organizationId,
-      },
-      {
-        epoch: 1,
-        manifestHash: `manifest:${linkedTargetId}`,
-        objectId: linkedTargetId,
-        objectKind: "container",
-        organizationId,
-      },
-    ]);
+    const [authorizingContainerId, linkedTargetId] =
+      await seedTwoContainerHeads();
     const lockPlan = createAttachmentAuthorizationLockPlan({
       authorizingContainerIds: [authorizingContainerId],
       containerKekTargetClosureIds: [authorizingContainerId, linkedTargetId],
@@ -193,40 +142,10 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       linkedContainerIds: [authorizingContainerId, linkedTargetId],
     });
 
-    let markHeld!: () => void;
-    const held = new Promise<void>((resolve) => {
-      markHeld = resolve;
-    });
-    let releaseHold!: () => void;
-    const hold = new Promise<void>((resolve) => {
-      releaseHold = resolve;
-    });
-    const holder = db.transaction(async (tx) => {
-      await lockAccessManifestHeadsForShare(
-        "container",
-        lockPlan.containerIds,
-        tx,
-      );
-      markHeld();
-      await hold;
-    });
-
-    await held;
-    let rekeySettled = false;
-    const rekey = db
-      .transaction((tx) =>
-        lockAccessManifestHeadsForUpdate("container", [linkedTargetId], tx),
-      )
-      .then(() => {
-        rekeySettled = true;
-      });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const settledWhileHeld = rekeySettled;
-    releaseHold();
-    await Promise.all([holder, rekey]);
-
-    expect(settledWhileHeld).toBe(false);
-    expect(rekeySettled).toBe(true);
+    await expectContainerShareLockBlocksUpdate(
+      lockPlan.containerIds,
+      linkedTargetId,
+    );
   },
   30_000,
 );
@@ -239,23 +158,15 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     const documentId = crypto.randomUUID();
     const targetDocumentId = crypto.randomUUID();
     const organizationId = crypto.randomUUID();
-    await db.insert(accessManifestHeads).values(
-      [authorizingContainerId, targetContainerId].map((objectId) => ({
-        epoch: 1,
-        manifestHash: `manifest:${objectId}`,
-        objectId,
-        objectKind: "container" as const,
-        organizationId,
-      })),
+    await insertManifestHeads(
+      "container",
+      [authorizingContainerId, targetContainerId],
+      organizationId,
     );
-    await db.insert(accessManifestHeads).values(
-      [documentId, targetDocumentId].map((objectId) => ({
-        epoch: 1,
-        manifestHash: `manifest:${objectId}`,
-        objectId,
-        objectKind: "document" as const,
-        organizationId,
-      })),
+    await insertManifestHeads(
+      "document",
+      [documentId, targetDocumentId],
+      organizationId,
     );
     const lockPlan = createAttachmentAuthorizationLockPlan({
       authorizingContainerIds: [authorizingContainerId],
@@ -267,45 +178,22 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       linkedContainerIds: [authorizingContainerId],
     });
 
-    let markHeld!: () => void;
-    const held = new Promise<void>((resolve) => {
-      markHeld = resolve;
+    await expectManifestHeadUpdateBlocksBehindLock({
+      acquireLock: async (tx) => {
+        await lockAccessManifestHeadsForShare(
+          "container",
+          lockPlan.containerIds,
+          tx,
+        );
+        await lockAccessManifestHeadsForShare(
+          "document",
+          lockPlan.documentIds,
+          tx,
+        );
+      },
+      contenderIds: [targetDocumentId],
+      contenderKind: "document",
     });
-    let releaseHold!: () => void;
-    const hold = new Promise<void>((resolve) => {
-      releaseHold = resolve;
-    });
-    const holder = db.transaction(async (tx) => {
-      await lockAccessManifestHeadsForShare(
-        "container",
-        lockPlan.containerIds,
-        tx,
-      );
-      await lockAccessManifestHeadsForShare(
-        "document",
-        lockPlan.documentIds,
-        tx,
-      );
-      markHeld();
-      await hold;
-    });
-
-    await held;
-    let relinkSettled = false;
-    const relink = db
-      .transaction((tx) =>
-        lockAccessManifestHeadsForUpdate("document", [targetDocumentId], tx),
-      )
-      .then(() => {
-        relinkSettled = true;
-      });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const settledWhileHeld = relinkSettled;
-    releaseHold();
-    await Promise.all([holder, relink]);
-
-    expect(settledWhileHeld).toBe(false);
-    expect(relinkSettled).toBe(true);
   },
   30_000,
 );

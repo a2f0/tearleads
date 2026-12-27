@@ -60,7 +60,7 @@ export function DemoLegalTermsGate({ children }: PropsWithChildren) {
   // so no pane starts before it.
   if (agreedBefore) return null;
   return (
-    <div className="demo-legal-terms-gate">
+    <div className="demo-legal-terms-gate" tabIndex={-1}>
       <LegalTermsAgreementPanel onAgree={agreeOnThisDevice} />
     </div>
   );

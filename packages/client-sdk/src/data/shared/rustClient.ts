@@ -1,26 +1,17 @@
 import {
   type ClientBackupServiceClient,
   type ClientPersistenceServiceClient,
-  type ClientSyncServiceClient,
   createClientBackupServiceClient,
   createClientPersistenceServiceClient,
-  createClientSyncServiceClient,
   ErrorCode,
   TearleadsCoreError,
 } from "@tearleads/core";
 import { defaultCoreTransport } from "@tearleads/core/wasm";
 
-let syncClient: ClientSyncServiceClient | null = null;
 let backupClient: ClientBackupServiceClient | null = null;
 let persistenceClient: ClientPersistenceServiceClient | null = null;
 
 const INVALID_ARGUMENT_PREFIX = "invalid argument: ";
-
-/** Shared synchronous `ClientSyncService` client backed by `@tearleads/core`. */
-export function getRustSyncClient(): ClientSyncServiceClient {
-  syncClient ??= createClientSyncServiceClient(defaultCoreTransport);
-  return syncClient;
-}
 
 /** Shared synchronous `ClientBackupService` client backed by `@tearleads/core`. */
 export function getRustBackupClient(): ClientBackupServiceClient {

@@ -63,18 +63,113 @@ pub(crate) struct OwnedTwoFactorInput {
     pub(crate) single_use_device_token: bool,
 }
 
+/// Boxed payload for [`AuthWorkflowSpec::Login`].
+pub(crate) struct LoginSpec {
+    pub(crate) offer: SignInOffer,
+    pub(crate) challenge_hex: Option<String>,
+    pub(crate) two_factor: Option<OwnedTwoFactorInput>,
+    pub(crate) two_factor_device_token: Option<Zeroizing<String>>,
+    pub(crate) install_session: Option<bool>,
+}
+
+/// Boxed payload for [`AuthWorkflowSpec::FinishDevicePairing`].
+pub(crate) struct FinishDevicePairingSpec {
+    pub(crate) pairing_id: String,
+    pub(crate) handoff: Option<Box<InitiatorPairingSession>>,
+    pub(crate) two_factor: Option<OwnedTwoFactorInput>,
+    pub(crate) two_factor_device_token: Option<Zeroizing<String>>,
+    pub(crate) install_session: Option<bool>,
+}
+
+/// Boxed payload for [`AuthWorkflowSpec::ApproveDevicePairing`].
+pub(crate) struct ApproveDevicePairingSpec {
+    pub(crate) pairing_id: String,
+    pub(crate) user_id: String,
+    pub(crate) root_signing_public_key: Vec<u8>,
+    pub(crate) root_recovery_public_key: Vec<u8>,
+    pub(crate) actor: OwnedDeviceActor,
+    pub(crate) label: Option<String>,
+}
+
+/// Boxed payload for [`AuthWorkflowSpec::RecoverWithSeedPhrase`].
+pub(crate) struct RecoverWithSeedPhraseSpec {
+    pub(crate) seed_phrase: Zeroizing<String>,
+    pub(crate) label: Option<String>,
+    pub(crate) descriptor: Option<UserDeviceDescriptor>,
+    pub(crate) remove_other_devices: bool,
+    pub(crate) two_factor: Option<OwnedTwoFactorInput>,
+    pub(crate) two_factor_device_token: Option<Zeroizing<String>>,
+    pub(crate) expected_root_fingerprint: Option<String>,
+    pub(crate) install_session: Option<bool>,
+}
+
+/// Boxed payload for [`AuthWorkflowSpec::Register`].
+pub(crate) struct RegisterSpec {
+    pub(crate) root_keys: RootKeyMaterial,
+    pub(crate) accepted_legal_terms_version: String,
+    pub(crate) user_id: Option<String>,
+    pub(crate) root_container_id: Option<String>,
+    pub(crate) device_label: Option<String>,
+    pub(crate) device_descriptor: Option<UserDeviceDescriptor>,
+    pub(crate) organization_profile_name: Option<String>,
+    pub(crate) roster_profile_nickname: Option<String>,
+    pub(crate) system_containers: Vec<ProvisionedSystemContainerSpec>,
+}
+
+/// Boxed payload for [`AuthWorkflowSpec::EnrollDevice`].
+pub(crate) struct EnrollDeviceSpec {
+    pub(crate) user_id: String,
+    pub(crate) root_keys: RootKeyMaterial,
+    pub(crate) label: Option<String>,
+    pub(crate) descriptor: Option<UserDeviceDescriptor>,
+    /// True when launched by background enrollment retry (must never replace a `Removed` row).
+    pub(crate) from_retry: bool,
+}
+
+/// Boxed payload for [`AuthWorkflowSpec::ListDevices`].
+pub(crate) struct ListDevicesSpec {
+    pub(crate) user_id: String,
+    pub(crate) root_signing_public_key: Vec<u8>,
+    pub(crate) root_recovery_public_key: Vec<u8>,
+    pub(crate) unwrap_secret_key: Option<Zeroizing<Vec<u8>>>,
+    pub(crate) current_device_id: Option<String>,
+}
+
+/// Boxed payload for [`AuthWorkflowSpec::UpdateDeviceField`].
+pub(crate) struct UpdateDeviceFieldSpec {
+    pub(crate) user_id: String,
+    pub(crate) root_signing_public_key: Vec<u8>,
+    pub(crate) root_recovery_public_key: Vec<u8>,
+    pub(crate) actor: OwnedDeviceActor,
+    pub(crate) target_device_id: String,
+    pub(crate) update: DeviceFieldUpdate,
+}
+
+/// Boxed payload for [`AuthWorkflowSpec::RemoveDevice`].
+pub(crate) struct RemoveDeviceSpec {
+    pub(crate) user_id: String,
+    pub(crate) root_signing_public_key: Vec<u8>,
+    pub(crate) root_recovery_public_key: Vec<u8>,
+    pub(crate) actor: OwnedDeviceActor,
+    pub(crate) target_device_id: String,
+    pub(crate) organization_id: Option<String>,
+}
+
+/// Boxed payload for [`AuthWorkflowSpec::TwoFactorEnable`].
+pub(crate) struct TwoFactorEnableSpec {
+    pub(crate) root_signing_public_key: Vec<u8>,
+    pub(crate) root_signing_secret_key: Zeroizing<Vec<u8>>,
+    pub(crate) setup_challenge: String,
+    pub(crate) totp_code: Zeroizing<String>,
+    pub(crate) remember_device: bool,
+}
+
 /// Parsed `remoteAuthWorkflow` operation specification (secrets zeroized on drop).
 pub(crate) enum AuthWorkflowSpec {
-    Login {
-        offer: SignInOffer,
-        challenge_hex: Option<String>,
-        two_factor: Option<OwnedTwoFactorInput>,
-        two_factor_device_token: Option<Zeroizing<String>>,
-        install_session: Option<bool>,
-    },
+    Login(Box<LoginSpec>),
     Logout,
     StartDevicePairing {
-        descriptor: Option<UserDeviceDescriptor>,
+        descriptor: Option<Box<UserDeviceDescriptor>>,
         /// The account of the page. Its device here has to be unknown to the server.
         user_id: Option<String>,
     },
@@ -87,89 +182,24 @@ pub(crate) enum AuthWorkflowSpec {
     ExportPairingSession {
         pairing_id: String,
     },
-    FinishDevicePairing {
-        pairing_id: String,
-        handoff: Option<Box<InitiatorPairingSession>>,
-        two_factor: Option<OwnedTwoFactorInput>,
-        two_factor_device_token: Option<Zeroizing<String>>,
-        install_session: Option<bool>,
-    },
+    FinishDevicePairing(Box<FinishDevicePairingSpec>),
     InspectDevicePairing {
         pairing_token: Zeroizing<String>,
     },
-    ApproveDevicePairing {
-        pairing_id: String,
-        user_id: String,
-        root_signing_public_key: Vec<u8>,
-        root_recovery_public_key: Vec<u8>,
-        actor: OwnedDeviceActor,
-        label: Option<String>,
-    },
-    RecoverWithSeedPhrase {
-        seed_phrase: Zeroizing<String>,
-        label: Option<String>,
-        descriptor: Option<UserDeviceDescriptor>,
-        remove_other_devices: bool,
-        two_factor: Option<OwnedTwoFactorInput>,
-        two_factor_device_token: Option<Zeroizing<String>>,
-        expected_root_fingerprint: Option<String>,
-        install_session: Option<bool>,
-    },
-    Register {
-        root_keys: RootKeyMaterial,
-        accepted_legal_terms_version: String,
-        user_id: Option<String>,
-        root_container_id: Option<String>,
-        device_label: Option<String>,
-        device_descriptor: Option<UserDeviceDescriptor>,
-        organization_profile_name: Option<String>,
-        roster_profile_nickname: Option<String>,
-        system_containers: Vec<ProvisionedSystemContainerSpec>,
-    },
-    EnrollDevice {
-        user_id: String,
-        root_keys: RootKeyMaterial,
-        label: Option<String>,
-        descriptor: Option<UserDeviceDescriptor>,
-        /// True when launched by background enrollment retry (must never replace a `Removed` row).
-        from_retry: bool,
-    },
-    ListDevices {
-        user_id: String,
-        root_signing_public_key: Vec<u8>,
-        root_recovery_public_key: Vec<u8>,
-        unwrap_secret_key: Option<Zeroizing<Vec<u8>>>,
-        current_device_id: Option<String>,
-    },
+    ApproveDevicePairing(Box<ApproveDevicePairingSpec>),
+    RecoverWithSeedPhrase(Box<RecoverWithSeedPhraseSpec>),
+    Register(Box<RegisterSpec>),
+    EnrollDevice(Box<EnrollDeviceSpec>),
+    ListDevices(Box<ListDevicesSpec>),
     /// `renameDevice` (a label) or `updateDeviceDescriptor`.
-    UpdateDeviceField {
-        user_id: String,
-        root_signing_public_key: Vec<u8>,
-        root_recovery_public_key: Vec<u8>,
-        actor: OwnedDeviceActor,
-        target_device_id: String,
-        update: DeviceFieldUpdate,
-    },
-    RemoveDevice {
-        user_id: String,
-        root_signing_public_key: Vec<u8>,
-        root_recovery_public_key: Vec<u8>,
-        actor: OwnedDeviceActor,
-        target_device_id: String,
-        organization_id: Option<String>,
-    },
+    UpdateDeviceField(Box<UpdateDeviceFieldSpec>),
+    RemoveDevice(Box<RemoveDeviceSpec>),
     TwoFactorStatus,
     TwoFactorSetup {
         root_signing_public_key: Vec<u8>,
         root_signing_secret_key: Zeroizing<Vec<u8>>,
     },
-    TwoFactorEnable {
-        root_signing_public_key: Vec<u8>,
-        root_signing_secret_key: Zeroizing<Vec<u8>>,
-        setup_challenge: String,
-        totp_code: Zeroizing<String>,
-        remember_device: bool,
-    },
+    TwoFactorEnable(Box<TwoFactorEnableSpec>),
     TwoFactorDisable {
         code: Zeroizing<String>,
         method: TwoFactorMethod,
@@ -192,9 +222,9 @@ impl AuthWorkflowSpec {
                 | Self::PollDevicePairingStatus { .. }
                 | Self::CancelDevicePairing { .. }
                 | Self::ExportPairingSession { .. }
-                | Self::FinishDevicePairing { .. }
+                | Self::FinishDevicePairing(_)
                 | Self::InspectDevicePairing { .. }
-                | Self::ApproveDevicePairing { .. }
+                | Self::ApproveDevicePairing(_)
         )
     }
 

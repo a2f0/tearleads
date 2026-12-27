@@ -5,7 +5,11 @@ import {
 import type { OrganizationContainerGrant, Organizations } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
+import { runWithOptionalEngineRootIdentity } from "../auth/engineOpenIdentity";
+import {
+  authorUsesOpenRootIdentity,
+  installMissingSyncCredentials,
+} from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
   isPlainRecord,
@@ -51,13 +55,28 @@ async function revokeEngineUserContainerGrant(input: {
   readonly subjectId: string;
 }): ReturnType<Organizations["revokeGrant"]> {
   const { containerId, env, subjectId } = input;
-  await installMissingSyncCredentials(env.client, env.credentials);
-  const revoked = await runEngineRemoteContainerMutation(env.client, {
-    author: env.credentials.author,
-    containerId,
-    operation: "revoke",
-    subjectId,
-  });
+  await installMissingSyncCredentials(
+    env.client,
+    env.credentials,
+    env.openRoot,
+  );
+  const revoked = await runWithOptionalEngineRootIdentity(
+    env.client,
+    env.openRoot.identity,
+    authorUsesOpenRootIdentity(env.credentials.author),
+    env.openRoot.isCurrent,
+    (hooks) =>
+      runEngineRemoteContainerMutation(
+        env.client,
+        {
+          author: env.credentials.author,
+          containerId,
+          operation: "revoke",
+          subjectId,
+        },
+        hooks,
+      ),
+  );
   await reconcileAfterOrgMutation(env, false);
   if (readRecordField(revoked, "outcome") === "already_so") return null;
   return parseCommittedReceipt("revoke", () =>

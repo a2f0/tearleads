@@ -20,6 +20,7 @@ import { ExplorerDocumentInfoAttachmentsSection } from "./ExplorerDocumentInfoAt
 import { ExplorerDocumentInfoGeneralSection } from "./ExplorerDocumentInfoGeneralSections";
 import {
   createDocumentInfo,
+  createLocalAttachment,
   createRemoteInfo,
 } from "./ExplorerDocumentInfoSections.testFixtures";
 import { ExplorerDocumentInfoSecurityTab } from "./ExplorerDocumentInfoSecuritySections";
@@ -42,52 +43,38 @@ afterEach(() => {
   }
 });
 
-test("document info attachment rows merge matching local and remote bindings", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [
-      {
-        attachmentKind: "local",
-        blobId: "blob-1",
-        byteLength: 12,
-        createdAt: null,
-        localId: "local-document-1",
-        mimeType: "image/png",
-        name: null,
-        slotId: "slot-1",
-        storageKey: "storage-1",
-        updatedAt: "2026-06-20T10:00:00.000Z",
-      },
-      {
-        attachmentKind: "local",
-        blobId: "blob-2",
-        byteLength: 24,
-        createdAt: null,
-        localId: "local-document-1",
-        mimeType: "image/jpeg",
-        name: null,
-        slotId: "slot-2",
-        storageKey: "storage-2",
-        updatedAt: "2026-06-20T10:01:00.000Z",
-      },
-    ],
-    remoteInfo: createRemoteInfo([
-      {
-        bindingId: "binding-1",
-        blobId: "blob-1",
-        slotId: "slot-1",
-      },
-      {
-        bindingId: "binding-2",
-        blobId: "blob-2",
-        slotId: "slot-2",
-      },
-    ]),
-  });
-
-  const view = render(
+function renderAttachments(
+  documentInfo: DocumentInfo,
+  openBlobBrowserRoute: Parameters<
+    typeof ExplorerDocumentInfoAttachmentsSection
+  >[0]["openBlobBrowserRoute"] = () => undefined,
+) {
+  return render(
     createElement(ExplorerDocumentInfoAttachmentsSection, {
       documentInfo,
-      openBlobBrowserRoute: () => undefined,
+      openBlobBrowserRoute,
+    }),
+  );
+}
+
+test("document info attachment rows merge matching local and remote bindings", () => {
+  const view = renderAttachments(
+    createDocumentInfo({
+      attachments: [
+        createLocalAttachment(),
+        createLocalAttachment({
+          blobId: "blob-2",
+          byteLength: 24,
+          mimeType: "image/jpeg",
+          slotId: "slot-2",
+          storageKey: "storage-2",
+          updatedAt: "2026-06-20T10:01:00.000Z",
+        }),
+      ],
+      remoteInfo: createRemoteInfo([
+        { bindingId: "binding-1", blobId: "blob-1", slotId: "slot-1" },
+        { bindingId: "binding-2", blobId: "blob-2", slotId: "slot-2" },
+      ]),
     }),
   );
 
@@ -97,34 +84,16 @@ test("document info attachment rows merge matching local and remote bindings", (
 });
 
 test("document info attachment rows keep unmatched remote bindings visible", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [
-      {
-        attachmentKind: "local",
-        blobId: "blob-local",
-        byteLength: 12,
-        createdAt: null,
-        localId: "local-document-1",
-        mimeType: "image/png",
-        name: null,
-        slotId: "slot-1",
-        storageKey: "storage-1",
-        updatedAt: "2026-06-20T10:00:00.000Z",
-      },
-    ],
-    remoteInfo: createRemoteInfo([
-      {
-        bindingId: "binding-remote",
-        blobId: "blob-remote",
-        slotId: "slot-1",
-      },
-    ]),
-  });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoAttachmentsSection, {
-      documentInfo,
-      openBlobBrowserRoute: () => undefined,
+  const view = renderAttachments(
+    createDocumentInfo({
+      attachments: [createLocalAttachment({ blobId: "blob-local" })],
+      remoteInfo: createRemoteInfo([
+        {
+          bindingId: "binding-remote",
+          blobId: "blob-remote",
+          slotId: "slot-1",
+        },
+      ]),
     }),
   );
 
@@ -134,56 +103,21 @@ test("document info attachment rows keep unmatched remote bindings visible", () 
 });
 
 test("document info attachment rows match duplicate bindings one-to-one", () => {
-  const documentInfo = createDocumentInfo({
-    attachments: [
-      {
-        attachmentKind: "local",
-        blobId: "blob-1",
-        byteLength: 12,
-        createdAt: null,
-        localId: "local-document-1",
-        mimeType: "image/png",
-        name: null,
-        slotId: "slot-1",
-        storageKey: "storage-1",
-        updatedAt: "2026-06-20T10:00:00.000Z",
-      },
-      {
-        attachmentKind: "local",
-        blobId: "blob-1",
-        byteLength: 24,
-        createdAt: null,
-        localId: "local-document-1",
-        mimeType: "image/png",
-        name: null,
-        slotId: "slot-1",
-        storageKey: "storage-2",
-        updatedAt: "2026-06-20T10:01:00.000Z",
-      },
-    ],
-    remoteInfo: createRemoteInfo([
-      {
-        bindingId: "binding-1",
-        blobId: "blob-1",
-        slotId: "slot-1",
-      },
-      {
-        bindingId: "binding-2",
-        blobId: "blob-1",
-        slotId: "slot-1",
-      },
-      {
-        bindingId: "binding-3",
-        blobId: "blob-1",
-        slotId: "slot-1",
-      },
-    ]),
-  });
-
-  const view = render(
-    createElement(ExplorerDocumentInfoAttachmentsSection, {
-      documentInfo,
-      openBlobBrowserRoute: () => undefined,
+  const view = renderAttachments(
+    createDocumentInfo({
+      attachments: [
+        createLocalAttachment(),
+        createLocalAttachment({
+          byteLength: 24,
+          storageKey: "storage-2",
+          updatedAt: "2026-06-20T10:01:00.000Z",
+        }),
+      ],
+      remoteInfo: createRemoteInfo([
+        { bindingId: "binding-1", blobId: "blob-1", slotId: "slot-1" },
+        { bindingId: "binding-2", blobId: "blob-1", slotId: "slot-1" },
+        { bindingId: "binding-3", blobId: "blob-1", slotId: "slot-1" },
+      ]),
     }),
   );
 
@@ -197,29 +131,20 @@ test("folded attachment rows keep state, size, and time, and open the slot, blob
   const opened: Array<{ blobId?: string | null | undefined }> = [];
   const updatedAt = "2026-06-20T10:00:00.000Z";
   try {
-    const view = render(
-      createElement(ExplorerDocumentInfoAttachmentsSection, {
-        documentInfo: createDocumentInfo({
-          attachments: [
-            {
-              attachmentKind: "local",
-              blobId: "blob-local",
-              byteLength: 12,
-              createdAt: null,
-              localId: "local-document-1",
-              mimeType: "image/png",
-              name: "photo.png",
-              slotId: "slot-1",
-              storageKey: "storage-1",
-              updatedAt,
-            },
-          ],
-          remoteInfo: null,
-        }),
-        openBlobBrowserRoute: (input) => {
-          opened.push({ blobId: input?.blobId });
-        },
+    const view = renderAttachments(
+      createDocumentInfo({
+        attachments: [
+          createLocalAttachment({
+            blobId: "blob-local",
+            name: "photo.png",
+            updatedAt,
+          }),
+        ],
+        remoteInfo: null,
       }),
+      (input) => {
+        opened.push({ blobId: input?.blobId });
+      },
     );
     const table = view.getByRole("table", {
       name: EXPLORER_LABELS.documentInfoAttachmentsHeading,

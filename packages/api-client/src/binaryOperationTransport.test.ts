@@ -3,13 +3,13 @@ import {
   blobWireHeaderKeys,
   getBlobBytesOperation,
 } from "@tearleads/validators/operation";
+import {
+  createBinaryTransportWithResponse,
+  createStubResponseRequest,
+} from "../test/helpers/client/operationTransportTestHelpers";
 import type { BinaryOperationResponseEnvelope } from "./binaryResponseOperationTransport";
 import { createOperationTransport } from "./operationTransportFactory";
-import type {
-  OperationResponseRequestFn,
-  RequestFailure,
-  ResponseRequestValidationFailureInput,
-} from "./types";
+import type { ResponseRequestValidationFailureInput } from "./types";
 
 const blobId = "22222222-2222-4222-8222-222222222222";
 
@@ -26,19 +26,14 @@ assertType<
     : false
 >();
 
-function requestFailure(
-  input: ResponseRequestValidationFailureInput,
-): RequestFailure {
-  return {
-    kind: input.kind,
-    message: input.message,
-    method: input.method,
-    ok: false,
-    path: input.path,
-    report: () => {},
-    status: input.status,
-    statusText: input.statusText,
-  };
+function requestBlobBytesResult(
+  response: Response,
+  onReportFailure?: (input: ResponseRequestValidationFailureInput) => void,
+) {
+  return createBinaryTransportWithResponse(
+    response,
+    onReportFailure,
+  ).requestBinaryResponseResult(getBlobBytesOperation, { params: { blobId } });
 }
 
 test("derives binary response requests and preserves live streams", async () => {
@@ -59,14 +54,12 @@ test("derives binary response requests and preserves live streams", async () => 
       },
     },
   );
-  const request = Object.assign(
-    async (...args: unknown[]) => {
+  const transport = createOperationTransport(
+    createStubResponseRequest(async (...args) => {
       calls.push(args);
       return { data: response, ok: true as const };
-    },
-    { reportFailure: requestFailure },
-  ) as OperationResponseRequestFn;
-  const transport = createOperationTransport(request);
+    }),
+  );
 
   const result = await transport.requestBinaryResponse(getBlobBytesOperation, {
     params: { blobId },
@@ -91,23 +84,10 @@ test("derives binary response requests and preserves live streams", async () => 
 
 test("reports malformed binary response headers through policy", async () => {
   const reported: ResponseRequestValidationFailureInput[] = [];
-  const request = Object.assign(
-    async () => ({
-      data: new Response("encrypted-blob-bytes"),
-      ok: true as const,
-    }),
-    {
-      reportFailure(input: ResponseRequestValidationFailureInput) {
-        reported.push(input);
-        return requestFailure(input);
-      },
-    },
-  ) as OperationResponseRequestFn;
-  const transport = createOperationTransport(request);
 
   await expect(
-    transport.requestBinaryResponseResult(getBlobBytesOperation, {
-      params: { blobId },
+    requestBlobBytesResult(new Response("encrypted-blob-bytes"), (input) => {
+      reported.push(input);
     }),
   ).resolves.toMatchObject({
     kind: "shape",
@@ -119,9 +99,9 @@ test("reports malformed binary response headers through policy", async () => {
 });
 
 test("rejects undeclared binary success statuses", async () => {
-  const request = Object.assign(
-    async () => ({
-      data: new Response("encrypted-blob-bytes", {
+  await expect(
+    requestBlobBytesResult(
+      new Response("encrypted-blob-bytes", {
         headers: {
           "Content-Length": "20",
           "X-Tearleads-Blob-Id": blobId,
@@ -129,16 +109,7 @@ test("rejects undeclared binary success statuses", async () => {
         },
         status: 201,
       }),
-      ok: true as const,
-    }),
-    { reportFailure: requestFailure },
-  ) as OperationResponseRequestFn;
-  const transport = createOperationTransport(request);
-
-  await expect(
-    transport.requestBinaryResponseResult(getBlobBytesOperation, {
-      params: { blobId },
-    }),
+    ),
   ).resolves.toMatchObject({
     kind: "shape",
     message: `Invalid binary response status 201 for /blobs/${blobId}/bytes`,

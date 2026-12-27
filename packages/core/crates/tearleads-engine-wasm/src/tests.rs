@@ -1,6 +1,6 @@
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::schema::all_tables;
+use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::blobs::envelope::ENCRYPTED_BLOB_MAGIC;
@@ -19,10 +19,10 @@ fn seed_workspace_docs(
     blob_bytes: &[u8],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let ver = call_cmd(host, "version", &json!({}))?;
-    assert_eq!(ver["schemaVersion"], 30);
+    assert_eq!(ver["schemaVersion"], LOCAL_SCHEMA_LATEST_VERSION);
 
     let mig = call_cmd(host, "migrateSchema", &json!({}))?;
-    assert_eq!(mig["tableCount"], 88);
+    assert_eq!(mig["tableCount"], 90);
 
     let _ = call_cmd(
         host,

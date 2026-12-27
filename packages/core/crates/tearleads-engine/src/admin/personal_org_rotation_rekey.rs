@@ -35,13 +35,10 @@ use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
-/// How many times one group rotation refreshes behind recipients after reading
-/// its folders before returning [`SyncError::RecipientBehind`].
+/// Max behind-recipient refresh retries per group rotation.
 const MAX_BEHIND_RETRIES: usize = 2;
 
-/// Reads the folders `ids` and verifies them. Leaves out one of `may_be_deleted` that was
-/// deleted, and adds it to `proven` once the proof is verified. See
-/// [`query_folders_to_rewrite`], and `FolderDeletions::prove` for `groups_now`.
+/// Reads and verifies `ids`, omitting proven deletions from `may_be_deleted`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fetch_verified_projections<S, H, K, C, R>(
     storage: &mut S,
@@ -62,28 +59,14 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let FoldersRead { served, deletions } = query_folders_to_rewrite(
-        storage,
-        client.as_sync_client_mut(),
-        held,
-        ids,
-        may_be_deleted,
-    )?;
+    let sync = client.as_sync_client_mut();
+    let FoldersRead { served, deletions } =
+        query_folders_to_rewrite(storage, sync, held, ids, may_be_deleted)?;
     // First, as a proof can make this device read a newer state of a folder above.
     for (_, projection) in &served {
         ctx.accept(storage, projection)?;
     }
-    let sync_client = client.as_sync_client_mut();
-    deletions.prove(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held,
-        ctx,
-        groups_now,
-        proven,
-    )?;
+    deletions.prove(storage, sync, crypto, rng, held, ctx, groups_now, proven)?;
     Ok(collect_btree_map(served))
 }
 
@@ -263,6 +246,7 @@ where
 fn refresh_behind_members<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
+    organization_id: &str,
     actor: &PersonalOrgRotationActor<'_>,
     trust: &mut ResolvedRotationTrust,
     candidates: &[String],
@@ -298,8 +282,8 @@ where
     for uid in &behind {
         let _ = trust.member_targets.remove(uid);
     }
-    ensure_member_targets_resolved(storage, client, trust, &behind, now_iso)?;
-    *checkpoints = RecipientCheckpoints::load_with_identities(storage)?;
+    ensure_member_targets_resolved(storage, client, organization_id, trust, &behind, now_iso)?;
+    *checkpoints = RecipientCheckpoints::load_with_identities_for_org(storage, organization_id)?;
     Ok(true)
 }
 
@@ -363,6 +347,21 @@ fn sign_rotated_policies<R: RngPort + ?Sized>(
     Ok((rotated, next_enc_pk, org_policy))
 }
 
+fn sorted_member_ids(
+    target: &CurrentPrincipalPolicySnapshot,
+    admins: &CurrentPrincipalPolicySnapshot,
+) -> Vec<String> {
+    let mut ids: Vec<String> = target
+        .projection
+        .iter()
+        .chain(admins.projection.iter())
+        .map(|m| m.user_id.clone())
+        .collect();
+    tearleads_core::canonical::sort_stable(&mut ids);
+    ids.dedup();
+    ids
+}
+
 /// Gives one group a new key. The policy is signed a second time if the group can give up
 /// the grant of a deleted folder, which only reading its folders shows.
 #[allow(clippy::too_many_arguments)]
@@ -394,31 +393,30 @@ where
     let org_snap = parse_snapshot_from_summary(org_summary)?;
     let admins_snap = parse_snapshot_from_summary(admins_summary)?;
     let mut target_snap = parse_snapshot_from_summary(target_summary)?;
-    let mut member_ids: Vec<String> = target_snap
-        .projection
-        .iter()
-        .chain(admins_snap.projection.iter())
-        .map(|m| m.user_id.clone())
-        .collect();
-    tearleads_core::canonical::sort_stable(&mut member_ids);
-    member_ids.dedup();
-    ensure_member_targets_resolved(storage, client, trust, &member_ids, now_iso)?;
+    let member_ids = sorted_member_ids(&target_snap, &admins_snap);
+    ensure_member_targets_resolved(
+        storage,
+        client,
+        organization_id,
+        trust,
+        &member_ids,
+        now_iso,
+    )?;
 
     let mut target_member_targets = collect_member_targets(trust, &target_snap.projection)?;
     let mut admin_targets = collect_member_targets(trust, &admins_snap.projection)?;
-    let mut behind_retries = 0_usize;
-    let mut behind_user: Option<String> = None;
+    let (mut behind_retries, mut behind_user) = (0_usize, None::<String>);
     loop {
-        // An earlier pass or group may have verified newer devices of a member.
-        let mut checkpoints = RecipientCheckpoints::load_with_identities(storage)?;
-        let extra = behind_user.take();
+        let mut checkpoints =
+            RecipientCheckpoints::load_with_identities_for_org(storage, organization_id)?;
         if refresh_behind_members(
             storage,
             client,
+            organization_id,
             actor,
             trust,
             &member_ids,
-            extra.as_deref(),
+            behind_user.take().as_deref(),
             &mut checkpoints,
             now_iso,
         )? {
@@ -477,9 +475,10 @@ where
         ) {
             Ok(without_grant) if without_grant.is_empty() => return Ok(()),
             Ok(without_grant) => {
-                // Nothing was sent. The group gives up these grants, so its policy is signed again.
-                let grants = &mut target_snap.grants;
-                grants.retain(|grant| !without_grant.contains(&grant.container_id));
+                // Nothing was sent; drop those grants and re-sign the group policy.
+                target_snap
+                    .grants
+                    .retain(|g| !without_grant.contains(&g.container_id));
             }
             Err(SyncError::RecipientBehind(Recipient::User(uid)))
                 if effects.committed_requests.len() == committed_before

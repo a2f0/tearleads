@@ -27,6 +27,7 @@ const contentTypes: Record<string, string> = {
   ".js": "text/javascript",
   ".json": "application/json",
   ".wasm": "application/wasm",
+  ".webmanifest": "application/manifest+json",
 };
 
 /** The server takes a request for this file and never answers it. */

@@ -1,22 +1,17 @@
 import { expect, test } from "bun:test";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
-import {
-  buildCreateRequest,
-  buildMetadataDocumentCreateRequest,
-  withMetadataDocumentForCreate,
-} from "../../../test/helpers/containerCreateRequests";
-import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
+import { postChildContainerWithMetadataDocument } from "../../../test/helpers/documents/routeFixtures";
 import { createDocumentRequest } from "../../../test/helpers/keyingWriterProjectionDocument";
 import {
   asVerifiedContainerManifest,
-  bootstrapRoot,
+  registeredRoot,
+  type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
   createPureApiChild,
   fetchContainerProjection,
@@ -29,15 +24,13 @@ import {
   storedContainerOrganization,
   storedDocumentOrganization,
 } from "../../../test/helpers/purgedOrganizationRecovery";
-import { routeApp } from "../../routeApp";
+import { registeredUser } from "../../../test/helpers/registerUser";
 
 const DOCUMENT_RESERVED = `{"error":"Document ID is reserved for its purged organization's recovery"}`;
 const CONTAINER_RESERVED = `{"error":"Container ID is reserved for its purged organization's recovery"}`;
 
 async function registerMallory() {
-  const mallory = createTestUser();
-  await registerAndAuthenticateUsers(mallory);
-  const root = await bootstrapRoot(mallory);
+  const { owner: mallory, root } = await registeredRoot();
   const organizationId = asVerifiedContainerManifest(root.bundle).state
     .organizationId;
   return { mallory, organizationId, root };
@@ -103,6 +96,32 @@ async function expectSquatRefused(
   expect(await storedDocumentOrganization(input.documentId)).toBeNull();
 }
 
+async function expectReservedChildSquatRefused(input: {
+  readonly checkContainerAbsent?: boolean;
+  readonly expectedBody: string;
+  readonly mallory: TestUser;
+  readonly root: StoredRootFixture;
+  readonly idsForFolder: (folderId: string) => {
+    readonly containerId?: string;
+    readonly metadataDocumentId?: string;
+  };
+}): Promise<void> {
+  await purgeAndRecover(async ({ folderId }) => {
+    const response = await postChildContainerWithMetadataDocument({
+      ...input.idsForFolder(folderId),
+      owner: input.mallory,
+      root: input.root,
+    });
+    expect({
+      body: await response.text(),
+      status: response.status,
+    }).toEqual({ body: input.expectedBody, status: 409 });
+    if (input.checkContainerAbsent) {
+      expect(await storedContainerOrganization(folderId)).toBeNull();
+    }
+  }, expectOwnerRecovers);
+}
+
 test("another user cannot create a purged organization's document id", async () => {
   const { mallory, root } = await registerMallory();
   await purgeAndRecover(
@@ -145,108 +164,41 @@ test("another user cannot create it in a folder the owner can read", async () =>
 
 test("another user's device cannot recreate a purged organization's folder", async () => {
   const { mallory, root } = await registerMallory();
-  const squatOnPurgedFolderId = async ({ folderId }: Preemption) => {
-    const parent = await fetchContainerProjection(
-      mallory,
-      root.kekState.containerId,
-    );
-    const container = await buildCreateRequest({
+  await expectReservedChildSquatRefused({
+    checkContainerAbsent: true,
+    expectedBody: CONTAINER_RESERVED,
+    idsForFolder: (folderId) => ({
       containerId: folderId,
       metadataDocumentId: folderId,
-      parent: parent.bundle,
-      parentContainerPath: parent.path,
-      parentKekState: parent.kekState,
-      signer: mallory,
-    });
-    const metadataDocument = await buildMetadataDocumentCreateRequest({
-      containerId: folderId,
-      containerRequest: container,
-      parent: parent.bundle,
-      parentContainerPath: parent.path,
-      signer: mallory,
-    });
-    const response = await routeApp.request(
-      "/containers/with-metadata-document",
-      {
-        body: JSON.stringify({ container, metadataDocument }),
-        headers: {
-          Authorization: `Bearer ${mallory.token}`,
-          "Content-Type": "application/json",
-        },
-        method: "POST",
-      },
-    );
-    expect(response.status).toBe(409);
-    expect(await response.text()).toBe(CONTAINER_RESERVED);
-    expect(await storedContainerOrganization(folderId)).toBeNull();
-  };
-  await purgeAndRecover(squatOnPurgedFolderId, expectOwnerRecovers);
+    }),
+    mallory,
+    root,
+  });
 }, 180_000);
 
 test("another user cannot bind a purged metadata document id to a fresh folder", async () => {
   const { mallory, root } = await registerMallory();
-  const squatOnPurgedMetadataId = async ({ folderId }: Preemption) => {
-    const response = await routeApp.request(
-      "/containers/with-metadata-document",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${mallory.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(
-          await withMetadataDocumentForCreate({
-            container: await buildChildCreateRequest({
-              metadataDocumentId: folderId,
-              root,
-              signer: mallory,
-            }),
-            parent: root.bundle,
-            signer: mallory,
-          }),
-        ),
-      },
-    );
-    expect(response.status).toBe(409);
-    expect(await response.text()).toBe(DOCUMENT_RESERVED);
-  };
-  await purgeAndRecover(squatOnPurgedMetadataId, expectOwnerRecovers);
+  await expectReservedChildSquatRefused({
+    expectedBody: DOCUMENT_RESERVED,
+    idsForFolder: (folderId) => ({ metadataDocumentId: folderId }),
+    mallory,
+    root,
+  });
 }, 180_000);
 
 test("another user cannot create a purged folder id with a fresh metadata document", async () => {
   const { mallory, root } = await registerMallory();
-  const squatOnPurgedFolderId = async ({ folderId }: Preemption) => {
-    const response = await routeApp.request(
-      "/containers/with-metadata-document",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${mallory.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(
-          await withMetadataDocumentForCreate({
-            container: await buildChildCreateRequest({
-              containerId: folderId,
-              root,
-              signer: mallory,
-            }),
-            parent: root.bundle,
-            signer: mallory,
-          }),
-        ),
-      },
-    );
-    expect(response.status).toBe(409);
-    expect(await response.text()).toBe(CONTAINER_RESERVED);
-    expect(await storedContainerOrganization(folderId)).toBeNull();
-  };
-  await purgeAndRecover(squatOnPurgedFolderId, expectOwnerRecovers);
+  await expectReservedChildSquatRefused({
+    checkContainerAbsent: true,
+    expectedBody: CONTAINER_RESERVED,
+    idsForFolder: (folderId) => ({ containerId: folderId }),
+    mallory,
+    root,
+  });
 }, 180_000);
 
 test("another user cannot provision an organization rooted at a purged folder id", async () => {
-  const mallory = createTestUser();
-  await registerAndAuthenticateUsers(mallory);
+  const mallory = await registeredUser();
   const squatWithOrganizationRoot = async ({ folderId }: Preemption) => {
     const request = await createOrganizationRequestBody(mallory, {
       rootContainerId: folderId,

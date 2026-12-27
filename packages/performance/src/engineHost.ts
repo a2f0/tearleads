@@ -11,8 +11,8 @@ import {
 } from "@tearleads/client-sdk";
 import {
   createEngineWasmHost,
+  type EngineOpenIdentityKeyPairsInput,
   type EngineRemoteAuthWorkflowInput,
-  type EngineRemoteRootKeysInput,
   type EngineWasmBlobStore,
   type EngineWasmRemoteWorkflowKind,
   type EngineWasmSqliteDatabase,
@@ -119,10 +119,6 @@ function isPlainRecord(
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function toBase64(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64");
-}
-
 function createRandomHex(byteLength: number): string {
   return Buffer.from(
     crypto.getRandomValues(new Uint8Array(byteLength)),
@@ -131,7 +127,7 @@ function createRandomHex(byteLength: number): string {
 
 export interface GeneratedPerfIdentity {
   readonly encryptionFingerprint: string;
-  readonly rootKeys: EngineRemoteRootKeysInput;
+  readonly keyPairs: EngineOpenIdentityKeyPairsInput;
   readonly seedPhrase: string;
   readonly signingFingerprint: string;
 }
@@ -147,11 +143,11 @@ export async function generatePerfIdentity(
   ]);
   return {
     encryptionFingerprint,
-    rootKeys: {
-      recoveryPublicKeyBase64: toBase64(pairs.encapsulationKeyPair.publicKey),
-      recoverySecretKeyBase64: toBase64(pairs.encapsulationKeyPair.secretKey),
-      signingPublicKeyBase64: toBase64(pairs.signingKeyPair.signingPublicKey),
-      signingSecretKeyBase64: toBase64(pairs.signingKeyPair.signingPrivateKey),
+    keyPairs: {
+      encapsulationPublicKey: pairs.encapsulationKeyPair.publicKey,
+      encapsulationSecretKey: pairs.encapsulationKeyPair.secretKey,
+      signingPublicKey: pairs.signingKeyPair.signingPublicKey,
+      signingSecretKey: pairs.signingKeyPair.signingPrivateKey,
     },
     seedPhrase,
     signingFingerprint,
@@ -290,11 +286,15 @@ async function registerPerfAccount(
   client: EngineClient,
   identity: GeneratedPerfIdentity,
 ) {
+  await client.dispatch({
+    keyPairs: identity.keyPairs,
+    method: "openIdentity",
+  });
   const data = await runRemoteAuth(client, {
     acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
     claimToken: createRandomHex(16),
     operation: "register",
-    rootKeys: identity.rootKeys,
+    rootSigningKeyFingerprint: identity.signingFingerprint,
     systemContainers: [TRASH_SYSTEM_CONTAINER],
   });
   const outcome = readStringField(data, "outcome");
@@ -315,6 +315,10 @@ async function loginPerfAccount(
   client: EngineClient,
   loginInput: Parameters<PerfEngineHost["login"]>[0],
 ) {
+  await client.dispatch({
+    keyPairs: loginInput.identity.keyPairs,
+    method: "openIdentity",
+  });
   const data = await runRemoteAuth(client, {
     addDevice: true,
     ...(loginInput.challengeHex
@@ -323,7 +327,8 @@ async function loginPerfAccount(
     claimToken: createRandomHex(16),
     installSession: true,
     operation: "login",
-    rootKeys: loginInput.identity.rootKeys,
+    rootSigningKeyFingerprint: loginInput.identity.signingFingerprint,
+    useOpenRootIdentity: true,
     userId: loginInput.userId,
   });
   const token = readStringField(data, "token");
@@ -359,21 +364,21 @@ async function startPerfLiveSync(
     },
   });
   await client.dispatch({
+    keyPairs: syncInput.identity.keyPairs,
+    method: "openIdentity",
+  });
+  await client.dispatch({
     credentials: {
       author: {
         organizationId: syncInput.organizationId,
+        rootSigningKeyFingerprint: syncInput.identity.signingFingerprint,
         signerDeviceId: deviceId,
-        signerPublicKeyBase64:
-          syncInput.identity.rootKeys.signingPublicKeyBase64,
-        signerSecretKeyBase64:
-          syncInput.identity.rootKeys.signingSecretKeyBase64,
         signerUserId: syncInput.userId,
+        useOpenRootIdentity: true,
       },
       callerKeys: {
-        userSecretKeysByFingerprint: {
-          [syncInput.identity.encryptionFingerprint]:
-            syncInput.identity.rootKeys.recoverySecretKeyBase64,
-        },
+        rootSigningKeyFingerprint: syncInput.identity.signingFingerprint,
+        useOpenRootIdentity: true,
       },
     },
     method: "syncInstallCredentials",

@@ -16,7 +16,7 @@ async function fixture() {
   await mkdir(join(root, "tearleads"));
   const contents = {
     "seed.json": JSON.stringify({
-      schemaVersion: 8,
+      schemaVersion: 9,
       identitySeedPhrase: "fixture",
       contacts: [
         {
@@ -35,12 +35,25 @@ async function fixture() {
               attachments: [{ file: "album.jpg", mimeType: "image/jpeg" }],
             },
           ],
+          folders: [
+            {
+              name: "Nested",
+              files: [
+                {
+                  kind: "image",
+                  fields: { fileName: "Nested.jpg" },
+                  attachments: [{ file: "nested.jpg", mimeType: "image/jpeg" }],
+                },
+              ],
+            },
+          ],
         },
       ],
     }),
     "expectations.json": "{}",
     "photo.jpg": "photo bytes",
     "album.jpg": "album bytes",
+    "nested.jpg": "nested bytes",
   };
   const files: Array<{ path: string; bytes: number; sha256: string }> = [];
   for (const [name, bytes] of Object.entries(contents)) {
@@ -48,7 +61,7 @@ async function fixture() {
     files.push({
       path: `tearleads/${name}`,
       bytes: Buffer.byteLength(bytes),
-      sha256: seedDigest(bytes),
+      sha256: await seedDigest(bytes),
     });
   }
   const save = () =>
@@ -80,7 +93,7 @@ test("changing only fixture bytes changes the account seed identity", async () =
   const replacement = "replacement photo";
   await writeFile(join(root, photo.path), replacement);
   photo.bytes = Buffer.byteLength(replacement);
-  photo.sha256 = seedDigest(replacement);
+  photo.sha256 = await seedDigest(replacement);
   await save();
   const after = await loadContinuityAssets(seed);
   expect(after.seedSha256).toBe(before.seedSha256);
@@ -108,7 +121,7 @@ test("loadContinuityAssetsFromReader verifies bytes without filesystem access", 
   const raw: Record<string, Uint8Array<ArrayBuffer>> = {
     "tearleads/seed.json": encoder.encode(
       JSON.stringify({
-        schemaVersion: 8,
+        schemaVersion: 9,
         identitySeedPhrase: "fixture",
         contacts: [
           {
@@ -124,11 +137,13 @@ test("loadContinuityAssetsFromReader verifies bytes without filesystem access", 
   };
   raw["manifest.json"] = encoder.encode(
     JSON.stringify({
-      files: Object.entries(raw).map(([path, bytes]) => ({
-        path,
-        bytes: bytes.length,
-        sha256: seedDigest(bytes),
-      })),
+      files: await Promise.all(
+        Object.entries(raw).map(async ([path, bytes]) => ({
+          path,
+          bytes: bytes.length,
+          sha256: await seedDigest(bytes),
+        })),
+      ),
     }),
   );
 

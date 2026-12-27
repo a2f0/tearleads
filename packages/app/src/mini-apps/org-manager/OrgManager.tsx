@@ -368,7 +368,8 @@ export function OrgManager() {
   return (
     <MiniAppRoot>
       <OrgSwitcher switcher={model.orgSwitcher} />
-      <main
+      <section
+        aria-label="Org Manager content"
         className="org-manager-main mini-app-edge-scrollport"
         onContextMenu={handleMainContextMenu}
       >
@@ -384,7 +385,7 @@ export function OrgManager() {
         ) : model.orgSwitcher.organizationsLoading ? (
           <OrgManagerLoadingOrganizations />
         ) : null}
-      </main>
+      </section>
       <OrgManagerContextMenuLayer
         canCreateGroup={model.canCreateGroup}
         canDisableContextMenuRosterUser={model.canDisableContextMenuRosterUser}

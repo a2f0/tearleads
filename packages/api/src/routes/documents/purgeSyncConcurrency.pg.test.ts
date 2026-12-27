@@ -1,30 +1,22 @@
 import { expect, test } from "bun:test";
-import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import {
-  accessManifestHeads,
-  documents,
-  documentUpdates,
-} from "@tearleads/api-shared/schema";
+import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
-import { and, eq } from "drizzle-orm";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { buildDocumentPurgeRequest } from "../../../test/helpers/documentPurge";
-import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
+import { DOCUMENT_CONCURRENCY_TIMEOUT_MS } from "../../../test/helpers/documents/concurrencyFixtures";
 import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
+  expectDocumentRowAbsent,
+  expectStoredUpdateAbsent,
+  postDocumentRoute,
+  readStoredAccessManifestHeadHash,
+} from "../../../test/helpers/documents/routeFixtures";
+import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
+import { registeredRootDocument } from "../../../test/helpers/keyingWriterProjectionKit";
 import { queueBehindAccessManifestHead } from "../../../test/helpers/postgresConcurrency";
-import { registeredUser } from "../../../test/helpers/registerUser";
-
-const concurrencyTimeoutMs = 30_000;
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a document write queued behind a purge fails without orphans",
   async () => {
-    const owner = await registeredUser();
-    const root = await bootstrapRoot(owner);
-    const created = await createDocument({ owner, root });
+    const { created, owner, root } = await registeredRootDocument();
     const { request: writeRequest, updateId } =
       await createSignedDocumentSyncRequest({ created, owner, root });
     const purgeRequest = await buildDocumentPurgeRequest({
@@ -38,18 +30,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       objectId: created.id,
       objectKind: "document",
       requests: [
-        () =>
-          postJson({
-            path: `/documents/${created.id}/purge`,
-            request: purgeRequest,
-            token: owner.token,
-          }),
-        () =>
-          postJson({
-            path: `/documents/${created.id}/sync`,
-            request: writeRequest,
-            token: owner.token,
-          }),
+        () => postDocumentRoute(owner.token, created.id, "purge", purgeRequest),
+        () => postDocumentRoute(owner.token, created.id, "sync", writeRequest),
       ],
     });
     expect(purgeResponse?.status).toBe(200);
@@ -59,28 +41,11 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       error: "Document link-set manifest head missing",
     });
 
-    const [documentRows, updateRows, headRows] = await Promise.all([
-      db
-        .select({ id: documents.id })
-        .from(documents)
-        .where(eq(documents.id, created.id)),
-      db
-        .select({ id: documentUpdates.id })
-        .from(documentUpdates)
-        .where(eq(documentUpdates.id, updateId)),
-      db
-        .select({ id: accessManifestHeads.id })
-        .from(accessManifestHeads)
-        .where(
-          and(
-            eq(accessManifestHeads.objectKind, "document"),
-            eq(accessManifestHeads.objectId, created.id),
-          ),
-        ),
-    ]);
-    expect(documentRows).toHaveLength(0);
-    expect(updateRows).toHaveLength(0);
-    expect(headRows).toHaveLength(0);
+    await expectDocumentRowAbsent(created.id);
+    await expectStoredUpdateAbsent(updateId);
+    expect(
+      await readStoredAccessManifestHeadHash("document", created.id),
+    ).toBeUndefined();
   },
-  concurrencyTimeoutMs,
+  DOCUMENT_CONCURRENCY_TIMEOUT_MS,
 );

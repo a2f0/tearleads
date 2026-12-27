@@ -54,10 +54,10 @@ pub fn pin_organization_founder<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "pin_org_founder", |tx| {
         if let Some(existing) = get_organization_founder(tx, &pin.organization_id)? {
             if existing != *pin {
-                return Err(RepoError::EquivocationDetected {
-                    scope: format!("organization_founder:{}", pin.organization_id),
-                    detail: "founder pin conflicts with stored genesis founder".to_owned(),
-                });
+                return Err(RepoError::equivocation_detected(
+                    format!("organization_founder:{}", pin.organization_id),
+                    "founder pin conflicts with stored genesis founder".to_owned(),
+                ));
             }
             return Ok(existing);
         }

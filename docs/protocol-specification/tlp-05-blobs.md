@@ -258,12 +258,15 @@ Blob reads use:
 - `GET /documents/:documentId/attachments`
 - `GET /blobs/:blobId/download`
 - `GET /blobs/:blobId/bytes`
+- `POST /blobs/:blobId/report-missing`
 
 - **`TLP-05-R12` (Attachment listing & target omission):** Attachment listing
   requires document read access through a linked container path and returns one
   row per active binding (`bindingId`, `blobId`, `slotId`, signed binding
   event, blob write header and authorization, KEK targets, and
-  `contentKeyBundle` from blob key-package tables). Write authorization **MAY**
+  `contentKeyBundle` from blob key-package tables, plus optional
+  `bytesMissing: true` when the API has verified that the committed blob's
+  object-store bytes are absent). Write authorization **MAY**
   omit `targets` only when its `blobKeyTargetHash` equals the row's current
   `blobKekTargets.blobKeyTargetHash` (readers refill from
   `blobKekTargets.targets` and verify both hashes; omission under any other
@@ -273,6 +276,18 @@ Blob reads use:
   `/download` returns `blobId`, `byteLength`, `sha256`, and `source` (five-minute
   signed object-store URL or `kind: "api"` when signing is unavailable);
   `/bytes` streams committed `application/octet-stream` with digest headers.
+  When a committed `blobs` row exists in Postgres but its encrypted bytes are
+  absent from object storage, `/bytes` (and recoverable attachment `/bytes`)
+  returns `409 Conflict` with
+  `{ "code": "blob_bytes_missing", "error": "Blob bytes not found" }`.
+  For active bindings, verifying absence on `/bytes` or
+  `POST /blobs/:blobId/report-missing` (which checks read access and confirms
+  object-store absence before mutating state) records `blobs.bytes_missing_at`,
+  advances discovery order on affected documents and containers so offline
+  holders observe `hasMissingBlobBytes: true` on reconnect, and broadcasts a
+  throttled `document_update_created` hint with `attachmentRepair: true` to
+  online subscribers. Observing the bytes present again clears
+  `bytes_missing_at`.
   Container rotation does not rotate immutable blob ciphertext: cold readers
   **MAY** use retained KEKs from the verified current keyring to open older
   envelopes, resolving each envelope's container manifest and KEK identity
@@ -283,11 +298,27 @@ Blob reads use:
   (`blobRewraps` and `409 document_link_attachments_changed` fresh-list retry),
   see `TLP-04-R05`–`TLP-04-R06`
   ([tlp-04-document-sync.md](./tlp-04-document-sync.md#atomic-link-set-blob-rewraps)).
-- **`TLP-05-R14` (Hydration failure isolation):** Attachment hydration **MUST**
-  isolate individual download and verification failures so one invalid or
-  unavailable binding cannot suppress unrelated attachments. Typed verification
-  failures report to the security reporter; database closure and
-  projection-generation cancellation still abort the hydration pass.
+- **`TLP-05-R14` (Hydration failure isolation & holder-side repair):**
+  Attachment hydration **MUST** isolate individual download and verification
+  failures so one invalid or unavailable binding cannot suppress unrelated
+  attachments. On `409 blob_bytes_missing` (or object-store `404` on a
+  signed-URL download exceeding the unranged API fallback cap, which also sends
+  a best-effort `POST /blobs/:blobId/report-missing`), clients **MUST** skip
+  that `(slotId, bindingId, contentSha256)` tuple for the remainder of the
+  session, continue hydrating healthy sibling attachments, record
+  `blob_bytes_missing` without blocking outbound document edits, and retry
+  automatically if a replacement `bindingId` is bound or in a new session.
+  When woken by `attachmentRepair: true` or `hasMissingBlobBytes: true`, a
+  device that holds local plaintext whose SHA-256 matches the document's
+  `slot.content_sha256` and holds verified write access **MAY** upload freshly
+  encrypted bytes under current container KEKs and bind a replacement
+  `bindingId` citing the broken binding as `previousBindingId` (at most one
+  settled attempt per `(slotId, bindingId, contentSha256)` per session, keeping
+  transient/2FA/billing failures retryable; read-only holders skip
+  without recording a refusal, and losing a concurrent repair race on `409`
+  settles cleanly). Typed verification failures report to the security
+  reporter; database closure and projection-generation cancellation still abort
+  the hydration pass.
 
 ## Security Considerations And Conformance
 

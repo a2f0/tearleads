@@ -6,20 +6,21 @@ use tearleads_core::canonical::StringSet;
 use super::verified_manifests::{
     KEK_LEVEL_OBJECT_KIND, VerifiedAccessManifestBundle, VerifiedKekLevelHeader,
 };
-use super::{RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text};
+use super::{RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders};
 
 fn parse_bundle_row(row: &SqlRow) -> Result<VerifiedAccessManifestBundle, RepoError> {
-    let table = "verified_access_manifest_bundles";
-    Ok(VerifiedAccessManifestBundle {
-        manifest_hash: req_text(row, table, "manifest_hash")?,
-        organization_id: req_text(row, table, "organization_id")?,
-        object_kind: req_text(row, table, "object_kind")?,
-        object_id: req_text(row, table, "object_id")?,
-        epoch: req_i64(row, table, "epoch")?,
-        bundle_json: req_text(row, table, "bundle_json")?,
-        bundle_digest: req_text(row, table, "bundle_digest")?,
-        verified_at: req_text(row, table, "verified_at")?,
-    })
+    let mut r = RowReader::new(row, "verified_access_manifest_bundles");
+    let rec = VerifiedAccessManifestBundle {
+        manifest_hash: r.req_text("manifest_hash"),
+        organization_id: r.req_text("organization_id"),
+        object_kind: r.req_text("object_kind"),
+        object_id: r.req_text("object_id"),
+        epoch: r.req_i64("epoch"),
+        bundle_json: r.req_text("bundle_json"),
+        bundle_digest: r.req_text("bundle_digest"),
+        verified_at: r.req_text("verified_at"),
+    };
+    r.finish(rec)
 }
 
 /// Lists cached manifest bundles for one `(organization_id, object_kind, object_id)`
@@ -75,16 +76,17 @@ pub fn list_org_kek_level_headers<S: StoragePort + ?Sized>(
             SqlValue::Text(KEK_LEVEL_OBJECT_KIND.to_owned()),
         ],
     )?;
-    let table = "verified_access_manifest_bundles";
     let mut out = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
-        out.push(VerifiedKekLevelHeader {
-            manifest_hash: req_text(row, table, "manifest_hash")?,
-            container_id: req_text(row, table, "object_id")?,
-            epoch: req_i64(row, table, "epoch")?,
-            bundle_digest: req_text(row, table, "bundle_digest")?,
-            verified_at: req_text(row, table, "verified_at")?,
-        });
+        let mut r = RowReader::new(row, "verified_access_manifest_bundles");
+        let rec = VerifiedKekLevelHeader {
+            manifest_hash: r.req_text("manifest_hash"),
+            container_id: r.req_text("object_id"),
+            epoch: r.req_i64("epoch"),
+            bundle_digest: r.req_text("bundle_digest"),
+            verified_at: r.req_text("verified_at"),
+        };
+        out.push(r.finish(rec)?);
     }
     Ok(out)
 }

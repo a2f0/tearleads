@@ -22,6 +22,7 @@ import {
   createSliceViewModelServiceClient,
   createUserDeviceStateServiceClient,
   createViewModelServiceClient,
+  DocumentProjectionMode,
   ErrorCode,
   QueueReadEventKind,
   QueueReadStatus,
@@ -50,42 +51,6 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
     expect(
       hash.sha256({ data: new TextEncoder().encode("abc") }).digest,
     ).toHaveLength(32);
-    // Inputs over 256 KiB cross the RPC boundary through streaming SHA-256
-    // (packages/crypto/src/primitives/hashClient.ts).
-    const largeChunk = new Uint8Array(256 * 1024).fill(0x61);
-    const tailChunk = new Uint8Array(64).fill(0x62);
-    const streamState = hash.sha256StreamUpdate({
-      data: largeChunk,
-      state: new Uint8Array(0),
-    }).state;
-    const streamedDigest = hash.sha256StreamFinalize({
-      data: tailChunk,
-      state: streamState,
-    }).digest;
-    const expectedLarge = new Uint8Array(
-      await crypto.subtle.digest(
-        "SHA-256",
-        new Uint8Array([...largeChunk, ...tailChunk]),
-      ),
-    );
-    expect(streamedDigest).toEqual(expectedLarge);
-    expect(
-      hash.hmacSha256({
-        data: new TextEncoder().encode("msg"),
-        key: new TextEncoder().encode("key"),
-      }).tag,
-    ).toHaveLength(32);
-
-    const canonical = createCanonicalServiceClient(pageCoreTransport);
-    expect(
-      canonical.canonicalizeJson({ json: '{"b":1,"a":2}' }).outcome,
-    ).toEqual({
-      case: "canonicalJson",
-      value: '{"a":2,"b":1}',
-    });
-    expect(
-      canonical.parseArtifactSigner({ deviceName: "root" }).device,
-    ).toBeUndefined();
 
     const identity = createIdentityClient(pageCoreTransport);
     expect(
@@ -122,15 +87,17 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
       ErrorCode.UNIMPLEMENTED,
     );
 
-    const sync = createClientSyncServiceClient(pageCoreTransport);
-    expect(
-      sync.classifySyncRefusal({ refusalCode: "remotely_purged" }).valid,
-    ).toBe(true);
-
     const projector = createDocumentProjectorServiceClient(pageCoreTransport);
     expect(
       projector.inferFileMimeType({ fileName: "notes.pdf" }).inferredMimeType,
     ).toBe("application/pdf");
+    expect(
+      projector.projectDocument({
+        documentKind: "note",
+        mode: DocumentProjectionMode.STATE,
+        text: "hello",
+      }).title,
+    ).toBe("hello");
 
     const runtime = createRuntimeViewModelServiceClient(pageCoreTransport);
     expect(runtime.resolveAppHostProfile({ variant: "app" }).variantId).toBe(
@@ -160,52 +127,15 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
   test("routes every hand-typed allowlist method without UNIMPLEMENTED", () => {
     const core = createCoreServiceClient(pageCoreTransport);
     const hash = createHashServiceClient(pageCoreTransport);
-    const canonical = createCanonicalServiceClient(pageCoreTransport);
     const identity = createIdentityClient(pageCoreTransport);
     const deviceState = createUserDeviceStateServiceClient(pageCoreTransport);
     const persistence = createClientPersistenceServiceClient(pageCoreTransport);
     const backup = createClientBackupServiceClient(pageCoreTransport);
-    const sync = createClientSyncServiceClient(pageCoreTransport);
     const runtime = createRuntimeViewModelServiceClient(pageCoreTransport);
 
     const allowlistedCalls: ReadonlyArray<readonly [string, () => unknown]> = [
       ["CoreService/Ping", () => core.ping({ message: "ok" })],
       ["HashService/Sha256", () => hash.sha256({})],
-      ["HashService/Sha256StreamUpdate", () => hash.sha256StreamUpdate({})],
-      ["HashService/Sha256StreamFinalize", () => hash.sha256StreamFinalize({})],
-      ["HashService/HmacSha256", () => hash.hmacSha256({})],
-      [
-        "CanonicalService/CanonicalizeJson",
-        () => canonical.canonicalizeJson({ json: "{}" }),
-      ],
-      [
-        "CanonicalService/KeyingDomainFrame",
-        () =>
-          canonical.keyingDomainFrame({
-            domain: "tearleads.test.v1",
-            json: "{}",
-          }),
-      ],
-      [
-        "CanonicalService/KeyingDomainHash",
-        () =>
-          canonical.keyingDomainHash({
-            domain: "tearleads.test.v1",
-            json: "{}",
-          }),
-      ],
-      [
-        "CanonicalService/ParseArtifactSigner",
-        () => canonical.parseArtifactSigner({ deviceName: "root" }),
-      ],
-      [
-        "CanonicalService/DeviceSignerName",
-        () =>
-          canonical.deviceSignerName({
-            deviceId: "d1",
-            stateHash: "a".repeat(64),
-          }),
-      ],
       [
         "IdentityService/NormalizeSeedPhrase",
         () => identity.normalizeSeedPhrase({ seedPhrase: "abc" }),
@@ -223,20 +153,12 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
         () => deviceState.parseDevicePairingToken({ raw: "" }),
       ],
       [
-        "UserDeviceStateService/FormatDevicePairingToken",
-        () => deviceState.formatDevicePairingToken({}),
-      ],
-      [
         "ClientPersistenceService/ClassifyDatabaseErrorChain",
         () => persistence.classifyDatabaseErrorChain({}),
       ],
       [
         "ClientBackupService/ParseBackupFileHeader",
         () => backup.parseBackupFileHeader({ bytes: new Uint8Array(0) }),
-      ],
-      [
-        "ClientSyncService/ClassifySyncRefusal",
-        () => sync.classifySyncRefusal({}),
       ],
       [
         "RuntimeViewModelService/ResolveAppHostProfile",
@@ -321,9 +243,66 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
       createClientEngineServiceClient(pageCoreTransport).getEngineInfo({}),
     );
     expectUnimplemented(() =>
+      createClientSyncServiceClient(pageCoreTransport).classifySyncRefusal({
+        refusalCode: "remotely_purged",
+      }),
+    );
+    expectUnimplemented(() =>
       createViewModelServiceClient(pageCoreTransport).createViewModelSession({
         scopeKey: "test",
       }),
     );
+
+    const hash = createHashServiceClient(pageCoreTransport);
+    expectUnimplemented(() => hash.sha256StreamUpdate({}));
+    expectUnimplemented(() => hash.sha256StreamFinalize({}));
+    expectUnimplemented(() => hash.hmacSha256({}));
+
+    const canonical = createCanonicalServiceClient(pageCoreTransport);
+    expectUnimplemented(() => canonical.canonicalizeJson({ json: "{}" }));
+    expectUnimplemented(() =>
+      canonical.keyingDomainFrame({ domain: "tearleads.test.v1", json: "{}" }),
+    );
+    expectUnimplemented(() =>
+      canonical.keyingDomainHash({ domain: "tearleads.test.v1", json: "{}" }),
+    );
+    expectUnimplemented(() =>
+      canonical.parseArtifactSigner({ deviceName: "root" }),
+    );
+    expectUnimplemented(() =>
+      canonical.deviceSignerName({
+        deviceId: "d1",
+        stateHash: "a".repeat(64),
+      }),
+    );
+
+    expectUnimplemented(() =>
+      createUserDeviceStateServiceClient(
+        pageCoreTransport,
+      ).formatDevicePairingToken({}),
+    );
+
+    const projector = createDocumentProjectorServiceClient(pageCoreTransport);
+    for (const mode of [
+      DocumentProjectionMode.SEARCH,
+      DocumentProjectionMode.CALENDAR,
+      DocumentProjectionMode.CONTACT,
+    ]) {
+      expectUnimplemented(() =>
+        projector.projectDocument({ documentKind: "note", mode }),
+      );
+    }
+    try {
+      projector.projectDocument({
+        documentKind: "note",
+        mode: DocumentProjectionMode.UNSPECIFIED,
+      });
+      throw new Error("Expected INVALID_ARGUMENT for UNSPECIFIED mode");
+    } catch (error) {
+      expect(error).toBeInstanceOf(TearleadsCoreError);
+      expect((error as TearleadsCoreError).code).toBe(
+        ErrorCode.INVALID_ARGUMENT,
+      );
+    }
   });
 });

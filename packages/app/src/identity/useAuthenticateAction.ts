@@ -53,8 +53,16 @@ export function twoFactorRefusal(
 export const SIGN_IN_DATABASE_UNAVAILABLE_MESSAGE =
   "This device's local database could not start, so it cannot sign in. Log in to try again, or reload.";
 
+export const ACCOUNT_DELETED_MESSAGE =
+  "This account has been permanently deleted.";
+
 export const ACCOUNT_SUSPENDED_MESSAGE =
   "This account is suspended. Contact support to restore access.";
+
+/** The SDK's terminal refusal for an account that was permanently deleted. */
+function isAccountDeleted(error: unknown): boolean {
+  return error instanceof Error && error.name === "AccountDeletedError";
+}
 
 /** The SDK's terminal refusal for an account a platform operator suspended. */
 function isAccountSuspended(error: unknown): boolean {
@@ -62,24 +70,28 @@ function isAccountSuspended(error: unknown): boolean {
 }
 
 /**
- * Human-facing reason for a failed authentication attempt. Four causes are
- * worth calling out on their own. A suspended account cannot sign in until the
- * suspension is lifted, so retrying will not help. A server that answered this
- * identity with a different account is an integrity refusal, never a
- * connectivity problem. A paired install whose device key does not sign in is
- * told the way out. A lost connection: browser and native shells bind a
- * live connectivity source, so an offline store means that source observed a
- * device connectivity loss. A backend request failure alone keeps the store
- * online and reports the generic reason — an unreachable backend is a server
- * problem, not proof that the device has no network.
+ * Human-facing reason for a failed authentication attempt. Five causes are
+ * worth calling out on their own. A deleted or suspended account cannot sign
+ * in, so retrying will not help. A server that answered this identity with a
+ * different account is an integrity refusal, never a connectivity problem. A
+ * paired install whose device key does not sign in is told the way out. A lost
+ * connection: browser and native shells bind a live connectivity source, so an
+ * offline store means that source observed a device connectivity loss. A
+ * backend request failure alone keeps the store online and reports the generic
+ * reason — an unreachable backend is a server problem, not proof that the
+ * device has no network.
  */
 export function describeAuthenticationFailure(input: {
+  readonly accountDeleted?: boolean | undefined;
   readonly accountSuspended?: boolean | undefined;
   /** The install holds no root signing key, so only its device key signs in. */
   readonly deviceKeyOnly?: boolean | undefined;
   readonly identityMismatch?: boolean | undefined;
   readonly online: boolean;
 }): string {
+  if (input.accountDeleted) {
+    return ACCOUNT_DELETED_MESSAGE;
+  }
   if (input.accountSuspended) {
     return ACCOUNT_SUSPENDED_MESSAGE;
   }
@@ -224,6 +236,7 @@ export function useAuthenticateAction(): AuthenticateAction {
         );
         finish({
           message: describeAuthenticationFailure({
+            accountDeleted: isAccountDeleted(caught),
             accountSuspended: isAccountSuspended(caught),
             identityMismatch,
             online: tearleads.network.online,

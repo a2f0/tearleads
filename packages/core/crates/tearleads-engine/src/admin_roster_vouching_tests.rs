@@ -7,6 +7,7 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 
 use crate::admin::policy_mutations_ops::{
     GroupPolicyUpdateContext, InitialOrgPolicyInput, RemoveGroupMemberInput,
@@ -25,8 +26,11 @@ use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 const OTHER_GRP: &str = "66666666-6666-4666-8666-666666666666";
 
-pub(crate) fn founded_by(
+pub(crate) fn founded_in_org(
     rng: &mut TestRng,
+    org_id: &str,
+    admin_grp: &str,
+    member_grp: &str,
     founder: &RosterUser,
     [admins, members]: [&SignedPrincipalPolicyOutput; 2],
 ) -> SignedPrincipalPolicyOutput {
@@ -34,9 +38,9 @@ pub(crate) fn founded_by(
         rng,
         &founder.root_signer(),
         &InitialOrgPolicyInput {
-            organization_id: ORG_ID,
-            admin_group_id: ADMIN_GRP,
-            member_group_id: MEMBER_GRP,
+            organization_id: org_id,
+            admin_group_id: admin_grp,
+            member_group_id: member_grp,
             group_heads: &[admins.head.clone(), members.head.clone()],
             founder_projection: &founder.projection("admin"),
             founder_target: &founder.target(),
@@ -44,6 +48,14 @@ pub(crate) fn founded_by(
         },
     )
     .unwrap()
+}
+
+pub(crate) fn founded_by(
+    rng: &mut TestRng,
+    founder: &RosterUser,
+    groups: [&SignedPrincipalPolicyOutput; 2],
+) -> SignedPrincipalPolicyOutput {
+    founded_in_org(rng, ORG_ID, ADMIN_GRP, MEMBER_GRP, founder, groups)
 }
 
 #[test]
@@ -144,18 +156,28 @@ fn roster_vouching_two_hop_departed_and_device_signed_commits_observed_pins() {
         other => panic!("expected RosterVouched, got {other:?}"),
     }
     assert_eq!(
-        get_trusted_user_identity_pin(&mut db, ORIGIN, CAROL)
+        get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), CAROL)
             .unwrap()
             .unwrap()
             .provenance,
         IdentityPinProvenance::Observed
     );
     assert_eq!(
-        get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE)
+        get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), DAVE)
             .unwrap()
             .unwrap()
             .provenance,
         IdentityPinProvenance::Observed
+    );
+    assert!(
+        get_trusted_user_identity_pin(&mut db, ORIGIN, CAROL)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE)
+            .unwrap()
+            .is_none()
     );
 }
 
@@ -204,7 +226,7 @@ fn roster_vouching_refuses_a_group_that_is_only_listed_as_members() {
         // The group itself is not even read.
         let path = format!("/principals/group/{listed}/");
         assert!(!http.requests.iter().any(|it| it.starts_with(&path)));
-        let pin = get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE).unwrap();
+        let pin = get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), DAVE).unwrap();
         assert!(pin.is_none());
     }
 }
@@ -254,7 +276,8 @@ fn roster_vouching_refuses_another_history_of_the_members_group() {
                 assert!(refused && incidents.len() == 1, "{case}");
             }
             // Nothing of it is stored, neither about Dave nor about Eve.
-            let mut pin_of = |id| get_trusted_user_identity_pin(&mut db, ORIGIN, id).unwrap();
+            let mut pin_of =
+                |id| get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), id).unwrap();
             assert_eq!(pin_of(DAVE), None, "{case}");
             assert_eq!(pin_of(EVE).as_ref(), Some(&contacts[1]), "{case}");
             for (kind, id) in [("organization", ORG_ID), ("group", MEMBER_GRP)] {
@@ -330,7 +353,7 @@ fn roster_vouching_takes_a_list_that_is_older_than_the_checkpoint() {
         } else {
             assert!(is_rollback_refusal(&checked.map(|_| ()).unwrap_err()));
             assert_eq!(incidents.len(), 1, "{incidents:?}");
-            let pin = get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE).unwrap();
+            let pin = get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), DAVE).unwrap();
             assert!(pin.is_none());
         }
     }
@@ -353,12 +376,12 @@ fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
     .unwrap();
     assert_eq!(res, RosterRecipientAdmission::Unvouched);
     assert!(
-        get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE)
+        get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), DAVE)
             .unwrap()
             .is_none()
     );
     assert!(
-        get_trusted_user_identity_pin(&mut db, ORIGIN, EVE)
+        get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), EVE)
             .unwrap()
             .is_none()
     );
@@ -378,7 +401,7 @@ fn roster_vouching_refuses_unvouched_or_tampered_and_writes_zero_pins() {
     .unwrap_err();
     assert!(matches!(err, crate::sync::SyncError::Keying(_)));
     assert!(
-        get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE)
+        get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), DAVE)
             .unwrap()
             .is_none()
     );
@@ -413,7 +436,7 @@ fn roster_vouching_refuses_a_members_list_older_than_the_local_checkpoint() {
             let err = checked.unwrap_err();
             assert!(is_rollback_refusal(&err), "{err}");
             assert_eq!(list_security_incidents(&mut db, 20).unwrap().len(), 1);
-            let pin = get_trusted_user_identity_pin(&mut db, ORIGIN, DAVE).unwrap();
+            let pin = get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), DAVE).unwrap();
             assert!(pin.is_none());
         } else {
             let admission = checked.unwrap();

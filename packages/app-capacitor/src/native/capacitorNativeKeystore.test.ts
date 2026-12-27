@@ -353,6 +353,7 @@ describe("createCapacitorNativeKeystore", () => {
       plugin,
       useNativeKeystore: true,
     });
+    expect(typeof iosNative.createLocalKeyringManifestStore).toBe("function");
     expect(typeof iosNative.createWrappingKeyKeystore).toBe("function");
     expect(iosNative.createWrappingKeyKeystore?.().provider).toBe(
       CAPACITOR_IOS_KEYCHAIN_PROVIDER,
@@ -364,6 +365,9 @@ describe("createCapacitorNativeKeystore", () => {
       plugin,
       useNativeKeystore: true,
     });
+    expect(typeof androidNative.createLocalKeyringManifestStore).toBe(
+      "function",
+    );
     expect(androidNative.createWrappingKeyKeystore?.().provider).toBe(
       CAPACITOR_ANDROID_KEYSTORE_PROVIDER,
     );

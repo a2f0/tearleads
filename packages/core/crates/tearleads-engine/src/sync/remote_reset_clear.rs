@@ -32,6 +32,7 @@ pub(super) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
         "dormant_container_metadata",
         "dormant_metadata_sweep_requests",
         "folders_left_out",
+        "personal_root_proofs",
         "verified_session_roots",
         "verified_access_manifest_bundles",
         "principal_history_entries",

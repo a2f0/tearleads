@@ -205,6 +205,8 @@ describeSchema(
     currentAccessStateHash: "Hash of the document's current link-set manifest.",
     effectiveAccessLevel:
       "The caller's access, derived from signed grants along the linked container paths.",
+    hasMissingBlobBytes:
+      "Present and true when at least one active attachment binding on this document references a blob whose object-store bytes were verified missing.",
     linkedContainerIds: "Containers the document is linked into.",
     referencedPrincipals:
       "Principal policy heads the document's access depends on.",
@@ -219,6 +221,8 @@ describeSchema(
   {
     currentAccessEpoch: "Epoch of the document's current link-set manifest.",
     currentAccessStateHash: "Hash of the document's current link-set manifest.",
+    hasMissingBlobBytes:
+      "Present and true when at least one active attachment binding on this document references a blob whose object-store bytes were verified missing.",
     updateCount:
       "How many updates the server holds for the document, read in the same snapshot as the row.",
   },

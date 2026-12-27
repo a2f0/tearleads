@@ -174,7 +174,15 @@ describe.if(hasNative)(
         const pending = await client.dispatch({ method: "listPendingWrites" });
         expect(pending.kind).toBe("pendingWrites");
         if (pending.kind === "pendingWrites") {
-          expect(pending.result.queuedUpdates.length).toBeGreaterThanOrEqual(1);
+          expect(pending.result.items.length).toBeGreaterThanOrEqual(1);
+        }
+        const docState = await client.dispatch({
+          localId: "doc-w6b-1",
+          method: "loadDocumentSyncState",
+        });
+        expect(docState.kind).toBe("documentSyncState");
+        if (docState.kind === "documentSyncState") {
+          expect(docState.state.pendingUpdateCount).toBeGreaterThanOrEqual(1);
         }
         const calSources = await client.dispatch({
           method: "listCalendarSources",

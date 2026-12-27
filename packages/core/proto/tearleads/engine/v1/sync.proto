@@ -72,11 +72,19 @@ message SyncAuthorCredentials {
   bool use_enrolled_device_signer = 4;
   optional bytes signer_public_key = 5;
   optional bytes signer_secret_key = 6 [(tearleads.core.v1.zeroize) = true];
+  // When true, the engine resolves the root signing public and secret key from
+  // the open root identity (`OpenIdentity`) matching `root_signing_key_fingerprint`.
+  bool use_open_root_identity = 7;
+  optional string root_signing_key_fingerprint = 8 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message SyncCallerUnwrapKeys {
   map<string, bytes> user_secret_keys_by_fingerprint = 1 [(tearleads.core.v1.zeroize) = true];
   map<string, bytes> group_secret_keys_by_epoch_id = 2 [(tearleads.core.v1.zeroize) = true];
+  // When true, the engine adds the open root identity's encapsulation secret
+  // key (matching `root_signing_key_fingerprint`) to the caller unwrap keys.
+  bool use_open_root_identity = 3;
+  optional string root_signing_key_fingerprint = 4 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message SyncUserEncryptionTarget {
@@ -152,6 +160,11 @@ message SyncRefreshRootLaneRequest {
   bool confirm_root_child_listing = 1;
   bool include_active_root_child_lane = 2;
   optional string organization_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  // When true, clears derived principal policy and history caches (preserving
+  // principal_policy_checkpoints and all other security anchors) plus live
+  // in-memory group policies and cited organization directories before
+  // refreshing so Rebuild Sync State can recover from damaged cached histories.
+  bool clear_principal_policy_caches = 4;
 }
 
 message SyncRefreshRootLaneResponse {

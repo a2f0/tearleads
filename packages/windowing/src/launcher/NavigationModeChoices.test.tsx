@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
-import { NavigationModeChoices } from "./NavigationModeChoices";
 import {
-  NavigationModeOverrideProvider,
-  useNavigationModeOverride,
-} from "./NavigationModeOverrideProvider";
+  OverrideReadout,
+  renderWithNavigationModeOverride,
+  withWindowInnerWidth,
+} from "./launcher.testUtils";
+import { NavigationModeChoices } from "./NavigationModeChoices";
 
 const STORAGE_KEY = "test.navigationModeChoices";
 
@@ -12,11 +13,6 @@ afterEach(() => {
   cleanup();
   globalThis.localStorage.removeItem(STORAGE_KEY);
 });
-
-function OverrideReadout() {
-  const { override } = useNavigationModeOverride();
-  return <output>{override ?? "auto"}</output>;
-}
 
 function checkedLabels(group: HTMLElement): string[] {
   return within(group)
@@ -32,11 +28,12 @@ test("renders nothing without a provider", () => {
 });
 
 test("checks the layout showing and records the other as the user's choice", () => {
-  const view = render(
-    <NavigationModeOverrideProvider storageKey={STORAGE_KEY}>
+  const view = renderWithNavigationModeOverride(
+    <>
       <NavigationModeChoices mode="routed" />
       <OverrideReadout />
-    </NavigationModeOverrideProvider>,
+    </>,
+    STORAGE_KEY,
   );
 
   const group = view.getByRole("group", { name: "Layout" });
@@ -55,11 +52,12 @@ test("checks the layout showing and records the other as the user's choice", () 
 });
 
 test("the windowed layout offers the routed one under a host's classes", () => {
-  const view = render(
-    <NavigationModeOverrideProvider storageKey={STORAGE_KEY}>
+  const view = renderWithNavigationModeOverride(
+    <>
       <NavigationModeChoices className="host-choices" mode="windowed" />
       <OverrideReadout />
-    </NavigationModeOverrideProvider>,
+    </>,
+    STORAGE_KEY,
   );
 
   const group = view.getByRole("group", { name: "Layout" });
@@ -72,18 +70,13 @@ test("the windowed layout offers the routed one under a host's classes", () => {
 });
 
 test("narrow screens hide the choice unless the host forces windows", () => {
-  const originalWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
-  Object.defineProperty(window, "innerWidth", {
-    configurable: true,
-    value: 900,
-  });
-
-  try {
-    const view = render(
-      <NavigationModeOverrideProvider storageKey={STORAGE_KEY}>
+  withWindowInnerWidth(900, () => {
+    const view = renderWithNavigationModeOverride(
+      <>
         <NavigationModeChoices className="hidden" mode="routed" />
         <NavigationModeChoices allowWindowed className="forced" mode="routed" />
-      </NavigationModeOverrideProvider>,
+      </>,
+      STORAGE_KEY,
     );
     expect(
       view
@@ -91,11 +84,5 @@ test("narrow screens hide the choice unless the host forces windows", () => {
         .map((group) => group.className),
     ).toEqual(["forced"]);
     view.unmount();
-  } finally {
-    if (originalWidth) {
-      Object.defineProperty(window, "innerWidth", originalWidth);
-    } else {
-      Reflect.deleteProperty(window, "innerWidth");
-    }
-  }
+  });
 });

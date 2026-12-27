@@ -12,7 +12,10 @@ import type {
   ImportExplorerDroppedFiles,
 } from "../../../stores/explorer/useExplorerDroppedFileImport";
 import { getExplorerUploadStatusText } from "./explorerUploadState";
-import { useExplorerUploadManager } from "./useExplorerUploadManager";
+import {
+  type ExplorerUploadManager,
+  useExplorerUploadManager,
+} from "./useExplorerUploadManager";
 
 afterEach(() => cleanup());
 
@@ -20,6 +23,7 @@ const TWO_FILES = [
   new File(["Alpha"], "a.txt", { type: "text/plain" }),
   new File(["Beta"], "b.txt", { type: "text/plain" }),
 ];
+const GAMMA_FILES = [new File(["Gamma"], "c.txt", { type: "text/plain" })];
 
 function importResult(
   overrides: Partial<ExplorerDroppedFileImportResult> = {},
@@ -50,6 +54,11 @@ function renderManager(
       importDroppedFiles,
     }),
   );
+}
+
+function queuePrimaryAndSecondaryFolders(manager: ExplorerUploadManager): void {
+  act(() => manager.startImport("folder-1", TWO_FILES));
+  act(() => manager.startImport("folder-2", GAMMA_FILES));
 }
 
 test("a clean import tracks per-file items and settles as done", async () => {
@@ -119,12 +128,7 @@ test("a second selection queues and drains after the first settles", async () =>
   };
   const { result } = renderManager(importDroppedFiles);
 
-  act(() => result.current.startImport("folder-1", TWO_FILES));
-  act(() =>
-    result.current.startImport("folder-2", [
-      new File(["Gamma"], "c.txt", { type: "text/plain" }),
-    ]),
-  );
+  queuePrimaryAndSecondaryFolders(result.current);
 
   // The second selection waits its turn rather than being dropped.
   expect(startedContainerIds).toEqual(["folder-1"]);
@@ -173,12 +177,7 @@ test("cancel drops queued selections and aborts the active one", async () => {
   };
   const { result } = renderManager(importDroppedFiles);
 
-  act(() => result.current.startImport("folder-1", TWO_FILES));
-  act(() =>
-    result.current.startImport("folder-2", [
-      new File(["Gamma"], "c.txt", { type: "text/plain" }),
-    ]),
-  );
+  queuePrimaryAndSecondaryFolders(result.current);
   expect(result.current.queuedFileCount).toBe(1);
 
   act(() => result.current.cancel());
@@ -229,12 +228,7 @@ test("per-container tallies and cancelForContainer scope to one folder", async (
   };
   const { result } = renderManager(importDroppedFiles);
 
-  act(() => result.current.startImport("folder-1", TWO_FILES));
-  act(() =>
-    result.current.startImport("folder-2", [
-      new File(["Gamma"], "c.txt", { type: "text/plain" }),
-    ]),
-  );
+  queuePrimaryAndSecondaryFolders(result.current);
   act(() =>
     result.current.startImport("folder-3", [
       new File(["Delta"], "d.txt", { type: "text/plain" }),
@@ -405,11 +399,7 @@ test("a queued selection drains through the latest importer", async () => {
   // A folder is created while the first selection runs; the next render's
   // importer is the one that knows about it.
   rerender({ importDroppedFiles: importerFor("after") });
-  act(() =>
-    result.current.startImport("new-folder", [
-      new File(["Gamma"], "c.txt", { type: "text/plain" }),
-    ]),
-  );
+  act(() => result.current.startImport("new-folder", GAMMA_FILES));
 
   await act(async () => {
     resolvers[0]?.(importResult());
@@ -453,12 +443,7 @@ test("items outlive the manager in the scope's history, and unmount cancels queu
     "imported",
     "imported",
   ]);
-  act(() => second.result.current.startImport("folder-1", TWO_FILES));
-  act(() =>
-    second.result.current.startImport("folder-2", [
-      new File(["Gamma"], "c.txt", { type: "text/plain" }),
-    ]),
-  );
+  queuePrimaryAndSecondaryFolders(second.result.current);
   second.unmount();
   await act(async () => {
     releaseImport();

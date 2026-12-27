@@ -149,8 +149,9 @@ not renew it. Rust test files do not count as sources.
   gives each database name the engine's in-memory database, which is gone when
   its client closes. A test that closes a database's engine and opens that
   database again (a restart, a lock, an identity switch) asks for a
-  `reopenable` factory, as `reopenableEngineVaults` or a
-  `localIdentityNamespace` does on a test host config. Each database is then an
+  `reopenable` factory, as `reopenableEngineVaults: true` or a
+  `localIdentityNamespace` (unless overridden with `reopenableEngineVaults: false`)
+  does on a test host config. Each database is then an
   encrypted file in a temporary directory of the test process, removed after
   each test. Opening a closed in-memory database again fails the test instead
   of starting empty.

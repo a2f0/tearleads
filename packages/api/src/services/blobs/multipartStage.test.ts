@@ -7,18 +7,22 @@ import {
   readBlobObjectText,
   uploadBlobObject,
 } from "../../../test/helpers/blobObjectStore";
-import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
 import {
   completeStageAsBind,
-  declaredFirstPart,
   firstPartOf,
-  uploadSignedStagePart,
   uploadStagePart,
 } from "../../../test/helpers/blobStageParts";
+import {
+  clearStageCompletedAt,
+  createStageOwnerRuntime,
+  expectErrorInstance,
+  expireOwnerStages,
+  listOwnerStageIds,
+  stageMultipartTextBlob,
+} from "../../../test/helpers/blobs/multipartStageFixtures";
 import { createFakeS3BlobObjectStore } from "../../../test/helpers/fakeS3BlobObjectStore";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { sha256Hex } from "../../utils/sha256";
-import type { ApiServiceRuntime } from "../runtime";
 import {
   cleanupExpiredBlobStages,
   getMultipartBlobStage,
@@ -26,84 +30,27 @@ import {
   MultipartBlobStageError,
 } from "./multipartStage";
 
-async function createMultipartPartInput(encryptedBytes: string) {
-  return {
-    byteLength: new TextEncoder().encode(encryptedBytes).byteLength,
-    sha256: await sha256Hex(encryptedBytes),
-  };
-}
-
-async function createMultipartStageInput(encryptedBytes: string) {
-  const input = await createMultipartPartInput(encryptedBytes);
-  return { ...input, firstParts: declaredFirstPart(input.byteLength) };
-}
-
-async function uploadTextPart(
-  runtime: ApiServiceRuntime,
-  input: {
-    readonly encryptedBytes: string;
-    readonly partNumber: number;
-    readonly stageId: string;
-    readonly uploadId: string;
-    readonly userId: string;
-  },
-) {
-  const uploaded = await uploadStagePart(runtime, {
-    bytes: blobObjectBytes(input.encryptedBytes),
-    partNumber: input.partNumber,
-    stageId: input.stageId,
-    uploadId: input.uploadId,
-    userId: input.userId,
+async function setupCompletedTextStage(encryptedBytes: string) {
+  const { organizationId, runtime, userId } = await createStageOwnerRuntime();
+  const initiated = await stageMultipartTextBlob(runtime, {
+    complete: true,
+    encryptedBytes,
+    organizationId,
+    userId,
   });
-  return {
-    part: { ...uploaded, partNumber: input.partNumber },
-    stageId: input.stageId,
-    uploadId: input.uploadId,
-  };
-}
-
-async function expectMultipartBlobStageError(
-  promise: Promise<unknown>,
-): Promise<MultipartBlobStageError> {
-  try {
-    await promise;
-  } catch (error) {
-    expect(error).toBeInstanceOf(MultipartBlobStageError);
-    return error as MultipartBlobStageError;
-  }
-
-  throw new Error("Expected multipart blob stage to fail");
+  return { initiated, organizationId, runtime, userId };
 }
 
 test("bind-time completion recovers a pending record whose object was already assembled", async () => {
-  const runtime = createServiceTestRuntime();
-  const { userId, organizationId } = await createBlobStageOwner();
-  const encryptedBytes = "multipart-recovery-payload";
-  const initiated = await initiateMultipartBlobStage(runtime, {
-    organizationId,
-    ...(await createMultipartStageInput(encryptedBytes)),
-    userId,
-  });
-  await uploadTextPart(runtime, {
-    encryptedBytes,
-    partNumber: 1,
-    stageId: initiated.stageId,
-    uploadId: initiated.uploadId,
-    userId,
-  });
-  const completeArgs = { stageId: initiated.stageId, userId };
-
-  // First completion assembles the object and flips the record to complete.
-  await completeStageAsBind(runtime, completeArgs);
+  const { initiated, runtime, userId } = await setupCompletedTextStage(
+    "multipart-recovery-payload",
+  );
 
   // Simulate a crash after object completion but before the row state flip.
-  await runtime.db
-    .update(blobStages)
-    .set({ completedAt: null })
-    .where(eq(blobStages.id, initiated.stageId));
+  await clearStageCompletedAt(runtime.db, initiated.stageId);
 
   // A retry must recognize the assembled object and converge to complete.
-  await completeStageAsBind(runtime, completeArgs);
+  await completeStageAsBind(runtime, { stageId: initiated.stageId, userId });
 
   const [after] = await runtime.db
     .select({ completedAt: blobStages.completedAt })
@@ -113,56 +60,32 @@ test("bind-time completion recovers a pending record whose object was already as
 });
 
 test("bind-time completion recovery fails closed when the surviving object does not match", async () => {
-  const runtime = createServiceTestRuntime();
-  const { userId, organizationId } = await createBlobStageOwner();
-  const encryptedBytes = "multipart-recovery-original";
-  const initiated = await initiateMultipartBlobStage(runtime, {
-    organizationId,
-    ...(await createMultipartStageInput(encryptedBytes)),
-    userId,
-  });
-  await uploadTextPart(runtime, {
-    encryptedBytes,
-    partNumber: 1,
-    stageId: initiated.stageId,
-    uploadId: initiated.uploadId,
-    userId,
-  });
-  const completeArgs = { stageId: initiated.stageId, userId };
-  await completeStageAsBind(runtime, completeArgs);
+  const { initiated, runtime, userId } = await setupCompletedTextStage(
+    "multipart-recovery-original",
+  );
 
   // Replace the surviving object with mismatched bytes and reset the row.
-  const [row] = await runtime.db
-    .select({ storageKey: blobStages.storageKey })
-    .from(blobStages)
-    .where(eq(blobStages.id, initiated.stageId));
-  if (!row) {
-    throw new Error("Expected a multipart stage row");
-  }
-  const mismatchedBytes = "totally-different-bytes";
   await uploadBlobObject(
     runtime.blobObjectStore,
-    row.storageKey,
-    mismatchedBytes,
+    initiated.storageKey,
+    "totally-different-bytes",
   );
-  await runtime.db
-    .update(blobStages)
-    .set({ completedAt: null })
-    .where(eq(blobStages.id, initiated.stageId));
+  await clearStageCompletedAt(runtime.db, initiated.stageId);
 
   // Recovery must re-validate and reject the mismatched object, not accept it.
-  const failure = await expectMultipartBlobStageError(
-    completeStageAsBind(runtime, completeArgs),
+  const failure = await expectErrorInstance(
+    completeStageAsBind(runtime, { stageId: initiated.stageId, userId }),
+    MultipartBlobStageError,
+    "multipart blob stage",
   );
   expect(failure.status).toBe(409);
   expect(
-    await readBlobObjectText(runtime.blobObjectStore, row.storageKey),
+    await readBlobObjectText(runtime.blobObjectStore, initiated.storageKey),
   ).toBeNull();
 });
 
 test("multipart blob stages upload resumable parts outside Postgres", async () => {
-  const runtime = createServiceTestRuntime();
-  const { userId, organizationId } = await createBlobStageOwner();
+  const { organizationId, runtime, userId } = await createStageOwnerRuntime();
   const firstPartByteLength = 5 * 1024 * 1024;
   const secondPartBytes = blobObjectBytes("-encrypted-payload");
   const encryptedBytes = new Uint8Array(
@@ -172,9 +95,9 @@ test("multipart blob stages upload resumable parts outside Postgres", async () =
   encryptedBytes.set(secondPartBytes, firstPartByteLength);
   const firstPartBytes = encryptedBytes.subarray(0, firstPartByteLength);
   const initiated = await initiateMultipartBlobStage(runtime, {
-    organizationId,
     byteLength: encryptedBytes.byteLength,
     firstParts: firstPartOf(encryptedBytes),
+    organizationId,
     sha256: sha256Hex(encryptedBytes),
     userId,
   });
@@ -216,9 +139,7 @@ test("multipart blob stages upload resumable parts outside Postgres", async () =
     .where(eq(blobStages.id, initiated.stageId))
     .limit(1);
   expect(storedStage?.ownerUserId).toBe(userId);
-  expect(storedStage).toMatchObject({
-    uploadId: initiated.uploadId,
-  });
+  expect(storedStage).toMatchObject({ uploadId: initiated.uploadId });
   expect(storedStage?.completedAt).not.toBeNull();
   const storedBytes = storedStage
     ? await readBlobObjectBytes(runtime.blobObjectStore, storedStage.storageKey)
@@ -232,55 +153,34 @@ test("multipart blob stages upload resumable parts outside Postgres", async () =
 
 test("S3 multipart completion rejects and deletes mismatched bytes", async () => {
   const { putSignedPart, store } = createFakeS3BlobObjectStore();
-  const runtime = createServiceTestRuntime(undefined, {
-    blobObjectStore: store,
-  });
-  const { userId, organizationId } = await createBlobStageOwner();
-  const initiated = await initiateMultipartBlobStage(runtime, {
+  const { organizationId, runtime, userId } = await createStageOwnerRuntime(
+    createServiceTestRuntime(undefined, { blobObjectStore: store }),
+  );
+  const initiated = await stageMultipartTextBlob(runtime, {
+    encryptedBytes: "expected-bytes",
     organizationId,
-    ...(await createMultipartStageInput("expected-bytes")),
-    userId,
-  });
-  await uploadSignedStagePart(runtime, putSignedPart, {
-    bytes: blobObjectBytes("tampered-bytes"),
-    partNumber: 1,
-    stageId: initiated.stageId,
-    uploadId: initiated.uploadId,
+    putSignedPart,
+    uploadedBytes: "tampered-bytes",
     userId,
   });
 
-  const error = await expectMultipartBlobStageError(
+  const error = await expectErrorInstance(
     completeStageAsBind(runtime, { stageId: initiated.stageId, userId }),
+    MultipartBlobStageError,
+    "multipart blob stage",
   );
 
   expect(error.status).toBe(409);
   expect(error.message).toBe("Blob sha256 does not match multipart upload");
   await expect(
-    readBlobObjectText(
-      runtime.blobObjectStore,
-      `organizations/${organizationId}/blob-stages/${initiated.stageId}`,
-    ),
+    readBlobObjectText(runtime.blobObjectStore, initiated.storageKey),
   ).resolves.toBeNull();
 });
 
 test("multipart blob stages upload parts through signed memory URLs", async () => {
-  const runtime = createServiceTestRuntime();
-  const { userId, organizationId } = await createBlobStageOwner();
-  const encryptedBytes = "streamed-multipart-part";
-  const initiated = await initiateMultipartBlobStage(runtime, {
-    organizationId,
-    ...(await createMultipartStageInput(encryptedBytes)),
-    userId,
-  });
-
-  await uploadTextPart(runtime, {
-    encryptedBytes,
-    partNumber: 1,
-    stageId: initiated.stageId,
-    uploadId: initiated.uploadId,
-    userId,
-  });
-  await completeStageAsBind(runtime, { stageId: initiated.stageId, userId });
+  const { initiated, runtime, userId } = await setupCompletedTextStage(
+    "streamed-multipart-part",
+  );
   const status = await getMultipartBlobStage(runtime, {
     stageId: initiated.stageId,
     userId,
@@ -289,42 +189,23 @@ test("multipart blob stages upload parts through signed memory URLs", async () =
 });
 
 test("expired blob stage cleanup aborts pending multipart uploads and deletes completed objects", async () => {
-  const runtime = createServiceTestRuntime();
-  const { userId, organizationId } = await createBlobStageOwner();
+  const { organizationId, runtime, userId } = await createStageOwnerRuntime();
   const expiredAt = new Date("2000-01-01T00:00:00.000Z");
-  const pending = await initiateMultipartBlobStage(runtime, {
+  const pending = await stageMultipartTextBlob(runtime, {
+    encryptedBytes: "pending-expired-bytes",
     organizationId,
-    ...(await createMultipartStageInput("pending-expired-bytes")),
+    uploadedBytes: "pending",
     userId,
   });
-  await uploadTextPart(runtime, {
-    encryptedBytes: "pending",
-    partNumber: 1,
-    stageId: pending.stageId,
-    uploadId: pending.uploadId,
-    userId,
-  });
-  const completed = await initiateMultipartBlobStage(runtime, {
-    organizationId,
-    ...(await createMultipartStageInput("completed-expired-bytes")),
-    userId,
-  });
-  await uploadTextPart(runtime, {
+  const completed = await stageMultipartTextBlob(runtime, {
+    complete: true,
     encryptedBytes: "completed-expired-bytes",
-    partNumber: 1,
-    stageId: completed.stageId,
-    uploadId: completed.uploadId,
+    organizationId,
     userId,
   });
-  await completeStageAsBind(runtime, { stageId: completed.stageId, userId });
-  await runtime.db
-    .update(blobStages)
-    .set({ expiresAt: expiredAt })
-    .where(eq(blobStages.ownerUserId, userId));
+  await expireOwnerStages(runtime.db, userId, expiredAt);
 
-  const result = await cleanupExpiredBlobStages(runtime, {
-    now: expiredAt,
-  });
+  const result = await cleanupExpiredBlobStages(runtime, { now: expiredAt });
   expect(result).toEqual({
     abortedMultipartUploads: 1,
     deletedMultipartObjects: 1,
@@ -334,73 +215,48 @@ test("expired blob stage cleanup aborts pending multipart uploads and deletes co
     scannedStages: 2,
   });
   await expect(
-    runtime.blobObjectStore.createMultipartUpload({
-      key: `organizations/${organizationId}/blob-stages/${pending.stageId}`,
-    }),
+    runtime.blobObjectStore.createMultipartUpload({ key: pending.storageKey }),
   ).resolves.toHaveProperty("uploadId");
   await expect(
-    readBlobObjectText(
-      runtime.blobObjectStore,
-      `organizations/${organizationId}/blob-stages/${completed.stageId}`,
-    ),
+    readBlobObjectText(runtime.blobObjectStore, completed.storageKey),
   ).resolves.toBeNull();
-
-  const remainingStages = await runtime.db
-    .select({ id: blobStages.id })
-    .from(blobStages)
-    .where(eq(blobStages.ownerUserId, userId));
-  expect(remainingStages).toEqual([]);
+  expect(await listOwnerStageIds(runtime.db, userId)).toEqual([]);
 });
 
 test("expired blob stage cleanup continues after object store cleanup failures", async () => {
-  const baseRuntime = createServiceTestRuntime();
-  const { userId, organizationId } = await createBlobStageOwner();
+  const {
+    organizationId,
+    runtime: baseRuntime,
+    userId,
+  } = await createStageOwnerRuntime();
   const expiredAt = new Date("2000-01-01T00:00:00.000Z");
-  const pending = await initiateMultipartBlobStage(baseRuntime, {
+  const pending = await stageMultipartTextBlob(baseRuntime, {
+    encryptedBytes: "pending-failure-bytes",
     organizationId,
-    ...(await createMultipartStageInput("pending-failure-bytes")),
+    upload: false,
     userId,
   });
-  const completed = await initiateMultipartBlobStage(baseRuntime, {
-    organizationId,
-    ...(await createMultipartStageInput("completed-after-failure")),
-    userId,
-  });
-  await uploadTextPart(baseRuntime, {
+  const completed = await stageMultipartTextBlob(baseRuntime, {
+    complete: true,
     encryptedBytes: "completed-after-failure",
-    partNumber: 1,
-    stageId: completed.stageId,
-    uploadId: completed.uploadId,
+    organizationId,
     userId,
   });
-  await completeStageAsBind(baseRuntime, {
-    stageId: completed.stageId,
-    userId,
-  });
-  await baseRuntime.db
-    .update(blobStages)
-    .set({ expiresAt: expiredAt })
-    .where(eq(blobStages.ownerUserId, userId));
+  await expireOwnerStages(baseRuntime.db, userId, expiredAt);
   const runtime: typeof baseRuntime = {
     ...baseRuntime,
     blobObjectStore: {
       ...baseRuntime.blobObjectStore,
       abortMultipartUpload: async (input) => {
-        if (
-          input.key ===
-          `organizations/${organizationId}/blob-stages/${pending.stageId}`
-        ) {
+        if (input.key === pending.storageKey) {
           throw new Error("Simulated abort failure");
         }
-
         return baseRuntime.blobObjectStore.abortMultipartUpload(input);
       },
     },
   };
 
-  const result = await cleanupExpiredBlobStages(runtime, {
-    now: expiredAt,
-  });
+  const result = await cleanupExpiredBlobStages(runtime, { now: expiredAt });
 
   expect(result).toEqual({
     abortedMultipartUploads: 0,
@@ -411,39 +267,31 @@ test("expired blob stage cleanup continues after object store cleanup failures",
     scannedStages: 2,
   });
   await expect(
-    readBlobObjectText(
-      runtime.blobObjectStore,
-      `organizations/${organizationId}/blob-stages/${completed.stageId}`,
-    ),
+    readBlobObjectText(runtime.blobObjectStore, completed.storageKey),
   ).resolves.toBeNull();
-  const remainingStageIds = (
-    await runtime.db
-      .select({ id: blobStages.id })
-      .from(blobStages)
-      .where(eq(blobStages.ownerUserId, userId))
-  ).map((stage) => stage.id);
-  expect(remainingStageIds).toEqual([pending.stageId]);
+  expect(await listOwnerStageIds(runtime.db, userId)).toEqual([
+    pending.stageId,
+  ]);
   await runtime.db.delete(blobStages).where(eq(blobStages.id, pending.stageId));
 });
 
 test("expired blob stage cleanup respects its batch limit", async () => {
-  const runtime = createServiceTestRuntime();
-  const { userId, organizationId } = await createBlobStageOwner();
+  const { organizationId, runtime, userId } = await createStageOwnerRuntime();
   const expiredAt = new Date("2000-01-01T00:00:00.000Z");
-  const first = await initiateMultipartBlobStage(runtime, {
-    organizationId,
-    ...(await createMultipartStageInput("first-expired")),
-    userId,
-  });
-  const second = await initiateMultipartBlobStage(runtime, {
-    organizationId,
-    ...(await createMultipartStageInput("second-expired")),
-    userId,
-  });
-  await runtime.db
-    .update(blobStages)
-    .set({ expiresAt: expiredAt })
-    .where(eq(blobStages.ownerUserId, userId));
+  const [first, second] = await Promise.all(
+    ["first-expired", "second-expired"].map((encryptedBytes) =>
+      stageMultipartTextBlob(runtime, {
+        encryptedBytes,
+        organizationId,
+        upload: false,
+        userId,
+      }),
+    ),
+  );
+  if (!first || !second) {
+    throw new Error("Expected two expired blob stages");
+  }
+  await expireOwnerStages(runtime.db, userId, expiredAt);
 
   const result = await cleanupExpiredBlobStages(runtime, {
     limit: 1,
@@ -452,12 +300,7 @@ test("expired blob stage cleanup respects its batch limit", async () => {
 
   expect(result.scannedStages).toBe(1);
   expect(result.deletedStages).toBe(1);
-  const remainingStageIds = (
-    await runtime.db
-      .select({ id: blobStages.id })
-      .from(blobStages)
-      .where(eq(blobStages.ownerUserId, userId))
-  ).map((stage) => stage.id);
+  const remainingStageIds = await listOwnerStageIds(runtime.db, userId);
   expect(remainingStageIds).toHaveLength(1);
   const [remainingStageId] = remainingStageIds;
   if (!remainingStageId) {

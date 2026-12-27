@@ -4,6 +4,7 @@ import { SessionFailureResponseSchema } from "../response/auth/sessionFailure";
 import { ErrorResponseSchema } from "../response/error";
 import { PaymentRequiredErrorResponseSchema } from "../response/organizationBilling";
 import { operationFailures } from "./definition";
+import { assertType, type IsEqual } from "./openApiTypeAssertions.testUtils";
 
 test("maps each listed status to its conventional failure body", () => {
   const failures = operationFailures([400, 401, 402, 404, 500]);
@@ -35,15 +36,6 @@ test("lets an override replace a status's conventional body", () => {
   expect(failures.failureResponses[409]).toBe(ChallengeSchema);
   expect(failures.failureResponses[500]).toBe(ErrorResponseSchema);
 });
-
-type IsEqual<Left, Right> =
-  (<Value>() => Value extends Left ? 1 : 2) extends <
-    Value,
-  >() => Value extends Right ? 1 : 2
-    ? true
-    : false;
-
-function assertType<Condition extends true>(_condition?: Condition): void {}
 
 test("keeps each status's exact schema type", () => {
   const ChallengeSchema = z.strictObject({ challenge: z.string() });

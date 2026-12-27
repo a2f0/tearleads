@@ -167,31 +167,25 @@ where
 
     match client.post_json(&path, Some(&body_val), true) {
         Ok(resp_val) => settle_push_success(storage, req, &resp_val, &sent_meta, queued.len()),
-        Err(SyncError::HttpStatus {
-            status: 400,
-            code: Some(ref code),
-            ..
-        }) if code == "document_sync_content_key_epoch_ahead" => {
+        Err(SyncError::HttpStatus(http))
+            if http.status == 400
+                && http.code.as_deref() == Some("document_sync_content_key_epoch_ahead") =>
+        {
             Ok(DocumentPushOutcome::ContentKeyEpochAhead)
         }
-        Err(SyncError::HttpStatus {
-            status: 404,
-            code: Some(ref code),
-            ..
-        }) if code == "document_not_found" => Ok(DocumentPushOutcome::AuthoritativeNotFound),
-        Err(SyncError::HttpStatus {
-            status: 409,
-            ref code,
-            ref body,
-            ..
-        }) => handle_push_conflict(
+        Err(SyncError::HttpStatus(http))
+            if http.status == 404 && http.code.as_deref() == Some("document_not_found") =>
+        {
+            Ok(DocumentPushOutcome::AuthoritativeNotFound)
+        }
+        Err(SyncError::HttpStatus(ref http)) if http.status == 409 => handle_push_conflict(
             storage,
             rng,
             req,
             &sent_meta,
             queued.len(),
-            code.as_deref(),
-            body.as_ref(),
+            http.code.as_deref(),
+            http.body.as_ref(),
         ),
         Err(err) => Err(err),
     }
@@ -370,12 +364,9 @@ pub(super) fn settle_push_success<S: StoragePort + ?Sized>(
                     all_vvs.push(prev);
                 }
                 all_vvs.extend(committed_vvs);
-                let merged =
-                    merge_version_vectors(&all_vvs).map_err(|err| RepoError::CorruptRow {
-                        table: "documents",
-                        column: "committed_version",
-                        detail: err.to_string(),
-                    })?;
+                let merged = merge_version_vectors(&all_vvs).map_err(|err| {
+                    RepoError::corrupt_row("documents", "committed_version", err.to_string())
+                })?;
                 doc_row.committed_version = Some(merged);
             }
             req.now_iso.clone_into(&mut doc_row.updated_at);

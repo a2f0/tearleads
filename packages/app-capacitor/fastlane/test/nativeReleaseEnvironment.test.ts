@@ -19,6 +19,23 @@ function rubyWordArray(source: string, constantName: string): string[] {
   return body.trim().split(/\s+/);
 }
 
+function expectedEnv(
+  overrides: Partial<Record<string, string | null>> = {},
+): Record<string, string | null> {
+  return {
+    ANDROID_KEYSTORE_STORE_PASS: null,
+    SERVER_SECRET: null,
+    NATIVE_TEST_VALUE: null,
+    TEAM_ID: null,
+    VITE_API_BASE_URL: "https://api-staging.tearleads.com",
+    VITE_REVENUECAT_ANDROID_API_KEY: null,
+    VITE_REVENUECAT_IOS_API_KEY: null,
+    VITE_REVENUECAT_SYNC_ENTITLEMENT: null,
+    VITE_WS_URL: null,
+    ...overrides,
+  };
+}
+
 describe("native release environments", () => {
   test("classifies every declared Capacitor Vite environment name", async () => {
     const [declarations, targetSource] = await Promise.all([
@@ -52,17 +69,12 @@ describe("native release environments", () => {
     expect(snapshot).toEqual({
       ...stagingTarget,
       productionIosStoreKey: "appl_root",
-      environment: {
-        ANDROID_KEYSTORE_STORE_PASS: null,
-        SERVER_SECRET: null,
-        NATIVE_TEST_VALUE: null,
+      environment: expectedEnv({
         TEAM_ID: "root",
-        VITE_API_BASE_URL: "https://api-staging.tearleads.com",
         VITE_REVENUECAT_ANDROID_API_KEY: "goog_staging",
         VITE_REVENUECAT_IOS_API_KEY: "appl_staging",
         VITE_REVENUECAT_SYNC_ENTITLEMENT: "sync",
-        VITE_WS_URL: null,
-      },
+      }),
     });
   });
 
@@ -93,17 +105,13 @@ describe("native release environments", () => {
     expect(snapshot).toEqual({
       ...stagingTarget,
       productionIosStoreKey: "appl_root",
-      environment: {
-        ANDROID_KEYSTORE_STORE_PASS: null,
-        SERVER_SECRET: null,
+      environment: expectedEnv({
         NATIVE_TEST_VALUE: "process",
         TEAM_ID: "process",
-        VITE_API_BASE_URL: "https://api-staging.tearleads.com",
         VITE_REVENUECAT_ANDROID_API_KEY: "goog_staging",
         VITE_REVENUECAT_IOS_API_KEY: "appl_process",
-        VITE_REVENUECAT_SYNC_ENTITLEMENT: null,
         VITE_WS_URL: "wss://api-staging.tearleads.com/events",
-      },
+      }),
     });
   });
 
@@ -150,17 +158,7 @@ describe("native release environments", () => {
     expect(snapshot).toEqual({
       ...stagingTarget,
       productionIosStoreKey: "appl_root",
-      environment: {
-        ANDROID_KEYSTORE_STORE_PASS: null,
-        SERVER_SECRET: null,
-        NATIVE_TEST_VALUE: null,
-        TEAM_ID: "root",
-        VITE_API_BASE_URL: "https://api-staging.tearleads.com",
-        VITE_REVENUECAT_ANDROID_API_KEY: null,
-        VITE_REVENUECAT_IOS_API_KEY: null,
-        VITE_REVENUECAT_SYNC_ENTITLEMENT: null,
-        VITE_WS_URL: null,
-      },
+      environment: expectedEnv({ TEAM_ID: "root" }),
     });
   });
 
@@ -173,17 +171,9 @@ describe("native release environments", () => {
     expect(snapshot).toEqual({
       ...stagingTarget,
       productionIosStoreKey: null,
-      environment: {
-        ANDROID_KEYSTORE_STORE_PASS: null,
-        SERVER_SECRET: null,
-        NATIVE_TEST_VALUE: null,
-        TEAM_ID: null,
-        VITE_API_BASE_URL: "https://api-staging.tearleads.com",
-        VITE_REVENUECAT_ANDROID_API_KEY: null,
-        VITE_REVENUECAT_IOS_API_KEY: null,
+      environment: expectedEnv({
         VITE_REVENUECAT_SYNC_ENTITLEMENT: "staging-sync",
-        VITE_WS_URL: null,
-      },
+      }),
     });
   });
 
@@ -195,30 +185,27 @@ describe("native release environments", () => {
       null,
     );
 
-    expect(snapshot).toEqual({
+    const expectedProduction = {
       androidBuildVariant: "release",
       androidBuildVariantTask: "Release",
       appIdentifier: "com.tearleads.app",
       iosArchiveRelativePath: "output/Tearleads.xcarchive",
+      iosConfiguration: "Release",
+      iosScheme: "App",
       productionIosStoreKey: "appl_root",
       releaseAabRelativePath: "bundle/release/app-release.aab",
       releaseMappingRelativePath: "mapping/release/mapping.txt",
       releaseNativeDebugSymbolsRelativePath:
         "native-debug-symbols/release/native-debug-symbols.zip",
-      environment: {
-        ANDROID_KEYSTORE_STORE_PASS: null,
-        SERVER_SECRET: null,
-        NATIVE_TEST_VALUE: null,
+      environment: expectedEnv({
         TEAM_ID: "root",
         VITE_API_BASE_URL: "https://api.tearleads.com",
         VITE_REVENUECAT_ANDROID_API_KEY: "goog_root",
         VITE_REVENUECAT_IOS_API_KEY: "appl_root",
-        VITE_REVENUECAT_SYNC_ENTITLEMENT: null,
         VITE_WS_URL: "wss://api.tearleads.com/events",
-      },
-      iosConfiguration: "Release",
-      iosScheme: "App",
-    });
+      }),
+    };
+    expect(snapshot).toEqual(expectedProduction);
   });
 
   test("each tier reads its own shared.env against production's key baseline", async () => {
@@ -227,33 +214,35 @@ describe("native release environments", () => {
     const prodShared =
       "TEAM_ID=prod-shared\nVITE_REVENUECAT_IOS_API_KEY=appl_prod\n";
     const stagingApp = "VITE_REVENUECAT_IOS_API_KEY=appl_staging\n";
-    const staging = await readNativeReleaseEnvironment(
-      stagingShared,
-      stagingApp,
-      {},
-      "staging",
-      prodShared,
-    );
-    expect(staging.productionIosStoreKey).toBe("appl_prod");
-    expect(staging.environment).toMatchObject({
-      TEAM_ID: "staging-shared",
-      VITE_REVENUECAT_IOS_API_KEY: "appl_staging",
-    });
 
-    const production = await readNativeReleaseEnvironment(
-      stagingShared,
-      stagingApp,
-      {},
-      "production",
-      prodShared,
-    );
-    expect(production.productionIosStoreKey).toBe("appl_prod");
-    expect(production.environment).toMatchObject({
-      SERVER_SECRET: null,
-      NATIVE_TEST_VALUE: null,
-      TEAM_ID: "prod-shared",
-      VITE_REVENUECAT_IOS_API_KEY: "appl_prod",
-    });
+    for (const [tier, expected] of [
+      [
+        "staging",
+        {
+          TEAM_ID: "staging-shared",
+          VITE_REVENUECAT_IOS_API_KEY: "appl_staging",
+        },
+      ],
+      [
+        "production",
+        {
+          SERVER_SECRET: null,
+          NATIVE_TEST_VALUE: null,
+          TEAM_ID: "prod-shared",
+          VITE_REVENUECAT_IOS_API_KEY: "appl_prod",
+        },
+      ],
+    ] as const) {
+      const snapshot = await readNativeReleaseEnvironment(
+        stagingShared,
+        stagingApp,
+        {},
+        tier,
+        prodShared,
+      );
+      expect(snapshot.productionIosStoreKey).toBe("appl_prod");
+      expect(snapshot.environment).toMatchObject(expected);
+    }
   });
 
   test("validates service URLs after dotenv and explicit values resolve", async () => {

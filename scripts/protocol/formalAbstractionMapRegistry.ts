@@ -69,6 +69,8 @@ export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
     "formal/tla/local-trust/SystemDestination.md": 1,
     "formal/tla/local-trust/SystemSlotFold.md": 1,
     "formal/tla/local-trust/SystemSlotVersions.md": 1,
+    "formal/tla/local-trust/TrashPurgePlacement.md": 1,
+    "formal/tla/local-trust/TypedPlaceConsent.md": 1,
     "formal/tla/local-trust/UnacknowledgedInput.md": 1,
     "formal/tla/local-trust/UserDeviceChain.md": 1,
     "formal/tla/realtime/ContainerInterest.md": 1,

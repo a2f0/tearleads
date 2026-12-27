@@ -152,11 +152,11 @@ where
     let http_result = client.post_json("/organizations", Some(&durable_body), true);
     let (result_ok, result_is_http, http_status, error_code) = match &http_result {
         Ok(_) => (true, false, 0, ""),
-        Err(SyncError::HttpStatus { status, code, .. }) => (
+        Err(SyncError::HttpStatus(http)) => (
             false,
             true,
-            i32::from(*status),
-            code.as_deref().unwrap_or(""),
+            i32::from(http.status),
+            http.code.as_deref().unwrap_or(""),
         ),
         Err(_) => (false, false, 0, ""),
     };

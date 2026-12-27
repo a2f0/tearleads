@@ -3,7 +3,7 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_bool, req_text,
+    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_text,
     run_in_savepoint,
 };
 
@@ -63,25 +63,26 @@ pub struct DocumentLoroWindow {
 }
 
 fn parse_loro_window(row: &SqlRow) -> Result<DocumentLoroWindow, RepoError> {
-    let table = "document_loro_windows";
-    let raw_kind = req_text(row, table, "kind")?;
+    let mut r = RowReader::new(row, "document_loro_windows");
+    let raw_kind = r.req_text("kind");
     let (kind, counts) = match LoroWindowKind::parse(&raw_kind) {
-        Some(parsed) => (parsed, req_bool(row, table, "counts")?),
+        Some(parsed) => (parsed, r.req_bool("counts")),
         // Unknown kind fails closed: treat as non-counting Read window.
         None => (LoroWindowKind::Read, false),
     };
-    Ok(DocumentLoroWindow {
-        app_kind: req_text(row, table, "app_kind")?,
-        local_id: req_text(row, table, "local_id")?,
-        lifetime_id: req_text(row, table, "lifetime_id")?,
-        window_id: req_text(row, table, "window_id")?,
-        document_id: req_text(row, table, "document_id")?,
-        update_ids: req_text(row, table, "update_ids")?,
+    let rec = DocumentLoroWindow {
+        app_kind: r.req_text("app_kind"),
+        local_id: r.req_text("local_id"),
+        lifetime_id: r.req_text("lifetime_id"),
+        window_id: r.req_text("window_id"),
+        document_id: r.req_text("document_id"),
+        update_ids: r.req_text("update_ids"),
         counts,
-        judge: req_text(row, table, "judge")?,
-        opened_at: req_text(row, table, "opened_at")?,
+        judge: r.req_text("judge"),
+        opened_at: r.req_text("opened_at"),
         kind,
-    })
+    };
+    r.finish(rec)
 }
 
 /// Lists Loro windows for `(app_kind, local_id)` belonging to lifetimes other

@@ -59,19 +59,16 @@ pub(crate) enum SignInEnrollment {
 pub(crate) fn is_retryable_enrollment_error(err: &SyncError) -> bool {
     match err {
         SyncError::Port(PortError::Network(_) | PortError::Busy(_))
-        | SyncError::Repo(RepoError::Storage(PortError::Busy(_)))
-        | SyncError::HttpStatus {
-            status: 408 | 500..=599,
-            ..
-        } => true,
-        SyncError::HttpStatus {
-            status: 429, code, ..
-        } => !code
-            .as_deref()
-            .is_some_and(|c| c.starts_with("two_factor_")),
-        SyncError::HttpStatus {
-            status: 409, code, ..
-        } => code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE),
+        | SyncError::Repo(RepoError::Storage(PortError::Busy(_))) => true,
+        SyncError::HttpStatus(http) => match http.status {
+            408 | 500..=599 => true,
+            429 => !http
+                .code
+                .as_deref()
+                .is_some_and(|c| c.starts_with("two_factor_")),
+            409 => http.code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE),
+            _ => false,
+        },
         _ => false,
     }
 }

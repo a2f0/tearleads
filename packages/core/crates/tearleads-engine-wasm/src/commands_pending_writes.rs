@@ -1,21 +1,19 @@
 //! Pending local writes inspection (`listPendingWrites`) and orphaned document
 //! counting.
 
-use std::collections::HashMap;
-
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentRecord, LocalIntentSyncStatus, list_unsynced_local_intents,
 };
 use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
 use tearleads_client::sync::attention::SyncRefusalCode;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
-use tearleads_proto::engine::v1::{PendingHeldPlace, PendingLeaver};
+use tearleads_proto::engine::v1::PendingLeaver;
 
-use crate::commands_held_places::name_held_places;
+use crate::commands_held_places::{HeldPlaceRow, name_held_places};
 use crate::commands_queries::{sql_str, sql_u64};
 use crate::document_placements::orphaned_documents_from_where;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -24,6 +22,8 @@ use crate::sync_failed_tries::FailedTry;
 #[cfg(test)]
 #[path = "commands_pending_writes_json.rs"]
 pub(crate) mod json;
+#[path = "commands_pending_writes_view.rs"]
+pub(crate) mod view;
 
 pub(crate) struct QueuedUpdateRow {
     pub(crate) app_kind: String,
@@ -31,7 +31,6 @@ pub(crate) struct QueuedUpdateRow {
     pub(crate) document_id: Option<String>,
     pub(crate) container_id: Option<String>,
     pub(crate) organization_id: Option<String>,
-    pub(crate) document_kind: Option<String>,
     pub(crate) title: Option<String>,
     pub(crate) oldest_created_at: Option<String>,
     pub(crate) newest_created_at: Option<String>,
@@ -45,12 +44,9 @@ pub(crate) struct QueuedUpdateRow {
 
 pub(crate) struct PendingAttachmentRow {
     pub(crate) local_id: String,
-    pub(crate) slot_id: String,
     pub(crate) name: String,
-    pub(crate) mime_type: Option<String>,
     pub(crate) byte_length: u64,
     pub(crate) created_at: String,
-    pub(crate) requeued: bool,
     pub(crate) document_id: Option<String>,
     pub(crate) container_id: Option<String>,
     pub(crate) organization_id: Option<String>,
@@ -70,12 +66,12 @@ pub(crate) struct PendingWritesCoreResult {
     pub(crate) retained_recovery_folder_count: usize,
     pub(crate) retained_recovery_folder_ids: Vec<String>,
     pub(crate) total_count: usize,
-    pub(crate) held_places: Vec<PendingHeldPlace>,
-    pub(crate) intent_organization_ids: HashMap<String, String>,
+    pub(crate) held_places: Vec<HeldPlaceRow>,
+    pub(crate) intent_organization_ids: StringMap<String>,
     /// How the last try of an intent ended, if it is simply repeated.
-    pub(crate) intent_last_tries: HashMap<String, FailedTry>,
+    pub(crate) intent_last_tries: StringMap<FailedTry>,
     /// What has to leave a folder before it is moved, by the ID of the folder's move.
-    pub(crate) intent_leavers: HashMap<String, PendingLeaver>,
+    pub(crate) intent_leavers: StringMap<PendingLeaver>,
 }
 
 pub(crate) fn opt_text(value: Option<&str>) -> SqlValue {
@@ -87,7 +83,7 @@ pub(crate) struct WaitingWrites {
     pub(crate) queued_updates: Vec<QueuedUpdateRow>,
     pub(crate) pending_attachments: Vec<PendingAttachmentRow>,
     pub(crate) local_intents: Vec<LocalIntentRecord>,
-    held_places: Vec<PendingHeldPlace>,
+    pub(crate) held_places: Vec<HeldPlaceRow>,
     held_only_count: usize,
 }
 
@@ -212,7 +208,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
         + held_only_count;
 
     let intent_organization_ids = if local_intents.is_empty() {
-        HashMap::new()
+        StringMap::new()
     } else {
         query_intent_organizations(&mut storage)?
     };
@@ -228,9 +224,18 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
         total_count,
         held_places,
         intent_organization_ids,
-        intent_last_tries: HashMap::new(),
-        intent_leavers: HashMap::new(),
+        intent_last_tries: StringMap::new(),
+        intent_leavers: StringMap::new(),
     })
+}
+
+fn outbound_sync_failure(row: &SqlRow) -> (Option<String>, Option<String>, Option<String>) {
+    let code = sql_str(row, "sync_failure_code");
+    if code.as_deref() == Some(SyncRefusalCode::BlobBytesMissing.as_str()) {
+        return (None, None, None);
+    }
+    let msg = sql_str(row, "sync_failure_message");
+    (code, msg, sql_str(row, "sync_failure_attempted_at"))
 }
 
 /// The live folder's organization comes first. The note's own copy may be outdated,
@@ -248,7 +253,7 @@ fn query_queued_updates<H: EngineHostCallbacks>(
                       MAX(u.created_at) AS newest_created_at,
                       d.document_id, d.sync_failure_code, d.sync_failure_message,
                       d.sync_failure_attempted_at,
-                      p.container_id, p.document_kind, p.title,
+                      p.container_id, p.title,
                       COALESCE(NULLIF(c.organization_id, ''), NULLIF(p.organization_id, ''))
                         AS organization_id
                     FROM "document_history_updates" u
@@ -270,21 +275,24 @@ fn query_queued_updates<H: EngineHostCallbacks>(
     Ok(upd_res
         .rows
         .iter()
-        .map(|row| QueuedUpdateRow {
-            app_kind: sql_str(row, "app_kind").unwrap_or_default(),
-            local_id: sql_str(row, "local_id").unwrap_or_default(),
-            document_id: sql_str(row, "document_id"),
-            container_id: sql_str(row, "container_id"),
-            organization_id: sql_str(row, "organization_id"),
-            document_kind: sql_str(row, "document_kind"),
-            title: sql_str(row, "title"),
-            update_count: sql_u64(row, "update_count"),
-            oldest_created_at: sql_str(row, "oldest_created_at"),
-            newest_created_at: sql_str(row, "newest_created_at"),
-            sync_failure_code: sql_str(row, "sync_failure_code"),
-            sync_failure_message: sql_str(row, "sync_failure_message"),
-            sync_failure_attempted_at: sql_str(row, "sync_failure_attempted_at"),
-            last_try: None,
+        .map(|row| {
+            let (sync_failure_code, sync_failure_message, sync_failure_attempted_at) =
+                outbound_sync_failure(row);
+            QueuedUpdateRow {
+                app_kind: sql_str(row, "app_kind").unwrap_or_default(),
+                local_id: sql_str(row, "local_id").unwrap_or_default(),
+                document_id: sql_str(row, "document_id"),
+                container_id: sql_str(row, "container_id"),
+                organization_id: sql_str(row, "organization_id"),
+                title: sql_str(row, "title"),
+                update_count: sql_u64(row, "update_count"),
+                oldest_created_at: sql_str(row, "oldest_created_at"),
+                newest_created_at: sql_str(row, "newest_created_at"),
+                sync_failure_code,
+                sync_failure_message,
+                sync_failure_attempted_at,
+                last_try: None,
+            }
         })
         .collect())
 }
@@ -298,8 +306,8 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
     let att_res = storage
         .exec(&SqlQuery {
             sql: r#"SELECT
-                      a.local_id, a.slot_id, a.name, a.mime_type, a.byte_length,
-                      a.created_at, a.requeued, p.document_id, p.container_id, p.title,
+                      a.local_id, a.name, a.byte_length,
+                      a.created_at, p.document_id, p.container_id, p.title,
                       d.sync_failure_code, d.sync_failure_message,
                       COALESCE(NULLIF(c.organization_id, ''), NULLIF(p.organization_id, ''))
                         AS organization_id
@@ -318,22 +326,21 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
     Ok(att_res
         .rows
         .iter()
-        .map(|row| PendingAttachmentRow {
-            local_id: sql_str(row, "local_id").unwrap_or_default(),
-            slot_id: sql_str(row, "slot_id").unwrap_or_default(),
-            name: sql_str(row, "name").unwrap_or_default(),
-            mime_type: sql_str(row, "mime_type"),
-            byte_length: sql_u64(row, "byte_length"),
-            created_at: sql_str(row, "created_at").unwrap_or_default(),
-            requeued: sql_u64(row, "requeued") != 0,
-            document_id: sql_str(row, "document_id"),
-            container_id: sql_str(row, "container_id"),
-            organization_id: sql_str(row, "organization_id"),
-            title: sql_str(row, "title"),
-            sync_failure_code: None,
-            document_has_sync_failure: sql_str(row, "sync_failure_code").is_some()
-                || sql_str(row, "sync_failure_message").is_some(),
-            last_try: None,
+        .map(|row| {
+            let (code, msg, _) = outbound_sync_failure(row);
+            PendingAttachmentRow {
+                local_id: sql_str(row, "local_id").unwrap_or_default(),
+                name: sql_str(row, "name").unwrap_or_default(),
+                byte_length: sql_u64(row, "byte_length"),
+                created_at: sql_str(row, "created_at").unwrap_or_default(),
+                document_id: sql_str(row, "document_id"),
+                container_id: sql_str(row, "container_id"),
+                organization_id: sql_str(row, "organization_id"),
+                title: sql_str(row, "title"),
+                sync_failure_code: None,
+                document_has_sync_failure: code.is_some() || msg.is_some(),
+                last_try: None,
+            }
         })
         .collect())
 }
@@ -342,7 +349,7 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
 #[inline(never)]
 fn query_intent_organizations<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-) -> Result<HashMap<String, String>, (&'static str, String)> {
+) -> Result<StringMap<String>, (&'static str, String)> {
     let res = storage
         .exec(&SqlQuery {
             sql: r#"SELECT i.id, c.organization_id FROM "local_intents" i
@@ -352,11 +359,9 @@ fn query_intent_organizations<H: EngineHostCallbacks>(
             bindings: Vec::new(),
         })
         .map_err(crate::cmd_errors::repo_err)?;
-    Ok(res
-        .rows
-        .iter()
-        .filter_map(|row| Some((sql_str(row, "id")?, sql_str(row, "organization_id")?)))
-        .collect())
+    Ok(StringMap::from_pairs(res.rows.iter().filter_map(|row| {
+        Some((sql_str(row, "id")?, sql_str(row, "organization_id")?))
+    })))
 }
 
 /// Gives writes that wait behind a refused folder move that reason, unless they

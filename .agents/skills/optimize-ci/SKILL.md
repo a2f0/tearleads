@@ -13,8 +13,9 @@ not a win.
 ## Measuring
 
 `agent-tool ci timings` reads GitHub Actions through `gh` and changes nothing.
-When a repository's agent-tool pin predates the command, run
-`bunx --bun @a2f0/agent-tool@latest ci timings`.
+Run the repository's or workspace's pinned `agent-tool`; if the pin predates
+the command, update the repository's `@a2f0/agent-tool` pin first rather than
+running an unpinned `@latest` package.
 
 | Command | Shows |
 | --- | --- |

@@ -20,7 +20,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::container_metadata::{
-    CONTAINER_METADATA_APP_KIND, queue_container_metadata_fields, read_display_from_updates,
+    CONTAINER_METADATA_APP_KIND, queue_container_metadata_fields, read_display_from_storage,
 };
 use super::container_metadata_pull::pull_remote_container_metadata;
 
@@ -73,8 +73,8 @@ where
         mutation_ctx,
     )?;
 
-    if let Some(last_queued) = queued.last() {
-        return flush_queued_container_metadata(
+    let (resolved_name, resolved_icon) = if let Some(last_queued) = queued.last() {
+        flush_queued_display(
             storage,
             sync_client,
             crypto,
@@ -85,31 +85,28 @@ where
             writer_projection,
             &doc_projection,
             existing.as_ref(),
-            &queued,
             last_queued,
-            display_name,
-            icon,
             mutation_ctx,
             known_keks,
-        );
-    }
-
-    // No local queued update: pull and verify committed remote metadata first
-    // so we preserve any remote rename and never push redundant updates.
-    let (remote_name, remote_icon) = pull_remote_container_metadata(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        container_id,
-        &metadata_doc_id,
-        writer_projection,
-        &doc_projection,
-        mutation_ctx,
-        known_keks,
-    )?;
-    let need_name = remote_name.is_none();
-    let need_icon = icon.is_some() && remote_icon.is_none();
+        )?
+    } else {
+        // No local queued update: pull and verify committed remote metadata first
+        // so we preserve any remote rename and never push redundant updates.
+        pull_remote_container_metadata(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            container_id,
+            &metadata_doc_id,
+            writer_projection,
+            &doc_projection,
+            mutation_ctx,
+            known_keks,
+        )?
+    };
+    let need_name = resolved_name.is_none();
+    let need_icon = icon.is_some() && resolved_icon.is_none();
     if need_name || need_icon {
         let write_name = need_name.then_some(display_name);
         let write_icon = need_icon.then_some(icon).flatten();
@@ -135,8 +132,8 @@ where
             known_keks,
         )?;
     }
-    let final_name = remote_name.unwrap_or_else(|| display_name.to_owned());
-    let final_icon = remote_icon.or_else(|| icon.map(str::to_owned));
+    let final_name = resolved_name.unwrap_or_else(|| display_name.to_owned());
+    let final_icon = resolved_icon.or_else(|| icon.map(str::to_owned));
     upsert_committed_container_display(
         storage,
         container_id,
@@ -150,7 +147,7 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn flush_queued_container_metadata<S, H, K, C, R>(
+fn flush_queued_display<S, H, K, C, R>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
@@ -161,13 +158,10 @@ fn flush_queued_container_metadata<S, H, K, C, R>(
     writer_projection: &Value,
     doc_projection: &Value,
     existing: Option<&ContainerRecord>,
-    queued: &[DocumentHistoryUpdate],
     last_queued: &DocumentHistoryUpdate,
-    display_name: &str,
-    icon: Option<&str>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<(), SeedError>
+) -> Result<(Option<String>, Option<String>), SeedError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -175,7 +169,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (queued_name, queued_icon) = read_display_from_updates(queued)?;
+    let (queued_name, queued_icon) = read_display_from_storage(storage, container_id)?;
     let local_vv = queued_end_version_vector(last_queued);
     let had_remote_updates = push_and_require_settled(
         storage,
@@ -190,7 +184,7 @@ where
         mutation_ctx,
         known_keks,
     )?;
-    let (resolved_name, resolved_icon) = if had_remote_updates {
+    let (name, icon_val) = if had_remote_updates {
         pull_remote_container_metadata(
             storage,
             sync_client,
@@ -206,22 +200,10 @@ where
     } else {
         (queued_name, queued_icon)
     };
-    let committed_name = resolved_name
-        .or_else(|| existing.and_then(|c| c.display_name.clone()))
-        .unwrap_or_else(|| display_name.to_owned());
-    let committed_icon = resolved_icon
-        .or_else(|| existing.and_then(|c| c.icon.clone()))
-        .or_else(|| icon.map(str::to_owned));
-    upsert_committed_container_display(
-        storage,
-        container_id,
-        writer_projection,
-        &committed_name,
-        committed_icon.as_deref(),
-        &mutation_ctx.author.signer_user_id,
-        mutation_ctx.group_policies,
-        mutation_ctx.now_iso,
-    )
+    Ok((
+        name.or_else(|| existing.and_then(|c| c.display_name.clone())),
+        icon_val.or_else(|| existing.and_then(|c| c.icon.clone())),
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -275,7 +257,7 @@ where
     }
 }
 
-fn build_frontier_from_doc_projection(
+pub(super) fn build_frontier_from_doc_projection(
     document_id: &str,
     doc_projection: &Value,
     local_version_vector: Option<String>,

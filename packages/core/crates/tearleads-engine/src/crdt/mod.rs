@@ -59,17 +59,22 @@ pub struct DecodedImportBlobMeta {
     pub dependency_version_vector: String,
 }
 
+/// Boxed payload for [`EngineCrdtError::ReusedOperationId`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("Loro import reuses operation id {counter}@{peer_id} with other content")]
+pub struct ReusedOperationIdError {
+    /// Peer identifier that reused the operation ID.
+    pub peer_id: PeerID,
+    /// Reused counter value.
+    pub counter: i32,
+}
+
 /// Errors returned by Tearleads' Loro CRDT runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum EngineCrdtError {
     /// Loro refused an import because an operation ID was reused with different content.
-    #[error("Loro import reuses operation id {counter}@{peer_id} with other content")]
-    ReusedOperationId {
-        /// Peer identifier that reused the operation ID.
-        peer_id: PeerID,
-        /// Reused counter value.
-        counter: i32,
-    },
+    #[error(transparent)]
+    ReusedOperationId(Box<ReusedOperationIdError>),
     /// Import left unresolved pending dependencies in the document.
     #[error("Loro {kind:?} import left unresolved pending dependencies")]
     UnresolvedDependencies {
@@ -96,10 +101,12 @@ pub enum EngineCrdtError {
 impl From<LoroError> for EngineCrdtError {
     fn from(err: LoroError) -> Self {
         match err {
-            LoroError::UsedOpID { id } => Self::ReusedOperationId {
-                peer_id: id.peer,
-                counter: id.counter,
-            },
+            LoroError::UsedOpID { id } => {
+                Self::ReusedOperationId(Box::new(ReusedOperationIdError {
+                    peer_id: id.peer,
+                    counter: id.counter,
+                }))
+            }
             other => Self::Loro(other.to_string()),
         }
     }

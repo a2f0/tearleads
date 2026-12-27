@@ -195,6 +195,6 @@ fn version_vector_ops_reused_op_id_and_unresolved_dependencies_are_typed() {
     let conflict_bytes = export_all_updates(&w2).unwrap();
     assert!(matches!(
         import_updates(&w1, &[conflict_bytes]),
-        Err(EngineCrdtError::ReusedOperationId { peer_id: 77, .. })
+        Err(EngineCrdtError::ReusedOperationId(reused)) if reused.peer_id == 77
     ));
 }

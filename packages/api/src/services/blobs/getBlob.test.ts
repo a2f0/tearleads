@@ -1,99 +1,26 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { attachmentBindings, blobs } from "@tearleads/api-shared/schema";
-import { toFingerprint } from "@tearleads/crypto";
-import { uploadBlobObject } from "../../../test/helpers/blobObjectStore";
-import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
+import { blobs } from "@tearleads/api-shared/schema";
+import { eq } from "drizzle-orm";
+import { expectErrorInstance } from "../../../test/helpers/blobs/multipartStageFixtures";
+import { createReadableCommittedBlobFixture } from "../../../test/helpers/blobs/mutationFixtures";
 import { registerServiceUser } from "../../../test/helpers/registerServiceUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { sha256Hex } from "../../utils/sha256";
-import { GetBlobError, getBlobBytes } from "./getBlob";
-
-async function createReadableDocument(input: {
-  containerId: string;
-  createdByFingerprint: string;
-  organizationId: string;
-  signerPrivateKey: Uint8Array;
-  signerUserId: string;
-}) {
-  return createCurrentDocumentProjection({
-    containerIds: [input.containerId],
-    createdByFingerprint: input.createdByFingerprint,
-    organizationId: input.organizationId,
-    signerPrivateKey: input.signerPrivateKey,
-    signerUserId: input.signerUserId,
-  });
-}
-
-async function createCommittedBlob(input: {
-  documentId: string;
-  encryptedBytes: string;
-}) {
-  const [blob] = await db
-    .insert(blobs)
-    .values({
-      byteLength: new TextEncoder().encode(input.encryptedBytes).byteLength,
-      sha256: await sha256Hex(input.encryptedBytes),
-      storageKey: crypto.randomUUID(),
-    })
-    .returning({ id: blobs.id });
-
-  if (!blob) {
-    throw new Error("Failed to create service test blob");
-  }
-
-  await db.insert(attachmentBindings).values({
-    blobId: blob.id,
-    documentId: input.documentId,
-    slotId: "service-slot",
-  });
-
-  return blob;
-}
-
-async function expectGetBlobBytesError(
-  promise: Promise<unknown>,
-): Promise<GetBlobError> {
-  try {
-    await promise;
-  } catch (error) {
-    expect(error).toBeInstanceOf(GetBlobError);
-    return error as GetBlobError;
-  }
-
-  throw new Error("Expected getBlobBytes to fail");
-}
+import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
+import {
+  listContainerDocumentHeads,
+  listContainerDocuments,
+} from "../containers/listContainerDocuments";
+import { GetBlobError, getBlobBytes, reportMissingBlobBytes } from "./getBlob";
 
 test("getBlobBytes streams object-store blobs for readable users", async () => {
-  const { registration, user } = await registerServiceUser();
-  const document = await createReadableDocument({
-    containerId: registration.rootContainerId,
-    createdByFingerprint: await toFingerprint(user.signing.signingPublicKey),
-    organizationId: registration.organizationId,
-    signerPrivateKey: user.signing.signingPrivateKey,
-    signerUserId: registration.userId,
-  });
   const encryptedBytes = "streamed-service-blob-bytes";
-  const storageKey = `organizations/${registration.organizationId}/blob-stages/${crypto.randomUUID()}`;
-  const objectStore = createServiceTestRuntime().blobObjectStore;
-  const sha256 = await sha256Hex(encryptedBytes);
-  await uploadBlobObject(objectStore, storageKey, encryptedBytes);
-  const [blob] = await db
-    .insert(blobs)
-    .values({
-      byteLength: new TextEncoder().encode(encryptedBytes).byteLength,
-      sha256,
-      storageKey,
-    })
-    .returning({ id: blobs.id });
-  if (!blob) {
-    throw new Error("Failed to create streamed service test blob");
-  }
-  await db.insert(attachmentBindings).values({
-    blobId: blob.id,
-    documentId: document.id,
-    slotId: "streamed-service-slot",
-  });
+  const { blob, byteLength, objectStore, registration, sha256 } =
+    await createReadableCommittedBlobFixture({
+      encryptedBytes,
+      slotId: "streamed-service-slot",
+      uploadToStore: true,
+    });
   let streamRead = false;
   const runtime = {
     ...createServiceTestRuntime(),
@@ -112,9 +39,7 @@ test("getBlobBytes streams object-store blobs for readable users", async () => {
   });
 
   expect(result.blobId).toBe(blob.id);
-  expect(result.byteLength).toBe(
-    new TextEncoder().encode(encryptedBytes).byteLength,
-  );
+  expect(result.byteLength).toBe(byteLength);
   expect(result.sha256).toBe(sha256);
   await expect(new Response(result.encryptedBytes).text()).resolves.toBe(
     encryptedBytes,
@@ -123,33 +48,11 @@ test("getBlobBytes streams object-store blobs for readable users", async () => {
 });
 
 test("getBlobBytes returns object streams without buffering them", async () => {
-  const { registration, user } = await registerServiceUser();
-  const document = await createReadableDocument({
-    containerId: registration.rootContainerId,
-    createdByFingerprint: await toFingerprint(user.signing.signingPublicKey),
-    organizationId: registration.organizationId,
-    signerPrivateKey: user.signing.signingPrivateKey,
-    signerUserId: registration.userId,
-  });
-  const encryptedBytes = "lazy-streamed-service-blob";
-  const storageKey = `organizations/${registration.organizationId}/blob-stages/${crypto.randomUUID()}`;
-  const sha256 = await sha256Hex(encryptedBytes);
-  const [blob] = await db
-    .insert(blobs)
-    .values({
-      byteLength: new TextEncoder().encode(encryptedBytes).byteLength,
-      sha256,
-      storageKey,
-    })
-    .returning({ id: blobs.id });
-  if (!blob) {
-    throw new Error("Failed to create lazy streamed service test blob");
-  }
-  await db.insert(attachmentBindings).values({
-    blobId: blob.id,
-    documentId: document.id,
-    slotId: "lazy-streamed-service-slot",
-  });
+  const { blob, registration, storageKey } =
+    await createReadableCommittedBlobFixture({
+      encryptedBytes: "lazy-streamed-service-blob",
+      slotId: "lazy-streamed-service-slot",
+    });
   let pulls = 0;
   const runtime = {
     ...createServiceTestRuntime(),
@@ -192,35 +95,182 @@ test("getBlobBytes returns object streams without buffering them", async () => {
 });
 
 test("getBlobBytes reports not-found and forbidden cases", async () => {
-  const { registration, user } = await registerServiceUser();
-  const other = await registerServiceUser();
-  const document = await createReadableDocument({
-    containerId: registration.rootContainerId,
-    createdByFingerprint: await toFingerprint(user.signing.signingPublicKey),
-    organizationId: registration.organizationId,
-    signerPrivateKey: user.signing.signingPrivateKey,
-    signerUserId: registration.userId,
-  });
-  const blob = await createCommittedBlob({
-    documentId: document.id,
+  const { blob, registration } = await createReadableCommittedBlobFixture({
     encryptedBytes: "private-service-blob-bytes",
+    slotId: "service-slot",
   });
+  const other = await registerServiceUser();
 
-  const missing = await expectGetBlobBytesError(
+  const missing = await expectErrorInstance(
     getBlobBytes(createServiceTestRuntime(), {
       blobId: crypto.randomUUID(),
       userId: registration.userId,
     }),
+    GetBlobError,
+    "getBlobBytes",
   );
   expect(missing.status).toBe(404);
   expect(missing.message).toBe("Blob not found");
 
-  const forbidden = await expectGetBlobBytesError(
+  const forbidden = await expectErrorInstance(
     getBlobBytes(createServiceTestRuntime(), {
       blobId: blob.id,
       userId: other.registration.userId,
     }),
+    GetBlobError,
+    "getBlobBytes",
   );
   expect(forbidden.status).toBe(403);
   expect(forbidden.message).toBe("Forbidden");
+});
+
+function createToggleableBlobRuntime(
+  objectStore: Awaited<
+    ReturnType<typeof createReadableCommittedBlobFixture>
+  >["objectStore"],
+  isBytesAbsent: () => boolean,
+) {
+  const published: PublishedRealtimeEvent[] = [];
+  const baseRuntime = createServiceTestRuntime();
+  const runtime = {
+    ...baseRuntime,
+    blobObjectStore: {
+      ...objectStore,
+      getObjectStream: async (key: string) =>
+        isBytesAbsent() ? null : objectStore.getObjectStream(key),
+    },
+    eventPublisher: {
+      ...baseRuntime.eventPublisher,
+      publish: async (event: PublishedRealtimeEvent) => {
+        published.push(event);
+      },
+    },
+  };
+  return { published, runtime };
+}
+
+test("getBlobBytes codes missing bytes, marks repair wakeup, and clears on restored bytes", async () => {
+  const { blob, document, objectStore, registration } =
+    await createReadableCommittedBlobFixture({
+      encryptedBytes: "missing-service-blob-bytes",
+      slotId: "missing-service-slot",
+      uploadToStore: true,
+    });
+  let bytesAbsent = true;
+  const { published, runtime } = createToggleableBlobRuntime(
+    objectStore,
+    () => bytesAbsent,
+  );
+
+  const missingBytes = await expectErrorInstance(
+    getBlobBytes(runtime, {
+      blobId: blob.id,
+      userId: registration.userId,
+    }),
+    GetBlobError,
+    "getBlobBytes",
+  );
+  expect(missingBytes.status).toBe(409);
+  expect(missingBytes.code).toBe("blob_bytes_missing");
+  expect(missingBytes.message).toBe("Blob bytes not found");
+
+  expect(published).toEqual([
+    {
+      attachmentRepair: true,
+      containerIds: [registration.rootContainerId],
+      containerPaths: {
+        [registration.rootContainerId]: [registration.rootContainerId],
+      },
+      documentId: document.id,
+      type: "document_update_created",
+    },
+  ]);
+
+  const listed = await listContainerDocuments(
+    runtime,
+    registration.rootContainerId,
+    registration.userId,
+  );
+  expect(
+    listed.items.find((d) => d.id === document.id)?.hasMissingBlobBytes,
+  ).toBe(true);
+  const heads = await listContainerDocumentHeads(
+    runtime,
+    registration.rootContainerId,
+    registration.userId,
+  );
+  expect(
+    heads.heads.find((d) => d.id === document.id)?.hasMissingBlobBytes,
+  ).toBe(true);
+
+  // Repeat missing-bytes reads within the throttle window do not storm wakeups.
+  await expectErrorInstance(
+    getBlobBytes(runtime, { blobId: blob.id, userId: registration.userId }),
+    GetBlobError,
+    "getBlobBytes",
+  );
+  expect(published).toHaveLength(1);
+
+  // Once bytes are observable again, reading clears `bytesMissingAt`.
+  bytesAbsent = false;
+  const restored = await getBlobBytes(runtime, {
+    blobId: blob.id,
+    userId: registration.userId,
+  });
+  await restored.encryptedBytes.cancel();
+  const [blobRow] = await db
+    .select({ bytesMissingAt: blobs.bytesMissingAt })
+    .from(blobs)
+    .where(eq(blobs.id, blob.id));
+  expect(blobRow?.bytesMissingAt).toBeNull();
+});
+
+test("reportMissingBlobBytes verifies object-store absence before marking", async () => {
+  const { blob, document, objectStore, registration } =
+    await createReadableCommittedBlobFixture({
+      encryptedBytes: "report-missing-blob-bytes",
+      slotId: "report-missing-slot",
+      uploadToStore: true,
+    });
+  const other = await registerServiceUser();
+  let bytesAbsent = false;
+  const { published, runtime } = createToggleableBlobRuntime(
+    objectStore,
+    () => bytesAbsent,
+  );
+
+  // Unauthorized callers are rejected before touching object storage.
+  const forbidden = await expectErrorInstance(
+    reportMissingBlobBytes(runtime, {
+      blobId: blob.id,
+      userId: other.registration.userId,
+    }),
+    GetBlobError,
+    "reportMissingBlobBytes",
+  );
+  expect(forbidden.status).toBe(403);
+
+  // Spoofed report while bytes exist does not mark the blob or publish a wakeup.
+  expect(
+    await reportMissingBlobBytes(runtime, {
+      blobId: blob.id,
+      userId: registration.userId,
+    }),
+  ).toEqual({ blobId: blob.id, bytesMissing: false });
+  expect(published).toHaveLength(0);
+
+  // Real absence verifies and publishes the repair wakeup.
+  bytesAbsent = true;
+  expect(
+    await reportMissingBlobBytes(runtime, {
+      blobId: blob.id,
+      userId: registration.userId,
+    }),
+  ).toEqual({ blobId: blob.id, bytesMissing: true });
+  expect(published).toHaveLength(1);
+  expect(published[0]).toMatchObject({
+    attachmentRepair: true,
+    documentId: document.id,
+    type: "document_update_created",
+  });
 });

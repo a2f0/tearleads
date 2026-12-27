@@ -59,7 +59,7 @@ pub(crate) fn fetch_organization_memberships<H: HttpPort + ?Sized, K: ClockPort 
 ) -> Result<Vec<OrganizationMembership>, CliError> {
     let body = match client.get_json("/organization-memberships", true) {
         Ok(val) => val,
-        Err(SyncError::HttpStatus { status: 404, .. }) => {
+        Err(SyncError::HttpStatus(http)) if http.status == 404 => {
             client.get_json("/organizations", true)?
         }
         Err(err) => return Err(err.into()),
@@ -442,18 +442,26 @@ where
         client,
         &req,
         |storage, client, bundle| -> Result<_, PolicySyncStepError> {
-            resolve_policy_bundle_signer_chains(session, storage, client, bundle, now_iso)
-                .map_err(PolicySyncStepError::ResolveSigner)?;
+            resolve_policy_bundle_signer_chains(
+                session,
+                storage,
+                client,
+                organization_id,
+                bundle,
+                now_iso,
+            )
+            .map_err(PolicySyncStepError::ResolveSigner)?;
             session
                 .executor
-                .resolve_policy_signers_for_bundle(bundle)
+                .resolve_policy_signers_for_bundle_in(Some(organization_id), bundle)
                 .map_err(|err| PolicySyncStepError::ResolveSigner(CliError::from(err)))
         },
     ) {
         Ok(outcome) => Ok(Some(outcome)),
-        Err(PolicySyncStepError::PolicyFetch(SyncError::HttpStatus { status: 404, .. }))
-            if get_current_principal_policy_bundle(storage, principal_type, principal_id)?
-                .is_none() =>
+        Err(PolicySyncStepError::PolicyFetch(SyncError::HttpStatus(http)))
+            if http.status == 404
+                && get_current_principal_policy_bundle(storage, principal_type, principal_id)?
+                    .is_none() =>
         {
             Ok(None)
         }
@@ -466,6 +474,7 @@ fn resolve_policy_bundle_signer_chains<S, H, K>(
     session: &mut CliSyncSession,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
+    organization_id: &str,
     bundle: &Value,
     now_iso: &str,
 ) -> Result<(), CliError>
@@ -475,7 +484,14 @@ where
     K: ClockPort + ?Sized,
 {
     for (uid, did) in collect_policy_bundle_signer_refs(bundle) {
-        session.ensure_signer_chain_current(storage, client, &uid, &did, now_iso)?;
+        session.ensure_signer_chain_current(
+            storage,
+            client,
+            organization_id,
+            &uid,
+            &did,
+            now_iso,
+        )?;
     }
     Ok(())
 }

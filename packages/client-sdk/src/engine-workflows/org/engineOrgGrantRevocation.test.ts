@@ -60,6 +60,14 @@ function setupEnv() {
     client: {} as EngineClient,
     credentials: { author: AUTHOR },
     journalScope: {},
+    openRoot: {
+      identity: {
+        encapsulationKeyPair: null,
+        signingFingerprint: null,
+        signingKeyPair: null,
+      },
+      isCurrent: () => true,
+    },
     organizationId: "org-1",
     readModelCursor: "cursor-1",
     tearleads,

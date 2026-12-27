@@ -1,11 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import {
+  createRealTempDir,
+  REPO_ROOT,
+  removeDir,
+  runCapturedProcess,
+  writeExecutable,
+  writeLoggingShims,
+} from "./support/shellScriptTestKit";
 
 const runMaestroTestsScript = resolve(
-  import.meta.dir,
-  "../../../scripts/testing/runMaestroTests.sh",
+  REPO_ROOT,
+  "scripts/testing/runMaestroTests.sh",
 );
 
 const bootedUdid = "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD";
@@ -29,28 +35,14 @@ function environmentValue(name: string) {
 }
 
 beforeAll(async () => {
-  shimDirectory = await mkdtemp(resolve(tmpdir(), "tearleads-maestro-shims-"));
-  const loggingStubs = [
-    "maestro",
-    "bun",
-    "bunx",
-    "xcodebuild",
-    "gradle",
-    "java",
-  ];
-  for (const stub of loggingStubs) {
-    const stubPath = resolve(shimDirectory, stub);
-    await Bun.write(
-      stubPath,
-      ["#!/bin/sh", `printf '${stub}:%s\\n' "$*" >> "$MAESTRO_TEST_LOG"`].join(
-        "\n",
-      ),
-    );
-    await chmod(stubPath, 0o755);
-  }
-  const xcrunStub = resolve(shimDirectory, "xcrun");
-  await Bun.write(
-    xcrunStub,
+  shimDirectory = await createRealTempDir("tearleads-maestro-shims-");
+  await writeLoggingShims(
+    shimDirectory,
+    ["maestro", "bun", "bunx", "xcodebuild", "gradle", "java"],
+    "MAESTRO_TEST_LOG",
+  );
+  await writeExecutable(
+    resolve(shimDirectory, "xcrun"),
     [
       "#!/bin/sh",
       'printf \'xcrun:%s\\n\' "$*" >> "$MAESTRO_TEST_LOG"',
@@ -61,10 +53,8 @@ beforeAll(async () => {
       "fi",
     ].join("\n"),
   );
-  await chmod(xcrunStub, 0o755);
-  const adbStub = resolve(shimDirectory, "adb");
-  await Bun.write(
-    adbStub,
+  await writeExecutable(
+    resolve(shimDirectory, "adb"),
     [
       "#!/bin/sh",
       'printf \'adb[%s]:%s\\n\' "$ANDROID_SERIAL" "$*" >> "$MAESTRO_TEST_LOG"',
@@ -73,11 +63,10 @@ beforeAll(async () => {
       "fi",
     ].join("\n"),
   );
-  await chmod(adbStub, 0o755);
 });
 
 afterAll(async () => {
-  await rm(shimDirectory, { recursive: true, force: true });
+  await removeDir(shimDirectory);
 });
 
 async function runScript(options: {
@@ -86,37 +75,42 @@ async function runScript(options: {
   adbDevices?: string;
   iosSimulator?: string;
 }) {
-  const logPath = resolve(
-    await mkdtemp(resolve(tmpdir(), "tearleads-maestro-log-")),
-    "invocations.log",
-  );
+  const logDir = await createRealTempDir("tearleads-maestro-log-");
+  const logPath = resolve(logDir, "invocations.log");
   await Bun.write(logPath, "");
-  const env: Record<string, string | undefined> = {
-    ...process.env,
-    PATH: `${shimDirectory}:${environmentValue("PATH") ?? ""}`,
-    MAESTRO_TEST_LOG: logPath,
-    SHIM_SIMCTL_BOOTED: options.booted ?? "== Devices ==",
-    SHIM_SIMCTL_AVAILABLE: availableDevices,
-    SHIM_ADB_DEVICES: options.adbDevices ?? "",
-    MAESTRO_IOS_SIMULATOR: options.iosSimulator,
-    JAVA_HOME: undefined,
-  };
-  const child = Bun.spawn(["sh", runMaestroTestsScript, options.platform], {
-    env,
-    stderr: "pipe",
-    stdout: "ignore",
-  });
-  const [exitCode, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stderr).text(),
-  ]);
-  const log = await Bun.file(logPath).text();
-  await rm(resolve(logPath, ".."), { recursive: true, force: true });
-  return { exitCode, stderr, log };
+  try {
+    const { exitCode, stderr } = await runCapturedProcess(
+      ["sh", runMaestroTestsScript, options.platform],
+      {
+        env: {
+          ...process.env,
+          PATH: `${shimDirectory}:${environmentValue("PATH") ?? ""}`,
+          MAESTRO_TEST_LOG: logPath,
+          SHIM_SIMCTL_BOOTED: options.booted ?? "== Devices ==",
+          SHIM_SIMCTL_AVAILABLE: availableDevices,
+          SHIM_ADB_DEVICES: options.adbDevices ?? "",
+          MAESTRO_IOS_SIMULATOR: options.iosSimulator,
+          JAVA_HOME: undefined,
+        },
+        ignoreStdout: true,
+      },
+    );
+    const log = await Bun.file(logPath).text();
+    return { exitCode, stderr, log };
+  } finally {
+    await removeDir(logDir);
+  }
 }
 
 function maestroLines(log: string) {
   return log.split("\n").filter((line) => line.startsWith("maestro:"));
+}
+
+function expectedIosFlows(udid: string) {
+  return [
+    `maestro:--platform ios --device ${udid} test maestro/first-identity-offline.yaml`,
+    `maestro:--platform ios --device ${udid} test maestro/offline-second-identity.yaml`,
+  ];
 }
 
 test("an explicit iOS selector wins over a booted simulator", async () => {
@@ -128,10 +122,7 @@ test("an explicit iOS selector wins over a booted simulator", async () => {
   expect(exitCode, stderr).toBe(0);
   expect(log).toContain(`xcrun:simctl bootstatus ${iphone16ProUdid} -b`);
   expect(log).toContain(`xcrun:simctl install ${iphone16ProUdid}`);
-  expect(maestroLines(log)).toEqual([
-    `maestro:--platform ios --device ${iphone16ProUdid} test maestro/first-identity-offline.yaml`,
-    `maestro:--platform ios --device ${iphone16ProUdid} test maestro/offline-second-identity.yaml`,
-  ]);
+  expect(maestroLines(log)).toEqual(expectedIosFlows(iphone16ProUdid));
 });
 
 test("without a selector a booted simulator is reused", async () => {
@@ -140,20 +131,14 @@ test("without a selector a booted simulator is reused", async () => {
     booted: `-- iOS 18.5 --\n    iPhone 16 (${bootedUdid}) (Booted)`,
   });
   expect(exitCode, stderr).toBe(0);
-  expect(maestroLines(log)).toEqual([
-    `maestro:--platform ios --device ${bootedUdid} test maestro/first-identity-offline.yaml`,
-    `maestro:--platform ios --device ${bootedUdid} test maestro/offline-second-identity.yaml`,
-  ]);
+  expect(maestroLines(log)).toEqual(expectedIosFlows(bootedUdid));
 });
 
 test("with nothing booted the newest iPhone 16 runtime is used", async () => {
   const { exitCode, stderr, log } = await runScript({ platform: "ios" });
   expect(exitCode, stderr).toBe(0);
   expect(log).toContain(`xcrun:simctl bootstatus ${newIphone16Udid} -b`);
-  expect(maestroLines(log)).toEqual([
-    `maestro:--platform ios --device ${newIphone16Udid} test maestro/first-identity-offline.yaml`,
-    `maestro:--platform ios --device ${newIphone16Udid} test maestro/offline-second-identity.yaml`,
-  ]);
+  expect(maestroLines(log)).toEqual(expectedIosFlows(newIphone16Udid));
 });
 
 test("an unknown iOS selector fails before running flows", async () => {
@@ -174,10 +159,7 @@ test("a booted non-iOS simulator is never selected", async () => {
   });
   expect(exitCode, stderr).toBe(0);
   expect(log).not.toContain(watchUdid);
-  expect(maestroLines(log)).toEqual([
-    `maestro:--platform ios --device ${newIphone16Udid} test maestro/first-identity-offline.yaml`,
-    `maestro:--platform ios --device ${newIphone16Udid} test maestro/offline-second-identity.yaml`,
-  ]);
+  expect(maestroLines(log)).toEqual(expectedIosFlows(newIphone16Udid));
 });
 
 test("android refuses to run against a physical device", async () => {

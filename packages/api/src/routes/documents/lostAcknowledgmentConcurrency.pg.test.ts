@@ -1,77 +1,36 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import {
-  documentContentWriteHeaders,
-  documentUpdates,
-} from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
+import { documentContentWriteHeaders } from "@tearleads/api-shared/schema";
 import { isDocumentSyncResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { DOCUMENT_CONCURRENCY_TIMEOUT_MS } from "../../../test/helpers/documents/concurrencyFixtures";
+import {
+  listStoredDocumentUpdateIds,
+  postDocumentRoute,
+} from "../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import {
-  holdAccessManifestHeadForUpdate,
-  waitForPostgresLockWait,
-} from "../../../test/helpers/postgresConcurrency";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
-
-const concurrencyTimeoutMs = 30_000;
+import { registeredRootDocument } from "../../../test/helpers/keyingWriterProjectionKit";
+import { queueBehindAccessManifestHead } from "../../../test/helpers/postgresConcurrency";
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a retry racing a lost sync acknowledgment commits idempotently",
   async () => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
-    const created = await createDocument({ owner, root });
+    const { created, owner, root } = await registeredRootDocument();
     const { request, updateId } = await createSignedDocumentSyncRequest({
       created,
       owner,
       root,
     });
 
-    const headLock = await holdAccessManifestHeadForUpdate({
+    const responses = await queueBehindAccessManifestHead({
       objectId: created.id,
       objectKind: "document",
+      requests: [
+        () => postDocumentRoute(owner.token, created.id, "sync", request),
+        () => postDocumentRoute(owner.token, created.id, "sync", request),
+      ],
     });
-    const contenders: Promise<Response>[] = [];
-    let synchronizationError: unknown;
-    try {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        contenders.push(
-          Promise.resolve(
-            routeApp.request(`/documents/${created.id}/sync`, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${owner.token}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(request),
-            }),
-          ),
-        );
-        await waitForPostgresLockWait({
-          blockerPid: headLock.backendPid,
-          minimumWaiters: attempt + 1,
-          queryFragment: "access_manifest_heads",
-        });
-      }
-    } catch (error) {
-      synchronizationError = error;
-    } finally {
-      await headLock.release();
-    }
 
-    const responses = await Promise.all(contenders);
-    if (synchronizationError) {
-      throw synchronizationError;
-    }
     expect(responses).toHaveLength(2);
     for (const response of responses) {
       expect(response.status).toBe(200);
@@ -84,17 +43,14 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     }
 
     const [storedUpdates, writeHeaders] = await Promise.all([
-      db
-        .select({ id: documentUpdates.id })
-        .from(documentUpdates)
-        .where(eq(documentUpdates.documentId, created.id)),
+      listStoredDocumentUpdateIds(created.id),
       db
         .select({ updateId: documentContentWriteHeaders.updateId })
         .from(documentContentWriteHeaders)
         .where(eq(documentContentWriteHeaders.documentId, created.id)),
     ]);
-    expect(storedUpdates).toEqual([{ id: updateId }]);
+    expect(storedUpdates).toEqual([updateId]);
     expect(writeHeaders).toEqual([{ updateId }]);
   },
-  concurrencyTimeoutMs,
+  DOCUMENT_CONCURRENCY_TIMEOUT_MS,
 );

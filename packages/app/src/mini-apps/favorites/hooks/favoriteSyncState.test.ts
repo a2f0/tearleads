@@ -55,8 +55,10 @@ test("a note with unsent work says what waits", () => {
 
 test("a refusal shows whichever id the queue has for the note", () => {
   const refusal = {
+    category: "access-lost",
     operations: [
       operation({
+        category: "access-lost",
         kind: "move",
         lastError: "refused",
         refusalCode: "write_access_denied",
@@ -66,6 +68,7 @@ test("a refusal shows whichever id the queue has for the note", () => {
     status: "blocked",
   } as const;
   const blocked = {
+    category: "access-lost",
     lastError: "refused",
     refusalCode: "write_access_denied",
     status: "blocked",
@@ -85,8 +88,10 @@ test("a refusal shows whichever id the queue has for the note", () => {
 
 test("a note's own refusal comes before a folder move that it waits for", () => {
   const waiting = queued({
+    category: "waiting",
     operations: [
       operation({
+        category: "waiting",
         lastError: "the folder's move",
         refusalCode: "folder_move_refused",
       }),
@@ -94,9 +99,14 @@ test("a note's own refusal comes before a folder move that it waits for", () => 
     primaryRefusalCode: "folder_move_refused",
   });
   const own = queued({
+    category: "access-lost",
     localId: "document-remote-id",
     operations: [
-      operation({ kind: "move", refusalCode: "move_access_denied" }),
+      operation({
+        category: "access-lost",
+        kind: "move",
+        refusalCode: "move_access_denied",
+      }),
     ],
     primaryRefusalCode: "move_access_denied",
     status: "blocked",
@@ -108,11 +118,13 @@ test("a note's own refusal comes before a folder move that it waits for", () => 
   ]) {
     // The badge shows an error in place of the reason, so none may be left over.
     expect(stateOf(queue)).toMatchObject({
+      category: "access-lost",
       lastError: null,
       refusalCode: "move_access_denied",
     });
   }
   expect(stateOf([waiting])).toMatchObject({
+    category: "waiting",
     lastError: "the folder's move",
     refusalCode: "folder_move_refused",
   });

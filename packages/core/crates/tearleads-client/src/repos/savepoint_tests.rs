@@ -34,8 +34,9 @@ fn run_in_savepoint_surfaces_rollback_failure() {
     });
     assert!(matches!(
         result,
-        Err(RepoError::SavepointRollbackFailed { inner, rollback: PortError::Unavailable(msg) })
-            if inner.contains("boom") && msg == "disk full"
+        Err(RepoError::SavepointRollbackFailed(err))
+            if err.inner.contains("boom")
+                && matches!(&err.rollback, PortError::Unavailable(msg) if msg == "disk full")
     ));
 }
 
@@ -71,7 +72,8 @@ fn run_in_savepoint_handles_release_failure_and_nested_rollback() {
     let r2: Result<(), RepoError> = run_in_savepoint(&mut s2, "rel_sp", |_| Ok(()));
     assert!(matches!(
         r2,
-        Err(RepoError::SavepointRollbackFailed { inner, rollback: PortError::Unavailable(msg) })
-            if inner.contains("busy on release") && msg == "disk full"
+        Err(RepoError::SavepointRollbackFailed(err))
+            if err.inner.contains("busy on release")
+                && matches!(&err.rollback, PortError::Unavailable(msg) if msg == "disk full")
     ));
 }

@@ -1,0 +1,213 @@
+//! Blocking runners for resumable sync step machines over [`SyncHttpClient`].
+
+use tearleads_client::ports::{
+    BulkCryptoPort, ClockPort, HttpPort, HttpRequest, HttpResponse, PortError, RngPort, StoragePort,
+};
+
+use crate::blobs::{BlobByteSource, BlobError, BlobStorePort};
+
+use super::super::SyncError;
+use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::http::SyncHttpClient;
+use super::super::projections_citations::HeldProjectionCitations;
+use super::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
+
+type BlockingPorts<S, C, R> = ConcreteStepPorts<S, C, R>;
+type StepAdvance<'a, S, C, R> = dyn FnMut(
+        &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
+        Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError>
+    + 'a;
+
+struct BlobStoreRef<'a, B: BlobStorePort + ?Sized>(&'a mut B);
+impl<B: BlobStorePort + ?Sized> BlobStorePort for BlobStoreRef<'_, B> {
+    fn read_blob(&mut self, key: &str) -> Result<Option<Vec<u8>>, BlobError> {
+        self.0.read_blob(key)
+    }
+    fn write_blob(&mut self, key: &str, bytes: &[u8]) -> Result<(), BlobError> {
+        self.0.write_blob(key, bytes)
+    }
+    fn delete_blob(&mut self, key: &str) -> Result<(), BlobError> {
+        self.0.delete_blob(key)
+    }
+    fn open_byte_source(
+        &mut self,
+        key: &str,
+    ) -> Result<Option<Box<dyn BlobByteSource>>, BlobError> {
+        self.0.open_byte_source(key)
+    }
+    fn write_byte_source(&mut self, key: &str, src: &dyn BlobByteSource) -> Result<(), BlobError> {
+        self.0.write_byte_source(key, src)
+    }
+}
+
+/// Drives any resumable sync step machine synchronously over a blocking
+/// [`SyncHttpClient`] without a local blob store.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sync) fn run_step_machine_blocking<T, S, H, C, K, R, F>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    now_iso: &str,
+    advance: F,
+) -> Result<T, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    F: FnMut(
+        &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
+        Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<T>, SyncError>,
+{
+    run_step_machine_inner(
+        exec,
+        storage,
+        None,
+        client,
+        crypto,
+        rng,
+        held_citations,
+        now_iso,
+        advance,
+    )
+}
+
+/// Drives any resumable sync step machine synchronously over a blocking
+/// [`SyncHttpClient`] with an attached [`BlobStorePort`].
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sync) fn run_step_machine_blocking_with_blobs<T, S, H, B, C, K, R, F>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    blob_store: &mut B,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    now_iso: &str,
+    advance: F,
+) -> Result<T, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    F: FnMut(
+        &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
+        Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<T>, SyncError>,
+{
+    let mut blob_ref = BlobStoreRef(blob_store);
+    run_step_machine_inner(
+        exec,
+        storage,
+        Some(&mut blob_ref as &mut dyn BlobStorePort),
+        client,
+        crypto,
+        rng,
+        held_citations,
+        now_iso,
+        advance,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_step_machine_inner<T, S, H, C, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    blob_store: Option<&mut dyn BlobStorePort>,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    now_iso: &str,
+    mut advance: impl FnMut(
+        &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
+        Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<T>, SyncError>,
+) -> Result<T, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let mut output: Option<T> = None;
+    run_step_machine_loop(
+        exec,
+        storage,
+        blob_store,
+        client,
+        crypto,
+        rng,
+        held_citations,
+        now_iso,
+        &mut |deps, incoming| match advance(deps, incoming)? {
+            SyncStepProgress::NeedHttp(req) => Ok(Some(req)),
+            SyncStepProgress::Done(val) => {
+                output = Some(val);
+                Ok(None)
+            }
+        },
+    )?;
+    output.ok_or_else(|| SyncError::protocol("step machine exited without output"))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn run_step_machine_loop<S, H, C, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    mut blob_store: Option<&mut dyn BlobStorePort>,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    now_iso: &str,
+    step: &mut StepAdvance<'_, S, C, R>,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let api_origin = client.api_origin().to_owned();
+    let bearer_token = client.session().map(|s| s.token.clone());
+    let mut incoming: Option<Result<HttpResponse, PortError>> = None;
+    loop {
+        let env = StepHttpEnv {
+            api_origin: &api_origin,
+            bearer_token: bearer_token.as_deref(),
+            now_ms: client.answered_at_ms(),
+            now_iso,
+        };
+        let next = {
+            let mut blob_ref = blob_store.as_deref_mut().map(BlobStoreRef);
+            let mut deps = StepRuntimeDeps::<BlockingPorts<S, C, R>> {
+                exec,
+                storage,
+                blob_store: blob_ref.as_mut().map(|b| b as &mut dyn BlobStorePort),
+                crypto,
+                rng,
+                held_citations,
+                editing_sessions: None,
+                env,
+            };
+            step(&mut deps, incoming.take())?
+        };
+        match next {
+            Some(request) => incoming = Some(client.send_step_http_request(&request)?),
+            None => return Ok(()),
+        }
+    }
+}

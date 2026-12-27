@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { isOrganizationReadModelResponse } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  loadOrganizationReadModelDelta,
+  loadOrganizationReadModelSnapshot,
+} from "../../../test/helpers/organizationReadModel";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import { appendOrganizationReadModelChangeInTransaction } from "../../workflows/organizations/readModelChanges";
 import {
@@ -14,32 +15,14 @@ import {
   encodeOrganizationReadModelCursor,
 } from "../../workflows/organizations/readModelCursor";
 
-async function registeredActor() {
-  const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const [row] = await db
-    .select({ organizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, actor.userId));
-  invariant(row, "expected registered user row");
-  return { actor, organizationId: row.organizationId };
-}
-
-function readModelPath(organizationId: string, cursor?: string): string {
-  const path = `/organizations/${organizationId}/read-model`;
-  return cursor === undefined
-    ? path
-    : `${path}?${new URLSearchParams({ cursor }).toString()}`;
-}
-
 test("an ahead organization read-model cursor requests a reset snapshot", async () => {
-  const { actor, organizationId } = await registeredActor();
+  const actor = createTestUser();
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
+  const query = new URLSearchParams({
+    cursor: encodeOrganizationReadModelCursor(organizationId, 99n),
+  }).toString();
   const response = await routeApp.request(
-    readModelPath(
-      organizationId,
-      encodeOrganizationReadModelCursor(organizationId, 99n),
-    ),
+    `/organizations/${organizationId}/read-model?${query}`,
     { headers: { Authorization: `Bearer ${actor.token}` } },
   );
   const body = await response.json();
@@ -52,15 +35,11 @@ test("an ahead organization read-model cursor requests a reset snapshot", async 
 });
 
 test("an old organization read-model cursor replays only the lanes stamped after it", async () => {
-  const { actor, organizationId } = await registeredActor();
-  const initialResponse = await routeApp.request(
-    readModelPath(organizationId),
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  const initial = await initialResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(initial),
-    "expected initial organization read model",
+  const actor = createTestUser();
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
+  const initial = await loadOrganizationReadModelSnapshot(
+    actor,
+    organizationId,
   );
   const initialCursor = decodeOrganizationReadModelCursor(
     initial.nextCursor,
@@ -76,31 +55,20 @@ test("an old organization read-model cursor replays only the lanes stamped after
   });
 
   // No retention window exists: any cursor at or below the head is a delta.
-  const replayResponse = await routeApp.request(
-    readModelPath(organizationId, initial.nextCursor),
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  const replay = await replayResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(replay) && replay.mode === "delta",
-    "expected old-cursor delta",
+  const replay = await loadOrganizationReadModelDelta(
+    actor,
+    organizationId,
+    initial.nextCursor,
   );
   expect(Object.keys(replay.lanes)).toEqual(["directory"]);
   expect(
     decodeOrganizationReadModelCursor(replay.nextCursor, organizationId),
   ).toBe(initialCursor + 3n);
 
-  const lastChangeResponse = await routeApp.request(
-    readModelPath(
-      organizationId,
-      encodeOrganizationReadModelCursor(organizationId, initialCursor + 2n),
-    ),
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  const lastChange = await lastChangeResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(lastChange) && lastChange.mode === "delta",
-    "expected last-change delta",
+  const lastChange = await loadOrganizationReadModelDelta(
+    actor,
+    organizationId,
+    encodeOrganizationReadModelCursor(organizationId, initialCursor + 2n),
   );
   expect(lastChange.lanes.directory).toEqual(replay.lanes.directory);
 });

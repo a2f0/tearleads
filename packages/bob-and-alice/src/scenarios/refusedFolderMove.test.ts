@@ -15,9 +15,11 @@ afterEach(() => {
 });
 
 /** Alice's first device, with the folders Plans and Archive. */
-async function setUpFolders() {
+async function setUpFolders(persistentAlice = false) {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", {
+    persistent: persistentAlice,
+  });
   const [laptop] = alice.devices;
   if (!laptop) throw new Error("Expected Alice's laptop");
   const root = world.root(alice);
@@ -78,11 +80,11 @@ async function parentOf(device: Device, folderId: string) {
  * Bob, offline, moves a folder that Alice has meanwhile made read-only for
  * him. The move is refused once he is back, and stays parked.
  */
-async function refusedMove() {
+async function refusedMove(persistentBob = false) {
   const scenario = await World.create();
   world = scenario;
   const alice = await scenario.register("alice");
-  const bob = await scenario.register("bob");
+  const bob = await scenario.register("bob", { persistent: persistentBob });
   await scenario.addToOrganization(alice, bob);
   const editors = await scenario.createGroup(alice, "Editors");
   await scenario.addToGroup(alice, editors, bob);
@@ -143,7 +145,7 @@ test("Recovery lists a folder whose destination was deleted for good", async () 
 }, 240_000);
 
 test("a folder with a waiting move and unsent text survives when its destination is deleted for good", async () => {
-  const { alice, archive, laptop, plans, world } = await setUpFolders();
+  const { alice, archive, laptop, plans, world } = await setUpFolders(true);
   const root = world.root(alice);
   const note = await world.createDocument(alice, plans, "Before move");
   const phone = await world.newDevice(alice);
@@ -254,7 +256,7 @@ test("a refused folder move lands once the access is back", async () => {
 }, 240_000);
 
 test("a refused folder move is tried once a launch and once a retry", async () => {
-  const { archive, bob, device, scenario, work } = await refusedMove();
+  const { archive, bob, device, scenario, work } = await refusedMove(true);
   const beforeRestart = device.transport.history.length;
   const relaunched = await scenario.restartDevice(bob, device);
   const sinceRestart =

@@ -200,11 +200,11 @@ fn decode_partial_range(row: &SqlRow) -> Result<Option<PartialVersionRange>, Rep
             start_version_vector,
             end_version_vector,
         })),
-        _ => Err(RepoError::CorruptRow {
-            table: "document_history_updates",
-            column: "partial_start_version_vector",
-            detail: "partially populated partial version vector bounds".to_owned(),
-        }),
+        _ => Err(RepoError::corrupt_row(
+            "document_history_updates",
+            "partial_start_version_vector",
+            "partially populated partial version vector bounds".to_owned(),
+        )),
     }
 }
 
@@ -214,11 +214,11 @@ pub(crate) fn decode_history_update(row: &SqlRow) -> Result<DocumentHistoryUpdat
     let partial = decode_partial_range(row)?;
     let rekey_count = req_i64(row, "document_history_updates", "rekey_count")?;
     if rekey_count < 0 {
-        return Err(RepoError::CorruptRow {
-            table: "document_history_updates",
-            column: "rekey_count",
-            detail: format!("negative rekey_count {rekey_count}"),
-        });
+        return Err(RepoError::corrupt_row(
+            "document_history_updates",
+            "rekey_count",
+            format!("negative rekey_count {rekey_count}"),
+        ));
     }
     let state = match (raw_origin.as_str(), update_id, partial) {
         ("local", None, None) => HistoryUpdateState::SettledTail {
@@ -240,11 +240,11 @@ pub(crate) fn decode_history_update(row: &SqlRow) -> Result<DocumentHistoryUpdat
             rekey_count,
         },
         _ => {
-            return Err(RepoError::CorruptRow {
-                table: "document_history_updates",
-                column: "origin",
-                detail: format!("invalid origin/queue state for origin {raw_origin:?}"),
-            });
+            return Err(RepoError::corrupt_row(
+                "document_history_updates",
+                "origin",
+                format!("invalid origin/queue state for origin {raw_origin:?}"),
+            ));
         }
     };
     let mut r = super::RowReader::new(row, "document_history_updates");

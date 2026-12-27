@@ -70,6 +70,10 @@ message GetOrganizationRootRequest {
   string organization_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   // Set for the user's own organization: only a root that this user signed counts.
   optional string owner_user_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  // Optional base64 ML-DSA-87 root signing public key of the unlocked local identity.
+  // Used offline before the first sign-in to verify a signed personal root proof from
+  // a restored backup without trusting unsigned backup tables.
+  optional string root_signing_public_key = 4 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message GetOrganizationRootResponse {

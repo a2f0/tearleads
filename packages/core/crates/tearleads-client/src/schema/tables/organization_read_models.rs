@@ -278,6 +278,10 @@ const ORGANIZATION_READ_MODEL_STATE: TableDefinition = TableDefinition {
 /// - `request`: The request as JSON, exactly as it was checked.
 /// - `members_state_hash`: State hash of the verified Members head it was judged against.
 /// - `identity_trust_domain`: API origin the member's identity belongs to.
+/// - `root_signing_key_fingerprint`: Hex SHA-256 fingerprint of the member's root
+///   signing key when judged against a device chain; null for root-signed or refused checks.
+/// - `root_recovery_key_fingerprint`: Hex SHA-256 fingerprint of the member's root
+///   recovery key when judged against a device chain; null for root-signed or refused checks.
 /// - `device_chain_version`: Version of the member's verified device chain it was judged
 ///   against; null when the root key signed the request.
 /// - `genuine`: The member signed it during their current membership.
@@ -291,6 +295,8 @@ const ORGANIZATION_LEAVE_REQUEST_CHECKS: TableDefinition = TableDefinition {
   "request" TEXT NOT NULL,
   "members_state_hash" TEXT NOT NULL,
   "identity_trust_domain" TEXT NOT NULL,
+  "root_signing_key_fingerprint" TEXT,
+  "root_recovery_key_fingerprint" TEXT,
   "device_chain_version" INTEGER,
   "genuine" INTEGER NOT NULL,
   PRIMARY KEY ("organization_id", "user_id")

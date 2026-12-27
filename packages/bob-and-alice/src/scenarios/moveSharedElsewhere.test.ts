@@ -45,13 +45,19 @@ function laptopOf(user: User): Device {
  */
 async function start(options?: {
   readonly depth?: 1 | 2 | 3;
+  readonly persistentAlice?: boolean;
+  readonly persistentCarol?: boolean;
   readonly withPhone?: boolean;
 }) {
   const depth = options?.depth ?? 3;
   const withPhone = options?.withPhone ?? true;
   world = await World.create({ fastLaneBackoff: true });
-  const alice = await world.register("alice");
-  const carol = await world.register("carol");
+  const alice = await world.register("alice", {
+    persistent: options?.persistentAlice,
+  });
+  const carol = await world.register("carol", {
+    persistent: options?.persistentCarol,
+  });
   const plans = await world.createFolder(alice, world.root(alice), "Plans");
   const inside =
     depth >= 2 ? await world.createFolder(alice, plans, "Inside") : undefined;
@@ -122,6 +128,7 @@ for (const shared of ["plans", "inside"] as const) {
 test("a shared folder moves after a restart of the device that shared it", async () => {
   const { alice, carol, document, plans, shelf, world } = await start({
     depth: 1,
+    persistentAlice: true,
     withPhone: false,
   });
   await world.addToOrganization(alice, carol);
@@ -255,10 +262,14 @@ function beforeTheLastChange(body: unknown): unknown {
 test("a folder does not move with an older key of somebody than it names", async () => {
   const { alice, carol, document, phone, plans, shelf, world } = await start({
     depth: 1,
+    persistentCarol: true,
   });
   if (!phone) throw new Error("expected phone");
   const remaining = await world.restartDevice(carol);
-  const lost = await world.restartDevice(carol, await world.newDevice(carol));
+  const lost = await world.restartDevice(
+    carol,
+    await world.newDevice(carol, { persistent: true }),
+  );
   const sessions = await lost.sdk.session.listSessions();
   const lostId = sessions.find(({ isCurrent }) => isCurrent)?.deviceId;
   if (!lostId) throw new Error("expected the ID of Carol's second device");

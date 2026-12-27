@@ -7,17 +7,17 @@ import {
 import { documents, documentUpdates } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { buildMetadataDocumentCreateRequest } from "../../../test/helpers/containerCreateRequests";
-import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
-import type { CreatedDocumentFixture } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   seedTouchCounts,
   traceDocumentCreate,
   unseededTouchCount,
 } from "../../../test/helpers/documentCreateTouchFixture";
-import { createFirstUpdateSyncRequest } from "../../../test/helpers/documentUpdateRequests";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+import { createPlannedMetadataDocumentSeed } from "../../../test/helpers/documents/createDocumentFixtures";
+import {
+  countDatabaseStatements,
+  listStoredDocumentUpdateIds,
+} from "../../../test/helpers/documents/routeFixtures";
+import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { runCreateContainerWithMetadataDocumentWorkflow } from "../../workflows/containers/mutations/createContainerWithMetadataDocument";
 
@@ -25,34 +25,11 @@ import { runCreateContainerWithMetadataDocumentWorkflow } from "../../workflows/
 test.each([false, true])(
   "metadata create preserves projection and one final touch (seed=%s)",
   async (seeded) => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
-    const container = await buildChildCreateRequest({ root, signer: owner });
-    const containerId = String(Reflect.get(container.event, "objectId"));
-    const metadataDocument = await buildMetadataDocumentCreateRequest({
-      containerId,
-      containerRequest: container,
-      parent: root.bundle,
-      signer: owner,
-    });
-    const document = {
-      accessManifest: { state: metadataDocument.event },
-      contentKeyBundle: metadataDocument.contentKeyBundle,
-      id: String(Reflect.get(metadataDocument.event, "objectId")),
-    } as unknown as CreatedDocumentFixture;
-    const seed = await createFirstUpdateSyncRequest({
-      document,
-      owner,
-      root,
-      authorizingContainerPathRefs: metadataDocument.targetContainerPathRefs
-        ? [metadataDocument.targetContainerPathRefs]
-        : undefined,
-    });
-    const counter = { statements: 0 };
-    const { result, queries } = await traceDocumentCreate(() =>
-      withDatabaseStatementCounter(counter, () =>
+    const { owner, root } = await registeredRoot();
+    const { container, containerId, document, metadataDocument, seed } =
+      await createPlannedMetadataDocumentSeed({ owner, root });
+    const { result: counted, queries } = await traceDocumentCreate(() =>
+      countDatabaseStatements(() =>
         runCreateContainerWithMetadataDocumentWorkflow(db, {
           fingerprint: owner.fingerprint,
           userId: owner.userId,
@@ -70,6 +47,7 @@ test.each([false, true])(
         }),
       ),
     );
+    const { result, statements } = counted;
     expect(result.response.container.containerId).toBe(containerId);
     expect(result.response.metadataDocument.id).toBe(document.id);
     expect(result.response.metadataDocument.manifestHash).toBe(
@@ -78,15 +56,12 @@ test.each([false, true])(
     expect(
       result.response.metadataDocument.initialSync?.acceptedOutgoingUpdateIds,
     ).toEqual(seeded ? [seed.id] : undefined);
-    expect(
-      await db
-        .select({ id: documentUpdates.id })
-        .from(documentUpdates)
-        .where(eq(documentUpdates.documentId, document.id)),
-    ).toEqual(seeded ? [{ id: seed.id }] : []);
+    expect(await listStoredDocumentUpdateIds(document.id)).toEqual(
+      seeded ? [seed.id] : [],
+    );
     console.info(
       "create-metadata-twin",
-      JSON.stringify({ seeded, statements: counter.statements }),
+      JSON.stringify({ seeded, statements }),
     );
     if (seeded) {
       expect(await seedTouchCounts(queries, [document.id])).toEqual([1]);
@@ -96,12 +71,12 @@ test.each([false, true])(
       // 58 / 52 while the metadata document's create re-read its stored
       // head, its absent latest epoch, and the bundle targets it inserted;
       // 55 / 49 while the container create loaded its parent row again.
-      expect(counter.statements).toBeLessThanOrEqual(
+      expect(statements).toBeLessThanOrEqual(
         54 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
       );
     } else {
       expect(await unseededTouchCount(queries, document.id)).toBe(1);
-      expect(counter.statements).toBeLessThanOrEqual(
+      expect(statements).toBeLessThanOrEqual(
         48 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
       );
     }

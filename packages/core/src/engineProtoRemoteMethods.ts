@@ -25,10 +25,17 @@ import type {
   EngineWasmSyncMethods,
   EngineWasmSyncStatus,
 } from "./engineWasmSyncTypes";
+import type {
+  EngineOpenIdentityKeyPairsInput,
+  EngineOpenIdentityResult,
+} from "./engineWorkflowTypes";
+import type { OpenIdentityResponse } from "./generated/tearleads/engine/v1/identity_pb";
 import type { SyncStatus } from "./generated/tearleads/engine/v1/sync_types_pb";
 import type { AsyncifyMethods } from "./transport";
 
 export type EngineProtoRemoteMethodKey =
+  | "openIdentity"
+  | "closeIdentity"
   | "remoteContainerMutation"
   | "remoteAuthWorkflow"
   | "remoteOrgWorkflow"
@@ -37,6 +44,31 @@ export type EngineProtoRemoteMethodKey =
   | "seedLocalContinuity"
   | "seedLocalSyncRefusals"
   | "seedVerifyLocal";
+
+function buildOpenIdentityRequest(keyPairs: EngineOpenIdentityKeyPairsInput) {
+  const signingSecretKey = keyPairs.signingSecretKey.slice();
+  const encapsulationSecretKey = keyPairs.encapsulationSecretKey.slice();
+  return {
+    request: {
+      keyPairs: {
+        encapsulationPublicKey: keyPairs.encapsulationPublicKey,
+        encapsulationSecretKey,
+        signingPublicKey: keyPairs.signingPublicKey,
+        signingSecretKey,
+      },
+    },
+    secrets: [signingSecretKey, encapsulationSecretKey],
+  };
+}
+
+function mapOpenIdentityResponse(
+  res: OpenIdentityResponse,
+): EngineOpenIdentityResult {
+  return {
+    encapsulationFingerprint: res.encapsulationFingerprint,
+    signingFingerprint: res.signingFingerprint,
+  };
+}
 
 type AllRemoteMethods = EngineDomainMethods & EngineWasmSyncMethods;
 type RemoteProtoMethods = Pick<AllRemoteMethods, EngineProtoRemoteMethodKey>;
@@ -85,6 +117,15 @@ export function createRemoteProtoMethods(
   clients: EngineProtoClients,
 ): RemoteProtoMethods {
   return {
+    closeIdentity() {
+      clients.identity.closeIdentity({});
+    },
+    openIdentity(keyPairs) {
+      return callWithZeroizedSecrets(
+        buildOpenIdentityRequest(keyPairs),
+        (req) => mapOpenIdentityResponse(clients.identity.openIdentity(req)),
+      );
+    },
     remoteAuthWorkflow(input) {
       return callWithZeroizedSecrets(
         buildRemoteAuthWorkflowRequest(input),
@@ -161,6 +202,16 @@ export function createAsyncRemoteProtoMethods(
   clients: AsyncEngineProtoClients,
 ): AsyncRemoteProtoMethods {
   return {
+    async closeIdentity() {
+      await clients.identity.closeIdentity({});
+    },
+    openIdentity(keyPairs) {
+      return callAsyncWithZeroizedSecrets(
+        () => buildOpenIdentityRequest(keyPairs),
+        async (req) =>
+          mapOpenIdentityResponse(await clients.identity.openIdentity(req)),
+      );
+    },
     remoteAuthWorkflow(input) {
       return callAsyncWithZeroizedSecrets(
         () => buildRemoteAuthWorkflowRequest(input),

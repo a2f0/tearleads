@@ -11,9 +11,9 @@ use tearleads_core::canonical::{
 use tearleads_core::hash::sha256_bytes;
 
 use super::table::{
-    BackupRow, BackupSqlValue, BackupTable, ScopeRowMap, is_canonical_iso_timestamp,
-    map_backup_rows_by_scope, project_backup_row, require_hash, require_positive_integer,
-    require_string, require_timestamp_ms, validate_backup_table_columns,
+    BackupRow, BackupSqlValue, BackupTable, finish_backup_table, is_canonical_iso_timestamp,
+    project_backup_row, read_scoped_backup_rows, require_hash, require_positive_integer,
+    require_string, require_timestamp_ms,
 };
 use super::{BackupError, DocumentPurgeConflict};
 use crate::repos::checkpoints::{
@@ -100,16 +100,24 @@ pub fn merge_document_purge_checkpoints(
     let Some(template) = current.or(restored) else {
         return Ok(None);
     };
-    let read_rows = |table: Option<&BackupTable>| -> Result<ScopeRowMap, BackupError> {
-        let Some(table) = table else {
-            return Ok(ScopeRowMap::default());
-        };
-        validate_backup_table_columns(table, PURGE_TABLE, PURGE_LABEL, PURGE_COLUMNS)?;
-        map_backup_rows_by_scope(table, PURGE_LABEL, &["document_id"], validate_purge_row)
-    };
-
-    let mut rows = read_rows(current)?;
-    for (key, restored_row) in read_rows(restored)?.into_entries() {
+    let mut rows = read_scoped_backup_rows(
+        current,
+        PURGE_TABLE,
+        PURGE_LABEL,
+        PURGE_COLUMNS,
+        &["document_id"],
+        validate_purge_row,
+    )?;
+    for (key, restored_row) in read_scoped_backup_rows(
+        restored,
+        PURGE_TABLE,
+        PURGE_LABEL,
+        PURGE_COLUMNS,
+        &["document_id"],
+        validate_purge_row,
+    )?
+    .into_entries()
+    {
         let Some(current_row) = rows.get(&key) else {
             rows.insert(
                 key,
@@ -148,12 +156,7 @@ pub fn merge_document_purge_checkpoints(
         }
     }
 
-    Ok(Some(BackupTable {
-        name: template.name.clone(),
-        sql: template.sql.clone(),
-        columns: template.columns.clone(),
-        rows: rows.into_rows(),
-    }))
+    Ok(Some(finish_backup_table(template, rows.into_rows())))
 }
 
 fn opt_canonical_str(value: Option<&str>) -> CanonicalJson<'_> {
@@ -373,16 +376,24 @@ pub fn merge_security_incidents(
     let Some(template) = current.or(restored) else {
         return Ok(None);
     };
-    let read_rows = |table: Option<&BackupTable>| -> Result<ScopeRowMap, BackupError> {
-        let Some(table) = table else {
-            return Ok(ScopeRowMap::default());
-        };
-        validate_backup_table_columns(table, INCIDENT_TABLE, INCIDENT_LABEL, INCIDENT_COLUMNS)?;
-        map_backup_rows_by_scope(table, INCIDENT_LABEL, &["id"], validate_incident_row)
-    };
-
-    let mut rows = read_rows(current)?;
-    for (key, restored_row) in read_rows(restored)?.into_entries() {
+    let mut rows = read_scoped_backup_rows(
+        current,
+        INCIDENT_TABLE,
+        INCIDENT_LABEL,
+        INCIDENT_COLUMNS,
+        &["id"],
+        validate_incident_row,
+    )?;
+    for (key, restored_row) in read_scoped_backup_rows(
+        restored,
+        INCIDENT_TABLE,
+        INCIDENT_LABEL,
+        INCIDENT_COLUMNS,
+        &["id"],
+        validate_incident_row,
+    )?
+    .into_entries()
+    {
         let Some(current_row) = rows.get(&key).cloned() else {
             rows.insert(
                 key,
@@ -452,10 +463,5 @@ pub fn merge_security_incidents(
     }
     let retained = retain_security_incident_rows(&merged_rows, &local_ids)?;
 
-    Ok(Some(BackupTable {
-        name: template.name.clone(),
-        sql: template.sql.clone(),
-        columns: template.columns.clone(),
-        rows: retained,
-    }))
+    Ok(Some(finish_backup_table(template, retained)))
 }

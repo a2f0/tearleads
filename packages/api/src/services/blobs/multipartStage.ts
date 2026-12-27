@@ -38,6 +38,7 @@ export { MultipartBlobStageError } from "./multipartStageAccess";
 
 export interface CleanupExpiredBlobStagesInput {
   readonly organizationId?: string;
+  readonly ownerUserId?: string;
   readonly limit?: number | undefined;
   readonly now?: Date | undefined;
 }
@@ -108,6 +109,9 @@ export async function cleanupExpiredBlobStages(
         input.organizationId === undefined
           ? undefined
           : eq(blobStages.organizationId, input.organizationId),
+        input.ownerUserId === undefined
+          ? undefined
+          : eq(blobStages.ownerUserId, input.ownerUserId),
       ),
     )
     .limit(limit);

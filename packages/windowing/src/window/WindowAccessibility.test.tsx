@@ -1,20 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  within,
-} from "@testing-library/react";
-import { type ComponentType, useEffect, useRef, useState } from "react";
+import { act, cleanup, fireEvent, within } from "@testing-library/react";
+import { type ComponentType, useEffect, useRef } from "react";
+import { committedGeometry, renderDesktop } from "./desktop.testUtils";
 import { captureResizeObservers, stubLayout } from "./layout.testUtils";
-import { Window } from "./Window";
-import {
-  useWindowActions,
-  useWindowStateData,
-  type WindowCreateOptions,
-  WindowStateProvider,
-} from "./WindowStateProvider";
+import type { WindowCreateOptions } from "./WindowStateProvider";
 
 afterEach(cleanup);
 
@@ -34,78 +23,13 @@ function SelfFocusingContent() {
   return <input aria-label="Note title" ref={field} />;
 }
 
-function Desktop({
-  content,
-  options,
-}: {
-  content: ComponentType;
-  options: WindowCreateOptions;
-}) {
-  const { windows } = useWindowStateData();
-  const { bringToFront, create, minimize, restore, toggleMaximize } =
-    useWindowActions();
-  const [desktopShown, setDesktopShown] = useState(true);
-  const first = windows[0];
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => create("Notes", 0, 0, content, options)}
-      >
-        Open notes
-      </button>
-      <button type="button" onClick={() => first && minimize(first.id)}>
-        Minimize notes
-      </button>
-      <button type="button" onClick={() => first && restore(first.id)}>
-        Restore notes
-      </button>
-      <button type="button" onClick={() => first && toggleMaximize(first.id)}>
-        Toggle maximize
-      </button>
-      <button type="button" onClick={() => setDesktopShown((shown) => !shown)}>
-        Toggle desktop
-      </button>
-      <button type="button" onClick={() => first && bringToFront(first.id)}>
-        Raise first notes
-      </button>
-      <output aria-label="committed geometry">
-        {first
-          ? JSON.stringify({ position: first.position, size: first.size })
-          : ""}
-      </output>
-      <div data-testid="surface">
-        {desktopShown &&
-          windows.map((entry) => <Window key={entry.id} windowId={entry.id} />)}
-      </div>
-    </>
-  );
-}
-
 function openNotes(
   content: ComponentType = PlainContent,
   options: WindowCreateOptions = {},
 ) {
-  const view = render(
-    <WindowStateProvider>
-      <Desktop content={content} options={options} />
-    </WindowStateProvider>,
-  );
-  stubLayout(view.getByTestId("surface"), {
-    clientHeight: 600,
-    clientWidth: 800,
-  });
-  fireEvent.click(view.getByRole("button", { name: "Open notes" }));
+  const { view } = renderDesktop(options, content);
   const region = view.getByRole("region", { name: "Notes" });
   return { region, view };
-}
-
-function committedGeometry(view: ReturnType<typeof render>) {
-  return JSON.parse(
-    view.getByRole("status", { name: "committed geometry" }).textContent ??
-      "{}",
-  ) as { position?: object; size?: object };
 }
 
 function chooseViewMenuItem(region: HTMLElement, label: string) {

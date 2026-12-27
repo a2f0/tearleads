@@ -36,26 +36,28 @@ fn parse_targets_json(raw: Option<String>) -> Result<Vec<String>, RepoError> {
     let Some(text) = raw.filter(|s| !s.is_empty()) else {
         return Ok(Vec::new());
     };
-    let parsed = parse_canonical_json(&text).map_err(|err| RepoError::CorruptRow {
-        table: "documents",
-        column: "create_target_container_ids",
-        detail: format!("invalid JSON array: {err}"),
+    let parsed = parse_canonical_json(&text).map_err(|err| {
+        RepoError::corrupt_row(
+            "documents",
+            "create_target_container_ids",
+            format!("invalid JSON array: {err}"),
+        )
     })?;
     let Some(items) = parsed.as_array() else {
-        return Err(RepoError::CorruptRow {
-            table: "documents",
-            column: "create_target_container_ids",
-            detail: "expected JSON array of strings".to_owned(),
-        });
+        return Err(RepoError::corrupt_row(
+            "documents",
+            "create_target_container_ids",
+            "expected JSON array of strings".to_owned(),
+        ));
     };
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let Some(cid) = item.as_str() else {
-            return Err(RepoError::CorruptRow {
-                table: "documents",
-                column: "create_target_container_ids",
-                detail: "expected string entry in JSON array".to_owned(),
-            });
+            return Err(RepoError::corrupt_row(
+                "documents",
+                "create_target_container_ids",
+                "expected string entry in JSON array".to_owned(),
+            ));
         };
         if !cid.is_empty() {
             out.push(cid.to_owned());

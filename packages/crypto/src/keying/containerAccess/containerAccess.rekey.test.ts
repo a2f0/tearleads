@@ -1,72 +1,38 @@
 import { expect, test } from "bun:test";
-import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
-import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
 import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
-import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
-import type { ContainerAccessEventBody } from "../index";
 import {
-  computeAccessManifestHash,
-  deriveContainerAccessManifest,
-  verifyContainerAccessManifest,
-} from "../index";
-import {
-  createContainerManifestFixture,
-  KEYRING_HASH,
-  PREDECESSOR_BRIDGE_HASH,
-} from "./containerAccess.testFixtures";
+  createRekeyBody,
+  createSingleUserContainerFixture,
+  userGrant,
+  verifyContainerNextTransition,
+} from "./containerAccessScenario.testFixtures";
+
+async function createWriterRekeyContainer(containerId: string) {
+  const writerUserId = "writer-user";
+  const { container: previous, signer: writerSigning } =
+    await createSingleUserContainerFixture({
+      containerId,
+      containerKeyEpochId: "container-key-epoch-1",
+      userId: writerUserId,
+      accessLevel: "write",
+    });
+  return { previous, writerSigning, writerUserId };
+}
 
 test("verifyContainerAccessManifest accepts writer rekeys without grant changes", async () => {
-  const writerUserId = "writer-user";
-  const writerSigning = generateSigningSeedAndKeyPair();
-  const previous = await createContainerManifestFixture({
-    containerId: "container-rekey",
-    containerKeyEpochId: "container-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey: containerWrappingPublicKeyForTest(
-      "container-key-epoch-2",
-    ),
-    eventType: "container.rekey",
-    parentManifestHash: null,
-    containerKeyEpochId: "container-key-epoch-2",
-    keyringHash: KEYRING_HASH,
-    predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
-    referencedPrincipalHeads: previous.state.referencedPrincipalHeads,
-    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
-  };
-  const event = await createVerifiedContainerAccessEvent({
+  const { previous, writerSigning, writerUserId } =
+    await createWriterRekeyContainer("container-rekey");
+  const body = createRekeyBody(previous);
+  const { result } = await verifyContainerNextTransition({
+    previous,
     body,
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: previous.manifestHash,
     signer: writerSigning,
     signerUserId: writerUserId,
-  });
-  const manifest = await deriveContainerAccessManifest({
-    ...previous.state,
-    epoch: previous.state.epoch + 1,
-    previousManifestHash: previous.manifestHash,
-    eventHash: event.eventHash,
-    containerKeyEpochId: body.containerKeyEpochId,
-    containerKeyPublicKey: body.containerKeyPublicKey,
-  });
-
-  const result = await verifyContainerAccessManifest({
-    manifest,
-    expectedManifestHash: await computeAccessManifestHash(manifest),
-    event,
-    previousManifest: previous,
-    previousContainerPath: [previous],
+    stateOverrides: {
+      containerKeyEpochId: body.containerKeyEpochId,
+      containerKeyPublicKey: body.containerKeyPublicKey,
+    },
   });
 
   expect(result.ok).toBe(true);
@@ -81,183 +47,69 @@ test("verifyContainerAccessManifest accepts writer rekeys without grant changes"
 });
 
 test("verifyContainerAccessManifest rejects rekeys that change grants", async () => {
-  const writerUserId = "writer-user";
   const aliceUserId = "alice-user";
-  const writerSigning = generateSigningSeedAndKeyPair();
-  const previous = await createContainerManifestFixture({
-    containerId: "container-forged-rekey",
-    containerKeyEpochId: "container-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey: containerWrappingPublicKeyForTest(
-      "container-key-epoch-2",
-    ),
-    eventType: "container.rekey",
-    parentManifestHash: null,
-    containerKeyEpochId: "container-key-epoch-2",
-    keyringHash: KEYRING_HASH,
-    predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
-    referencedPrincipalHeads: previous.state.referencedPrincipalHeads,
-    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
-  };
-  const event = await createVerifiedContainerAccessEvent({
+  const { previous, writerSigning, writerUserId } =
+    await createWriterRekeyContainer("container-forged-rekey");
+  const body = createRekeyBody(previous);
+  const { result } = await verifyContainerNextTransition({
+    previous,
     body,
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: previous.manifestHash,
     signer: writerSigning,
     signerUserId: writerUserId,
-  });
-  const forgedManifest = await deriveContainerAccessManifest({
-    ...previous.state,
-    epoch: previous.state.epoch + 1,
-    previousManifestHash: previous.manifestHash,
-    eventHash: event.eventHash,
-    containerKeyEpochId: body.containerKeyEpochId,
-    containerKeyPublicKey: body.containerKeyPublicKey,
-    directGrants: [
-      ...previous.state.directGrants,
-      {
-        subjectType: "user",
-        subjectId: aliceUserId,
-        accessLevel: "read",
-      },
-    ],
-    referencedUserDeviceHeads: [
-      ...previous.state.referencedUserDeviceHeads,
-      await createReferencedUserDeviceHead(aliceUserId),
-    ],
-  });
-
-  const result = await verifyContainerAccessManifest({
-    manifest: forgedManifest,
-    expectedManifestHash: await computeAccessManifestHash(forgedManifest),
-    event,
-    previousManifest: previous,
-    previousContainerPath: [previous],
+    stateOverrides: {
+      containerKeyEpochId: body.containerKeyEpochId,
+      containerKeyPublicKey: body.containerKeyPublicKey,
+      directGrants: [
+        ...previous.state.directGrants,
+        userGrant(aliceUserId, "read"),
+      ],
+      referencedUserDeviceHeads: [
+        ...previous.state.referencedUserDeviceHeads,
+        await createReferencedUserDeviceHead(aliceUserId),
+      ],
+    },
   });
 
   expectVerificationError(result, "hash_mismatch");
 });
 
 test("verifyContainerAccessManifest rejects rekeys that reuse the current KEK epoch", async () => {
-  const writerUserId = "writer-user";
-  const writerSigning = generateSigningSeedAndKeyPair();
-  const previous = await createContainerManifestFixture({
-    containerId: "container-stale-rekey",
-    containerKeyEpochId: "container-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey: containerWrappingPublicKeyForTest(
-      previous.state.containerKeyEpochId ?? "",
-    ),
-    eventType: "container.rekey",
-    parentManifestHash: null,
+  const { previous, writerSigning, writerUserId } =
+    await createWriterRekeyContainer("container-stale-rekey");
+  const body = createRekeyBody(previous, {
     containerKeyEpochId: previous.state.containerKeyEpochId ?? "",
-    keyringHash: KEYRING_HASH,
-    predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
-    referencedPrincipalHeads: previous.state.referencedPrincipalHeads,
-    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
-  };
-  const event = await createVerifiedContainerAccessEvent({
+  });
+  const { result } = await verifyContainerNextTransition({
+    previous,
     body,
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: previous.manifestHash,
     signer: writerSigning,
     signerUserId: writerUserId,
-  });
-  const manifest = await deriveContainerAccessManifest({
-    ...previous.state,
-    epoch: previous.state.epoch + 1,
-    previousManifestHash: previous.manifestHash,
-    eventHash: event.eventHash,
-  });
-
-  const result = await verifyContainerAccessManifest({
-    manifest,
-    expectedManifestHash: await computeAccessManifestHash(manifest),
-    event,
-    previousManifest: previous,
-    previousContainerPath: [previous],
   });
 
   expectVerificationError(result, "key_epoch_reuse");
 });
 
 test("verifyContainerAccessManifest rejects rekeys that reuse the wrapping key", async () => {
-  const writerUserId = "writer-user";
-  const writerSigning = generateSigningSeedAndKeyPair();
-  const previous = await createContainerManifestFixture({
-    containerId: "container-reused-wrapping-key",
-    containerKeyEpochId: "container-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
+  const { previous, writerSigning, writerUserId } =
+    await createWriterRekeyContainer("container-reused-wrapping-key");
   // A fresh epoch id, but the wrapping key of the epoch being retired.
   // Descendants wrap to the published key without holding this container's
   // material, so accepting this would let the retired KEK's holder open every
   // child key minted afterwards — the rotation would not actually revoke.
   const retiredPublicKey = previous.state.containerKeyPublicKey;
   if (!retiredPublicKey) throw new Error("fixture needs a wrapping key");
-  const body: ContainerAccessEventBody = {
+  const body = createRekeyBody(previous, {
     containerKeyPublicKey: retiredPublicKey,
-    eventType: "container.rekey",
-    parentManifestHash: null,
-    containerKeyEpochId: "container-key-epoch-2",
-    keyringHash: KEYRING_HASH,
-    predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
-    referencedPrincipalHeads: previous.state.referencedPrincipalHeads,
-    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
-  };
-  const event = await createVerifiedContainerAccessEvent({
+  });
+  const { result } = await verifyContainerNextTransition({
+    previous,
     body,
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: previous.manifestHash,
     signer: writerSigning,
     signerUserId: writerUserId,
-  });
-  const manifest = await deriveContainerAccessManifest({
-    ...previous.state,
-    epoch: previous.state.epoch + 1,
-    previousManifestHash: previous.manifestHash,
-    eventHash: event.eventHash,
-    containerKeyEpochId: body.containerKeyEpochId,
-    containerKeyPublicKey: body.containerKeyPublicKey,
-  });
-
-  const result = await verifyContainerAccessManifest({
-    manifest,
-    expectedManifestHash: await computeAccessManifestHash(manifest),
-    event,
-    previousManifest: previous,
-    previousContainerPath: [previous],
+    stateOverrides: {
+      containerKeyEpochId: body.containerKeyEpochId,
+      containerKeyPublicKey: body.containerKeyPublicKey,
+    },
   });
 
   expectVerificationError(result, "key_epoch_reuse");

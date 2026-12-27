@@ -2,6 +2,13 @@ import type { ApiClient } from "@tearleads/api-client";
 import { createListenerSet } from "../../data/shared/listenerSet";
 import type { Identity } from "../identity";
 import {
+  type AccountDeletionStatus,
+  type DeleteAccountInput,
+  type DeleteAccountResult,
+  requestAccountDeletionStatus,
+  requestDeleteAccount,
+} from "./accountDeletion";
+import {
   emptySessionSnapshot,
   hostSessionUpdate,
   mergeSessionContext,
@@ -158,6 +165,25 @@ export class EngineShellSession implements Session {
     return (
       (await this.dependencies.api.destroySession(sessionId))?.message === "ok"
     );
+  }
+
+  getAccountDeletionStatus(): Promise<AccountDeletionStatus> {
+    return requestAccountDeletionStatus(this.dependencies.api);
+  }
+
+  async deleteAccount(
+    input?: DeleteAccountInput,
+  ): Promise<DeleteAccountResult> {
+    const identitySnapshot = this.dependencies.identity.snapshot;
+    const sameSignIn = this.captureSignIn();
+    const result = await requestDeleteAccount(this.dependencies.api, input);
+    if (
+      this.dependencies.identity.snapshot === identitySnapshot &&
+      sameSignIn()
+    ) {
+      this.logout();
+    }
+    return result;
   }
 
   login(): never {

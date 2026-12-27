@@ -1,16 +1,14 @@
 import { expect, test } from "bun:test";
+import { mkdir, readdir } from "node:fs/promises";
+import { resolve } from "node:path";
 import {
-  chmod,
-  cp,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+  copyRepoFiles,
+  createRealTempDir,
+  readCallLog,
+  removeDir,
+  runCapturedProcess,
+  writeExecutables,
+} from "./support/shellScriptTestKit";
 
 // scripts/admin/designateOperatorOrg.sh designates the operator organization,
 // whose administrators hold root, through the API CLI. Against a deployed tier it
@@ -36,63 +34,42 @@ const LOGGED_ENV = [
   "PGHOST",
 ] as const;
 
-async function executable(path: string, source: string) {
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, `${source}\n`);
-  await chmod(path, 0o755);
-}
-
 async function runDesignation(
   args: readonly string[],
   env: Record<string, string> = {},
 ) {
-  const root = await realpath(
-    await mkdtemp(resolve(tmpdir(), "tearleads-designate-operator-")),
-  );
+  const root = await createRealTempDir("tearleads-designate-operator-");
   const log = resolve(root, "calls.log");
   const scratch = resolve(root, "tmp");
   try {
-    const script = resolve(root, SCRIPT);
-    await mkdir(dirname(script), { recursive: true });
-    await cp(resolve(import.meta.dir, "../../..", SCRIPT), script);
+    await copyRepoFiles(root, [SCRIPT]);
     await mkdir(resolve(root, "packages/api-cli"), { recursive: true });
     await mkdir(scratch);
-    await executable(
-      resolve(root, "bin/bun"),
-      [
+    await writeExecutables(root, {
+      "bin/bun": [
         "#!/bin/sh",
         `printf '%s\\n' "bun|$(pwd -P)|$*${LOGGED_ENV.map((name) => `|\${${name}:-unset}`).join("")}" >> "$DESIGNATE_TEST_LOG"`,
         `exit "\${DESIGNATE_TEST_BUN_EXIT:-0}"`,
-      ].join("\n"),
-    );
-    await executable(
-      resolve(root, "terraform/scripts/run-postgres-stack.sh"),
-      [
+      ],
+      "terraform/scripts/run-postgres-stack.sh": [
         "#!/bin/sh",
         'printf \'terraform|%s\\n\' "$*" >> "$DESIGNATE_TEST_LOG"',
         'printf \'{"postgres_host":"fixture.pg.psdb.cloud","postgres_migration_port":"5432","postgres_db":"fixture-db","postgres_migration_user":"migration.user","postgres_migration_password":"migration-password"}\\n\'',
-      ].join("\n"),
-    );
-    const child = Bun.spawn(["bash", script, ...args], {
-      cwd: root,
-      env: {
-        PATH: `${resolve(root, "bin")}:${process.env[pathKey] ?? ""}`,
-        TMPDIR: scratch,
-        DESIGNATE_TEST_LOG: log,
-        ...env,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
+      ],
     });
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    const calls = (await readFile(log, "utf8").catch(() => ""))
-      .trim()
-      .split("\n")
-      .filter(Boolean);
+    const { exitCode, stdout, stderr } = await runCapturedProcess(
+      ["bash", resolve(root, SCRIPT), ...args],
+      {
+        cwd: root,
+        env: {
+          PATH: `${resolve(root, "bin")}:${process.env[pathKey] ?? ""}`,
+          TMPDIR: scratch,
+          DESIGNATE_TEST_LOG: log,
+          ...env,
+        },
+      },
+    );
+    const calls = await readCallLog(log);
     return {
       apiCliDir: resolve(root, "packages/api-cli"),
       calls,
@@ -102,7 +79,7 @@ async function runDesignation(
       stdout,
     };
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeDir(root);
   }
 }
 

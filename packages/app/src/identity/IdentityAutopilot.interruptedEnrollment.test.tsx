@@ -13,6 +13,7 @@ import {
 import {
   renderLifecyclePane,
   waitForLifecycleQuiet,
+  waitForLifecycleSettled,
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
@@ -20,7 +21,6 @@ import {
 } from "../../test/helpers/paneTestUtils";
 import {
   API_ORIGIN,
-  createAccount,
   enterPhrase,
   type Install,
   installConfig,
@@ -29,6 +29,7 @@ import {
   signedIn,
   storedDevice,
   TIMEOUT,
+  waitForCreatedAccount,
 } from "../../test/helpers/removedInstallKit";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -66,8 +67,10 @@ test(
           : response;
       },
     });
-    const created = renderLifecyclePane(installConfig("created", false));
-    const seedPhrase = await createAccount(created);
+    const created = renderLifecyclePane(
+      installConfig("created", false, { promptAccountName: false }),
+    );
+    const seedPhrase = await waitForCreatedAccount(created);
     const firstDevice = await storedDevice(created);
 
     const enrolledAt = listProxiedApiRequests().length;
@@ -89,7 +92,7 @@ test(
       fireEvent.click(login);
     });
     await waitFor(() => expect(signedIn(restored)).toBe(true), TIMEOUT);
-    await waitForLifecycleQuiet();
+    await waitForLifecycleSettled();
     expect(await storedDevice(restored)).toMatchObject({
       deviceId: pending?.deviceId,
       status: "enrolled",

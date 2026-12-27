@@ -1,32 +1,21 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { attachmentBindings, blobs } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import { authenticate } from "../../../../test/helpers/authenticate";
 import {
   bindForTest,
   buildBind,
   stageBlob,
 } from "../../../../test/helpers/blobAttachmentKit";
+import {
+  expectSingleBlobAndBindingDocument,
+  registerAndAuthenticateUsers,
+} from "../../../../test/helpers/blobWorkflows/mutationFixtures";
 import { gateTransactionSelectAfterExecution } from "../../../../test/helpers/gateDatabaseSelect";
 import {
   bootstrapRoot,
   createDocument,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../../test/helpers/registerUser";
 import { runBindBlobAttachmentWorkflow } from "./bind";
-
-function deferred(): {
-  readonly promise: Promise<void>;
-  readonly resolve: () => void;
-} {
-  let resolvePromise = () => {};
-  const promise = new Promise<void>((resolve) => {
-    resolvePromise = resolve;
-  });
-  return { promise, resolve: resolvePromise };
-}
 
 function gateThirdBlobRead(input: {
   readonly reached: () => void;
@@ -46,10 +35,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   async () => {
     const existingOwner = createTestUser();
     const racingOwner = createTestUser();
-    await registerUser(existingOwner);
-    await registerUser(racingOwner);
-    await authenticate(existingOwner);
-    await authenticate(racingOwner);
+    await registerAndAuthenticateUsers(existingOwner, racingOwner);
 
     const existingRoot = await bootstrapRoot(existingOwner);
     const existingDocument = await createDocument({
@@ -76,8 +62,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       stagedBlob: await stageBlob(racingOwner, blobId),
     });
 
-    const thirdBlobReadReached = deferred();
-    const releaseExistingBind = deferred();
+    const thirdBlobReadReached = Promise.withResolvers<void>();
+    const releaseExistingBind = Promise.withResolvers<void>();
     let existingBindSettled = false;
     const existingBindResult = runBindBlobAttachmentWorkflow(
       gateThirdBlobRead({
@@ -116,16 +102,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         error: { message: "Blob not found", status: 404 },
         kind: "rejected",
       });
-      const bindingRows = await db
-        .select({ documentId: attachmentBindings.documentId })
-        .from(attachmentBindings)
-        .where(eq(attachmentBindings.blobId, blobId));
-      expect(bindingRows).toEqual([{ documentId: racingDocument.id }]);
-      const blobRows = await db
-        .select({ id: blobs.id })
-        .from(blobs)
-        .where(eq(blobs.id, blobId));
-      expect(blobRows).toEqual([{ id: blobId }]);
+      await expectSingleBlobAndBindingDocument(blobId, racingDocument.id);
     } finally {
       releaseExistingBind.resolve();
       await existingBindResult.catch(() => undefined);

@@ -211,11 +211,11 @@ fn assert_group_membership_bindings<S: StoragePort + ?Sized>(
     );
     for gid in member_counts.keys() {
         if !valid_group_ids.contains(gid) {
-            return Err(RepoError::CorruptRow {
+            return Err(RepoError::corrupt_row(
                 table,
-                column: "group_id",
-                detail: format!("orphaned membership rows for unknown group {gid}"),
-            });
+                "group_id",
+                format!("orphaned membership rows for unknown group {gid}"),
+            ));
         }
     }
     if let Some(buckets) = member_counts.get(&state.member_group_id)
@@ -223,14 +223,14 @@ fn assert_group_membership_bindings<S: StoragePort + ?Sized>(
             .iter()
             .any(|(sh, _)| sh != &state.member_group_state_hash)
     {
-        return Err(RepoError::CorruptRow {
+        return Err(RepoError::corrupt_row(
             table,
-            column: "state_hash",
-            detail: format!(
+            "state_hash",
+            format!(
                 "member group {} has member row bound to stale state_hash",
                 state.member_group_id
             ),
-        });
+        ));
     }
     for g in &groups {
         let expected_head = if g.group_id == state.member_group_id {
@@ -242,37 +242,37 @@ fn assert_group_membership_bindings<S: StoragePort + ?Sized>(
             if g.group_id != state.member_group_id
                 && g.members_state_hash.as_deref() != Some(expected_sh)
             {
-                return Err(RepoError::CorruptRow {
-                    table: "organization_read_model_groups",
-                    column: "members_state_hash",
-                    detail: format!("group {} members_state_hash mismatch", g.group_id),
-                });
+                return Err(RepoError::corrupt_row(
+                    "organization_read_model_groups",
+                    "members_state_hash",
+                    format!("group {} members_state_hash mismatch", g.group_id),
+                ));
             }
             let buckets = member_counts.get(&g.group_id);
             let total: i64 = buckets.map_or(0, |b| b.iter().map(|(_, c)| *c).sum());
             if let Some(buckets) = buckets
                 && buckets.iter().any(|(sh, _)| sh != expected_sh)
             {
-                return Err(RepoError::CorruptRow {
+                return Err(RepoError::corrupt_row(
                     table,
-                    column: "state_hash",
-                    detail: format!(
+                    "state_hash",
+                    format!(
                         "group {} has member row bound to stale state_hash",
                         g.group_id
                     ),
-                });
+                ));
             }
             if let Some(expected_count) = g.verified_state.as_ref().map(|v| v.member_count)
                 && total != expected_count
             {
-                return Err(RepoError::CorruptRow {
+                return Err(RepoError::corrupt_row(
                     table,
-                    column: "group_id",
-                    detail: format!(
+                    "group_id",
+                    format!(
                         "group {} member_count mismatch: stored {total}, expected {expected_count}",
                         g.group_id
                     ),
-                });
+                ));
             }
         }
     }

@@ -1,6 +1,8 @@
 import {
   accessManifestDocumentLinkProjection,
   accessManifestHeads,
+  attachmentBindings,
+  blobs,
   containerDocumentSyncTombstones,
   containerMetadataDocuments,
   documents,
@@ -31,6 +33,14 @@ export function currentContainerDocumentsQuery(
       createdAt: syncTimestampExpression(sql`${documents.createdAt}`).as(
         "createdAt",
       ),
+      hasMissingBlobBytes: sql<boolean>`exists (
+        select 1
+        from ${attachmentBindings} ab
+        inner join ${blobs} b on b.id = ab.blob_id
+        where ab.document_id = ${documents.id}
+          and ab.detached_at is null
+          and b.bytes_missing_at is not null
+      )`.as("hasMissingBlobBytes"),
       id: sql`${accessManifestHeads.objectId}`.as("id"),
       manifestHash: sql`${accessManifestHeads.manifestHash}`.as("manifestHash"),
       manifestEpoch: sql`${accessManifestHeads.epoch}`.as("manifestEpoch"),

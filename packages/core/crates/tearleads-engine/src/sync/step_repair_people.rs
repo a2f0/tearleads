@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
+use super::executor::projection_org_id;
 use super::executor_peer_warmup::record_refusal;
 use super::mutations::stale_levels::{container_id, path_states};
 use super::people_with_newer_keys::{
@@ -160,16 +161,13 @@ impl RepairPhase {
 fn may_try_again(err: &SyncError) -> bool {
     let is_about_people = matches!(
         err,
-        SyncError::RecipientBehind(_)
-            | SyncError::PeopleUnread(_)
-            | SyncError::SignersUnread(_)
-            | SyncError::HttpStatus { status: 409, .. }
-    );
+        SyncError::RecipientBehind(_) | SyncError::PeopleUnread(_) | SyncError::SignersUnread(_)
+    ) || err.is_http_status(409);
     !is_about_people && err.is_temporary()
 }
 
-fn read_person(user_id: &str, named_states: Vec<String>) -> RecipientRefreshStep {
-    let mut outdated = OutdatedRecipients::default();
+fn read_person(org_id: &str, user_id: &str, named_states: Vec<String>) -> RecipientRefreshStep {
+    let mut outdated = OutdatedRecipients::for_org(Some(org_id));
     outdated.add_person(user_id, named_states);
     RecipientRefreshStep::new(outdated)
 }
@@ -207,10 +205,20 @@ impl RepairDocumentAncestorsStep {
         then: RepairPhase,
     ) {
         self.rollback.query_sent();
-        let refresh = read_person(&person.user_id, person.named_states);
+        let refresh = read_person(
+            &person.organization_id,
+            &person.user_id,
+            person.named_states,
+        );
         let asked = &deps.exec.asked_people;
+        let question = asked.question(
+            person.organization_id,
+            person.user_id,
+            person.named_epoch,
+            deps.env.now_ms,
+        );
         self.phase = RepairPhase::AskPerson {
-            question: asked.question(person.user_id, person.named_epoch, deps.env.now_ms),
+            question,
             refresh,
             then: Box::new(then),
         };
@@ -237,7 +245,7 @@ impl RepairDocumentAncestorsStep {
                 return Ok(Some(request));
             }
             Ok(SyncStepProgress::Done(())) => deps.exec.note_answer(question),
-            Err(err @ SyncError::SessionActorChanged { .. }) => return Err(err),
+            Err(err @ SyncError::SessionActorChanged(_)) => return Err(err),
             // Another operation has read them further meanwhile.
             Err(err) if self.rollback.excuses(&err) => {}
             Err(err) => {
@@ -363,6 +371,12 @@ impl RepairDocumentAncestorsStep {
         mut outdated: OutdatedRecipients,
     ) -> Result<PeopleForAKey, SyncError> {
         let everybody = outdated.users.len();
+        let org_id = outdated
+            .organization_id
+            .clone()
+            .or_else(|| projection_org_id(&target.projection).map(str::to_owned));
+        outdated.organization_id.clone_from(&org_id);
+        let org = org_id.as_deref();
         if matches!(level.needed_by, NeededBy::People(_)) {
             let left = self.left_for_people(target.folders_from(&level.id));
             let others = outdated.groups.len() + outdated.folders.len();
@@ -370,8 +384,12 @@ impl RepairDocumentAncestorsStep {
             let mut fitting = StringSet::new();
             for user_id in &outdated.users {
                 // One request says who they are, if this device has never met them.
-                let origin = deps.env.api_origin;
-                let pin = get_trusted_user_identity_pin(deps.storage, origin, user_id)?;
+                let pin = get_effective_user_identity_pin(
+                    deps.storage,
+                    deps.env.api_origin,
+                    org,
+                    user_id,
+                )?;
                 let takes = if pin.is_some() { 1 } else { 2 };
                 if takes > left {
                     break;
@@ -384,9 +402,11 @@ impl RepairDocumentAncestorsStep {
             outdated.users.retain(|user_id| fitting.contains(user_id));
         }
         let asked = &deps.exec.asked_people;
-        let question = |user_id: &String| asked.question(user_id.clone(), None, deps.env.now_ms);
+        let org_str = org.unwrap_or_default();
+        let q =
+            |uid: &String| asked.question(org_str.to_owned(), uid.clone(), None, deps.env.now_ms);
         Ok(PeopleForAKey {
-            questions: outdated.users.iter().map(question).collect(),
+            questions: outdated.users.iter().map(q).collect(),
             leaves_some: outdated.users.len() < everybody,
             refresh: RecipientRefreshStep::new(outdated),
         })
@@ -404,7 +424,7 @@ impl RepairDocumentAncestorsStep {
             return Ok(());
         }
         let missing = missing.users.into_iter().map(|id| (id, Vec::new()));
-        Err(SyncError::PeopleUnread(StringMap::from_pairs(missing)))
+        Err(SyncError::people_unread(StringMap::from_pairs(missing)))
     }
 
     /// Goes on after the `failure` of a phase if nothing depends on it, and returns it
@@ -422,7 +442,7 @@ impl RepairDocumentAncestorsStep {
             OnFailure::ReadAgain(kept) => (kept, None, true),
         };
         let err = failure.into_sync_error();
-        if matches!(err, SyncError::SessionActorChanged { .. }) {
+        if matches!(err, SyncError::SessionActorChanged(_)) {
             return Err(err.into());
         }
         if !may_try_again(&err) {

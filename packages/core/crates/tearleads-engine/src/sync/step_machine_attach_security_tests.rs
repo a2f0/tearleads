@@ -56,6 +56,11 @@ use super::step_attach_hydrate_download::{HydrateDownloadLimits, MAX_HYDRATE_BLO
 use super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 use super::step_left_out_folder_attach_tests::upload_in_progress;
 
+#[path = "sync_signer_regression_tests.rs"]
+mod signer_regression_tests;
+#[path = "sync_vouching_regression_tests.rs"]
+mod vouching_regression_tests;
+
 pub(super) const SEC_ENV: StepHttpEnv<'static> = StepHttpEnv {
     api_origin: "https://api.example",
     bearer_token: Some("tok-sec"),
@@ -267,6 +272,48 @@ fn step_attach_bind_rejects_grant_etag_ack_and_forged_adoption() {
     );
 }
 
+pub(super) fn hydrate_doc_projection(
+    exec: &mut DefaultSyncLaneExecutor,
+    fx: &AttachmentTestFixture,
+    doc_id: &str,
+    doc_mh: &str,
+    ctr_mh: &str,
+) -> Value {
+    let real_kek_id = compute_container_kek_material_id("ctr-1", 1, &fx.container_kek).unwrap();
+    let _ = exec
+        .known_container_keks_mut()
+        .insert(real_kek_id.clone(), Zeroizing::new(fx.container_kek));
+    json!({
+        "documentId": doc_id, "organizationId": "org-1",
+        "documentManifest": {
+            "manifestHash": doc_mh,
+            "state": { "documentId": doc_id, "organizationId": "org-1", "linkedContainerIds": ["ctr-1"] },
+        },
+        "documentKekTargets": {
+            "documentId": doc_id, "linkSetManifestHash": doc_mh,
+            "documentKeyTargetHash": "c".repeat(64), "targets": [],
+        },
+        "authorizingContainerPaths": [{
+            "containerId": "ctr-1", "organizationId": "org-1",
+            "path": [{
+                "manifestHash": ctr_mh,
+                "state": {
+                    "containerId": "ctr-1", "organizationId": "org-1",
+                    "containerKeyEpochId": real_kek_id,
+                    "containerKeyPublicKey": encode_canonical_base64(&fx.kem_pk),
+                    "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
+                    "directGrants": [{ "subjectType": "user", "subjectId": "user-test", "accessLevel": "write" }],
+                    "referencedPrincipalHeads": [],
+                },
+            }],
+            "containerKeks": [{
+                "containerId": "ctr-1", "containerKeyEpoch": 1, "containerKeyEpochId": real_kek_id,
+                "keyring": Value::Null, "wraps": [],
+            }],
+        }],
+    })
+}
+
 #[test]
 fn step_attach_hydrate_skips_oversized_slot_and_protects_held_intent_mismatch() {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
@@ -357,39 +404,7 @@ fn step_attach_hydrate_skips_oversized_slot_and_protects_held_intent_mismatch() 
     let (sum_held, plan_held, ct_held) =
         make_item(&mut rng, bid_held, "bind-held-new", "slot-held", pt_wrong);
 
-    let real_kek_id = compute_container_kek_material_id("ctr-1", 1, &fx.container_kek).unwrap();
-    let _ = exec
-        .known_container_keks_mut()
-        .insert(real_kek_id.clone(), Zeroizing::new(fx.container_kek));
-    let doc_proj = json!({
-        "documentId": "doc-hyd", "organizationId": "org-1",
-        "documentManifest": {
-            "manifestHash": doc_mh,
-            "state": { "documentId": "doc-hyd", "organizationId": "org-1", "linkedContainerIds": ["ctr-1"] },
-        },
-        "documentKekTargets": {
-            "documentId": "doc-hyd", "linkSetManifestHash": doc_mh,
-            "documentKeyTargetHash": "c".repeat(64), "targets": [],
-        },
-        "authorizingContainerPaths": [{
-            "containerId": "ctr-1", "organizationId": "org-1",
-            "path": [{
-                "manifestHash": ctr_mh,
-                "state": {
-                    "containerId": "ctr-1", "organizationId": "org-1",
-                    "containerKeyEpochId": real_kek_id,
-                    "containerKeyPublicKey": encode_canonical_base64(&fx.kem_pk),
-                    "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
-                    "directGrants": [{ "subjectType": "user", "subjectId": "user-test", "accessLevel": "write" }],
-                    "referencedPrincipalHeads": [],
-                },
-            }],
-            "containerKeks": [{
-                "containerId": "ctr-1", "containerKeyEpoch": 1, "containerKeyEpochId": real_kek_id,
-                "keyring": Value::Null, "wraps": [],
-            }],
-        }],
-    });
+    let doc_proj = hydrate_doc_projection(&mut exec, &fx, "doc-hyd", &doc_mh, &ctr_mh);
     let limits = HydrateDownloadLimits {
         range_chunk_bytes: 8 * 1024 * 1024,
         max_download_bytes: Some(MAX_HYDRATE_BLOB_BYTES),

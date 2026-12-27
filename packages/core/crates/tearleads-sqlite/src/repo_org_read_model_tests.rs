@@ -412,7 +412,7 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
     };
     assert!(matches!(
         apply_org_read_model_response(&mut db, &bad_delta),
-        Err(RepoError::CorruptRow { .. })
+        Err(RepoError::CorruptRow(_))
     ));
     assert_eq!(
         load_org_read_model_state(&mut db, org_id)
@@ -473,6 +473,6 @@ fn out_of_catalog_member_group_rejects_stale_state_hash() {
     snap.replaced_memberships[0].state_hash = "sh-mem-STALE".to_owned();
     assert!(matches!(
         apply_org_read_model_response(&mut db, &snap),
-        Err(RepoError::CorruptRow { .. })
+        Err(RepoError::CorruptRow(_))
     ));
 }

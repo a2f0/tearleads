@@ -196,11 +196,10 @@ where
                     setup_challenge: setup_challenge.to_owned(),
                 });
             }
-            Err(SyncError::HttpStatus {
-                status: 403,
-                code: Some(ref code),
-                ..
-            }) if attempt == 0 && code == TWO_FACTOR_ROOT_KEY_REQUIRED_CODE => {}
+            Err(SyncError::HttpStatus(http))
+                if attempt == 0
+                    && http.status == 403
+                    && http.code.as_deref() == Some(TWO_FACTOR_ROOT_KEY_REQUIRED_CODE) => {}
             Err(err) => return Err(err),
         }
     }

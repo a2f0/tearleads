@@ -338,7 +338,7 @@ fn pending_marker_survives_503_and_clears_when_flush_rotates_personal_org() {
     let err = run_flush(&mut db1, &mut http, &mut rng, &mut held, &actor).unwrap_err();
     assert!(matches!(
         err,
-        crate::sync::SyncError::HttpStatus { status: 503, .. }
+        crate::sync::SyncError::HttpStatus(http) if http.status == 503
     ));
     assert_eq!(
         get_pending_personal_org_rotation(&mut db1, ORIGIN, ALICE).unwrap(),

@@ -16,7 +16,15 @@
     {"label":"file-does-not-lower-link","current":{"keyFingerprint":1,"provenance":"link"},"restored":{"keyFingerprint":1,"provenance":"observed"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"link"}},
     {"label":"unknown-link-becomes-observed","current":null,"restored":{"keyFingerprint":1,"provenance":"link"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"observed"}},
     {"label":"unknown-self-becomes-observed","current":null,"restored":{"keyFingerprint":1,"provenance":"self"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"observed"}},
-    {"label":"fingerprint-conflict-refused","current":{"keyFingerprint":1,"provenance":"self"},"restored":{"keyFingerprint":2,"provenance":"self"},"expect":{"status":"error","code":"pin_conflict"}}
+    {"label":"fingerprint-conflict-refused","current":{"keyFingerprint":1,"provenance":"self"},"restored":{"keyFingerprint":2,"provenance":"self"},"expect":{"status":"error","code":"pin_conflict"}},
+    {"label":"link-supersedes-conflicting-observed","current":{"keyFingerprint":1,"provenance":"link"},"restored":{"keyFingerprint":2,"provenance":"observed"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"link"}},
+    {"label":"self-supersedes-conflicting-observed","current":{"keyFingerprint":1,"provenance":"self"},"restored":{"keyFingerprint":2,"provenance":"observed"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"self"}},
+    {"label":"link-refuses-conflicting-link","current":{"keyFingerprint":1,"provenance":"link"},"restored":{"keyFingerprint":2,"provenance":"link"},"expect":{"status":"error","code":"pin_conflict"}},
+    {"label":"link-refuses-conflicting-self","current":{"keyFingerprint":1,"provenance":"link"},"restored":{"keyFingerprint":2,"provenance":"self"},"expect":{"status":"error","code":"pin_conflict"}},
+    {"label":"self-refuses-conflicting-link","current":{"keyFingerprint":1,"provenance":"self"},"restored":{"keyFingerprint":2,"provenance":"link"},"expect":{"status":"error","code":"pin_conflict"}},
+    {"label":"observed-refuses-conflicting-observed","current":{"keyFingerprint":1,"provenance":"observed"},"restored":{"keyFingerprint":2,"provenance":"observed"},"expect":{"status":"error","code":"pin_conflict"}},
+    {"label":"observed-refuses-conflicting-link","current":{"keyFingerprint":1,"provenance":"observed"},"restored":{"keyFingerprint":2,"provenance":"link"},"expect":{"status":"error","code":"pin_conflict"}},
+    {"label":"observed-refuses-conflicting-self","current":{"keyFingerprint":1,"provenance":"observed"},"restored":{"keyFingerprint":2,"provenance":"self"},"expect":{"status":"error","code":"pin_conflict"}}
   ],
   "purgeCheckpoints": [
     {"label":"identical-purge-merges","current":{"orgId":1,"documentManifestHash":10,"purgeEventHash":20},"restored":{"orgId":1,"documentManifestHash":10,"purgeEventHash":20},"expect":"ok"},

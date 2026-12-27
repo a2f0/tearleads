@@ -105,11 +105,8 @@ fn device_enrollment_lifecycle_scrubbing_and_personal_org_rotations() {
             &sample_enrollment("dev-1", DeviceEnrollmentStatus::Enrolled, 1, "hash-1"),
             false,
         ),
-        Err(RepoError::RollbackDetected {
-            stored_version: 2,
-            candidate_version: 1,
-            ..
-        })
+        Err(RepoError::RollbackDetected(rb))
+            if rb.stored_version == 2 && rb.candidate_version == 1
     ));
     assert!(matches!(
         save_user_device_enrollment(
@@ -117,7 +114,7 @@ fn device_enrollment_lifecycle_scrubbing_and_personal_org_rotations() {
             &sample_enrollment("dev-1", DeviceEnrollmentStatus::Enrolled, 2, "hash-fork"),
             false,
         ),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     let removed = save_user_device_enrollment(

@@ -18,7 +18,9 @@ afterEach(() => {
 // it, however many times that creation retries.
 test("gap (#3625): a restore rewinds discovery past an existing reader's cursor", async () => {
   world = await World.create();
-  const { alice, bob, folder, bobDevice } = await sharedFolder(world);
+  const { alice, bob, folder, bobDevice } = await sharedFolder(world, {
+    persistentBob: true,
+  });
   const backup = await snapshotDatabase();
   for (const text of ["lost 1\n", "lost 2\n", "lost 3\n"]) {
     const lost = await world.createDocument(alice, folder, text);

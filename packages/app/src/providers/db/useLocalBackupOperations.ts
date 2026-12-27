@@ -7,6 +7,7 @@ import {
   type EngineClient,
   type Tearleads,
 } from "@tearleads/client-sdk";
+import { resolveRootPublicKeys } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback } from "react";
 import type { AppHostConfig } from "../../host/AppHostConfig";
 import {
@@ -145,9 +146,13 @@ export function useLocalBackupOperations() {
         trustDomain,
       });
       // The backup is restored, whether or not the engine can answer this.
+      const rootSigningPublicKey =
+        resolveRootPublicKeys(tearleads.identity)?.rootSigningPublicKeyBase64 ??
+        null;
       const foldersAreHidden = await hidesRestoredFolders(
         engineClient,
         trustDomain,
+        rootSigningPublicKey,
       ).catch((error: unknown) => {
         tearleads.logError(
           "Failed to look for the root folder after a restore",

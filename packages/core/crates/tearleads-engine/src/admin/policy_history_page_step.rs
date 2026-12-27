@@ -10,10 +10,11 @@
 //! page the details of a deleted group whose history the server keeps to itself. A
 //! history that fails verification always ends the read with the refusal.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_core::canonical::StringSet;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_catch_up::{
@@ -198,7 +199,7 @@ impl PolicyHistoryPageReadStep {
             groups: PageGroups {
                 directories,
                 states: BTreeMap::new(),
-                unavailable: BTreeSet::new(),
+                unavailable: StringSet::new(),
             },
             authority: None,
             queue: VecDeque::new(),
@@ -369,11 +370,7 @@ impl GroupReads {
     fn is_deleted_by(&self, answer: Option<&Result<Value, SyncError>>, route: GroupRoute) -> bool {
         let refused = matches!(
             answer,
-            Some(Err(SyncError::HttpStatus {
-                status: 403,
-                code: None,
-                ..
-            }))
+            Some(Err(SyncError::HttpStatus(http))) if http.status == 403 && http.code.is_none()
         );
         refused
             && route == GroupRoute::OwnPolicy
@@ -442,7 +439,7 @@ impl VerifiedReadStep for PolicyHistoryPageReadStep {
 /// Whether the server gave no answer that a later try might not. An expired
 /// session is one: the caller renews it and reads again.
 const fn is_unanswered(err: &SyncError) -> bool {
-    err.is_transient_failure() && !matches!(err, SyncError::HttpStatus { status: 401, .. })
+    err.is_transient_failure() && !matches!(err, SyncError::HttpStatus(http) if http.status == 401)
 }
 
 fn grant_for(sources: &[HistoryGrant], group_id: &str) -> Result<HistoryGrant, SyncError> {

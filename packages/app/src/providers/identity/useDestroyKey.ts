@@ -9,9 +9,28 @@ import type {
 } from "./localIdentityRegistry";
 import { purgeIdentityBlobStores } from "./purgeIdentityBlobStores";
 
+export interface DestroyKeyOptions {
+  readonly allowDuringAccountDeletion?: boolean | undefined;
+  readonly onRemainingIdentities?: (
+    identities: readonly LocalIdentitySummary[],
+  ) => void;
+}
+
+export const KEYCHAIN_LOCKED_DESTROY_ERROR =
+  "Local keychain is locked. Unlock to finish removing local keys and data from this device.";
+
+function assertKeyringUnlocked(
+  isKeyringLocked: (() => boolean) | undefined,
+): void {
+  if (isKeyringLocked?.()) {
+    throw new Error(KEYCHAIN_LOCKED_DESTROY_ERROR);
+  }
+}
+
 export function useDestroyKey(input: {
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
+  readonly isKeyringLocked?: (() => boolean) | undefined;
   readonly localPersistence: LocalIdentityRepository | null;
   readonly onIdentitiesChanged: (
     identities: readonly LocalIdentitySummary[],
@@ -25,6 +44,7 @@ export function useDestroyKey(input: {
   const {
     generationIdRef,
     generationInFlight,
+    isKeyringLocked,
     localPersistence,
     onIdentitiesChanged,
     onIdentityRemoved,
@@ -36,7 +56,11 @@ export function useDestroyKey(input: {
   const [identityDestroyed, setIdentityDestroyed] = useState(false);
 
   const destroyKey = useCallback(
-    async (signingFingerprint: string): Promise<boolean> => {
+    async (
+      signingFingerprint: string,
+      options?: DestroyKeyOptions,
+    ): Promise<boolean> => {
+      assertKeyringUnlocked(isKeyringLocked);
       if (generationInFlight.current || transitionInFlightRef.current) {
         return false;
       }
@@ -59,9 +83,11 @@ export function useDestroyKey(input: {
         clearLocalFavoritesForScope(signingFingerprint);
         clearSecurityIncidentAcknowledgement(signingFingerprint);
         onIdentityRemoved(signingFingerprint);
+        assertKeyringUnlocked(isKeyringLocked);
         const identities = await localPersistence?.remove(signingFingerprint);
         if (identities) {
           onIdentitiesChanged(identities);
+          options?.onRemainingIdentities?.(identities);
         }
         return true;
       } catch (error: unknown) {
@@ -78,6 +104,7 @@ export function useDestroyKey(input: {
     [
       generationIdRef,
       generationInFlight,
+      isKeyringLocked,
       localPersistence,
       onIdentitiesChanged,
       onIdentityRemoved,

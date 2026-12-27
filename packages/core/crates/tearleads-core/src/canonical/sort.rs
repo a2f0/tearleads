@@ -61,12 +61,15 @@ fn sort_indices_stable(len: usize, cmp: &mut dyn FnMut(usize, usize) -> Ordering
     src
 }
 
-/// Applies `perm` in-place to `slice` so `slice[i]` receives the element
-/// originally at `slice[perm[i]]`, consuming `perm` in `O(n)` swaps.
-#[cfg(any(target_arch = "wasm32", test))]
+/// Applies `perm` in-place via `swap` so element `i` receives the element
+/// originally at `perm[i]`, consuming `perm` in `O(n)` swaps (compiled once).
 #[inline(never)]
-fn apply_permutation<T>(slice: &mut [T], perm: &mut [usize]) {
-    let len = slice.len().min(perm.len());
+pub(crate) fn apply_permutation_swaps(
+    len: usize,
+    perm: &mut [usize],
+    swap: &mut dyn FnMut(usize, usize),
+) {
+    let len = len.min(perm.len());
     for start in 0..len {
         let Some(&first) = perm.get(start) else {
             continue;
@@ -82,7 +85,7 @@ fn apply_permutation<T>(slice: &mut [T], perm: &mut [usize]) {
             if next == start || next >= len {
                 break;
             }
-            slice.swap(cur, next);
+            swap(cur, next);
             cur = next;
         }
     }
@@ -124,7 +127,7 @@ fn sort_stable_by_compact<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> Ord
             _ => Ordering::Equal,
         },
     );
-    apply_permutation(slice, &mut perm);
+    apply_permutation_swaps(slice.len(), &mut perm, &mut |a, b| slice.swap(a, b));
 }
 
 /// Sorts `slice` stably in ascending [`Ord`] order.

@@ -48,7 +48,29 @@ pub(super) enum DetachAfterPrune {
 pub(super) struct AttachWriteCheck {
     refusal: Option<Box<SyncError>>,
     folders: FolderKeys,
+    is_repair: bool,
     evidence: AttachEvidenceRead,
+}
+
+impl AttachWriteCheck {
+    pub(super) fn for_repair(document_id: String) -> Self {
+        Self::repair(document_id, None)
+    }
+
+    pub(super) fn for_repair_refusal(document_id: String, refusal: SyncError) -> Self {
+        Self::repair(document_id, Some(Box::new(refusal)))
+    }
+
+    fn repair(document_id: String, refusal: Option<Box<SyncError>>) -> Self {
+        Self {
+            refusal,
+            folders: FolderKeys::AsServed,
+            is_repair: true,
+            evidence: AttachEvidenceRead::Document(Box::new(
+                FetchVerifiedProjectionStep::document(document_id),
+            )),
+        }
+    }
 }
 
 enum AttachEvidenceRead {
@@ -63,7 +85,7 @@ enum AttachEvidenceRead {
     },
 }
 
-enum AttachWriteAccess {
+pub(super) enum AttachWriteAccess {
     Held,
     Lost,
     Unproven(SyncError),
@@ -75,9 +97,10 @@ fn record_attach_write_access_denied<S: StoragePort + ?Sized>(
     local_id: &str,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    if get_document(storage, app_kind, local_id)?
-        .is_some_and(|note| matches!(note.sync_failure, DocumentSyncFailure::None))
-    {
+    if get_document(storage, app_kind, local_id)?.is_some_and(|note| {
+        matches!(note.sync_failure, DocumentSyncFailure::None)
+            || note.sync_failure.is_blob_bytes_missing()
+    }) {
         let refused = DocumentSyncFailure::Failed {
             code: Some(WRITE_ACCESS_DENIED_REFUSAL_CODE.to_owned()),
             message: WRITE_ACCESS_DENIED_MESSAGE.to_owned(),
@@ -117,6 +140,7 @@ impl AttachmentSyncStepMachine {
         self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
             refusal: Some(Box::new(err)),
             folders: FolderKeys::AsServed,
+            is_repair: false,
             evidence: AttachEvidenceRead::Document(Box::new(
                 FetchVerifiedProjectionStep::document(self.document_id.clone()),
             )),
@@ -130,6 +154,7 @@ impl AttachmentSyncStepMachine {
         mut sub: Box<RepairDocumentAncestorsStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        let is_repair = !self.pending_repairs.is_empty();
         match sub.step_classified(deps, incoming, &mut self.warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = AttachPhase::RepairAncestors(sub);
@@ -139,21 +164,30 @@ impl AttachmentSyncStepMachine {
                 self.phase = AttachPhase::hydrate_keks(proj, FolderKeys::Repaired, false);
                 Ok(None)
             }
-            Err(RepairStepError::PossibleWriteRefusal(err)) => Ok(self.begin_refusal_check(err)),
-            Err(RepairStepError::Other(err)) if is_forbidden_error(&err) => {
-                Ok(self.begin_refusal_check(err))
-            }
+            Err(RepairStepError::PossibleWriteRefusal(err)) => Ok(if is_repair {
+                self.begin_repair_refusal_check(err)
+            } else {
+                self.begin_refusal_check(err)
+            }),
+            Err(RepairStepError::Other(err)) if is_forbidden_error(&err) => Ok(if is_repair {
+                self.begin_repair_refusal_check(err)
+            } else {
+                self.begin_refusal_check(err)
+            }),
             Err(RepairStepError::Other(err)) => Err(err),
         }
     }
 
-    /// Checks write access (hydrating KEKs and refreshing groups if needed) on
-    /// a fresh read-only projection returned by a 409 refresh inside upload or
-    /// detach, without calling `build_attachment_access_material` first.
-    pub(super) fn check_refreshed_projection(&mut self, doc_projection: Value) {
+    pub(super) fn check_refreshed_projection(
+        &mut self,
+        doc_projection: Value,
+        folders: FolderKeys,
+        is_repair: bool,
+    ) {
         self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
             refusal: None,
-            folders: FolderKeys::AsServed,
+            folders,
+            is_repair,
             evidence: AttachEvidenceRead::HydrateKeks {
                 sub: Box::new(HydrateContainerKeksStep::new(
                     doc_projection.clone(),
@@ -218,6 +252,15 @@ impl AttachmentSyncStepMachine {
         folders: FolderKeys,
         from_cache: bool,
     ) -> Result<(), SyncError> {
+        if !self.pending_repairs.is_empty() {
+            if !may_write_with_complete_links(deps.exec, &doc_projection)? {
+                self.check_refreshed_projection(doc_projection, folders, true);
+            } else if !self.enter_repair_upload(deps, doc_projection, folders)? {
+                deps.exec.stats_mut().incr_attachment_sync();
+                self.phase = AttachPhase::Done;
+            }
+            return Ok(());
+        }
         if self.outgoing == OutgoingWrites::ReadOnly {
             self.phase = self.hydrate_missing(doc_projection, None);
             return Ok(());
@@ -261,6 +304,7 @@ impl AttachmentSyncStepMachine {
             self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
                 refusal: None,
                 folders,
+                is_repair: false,
                 evidence: AttachEvidenceRead::Document(Box::new(
                     FetchVerifiedProjectionStep::document(self.document_id.clone()),
                 )),
@@ -272,6 +316,7 @@ impl AttachmentSyncStepMachine {
             self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
                 refusal: None,
                 folders,
+                is_repair: false,
                 evidence: AttachEvidenceRead::Groups {
                     doc_projection,
                     sub: Box::new(RecipientRefreshStep::new(groups)),
@@ -279,7 +324,14 @@ impl AttachmentSyncStepMachine {
             }));
             return Ok(());
         }
-        self.settle_write_access_check(deps, AttachWriteAccess::Lost, None, folders, doc_projection)
+        self.settle_write_access_check(
+            deps,
+            AttachWriteAccess::Lost,
+            None,
+            folders,
+            false,
+            doc_projection,
+        )
     }
 
     #[inline(never)]
@@ -379,6 +431,7 @@ impl AttachmentSyncStepMachine {
                 access,
                 check.refusal,
                 check.folders,
+                check.is_repair,
                 doc_projection,
             )?;
             return Ok(None);
@@ -392,8 +445,12 @@ impl AttachmentSyncStepMachine {
         access: AttachWriteAccess,
         refusal: Option<Box<SyncError>>,
         folders: FolderKeys,
+        is_repair: bool,
         doc_projection: Value,
     ) -> Result<(), SyncError> {
+        if is_repair {
+            return self.settle_repair_write_access(deps, access, refusal, doc_projection, folders);
+        }
         let app_kind = deps.exec.default_app_kind().to_owned();
         let has_uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
         match (access, refusal) {

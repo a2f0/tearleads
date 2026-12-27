@@ -120,22 +120,24 @@ fn parse_import_verified_user(params: &Value) -> Result<OrgWorkflowSpec, (&'stat
             format!("unsupported provenance '{prov_raw}'"),
         )
     })?;
-    Ok(OrgWorkflowSpec::ImportVerifiedUser {
-        organization_id: opt_str(params, "organizationId")?.map(str::to_owned),
-        user_id: req_str(params, "userId")?.to_owned(),
-        provenance,
-        expected_signing_key_fingerprint: opt_str(params, "expectedSigningKeyFingerprint")?
+    Ok(OrgWorkflowSpec::ImportVerifiedUser(Box::new(
+        crate::commands_remote_org_local::ImportVerifiedUserSpec {
+            organization_id: opt_str(params, "organizationId")?.map(str::to_owned),
+            user_id: req_str(params, "userId")?.to_owned(),
+            provenance,
+            expected_signing_key_fingerprint: opt_str(params, "expectedSigningKeyFingerprint")?
+                .map(str::to_owned),
+            expected_encapsulation_key_fingerprint: opt_str(
+                params,
+                "expectedEncapsulationKeyFingerprint",
+            )?
             .map(str::to_owned),
-        expected_encapsulation_key_fingerprint: opt_str(
-            params,
-            "expectedEncapsulationKeyFingerprint",
-        )?
-        .map(str::to_owned),
-        expected_bundle_fingerprint: opt_str(params, "expectedBundleFingerprint")?
-            .map(str::to_owned),
-        use_cached_pin: opt_bool(params, "useCachedPin", false)?,
-        pin_only: opt_bool(params, "pinOnly", false)?,
-    })
+            expected_bundle_fingerprint: opt_str(params, "expectedBundleFingerprint")?
+                .map(str::to_owned),
+            use_cached_pin: opt_bool(params, "useCachedPin", false)?,
+            pin_only: opt_bool(params, "pinOnly", false)?,
+        },
+    )))
 }
 
 #[cfg(all(test, feature = "billing"))]
@@ -169,15 +171,18 @@ fn parse_provision_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str,
     #[cfg(feature = "billing")]
     let native_subscription_restore = parse_native_restore(params)?;
     let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
-    Ok(OrgWorkflowSpec::ProvisionOrganization {
-        user_id: req_str(params, "userId")?.to_owned(),
-        organization_profile_name: opt_str(params, "organizationProfileName")?.map(str::to_owned),
-        roster_profile_nickname: opt_str(params, "rosterProfileNickname")?.map(str::to_owned),
-        system_containers: crate::commands_remote_auth_parse::parse_system_containers(params)?,
-        replaces_organization_id,
-        #[cfg(feature = "billing")]
-        native_subscription_restore,
-    })
+    Ok(OrgWorkflowSpec::ProvisionOrganization(Box::new(
+        crate::commands_remote_org_local::ProvisionOrganizationSpec {
+            user_id: req_str(params, "userId")?.to_owned(),
+            organization_profile_name: opt_str(params, "organizationProfileName")?
+                .map(str::to_owned),
+            roster_profile_nickname: opt_str(params, "rosterProfileNickname")?.map(str::to_owned),
+            system_containers: crate::commands_remote_auth_parse::parse_system_containers(params)?,
+            replaces_organization_id,
+            #[cfg(feature = "billing")]
+            native_subscription_restore,
+        },
+    )))
 }
 
 #[cfg(test)]
@@ -234,10 +239,12 @@ fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, Str
             signer: parse_owned_signer(params)?,
         }
     };
-    Ok(OrgWorkflowSpec::LeaveOrganization {
-        organization_id,
-        payload,
-    })
+    Ok(OrgWorkflowSpec::LeaveOrganization(Box::new(
+        crate::commands_remote_org_local::LeaveOrganizationSpec {
+            organization_id,
+            payload,
+        },
+    )))
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
 use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
 use tearleads_client::repos::watermarks::{
     get_document_lane_revalidation, is_full_rescan_revalidation, list_owed_document_lane_containers,
@@ -22,7 +23,7 @@ use super::containers::{
     crawl_container_parent_lane, crawl_root_parent_lane_with_membership_with_fenced_cache,
 };
 use super::containers_docs::crawl_document_lane_pages;
-use super::containers_types::{DocumentLaneCrawlOutcome, ParentLaneCrawlOutcome};
+use super::containers_types::DocumentLaneCrawlOutcome;
 use super::coordinator::SyncEngine;
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use super::coordinator_types::{
@@ -58,10 +59,10 @@ impl SyncEngine {
         if let Some(requested_user_id) = options.user_id
             && requested_user_id != self.config().user_id
         {
-            return Err(SyncError::SessionActorChanged {
-                expected_user_id: self.config().user_id.clone(),
-                actual_user_id: requested_user_id.to_owned(),
-            });
+            return Err(SyncError::session_actor_changed(
+                self.config().user_id.clone(),
+                requested_user_id.to_owned(),
+            ));
         }
         let expected_user_id = self.config().user_id.clone();
         let scoped_options = AuthenticateOptions {
@@ -206,12 +207,11 @@ impl SyncEngine {
                 document_id,
             } => {
                 let app_kind = self.config().app_kind.clone();
-                let was_refused = tearleads_client::repos::documents::get_document(
-                    deps.storage,
-                    &app_kind,
-                    local_id,
-                )?
-                .is_some_and(|rec| rec.sync_failure.is_write_access_denied());
+                let should_wake_attach = get_document(deps.storage, &app_kind, local_id)?
+                    .is_some_and(|r| {
+                        r.sync_failure.is_write_access_denied()
+                            || r.sync_failure.is_blob_bytes_missing()
+                    });
                 let ran = self.run_document_or_doubtful(
                     deps,
                     executor,
@@ -221,7 +221,7 @@ impl SyncEngine {
                     true,
                     now_iso,
                 )?;
-                if ran && was_refused {
+                if ran && should_wake_attach {
                     self.wake_recovered_attachments(
                         deps.storage,
                         &app_kind,
@@ -234,42 +234,52 @@ impl SyncEngine {
             SyncLaneKind::AttachmentSync {
                 local_id,
                 document_id,
-            } => {
-                if self.is_document_keys_org_blocked(deps.storage, local_id, document_id)? {
-                    return Ok(false);
-                }
-                let mut client = self.http_client(deps.http, deps.clock)?;
-                executor.sync_attachments(
-                    deps.storage,
-                    &mut client,
-                    deps.blob_store,
-                    deps.crypto,
-                    deps.rng,
-                    self.held_citations_mut(),
-                    local_id,
-                    document_id,
-                    now_iso,
-                )?;
-                Ok(true)
-            }
+            } => self.execute_attachment_lane(deps, executor, local_id, document_id, now_iso),
         }
     }
 
-    /// Asks for a folder's name again if its signed head names another document
-    /// than `document_id`, which a listing gave.
-    fn request_corrected_name<S: StoragePort + ?Sized>(
+    fn execute_attachment_lane<S, H, W, B, C, K, R, E>(
         &mut self,
-        storage: &mut S,
-        container_id: &str,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        executor: &mut E,
+        local_id: &str,
         document_id: &str,
-    ) -> Result<(), SyncError> {
-        let signed_id = get_container(storage, container_id)?
-            .and_then(|folder| folder.metadata_document_id)
-            .filter(|signed_id| signed_id != document_id);
-        if let Some(signed_id) = signed_id {
-            self.request_metadata_document_sync(container_id.to_owned(), signed_id);
+        now_iso: &str,
+    ) -> Result<bool, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
+    {
+        if self.is_document_keys_org_blocked(deps.storage, local_id, document_id)? {
+            return Ok(false);
         }
-        Ok(())
+        let check_repair = self.take_attachment_repair_check(document_id);
+        if check_repair {
+            executor.mark_attachment_repair(document_id);
+        }
+        let mut client = self.http_client(deps.http, deps.clock)?;
+        let res = executor.sync_attachments(
+            deps.storage,
+            &mut client,
+            deps.blob_store,
+            deps.crypto,
+            deps.rng,
+            self.held_citations_mut(),
+            local_id,
+            document_id,
+            now_iso,
+        );
+        if executor.take_attachment_repair_retry(document_id) {
+            self.mark_attachment_repair_check(document_id.to_owned());
+        }
+        res?;
+        Ok(true)
     }
 
     fn execute_parent_lane<S, H, W, B, C, K, R>(
@@ -379,21 +389,6 @@ impl SyncEngine {
         Ok((true, invalidate_caches))
     }
 
-    pub(super) fn request_listed_followups(&mut self, outcome: &ParentLaneCrawlOutcome) {
-        if !outcome.hydrated_container_ids.is_empty() {
-            self.replay_parked_lanes();
-        }
-        for cid in &outcome.hydrated_container_ids {
-            self.request_document_lane_crawl(cid.clone());
-        }
-        for cid in &outcome.roster_profile_admin_promoted_ids {
-            self.request_document_lane_crawl(cid.clone());
-        }
-        if outcome.owes_restoration {
-            self.request_container_restorations();
-        }
-    }
-
     pub(super) fn declare_interest<S, H, W, B, C, K, R>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
@@ -452,6 +447,11 @@ impl SyncEngine {
         if outcome.unplaced_document_ids != [] as [&str; 0] {
             self.request_held_placements(deps.storage);
         }
+        self.enqueue_attachment_repair_followups(
+            deps.storage,
+            &app_kind,
+            &outcome.repair_attachment_document_ids,
+        );
         crawled?;
         self.enqueue_document_lane_followups(
             deps.storage,

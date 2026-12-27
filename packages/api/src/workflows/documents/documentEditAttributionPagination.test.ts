@@ -49,6 +49,28 @@ function expectAttributionStatus(
   throw new Error(`Expected attribution error with status ${status}`);
 }
 
+function sequentialAttribution(
+  count: number,
+  overrides: {
+    readonly attributionRevision?: number;
+    readonly attributionScope?: string;
+    readonly documentId?: string;
+  } = {},
+) {
+  return {
+    attributionRevision: overrides.attributionRevision ?? 12,
+    attributionScope: overrides.attributionScope ?? "scope-1",
+    documentId: overrides.documentId ?? "document-1",
+    segments: Array.from({ length: count }, (_, index) =>
+      detailedSegment({
+        endCounter: index + 1,
+        startCounter: index,
+        updateSequence: index + 1,
+      }),
+    ),
+  };
+}
+
 test("compacts adjacent effective ranges with the same authority identity", () => {
   const segments = [
     detailedSegment({ endCounter: 2, startCounter: 0, updateSequence: 1 }),
@@ -161,16 +183,7 @@ test("a range whose stored signed time is not a timestamp is refused, by update"
 });
 
 test("paginates ranges with an incarnation and revision-bound cursor", () => {
-  const attribution = {
-    attributionScope: "scope-1",
-    attributionRevision: 12,
-    documentId: "document-1",
-    segments: [
-      detailedSegment({ endCounter: 1, startCounter: 0, updateSequence: 1 }),
-      detailedSegment({ endCounter: 2, startCounter: 1, updateSequence: 2 }),
-      detailedSegment({ endCounter: 3, startCounter: 2, updateSequence: 3 }),
-    ],
-  };
+  const attribution = sequentialAttribution(3);
   const first = createDocumentEditAttributionRangesPage(attribution, {
     limit: 2,
   });
@@ -231,18 +244,11 @@ test("paginates ranges with an incarnation and revision-bound cursor", () => {
 });
 
 test("range pages default to 100 items and reject limits over 500", () => {
-  const attribution = {
-    attributionScope: "scope-default-limit",
+  const attribution = sequentialAttribution(101, {
     attributionRevision: 1,
+    attributionScope: "scope-default-limit",
     documentId: "document-default-limit",
-    segments: Array.from({ length: 101 }, (_, index) =>
-      detailedSegment({
-        endCounter: index + 1,
-        startCounter: index,
-        updateSequence: index + 1,
-      }),
-    ),
-  };
+  });
 
   expect(
     createDocumentEditAttributionRangesPage(attribution, {}).items,
@@ -254,15 +260,7 @@ test("range pages default to 100 items and reject limits over 500", () => {
 });
 
 test("range cursors reject every malformed decoded payload with 400", () => {
-  const attribution = {
-    attributionScope: "scope-1",
-    attributionRevision: 12,
-    documentId: "document-1",
-    segments: [
-      detailedSegment({ endCounter: 1, startCounter: 0, updateSequence: 1 }),
-      detailedSegment({ endCounter: 2, startCounter: 1, updateSequence: 2 }),
-    ],
-  };
+  const attribution = sequentialAttribution(2);
   const valid = {
     attributionRevision: 12,
     attributionScope: "scope-1",

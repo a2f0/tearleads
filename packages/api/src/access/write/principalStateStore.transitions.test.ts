@@ -3,24 +3,17 @@ import {
   db,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
+import { generateKemSeedAndKeyPair, toFingerprint } from "@tearleads/crypto";
 import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
+  buildSignedPrincipalState,
+  createSignedPrincipalSigner,
+  storeSignedPrincipalState,
+} from "../../../test/helpers/accessWrite/principalStateFixtures";
 import { storePrincipalState as storeVerifiedPrincipalState } from "../../../test/helpers/principalState";
-import {
-  createPrincipalStateSigner,
-  signPrincipalState,
-} from "../../../test/helpers/principalStateStoreFixtures";
 import { getCurrentPrincipalState } from "../read/principalStateStore";
 
-test("storeVerifiedPrincipalState accepts empty initial states signed by authorized external admins", async () => {
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const signingKeys = generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingKeys.signingPublicKey);
-  const externalAuthority = {
+async function createExternalAuthorityFixture(publicKey: Uint8Array) {
+  return {
     principalType: "group" as const,
     principalId: crypto.randomUUID(),
     version: 1,
@@ -28,23 +21,21 @@ test("storeVerifiedPrincipalState accepts empty initial states signed by authori
     stateHash: crypto.randomUUID(),
     keyFingerprint: await toFingerprint(publicKey),
   };
-  const signedState = await signPrincipalState(
-    {
-      principalType: "group",
-      principalId: crypto.randomUUID(),
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(publicKey),
-      keyFingerprint: await toFingerprint(publicKey),
-      members: [],
-      projection: [],
-      externalAuthority,
-      signedAt: "2026-04-07T12:08:00.000Z",
-      ...signer,
-    },
-    signingKeys.signingPrivateKey,
-  );
+}
+
+test("storeVerifiedPrincipalState accepts empty initial states signed by authorized external admins", async () => {
+  const { publicKey } = generateKemSeedAndKeyPair();
+  const signer = await createSignedPrincipalSigner();
+  const externalAuthority = await createExternalAuthorityFixture(publicKey);
+  const signedState = await buildSignedPrincipalState({
+    principalType: "group",
+    kemPublicKey: publicKey,
+    members: [],
+    projection: [],
+    externalAuthority,
+    signedAt: "2026-04-07T12:08:00.000Z",
+    signer,
+  });
   await expect(storeVerifiedPrincipalState(signedState, db)).rejects.toThrow(
     "Principal state signer must be an admin",
   );
@@ -57,34 +48,18 @@ test("storeVerifiedPrincipalState accepts empty initial states signed by authori
 
 test("storeVerifiedPrincipalState keeps external authority off direct and member-bearing initial states", async () => {
   const { publicKey } = generateKemSeedAndKeyPair();
-  const signingKeys = generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingKeys.signingPublicKey);
-  const externalAuthority = {
-    principalType: "group" as const,
-    principalId: crypto.randomUUID(),
-    version: 1,
-    keyEpoch: 1,
-    stateHash: crypto.randomUUID(),
-    keyFingerprint: await toFingerprint(publicKey),
-  };
-  const initialState = async (adminUserId: string) =>
-    signPrincipalState(
-      {
-        principalType: "group",
-        principalId: crypto.randomUUID(),
-        version: 1,
-        prevStateHash: null,
-        keyEpoch: 1,
-        encapsulationPublicKey: bytesToBase64(publicKey),
-        keyFingerprint: await toFingerprint(publicKey),
-        members: [{ userId: adminUserId }],
-        projection: [{ userId: adminUserId, role: "admin" }],
-        externalAuthority,
-        signedAt: "2026-04-07T12:08:00.000Z",
-        ...signer,
-      },
-      signingKeys.signingPrivateKey,
-    );
+  const signer = await createSignedPrincipalSigner();
+  const externalAuthority = await createExternalAuthorityFixture(publicKey);
+  const initialState = (adminUserId: string) =>
+    buildSignedPrincipalState({
+      principalType: "group",
+      kemPublicKey: publicKey,
+      members: [{ userId: adminUserId }],
+      projection: [{ userId: adminUserId, role: "admin" }],
+      externalAuthority,
+      signedAt: "2026-04-07T12:08:00.000Z",
+      signer,
+    });
   let authorizerCalls = 0;
   const options = {
     authorizeExternalAdminSigner: async () => {
@@ -104,13 +79,7 @@ test("storeVerifiedPrincipalState keeps external authority off direct and member
   );
   await expect(
     storeVerifiedPrincipalState(
-      await initialState(
-        (
-          await createPrincipalStateSigner(
-            generateSigningSeedAndKeyPair().signingPublicKey,
-          )
-        ).signerUserId,
-      ),
+      await initialState((await createSignedPrincipalSigner()).signerUserId),
       db,
       options,
     ),
@@ -120,63 +89,25 @@ test("storeVerifiedPrincipalState keeps external authority off direct and member
 
 test("storeVerifiedPrincipalState rejects successor states signed by non-admins", async () => {
   const principalKeyPair = generateKemSeedAndKeyPair();
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const adminSigner = await createPrincipalStateSigner(signingPublicKey);
-  const {
-    signingPrivateKey: outsiderSigningPrivateKey,
-    signingPublicKey: outsiderSigningPublicKey,
-  } = generateSigningSeedAndKeyPair();
-  const outsiderSigner = await createPrincipalStateSigner(
-    outsiderSigningPublicKey,
-  );
+  const adminSigner = await createSignedPrincipalSigner();
+  const outsiderSigner = await createSignedPrincipalSigner();
   const principalId = crypto.randomUUID();
-  const initialState = await signPrincipalState(
-    {
-      principalType: "group",
-      principalId,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(principalKeyPair.publicKey),
-      keyFingerprint: await toFingerprint(principalKeyPair.publicKey),
-      members: [{ userId: adminSigner.signerUserId }],
-      projection: [
-        {
-          userId: adminSigner.signerUserId,
-          role: "admin",
-        },
-      ],
-      signedAt: new Date("2026-04-07T12:08:00.000Z").toISOString(),
-      ...adminSigner,
-    },
-    signingPrivateKey,
-  );
-  const storedInitialState = await storeVerifiedPrincipalState(
-    initialState,
-    db,
-  );
-  const successorState = await signPrincipalState(
-    {
-      principalType: "group",
-      principalId,
-      version: 2,
-      prevStateHash: storedInitialState.stateHash,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(principalKeyPair.publicKey),
-      keyFingerprint: await toFingerprint(principalKeyPair.publicKey),
-      members: [{ userId: outsiderSigner.signerUserId }],
-      projection: [
-        {
-          userId: outsiderSigner.signerUserId,
-          role: "admin",
-        },
-      ],
-      signedAt: new Date("2026-04-07T12:09:00.000Z").toISOString(),
-      ...outsiderSigner,
-    },
-    outsiderSigningPrivateKey,
-  );
+  const storedInitialState = await storeSignedPrincipalState({
+    principalType: "group",
+    principalId,
+    kemPublicKey: principalKeyPair.publicKey,
+    signedAt: new Date("2026-04-07T12:08:00.000Z").toISOString(),
+    signer: adminSigner,
+  });
+  const successorState = await buildSignedPrincipalState({
+    principalType: "group",
+    principalId,
+    version: 2,
+    prevStateHash: storedInitialState.stateHash,
+    kemPublicKey: principalKeyPair.publicKey,
+    signedAt: new Date("2026-04-07T12:09:00.000Z").toISOString(),
+    signer: outsiderSigner,
+  });
 
   await expect(storeVerifiedPrincipalState(successorState, db)).rejects.toThrow(
     "Principal state signer must be an admin",
@@ -184,70 +115,33 @@ test("storeVerifiedPrincipalState rejects successor states signed by non-admins"
 });
 
 test("storeVerifiedPrincipalState rejects member removal without key rotation", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingPublicKey);
+  const signer = await createSignedPrincipalSigner();
   const { publicKey } = generateKemSeedAndKeyPair();
   const principalId = crypto.randomUUID();
-  const removedUserId = (
-    await createPrincipalStateSigner(
-      generateSigningSeedAndKeyPair().signingPublicKey,
-    )
-  ).signerUserId;
-  const initialState = await storeVerifiedPrincipalState(
-    await signPrincipalState(
-      {
-        principalType: "group",
-        principalId,
-        version: 1,
-        prevStateHash: null,
-        keyEpoch: 1,
-        encapsulationPublicKey: bytesToBase64(publicKey),
-        keyFingerprint: await toFingerprint(publicKey),
-        members: [{ userId: signer.signerUserId }, { userId: removedUserId }],
-        projection: [
-          {
-            userId: signer.signerUserId,
-            role: "admin",
-          },
-          {
-            userId: removedUserId,
-            role: "member",
-          },
-        ],
-        signedAt: new Date("2026-04-07T12:12:00.000Z").toISOString(),
-        ...signer,
-      },
-      signingPrivateKey,
-    ),
-    db,
-  );
+  const removedUserId = (await createSignedPrincipalSigner()).signerUserId;
+  const initialState = await storeSignedPrincipalState({
+    principalType: "group",
+    principalId,
+    kemPublicKey: publicKey,
+    members: [{ userId: signer.signerUserId }, { userId: removedUserId }],
+    projection: [
+      { userId: signer.signerUserId, role: "admin" },
+      { userId: removedUserId, role: "member" },
+    ],
+    signedAt: new Date("2026-04-07T12:12:00.000Z").toISOString(),
+    signer,
+  });
 
   await expect(
-    storeVerifiedPrincipalState(
-      await signPrincipalState(
-        {
-          principalType: "group",
-          principalId,
-          version: 2,
-          prevStateHash: initialState.stateHash,
-          keyEpoch: 1,
-          encapsulationPublicKey: bytesToBase64(publicKey),
-          keyFingerprint: await toFingerprint(publicKey),
-          members: [{ userId: signer.signerUserId }],
-          projection: [
-            {
-              userId: signer.signerUserId,
-              role: "admin",
-            },
-          ],
-          signedAt: new Date("2026-04-07T12:13:00.000Z").toISOString(),
-          ...signer,
-        },
-        signingPrivateKey,
-      ),
-      db,
-    ),
+    storeSignedPrincipalState({
+      principalType: "group",
+      principalId,
+      version: 2,
+      prevStateHash: initialState.stateHash,
+      kemPublicKey: publicKey,
+      signedAt: new Date("2026-04-07T12:13:00.000Z").toISOString(),
+      signer,
+    }),
   ).rejects.toThrow(
     "Principal policy shrink requires a new key epoch and key material",
   );
@@ -256,38 +150,26 @@ test("storeVerifiedPrincipalState rejects member removal without key rotation", 
 // No epoch-key table backs this: the transition rule on the linear version
 // chain alone keeps one key per epoch.
 test("storeVerifiedPrincipalState refuses a same-epoch key swap", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingPublicKey);
+  const signer = await createSignedPrincipalSigner();
   const principalId = crypto.randomUUID();
   const kemA = generateKemSeedAndKeyPair();
   const kemB = generateKemSeedAndKeyPair();
-  const members = [{ userId: signer.signerUserId }];
-  const projection = [{ userId: signer.signerUserId, role: "admin" as const }];
-  const signVersion = async (input: {
+  const signVersion = (input: {
     readonly keyEpoch: number;
     readonly kemPublicKey: Uint8Array;
     readonly prevStateHash: string | null;
     readonly version: number;
   }) =>
-    signPrincipalState(
-      {
-        principalType: "group",
-        principalId,
-        version: input.version,
-        prevStateHash: input.prevStateHash,
-        keyEpoch: input.keyEpoch,
-        encapsulationPublicKey: bytesToBase64(input.kemPublicKey),
-        keyFingerprint: await toFingerprint(input.kemPublicKey),
-        members,
-        projection,
-        signedAt: new Date(
-          Date.UTC(2026, 3, 7, 14, input.version),
-        ).toISOString(),
-        ...signer,
-      },
-      signingPrivateKey,
-    );
+    buildSignedPrincipalState({
+      principalType: "group",
+      principalId,
+      version: input.version,
+      prevStateHash: input.prevStateHash,
+      keyEpoch: input.keyEpoch,
+      kemPublicKey: input.kemPublicKey,
+      signedAt: new Date(Date.UTC(2026, 3, 7, 14, input.version)).toISOString(),
+      signer,
+    });
 
   const first = await storeVerifiedPrincipalState(
     await signVersion({

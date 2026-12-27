@@ -30,11 +30,11 @@ use crate::tests_proto_documents::doc_rpc;
 #[path = "tests_proto_pending_writes.rs"]
 mod pending_writes;
 
-fn query_rpc(op: &str) -> String {
+pub(crate) fn query_rpc(op: &str) -> String {
     format!("tearleads.engine.v1.EngineQueryService/{op}")
 }
 
-fn save_doc(
+pub(crate) fn save_doc(
     h: &mut ProtoHarness,
     local_id: &str,
     container_id: &str,
@@ -375,12 +375,7 @@ fn query_service_pending_writes_downloads_history_and_notice_dismissal() -> Test
         &ListPendingWritesRequest::default(),
     )?;
     assert!(pending.total_count >= 1);
-    assert!(
-        pending
-            .queued_updates
-            .iter()
-            .any(|u| u.local_id == "doc-pw")
-    );
+    assert!(pending.items.iter().any(|u| u.local_id == "doc-pw"));
 
     let downloads: ListPendingDownloadsResponse = h.call(
         &query_rpc("ListPendingDownloads"),

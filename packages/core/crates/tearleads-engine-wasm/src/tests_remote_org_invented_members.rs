@@ -3,16 +3,17 @@
 //! row of the list that it sends with them.
 
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 
 use super::*;
 
 /// The organization that Eve administers, and its groups.
-const EVES_ORG: &str = "99999999-9999-4999-8999-999999999999";
+pub(super) const EVES_ORG: &str = "99999999-9999-4999-8999-999999999999";
 const EVES_ADMINS: &str = "aaaaaaaa-9999-4999-8999-999999999999";
 const EVES_MEMBERS: &str = "bbbbbbbb-9999-4999-8999-999999999999";
 
 /// Whose keys Eve and the server pass off as Bob's.
-fn false_bob() -> TestKeys {
+pub(super) fn false_bob() -> TestKeys {
     gen_keys(0xe1)
 }
 
@@ -70,7 +71,7 @@ fn eves_organization(alice: &TestKeys, bob: &TestKeys) -> NativeCallbackHost {
 
 impl Installs {
     /// Bob is in the group, and Alice's device knows nothing of him but the policies.
-    fn with_bob_in_the_group() -> Self {
+    pub(super) fn with_bob_in_the_group() -> Self {
         let mut installs = Self::new(Some("active"));
         let change = installs.with_bob(GROUP_ID);
         let _ = installs.server.commit("addUserToGroup", &change);
@@ -80,19 +81,19 @@ impl Installs {
     }
 
     /// The fingerprint of the root key that Alice's device takes for Bob's.
-    fn pinned(&self) -> Option<String> {
+    pub(super) fn pinned(&self) -> Option<String> {
         let storage = &mut HostStoragePort::new(&self.device.host);
-        let pin = get_trusted_user_identity_pin(storage, API, BOB_ID).unwrap();
+        let pin = get_effective_user_identity_pin(storage, API, Some(ORG_ID), BOB_ID).unwrap();
         pin.map(|pin| pin.signing_key_fingerprint)
     }
 
     /// Bob's own.
-    fn bobs(&self) -> String {
+    pub(super) fn bobs(&self) -> String {
         self.server.fx.bob.signing_fp.clone()
     }
 
     /// Alice's device reads the Members of Eve's organization, who name a false Bob.
-    fn read_eves_organization(&mut self) {
+    pub(super) fn read_eves_organization(&mut self) {
         let server = eves_organization(&self.device.fx.alice, &false_bob());
         gen_keys(0xa1).verify_as(&self.device.host, EVE_ID);
         let read = json!({
@@ -125,7 +126,7 @@ impl Installs {
         self.ask_for_bob(Some(ORG_ID), &listed)
     }
 
-    fn ask_for_bob(&mut self, organization: Option<&str>, listed: &str) -> Value {
+    pub(super) fn ask_for_bob(&mut self, organization: Option<&str>, listed: &str) -> Value {
         let request = json!({
             "operation": "importVerifiedUser",
             "organizationId": organization,
@@ -138,13 +139,13 @@ impl Installs {
         call_ok(host, state, "remoteOrgWorkflow", &request)
     }
 
-    fn import_bob(&mut self) -> Value {
+    pub(super) fn import_bob(&mut self) -> Value {
         let asked = self.ask_who_bob_is();
         self.serve(asked)
     }
 
     /// Lets Alice join the group that Bob is in. Returns the commit, or why there is none.
-    fn change_group(&mut self) -> Value {
+    pub(super) fn change_group(&mut self) -> Value {
         self.device.sign_in();
         let change = self.device.fx.alice.as_new_member(USER_ID);
         let asked = self.device.ask_plainly("addUserToGroup", &change);
@@ -234,6 +235,15 @@ fn a_member_whom_a_signed_policy_names_is_pinned_and_known_from_then_on() {
     let imported = installs.import_bob();
     assert_eq!(imported["ok"], true, "{imported}");
     assert_eq!(installs.pinned(), Some(installs.bobs()));
+    assert_eq!(
+        get_trusted_user_identity_pin(
+            &mut HostStoragePort::new(&installs.device.host),
+            API,
+            BOB_ID
+        )
+        .unwrap(),
+        None
+    );
     assert_eq!(installs.incidents(), json!([]));
 
     // What the server says of him later changes nothing.

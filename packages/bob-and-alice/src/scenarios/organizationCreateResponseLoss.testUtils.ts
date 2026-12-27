@@ -77,7 +77,7 @@ export async function observeLostOrganizationCreate(
   world: World,
   restartBeforeRetry: boolean,
 ) {
-  const user = await world.register("lost-create");
+  const user = await world.register("lost-create", { persistent: true });
   let device = user.devices[0];
   if (!device) throw new Error("Expected an original device");
   const personalId = device.organizationId;

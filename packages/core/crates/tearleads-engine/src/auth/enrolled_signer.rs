@@ -244,7 +244,7 @@ pub(super) fn read_newest_enrollment(
                 )));
             }
             // Two lists that differ at one version cannot both be the user's.
-            Err(SyncError::Repo(err @ RepoError::EquivocationDetected { .. })) => {
+            Err(SyncError::Repo(err @ RepoError::EquivocationDetected(_))) => {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::Equivocation,
                     err.to_string(),

@@ -1,10 +1,6 @@
 import { expect, spyOn } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  revenuecatWebhookEvents,
-  users,
-} from "@tearleads/api-shared/schema";
+import { organizationBilling, users } from "@tearleads/api-shared/schema";
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
@@ -14,6 +10,7 @@ import invariant from "invariant";
 import { routeApp } from "../../src/routeApp";
 import { runGetOrganizationBillingWorkflow } from "../../src/workflows/billing/organizationBilling";
 import { runRevenueCatWebhookWorkflow } from "../../src/workflows/billing/revenuecatWebhook";
+import { expectWebhookEventUnclaimed } from "./billingWorkflowFixtures";
 import { addMemberGroupUser, addMemberGroupUsers } from "./organizationMember";
 import { registerAndAuthenticateWithOrganization } from "./registerUser";
 import { seedGenesisUserDeviceState } from "./userDeviceStateFixtures";
@@ -274,11 +271,7 @@ export async function expectUnclaimedRetry(
       status: "retry",
     });
   });
-  const [claim] = await db
-    .select({ id: revenuecatWebhookEvents.id })
-    .from(revenuecatWebhookEvents)
-    .where(eq(revenuecatWebhookEvents.eventId, event.id));
-  expect(claim).toBeUndefined();
+  await expectWebhookEventUnclaimed(event.id);
 }
 
 /** The seat count of the organization's scheduled native product change. */

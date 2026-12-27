@@ -4,8 +4,9 @@
 
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, upsert_trusted_user_identity_pin,
 };
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -144,7 +145,7 @@ impl Device {
 
     /// The signing key that the device has stored for a user.
     pub(crate) fn stored_key(&mut self, user_id: &str) -> Option<String> {
-        get_trusted_user_identity_pin(&mut self.storage, ORIGIN, user_id)
+        get_effective_user_identity_pin(&mut self.storage, ORIGIN, Some(ORG_ID), user_id)
             .unwrap()
             .map(|pin| pin.signing_key_fingerprint)
     }

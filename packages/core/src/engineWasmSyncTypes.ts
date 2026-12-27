@@ -33,6 +33,8 @@ export interface EngineWasmSyncCredentialsInput {
   readonly callerKeys?: {
     readonly userSecretKeysByFingerprint?: Readonly<Record<string, string>>;
     readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
+    readonly useOpenRootIdentity?: boolean;
+    readonly rootSigningKeyFingerprint?: string;
   };
   readonly userTargets?: ReadonlyArray<{
     readonly userId: string;
@@ -167,6 +169,12 @@ export interface EngineWasmRefreshRootLaneOptions {
   readonly confirmRootChildListing?: boolean;
   readonly includeActiveRootChildLane?: boolean;
   readonly organizationId?: string;
+  /**
+   * When `true`, clears derived principal policy and history caches (preserving
+   * `principal_policy_checkpoints` and all other security anchors) plus live
+   * in-memory group policies and cited directories before refreshing.
+   */
+  readonly clearPrincipalPolicyCaches?: boolean;
 }
 
 export interface EngineWasmOrganizationMembership {

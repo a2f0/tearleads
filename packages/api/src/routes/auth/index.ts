@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import type { TieSessionToDevice } from "../../middleware/sessionDevice";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { createAccountDeletionRoute } from "./accountDeletion";
 import { createChallengeRoute } from "./challenge";
 import { createDevicePairingRoute } from "./devicePairing";
 import { createLogoutRoute, type LogoutRouteDeps } from "./logout";
@@ -38,6 +39,14 @@ export function createAuthRouter({
   const auth = new Hono();
 
   auth.route("/", createChallengeRoute(runtime));
+  auth.route(
+    "/",
+    createAccountDeletionRoute({
+      requireAuth,
+      runtime,
+      sessions: { destroyUserSession, listUserSessions },
+    }),
+  );
   auth.route("/", createUserIdentityRoute({ requireAuth, runtime }));
   auth.route(
     "/",

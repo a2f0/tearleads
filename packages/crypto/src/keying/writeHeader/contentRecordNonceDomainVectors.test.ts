@@ -1,23 +1,13 @@
 import { test } from "bun:test";
-import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
-import {
-  expectKeyingVectorFile,
-  type KeyingVectorCase,
-} from "../core/keyingVectors.testFixtures";
+import { expectSingleOpVectorFile } from "../containerKek/containerKekScenario.testFixtures";
 import { computeContentRecordNonceDomainHash } from "./writeHeader";
+import { defaultVectorNonceDomain } from "./writeHeaderScenario.testFixtures";
 import type { ContentRecordNonceDomain } from "./writeHeaderTypes";
 
-const OP = "contentRecordNonceDomainHash";
-
-const domain = {
-  version: 1,
-  organizationId: "organization-1",
-  objectKind: "document",
-  objectId: "document-1",
+const domain = defaultVectorNonceDomain({
   contentKeyEpoch: 3,
-  encryptionSuite: "aes-256-gcm-hkdf-sha256-record-key",
   contentRecordId: "123e4567-e89b-42d3-a456-426614174000",
-};
+});
 
 const DOMAINS: readonly (readonly [string, unknown])[] = [
   ["a document's domain", domain],
@@ -46,27 +36,18 @@ const DOMAINS: readonly (readonly [string, unknown])[] = [
   ["a string", "domain"],
 ];
 
-const cases: KeyingVectorCase[] = [
-  ...DOMAINS.map(([name, value]) => ({
-    name: `${OP} of ${name}`,
-    op: OP,
-    args: { domain: value },
-  })),
-  ...fieldProbeCases(OP, "domain", domain),
-];
-
 test("the nonce domain hash answers as its recorded vectors say", async () => {
-  await expectKeyingVectorFile(
-    "document/content_record_nonce_domain.jsonl",
-    [
+  await expectSingleOpVectorFile<ContentRecordNonceDomain>({
+    file: "document/content_record_nonce_domain.jsonl",
+    header: [
       "computeContentRecordNonceDomainHash.",
       "Recorded from packages/crypto/src/keying/writeHeader/writeHeader.ts at",
       "98a7dfc60, before the core replaced it, under Bun 1.4.3.",
     ],
-    cases,
-    {
-      [OP]: (args: { domain: ContentRecordNonceDomain }) =>
-        computeContentRecordNonceDomainHash(args.domain),
-    },
-  );
+    op: "contentRecordNonceDomainHash",
+    argument: "domain",
+    samples: DOMAINS,
+    probeBase: domain,
+    run: computeContentRecordNonceDomainHash,
+  });
 });

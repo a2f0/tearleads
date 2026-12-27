@@ -229,9 +229,15 @@ export async function exportLocalBackupViaEngineClient(
 export async function hidesRestoredFolders(
   client: EngineClient,
   identityTrustDomain: string,
+  rootSigningPublicKey?: string | null | undefined,
 ): Promise<boolean> {
   const known = await client.dispatch({
-    input: { identityTrustDomain, organizationId: null, ownerUserId: null },
+    input: {
+      identityTrustDomain,
+      organizationId: null,
+      ownerUserId: null,
+      ...(rootSigningPublicKey ? { rootSigningPublicKey } : {}),
+    },
     method: "getOrganizationRoot",
   });
   if (

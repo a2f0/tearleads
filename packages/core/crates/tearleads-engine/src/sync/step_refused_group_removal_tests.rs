@@ -237,9 +237,7 @@ fn group_removal_403_refreshes_group_policy_before_folder_rekey() {
             assert!(failure.is_write_access_denied());
         } else {
             assert!(matches!(
-                res,
-                Err(SyncError::HttpStatus { status: 403, .. })
-            ));
+                res, Err(SyncError::HttpStatus(http)) if http.status == 403));
             assert_eq!(failure, DocumentSyncFailure::None);
         }
     }

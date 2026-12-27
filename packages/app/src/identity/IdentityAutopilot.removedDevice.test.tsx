@@ -14,13 +14,13 @@ import {
   setLifecycleNetworkMode,
   unmountLifecyclePane,
   waitForLifecycleQuiet,
+  waitForLifecycleSettled,
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../test/helpers/paneTestUtils";
 import {
-  createAccount,
   deviceCards,
   expectNotes,
   installConfig,
@@ -31,6 +31,7 @@ import {
   signedIn,
   storedDevice,
   TIMEOUT,
+  waitForCreatedAccount,
   writeNote,
 } from "../../test/helpers/removedInstallKit";
 import { DEVICE_REMOVED_MESSAGE } from "./autoAuthentication";
@@ -63,11 +64,16 @@ for (const [removed, reload] of [
     async () => {
       useTestApiAppHandlers();
       const configs = {
-        created: installConfig("created", reload),
-        paired: installConfig("paired", reload),
+        created: installConfig("created", false, {
+          promptAccountName: false,
+          reopenable: removed === "created",
+        }),
+        paired: installConfig("paired", reload, {
+          reopenable: removed === "paired",
+        }),
       };
       const created = renderLifecyclePane(configs.created);
-      const seedPhrase = await createAccount(created);
+      const seedPhrase = await waitForCreatedAccount(created);
       const paired = renderLifecyclePane(configs.paired);
       await pairInstall(paired, created);
       const other = removed === "created" ? paired : created;
@@ -78,7 +84,8 @@ for (const [removed, reload] of [
       const { seedPhrase: storedPhrase } = install.sdk().identity.snapshot;
 
       await writeNote(install, SENT_NOTE);
-      await waitForLifecycleQuiet();
+      await expectNotes(other, [SENT_NOTE]);
+      await waitForLifecycleSettled();
       await setLifecycleNetworkMode(install.pane, true);
       await writeNote(install, UNSENT_NOTE);
       await removeOtherDevice(other);
@@ -86,8 +93,13 @@ for (const [removed, reload] of [
       expect(signedIn(install)).toBe(true);
       await setLifecycleNetworkMode(install.pane, false);
       await waitFor(() => expect(signedIn(install)).toBe(false), TIMEOUT);
-      await waitForLifecycleQuiet();
       const identityManager = await openIdentityManagerForPane(install.pane);
+      await within(identityManager).findByText(
+        DEVICE_REMOVED_MESSAGE,
+        {},
+        TIMEOUT,
+      );
+      await waitForLifecycleQuiet();
       const reasonsShown = within(identityManager).queryAllByText(
         DEVICE_REMOVED_MESSAGE,
       ).length;
@@ -95,6 +107,10 @@ for (const [removed, reload] of [
         await unmountLifecyclePane(install);
         expectStoredPrivateKeys(configs[removed].localIdentityNamespace);
         install = renderLifecyclePane(configs[removed]);
+        await waitFor(
+          () => expect(install.engineClient()).not.toBeNull(),
+          TIMEOUT,
+        );
         await waitForLifecycleQuiet();
       }
 
@@ -107,6 +123,7 @@ for (const [removed, reload] of [
 
       const phraseAt = listProxiedApiRequests().length;
       await restorePaneRecoveryKey(install.pane, seedPhrase);
+      await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
       await waitForLifecycleQuiet();
       await expectNoLateLifecycleRequests();
 

@@ -476,6 +476,6 @@ fn device_enrollment_fails_after_three_409_conflicts() {
         "2026-06-01T00:00:00.000Z",
     )
     .unwrap_err();
-    assert!(matches!(err, SyncError::HttpStatus { status: 409, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 409));
     assert_eq!(http.put_count, 3);
 }

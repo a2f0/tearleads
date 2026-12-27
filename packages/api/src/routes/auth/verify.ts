@@ -26,6 +26,10 @@ const codedVerifyRefusals: Partial<
     { readonly code: VerifyErrorCode; readonly status: 401 | 403 | 429 }
   >
 > = {
+  account_deleted: {
+    code: VERIFY_ERROR_CODES.accountDeleted,
+    status: 403,
+  },
   account_suspended: {
     code: VERIFY_ERROR_CODES.accountSuspended,
     status: 403,

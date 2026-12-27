@@ -1,19 +1,16 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizations,
-  principalMembershipProjection,
-  principalStates,
-} from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { PendingBlobDeletionsResponseSchema } from "@tearleads/validators/response";
-import { and, eq } from "drizzle-orm";
 import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
 import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
+import {
+  deleteCurrentGroupPolicyState,
+  injectTamperedGroupProjectionMember,
+} from "../../../test/helpers/organizations/groupRouteFixtures";
 import { seedPendingBlobDeletion } from "../../../test/helpers/pendingBlobDeletion";
-import { registeredProjection } from "../../../test/helpers/policyProjection";
+import { loadOrganizationGroups } from "../../../test/helpers/principalPolicyFixture";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
 
 const headers = (user: TestUser) => ({ Authorization: `Bearer ${user.token}` });
@@ -97,26 +94,11 @@ test("database-injected admin membership cannot authorize pending deletion reads
   const organizationId = await registerAndAuthenticateWithOrganization(owner);
   const outsider = createTestUser();
   await registerAndAuthenticateWithOrganization(outsider);
-  const [organization] = await db
-    .select({ adminGroupId: organizations.adminGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId));
-  if (!organization) throw new Error("Missing organization");
-  const state = await getCurrentPrincipalState(
-    "group",
-    organization.adminGroupId,
-    db,
-  );
-  if (!state) throw new Error("Missing Admins state");
-  const [projection] = await registeredProjection([
-    { userId: outsider.userId, role: "admin" },
-  ]);
-  if (!projection) throw new Error("Missing outsider projection");
-  await db.insert(principalMembershipProjection).values({
-    principalType: "group",
-    principalId: organization.adminGroupId,
-    stateHash: state.stateHash,
-    ...projection,
+  const { adminGroupId } = await loadOrganizationGroups(organizationId);
+  await injectTamperedGroupProjectionMember({
+    groupId: adminGroupId,
+    role: "admin",
+    userId: outsider.userId,
   });
   const response = await routeApp.request(path(organizationId), {
     headers: headers(outsider),
@@ -145,18 +127,7 @@ test("each page verifies current signed directory heads rather than trusting a p
   expect(first.status).toBe(200);
   const page = PendingBlobDeletionsResponseSchema.parse(await first.json());
   if (!page.nextAfterId) throw new Error("Expected continuation");
-  const state = await getCurrentPrincipalState("group", adminGroupId, db);
-  if (!state || state.version <= 1)
-    throw new Error("Expected advanced admin policy");
-  await db
-    .delete(principalStates)
-    .where(
-      and(
-        eq(principalStates.principalType, "group"),
-        eq(principalStates.principalId, adminGroupId),
-        eq(principalStates.version, state.version),
-      ),
-    );
+  await deleteCurrentGroupPolicyState(adminGroupId);
   const next = await routeApp.request(
     `${path(organizationId)}?cursor=${encodeURIComponent(page.nextAfterId)}`,
     { headers: headers(admin) },

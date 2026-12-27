@@ -18,10 +18,13 @@ const PRECACHE_EXTENSIONS = new Set([
   ".svg",
   ".ttf",
   ".wasm",
+  ".webmanifest",
   ".woff",
   ".woff2",
 ]);
 const REQUIRED_PRECACHE_URLS = [
+  "/boot-recovery.js",
+  "/manifest.webmanifest",
   `/pdfjs/${pdfjsVersion}/pdf.worker.js`,
   `/pdfjs/${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`,
   `/pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`,
@@ -142,11 +145,12 @@ async function matchCached(request) {
   return current ?? caches.match(request);
 }
 
-// A page from the release before this one may still ask for its own files, which
-// the server no longer has. Keep the ones this release does not replace, and
-// drop everything older. Only the previous release still has its app shell: a
-// cache kept from an earlier one lost it here, and a failed install stored none.
-// The order of the caches cannot tell, because a rollback reuses an old one.
+// A page from the release before this one may still ask for its own files
+// (covering failed deploy retention and older releases the server no longer
+// serves). Keep the ones this release does not replace, and drop everything
+// older. Only the previous release still has its app shell: a cache kept from
+// an earlier one lost it here, and a failed install stored none. The order of
+// the caches cannot tell, because a rollback reuses an old one.
 async function retireOldCaches() {
   const keys = await caches.keys();
   const oldKeys = keys.filter(

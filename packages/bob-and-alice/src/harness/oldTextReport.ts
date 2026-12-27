@@ -50,7 +50,9 @@ export async function reportOldText(input: {
   const status = await device.engine
     .dispatch({ method: "syncStatus" })
     .catch(String);
-  const lanes = device.failedLanes();
+  const lanes = device.storage.persistent
+    ? device.failedLanes()
+    : "unavailable (in-memory backing)";
   const late = await shownWithin(store, expected);
   let outcome = `The right text appeared by itself ${late} ms later.`;
   if (late === null) {

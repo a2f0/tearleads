@@ -2,10 +2,15 @@ import { afterEach, expect, test } from "bun:test";
 import { unwrapDek } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { letADayPassSinceKeyLooks } from "../harness/sharedRotationRuns";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
+
+keepPersistentDeviceBacking(
+  "restarts enrolled devices and inspects heldSecrets via SQL",
+);
 
 function base64ToBytes(value: string): Uint8Array {
   return new Uint8Array(Buffer.from(value, "base64"));

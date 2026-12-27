@@ -185,7 +185,7 @@ fn forget_move_projections(exec: &mut DefaultSyncLaneExecutor, intent: &LocalInt
 }
 
 fn is_non_2fa_read_refusal(err: &SyncError) -> bool {
-    is_forbidden_error(err) || matches!(err, SyncError::HttpStatus { status: 404, .. })
+    is_forbidden_error(err) || matches!(err, SyncError::HttpStatus(http) if http.status == 404)
 }
 
 fn execute_move_with_primed_retry<S, H, K, C, R>(
@@ -246,30 +246,30 @@ where
             continue;
         }
         let author = ports.exec.author_for_organization(organization_id);
-        let res = ports.retry_with_current(now_iso, |ports| {
-            let (ctx, known_keks) = ports
+        let res = ports.retry_with_current_in(Some(organization_id), now_iso, |ports| {
+            ports
                 .exec
-                .split_mutation_context_with_author_mut(&author, now_iso);
-            move_container_for_replay(
-                ports.storage,
-                ports.client,
-                ports.crypto,
-                ports.rng,
-                ports.held,
-                &source_proj,
-                &dest_proj,
-                &ctx,
-                known_keks,
-            )
+                .with_org_mutation_context(&author, now_iso, |ctx, known_keks| {
+                    move_container_for_replay(
+                        ports.storage,
+                        ports.client,
+                        ports.crypto,
+                        ports.rng,
+                        ports.held,
+                        &source_proj,
+                        &dest_proj,
+                        ctx,
+                        known_keks,
+                    )
+                })
         });
         // Without a copy of its own, a lane has just read both folders, and
         // only a change since then is a reason to read them again. A primed
         // refusal cannot tell whether an earlier move landed on the server.
-        let retry_stale_409 = matches!(
-            &res,
-            Err(SyncError::HttpStatus { status: 409, code, .. })
-                if used_primed || code.as_deref() == Some(CODE_CONTAINER_MUTATION_STATE_STALE)
-        );
+        let retry_stale_409 = res.as_ref().is_err_and(|err| {
+            (used_primed && err.is_http_status(409))
+                || err.is_conflict_with_code(CODE_CONTAINER_MUTATION_STATE_STALE)
+        });
         let retry_primed = used_primed
             && match &res {
                 Err(SyncError::ContainerAuthorAccess(_)) => true,

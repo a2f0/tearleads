@@ -214,6 +214,9 @@ fn decode_keying_path(
     }
 
     let mut out = obj.clone();
+    // Only document projections carry `documentManifest`; strip any server-injected
+    // copy on container projections so container verification never reads document fields.
+    let _ = out.remove("documentManifest");
     out.insert("path".to_owned(), decoded_path);
     out.insert("containerKeks".to_owned(), Value::Array(decoded_keks));
     Ok(Value::Object(out))

@@ -80,6 +80,11 @@ function IdentitySummary({ identity }: { identity: RootIdentity }) {
           ? formatRootTimestamp(identity.suspendedAt)
           : "No"}
       </MiniAppKeyValueRow>
+      {identity.deletedAt && (
+        <MiniAppKeyValueRow label="Deleted">
+          {formatRootTimestamp(identity.deletedAt)}
+        </MiniAppKeyValueRow>
+      )}
     </MiniAppKeyValueList>
   );
 }

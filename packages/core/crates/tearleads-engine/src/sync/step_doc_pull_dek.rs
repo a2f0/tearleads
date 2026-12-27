@@ -18,10 +18,12 @@ use super::executor_authz::build_document_write_authorizations_for_updates;
 use super::executor_doc_adopt_move::folder_shown_after_read;
 use super::executor_doc_pull::draw_new_row_salt;
 use super::executor_keys::open_bundle_sealed_dek_keyring;
+use super::held_people::HeldPeople;
 use super::projections::recover_document_dek_epochs;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_key_trust::verify_older_document_keys;
 use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::vouched_users::VouchedUsers;
 use super::{SyncError, validate_path_segment};
 
 pub(super) const MAX_PULL_PAGES_PER_SYNC: u32 = 64;
@@ -32,6 +34,7 @@ pub(super) struct PullPageContext {
     pub(super) response: DocumentSyncResponseWire,
     pub(super) is_first_page: bool,
     pub(super) page_count: u32,
+    pub(super) held: HeldPeople,
 }
 
 pub(super) struct DekRecoveryState {
@@ -193,8 +196,15 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     document_id: &str,
     doc_projection: &Value,
     page: PullPageContext,
+    extra_held: Option<&HeldPeople>,
 ) -> Result<DekRecoveryNeed, SyncError> {
-    verify_older_document_keys(deps, doc_projection, &page.response.content_key_bundles)?;
+    verify_older_document_keys(
+        deps,
+        doc_projection,
+        &page.response.content_key_bundles,
+        &page.held,
+        extra_held,
+    )?;
     let collected = collect_document_container_keks(
         deps.crypto,
         doc_projection,
@@ -375,10 +385,16 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     local_id: &str,
     document_id: &str,
     doc_projection: &Value,
-    page: PullPageContext,
+    mut page: PullPageContext,
     recovered_deks: &RecoveredDocumentDeks,
 ) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
     let organization_id = extract_doc_org_id(doc_projection)?;
+    let vouched = VouchedUsers::compared_for_document(
+        doc_projection,
+        &organization_id,
+        &page.held,
+        deps.exec.group_policies(),
+    )?;
     let signed_folders: Vec<&str> = doc_projection
         .pointer("/documentManifest/state/linkedContainerIds")
         .and_then(Value::as_array)
@@ -404,6 +420,9 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
         icon: None,
         updated_at: deps.env.now_iso,
     };
+    let writer_public_keys = page
+        .held
+        .effective_signers_for_org(deps.exec, Some(&organization_id));
     let applied = judge_and_apply_pulled_document_page(
         deps.storage,
         deps.crypto,
@@ -414,7 +433,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
             organization_id: &organization_id,
             own_peer_id: doc_peer_id,
             deks: recovered_deks,
-            writer_public_keys: deps.exec.signer_public_keys(),
+            writer_public_keys: &writer_public_keys,
             document_authorizations: &auths,
             is_first_page: page.is_first_page,
             sent_processed_cursor: if page.is_first_page {
@@ -429,6 +448,8 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
             now_iso: deps.env.now_iso,
         },
     )?;
+    drop(writer_public_keys);
+    page.held.store_vouched(deps, &vouched)?;
     if !applied.accepted_update_ids.is_empty()
         && let Some(bundle) = doc_projection.get("contentKeyBundle")
     {
@@ -452,25 +473,6 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     next_frontier.processed_through_update_id = None;
     next_frontier.pull_cursor = Some(next_cursor);
     Ok(Some((page.base_frontier, next_frontier, next_page_count)))
-}
-
-pub(super) fn apply_recovery_frontier_override(
-    frontier: &mut DocumentPullFrontier,
-    sent_cursor: &mut Option<String>,
-    recovery_start_vvs: &[String],
-) -> Result<(), SyncError> {
-    if let Some(ref local_vv) = frontier.local_version_vector {
-        let mut all_vvs: Vec<&str> = Vec::with_capacity(1 + recovery_start_vvs.len());
-        all_vvs.push(local_vv.as_str());
-        for vv in recovery_start_vvs {
-            all_vvs.push(vv.as_str());
-        }
-        let lowered = crate::crdt::minimum_version_vectors(&all_vvs)?;
-        frontier.local_version_vector = Some(lowered);
-    }
-    frontier.processed_through_update_id = None;
-    *sent_cursor = None;
-    Ok(())
 }
 
 pub(super) fn build_pull_page_request<P: StepPorts>(

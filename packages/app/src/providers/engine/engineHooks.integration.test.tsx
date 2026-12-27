@@ -169,6 +169,16 @@ test("useCalendarDataQuery resets detailed engine state immediately on org switc
 
   const client = createEngineClient(transport);
   const scope = createDomainScope();
+  const baseCalendarQuery = {
+    rangeStart: "2026-06-01",
+    rangeEnd: "2026-06-30",
+    categories: EVENT_CATEGORIES,
+    domainScope: scope,
+    visibleSystemSlotList: EMPTY_STRINGS,
+    visibleForeignSystemContainerNames: EMPTY_STRINGS,
+    trashContainerIds: EMPTY_STRINGS,
+    refreshRevision: 0,
+  };
   let state: CalendarQueryState | null = null;
   function Probe({
     containersReady,
@@ -178,16 +188,9 @@ test("useCalendarDataQuery resets detailed engine state immediately on org switc
     readonly orgId: string;
   }) {
     state = useCalendarDataQuery({
-      categories: EVENT_CATEGORIES,
+      ...baseCalendarQuery,
       containersReady,
       currentOrganizationId: orgId,
-      domainScope: scope,
-      rangeEnd: "2026-06-30",
-      rangeStart: "2026-06-01",
-      refreshRevision: 0,
-      trashContainerIds: EMPTY_STRINGS,
-      visibleForeignSystemContainerNames: EMPTY_STRINGS,
-      visibleSystemSlotList: EMPTY_STRINGS,
     });
     return null;
   }
@@ -246,12 +249,9 @@ test("useRecoverySummary clears engine summary on org switch and useOrganization
         return {
           kind: "pendingWrites",
           result: {
-            heldPlaces: [],
-            localIntents: [],
+            items: [],
             orphanedDocumentCount: 2,
             orphanedDocumentIds: ["doc-1", "doc-2"],
-            pendingAttachments: [],
-            queuedUpdates: [],
             retainedRecoveryFolderCount: 1,
             retainedRecoveryFolderIds: ["c-rec"],
             totalCount: 3,

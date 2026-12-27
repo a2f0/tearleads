@@ -1,9 +1,12 @@
 import { ENGINE_WORKFLOW_POLICIES } from "./coLocatedRustEngineWorkflowPolicies";
 
 const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
+const MAX_IDENTITY_KEY_BYTES = 8 * 1024;
 const MAX_ORG_IDS = 1_000;
 
 export const WORKFLOW_ENGINE_METHODS = new Set<string>([
+  "openIdentity",
+  "closeIdentity",
   "beginBackupExport",
   "readBackupExportChunk",
   "finishBackupExport",
@@ -159,10 +162,32 @@ function validateRootAdminInput(
   );
 }
 
+function isBoundedKeyBytes(value: unknown): boolean {
+  return (
+    value instanceof Uint8Array &&
+    value.byteLength > 0 &&
+    value.byteLength <= MAX_IDENTITY_KEY_BYTES
+  );
+}
+
 const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
   string,
   (obj: Record<string, unknown>) => boolean
 > = new Map<string, (obj: Record<string, unknown>) => boolean>([
+  [
+    "openIdentity",
+    (obj) => {
+      const keyPairs = prop(obj, "keyPairs");
+      return (
+        isPlainRecord(keyPairs) &&
+        isBoundedKeyBytes(prop(keyPairs, "signingPublicKey")) &&
+        isBoundedKeyBytes(prop(keyPairs, "signingSecretKey")) &&
+        isBoundedKeyBytes(prop(keyPairs, "encapsulationPublicKey")) &&
+        isBoundedKeyBytes(prop(keyPairs, "encapsulationSecretKey"))
+      );
+    },
+  ],
+  ["closeIdentity", () => true],
   [
     "beginBackupExport",
     (obj) => {

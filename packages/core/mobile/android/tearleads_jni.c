@@ -72,6 +72,40 @@ static jbyteArray take_native_bytes(JNIEnv *env, uint64_t ptr_addr, uint64_t len
   return out;
 }
 
+typedef int32_t (*tearleads_bytes_inout_fn)(uint64_t handle, const uint8_t *in_ptr,
+                                            uint64_t in_len, uint64_t *out_ptr,
+                                            uint64_t *out_len);
+
+static jbyteArray invoke_bytes_inout(JNIEnv *env, jlong handle,
+                                     jbyteArray in_arr,
+                                     tearleads_bytes_inout_fn fn,
+                                     const char *null_err,
+                                     const char *call_err) {
+  if (in_arr == NULL) {
+    throw_native_error(env, 0, 0, null_err);
+    return NULL;
+  }
+  jsize in_len = (*env)->GetArrayLength(env, in_arr);
+  if (in_len < 0) {
+    throw_native_error(env, 0, 0, "Invalid negative engine input length.");
+    return NULL;
+  }
+  jbyte *in_bytes = (*env)->GetByteArrayElements(env, in_arr, NULL);
+  if (in_bytes == NULL) {
+    return NULL;
+  }
+  uint64_t out_ptr = 0;
+  uint64_t out_len = 0;
+  int32_t rc = fn((uint64_t)handle, (const uint8_t *)in_bytes, (uint64_t)in_len,
+                  &out_ptr, &out_len);
+  (*env)->ReleaseByteArrayElements(env, in_arr, in_bytes, JNI_ABORT);
+  if (rc != 0) {
+    throw_native_error(env, out_ptr, out_len, call_err);
+    return NULL;
+  }
+  return take_native_bytes(env, out_ptr, out_len);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeAbiVersion(
     JNIEnv *env, jclass clazz) {
@@ -157,30 +191,10 @@ JNIEXPORT jbyteArray JNICALL
 Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeEngineProtoCall(
     JNIEnv *env, jclass clazz, jlong handle, jbyteArray req_arr) {
   (void)clazz;
-  if (req_arr == NULL) {
-    throw_native_error(env, 0, 0, "Null engine request array.");
-    return NULL;
-  }
-  jsize req_len = (*env)->GetArrayLength(env, req_arr);
-  if (req_len < 0) {
-    throw_native_error(env, 0, 0, "Invalid negative engine request length.");
-    return NULL;
-  }
-  jbyte *req_bytes = (*env)->GetByteArrayElements(env, req_arr, NULL);
-  if (req_bytes == NULL) {
-    return NULL;
-  }
-  uint64_t out_ptr = 0;
-  uint64_t out_len = 0;
-  int32_t rc = tearleads_native_engine_proto_call(
-      (uint64_t)handle, (const uint8_t *)req_bytes, (uint64_t)req_len, &out_ptr,
-      &out_len);
-  (*env)->ReleaseByteArrayElements(env, req_arr, req_bytes, JNI_ABORT);
-  if (rc != 0) {
-    throw_native_error(env, out_ptr, out_len, "Native engine command failed.");
-    return NULL;
-  }
-  return take_native_bytes(env, out_ptr, out_len);
+  return invoke_bytes_inout(env, handle, req_arr,
+                            tearleads_native_engine_proto_call,
+                            "Null engine request array.",
+                            "Native engine command failed.");
 }
 
 JNIEXPORT void JNICALL
@@ -189,4 +203,53 @@ Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeEngineClose(
   (void)env;
   (void)clazz;
   (void)tearleads_native_engine_close((uint64_t)handle);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeEngineEnableNativeSync(
+    JNIEnv *env, jclass clazz, jlong handle, jbyteArray config_arr) {
+  (void)clazz;
+  return invoke_bytes_inout(env, handle, config_arr,
+                            tearleads_native_engine_enable_native_sync,
+                            "Null native sync config array.",
+                            "Failed to configure native sync driver.");
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeEnginePollEvents(
+    JNIEnv *env, jclass clazz, jlong handle, jlong expected_epoch,
+    jint timeout_ms) {
+  (void)clazz;
+  uint32_t clamped_timeout = timeout_ms < 0 ? 0u : (uint32_t)timeout_ms;
+  uint64_t out_ptr = 0;
+  uint64_t out_len = 0;
+  int32_t rc = tearleads_native_engine_poll_events(
+      (uint64_t)handle, (uint64_t)expected_epoch, clamped_timeout, &out_ptr,
+      &out_len);
+  if (rc != 0) {
+    throw_native_error(env, out_ptr, out_len,
+                       "Native engine event poll failed.");
+    return NULL;
+  }
+  return take_native_bytes(env, out_ptr, out_len);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeEngineRunBackgroundSync(
+    JNIEnv *env, jclass clazz, jlong handle, jbyteArray req_arr) {
+  (void)clazz;
+  return invoke_bytes_inout(env, handle, req_arr,
+                            tearleads_native_engine_run_background_sync,
+                            "Null background sync request array.",
+                            "Native background sync failed.");
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_tearleads_app_TearleadsNativeEngineBridge_nativeEngineCancelBackgroundSync(
+    JNIEnv *env, jclass clazz, jlong handle) {
+  (void)env;
+  (void)clazz;
+  return tearleads_native_engine_cancel_background_sync((uint64_t)handle) == 0
+             ? JNI_TRUE
+             : JNI_FALSE;
 }

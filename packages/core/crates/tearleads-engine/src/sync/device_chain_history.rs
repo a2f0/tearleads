@@ -98,7 +98,7 @@ where
     let path = format!("/auth/user-identity/{user_id}");
     let resp = match client.get_json(&path, true) {
         Ok(val) => val,
-        Err(SyncError::HttpStatus { status: 404, .. }) => return Ok(None),
+        Err(SyncError::HttpStatus(http)) if http.status == 404 => return Ok(None),
         Err(err) => return Err(err),
     };
     let pin = verify_user_identity_response_unpinned(
@@ -146,7 +146,7 @@ where
     )?;
     let pages = match fetch_device_chain_pages(client, user_id, 0) {
         Ok(p) => p,
-        Err(SyncError::HttpStatus { status: 404, .. }) => {
+        Err(SyncError::HttpStatus(http)) if http.status == 404 => {
             if stored_cp.is_some() {
                 return Err(SyncError::Protocol(format!(
                     "device chain for {user_id} disappeared (404) despite stored checkpoint"

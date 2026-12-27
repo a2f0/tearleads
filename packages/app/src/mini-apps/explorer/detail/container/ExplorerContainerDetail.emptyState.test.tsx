@@ -17,36 +17,20 @@ import {
   renderContainerDetail,
   settlePendingItemWindow,
 } from "../../../../../test/helpers/explorer/containerDetailFixtures";
+import {
+  mockExplorerFrameWidth,
+  restoreAllLifo,
+} from "../../../../../test/helpers/explorer/layoutMockFixtures";
 import type { ExplorerUploadManager } from "../../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../../labels";
 import { renderExplorerItemCell } from "./explorerItemTableColumns";
 
-const originalClientWidthDescriptor = Object.getOwnPropertyDescriptor(
-  globalThis.HTMLElement?.prototype ?? {},
-  "clientWidth",
-);
-
-// happy-dom has no layout engine, so every clientWidth is 0 — which the fold
-// predicate reads as "not measured" and ignores. Stand in for the layout a
-// browser would do. The initial measurement is a direct clientWidth read, so
-// this works even though the preload's ResizeObserver stub never fires.
-function mockFrameWidth(width: number) {
-  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-    configurable: true,
-    get: () => width,
-  });
-}
+const restorers: Array<() => void> = [];
 
 afterEach(() => {
   cleanup();
   jest.useRealTimers();
-  if (originalClientWidthDescriptor) {
-    Object.defineProperty(
-      HTMLElement.prototype,
-      "clientWidth",
-      originalClientWidthDescriptor,
-    );
-  }
+  restoreAllLifo(restorers);
 });
 
 function headerActionsLabel(node: ContainerNode): string {
@@ -264,23 +248,28 @@ test("an active import in this container shows the status line and a working can
   ).toBeNull();
 });
 
-test("a narrow item list frame folds the rows onto two lines", async () => {
-  // A wide viewport in the windowed layout: only the frame's own width is
-  // narrow, which is the case a viewport media query cannot see.
-  mockFrameWidth(320);
+async function renderSingleNoteFrame(width?: number) {
+  if (width !== undefined) {
+    restorers.push(mockExplorerFrameWidth(width));
+  }
   const { documentQueries, pending } = createDeferredDocumentQueries();
   const props = renderContainerDetail({ documentQueries });
   const view = render(containerDetailElement(props));
-
   await settlePendingItemWindow(pending, {
     rows: [alphaNoteRow],
     totalCount: 1,
   });
-
   const frame = view.container.querySelector(".explorer-item-table-wrap");
   if (!(frame instanceof HTMLElement)) {
     throw new Error("Expected the explorer item table frame.");
   }
+  return { frame, pending, view };
+}
+
+test("a narrow item list frame folds the rows onto two lines", async () => {
+  // A wide viewport in the windowed layout: only the frame's own width is
+  // narrow, which is the case a viewport media query cannot see.
+  const { frame, view } = await renderSingleNoteFrame(320);
 
   expect(frame.classList.contains("mini-app-table-frame--two-line")).toBe(true);
   expect(frame.style.getPropertyValue("--mini-app-virtual-row-height")).toBe(
@@ -303,20 +292,7 @@ test("a narrow item list frame folds the rows onto two lines", async () => {
 });
 
 test("a wide item list frame keeps the single-line columns", async () => {
-  mockFrameWidth(900);
-  const { documentQueries, pending } = createDeferredDocumentQueries();
-  const props = renderContainerDetail({ documentQueries });
-  const view = render(containerDetailElement(props));
-
-  await settlePendingItemWindow(pending, {
-    rows: [alphaNoteRow],
-    totalCount: 1,
-  });
-
-  const frame = view.container.querySelector(".explorer-item-table-wrap");
-  if (!(frame instanceof HTMLElement)) {
-    throw new Error("Expected the explorer item table frame.");
-  }
+  const { frame, view } = await renderSingleNoteFrame(900);
 
   expect(frame.classList.contains("mini-app-table-frame--two-line")).toBe(
     false,
@@ -332,20 +308,9 @@ test("a wide item list frame keeps the single-line columns", async () => {
 test("an unmeasured frame leaves the pitch alone, so the window query runs once", async () => {
   // The guard that keeps this change inert wherever there is no layout: a width
   // of 0 must not fold, and must not move the pitch and re-issue the query.
-  const { documentQueries, pending } = createDeferredDocumentQueries();
-  const props = renderContainerDetail({ documentQueries });
-  const view = render(containerDetailElement(props));
-
-  await settlePendingItemWindow(pending, {
-    rows: [alphaNoteRow],
-    totalCount: 1,
-  });
+  const { frame, pending } = await renderSingleNoteFrame();
 
   expect(pending.length).toBe(0);
-  const frame = view.container.querySelector(".explorer-item-table-wrap");
-  if (!(frame instanceof HTMLElement)) {
-    throw new Error("Expected the explorer item table frame.");
-  }
   expect(frame.classList.contains("mini-app-table-frame--two-line")).toBe(
     false,
   );

@@ -3,6 +3,7 @@ import {
   commitOrganizationGroupPolicyOperation,
   createContainerWithMetadataDocumentOperation,
   documentSyncOperation,
+  type HttpOperation,
   linkDocumentOperation,
   moveContainerOperation,
   rekeyContainerOperation,
@@ -19,6 +20,19 @@ import {
   isRefreshableSessionError,
   normalizeApiBaseUrl,
 } from "./requestInternals";
+
+function describeJsonError(
+  body: Record<string, unknown>,
+  status: number,
+  operation: HttpOperation,
+  expectedPaymentRequiredOrganizationId?: string,
+) {
+  return describeErrorResponse(
+    Response.json(body, { status }),
+    operation,
+    expectedPaymentRequiredOrganizationId,
+  );
+}
 
 test("API base URL normalization preserves internal paths and strips trailing slashes", () => {
   const cases: ReadonlyArray<readonly [string | null | undefined, string]> = [
@@ -152,18 +166,16 @@ test("undeclared statuses do not wait for a cloned response body", async () => {
 });
 
 test("describeErrorResponse preserves sync stale-policy repair heads", async () => {
-  const response = Response.json(
+  const described = await describeJsonError(
     {
       code: "document_sync_state_stale",
       error: "Principal policy is stale",
       principalHeads: [],
     },
-    { status: 409 },
+    409,
+    documentSyncOperation,
   );
-
-  expect(
-    await describeErrorResponse(response, documentSyncOperation),
-  ).toMatchObject({
+  expect(described).toMatchObject({
     code: "document_sync_state_stale",
     stalePrincipalHeads: [],
   });
@@ -175,82 +187,93 @@ for (const code of [
 ]) {
   test(`describeErrorResponse preserves ${code} frontiers`, async () => {
     const peerFrontiers = [{ committedEndCounter: 5, peerId: "900" }];
-    const response = Response.json(
-      { code, error: "Document peer refused", peerFrontiers },
-      { status: 409 },
-    );
-
     expect(
-      await describeErrorResponse(response, documentSyncOperation),
+      await describeJsonError(
+        { code, error: "Document peer refused", peerFrontiers },
+        409,
+        documentSyncOperation,
+      ),
     ).toMatchObject({ code, peerFrontiers });
   });
 }
 
-test("describeErrorResponse ignores peer frontiers on other sync conflicts", async () => {
-  const response = Response.json(
+test.each([
+  [
+    "ignores peer frontiers on other sync conflicts",
     {
       code: "document_sync_conflict",
       error: "Terminal conflict",
       peerFrontiers: [{ committedEndCounter: 5, peerId: "900" }],
     },
-    { status: 409 },
-  );
-
-  expect(
-    await describeErrorResponse(response, documentSyncOperation),
-  ).not.toHaveProperty("peerFrontiers");
-});
-
-test("describeErrorResponse ignores policy bundles on terminal sync conflicts", async () => {
-  const response = Response.json(
+    409,
+    documentSyncOperation,
+    "peerFrontiers",
+  ],
+  [
+    "ignores policy bundles on terminal sync conflicts",
     {
       code: "document_sync_conflict",
       error: "Terminal conflict",
       principalHeads: [],
     },
-    { status: 409 },
-  );
-
-  expect(
-    await describeErrorResponse(response, documentSyncOperation),
-  ).not.toHaveProperty("stalePrincipalHeads");
-});
-
-test("describeErrorResponse ignores stale-policy bundles at generic statuses", async () => {
-  const response = Response.json(
+    409,
+    documentSyncOperation,
+    "stalePrincipalHeads",
+  ],
+  [
+    "ignores stale-policy bundles at generic statuses",
     {
       code: "principal_policy_stale",
       error: "Injected repair metadata",
       principalHeads: [],
     },
-    { status: 400 },
-  );
-
-  expect(
-    await describeErrorResponse(
-      response,
-      createContainerWithMetadataDocumentOperation,
-    ),
-  ).not.toHaveProperty("stalePrincipalHeads");
-});
+    400,
+    createContainerWithMetadataDocumentOperation,
+    "stalePrincipalHeads",
+  ],
+  [
+    "ignores container ids under any other code",
+    {
+      code: "container_mutation_state_stale",
+      error: "Container manifest head is stale",
+      requiredContainerIds: ["injected"],
+    },
+    409,
+    rekeyContainerOperation,
+    "requiredContainerIds",
+  ],
+  [
+    "rejects a malformed container id list",
+    {
+      code: "container_descendant_rekeys_required",
+      error: "Container rotation must carry its descendant rekeys",
+      requiredContainerIds: ["upper", 7, ""],
+    },
+    409,
+    rekeyContainerOperation,
+    "requiredContainerIds",
+  ],
+] as const)(
+  "describeErrorResponse %s",
+  async (_label, body, status, operation, omittedProperty) => {
+    expect(await describeJsonError(body, status, operation)).not.toHaveProperty(
+      omittedProperty,
+    );
+  },
+);
 
 test("describeErrorResponse preserves validated payment targets", async () => {
-  const response = Response.json(
+  const described = await describeJsonError(
     {
       error: "Sync seat required",
       organizationId: "organization-1",
       reason: "sync_seat_unassigned",
     },
-    { status: 402 },
+    402,
+    documentSyncOperation,
+    "organization-1",
   );
-
-  expect(
-    await describeErrorResponse(
-      response,
-      documentSyncOperation,
-      "organization-1",
-    ),
-  ).toMatchObject({
+  expect(described).toMatchObject({
     error: "Sync seat required",
     paymentRequiredOrganizationId: "organization-1",
   });
@@ -263,48 +286,20 @@ test.each([
   "container_descendant_rekeys_required",
   "container_descendant_rekeys_inaccessible",
 ])("describeErrorResponse preserves descendant ids for %s", async (code) => {
-  const response = Response.json(
-    {
-      code,
-      error: "Container rotation must carry its descendant rekeys",
-      requiredContainerIds: ["upper", "lower"],
-    },
-    { status: 409 },
-  );
   expect(
-    await describeErrorResponse(response, rekeyContainerOperation),
+    await describeJsonError(
+      {
+        code,
+        error: "Container rotation must carry its descendant rekeys",
+        requiredContainerIds: ["upper", "lower"],
+      },
+      409,
+      rekeyContainerOperation,
+    ),
   ).toMatchObject({
     code,
     requiredContainerIds: ["upper", "lower"],
   });
-});
-
-test("describeErrorResponse ignores container ids under any other code", async () => {
-  const response = Response.json(
-    {
-      code: "container_mutation_state_stale",
-      error: "Container manifest head is stale",
-      requiredContainerIds: ["injected"],
-    },
-    { status: 409 },
-  );
-  expect(
-    await describeErrorResponse(response, rekeyContainerOperation),
-  ).not.toHaveProperty("requiredContainerIds");
-});
-
-test("describeErrorResponse rejects a malformed container id list", async () => {
-  const response = Response.json(
-    {
-      code: "container_descendant_rekeys_required",
-      error: "Container rotation must carry its descendant rekeys",
-      requiredContainerIds: ["upper", 7, ""],
-    },
-    { status: 409 },
-  );
-  expect(
-    await describeErrorResponse(response, rekeyContainerOperation),
-  ).not.toHaveProperty("requiredContainerIds");
 });
 
 test("describeErrorResponse accepts up to MAX_ROTATION_CONTAINER_REKEYS (256) descendant ids and rejects overflow", async () => {
@@ -312,29 +307,25 @@ test("describeErrorResponse accepts up to MAX_ROTATION_CONTAINER_REKEYS (256) de
     { length: MAX_ROTATION_CONTAINER_REKEYS },
     (_, index) => `container-${index}`,
   );
-  const accepted = await describeErrorResponse(
-    Response.json(
-      {
-        code: "container_descendant_rekeys_required",
-        error: "Container rotation must carry its descendant rekeys",
-        requiredContainerIds: atCap,
-      },
-      { status: 409 },
-    ),
+  const accepted = await describeJsonError(
+    {
+      code: "container_descendant_rekeys_required",
+      error: "Container rotation must carry its descendant rekeys",
+      requiredContainerIds: atCap,
+    },
+    409,
     rekeyContainerOperation,
   );
   expect(accepted.code).toBe("container_descendant_rekeys_required");
   expect(accepted.requiredContainerIds).toEqual(atCap);
 
-  const rejected = await describeErrorResponse(
-    Response.json(
-      {
-        code: "container_descendant_rekeys_required",
-        error: "Container rotation must carry its descendant rekeys",
-        requiredContainerIds: [...atCap, "overflow"],
-      },
-      { status: 409 },
-    ),
+  const rejected = await describeJsonError(
+    {
+      code: "container_descendant_rekeys_required",
+      error: "Container rotation must carry its descendant rekeys",
+      requiredContainerIds: [...atCap, "overflow"],
+    },
+    409,
     rekeyContainerOperation,
   );
   expect(rejected.code).toBeNull();
@@ -349,14 +340,16 @@ test.each([
 ] as const)(
   "describeErrorResponse preserves container_carried_rekey_limit_reached on %s 409",
   async (_label, operation) => {
-    const response = Response.json(
-      {
-        code: CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
-        error: "Organization carried descendant rekey limit reached",
-      },
-      { status: 409 },
-    );
-    expect(await describeErrorResponse(response, operation)).toMatchObject({
+    expect(
+      await describeJsonError(
+        {
+          code: CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
+          error: "Organization carried descendant rekey limit reached",
+        },
+        409,
+        operation,
+      ),
+    ).toMatchObject({
       code: CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
       error: "Organization carried descendant rekey limit reached",
     });

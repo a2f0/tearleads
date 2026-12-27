@@ -19,7 +19,9 @@ types, diagnostics, billing/root HTTP workflows, and pure metadata helpers.
   transport) and pair it with `createEngineRuntimeShell`.
 - Scopes follow the [sign-in lifetime](../../../../docs/developer/client-sdk/runtime-behavior.md#sign-in-lifetime):
   every workflow checks `session.captureSignIn()` across async boundaries so a
-  logout or identity switch never commits stale state.
+  logout, account deletion (`deleteAccount`; read-only preflight via
+  `getAccountDeletionStatus` does not end a sign-in), or identity switch never
+  commits stale state.
 - Native desktop and mobile hosts construct their OS-keychain
   `WrappingKeyKeystore` through
   [`createNativeBridgeWrappingKeyKeystore`](../client/localKeyring/nativeBridgeKeystore.ts).

@@ -2,14 +2,9 @@ import { expect } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containers, organizations, users } from "@tearleads/api-shared/schema";
 import {
-  type ContainerAccessManifestState,
   type ContainerKeyEpoch,
   type ContainerKeyWrap,
   type ContainerUserRecipientKey,
-  computeAccessManifestHash,
-  deriveContainerAccessManifest,
-  parseUserRecipientKeyEpochId,
-  type VerifiedAccessEvent,
   type VerifiedContainerKekState,
   type VerifiedPrincipalPolicy,
   verifyContainerKekState,
@@ -28,6 +23,11 @@ import {
   listContainerKeyWraps,
 } from "../../src/access/read/containerKekStore";
 import {
+  createManifestBundle as createContainerManifestBundle,
+  loadPrincipalPoliciesForContainerPaths,
+} from "./containerEventWire";
+import { userRecipientKeysFromKekTargets } from "./containerKeying";
+import {
   asVerifiedContainerManifest,
   createSignedAccessEvent,
   type StoredRootFixture,
@@ -44,8 +44,10 @@ import {
 export { buildRootGrantRequest } from "./containerGrantMutation";
 export {
   asVerifiedContainerManifest,
+  createContainerManifestBundle,
   createSignedAccessEvent,
   type StoredRootFixture,
+  userRecipientKeysFromKekTargets,
 };
 
 interface RootContainerFixture {
@@ -142,89 +144,10 @@ function toContainerKeyWrap(
   };
 }
 
-function principalPolicyKey(policy: VerifiedPrincipalPolicy): string {
-  return [
-    policy.principalType,
-    policy.principalId,
-    policy.version,
-    policy.stateHash,
-  ].join(":");
-}
-
-export function uniquePrincipalPolicies(
-  policies: readonly VerifiedPrincipalPolicy[],
-): VerifiedPrincipalPolicy[] {
-  const policiesByKey = new Map<string, VerifiedPrincipalPolicy>();
-
-  for (const policy of policies) {
-    policiesByKey.set(principalPolicyKey(policy), policy);
-  }
-
-  return [...policiesByKey.values()];
-}
-
-export async function loadPrincipalPoliciesForContainerPath(
+export function loadPrincipalPoliciesForContainerPath(
   path: readonly AccessManifestBundleWire[],
 ): Promise<VerifiedPrincipalPolicy[]> {
-  const principalPolicies = await Promise.all(
-    path.flatMap((bundle) =>
-      asVerifiedContainerManifest(bundle).state.referencedPrincipalHeads.map(
-        (reference) =>
-          loadVerifiedPrincipalPolicy(
-            db,
-            reference.principalType,
-            reference.principalId,
-          ),
-      ),
-    ),
-  );
-
-  return uniquePrincipalPolicies(principalPolicies);
-}
-
-export function userRecipientKeysFromRecipientTargets(
-  recipientTargets: readonly VerifiedContainerKekState["recipientTargets"][number][],
-): ContainerUserRecipientKey[] {
-  return recipientTargets
-    .filter((target) => target.recipientKind === "user")
-    .map((target) => {
-      const parsed = parseUserRecipientKeyEpochId(target.recipientKeyEpochId);
-      if (!parsed) {
-        throw new Error(
-          `Expected user recipientKeyEpochId, got ${target.recipientKeyEpochId}`,
-        );
-      }
-      return {
-        userId: target.recipientId,
-        userDeviceStateHash: parsed.userDeviceStateHash,
-        userKeyEpoch: parsed.userKeyEpoch,
-        recipientKeyEpochId: target.recipientKeyEpochId,
-        recipientKeyFingerprint: target.recipientKeyFingerprint,
-      };
-    });
-}
-
-export function userRecipientKeysFromKekTargets(
-  kekState: VerifiedContainerKekState,
-): ContainerUserRecipientKey[] {
-  return userRecipientKeysFromRecipientTargets(kekState.recipientTargets);
-}
-
-export function createContainerKeyWrapForRecipientTarget(input: {
-  readonly containerKeyEpochId: string;
-  readonly recipientTarget: VerifiedContainerKekState["recipientTargets"][number];
-  readonly wrapManifestHash: string;
-}): ContainerKeyWrap {
-  return {
-    containerKeyEpochId: input.containerKeyEpochId,
-    recipientKind: input.recipientTarget.recipientKind,
-    recipientId: input.recipientTarget.recipientId,
-    recipientKeyEpochId: input.recipientTarget.recipientKeyEpochId,
-    recipientKeyFingerprint: input.recipientTarget.recipientKeyFingerprint,
-    kemCipherText: `kem:${input.containerKeyEpochId}:${input.recipientTarget.recipientId}`,
-    wrappedKey: `wrapped:${input.containerKeyEpochId}:${input.recipientTarget.recipientId}`,
-    wrapManifestHash: input.wrapManifestHash,
-  };
+  return loadPrincipalPoliciesForContainerPaths([path]);
 }
 
 export async function bootstrapRoot(
@@ -297,39 +220,6 @@ export async function kekStateFromContainerResponse(
       ? response
       : await withStoredContainerMutation(response);
   return stored.containerKek as unknown as VerifiedContainerKekState;
-}
-
-export async function createContainerManifestBundle(
-  state: ContainerAccessManifestState,
-  event: VerifiedAccessEvent,
-): Promise<AccessManifestBundleWire> {
-  const manifest = await deriveContainerAccessManifest(state);
-
-  return {
-    event: event as unknown as Record<string, unknown>,
-    manifest: manifest as unknown as Record<string, unknown>,
-    manifestHash: await computeAccessManifestHash(manifest),
-    state: state as unknown as Record<string, unknown>,
-  };
-}
-
-export function createContainerKeyEpoch(input: {
-  readonly containerKeyEpochId: string;
-  readonly keyEpoch: number;
-  readonly manifest: AccessManifestBundleWire;
-  readonly parentKekState: VerifiedContainerKekState;
-}): ContainerKeyEpoch {
-  const verifiedManifest = asVerifiedContainerManifest(input.manifest);
-
-  return {
-    id: input.containerKeyEpochId,
-    containerId: verifiedManifest.state.containerId,
-    keyEpoch: input.keyEpoch,
-    accessManifestHash: verifiedManifest.manifestHash,
-    parentContainerKeyEpochId: input.parentKekState.containerKeyEpochId,
-    createdByEventHash: verifiedManifest.event.eventHash,
-    createdByManifestHash: verifiedManifest.manifestHash,
-  };
 }
 
 export function createContainerKeyWrap(input: {

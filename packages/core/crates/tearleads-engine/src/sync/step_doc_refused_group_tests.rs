@@ -32,6 +32,9 @@ use crate::sync_container_test_helpers::{
 pub(super) const LOCAL: &str = "local-doc";
 const EDIT_ID: &str = "11111111-2222-4333-8444-5555555555c0";
 
+#[path = "step_doc_rebuild_policy_tests.rs"]
+mod rebuild_policy_tests;
+
 pub(super) fn policies_served(org: &mut Organization) -> StringMap<Value> {
     let policies = [("organization", ORG), ("group", ADMINS)];
     StringMap::from(policies.map(|(kind, id)| (id.to_owned(), org.served(kind, id))))
@@ -119,7 +122,7 @@ fn forge_policy_response(
     resp
 }
 
-fn run_doc_or_attach(
+pub(super) fn run_doc_or_attach(
     lane: &mut super::executor::DefaultSyncLaneExecutor,
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     http: &mut dyn tearleads_client::ports::HttpPort,
@@ -261,8 +264,9 @@ fn non_retryable_group_policy_errors_stop_the_pass_without_pulling() {
         assert!(
             matches!(
                 two_factor.result,
-                Err(SyncError::HttpStatus { status: 403, code: Some(ref code), .. })
-                    if code == "organization_two_factor_required"
+                Err(SyncError::HttpStatus(ref http))
+                    if http.status == 403
+                        && http.code.as_deref() == Some("organization_two_factor_required")
             ),
             "{case}"
         );
@@ -273,9 +277,7 @@ fn non_retryable_group_policy_errors_stop_the_pass_without_pulling() {
         let case = format!("401 after_403={after_403}: {:?}", unauth.result);
         assert!(
             matches!(
-                unauth.result,
-                Err(SyncError::HttpStatus { status: 401, .. })
-            ),
+                unauth.result, Err(SyncError::HttpStatus(http)) if http.status == 401),
             "{case}"
         );
         assert_eq!((unauth.pulls, unauth.queued), (0, 1), "{case}");
@@ -443,17 +445,14 @@ fn attachment_sync_group_refresh_errors_propagate_retryable_and_forged() {
         assert_eq!(attach_list_reads, 0);
         match reply {
             GroupReply::Status(503) => assert!(matches!(
-                res,
-                Err(SyncError::HttpStatus { status: 503, .. })
-            )),
+                res, Err(SyncError::HttpStatus(http)) if http.status == 503)),
             GroupReply::Status(401) => assert!(matches!(
-                res,
-                Err(SyncError::HttpStatus { status: 401, .. })
-            )),
+                res, Err(SyncError::HttpStatus(http)) if http.status == 401)),
             GroupReply::TwoFactor => assert!(matches!(
                 res,
-                Err(SyncError::HttpStatus { status: 403, code: Some(ref c), .. })
-                    if c == "organization_two_factor_required"
+                Err(SyncError::HttpStatus(ref http))
+                    if http.status == 403
+                        && http.code.as_deref() == Some("organization_two_factor_required")
             )),
             GroupReply::Forged => {
                 assert!(matches!(res, Err(SyncError::Keying(_))));

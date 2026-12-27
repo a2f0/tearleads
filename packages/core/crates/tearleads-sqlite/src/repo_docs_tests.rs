@@ -258,10 +258,7 @@ fn document_projections_container_links_and_attachments_round_trip() {
     .unwrap();
     assert!(matches!(
         list_pending_attachments(&mut conn, "loc-1"),
-        Err(RepoError::CorruptRow {
-            table: "document_pending_attachments",
-            ..
-        })
+        Err(RepoError::CorruptRow(row)) if row.table == "document_pending_attachments"
     ));
 
     upsert_attachment_blob_projection(
@@ -447,10 +444,7 @@ fn history_updates_reject_invalid_inputs_and_corrupt_queue_states() {
     .unwrap();
     assert!(matches!(
         list_queued_history_updates(&mut conn, "documents", "loc-rem"),
-        Err(RepoError::CorruptRow {
-            table: "document_history_updates",
-            ..
-        })
+        Err(RepoError::CorruptRow(row)) if row.table == "document_history_updates"
     ));
 
     // A corrupt orphaned 'outbox' row with NULL update_id cannot be listed as valid history.
@@ -471,9 +465,6 @@ fn history_updates_reject_invalid_inputs_and_corrupt_queue_states() {
     .unwrap();
     assert!(matches!(
         list_history_tail_updates(&mut conn, "documents", "loc-ob"),
-        Err(RepoError::CorruptRow {
-            table: "document_history_updates",
-            ..
-        })
+        Err(RepoError::CorruptRow(row)) if row.table == "document_history_updates"
     ));
 }

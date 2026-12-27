@@ -11,38 +11,38 @@ import {
 } from "../test/helpers/apiClientTestFactories";
 import {
   apiBaseUrl,
-  type CapturedHttpCall,
-  captureHttpCall,
   server,
+  summarizeHttpCalls,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  createErrorTrackingClient,
+  createRecordingApiClient,
+  runPostConflictResult,
+} from "../test/helpers/client/httpTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestMetrics } from "./apiRequestMetrics";
+
+function runSyncConflictFailure(body: Record<string, unknown>) {
+  return runPostConflictResult("/documents/:documentId/sync", body, (client) =>
+    client.syncDocumentResult("document-1", createDocumentSyncRequest(), {
+      reportErrors: false,
+    }),
+  );
+}
 
 testApiClient(
   "posts signed document link-set mutations to the route namespace",
   async () => {
-    const calls: CapturedHttpCall[] = [];
-    server.use(
-      http.all(`${apiBaseUrl}/*`, async ({ request }) => {
-        calls.push(await captureHttpCall(request));
-        return HttpResponse.json(createDocumentLinkSetMutationResponse());
-      }),
+    const { calls, client } = createRecordingApiClient(() =>
+      HttpResponse.json(createDocumentLinkSetMutationResponse()),
     );
-
-    const client = new ApiClient(apiBaseUrl);
     const mutation = createDocumentLinkSetMutationRequest();
 
     expect(await client.linkDocument("document-1", mutation)).not.toBeNull();
     expect(await client.unlinkDocument("document-1", mutation)).not.toBeNull();
 
-    expect(
-      calls.map((call) => ({
-        body: call.body,
-        input: call.url,
-        method: call.method,
-      })),
-    ).toEqual([
+    expect(summarizeHttpCalls(calls)).toEqual([
       {
         body: JSON.stringify(mutation),
         input: `${apiBaseUrl}/documents/document-1/link`,
@@ -60,22 +60,18 @@ testApiClient(
 testApiClient(
   "posts signed document create and sync mutations to the route namespace",
   async () => {
-    const calls: CapturedHttpCall[] = [];
     const metrics = new ApiRequestMetrics();
     const documentId = "document /%雪";
     const syncInFlight = () =>
       metrics.isResourceInFlight("alice", documentSyncOperation, documentId);
     const activityAtDispatch: boolean[] = [];
-    server.use(
-      http.all(`${apiBaseUrl}/*`, async ({ request }) => {
-        activityAtDispatch.push(syncInFlight());
-        calls.push(await captureHttpCall(request));
-        const body = request.url.endsWith("/sync")
-          ? createDocumentSyncResponse()
-          : createDocumentCreateResponse();
-        return HttpResponse.json(body);
-      }),
-    );
+    const { calls } = createRecordingApiClient((request) => {
+      activityAtDispatch.push(syncInFlight());
+      const body = request.url.endsWith("/sync")
+        ? createDocumentSyncResponse()
+        : createDocumentCreateResponse();
+      return HttpResponse.json(body);
+    });
 
     const client = new ApiClient(apiBaseUrl, {
       metrics,
@@ -90,13 +86,7 @@ testApiClient(
     expect(activityAtDispatch).toEqual([false, true]);
     expect(syncInFlight()).toBe(false);
 
-    expect(
-      calls.map((call) => ({
-        body: call.body,
-        input: call.url,
-        method: call.method,
-      })),
-    ).toEqual([
+    expect(summarizeHttpCalls(calls)).toEqual([
       {
         body: JSON.stringify(createRequest),
         input: `${apiBaseUrl}/documents`,
@@ -121,11 +111,7 @@ testApiClient("rejects an invalid document sync response shape", async () => {
     ),
   );
 
-  const client = new ApiClient(apiBaseUrl);
-  const errors: string[] = [];
-  client.setOnError((message) => {
-    errors.push(message);
-  });
+  const { client, errors } = createErrorTrackingClient();
 
   await expect(
     client.syncDocument("document-1", createDocumentSyncRequest()),
@@ -136,29 +122,12 @@ testApiClient("rejects an invalid document sync response shape", async () => {
 });
 
 testApiClient("rejects malformed coded document sync failures", async () => {
-  server.use(
-    http.post(`${apiBaseUrl}/documents/:documentId/sync`, () =>
-      HttpResponse.json(
-        {
-          code: "document_sync_state_stale",
-          error: "Untrusted stale state",
-          principalHeads: [{}],
-        },
-        { status: 409, statusText: "Conflict" },
-      ),
-    ),
-  );
+  const result = await runSyncConflictFailure({
+    code: "document_sync_state_stale",
+    error: "Untrusted stale state",
+    principalHeads: [{}],
+  });
 
-  const client = new ApiClient(apiBaseUrl);
-  const result = await client.syncDocumentResult(
-    "document-1",
-    createDocumentSyncRequest(),
-    { reportErrors: false },
-  );
-
-  if (result.ok) {
-    throw new Error("Expected document sync result failure");
-  }
   expect(result.kind).toBe("http");
   expect(result.status).toBe(409);
   expect(result.code).toBeUndefined();
@@ -171,29 +140,12 @@ testApiClient(
   "exposes the refused peers of a peer-owned document sync",
   async () => {
     const peerFrontiers = [{ committedEndCounter: 5, peerId: "900" }];
-    server.use(
-      http.post(`${apiBaseUrl}/documents/:documentId/sync`, () =>
-        HttpResponse.json(
-          {
-            code: "document_sync_peer_owned",
-            error: "Document peer is owned by another user",
-            peerFrontiers,
-          },
-          { status: 409, statusText: "Conflict" },
-        ),
-      ),
-    );
+    const result = await runSyncConflictFailure({
+      code: "document_sync_peer_owned",
+      error: "Document peer is owned by another user",
+      peerFrontiers,
+    });
 
-    const client = new ApiClient(apiBaseUrl);
-    const result = await client.syncDocumentResult(
-      "document-1",
-      createDocumentSyncRequest(),
-      { reportErrors: false },
-    );
-
-    if (result.ok) {
-      throw new Error("Expected document sync result failure");
-    }
     expect(result.status).toBe(409);
     expect(result.code).toBe("document_sync_peer_owned");
     expect(result.peerFrontiers).toEqual(peerFrontiers);
@@ -204,29 +156,12 @@ testApiClient(
 testApiClient(
   "rejects malformed peer-owned document sync failures",
   async () => {
-    server.use(
-      http.post(`${apiBaseUrl}/documents/:documentId/sync`, () =>
-        HttpResponse.json(
-          {
-            code: "document_sync_peer_owned",
-            error: "Untrusted peers",
-            peerFrontiers: [{ committedEndCounter: -1, peerId: "not-a-peer" }],
-          },
-          { status: 409, statusText: "Conflict" },
-        ),
-      ),
-    );
+    const result = await runSyncConflictFailure({
+      code: "document_sync_peer_owned",
+      error: "Untrusted peers",
+      peerFrontiers: [{ committedEndCounter: -1, peerId: "not-a-peer" }],
+    });
 
-    const client = new ApiClient(apiBaseUrl);
-    const result = await client.syncDocumentResult(
-      "document-1",
-      createDocumentSyncRequest(),
-      { reportErrors: false },
-    );
-
-    if (result.ok) {
-      throw new Error("Expected document sync result failure");
-    }
     expect(result.code).toBeUndefined();
     expect(result.peerFrontiers).toBeUndefined();
     expect(result.message).toContain("Invalid failure response body");

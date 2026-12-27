@@ -15,6 +15,7 @@ use tearleads_proto::engine::v1::{
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_parse::{LeaveOrgPayload, parse_extended_org_workflow_spec};
 use crate::proto_remote_org::{DecodedRemoteOrgWorkflow, decode_remote_org_workflow_request};
+use crate::tests_remote_auth_parse::sample_open_root_identity;
 use crate::tests_remote_container_proto::{HEX64_A, HEX64_B};
 
 pub(crate) fn org_req(
@@ -28,7 +29,8 @@ pub(crate) fn org_req(
 }
 
 pub(crate) fn decode_spec(req: &RemoteOrgWorkflowRequest) -> OrgWorkflowSpec {
-    let DecodedRemoteOrgWorkflow::Spec(spec) = decode_remote_org_workflow_request(req).unwrap()
+    let DecodedRemoteOrgWorkflow::Spec(spec) =
+        decode_remote_org_workflow_request(req, None).unwrap()
     else {
         panic!("expected OrgWorkflowSpec");
     };
@@ -46,24 +48,25 @@ pub(crate) fn sample_scope() -> PolicyJournalScope {
 }
 
 pub(crate) fn sample_signer() -> RemotePrincipalSigner {
+    let open = sample_open_root_identity();
     RemotePrincipalSigner {
         user_id: "u-1".to_owned(),
         device_id: "d-1".to_owned(),
-        signing_public_key: vec![1; 4],
-        signing_secret_key: vec![2; 4],
+        signing_public_key: open.keys().signing_public_key.clone(),
+        root_signing_key_fingerprint: open.signing_fingerprint().to_owned(),
     }
 }
 
 #[test]
 fn org_decoder_preserves_sync_usage_deletions_journal_and_membership_fields() {
     assert!(matches!(
-        decode_remote_org_workflow_request(&org_req(
-            RemoteOrgWorkflowOperation::SyncReadModel,
-            |r| {
+        decode_remote_org_workflow_request(
+            &org_req(RemoteOrgWorkflowOperation::SyncReadModel, |r| {
                 r.organization_id = Some("org-1".to_owned());
                 r.requester_user_id = Some("u-1".to_owned());
-            }
-        ))
+            }),
+            None,
+        )
         .unwrap(),
         DecodedRemoteOrgWorkflow::SyncReadModel {
             ref organization_id,
@@ -104,21 +107,21 @@ fn org_decoder_preserves_sync_usage_deletions_journal_and_membership_fields() {
     assert_eq!(query.cursor.as_deref(), Some("c-1"));
     assert_eq!(query.limit, Some(25));
 
-    let OrgWorkflowSpec::PolicyJournalRecover {
-        scope,
-        signing_public_key,
-        read_model_cursor,
-    } = decode_spec(&org_req(
+    let OrgWorkflowSpec::PolicyJournalRecover(recover) = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::PolicyJournalRecover,
         |r| {
             r.scope = Some(sample_scope());
             r.signing_public_key = Some(vec![9; 4]);
             r.read_model_cursor = Some("cur-1".to_owned());
         },
-    ))
-    else {
+    )) else {
         panic!("expected PolicyJournalRecover");
     };
+    let crate::commands_remote_org_local::PolicyJournalRecoverSpec {
+        scope,
+        signing_public_key,
+        read_model_cursor,
+    } = *recover;
     assert_eq!(scope.organization_id, "org-1");
     assert_eq!(signing_public_key, vec![9; 4]);
     assert_eq!(read_model_cursor.as_deref(), Some("cur-1"));
@@ -185,7 +188,10 @@ fn org_decoder_preserves_finalize_and_provision_modes() {
             name: "Contacts".to_owned(),
             icon: Some("users".to_owned()),
         });
-    let OrgWorkflowSpec::ProvisionOrganization {
+    let OrgWorkflowSpec::ProvisionOrganization(prov) = decode_spec(&prov_req) else {
+        panic!("expected ProvisionOrganization");
+    };
+    let crate::commands_remote_org_local::ProvisionOrganizationSpec {
         user_id,
         organization_profile_name,
         roster_profile_nickname,
@@ -193,10 +199,7 @@ fn org_decoder_preserves_finalize_and_provision_modes() {
         replaces_organization_id,
         #[cfg(feature = "billing")]
         native_subscription_restore,
-    } = decode_spec(&prov_req)
-    else {
-        panic!("expected ProvisionOrganization");
-    };
+    } = *prov;
     assert_eq!(user_id, "u-1");
     assert_eq!(organization_profile_name.as_deref(), Some("Work"));
     assert_eq!(roster_profile_nickname.as_deref(), Some("Alice"));
@@ -209,34 +212,41 @@ fn org_decoder_preserves_finalize_and_provision_modes() {
 
 #[test]
 fn org_decoder_preserves_all_leave_and_profile_modes() {
-    let OrgWorkflowSpec::LeaveOrganization {
-        organization_id,
-        payload,
-    } = decode_spec(&org_req(
+    let OrgWorkflowSpec::LeaveOrganization(leave) = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::LeaveOrganization,
         |r| {
             r.organization_id = Some("org-1".to_owned());
             r.withdraw = true;
         },
-    ))
-    else {
+    )) else {
         panic!("expected LeaveOrganization withdraw");
     };
+    let crate::commands_remote_org_local::LeaveOrganizationSpec {
+        organization_id,
+        payload,
+    } = *leave;
     assert_eq!(organization_id, "org-1");
     assert!(matches!(payload, LeaveOrgPayload::Withdraw));
 
-    let OrgWorkflowSpec::LeaveOrganization { payload, .. } = decode_spec(&org_req(
-        RemoteOrgWorkflowOperation::LeaveOrganization,
-        |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.signer = Some(sample_signer());
-        },
-    )) else {
+    let open = sample_open_root_identity();
+    let leave_sign_req = org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
+        r.organization_id = Some("org-1".to_owned());
+        r.signer = Some(sample_signer());
+    });
+    let DecodedRemoteOrgWorkflow::Spec(leave_sign_spec) =
+        decode_remote_org_workflow_request(&leave_sign_req, Some(&open)).unwrap()
+    else {
+        panic!("expected OrgWorkflowSpec");
+    };
+    let OrgWorkflowSpec::LeaveOrganization(leave_sign) = *leave_sign_spec else {
         panic!("expected LeaveOrganization sign");
     };
+    let payload = leave_sign.payload;
     assert!(matches!(
         payload,
-        LeaveOrgPayload::Sign { ref signer } if signer.device_id == "d-1"
+        LeaveOrgPayload::Sign { ref signer }
+            if signer.device_id == "d-1"
+                && signer.signing_secret_key.as_slice() == open.keys().signing_secret_key.as_slice()
     ));
 
     let OrgWorkflowSpec::UpdateOrgProfile {
@@ -301,16 +311,7 @@ fn org_decoder_preserves_all_leave_and_profile_modes() {
 
 #[test]
 fn org_decoder_preserves_verified_user_fields() {
-    let OrgWorkflowSpec::ImportVerifiedUser {
-        organization_id,
-        user_id,
-        provenance,
-        expected_signing_key_fingerprint,
-        expected_encapsulation_key_fingerprint,
-        expected_bundle_fingerprint,
-        use_cached_pin,
-        pin_only,
-    } = decode_spec(&org_req(
+    let OrgWorkflowSpec::ImportVerifiedUser(import) = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::ImportVerifiedUser,
         |r| {
             r.organization_id = Some("org-1".to_owned());
@@ -322,10 +323,19 @@ fn org_decoder_preserves_verified_user_fields() {
             r.use_cached_pin = true;
             r.pin_only = true;
         },
-    ))
-    else {
+    )) else {
         panic!("expected ImportVerifiedUser");
     };
+    let crate::commands_remote_org_local::ImportVerifiedUserSpec {
+        organization_id,
+        user_id,
+        provenance,
+        expected_signing_key_fingerprint,
+        expected_encapsulation_key_fingerprint,
+        expected_bundle_fingerprint,
+        use_cached_pin,
+        pin_only,
+    } = *import;
     assert_eq!(organization_id.as_deref(), Some("org-1"));
     assert_eq!(
         (user_id.as_str(), provenance, use_cached_pin, pin_only),
@@ -345,7 +355,7 @@ fn create_organization_creates_nothing() {
     proto.set_operation(RemoteOrgWorkflowOperation::CreateOrganization);
     proto.user_id = Some("u-1".to_owned());
     proto.replaces_organization_id = Some("org-purged".to_owned());
-    let proto_err = decode_remote_org_workflow_request(&proto)
+    let proto_err = decode_remote_org_workflow_request(&proto, None)
         .err()
         .expect("only a replacement or a store restore can be finished");
     assert!(
@@ -354,7 +364,7 @@ fn create_organization_creates_nothing() {
         proto_err.message
     );
     proto.finalize_replacement = true;
-    assert!(decode_remote_org_workflow_request(&proto).is_ok());
+    assert!(decode_remote_org_workflow_request(&proto, None).is_ok());
 
     let json_err = parse_extended_org_workflow_spec(
         "createOrganization",

@@ -244,36 +244,37 @@ pub(crate) fn read_yield_precommit<S: StoragePort + ?Sized>(
 ) -> Result<Option<YieldPrecommit>, SyncError> {
     match spec {
         RemoteTapeSpec::AuthWorkflow(auth) => match &**auth {
-            AuthWorkflowSpec::RemoveDevice { user_id, .. } => {
+            AuthWorkflowSpec::RemoveDevice(remove) => {
                 if !matches!(request.method, HttpMethod::Put) {
                     return Ok(None);
                 }
-                let epoch =
-                    enroll_repo::get_pending_personal_org_rotation(storage, api_origin, user_id)?;
+                let epoch = enroll_repo::get_pending_personal_org_rotation(
+                    storage,
+                    api_origin,
+                    &remove.user_id,
+                )?;
                 Ok(
                     epoch.map(|target_key_epoch| YieldPrecommit::RotationMarker {
-                        user_id: user_id.clone(),
+                        user_id: remove.user_id.clone(),
                         target_key_epoch,
                     }),
                 )
             }
-            AuthWorkflowSpec::EnrollDevice { user_id, .. } => {
+            AuthWorkflowSpec::EnrollDevice(enroll) => {
                 Ok(enroll_precommit::read_pending_device_enrollment(
                     storage,
                     api_origin,
-                    Some(user_id),
+                    Some(&enroll.user_id),
                     false,
                     request,
                 )?
                 .map(|pre| YieldPrecommit::PendingDeviceEnrollment(Box::new(pre))))
             }
-            AuthWorkflowSpec::Login { .. } | AuthWorkflowSpec::RecoverWithSeedPhrase { .. } => {
+            AuthWorkflowSpec::Login(_) | AuthWorkflowSpec::RecoverWithSeedPhrase(_) => {
                 let removes_others = matches!(
-                    **auth,
-                    AuthWorkflowSpec::RecoverWithSeedPhrase {
-                        remove_other_devices: true,
-                        ..
-                    }
+                    &**auth,
+                    AuthWorkflowSpec::RecoverWithSeedPhrase(recover)
+                        if recover.remove_other_devices
                 );
                 Ok(enroll_precommit::read_pending_device_enrollment(
                     storage,
@@ -287,8 +288,8 @@ pub(crate) fn read_yield_precommit<S: StoragePort + ?Sized>(
             _ => Ok(None),
         },
         RemoteTapeSpec::OrgWorkflow(org) => match &**org {
-            OrgWorkflowSpec::ProvisionOrganization { user_id, .. } => {
-                read_org_provisioning_attempt(storage, user_id, request)
+            OrgWorkflowSpec::ProvisionOrganization(prov) => {
+                read_org_provisioning_attempt(storage, &prov.user_id, request)
             }
             OrgWorkflowSpec::GroupCommit(change) if is_mutating_http_request(request) => {
                 let scope_id = principal_mutation_journal_scope_id(&change.scope)?;

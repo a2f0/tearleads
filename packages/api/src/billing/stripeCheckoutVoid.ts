@@ -46,7 +46,7 @@ const MAX_PAGES = 100;
  * A Session completed this recently may still be settling its payment, so it
  * holds a replacement off: the hosted attempt's lifetime.
  */
-const SETTLING_SESSION_MS = 50 * 60 * 1_000;
+export const SETTLING_SESSION_MS = 50 * 60 * 1_000;
 
 const pageSchema = z.looseObject({
   data: z.array(z.unknown()),
@@ -211,6 +211,19 @@ export async function voidUnpaidInvoice(
 ): Promise<boolean> {
   const { fetchImpl, secretKey } = resolveDeps(deps);
   return secretKey ? voidInvoice(invoiceId, { fetchImpl, secretKey }) : false;
+}
+
+/** Every listed object of a customer, or null when unconfigured/unreadable. */
+export async function listCustomerStripeObjects(
+  path: string,
+  operation: string,
+  deps: StripeApiDeps = {},
+): Promise<unknown[] | null> {
+  const { fetchImpl, secretKey } = resolveDeps(deps);
+  if (!secretKey) {
+    return null;
+  }
+  return listCustomerObjects(path, operation, { fetchImpl, secretKey });
 }
 
 /** Every listed object of the customer, or null when a page is unreadable. */

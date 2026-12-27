@@ -239,6 +239,11 @@ impl WasmSyncRuntime {
                         &lane.entry.outcome.discovered_document_ids,
                         lane_completed,
                     );
+                    self.engine.enqueue_attachment_repair_followups(
+                        &mut storage,
+                        &app_kind,
+                        &lane.entry.outcome.repair_attachment_document_ids,
+                    );
                     self.request_heads_of_hidden_notes(host, &lane);
                     self.engine
                         .settle_lane(&lane.admitted_key, lane.admitted_token);
@@ -340,6 +345,15 @@ impl WasmSyncRuntime {
         err: &SyncError,
     ) {
         self.request_heads_of_hidden_notes(host, lane);
+        if !lane.entry.outcome.repair_attachment_document_ids.is_empty() {
+            let app_kind = self.engine.config().app_kind.clone();
+            let mut storage = HostStoragePort::new(host);
+            self.engine.enqueue_attachment_repair_followups(
+                &mut storage,
+                &app_kind,
+                &lane.entry.outcome.repair_attachment_document_ids,
+            );
+        }
         self.fail_live_lane(&lane.admitted_key, lane.admitted_token, now_ms, err);
     }
 

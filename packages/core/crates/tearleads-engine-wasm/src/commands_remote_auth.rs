@@ -49,7 +49,7 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
     now_iso: &str,
     removal_committed: &Cell<bool>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    if matches!(spec, AuthWorkflowSpec::RemoveDevice { .. }) {
+    if matches!(spec, AuthWorkflowSpec::RemoveDevice(_)) {
         return execute_device_removal(
             storage,
             admin,
@@ -71,24 +71,24 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
         now_iso,
     };
     match spec {
-        AuthWorkflowSpec::Login { .. }
+        AuthWorkflowSpec::Login(_)
         | AuthWorkflowSpec::Logout
-        | AuthWorkflowSpec::RecoverWithSeedPhrase { .. } => {
+        | AuthWorkflowSpec::RecoverWithSeedPhrase(_) => {
             execute_login_logout_recovery(&mut ctx, auth_scratch, spec)
         }
         AuthWorkflowSpec::StartDevicePairing { .. }
         | AuthWorkflowSpec::PollDevicePairingStatus { .. }
         | AuthWorkflowSpec::CancelDevicePairing { .. }
         | AuthWorkflowSpec::ExportPairingSession { .. }
-        | AuthWorkflowSpec::FinishDevicePairing { .. }
+        | AuthWorkflowSpec::FinishDevicePairing(_)
         | AuthWorkflowSpec::InspectDevicePairing { .. }
-        | AuthWorkflowSpec::ApproveDevicePairing { .. } => {
+        | AuthWorkflowSpec::ApproveDevicePairing(_) => {
             execute_device_pairing(&mut ctx, auth_scratch, spec)
         }
-        AuthWorkflowSpec::Register { .. } => execute_register(&mut ctx, auth_scratch, spec),
-        AuthWorkflowSpec::EnrollDevice { .. } => execute_device_enrollment(&mut ctx, spec),
-        AuthWorkflowSpec::UpdateDeviceField { .. } => execute_device_field_update(&mut ctx, spec),
-        AuthWorkflowSpec::ListDevices { .. } => Err(SyncError::Protocol(
+        AuthWorkflowSpec::Register(_) => execute_register(&mut ctx, auth_scratch, spec),
+        AuthWorkflowSpec::EnrollDevice(_) => execute_device_enrollment(&mut ctx, spec),
+        AuthWorkflowSpec::UpdateDeviceField(_) => execute_device_field_update(&mut ctx, spec),
+        AuthWorkflowSpec::ListDevices(_) => Err(SyncError::Protocol(
             "verified reads do not run as replayed workflows".to_owned(),
         )),
         _ => execute_two_factor_and_sessions(ctx.client, ctx.rng, spec),
@@ -100,7 +100,10 @@ fn execute_register<H: EngineHostCallbacks>(
     scratch: &mut AuthRuntimeScratch,
     spec: &AuthWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let AuthWorkflowSpec::Register {
+    let AuthWorkflowSpec::Register(reg) = spec else {
+        return Err(SyncError::Protocol("expected register spec".to_owned()));
+    };
+    let crate::commands_remote_auth_parse::RegisterSpec {
         root_keys,
         accepted_legal_terms_version,
         user_id,
@@ -110,10 +113,7 @@ fn execute_register<H: EngineHostCallbacks>(
         organization_profile_name,
         roster_profile_nickname,
         system_containers,
-    } = spec
-    else {
-        return Err(SyncError::Protocol("expected register spec".to_owned()));
-    };
+    } = reg.as_ref();
     let outcome = register_user(
         ctx.storage,
         ctx.client,
@@ -206,21 +206,15 @@ fn execute_two_factor_and_sessions<H: EngineHostCallbacks>(
                 Vec::new(),
             ))
         }
-        AuthWorkflowSpec::TwoFactorEnable {
-            root_signing_public_key,
-            root_signing_secret_key,
-            setup_challenge,
-            totp_code,
-            remember_device,
-        } => {
+        AuthWorkflowSpec::TwoFactorEnable(enable) => {
             let res = enable_two_factor(
                 client,
                 rng,
-                root_signing_public_key,
-                root_signing_secret_key,
-                setup_challenge,
-                totp_code,
-                *remember_device,
+                &enable.root_signing_public_key,
+                &enable.root_signing_secret_key,
+                &enable.setup_challenge,
+                &enable.totp_code,
+                enable.remember_device,
             )?;
             let codes: Vec<&str> = res.recovery_codes.iter().map(|c| c.as_str()).collect();
             Ok((

@@ -73,6 +73,23 @@ export type {
   EngineSeedVerifyLocalResult,
   EngineSetContainerIconInput,
 } from "./engineMutationTypes";
+export type {
+  EngineConfirmHeldPlaceInput,
+  EngineConfirmHeldPlaceResult,
+  EngineDocumentSyncState,
+  EngineDocumentSyncStatus,
+  EngineListPendingWritesInput,
+  EnginePendingHeldPlace,
+  EnginePendingLeaver,
+  EnginePendingWriteItem,
+  EnginePendingWriteItemStatus,
+  EnginePendingWriteObjectKind,
+  EnginePendingWriteOperation,
+  EnginePendingWriteOperationKind,
+  EnginePendingWriteOperationStatus,
+  EnginePendingWritesResult,
+  EngineRefusedDocumentMove,
+} from "./enginePendingWritesTypes";
 export {
   type AsyncEngineProtoClients,
   AuthoredPrincipalMutationKind,
@@ -105,6 +122,7 @@ export {
   UnreadablePolicyJournalReason,
   VfsEntryKind,
 } from "./engineProtoClients";
+export { encodeSyncInstallCredentialsRequestProto } from "./engineProtoSyncMappers";
 export type {
   EngineBlobsNeedingThumbnailsResult,
   EngineBlobThumbnailCandidate,
@@ -113,8 +131,6 @@ export type {
   EngineBootstrapLocalRootResult,
   EngineCalendarSourceSummary,
   EngineClearBlobThumbnailsResult,
-  EngineConfirmHeldPlaceInput,
-  EngineConfirmHeldPlaceResult,
   EngineContactIdentityCandidate,
   EngineDatabaseCharacteristicsResult,
   EngineDatabaseTableCharacteristic,
@@ -122,7 +138,6 @@ export type {
   EngineDismissLocalSyncNoticeResult,
   EngineDocumentFolderDigest,
   EngineDocumentShardDigest,
-  EngineFailedTry,
   EngineFindDocumentSummaryOptions,
   EngineIdentityAccountBindingResult,
   EngineListAllDocumentsOptions,
@@ -132,16 +147,9 @@ export type {
   EngineListCalendarSourcesInput,
   EngineListCalendarSourcesResult,
   EngineListContactIdentityCandidatesOptions,
-  EngineListPendingWritesInput,
   EngineLocalOrganizationSummary,
   EngineOrganizationRootInput,
   EngineOrganizationRootResult,
-  EnginePendingAttachmentUploadItem,
-  EnginePendingHeldPlace,
-  EnginePendingLeaver,
-  EnginePendingLocalIntentItem,
-  EnginePendingQueuedUpdateItem,
-  EnginePendingWritesResult,
   EngineQueryCalendarDetailedInput,
   EngineQueryCalendarDetailedResult,
   EngineQueryMethods,
@@ -165,10 +173,12 @@ export type {
   EngineRemoteDeviceActorInput,
   EngineRemoteDeviceDescriptorInput,
   EngineRemoteRootAdminInput,
-  EngineRemoteRootKeysInput,
   EngineRemoteTwoFactorInput,
 } from "./engineRemoteWorkflowTypes";
-export { readRpcResponseSyncStatus } from "./engineRpcSyncStatus";
+export {
+  decodeEngineSyncStatusProto,
+  readRpcResponseSyncStatus,
+} from "./engineRpcSyncStatus";
 export type {
   EngineApplyDocumentSessionEditInput,
   EngineCloseDocumentSessionOptions,
@@ -225,6 +235,7 @@ export type {
   EngineExplorerSliceState,
   EngineFavoritesSliceParams,
   EngineFavoritesSliceState,
+  EngineGroupKeyRefusalSummary,
   EngineOrgManagerSliceParams,
   EngineOrgManagerSliceState,
   EngineRuntimeSliceState,
@@ -333,6 +344,8 @@ export type {
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,
   EngineInspectDocumentBlameResult,
+  EngineOpenIdentityKeyPairsInput,
+  EngineOpenIdentityResult,
   EngineOrgDeviceDataUsageResult,
   EngineOrgDeviceDocumentUsageBreakdown,
   EnginePendingDownloadItem,

@@ -159,70 +159,69 @@ function replaceBootstrapOwnership(
   };
 }
 
+async function mountCompletedBootstrap(targetKey: string) {
+  const f = controlledRuns();
+  const original = bootstrapInput(targetKey);
+  const view = renderController(f.runBootstrap, {
+    bootstrapInput: original,
+    enabled: true,
+  });
+  await waitFor(() => expect(f.runs).toHaveLength(1));
+  await act(async () => f.runs[0]?.resolve("complete"));
+  expect(view.result.current.status).toBe("ready");
+  return {
+    close: async () => {
+      view.unmount();
+      await f.close();
+    },
+    original,
+    runs: f.runs,
+    view,
+  };
+}
+
 test.each(["SDK", "domain", "container store"] as const)(
   "completed bootstrap does not transfer to a replacement %s with the same target key",
   async (replacement) => {
-    const { runBootstrap, runs } = controlledRuns();
-    const original = bootstrapInput("same-target");
-    const view = renderController(runBootstrap, {
-      bootstrapInput: original,
-      enabled: true,
-    });
+    const mounted = await mountCompletedBootstrap("same-target");
     try {
-      await waitFor(() => expect(runs).toHaveLength(1));
-      await act(async () => runs[0]?.resolve("complete"));
-      expect(view.result.current.status).toBe("ready");
-      const next = replaceBootstrapOwnership(original, replacement);
-      expect(next.targetKey).toBe(original.targetKey);
+      const next = replaceBootstrapOwnership(mounted.original, replacement);
+      expect(next.targetKey).toBe(mounted.original.targetKey);
       await act(async () =>
-        view.rerender({ bootstrapInput: next, enabled: true }),
+        mounted.view.rerender({ bootstrapInput: next, enabled: true }),
       );
-      expect(runs).toHaveLength(2);
-      expect(runs[1]?.input).toBe(next);
-      expect(view.result.current.status).toBe("running");
-      await act(async () => runs[1]?.resolve("complete"));
-      expect(view.result.current.status).toBe("ready");
+      expect(mounted.runs).toHaveLength(2);
+      expect(mounted.runs[1]?.input).toBe(next);
+      expect(mounted.view.result.current.status).toBe("running");
+      await act(async () => mounted.runs[1]?.resolve("complete"));
+      expect(mounted.view.result.current.status).toBe("ready");
     } finally {
-      view.unmount();
-      await act(async () => {
-        for (const run of runs) run.resolve("complete");
-      });
+      await mounted.close();
     }
   },
 );
 
 test("completed bootstrap survives incidental snapshots of the same owner", async () => {
-  const { runBootstrap, runs } = controlledRuns();
-  const original = bootstrapInput("stable-target");
-  const view = renderController(runBootstrap, {
-    bootstrapInput: original,
-    enabled: true,
-  });
+  const mounted = await mountCompletedBootstrap("stable-target");
   try {
-    await waitFor(() => expect(runs).toHaveLength(1));
-    await act(async () => runs[0]?.resolve("complete"));
-    expect(view.result.current.status).toBe("ready");
     const next = {
-      ...original,
+      ...mounted.original,
       appData: {
-        ...original.appData,
-        state: { ...original.appData.state, online: false },
+        ...mounted.original.appData,
+        state: { ...mounted.original.appData.state, online: false },
       },
     };
     await act(async () =>
-      view.rerender({ bootstrapInput: next, enabled: true }),
+      mounted.view.rerender({ bootstrapInput: next, enabled: true }),
     );
-    expect(runs).toHaveLength(1);
-    expect(view.result.current.status).toBe("ready");
-    expect(await view.result.current.ensureBootstrapped()).toEqual({
+    expect(mounted.runs).toHaveLength(1);
+    expect(mounted.view.result.current.status).toBe("ready");
+    expect(await mounted.view.result.current.ensureBootstrapped()).toEqual({
       completed: true,
     });
-    expect(runs).toHaveLength(1);
+    expect(mounted.runs).toHaveLength(1);
   } finally {
-    view.unmount();
-    await act(async () => {
-      for (const run of runs) run.resolve("complete");
-    });
+    await mounted.close();
   }
 });
 

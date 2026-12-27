@@ -1,62 +1,29 @@
-import { expect, spyOn, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
+import { expect, test } from "bun:test";
 import { observeDatabaseStatements } from "@tearleads/api-shared/statement-observer";
-import { createTestUser } from "@tearleads/test-utils";
-import type {
-  DocumentPullQueryItem,
-  DocumentSyncRequest,
-  QueryDocumentPullsRequest,
-} from "@tearleads/validators/request";
+import type { DocumentPullQueryItem } from "@tearleads/validators/request";
 import type {
   DocumentSyncResponse,
   QueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
-import type { Logger } from "drizzle-orm/logger";
-import { authenticate } from "../../../test/helpers/authenticate";
+import {
+  buildDocumentPullQueryItem,
+  buildDocumentPullSyncRequest,
+} from "../../../test/helpers/documents/pullQueryFixtures";
+import {
+  postDocumentPullsQuery,
+  postDocumentRoute,
+  spyDrizzleQueries,
+} from "../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
-  bootstrapRoot,
   createDocument,
+  registeredRoot,
+  registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
-function postSync(
-  token: string,
-  documentId: string,
-  request: DocumentSyncRequest,
-  app = routeApp,
-) {
-  return app.request(`/documents/${documentId}/sync`, {
-    body: JSON.stringify(request),
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
-  });
-}
-
-function postPullBatch(
-  token: string,
-  request: QueryDocumentPullsRequest,
-  app = routeApp,
-) {
-  return app.request("/documents/pulls/query", {
-    body: JSON.stringify(request),
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
-  });
-}
-
 test("POST /documents/pulls/query matches singular pull pages, cursors, and mixed per-item failures", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
 
   const docA = await createDocument({ owner, root });
   const docB = await createDocument({ owner, root });
@@ -79,7 +46,7 @@ test("POST /documents/pulls/query matches singular pull pages, cursors, and mixe
   });
   expect(
     (
-      await postSync(owner.token, docA.id, {
+      await postDocumentRoute(owner.token, docA.id, "sync", {
         ...signedA1.request,
         outgoingUpdates: [
           ...signedA1.request.outgoingUpdates,
@@ -88,21 +55,14 @@ test("POST /documents/pulls/query matches singular pull pages, cursors, and mixe
       })
     ).status,
   ).toBe(200);
-  expect((await postSync(owner.token, docB.id, signedB1.request)).status).toBe(
-    200,
-  );
+  expect(
+    (await postDocumentRoute(owner.token, docB.id, "sync", signedB1.request))
+      .status,
+  ).toBe(200);
 
   const missingId = "00000000-0000-4000-8000-000000000999";
   const items: DocumentPullQueryItem[] = [
-    {
-      contentKeyEpoch: docA.contentKeyEpoch,
-      documentId: docA.id,
-      expectedLinkSetManifestHash: docA.manifestHash,
-      expectedTargetHash: docA.targetHash,
-      localVersionVector: null,
-      maxPageUpdates: 1,
-      supportsPullPagination: true,
-    },
+    buildDocumentPullQueryItem(docA, { maxPageUpdates: 1 }),
     {
       contentKeyEpoch: 1,
       documentId: "NOT-A-LOWERCASE-UUID",
@@ -119,25 +79,13 @@ test("POST /documents/pulls/query matches singular pull pages, cursors, and mixe
       localVersionVector: null,
       supportsPullPagination: true,
     },
-    {
-      contentKeyEpoch: docStale.contentKeyEpoch,
-      documentId: docStale.id,
-      expectedLinkSetManifestHash: docStale.manifestHash,
+    buildDocumentPullQueryItem(docStale, {
       expectedTargetHash: "stale-target-hash",
-      localVersionVector: null,
-      supportsPullPagination: true,
-    },
-    {
-      contentKeyEpoch: docB.contentKeyEpoch,
-      documentId: docB.id,
-      expectedLinkSetManifestHash: docB.manifestHash,
-      expectedTargetHash: docB.targetHash,
-      localVersionVector: null,
-      supportsPullPagination: true,
-    },
+    }),
+    buildDocumentPullQueryItem(docB),
   ];
 
-  const batchResp = await postPullBatch(owner.token, { items });
+  const batchResp = await postDocumentPullsQuery(owner.token, { items });
   expect(batchResp.status).toBe(200);
   const batchBody = (await batchResp.json()) as QueryDocumentPullsResponse;
   expect(batchBody.results.map((r) => r.documentId)).toEqual(
@@ -173,17 +121,13 @@ test("POST /documents/pulls/query matches singular pull pages, cursors, and mixe
   expect(resB.sync.pullPage.hasMore).toBe(false);
 
   // Page 2 continuation for docA via the batch endpoint matches singular sync.
-  const page2Resp = await postPullBatch(owner.token, {
+  const page2Resp = await postDocumentPullsQuery(owner.token, {
     items: [
-      {
-        contentKeyEpoch: docA.contentKeyEpoch,
-        documentId: docA.id,
-        expectedLinkSetManifestHash: docA.manifestHash,
-        expectedTargetHash: docA.targetHash,
-        localVersionVector: null,
-        pullCursor: resA1.sync.pullPage.nextCursor ?? undefined,
-        supportsPullPagination: true,
-      },
+      buildDocumentPullQueryItem(docA, {
+        ...(resA1.sync.pullPage.nextCursor
+          ? { pullCursor: resA1.sync.pullPage.nextCursor }
+          : {}),
+      }),
     ],
   });
   expect(page2Resp.status).toBe(200);
@@ -193,64 +137,38 @@ test("POST /documents/pulls/query matches singular pull pages, cursors, and mixe
   expect(resA2.sync.updates.map((u) => u.id)).toEqual([signedA2.updateId]);
   expect(resA2.sync.pullPage.hasMore).toBe(false);
 
-  const singleBResp = await postSync(owner.token, docB.id, {
-    contentKeyEpoch: docB.contentKeyEpoch,
-    expectedLinkSetManifestHash: docB.manifestHash,
-    expectedTargetHash: docB.targetHash,
-    localVersionVector: null,
-    outgoingUpdates: [],
-    supportsPullPagination: true,
-  });
+  const singleBResp = await postDocumentRoute(
+    owner.token,
+    docB.id,
+    "sync",
+    buildDocumentPullSyncRequest(docB),
+  );
   const singleB = (await singleBResp.json()) as DocumentSyncResponse;
   expect(resB.sync.updates).toEqual(singleB.updates);
   expect(resB.sync.pullPage).toEqual(singleB.pullPage);
 });
 
 test("an unauthorized document in a batch returns 403 before taking any FOR SHARE head lock on it", async () => {
-  const alice = createTestUser();
-  const bob = createTestUser();
-  await registerUser(alice);
-  await authenticate(alice);
-  await registerUser(bob);
-  await authenticate(bob);
+  const { created: aliceDoc, owner: alice } = await registeredRootDocument();
+  const { created: bobDoc } = await registeredRootDocument();
 
-  const aliceRoot = await bootstrapRoot(alice);
-  const bobRoot = await bootstrapRoot(bob);
-  const aliceDoc = await createDocument({ owner: alice, root: aliceRoot });
-  const bobDoc = await createDocument({ owner: bob, root: bobRoot });
-
-  const session: unknown = Reflect.get(db, "session");
-  const logger = Reflect.get(Object(session), "logger") as Logger;
-  const logQuery = logger.logQuery.bind(logger);
   const shareLocks: Array<{ params: unknown[]; sql: string }> = [];
-  const spy = spyOn(logger, "logQuery").mockImplementation((sql, params) => {
-    logQuery(sql, params);
+  const querySpy = spyDrizzleQueries((sql, params) => {
     if (sql.toLowerCase().includes("for share")) {
       shareLocks.push({ params, sql });
     }
   });
 
   try {
-    const resp = await postPullBatch(
+    const resp = await postDocumentPullsQuery(
       alice.token,
       {
         items: [
-          {
-            contentKeyEpoch: aliceDoc.contentKeyEpoch,
-            documentId: aliceDoc.id,
-            expectedLinkSetManifestHash: aliceDoc.manifestHash,
-            expectedTargetHash: aliceDoc.targetHash,
-            localVersionVector: null,
-            supportsPullPagination: true,
-          },
-          {
-            contentKeyEpoch: bobDoc.contentKeyEpoch,
-            documentId: bobDoc.id,
+          buildDocumentPullQueryItem(aliceDoc),
+          buildDocumentPullQueryItem(bobDoc, {
             expectedLinkSetManifestHash: "wrong-hash-must-not-409",
             expectedTargetHash: "wrong-target-must-not-409",
-            localVersionVector: null,
-            supportsPullPagination: true,
-          },
+          }),
         ],
       },
       routeApp,
@@ -271,15 +189,12 @@ test("an unauthorized document in a batch returns 403 before taking any FOR SHAR
     expect(lockParamsText).toContain(aliceDoc.id);
     expect(lockParamsText).not.toContain(bobDoc.id);
   } finally {
-    spy.mockRestore();
+    querySpy.restore();
   }
 });
 
 test("a pull batch resolves KEK targets from the heads it locked, without reading them a third time", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const documents = [
     await createDocument({ owner, root }),
     await createDocument({ owner, root }),
@@ -289,15 +204,8 @@ test("a pull batch resolves KEK targets from the heads it locked, without readin
     if (sql.includes('"access_manifest_heads"')) headReads.push(sql);
   });
   try {
-    const resp = await postPullBatch(owner.token, {
-      items: documents.map((document) => ({
-        contentKeyEpoch: document.contentKeyEpoch,
-        documentId: document.id,
-        expectedLinkSetManifestHash: document.manifestHash,
-        expectedTargetHash: document.targetHash,
-        localVersionVector: null,
-        supportsPullPagination: true,
-      })),
+    const resp = await postDocumentPullsQuery(owner.token, {
+      items: documents.map((document) => buildDocumentPullQueryItem(document)),
     });
     const body = (await resp.json()) as QueryDocumentPullsResponse;
     expect(body.results.map((result) => "sync" in result)).toEqual([

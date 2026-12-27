@@ -45,6 +45,7 @@ async function requestDuring(
       expect(await meanwhile()).toBe(true);
       return {
         activeDeviceIds: [DEVICE_ID],
+        deleted: false,
         suspended: false,
         twoFactorEnabled: false,
         twoFactorRequiredOrganizationIds: [],

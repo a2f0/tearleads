@@ -3,7 +3,6 @@ import { HttpResponse, http } from "msw";
 import {
   createContainerMutationRequest,
   createContainerMutationResponse,
-  createPrincipalPolicyRequest,
 } from "../test/helpers/apiClientTestFactories";
 import {
   apiBaseUrl,
@@ -12,6 +11,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { commitGroupPolicyPayload } from "../test/helpers/client/principalHistoryTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 // A rotation refused for stranding a level above a directly granted container
@@ -95,6 +95,15 @@ testApiClient(
 const ORGANIZATION_ID = "0f1a2b3c-4d5e-4f60-8172-839405a6b7c8";
 const GROUP_ID = "1a2b3c4d-5e6f-4071-8293-a4b5c6d7e8f9";
 
+function commitGroupPolicySilent(client: ApiClient) {
+  return client.commitOrganizationGroupPolicyResult(
+    ORGANIZATION_ID,
+    GROUP_ID,
+    commitGroupPolicyPayload(),
+    { reportErrors: false },
+  );
+}
+
 // A group policy commit refused for stranding a granted path names the
 // descendant rekeys the batch must carry, exactly as a container rotation does.
 
@@ -116,15 +125,7 @@ testApiClient(
       ),
     );
     const client = new ApiClient(apiBaseUrl);
-    const result = await client.commitOrganizationGroupPolicyResult(
-      ORGANIZATION_ID,
-      GROUP_ID,
-      {
-        groupPolicy: createPrincipalPolicyRequest(),
-        organizationPolicy: createPrincipalPolicyRequest(),
-      },
-      { reportErrors: false },
-    );
+    const result = await commitGroupPolicySilent(client);
     expect(result).toMatchObject({
       code: "container_descendant_rekeys_required",
       ok: false,
@@ -133,10 +134,11 @@ testApiClient(
     });
     // The plain method collapses the same refusal to null.
     expect(
-      await client.commitOrganizationGroupPolicy(ORGANIZATION_ID, GROUP_ID, {
-        groupPolicy: createPrincipalPolicyRequest(),
-        organizationPolicy: createPrincipalPolicyRequest(),
-      }),
+      await client.commitOrganizationGroupPolicy(
+        ORGANIZATION_ID,
+        GROUP_ID,
+        commitGroupPolicyPayload(),
+      ),
     ).toBeNull();
   },
 );
@@ -156,15 +158,7 @@ testApiClient(
             ),
         ),
       );
-      const result = await client.commitOrganizationGroupPolicyResult(
-        ORGANIZATION_ID,
-        GROUP_ID,
-        {
-          groupPolicy: createPrincipalPolicyRequest(),
-          organizationPolicy: createPrincipalPolicyRequest(),
-        },
-        { reportErrors: false },
-      );
+      const result = await commitGroupPolicySilent(client);
       expect(result.ok).toBe(false);
       if (result.ok) throw new Error("Expected conflict");
       expect(result.code).toBe(

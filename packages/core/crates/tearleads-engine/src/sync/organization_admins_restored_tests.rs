@@ -242,7 +242,8 @@ fn a_group_is_behind_a_file_only_if_the_server_has_just_sent_it() {
         if is_served {
             staged.note_newest(&json!({ "currentState": { "stateHash": hash } }));
         }
-        let nobody = VouchedUsers::compared(&[], &HeldPeople::default(), &StringMap::new());
+        let nobody =
+            VouchedUsers::compared(Some(ORG_ID), &[], &HeldPeople::default(), &StringMap::new());
         let (db, nobody) = (&mut install.db, nobody.unwrap());
         let _ = persist_warmed_group_policies(db, &mut staged, &nobody, NOW_ISO).unwrap();
         assert_eq!(install.contradictions(MEMBER_GRP), found, "{is_served}");

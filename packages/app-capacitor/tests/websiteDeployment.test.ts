@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
-import { chmod, cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
+import {
+  copyRepoFiles,
+  createRealTempDir,
+  readCallLog,
+  removeDir,
+  runCapturedProcess,
+  writeExecutables,
+} from "./support/shellScriptTestKit";
 
 async function runWebsite(
   script: string,
@@ -9,39 +15,26 @@ async function runWebsite(
   failure = "",
   teardownAuthorization = "",
 ) {
-  const matrix = await realpath(
-    await mkdtemp(resolve(tmpdir(), "tearleads website ")),
-  );
+  const matrix = await createRealTempDir("tearleads website ");
   const root = resolve(matrix, "checkouts/tearleads");
-  async function executable(path: string, source: string) {
-    await mkdir(dirname(path), { recursive: true });
-    await Bun.write(path, source);
-    await chmod(path, 0o755);
-  }
   try {
-    for (const path of [
-      "packages/website/scripts/deployWebsite.sh",
-      "scripts/deploy/deployStagingWebsite.sh",
-      "scripts/deploy/deployProductionWebsite.sh",
-      "packages/website/scripts/destroyWebsite.sh",
-      "terraform/scripts/destroy-stack.sh",
-      "terraform/scripts/teardownGuard.sh",
-      "terraform/scripts/workerTeardown.sh",
-      "terraform/scripts/run-website-stack.sh",
-      "terraform/scripts/run-continuity-stack.sh",
-      "terraform/stacks/staging/website",
-      "terraform/stacks/prod/website",
-    ]) {
-      await mkdir(dirname(resolve(root, path)), { recursive: true });
-      await cp(
-        resolve(import.meta.dir, "../../..", path),
-        resolve(root, path),
-        {
-          recursive: true,
-          filter: (source) => !source.includes("/.terraform"),
-        },
-      );
-    }
+    await copyRepoFiles(
+      root,
+      [
+        "packages/website/scripts/deployWebsite.sh",
+        "scripts/deploy/deployStagingWebsite.sh",
+        "scripts/deploy/deployProductionWebsite.sh",
+        "packages/website/scripts/destroyWebsite.sh",
+        "terraform/scripts/destroy-stack.sh",
+        "terraform/scripts/teardownGuard.sh",
+        "terraform/scripts/workerTeardown.sh",
+        "terraform/scripts/run-website-stack.sh",
+        "terraform/scripts/run-continuity-stack.sh",
+        "terraform/stacks/staging/website",
+        "terraform/stacks/prod/website",
+      ],
+      { excludeTerraformDir: true },
+    );
     for (const cwd of [matrix, root]) {
       expect(
         Bun.spawnSync(["git", "init", "--quiet"], {
@@ -50,37 +43,30 @@ async function runWebsite(
         }).exitCode,
       ).toBe(0);
     }
-    await executable(
-      resolve(root, "terraform/scripts/common.sh"),
-      [
+    await writeExecutables(root, {
+      "terraform/scripts/common.sh": [
         'load_secrets_env() { echo "secrets|$1" >> "$WEBSITE_TEST_LOG"; }',
         'validate_cloudflare_env() { [ "$WEBSITE_TEST_FAILURE" != credentials ] || exit 7; }',
         "validate_domain_env() { :; }",
         'validate_tf_state_env() { echo state-check >> "$WEBSITE_TEST_LOG"; }',
         'export_tf_state_env() { echo state >> "$WEBSITE_TEST_LOG"; }',
-      ].join("\n"),
-    );
-    await executable(
-      resolve(root, "bin/bun"),
-      [
+      ],
+      "bin/bun": [
         "#!/bin/sh",
         '[ "$CLOUDFLARE_API_TOKEN" = fixture-token ] || exit 11',
         '[ "$CLOUDFLARE_ACCOUNT_ID" = fixture-account ] || exit 12',
         'printf "bun|%s|%s|%s\\n" "$*" "$PUBLIC_ENVIRONMENT" "$PUBLIC_STRIPE_CUSTOMER_PORTAL_URL" >> "$WEBSITE_TEST_LOG"',
         'case "$WEBSITE_TEST_FAILURE:$*" in "build:run build"|"upload:run deploy:assets"*) exit 8 ;; esac',
-      ].join("\n"),
-    );
-    await executable(
-      resolve(root, "bin/terraform"),
-      [
+      ],
+      "bin/terraform": [
         "#!/bin/sh",
         'printf "terraform|%s\\n" "$*" >> "$WEBSITE_TEST_LOG"',
         'case "$*" in *" init "*) echo init-noise ;; *" output -raw url") echo https://fixture.test ;; esac',
         'case "$WEBSITE_TEST_FAILURE:$*" in terraform:*apply*|terraform:*destroy*) exit 9 ;; esac',
-      ].join("\n"),
-    );
+      ],
+    });
     const log = resolve(root, "calls.log");
-    const child = Bun.spawn(
+    const { exitCode, stdout, stderr } = await runCapturedProcess(
       ["bash", `./checkouts/tearleads/${script}`, ...args],
       {
         cwd: matrix,
@@ -100,22 +86,13 @@ async function runWebsite(
           PUBLIC_STRIPE_CUSTOMER_PORTAL_URL:
             "https://billing.stripe.com/p/login/live_fixture",
         },
-        stdout: "pipe",
-        stderr: "pipe",
       },
     );
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    const calls = (await Bun.file(log).exists())
-      ? (await Bun.file(log).text()).trim().replaceAll(root, "ROOT").split("\n")
-      : [];
+    const calls = await readCallLog(log, root);
     expect(stdout + stderr).not.toContain("fixture-token");
     return { exitCode, stdout, stderr, calls };
   } finally {
-    await rm(matrix, { recursive: true, force: true });
+    await removeDir(matrix);
   }
 }
 

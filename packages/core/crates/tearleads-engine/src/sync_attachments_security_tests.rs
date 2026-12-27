@@ -490,5 +490,5 @@ fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
         |_c| Ok(next_acc.clone()),
     )
     .unwrap_err();
-    assert!(matches!(err_ex, SyncError::HttpStatus { status: 409, .. }));
+    assert!(matches!(err_ex, SyncError::HttpStatus(http) if http.status == 409));
 }

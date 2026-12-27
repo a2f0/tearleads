@@ -1,32 +1,27 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { documents } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
+import {
+  expectDocumentRowAbsent,
+  postContainerRoute,
+  postDocumentCreate,
+} from "../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
   createDocumentRequest,
   kekStateFromContainerResponse,
+  registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
-import { routeApp } from "../../routeApp";
 import {
   assertCurrentContainerPathRefGroups,
   assertCurrentContainerPathRefs,
 } from "../../workflows/documents/mutations/shared/verification";
 
 test("current references cannot borrow a sibling's write grant to create a document", async () => {
-  const owner = createTestUser();
-  const writer = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  await registerUser(writer);
-  await authenticate(writer);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
+  const writer = await registeredUser();
   const donor = await createChildContainer({ parent: root, signer: owner });
   const victim = await createChildContainer({ parent: root, signer: owner });
   const grant = await buildContainerGrantRequest({
@@ -38,16 +33,11 @@ test("current references cannot borrow a sibling's write grant to create a docum
     recipient: writer,
     signer: owner,
   });
-  const granted = await routeApp.request(
-    `/containers/${donor.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(grant),
-    },
+  const granted = await postContainerRoute(
+    owner.token,
+    donor.containerId,
+    "share",
+    grant,
   );
   expect(granted.status, await granted.clone().text()).toBe(200);
   const donorHead = await withStoredContainerMutation(await granted.json());
@@ -68,21 +58,12 @@ test("current references cannot borrow a sibling's write grant to create a docum
       victim.accessManifest,
     ],
   });
-  const created = await routeApp.request("/documents", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${writer.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
+  const created = await postDocumentCreate(writer.token, request);
   expect(created.status, await created.clone().text()).toBe(409);
   expect(await created.text()).toContain(
     "does not match container parent edges",
   );
-  expect(
-    await db.select().from(documents).where(eq(documents.id, documentId)),
-  ).toEqual([]);
+  await expectDocumentRowAbsent(documentId);
 
   const victimRef = {
     containerId: victim.containerId,

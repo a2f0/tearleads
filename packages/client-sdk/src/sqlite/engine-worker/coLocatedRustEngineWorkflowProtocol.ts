@@ -21,6 +21,8 @@ import type {
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,
   EngineInspectDocumentBlameResult,
+  EngineOpenIdentityKeyPairsInput,
+  EngineOpenIdentityResult,
   EngineOrgDeviceDataUsageResult,
   EnginePendingDownloadItem,
   EnginePolicyJournalScope,
@@ -43,6 +45,15 @@ interface ParamsRequest<Method extends string, Params> {
 }
 
 export type CoLocatedRustEngineWorkflowRequest =
+  | {
+      readonly id: number;
+      readonly method: "openIdentity";
+      readonly keyPairs: EngineOpenIdentityKeyPairsInput;
+    }
+  | {
+      readonly id: number;
+      readonly method: "closeIdentity";
+    }
   | {
       readonly id: number;
       readonly method: "beginBackupExport";
@@ -173,6 +184,13 @@ export type CoLocatedRustEngineWorkflowCommand =
   OmitWorkflowRequestId<CoLocatedRustEngineWorkflowRequest>;
 
 export type CoLocatedRustEngineWorkflowResultPayload =
+  | {
+      readonly kind: "identityOpened";
+      readonly result: EngineOpenIdentityResult;
+    }
+  | {
+      readonly kind: "identityClosed";
+    }
   | {
       readonly kind: "backupExportStarted";
       readonly result: EngineBackupStreamBeginExportResult;

@@ -9,10 +9,10 @@ import type {
 
 type DocumentInfoAttachment = DocumentInfo["attachments"][number];
 type DocumentInfoLocalDetails = DocumentInfo["local"];
-type PendingWrites = Extract<
+type EngineSyncState = Extract<
   EngineClientCommandResult,
-  { kind: "pendingWrites" }
->["result"];
+  { kind: "documentSyncState" }
+>["state"];
 
 import {
   listEngineDocumentFinalVoidUpdateIds,
@@ -87,26 +87,34 @@ function resolveDocumentLocalSyncStatus(input: {
   return input.hasPendingWork ? "pending" : "synced";
 }
 
-/** What waits of a document's text, and when and why it was last refused. */
-function describeQueuedText(
-  update: PendingWrites["queuedUpdates"][number] | null,
-  attachments: PendingWrites["pendingAttachments"],
-) {
-  return {
-    pendingUpdateCount: update?.updateCount ?? 0,
-    syncFailureAttemptedAt: update?.syncFailureAttemptedAt ?? null,
-    syncFailureCode: parseSyncRefusalCode(
-      update?.syncFailureCode ?? attachments[0]?.syncFailureCode,
-    ),
-    syncFailureMessage: update?.syncFailureMessage ?? null,
-  };
-}
-
 const NO_SECURITY_VALUES = {
   accessEpoch: null,
   lastCommitLsn: null,
   peerPreemptionCount: 0,
 };
+
+function describeDocumentSyncState(
+  syncState: EngineSyncState | null,
+  hasDocumentId: boolean,
+) {
+  const pendingAttachmentByteLength = syncState?.pendingAttachmentBytes ?? 0;
+  const pendingAttachmentCount = syncState?.pendingAttachmentCount ?? 0;
+  const pendingUpdateCount = syncState?.pendingUpdateCount ?? 0;
+  const syncFailureCode = parseSyncRefusalCode(syncState?.refusalCode);
+  return {
+    pendingAttachmentByteLength,
+    pendingAttachmentCount,
+    pendingUpdateCount,
+    syncFailureAttemptedAt: syncState?.syncFailureAttemptedAt ?? null,
+    syncFailureCode,
+    syncFailureMessage: syncState?.lastError ?? null,
+    syncStatus: resolveDocumentLocalSyncStatus({
+      hasDocumentId,
+      hasPendingWork: pendingUpdateCount > 0 || pendingAttachmentCount > 0,
+      hasSyncFailure: syncFailureCode !== null,
+    }),
+  };
+}
 
 export async function loadEngineLocalDocumentInfo(
   engineClient: EngineClient,
@@ -116,9 +124,9 @@ export async function loadEngineLocalDocumentInfo(
   readonly contentSnapshot: string | null;
   readonly local: DocumentInfoLocalDetails;
 }> {
-  const [summary, pendingRes, blobInfo] = await Promise.all([
+  const [summary, syncStateRes, blobInfo] = await Promise.all([
     loadEngineDocumentSummary(engineClient, localId),
-    engineClient.dispatch({ method: "listPendingWrites" }),
+    engineClient.dispatch({ localId, method: "loadDocumentSyncState" }),
     listEngineBlobInfo(engineClient, { limit: 999 }),
   ]);
   const voidUpdateIds = summary?.documentId
@@ -127,22 +135,9 @@ export async function loadEngineLocalDocumentInfo(
         summary.documentId,
       )
     : [];
-  const pendingWrites =
-    pendingRes.kind === "pendingWrites" ? pendingRes.result : null;
-  const pendingUpdate =
-    pendingWrites?.queuedUpdates.find((entry) => entry.localId === localId) ??
-    null;
-  const pendingAttachments =
-    pendingWrites?.pendingAttachments.filter(
-      (entry) => entry.localId === localId,
-    ) ?? [];
+  const syncState =
+    syncStateRes.kind === "documentSyncState" ? syncStateRes.state : null;
   const attachments = collectLocalDocumentAttachments(blobInfo, localId);
-  const pendingAttachmentByteLength = pendingAttachments.reduce(
-    (sum, att) => sum + att.byteLength,
-    0,
-  );
-  const queuedText = describeQueuedText(pendingUpdate, pendingAttachments);
-  const hasDocumentId = Boolean(summary?.documentId);
   const local: DocumentInfoLocalDetails = {
     ...(summary?.security ?? NO_SECURITY_VALUES),
     accessStateHash: summary?.accessStateHash ?? null,
@@ -152,15 +147,7 @@ export async function loadEngineLocalDocumentInfo(
     documentKind: summary?.documentKind ?? null,
     icon: summary?.icon ?? null,
     localId,
-    pendingAttachmentByteLength,
-    pendingAttachmentCount: pendingAttachments.length,
-    ...queuedText,
-    syncStatus: resolveDocumentLocalSyncStatus({
-      hasDocumentId,
-      hasPendingWork:
-        queuedText.pendingUpdateCount > 0 || pendingAttachments.length > 0,
-      hasSyncFailure: queuedText.syncFailureCode !== null,
-    }),
+    ...describeDocumentSyncState(syncState, Boolean(summary?.documentId)),
     title: summary?.title ?? null,
     updatedAt: summary?.updatedAt ?? null,
     voidUpdateCount: voidUpdateIds.length,

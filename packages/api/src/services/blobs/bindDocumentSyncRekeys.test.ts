@@ -1,36 +1,20 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  attachmentBindings,
-  documentUpdates,
-} from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { documentWithRoot } from "../../../test/helpers/attachmentDocumentVersionKit";
+import { buildBind, stageBlob } from "../../../test/helpers/blobAttachmentKit";
 import {
-  blobAttachmentTestRuntime,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
+  bindAttachmentForSession,
+  loadDocumentBindingsAndUpdates,
+} from "../../../test/helpers/blobs/bindTestFixtures";
 import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
-import {
-  bootstrapRoot,
-  createDocument,
-  createDocumentRequest,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { createDocumentRequest } from "../../../test/helpers/keyingWriterProjectionKit";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
 import { getCurrentAccessManifestHead } from "../../access/read/accessManifestStore";
-import { bindBlobAttachment } from "./blobMutations";
 
 async function rekeyedBindFixture(staleSeed: boolean) {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
+  const { document, owner, root } = await documentWithRoot();
   const rekey = await buildRootContainerRekeyMutation({
     previous: root,
     signer: owner,
@@ -104,13 +88,12 @@ test.each([false, true])(
   async (staleSeed) => {
     const fixture = await rekeyedBindFixture(staleSeed);
     let failure: unknown;
-    const response = await bindBlobAttachment(blobAttachmentTestRuntime, {
-      blobId: fixture.blobId,
-      fingerprint: fixture.owner.fingerprint,
-      request: fixture.request,
-      sessionId: "locked-head-bind-rekey",
-      userId: fixture.owner.userId,
-    }).catch((error: unknown) => {
+    const response = await bindAttachmentForSession(
+      fixture.owner,
+      fixture.blobId,
+      fixture.request,
+      "locked-head-bind-rekey",
+    ).catch((error: unknown) => {
       failure = error;
     });
     const rootHead = await getCurrentAccessManifestHead(
@@ -118,14 +101,9 @@ test.each([false, true])(
       fixture.root.kekState.containerId,
       db,
     );
-    const bindings = await db
-      .select({ blobId: attachmentBindings.blobId })
-      .from(attachmentBindings)
-      .where(eq(attachmentBindings.documentId, fixture.document.id));
-    const updates = await db
-      .select({ id: documentUpdates.id })
-      .from(documentUpdates)
-      .where(eq(documentUpdates.documentId, fixture.document.id));
+    const { bindingBlobIds, updateIds } = await loadDocumentBindingsAndUpdates(
+      fixture.document.id,
+    );
     if (staleSeed) {
       expect(failure).toMatchObject({
         status: 409,
@@ -133,16 +111,16 @@ test.each([false, true])(
       });
       expect(response).toBeUndefined();
       expect(rootHead?.manifestHash).toBe(fixture.root.bundle.manifestHash);
-      expect(bindings).toEqual([]);
-      expect(updates).toEqual([]);
+      expect(bindingBlobIds).toEqual([]);
+      expect(updateIds).toEqual([]);
     } else {
       expect(failure).toBeUndefined();
       expect(response?.documentSync?.acceptedOutgoingUpdateIds).toEqual([
         fixture.updateId,
       ]);
       expect(rootHead?.manifestHash).toBe(fixture.rekey.bundle.manifestHash);
-      expect(bindings).toEqual([{ blobId: fixture.blobId }]);
-      expect(updates).toEqual([{ id: fixture.updateId }]);
+      expect(bindingBlobIds).toEqual([fixture.blobId]);
+      expect(updateIds).toEqual([fixture.updateId]);
     }
   },
 );

@@ -14,6 +14,8 @@ import {
   firstPartOf,
   uploadStagePart,
 } from "../../../test/helpers/blobStageParts";
+import { blobStageStorageKey } from "../../../test/helpers/blobs/maintenanceFixtures";
+import { startTrackedExpiryCleanup } from "../../../test/helpers/blobs/multipartStageFixtures";
 import { gateTransactionSelectAfterExecution } from "../../../test/helpers/gateDatabaseSelect";
 import {
   holdPostgresLock,
@@ -22,10 +24,7 @@ import {
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { sha256Hex } from "../../utils/sha256";
 import { promoteStagedBlobIfPresent } from "../../workflows/blobs/mutations/persistence";
-import {
-  cleanupExpiredBlobStages,
-  initiateMultipartBlobStage,
-} from "./multipartStage";
+import { initiateMultipartBlobStage } from "./multipartStage";
 
 async function createStageFixture() {
   const runtime = createServiceTestRuntime();
@@ -37,7 +36,7 @@ async function createStageFixture() {
   });
   const metadata = {
     byteLength: bytes.byteLength,
-    sha256: await sha256Hex(bytes),
+    sha256: sha256Hex(bytes),
   };
   const stage = await initiateMultipartBlobStage(runtime, {
     organizationId,
@@ -53,7 +52,7 @@ async function createStageFixture() {
     userId,
   });
   await completeStageAsBind(runtime, { stageId: stage.stageId, userId });
-  const storageKey = `organizations/${organizationId}/blob-stages/${stage.stageId}`;
+  const storageKey = blobStageStorageKey(organizationId, stage.stageId);
   const promotion = {
     blobId,
     expectedOrganizationId: organizationId,
@@ -84,35 +83,23 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     const holder = await holdPostgresLock(async (executor) => {
       await promoteStagedBlobIfPresent({ ...promotion, executor });
     });
-    let deletes = 0;
-    const cleanup = cleanupExpiredBlobStages(
-      {
-        ...runtime,
-        blobObjectStore: {
-          ...runtime.blobObjectStore,
-          deleteObject: async (key) => {
-            if (key === storageKey) deletes += 1;
-            await runtime.blobObjectStore.deleteObject(key);
-          },
-        },
-      },
-      { now: new Date(stage.expiresAt) },
-    );
+    const cleanup = startTrackedExpiryCleanup(runtime, {
+      expiresAt: stage.expiresAt,
+      storageKey,
+    });
     try {
       await waitForPostgresLockWait({
         blockerPid: holder.backendPid,
         queryFragment: "blob_stages",
       });
-      expect(deletes).toBe(0);
+      expect(cleanup.getDeletes()).toBe(0);
     } finally {
       await holder.release();
-      await cleanup;
+      await cleanup.promise;
     }
 
-    expect(await cleanup).toMatchObject({
-      failedStages: 0,
-    });
-    expect(deletes).toBe(0);
+    expect(await cleanup.promise).toMatchObject({ failedStages: 0 });
+    expect(cleanup.getDeletes()).toBe(0);
     expect(
       await readBlobObjectBytes(runtime.blobObjectStore, storageKey),
     ).toEqual(bytes);
@@ -152,32 +139,22 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       await promoteStagedBlobIfPresent({ ...promotion, executor });
     });
     await reached.promise;
-    let deletes = 0;
-    const cleanup = cleanupExpiredBlobStages(
-      {
-        ...runtime,
-        blobObjectStore: {
-          ...runtime.blobObjectStore,
-          deleteObject: async (key) => {
-            if (key === storageKey) deletes += 1;
-            await runtime.blobObjectStore.deleteObject(key);
-          },
-        },
-      },
-      { now: new Date(stage.expiresAt) },
-    );
+    const cleanup = startTrackedExpiryCleanup(runtime, {
+      expiresAt: stage.expiresAt,
+      storageKey,
+    });
     try {
       await waitForPostgresLockWait({
         blockerPid: backendPid,
         queryFragment: "blob_stages",
       });
-      expect(deletes).toBe(0);
+      expect(cleanup.getDeletes()).toBe(0);
     } finally {
       release.resolve();
-      await Promise.all([bind, cleanup]);
+      await Promise.all([bind, cleanup.promise]);
     }
-    expect(await cleanup).toMatchObject({ failedStages: 0 });
-    expect(deletes).toBe(0);
+    expect(await cleanup.promise).toMatchObject({ failedStages: 0 });
+    expect(cleanup.getDeletes()).toBe(0);
     expect(
       await readBlobObjectText(runtime.blobObjectStore, storageKey),
     ).not.toBeNull();

@@ -29,7 +29,7 @@ afterEach(() => {
  */
 test("each run rotates one group, however many are outdated", async () => {
   world = await World.create({ fastKeyRotation: true });
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
   const teams = await openGroupsWithFolders(world, alice, bob, [20, 1, 1]);

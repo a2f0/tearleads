@@ -220,8 +220,8 @@ impl CliSyncSession {
                         | DocumentSyncPassOutcome::DeletionChecked(_),
                     ) => continue,
                     Err(SyncError::MissingPurgeProof) if options.ignore_missing => continue,
-                    Err(SyncError::HttpStatus { status, .. })
-                        if options.ignore_missing && (status == 404 || status == 410) =>
+                    Err(SyncError::HttpStatus(http))
+                        if options.ignore_missing && (http.status == 404 || http.status == 410) =>
                     {
                         continue;
                     }

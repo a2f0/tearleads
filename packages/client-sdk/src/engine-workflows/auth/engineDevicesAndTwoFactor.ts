@@ -3,7 +3,6 @@ import type {
   EngineRemoteDeviceActorInput,
 } from "@tearleads/core/engine-wasm";
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { errorMessage as unknownErrorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
@@ -12,7 +11,6 @@ import {
   readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
-  runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import {
@@ -25,10 +23,9 @@ import {
   resolveRootPublicKeys,
 } from "./engineDeviceIdentityHelpers";
 import {
-  type GroupKeyRefusal,
-  readGroupKeyRefusals,
-} from "./engineGroupKeyRefusals";
-import { reportDeviceRemoval } from "./engineKeyRotationRemovals";
+  resolveRootSigningFingerprint,
+  runWithOptionalEngineRootIdentity,
+} from "./engineOpenIdentity";
 
 export type { EngineTwoFactorSetupResult } from "./engineTwoFactorWorkflow";
 export {
@@ -60,24 +57,39 @@ export async function listEngineDevices(
 ): Promise<UserDeviceList> {
   await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
   const userId = tearleads.session.userId;
+  const identitySnapshot = tearleads.identity.snapshot;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
-  // Root-backed installs unwrap with `encapsulationKeyPair.secretKey`;
-  // paired/recovered device-key-only installs omit `unwrapSecretKeyBase64` so
-  // Rust unwraps directly with the enrolled device's ML-KEM-1024 secret key.
-  const unwrapSecret =
-    tearleads.identity.encapsulationKeyPair?.secretKey ?? null;
+  // Root-backed installs open their root identity once and unwrap with its
+  // recovery secret key inside the engine; device-backed installs omit
+  // `useOpenRootIdentity` so Rust unwraps with the enrolled device's key.
+  const rootSigningKeyFingerprint =
+    await resolveRootSigningFingerprint(identitySnapshot);
   if (!userId || !rootPub) {
     throw new Error("Managing devices needs a signed-in session.");
   }
-  const data = await runEngineRemoteAuthWorkflow(client, {
-    operation: "listDevices",
-    rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
-    rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
-    ...(unwrapSecret
-      ? { unwrapSecretKeyBase64: bytesToBase64(unwrapSecret) }
-      : {}),
-    userId,
-  });
+  const data = await runWithOptionalEngineRootIdentity(
+    client,
+    identitySnapshot,
+    rootSigningKeyFingerprint !== null,
+    () => tearleads.identity.snapshot === identitySnapshot,
+    (hooks) =>
+      runEngineRemoteAuthWorkflow(
+        client,
+        {
+          operation: "listDevices",
+          rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
+          rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
+          ...(rootSigningKeyFingerprint
+            ? {
+                rootSigningKeyFingerprint,
+                useOpenRootIdentity: true,
+              }
+            : {}),
+          userId,
+        },
+        hooks,
+      ),
+  );
   const devicesField = readRecordField(data, "devices");
   const raw: unknown[] = Array.isArray(devicesField) ? devicesField : [];
   return raw
@@ -119,6 +131,7 @@ async function runDeviceMutation<TSuccess>(
     }
 > {
   const userId = tearleads.session.userId;
+  const identitySnapshot = tearleads.identity.snapshot;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
   if (!userId || !rootPub) {
     return {
@@ -127,14 +140,23 @@ async function runDeviceMutation<TSuccess>(
     };
   }
   try {
-    const data = await runEngineRemoteAuthWorkflow(
+    const actor = await offerDeviceActor(identitySnapshot);
+    const data = await runWithOptionalEngineRootIdentity(
       client,
-      buildInput({
-        actor: offerDeviceActor(tearleads.identity),
-        rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
-        rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
-        userId,
-      }),
+      identitySnapshot,
+      actor.kind === "root",
+      () => tearleads.identity.snapshot === identitySnapshot,
+      (hooks) =>
+        runEngineRemoteAuthWorkflow(
+          client,
+          buildInput({
+            actor,
+            rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
+            rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
+            userId,
+          }),
+          hooks,
+        ),
     );
     return onSuccess(data);
   } catch (error: unknown) {
@@ -188,58 +210,6 @@ export function updateEngineDeviceDescriptor(
   );
 }
 
-interface KeyRotationOptions {
-  readonly organizationId?: string | null | undefined;
-  readonly signal?: AbortSignal | undefined;
-  readonly userId?: string | null | undefined;
-}
-
-/** Returns what the engine answered, which is nothing if there is no user. */
-async function runSharedKeyLook(
-  client: EngineClient,
-  tearleads: Tearleads,
-  options: KeyRotationOptions & { readonly organizationId: string },
-): Promise<Readonly<Record<string, unknown>>> {
-  const userId = options.userId ?? tearleads.session.userId;
-  const rootPub = resolveRootPublicKeys(tearleads.identity);
-  if (!userId || !rootPub) {
-    return {};
-  }
-  return runEngineRemoteOrgWorkflow(
-    client,
-    {
-      actor: offerDeviceActor(tearleads.identity),
-      includeAllMembers: true,
-      operation: "flushPersonalOrgRotation",
-      organizationId: options.organizationId,
-      rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
-      rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
-      userId,
-    },
-    { signal: options.signal },
-  );
-}
-
-/**
- * Runs a part of the look at the keys of a shared organization's members, which
- * rotates a group that is wrapped for an old one. Nothing is left to do now
- * unless the status is `continue`.
- */
-export async function lookAtSharedOrganizationKeys(
-  client: EngineClient,
-  tearleads: Tearleads,
-  options: KeyRotationOptions & { readonly organizationId: string },
-): Promise<{
-  readonly refusals: ReadonlyArray<GroupKeyRefusal>;
-  readonly status: string | null;
-}> {
-  const data = await runSharedKeyLook(client, tearleads, options);
-  return {
-    refusals: readGroupKeyRefusals(data, options.organizationId),
-    status: readNonEmptyString(readRecordField(data, "status")),
-  };
-}
-
 export async function removeEngineDevice(
   client: EngineClient,
   tearleads: Tearleads,
@@ -277,13 +247,7 @@ export async function removeEngineDevice(
       };
     },
   );
-  if (outcome.status === "removed" && !outcome.thisInstall) {
-    reportDeviceRemoval(client);
-    return outcome;
-  }
   if (outcome.status !== "unavailable") return outcome;
   const { reason, serverMayHaveCommitted: mayBeRemoved, status } = outcome;
-  // The server may have removed the device without this install hearing of it.
-  if (mayBeRemoved) reportDeviceRemoval(client);
   return { mayBeRemoved, reason, status };
 }

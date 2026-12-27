@@ -1,6 +1,6 @@
 //! Shared typed Protobuf decoders for remote auth/org workflow sub-messages
-//! (`RemoteRootKeys`, `RemoteDeviceDescriptor`, `RemoteDeviceActor`,
-//! `RemoteTwoFactorInput`, `RemoteProvisionedSystemContainer`).
+//! (`RemoteDeviceDescriptor`, `RemoteDeviceActor`, `RemoteTwoFactorInput`,
+//! `RemoteProvisionedSystemContainer`).
 
 use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
@@ -8,7 +8,7 @@ use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
 use tearleads_engine::auth::two_factor::TwoFactorMethod;
 use tearleads_proto::engine::v1::{
     RemoteDeviceActor, RemoteDeviceActorKind, RemoteDeviceDescriptor, RemoteDevicePlatform,
-    RemoteProvisionedSystemContainer, RemoteRootKeys, RemoteTwoFactorInput, RemoteTwoFactorMethod,
+    RemoteProvisionedSystemContainer, RemoteTwoFactorInput, RemoteTwoFactorMethod,
 };
 use zeroize::Zeroizing;
 
@@ -16,7 +16,9 @@ use crate::commands_remote_auth_parse::{OwnedDeviceActor, OwnedTwoFactorInput};
 use crate::proto_dispatch::{
     EngineProtoError, require_non_empty, require_opt_non_empty, validate_opt_non_empty,
 };
+use crate::proto_identity::InstalledRootIdentity;
 
+#[inline(never)]
 pub(crate) fn require_bytes(
     raw: Option<&Vec<u8>>,
     field: &str,
@@ -27,6 +29,7 @@ pub(crate) fn require_bytes(
     Ok(bytes.clone())
 }
 
+#[inline(never)]
 pub(crate) fn require_secret_bytes(
     raw: Option<&Vec<u8>>,
     field: &str,
@@ -34,6 +37,7 @@ pub(crate) fn require_secret_bytes(
     require_bytes(raw, field).map(Zeroizing::new)
 }
 
+#[inline(never)]
 pub(crate) fn require_slice_non_empty(
     bytes: &[u8],
     field: &str,
@@ -46,6 +50,7 @@ pub(crate) fn require_slice_non_empty(
     Ok(bytes.to_vec())
 }
 
+#[inline(never)]
 pub(crate) fn opt_string(
     raw: Option<&str>,
     field: &str,
@@ -53,6 +58,7 @@ pub(crate) fn opt_string(
     Ok(validate_opt_non_empty(raw, field)?.map(str::to_owned))
 }
 
+#[inline(never)]
 pub(crate) fn opt_secret_string(
     raw: Option<&str>,
     field: &str,
@@ -60,28 +66,54 @@ pub(crate) fn opt_secret_string(
     Ok(validate_opt_non_empty(raw, field)?.map(|s| Zeroizing::new(s.to_owned())))
 }
 
-pub(crate) fn decode_root_keys(
-    raw: Option<&RemoteRootKeys>,
-) -> Result<RootKeyMaterial, EngineProtoError> {
-    let keys =
-        raw.ok_or_else(|| EngineProtoError::invalid_argument("missing required 'rootKeys'"))?;
-    Ok(RootKeyMaterial {
-        signing_public_key: require_slice_non_empty(&keys.signing_public_key, "signingPublicKey")?,
-        signing_secret_key: Zeroizing::new(require_slice_non_empty(
-            &keys.signing_secret_key,
-            "signingSecretKey",
-        )?),
-        recovery_public_key: require_slice_non_empty(
-            &keys.recovery_public_key,
-            "recoveryPublicKey",
-        )?,
-        recovery_secret_key: Zeroizing::new(require_slice_non_empty(
-            &keys.recovery_secret_key,
-            "recoverySecretKey",
-        )?),
-    })
+#[inline(never)]
+pub(crate) fn resolve_open_root_identity<'a>(
+    open_root_identity: Option<&'a InstalledRootIdentity>,
+    requested_fp: &str,
+    operation: &str,
+) -> Result<&'a InstalledRootIdentity, EngineProtoError> {
+    let open = open_root_identity.ok_or_else(|| {
+        EngineProtoError::invalid_argument(format!(
+            "open root identity is required for '{operation}'"
+        ))
+    })?;
+    if open.signing_fingerprint() != requested_fp {
+        return Err(EngineProtoError::invalid_argument(
+            "open root identity does not match 'rootSigningKeyFingerprint'",
+        ));
+    }
+    Ok(open)
 }
 
+#[inline(never)]
+pub(crate) fn verify_root_matches_signing_public_key(
+    keys: &RootKeyMaterial,
+    root_signing_public_key: &[u8],
+) -> Result<(), EngineProtoError> {
+    if keys.signing_public_key != root_signing_public_key {
+        return Err(EngineProtoError::invalid_argument(
+            "open root identity does not match 'rootSigningPublicKey'",
+        ));
+    }
+    Ok(())
+}
+
+#[inline(never)]
+pub(crate) fn verify_root_matches_public_keys(
+    keys: &RootKeyMaterial,
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+) -> Result<(), EngineProtoError> {
+    verify_root_matches_signing_public_key(keys, root_signing_public_key)?;
+    if keys.recovery_public_key != root_recovery_public_key {
+        return Err(EngineProtoError::invalid_argument(
+            "open root identity does not match 'rootRecoveryPublicKey'",
+        ));
+    }
+    Ok(())
+}
+
+#[inline(never)]
 pub(crate) fn decode_descriptor(
     raw: &RemoteDeviceDescriptor,
 ) -> Result<UserDeviceDescriptor, EngineProtoError> {
@@ -104,21 +136,29 @@ pub(crate) fn decode_descriptor(
     })
 }
 
+#[inline(never)]
 pub(crate) fn decode_opt_descriptor(
     raw: Option<&RemoteDeviceDescriptor>,
 ) -> Result<Option<UserDeviceDescriptor>, EngineProtoError> {
     raw.map(decode_descriptor).transpose()
 }
 
+#[inline(never)]
 pub(crate) fn decode_device_actor(
     raw: Option<&RemoteDeviceActor>,
+    open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<OwnedDeviceActor, EngineProtoError> {
     let actor =
         raw.ok_or_else(|| EngineProtoError::invalid_argument("missing required 'actor'"))?;
     match RemoteDeviceActorKind::try_from(actor.kind) {
-        Ok(RemoteDeviceActorKind::Root) => Ok(OwnedDeviceActor::Root(decode_root_keys(
-            actor.root_keys.as_ref(),
-        )?)),
+        Ok(RemoteDeviceActorKind::Root) => {
+            let fp = require_opt_non_empty(
+                actor.root_signing_key_fingerprint.as_deref(),
+                "actor.rootSigningKeyFingerprint",
+            )?;
+            let open = resolve_open_root_identity(open_root_identity, fp, "actor")?;
+            Ok(OwnedDeviceActor::Root(open.keys().clone()))
+        }
         Ok(RemoteDeviceActorKind::Device) => Ok(OwnedDeviceActor::Device {
             device_id: require_opt_non_empty(actor.device_id.as_deref(), "actor.deviceId")?
                 .to_owned(),
@@ -139,6 +179,7 @@ pub(crate) fn decode_device_actor(
     }
 }
 
+#[inline(never)]
 pub(crate) fn decode_two_factor_method(
     raw: i32,
     field: &str,
@@ -152,6 +193,7 @@ pub(crate) fn decode_two_factor_method(
     }
 }
 
+#[inline(never)]
 pub(crate) fn decode_opt_two_factor(
     raw: Option<&RemoteTwoFactorInput>,
 ) -> Result<Option<OwnedTwoFactorInput>, EngineProtoError> {
@@ -183,6 +225,7 @@ pub(crate) struct DecodedOrgProfileContainers {
     pub(crate) system_containers: Vec<ProvisionedSystemContainerSpec>,
 }
 
+#[inline(never)]
 pub(crate) fn decode_org_profile_and_containers(
     org_profile: Option<&str>,
     roster_nick: Option<&str>,
@@ -195,6 +238,7 @@ pub(crate) fn decode_org_profile_and_containers(
     })
 }
 
+#[inline(never)]
 pub(crate) fn decode_system_containers(
     items: &[RemoteProvisionedSystemContainer],
 ) -> Result<Vec<ProvisionedSystemContainerSpec>, EngineProtoError> {

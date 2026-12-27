@@ -225,6 +225,11 @@ function dispatchQueueOrThumbnail<M extends DispatchMode>(
         }),
         (result) => ({ kind: "pendingWrites", result }),
       );
+    case "loadDocumentSyncState":
+      return finish(engine.loadDocumentSyncState(request.localId), (state) => ({
+        kind: "documentSyncState",
+        state,
+      }));
     case "confirmHeldPlace":
       return finish(engine.confirmHeldPlace(request.input), (result) => ({
         kind: "heldPlaceConfirmed",
@@ -295,6 +300,7 @@ function dispatchLocalQuery<M extends DispatchMode>(
 ): ModeValue<M, QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "listPendingWrites":
+    case "loadDocumentSyncState":
     case "confirmHeldPlace":
     case "dismissLocalSyncNotice":
     case "getBlobThumbnail":

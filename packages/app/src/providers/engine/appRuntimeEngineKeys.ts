@@ -44,7 +44,7 @@ function blobKeyPurpose(scopeKey: string): LocalKeyPurpose {
   return `blob-store:${scopeKey}`;
 }
 
-async function deriveKeysFromKeyring(
+export async function deriveKeysFromKeyring(
   keyring: LocalKeyring,
   scopeKey: string,
 ): Promise<ResolvedEngineOpenKeys> {

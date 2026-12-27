@@ -93,20 +93,21 @@ impl WasmSyncRuntime {
         let RemoteTapeSpec::AuthWorkflow(auth) = spec else {
             return;
         };
-        let AuthWorkflowSpec::RemoveDevice {
+        let AuthWorkflowSpec::RemoveDevice(remove) = &**auth else {
+            return;
+        };
+        let crate::commands_remote_auth_parse::RemoveDeviceSpec {
             user_id,
             root_signing_public_key,
             root_recovery_public_key,
             actor,
             organization_id,
             ..
-        } = &**auth
-        else {
-            return;
-        };
+        } = remove.as_ref();
         if !may_have_committed {
             return;
         }
+        self.note_shared_org_rotation_wanted(None, now_ms);
         let Some(org_id) = organization_id.clone().or_else(|| {
             self.resolve_personal_organization_id(host, user_id)
                 .ok()

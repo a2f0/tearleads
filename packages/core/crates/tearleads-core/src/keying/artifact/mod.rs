@@ -136,6 +136,16 @@ pub fn read_artifact<T>(
     Ok(settle(core::slice::from_ref(&artifact), answer))
 }
 
+#[inline(never)]
+fn read_artifact_roots<'a>(read: &'a [Artifact<'a>]) -> Vec<JsValue<'a>> {
+    read.iter().map(Artifact::root).collect()
+}
+
+#[inline(never)]
+fn lost_artifact_error() -> CoreError {
+    CoreError::InvalidArgument("keying request lost an artifact".to_owned())
+}
+
 /// [`read_artifact`] for a request with several artifacts, each given with
 /// the name of its request field. `verify` gets them in order.
 ///
@@ -151,14 +161,8 @@ pub fn read_artifacts<const N: usize, T>(
     verify: impl for<'t> FnOnce([JsValue<'t>; N]) -> KeyingResult<T>,
 ) -> Result<KeyingResult<T>, CoreError> {
     let read = read_all_artifacts(&artifacts)?;
-    let mut roots = Vec::with_capacity(N);
-    for item in &read {
-        roots.push(item.root());
-    }
-    let Ok(roots) = <[JsValue<'_>; N]>::try_from(roots) else {
-        return Err(CoreError::InvalidArgument(
-            "keying request lost an artifact".to_owned(),
-        ));
+    let Ok(roots) = <[JsValue<'_>; N]>::try_from(read_artifact_roots(&read)) else {
+        return Err(lost_artifact_error());
     };
     let answer = verify(roots);
     Ok(settle(&read, answer))

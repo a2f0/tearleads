@@ -45,7 +45,7 @@ fn share(
 fn write_a_note(l: &mut Lane<'_, '_>) -> Result<(), SyncError> {
     match create_the_note(l, SUB) {
         // The server keeps every new note, and answers with an error.
-        Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
+        Err(SyncError::HttpStatus(http)) if http.status == 500 => Ok(()),
         other => other,
     }
 }

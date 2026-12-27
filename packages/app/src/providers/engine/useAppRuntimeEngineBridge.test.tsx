@@ -5,6 +5,7 @@ import {
   type LocalKeyring,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { createDeferred, type Deferred } from "../../../test/helpers/deferred";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
@@ -20,22 +21,6 @@ import {
 } from "./useAppRuntimeEngineBridge";
 
 afterEach(cleanup);
-
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  readonly reject: (reason?: unknown) => void;
-  readonly resolve: (value: T) => void;
-}
-
-function createDeferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, reject, resolve };
-}
 
 function makeFakeEngineClient(label: string) {
   let isClosed = false;

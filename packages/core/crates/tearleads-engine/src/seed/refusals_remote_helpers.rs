@@ -212,12 +212,15 @@ where
         return Ok(document_id);
     }
     let doc_spec = SeedDocument {
+        id: None,
         key: format!("refusal-note/{key}"),
         kind: "note".to_owned(),
         text: Some(text.to_owned()),
         fields: None,
         rows: None,
+        row_ids: Vec::new(),
         attachments: Vec::new(),
+        favorite: false,
         relative_dates: None,
     };
     let built = build_seeded_loro_document(&SeedDocumentBuildInput {
@@ -268,7 +271,7 @@ where
             )?;
             Ok(document_id)
         }
-        Err(SyncError::HttpStatus { status: 409, .. }) => {
+        Err(SyncError::HttpStatus(http)) if http.status == 409 => {
             let fallback_ctr =
                 projection_leaf_container_id(container_projection).unwrap_or(root_id);
             let title_prefix = text.lines().next().unwrap_or("");
@@ -292,7 +295,7 @@ where
             )?;
             Ok(document_id)
         }
-        Err(SyncError::HttpStatus { status: 410, .. }) => Ok(document_id),
+        Err(SyncError::HttpStatus(http)) if http.status == 410 => Ok(document_id),
         Err(err) => Err(SeedError::Sync(err)),
     }
 }

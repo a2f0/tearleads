@@ -1,6 +1,7 @@
 import type {
   DirectEngineHost,
   EngineClient,
+  SecurityIncident,
   Tearleads,
 } from "@tearleads/client-sdk";
 import type { DeviceTransport } from "./transport";
@@ -11,6 +12,12 @@ export interface WorldOptions {
   readonly fastKeyRotation?: boolean | undefined;
   /** Shorten native sync lane and refused-move retry backoff (`100..1000 ms`). */
   readonly fastLaneBackoff?: boolean | undefined;
+  /**
+   * Back native devices with ChaCha20-encrypted SQLite files on disk so a
+   * device can `restart`/`reload` or be inspected through raw `DeviceSql`.
+   * Defaults to `false` (in-memory native SQLite).
+   */
+  readonly persistent?: boolean | undefined;
 }
 
 /** One `logError` report from the SDK or Rust engine. */
@@ -80,7 +87,18 @@ export interface DeviceStorageIdentity {
 /** What one install keeps between restarts, and the engine host over it. */
 export interface DeviceBacking {
   readonly engineHost: "native" | "wasm";
+  /**
+   * Whether the backing survives `restart`/`reload` and supports direct
+   * `DeviceSql` inspection (`true` for persistent native files and WASM;
+   * `false` for in-memory native SQLite).
+   */
+  readonly persistent: boolean;
   readonly sql: DeviceSql;
+  /**
+   * Reads security incidents directly from the live engine host when backed by
+   * an in-memory native database without raw SQL attachment access.
+   */
+  readonly listSecurityIncidents?: (() => SecurityIncident[]) | undefined;
   /** Opens an engine host over this install's database and blobs. */
   openEngineHost(): Promise<DirectEngineHost>;
   /** Closes the raw SQL handle; no engine host opens over it again. */

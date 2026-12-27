@@ -21,3 +21,30 @@ test("the engine learns whether the waiting writes are to be explained", async (
   }
   expect(asked).toEqual([{}, { limit: 5 }, { withLeavers: true }]);
 });
+
+test("loadDocumentSyncState forwards localId to the engine", async () => {
+  const seen: string[] = [];
+  const state = {
+    category: null,
+    lastError: null,
+    pendingAttachmentBytes: 0,
+    pendingAttachmentCount: 0,
+    pendingUpdateCount: 0,
+    refusalCode: null,
+    status: "synced" as const,
+    syncFailureAttemptedAt: null,
+  };
+  const engine = {
+    async loadDocumentSyncState(localId: string) {
+      seen.push(localId);
+      return state;
+    },
+  } as unknown as AsyncEngine;
+  const result = await dispatchAsyncQueryOrSyncExtraShared(
+    engine,
+    { localId: "doc-1", method: "loadDocumentSyncState" },
+    () => {},
+  );
+  expect(seen).toEqual(["doc-1"]);
+  expect(result).toEqual({ kind: "documentSyncState", state });
+});

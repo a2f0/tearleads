@@ -1,11 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import { readDocument, readText } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { documentWrite } from "../harness/transport";
 import { World } from "../harness/world";
+
+keepPersistentDeviceBacking(
+  "restarts an offline device over its retained outbox",
+);
 
 let world: World | null = null;
 afterEach(() => {

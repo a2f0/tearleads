@@ -40,6 +40,10 @@
     ]
   },
   "fileSizes": {
+    "agent-tool.json": {
+      "lines": 531,
+      "bytes": 18590
+    },
     "dependency-cruiser.config.ts": {
       "lines": 534,
       "bytes": 16474
@@ -67,6 +71,10 @@
     "formal/tla/document-sync/VoidUpdateProgress.tla": {
       "lines": 621,
       "bytes": 31883
+    },
+    "packages/client-sdk/src/index.ts": {
+      "lines": 503,
+      "bytes": 15806
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 568,

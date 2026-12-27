@@ -16,6 +16,7 @@ use crate::remote_tape::RemoteWorkflowOpState;
 use crate::session_renewal::SessionEvent;
 use crate::sync_effects::{AttachmentSyncOpState, DocumentSyncOpState, PendingHttpOp};
 use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync_runtime::shared_org_rotation_retry::SharedOrgRotationEvent;
 
 impl PendingHttpOp {
     /// Whether a live sync pass was abandoned while its request was in flight.
@@ -130,9 +131,11 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         let notes = self.engine.config().app_kind.clone();
         for held in std::mem::take(&mut self.held_by_moves) {
+            let repair_waiting = held.kind == HeldKind::Attachments
+                && self.engine.has_attachment_repair_check(&held.document_id);
             if held.still_waits(&mut storage, &notes) {
                 self.held_by_moves.push(held);
-            } else if held.is_unsent(&mut storage, &notes) {
+            } else if repair_waiting || held.is_unsent(&mut storage, &notes) {
                 let HeldWrites {
                     kind,
                     local_id,
@@ -196,17 +199,7 @@ impl WasmSyncRuntime {
                     }
                 }
             }
-            PendingHttpOp::AttachmentSync(op) => {
-                if op.cancelled {
-                    self.engine.settle_lane(&op.admitted_key, op.admitted_token);
-                } else {
-                    self.engine
-                        .scheduler_mut()
-                        .settle_interrupted(&op.admitted_key, op.admitted_token);
-                    self.engine
-                        .request_attachment_sync(op.local_id, op.document_id);
-                }
-            }
+            PendingHttpOp::AttachmentSync(op) => self.requeue_interrupted_attachment(*op),
             PendingHttpOp::SignedRead(mut op) => {
                 let done = op.machine.take_outcome();
                 self.pass_on_signed_read(host, host.now_ms(), &done, effects);
@@ -230,6 +223,14 @@ impl WasmSyncRuntime {
                 {
                     self.personal_org_rotation
                         .apply(PersonalOrgRotationEvent::Interrupted);
+                } else if self.shared_org_rotation.in_flight_workflow_id() == Some(op.workflow_id())
+                {
+                    let _ = self.apply_shared_org_rotation_event(
+                        SharedOrgRotationEvent::Interrupted {
+                            now_ms: host.now_ms(),
+                        },
+                        Some(effects),
+                    );
                 } else {
                     match *op {
                         RemoteWorkflowOpState::OrgReadModel(st) if st.background => {
@@ -247,5 +248,25 @@ impl WasmSyncRuntime {
             }
         }
         None
+    }
+
+    pub(crate) fn rearm_attachment_repair_if_needed(&mut self, op: &AttachmentSyncOpState) {
+        if op.machine.needs_repair_retry() {
+            self.engine
+                .mark_attachment_repair_check(op.document_id.clone());
+        }
+    }
+
+    fn requeue_interrupted_attachment(&mut self, op: AttachmentSyncOpState) {
+        if op.cancelled {
+            self.engine.settle_lane(&op.admitted_key, op.admitted_token);
+        } else {
+            self.engine
+                .scheduler_mut()
+                .settle_interrupted(&op.admitted_key, op.admitted_token);
+            self.rearm_attachment_repair_if_needed(&op);
+            self.engine
+                .request_attachment_sync(op.local_id, op.document_id);
+        }
     }
 }

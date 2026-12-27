@@ -95,7 +95,9 @@ async function attemptRawTwoFactorHostage(input: {
 // cannot block cold recovery with the 24-word recovery phrase.
 test("a compromised seedless device cannot turn on two-factor or lock out the recovery phrase", async () => {
   world = await World.create();
-  const { alice, document } = await sharedFolder(world);
+  const { alice, document } = await sharedFolder(world, {
+    persistentAlice: true,
+  });
   const ref = world.documentRef(document);
   const laptop = await world.restartDevice(alice);
   const { device: stolenTablet, deviceId: stolenTabletId } =
@@ -165,7 +167,9 @@ test("a compromised seedless device cannot turn on two-factor or lock out the re
 // factor evicts the stolen tablet and rotates the user encryption key epoch.
 test("root recovery evicts a compromised seedless device that removed honest devices when two-factor is already protected", async () => {
   world = await World.create();
-  const { alice, document } = await sharedFolder(world);
+  const { alice, document } = await sharedFolder(world, {
+    persistentAlice: true,
+  });
   const ref = world.documentRef(document);
   const laptop = await world.restartDevice(alice);
   const laptopDeviceId = await currentDeviceId(laptop);
@@ -175,7 +179,9 @@ test("root recovery evicts a compromised seedless device that removed honest dev
   // seed-backed laptop (signed in with its device key), and signs the tablet
   // back in with a remembered second factor.
   const { device: stolenTablet, deviceId: stolenTabletId } =
-    await pairSeedlessDevice(world, alice, laptop, "alice-stolen-tablet");
+    await pairSeedlessDevice(world, alice, laptop, "alice-stolen-tablet", {
+      persistent: true,
+    });
   const aliceSetup = await laptop.sdk.twoFactor.beginSetup();
   const [tabletLoginCode, aliceRecoveryCode] =
     await laptop.sdk.twoFactor.enable(currentTotpCode(aliceSetup.secret), {

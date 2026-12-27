@@ -1,6 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type {
-  BlobStore,
   ContainerDocumentQueries,
   DocumentSummary,
   DomainScope,
@@ -8,26 +7,17 @@ import type {
 } from "@tearleads/client-sdk";
 import { createDomainScope } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { EMPTY_BLOB_STORE } from "../../../../test/helpers/explorer/blobBrowserFixtures";
+import { idleUploadManager } from "../../../../test/helpers/explorer/containerDetailFixtures";
 import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
-import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerRoute } from "../routes";
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
 import type { ExplorerRefreshRunStatus } from "./sync/ExplorerSyncRefreshStatus";
 
 afterEach(cleanup);
-
-function createBlobStore(): BlobStore {
-  return {
-    deleteBytes: async () => undefined,
-    openByteSource: async () => null,
-    readBytes: async () => null,
-    writeByteSource: async () => undefined,
-    writeBytes: async () => undefined,
-  };
-}
 
 function renderSectionsPanel(
   route: ExplorerRoute,
@@ -49,21 +39,11 @@ function renderSectionsPanel(
     listPendingWrites: async () => [],
     loadDocumentSummary: overrides.loadDocumentSummary ?? (async () => null),
   } as unknown as ContainerDocumentQueries;
-  const uploadManager: ExplorerUploadManager = {
-    cancel: () => undefined,
-    cancelForContainer: () => undefined,
-    isImporting: false,
-    items: [],
-    queuedFileCount: 0,
-    queuedFileCounts: new Map(),
-    run: null,
-    startImport: () => undefined,
-  };
   return render(
     <ExplorerSectionsPanel
       billingBlockedOrganizationId={null}
       blobPickTarget={null}
-      blobStore={createBlobStore()}
+      blobStore={EMPTY_BLOB_STORE}
       dbReady
       documentQueries={documentQueries}
       domainScope={overrides.domainScope ?? createDomainScope()}
@@ -91,7 +71,7 @@ function renderSectionsPanel(
       selectDocumentProjection={
         overrides.selectDocumentProjection ?? (() => undefined)
       }
-      uploadManager={uploadManager}
+      uploadManager={idleUploadManager}
     />,
   );
 }
@@ -187,33 +167,25 @@ test("tapping a tab navigates via the matching route opener", () => {
   expect(opened).toEqual(["blobs"]);
 });
 
-test("arrow keys move the active tab and navigate", () => {
-  const opened: string[] = [];
-  const view = renderSectionsPanel(
-    { view: "sync-lanes" },
-    { openBlobBrowserRoute: () => opened.push("blobs") },
-  );
+test.each([
+  ["ArrowRight", "openBlobBrowserRoute", "blobs"],
+  ["End", "openIncomingRoute", "incoming"],
+] as const)(
+  "%s moves the active tab and navigates",
+  (key, openerKey, expected) => {
+    const opened: string[] = [];
+    const view = renderSectionsPanel(
+      { view: "sync-lanes" },
+      { [openerKey]: () => opened.push(expected) },
+    );
 
-  fireEvent.keyDown(
-    view.getByRole("tab", { name: EXPLORER_LABELS.syncLanesAction }),
-    { key: "ArrowRight" },
-  );
-  expect(opened).toEqual(["blobs"]);
-});
-
-test("End moves selection to the last tab (Incoming)", () => {
-  const opened: string[] = [];
-  const view = renderSectionsPanel(
-    { view: "sync-lanes" },
-    { openIncomingRoute: () => opened.push("incoming") },
-  );
-
-  fireEvent.keyDown(
-    view.getByRole("tab", { name: EXPLORER_LABELS.syncLanesAction }),
-    { key: "End" },
-  );
-  expect(opened).toEqual(["incoming"]);
-});
+    fireEvent.keyDown(
+      view.getByRole("tab", { name: EXPLORER_LABELS.syncLanesAction }),
+      { key },
+    );
+    expect(opened).toEqual([expected]);
+  },
+);
 
 test("tapping the Outgoing tab opens it at its top", () => {
   const opened: unknown[][] = [];

@@ -371,13 +371,10 @@ fn a_proof_that_is_asked_for_again_comes_only_with_the_answer_that_the_folder_is
             again.body = serde_json::to_vec(&body).unwrap();
             again
         });
-        let SyncError::HttpStatus {
-            status: refused, ..
-        } = err
-        else {
+        let SyncError::HttpStatus(http) = err else {
             panic!("{code}: {err:?}");
         };
-        assert_eq!(refused, status);
+        assert_eq!(http.status, status);
     }
 }
 

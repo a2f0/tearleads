@@ -213,8 +213,8 @@ function parseSecurityIncidentRow(row: unknown): SecurityIncident | null {
   const objectId = Reflect.get(row, "object_id");
   const organizationId = Reflect.get(row, "organization_id");
   const occurrenceCount = Reflect.get(row, "occurrence_count");
-  return {
-    code: toVerificationCode(code),
+  return normalizeSecurityIncident({
+    code,
     detectedAt,
     evidenceHashes: parseEvidenceHashesJson(
       Reflect.get(row, "evidence_hashes"),
@@ -222,11 +222,39 @@ function parseSecurityIncidentRow(row: unknown): SecurityIncident | null {
     id,
     lastDetectedAt,
     objectId: typeof objectId === "string" ? objectId : null,
-    objectKind: toObjectKind(objectKind),
+    objectKind,
     occurrenceCount: typeof occurrenceCount === "number" ? occurrenceCount : 1,
     operation,
     organizationId: typeof organizationId === "string" ? organizationId : null,
     trustDomain: typeof trustDomain === "string" ? trustDomain : null,
+  });
+}
+
+export function normalizeSecurityIncident(incident: {
+  readonly code: string;
+  readonly detectedAt: string;
+  readonly evidenceHashes: Readonly<Record<string, string>>;
+  readonly id: string;
+  readonly lastDetectedAt: string;
+  readonly objectId: string | null;
+  readonly objectKind: string;
+  readonly occurrenceCount: number;
+  readonly operation: string;
+  readonly organizationId: string | null;
+  readonly trustDomain: string | null;
+}): SecurityIncident {
+  return {
+    code: toVerificationCode(incident.code),
+    detectedAt: incident.detectedAt,
+    evidenceHashes: { ...incident.evidenceHashes },
+    id: incident.id,
+    lastDetectedAt: incident.lastDetectedAt,
+    objectId: incident.objectId,
+    objectKind: toObjectKind(incident.objectKind),
+    occurrenceCount: incident.occurrenceCount,
+    operation: incident.operation,
+    organizationId: incident.organizationId,
+    trustDomain: incident.trustDomain,
   };
 }
 

@@ -1,12 +1,8 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  organizations,
-  users,
-} from "@tearleads/api-shared/schema";
+import { organizationBilling, users } from "@tearleads/api-shared/schema";
 import { authChallengeSigningBytes, sign } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import {
   isCreateOrganizationResponse,
   isVerifyResponse,
@@ -19,14 +15,14 @@ import {
   submitCreateOrganization,
   submitVerify,
 } from "../../../test/helpers/api";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  createPurgedOrganizationActor,
+  expectOrganizationProvisioningRolledBack,
+} from "../../../test/helpers/organizations/provisioningFixtures";
 import { runStartOrganizationTrialWorkflow } from "../../workflows/billing/organizationBilling";
 import { assertOrganizationCanSync } from "../../workflows/billing/organizationSyncEligibility";
 
-async function reauthenticateOrganizationId(
-  user: ReturnType<typeof createTestUser>,
-): Promise<string> {
+async function reauthenticateOrganizationId(user: TestUser): Promise<string> {
   const challengeResponse = await requestChallenge(user.fingerprint);
   expect(challengeResponse.status).toBe(200);
   const challengeBody: unknown = await challengeResponse.json();
@@ -58,25 +54,12 @@ async function reauthenticateOrganizationId(
 }
 
 test("replacement creation returns one winner to competing devices", async () => {
-  const user = createTestUser();
-  await registerUser(user);
-  await authenticate(user);
-  const [registered] = await db
-    .select({ defaultOrganizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, user.userId));
-  invariant(registered, "expected registered user");
-  await db
-    .update(organizationBilling)
-    .set({ purgedAt: new Date(), status: "purged" })
-    .where(
-      eq(organizationBilling.organizationId, registered.defaultOrganizationId),
-    );
+  const { oldOrganizationId, user } = await createPurgedOrganizationActor();
   const firstBody = await createOrganizationRequestBody(user, {
-    replacesOrganizationId: registered.defaultOrganizationId,
+    replacesOrganizationId: oldOrganizationId,
   });
   const secondBody = await createOrganizationRequestBody(user, {
-    replacesOrganizationId: registered.defaultOrganizationId,
+    replacesOrganizationId: oldOrganizationId,
   });
 
   const firstResponse = await submitCreateOrganization(user, firstBody);
@@ -87,12 +70,9 @@ test("replacement creation returns one winner to competing devices", async () =>
   expect(secondResponse.status).toBe(200);
   expect(await secondResponse.json()).toEqual(winner);
   expect(winner.organizationId).toBe(firstBody.organizationId);
-  expect(
-    await db
-      .select({ id: organizations.id })
-      .from(organizations)
-      .where(eq(organizations.id, secondBody.organizationId)),
-  ).toHaveLength(0);
+  await expectOrganizationProvisioningRolledBack({
+    organizationId: secondBody.organizationId,
+  });
   const [replacementBilling] = await db
     .select({ status: organizationBilling.status })
     .from(organizationBilling)
@@ -102,9 +82,7 @@ test("replacement creation returns one winner to competing devices", async () =>
     .select({ defaultOrganizationId: users.defaultOrganizationId })
     .from(users)
     .where(eq(users.id, user.userId));
-  expect(waitingUser?.defaultOrganizationId).toBe(
-    registered.defaultOrganizationId,
-  );
+  expect(waitingUser?.defaultOrganizationId).toBe(oldOrganizationId);
   expect(
     (
       await submitCreateOrganization(user, {
@@ -113,9 +91,7 @@ test("replacement creation returns one winner to competing devices", async () =>
       })
     ).status,
   ).toBe(409);
-  expect(await reauthenticateOrganizationId(user)).toBe(
-    registered.defaultOrganizationId,
-  );
+  expect(await reauthenticateOrganizationId(user)).toBe(oldOrganizationId);
   await expect(
     assertOrganizationCanSync(db, winner.organizationId, user.userId),
   ).rejects.toMatchObject({

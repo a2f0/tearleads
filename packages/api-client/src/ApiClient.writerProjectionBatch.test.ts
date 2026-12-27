@@ -6,64 +6,38 @@ import {
 } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
-  createContainerWriterProjectionResponse,
-  createDocumentWriterProjectionResponse,
-} from "../test/helpers/apiClientTestFactories";
-import {
   apiBaseUrl,
+  type CapturedHttpCall,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
-import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
+import {
+  createContainerProjectionFixture,
+  createDocumentProjectionFixture,
+  encodeContainerProjectionBatchForIds,
+  encodeSingleContainerProjectionBatch,
+  projectionQueryRoute,
+  serveMalformedProjectionBatchWithSingleFallback,
+  serveProjectionBatchStatus,
+} from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
-function containerFixture(id: string) {
-  const base = createContainerWriterProjectionResponse();
-  return {
-    ...base,
-    containerId: id,
-    containerKeks: base.containerKeks.map((kek) => ({
-      ...kek,
-      accessManifestHash: `manifest-${id}`,
-      containerId: id,
-      keyEpoch: { ...kek.keyEpoch, containerId: id },
-    })),
-    path: base.path.map((entry) => ({
-      ...entry,
-      manifest: { objectId: id, objectKind: "container" },
-      manifestHash: `manifest-${id}`,
-      state: { containerId: id },
-    })),
-  };
-}
-
-function documentFixture(
-  id: string,
-  container: ReturnType<typeof containerFixture>,
-) {
-  const base = createDocumentWriterProjectionResponse();
-  return {
-    ...base,
-    authorizingContainerPaths: [container],
-    contentKeyBundle: { ...base.contentKeyBundle, documentId: id },
-    documentId: id,
-    documentKekTargets: { ...base.documentKekTargets, documentId: id },
-    documentManifest: {
-      ...base.documentManifest,
-      manifest: { objectId: id, objectKind: "document" },
-      manifestHash: `doc-manifest-${id}`,
-      state: { documentId: id },
-    },
-    policyEvidence: container.policyEvidence,
-  };
+function createContainerFixturePair(firstId: string, secondId: string) {
+  const first = createContainerProjectionFixture(firstId);
+  const second = createContainerProjectionFixture(secondId);
+  const byId = new Map([
+    [first.containerId, first],
+    [second.containerId, second],
+  ]);
+  return { byId, first, second };
 }
 
 testApiClient(
   "concurrent container projection result reads coalesce onto POST /containers/writer-projections/query and single reads send 1-item POSTs",
   async () => {
-    const cSolo = containerFixture("container-solo");
-    const c1 = containerFixture("container-1");
-    const c2 = containerFixture("container-2");
+    const cSolo = createContainerProjectionFixture("container-solo");
+    const c1 = createContainerProjectionFixture("container-1");
+    const c2 = createContainerProjectionFixture("container-2");
     const missingId = "container-missing";
     const seenMethods: string[] = [];
 
@@ -140,8 +114,8 @@ testApiClient(
 testApiClient(
   "queryContainerWriterProjections decodes bound metadataDocument and warms the container projection cache",
   async () => {
-    const c1 = containerFixture("container-meta-1");
-    const doc1 = documentFixture("doc-meta-1", c1);
+    const c1 = createContainerProjectionFixture("container-meta-1");
+    const doc1 = createDocumentProjectionFixture("doc-meta-1", c1);
     const {
       authorizingContainerPaths: _unusedPaths,
       policyEvidence: _unusedPolicy,
@@ -188,54 +162,22 @@ testApiClient(
   },
 );
 
-const containerBatchUrl = `${apiBaseUrl}/containers/writer-projections/query`;
-
-async function readContainerIds(request: Request): Promise<string[]> {
-  return ((await request.json()) as { containerIds: string[] }).containerIds;
-}
-
-function serveContainerPostFallback(
-  byId: ReadonlyMap<string, ReturnType<typeof containerFixture>>,
-  onSingle: (id: string) => void,
-) {
-  server.use(
-    http.post(containerBatchUrl, async ({ request }) => {
-      const containerIds = await readContainerIds(request);
-      if (containerIds.length > 1) {
-        return HttpResponse.json({ malformed: true }, { status: 200 });
-      }
-      const id = containerIds[0] ?? "";
-      onSingle(id);
-      const match = byId.get(id);
-      if (!match)
-        return HttpResponse.json({ error: "missing" }, { status: 404 });
-      return HttpResponse.json(encodeSingleContainerProjectionBatch(match));
-    }),
-  );
-}
-
-function serveContainerPostNotFound(onSingle: (id: string) => void) {
-  server.use(
-    http.post(containerBatchUrl, async ({ request }) => {
-      const containerIds = await readContainerIds(request);
-      if (containerIds.length === 1) onSingle(containerIds[0] ?? "");
-      return HttpResponse.json({ error: "Not Found" }, { status: 404 });
-    }),
-  );
-}
-
 testApiClient(
   "queryContainerWriterProjections falls back per target to 1-item POST on shape failure and does not fall back on 404",
   async () => {
-    const c1 = containerFixture("container-fallback-1");
-    const c2 = containerFixture("container-fallback-2");
-    const byId = new Map([
-      [c1.containerId, c1],
-      [c2.containerId, c2],
-    ]);
+    const {
+      byId,
+      first: c1,
+      second: c2,
+    } = createContainerFixturePair(
+      "container-fallback-1",
+      "container-fallback-2",
+    );
     const fallbackIds: string[] = [];
 
-    serveContainerPostFallback(byId, (id) => fallbackIds.push(id));
+    serveMalformedProjectionBatchWithSingleFallback("container", byId, (id) =>
+      fallbackIds.push(id),
+    );
 
     const client = new ApiClient(apiBaseUrl);
     const results = await client.queryContainerWriterProjections([
@@ -253,7 +195,9 @@ testApiClient(
     });
 
     fallbackIds.length = 0;
-    serveContainerPostNotFound((id) => fallbackIds.push(id));
+    serveProjectionBatchStatus("container", 404, "Not Found", (id) =>
+      fallbackIds.push(id),
+    );
     const notFound = await client.queryContainerWriterProjections([
       { id: "container-404-1" },
       { id: "container-404-2" },
@@ -266,9 +210,9 @@ testApiClient(
 testApiClient(
   "concurrent document projection result reads coalesce onto POST /documents/writer-projections/query",
   async () => {
-    const c1 = containerFixture("container-doc-1");
-    const d1 = documentFixture("doc-1", c1);
-    const d2 = documentFixture("doc-2", c1);
+    const c1 = createContainerProjectionFixture("container-doc-1");
+    const d1 = createDocumentProjectionFixture("doc-1", c1);
+    const d2 = createDocumentProjectionFixture("doc-2", c1);
     const { policyEvidence: _p1, ...d1Body } = d1;
     const { policyEvidence: _p2, ...d2Body } = d2;
 
@@ -314,8 +258,9 @@ testApiClient(
   "coalescer chunks batches above 32 items, propagates whole-batch failures, and retires cancelled callers",
   async () => {
     const items = Array.from({ length: 35 }, (_, idx) =>
-      containerFixture(`chunk-c-${idx}`),
+      createContainerProjectionFixture(`chunk-c-${idx}`),
     );
+    const byId = new Map(items.map((item) => [item.containerId, item]));
     const batchSizes: number[] = [];
 
     server.use(
@@ -324,19 +269,8 @@ testApiClient(
         async ({ request }) => {
           const body = (await request.json()) as { containerIds: string[] };
           batchSizes.push(body.containerIds.length);
-          const firstItem = items[0];
-          if (!firstItem) throw new Error("missing item");
           return HttpResponse.json(
-            encodeContainerWriterProjectionBatch({
-              policyEvidenceByOrganization: {
-                [firstItem.organizationId]: firstItem.policyEvidence,
-              },
-              results: body.containerIds.map((id) => {
-                const match = items.find((c) => c.containerId === id);
-                if (!match) throw new Error(`missing fixture ${id}`);
-                return { containerId: id, projection: match };
-              }),
-            }),
+            encodeContainerProjectionBatchForIds(body.containerIds, byId),
           );
         },
       ),
@@ -384,70 +318,59 @@ testApiClient(
 testApiClient(
   "a projection a verifier refused is read again instead of served from cache",
   async () => {
-    const served = containerFixture("refused-c-1");
-    let reads = 0;
-    server.use(
-      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () => {
-        reads += 1;
-        return HttpResponse.json(encodeSingleContainerProjectionBatch(served));
-      }),
-    );
+    const served = createContainerProjectionFixture("refused-c-1");
+    const calls: CapturedHttpCall[] = [];
+    server.use(projectionQueryRoute("container", calls, served));
     const client = new ApiClient(apiBaseUrl);
     const read = () => client.getContainerWriterProjection(served.containerId);
     const first = await read();
     if (!first) throw new Error("projection did not load");
     expect(await read()).toBe(first);
-    expect(reads).toBe(1);
+    expect(calls).toHaveLength(1);
     rejectDecodedProjection(first);
     expect(await read()).toEqual(first);
-    expect(reads).toBe(2);
+    expect(calls).toHaveLength(2);
   },
 );
 
 testApiClient(
   "coalescer falls back per entry to 1-item POST on multi-item shape failure and surfaces 404 without fallback",
   async () => {
-    const c1 = containerFixture("fallback-c-1");
-    const c2 = containerFixture("fallback-c-2");
-    const byId = new Map([
-      [c1.containerId, c1],
-      [c2.containerId, c2],
-    ]);
+    const {
+      byId,
+      first: c1,
+      second: c2,
+    } = createContainerFixturePair("fallback-c-1", "fallback-c-2");
     let singleFallbackCount = 0;
 
-    serveContainerPostNotFound(() => {
+    serveProjectionBatchStatus("container", 404, "Not Found", () => {
       singleFallbackCount += 1;
     });
 
     const client = new ApiClient(apiBaseUrl);
-    const [r1, r2] = await Promise.all([
-      client.getContainerWriterProjectionResult(c1.containerId, {
-        reportErrors: false,
-      }),
-      client.getContainerWriterProjectionResult(c2.containerId, {
-        reportErrors: false,
-      }),
-    ]);
+    const readPair = (firstId: string, secondId: string) =>
+      Promise.all([
+        client.getContainerWriterProjectionResult(firstId, {
+          reportErrors: false,
+        }),
+        client.getContainerWriterProjectionResult(secondId, {
+          reportErrors: false,
+        }),
+      ]);
+    const [r1, r2] = await readPair(c1.containerId, c2.containerId);
     expect(r1).toMatchObject({ ok: false, status: 404 });
     expect(r2).toMatchObject({ ok: false, status: 404 });
     expect(singleFallbackCount).toBe(0);
 
     // Shape failure on batch isolates via 1-item POST fallback.
-    const c3 = containerFixture("fallback-c-3");
-    const c4 = containerFixture("fallback-c-4");
+    const c3 = createContainerProjectionFixture("fallback-c-3");
+    const c4 = createContainerProjectionFixture("fallback-c-4");
     byId.set(c3.containerId, c3);
     byId.set(c4.containerId, c4);
-    serveContainerPostFallback(byId, () => {
+    serveMalformedProjectionBatchWithSingleFallback("container", byId, () => {
       singleFallbackCount += 1;
     });
-    const [r3, r4] = await Promise.all([
-      client.getContainerWriterProjectionResult(c3.containerId, {
-        reportErrors: false,
-      }),
-      client.getContainerWriterProjectionResult(c4.containerId, {
-        reportErrors: false,
-      }),
-    ]);
+    const [r3, r4] = await readPair(c3.containerId, c4.containerId);
     expect(r3).toEqual({ data: c3, ok: true });
     expect(r4).toEqual({ data: c4, ok: true });
     expect(singleFallbackCount).toBe(2);

@@ -8,7 +8,7 @@
 
 use core::fmt;
 
-use super::error::{KeyingResult, KeyingVerificationCode, refuse};
+use super::error::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse};
 use super::limits::{SHA256_HEX_LENGTH, SIGNED_AT_CONTRACT};
 use super::signed_at::is_canonical_signed_at;
 use super::{JsRecord, JsString, JsValue};
@@ -95,9 +95,7 @@ pub fn string_value<'t>(value: JsValue<'t>, field: Field<'_>) -> KeyingResult<Js
 }
 
 /// `readString`.
-///
 /// # Errors
-///
 /// As [`string_value`].
 pub fn read_string<'t>(record: JsRecord<'t>, key: &str, label: &str) -> KeyingResult<JsString<'t>> {
     string_value(record.get(key), Field { label, key })
@@ -123,9 +121,7 @@ pub fn nullable_string_value<'t>(
 }
 
 /// `readNullableString`.
-///
 /// # Errors
-///
 /// As [`nullable_string_value`].
 pub fn read_nullable_string<'t>(
     record: JsRecord<'t>,
@@ -150,9 +146,7 @@ pub fn hash_value<'t>(value: JsValue<'t>, field: Field<'_>) -> KeyingResult<&'t 
 }
 
 /// `readHashString`.
-///
 /// # Errors
-///
 /// As [`hash_value`].
 pub fn read_hash_string<'t>(record: JsRecord<'t>, key: &str, label: &str) -> KeyingResult<&'t str> {
     hash_value(record.get(key), Field { label, key })
@@ -179,9 +173,7 @@ pub fn nullable_hash_value<'t>(
 }
 
 /// `readNullableHashString`.
-///
 /// # Errors
-///
 /// As [`nullable_hash_value`].
 pub fn read_nullable_hash_string<'t>(
     record: JsRecord<'t>,
@@ -334,9 +326,7 @@ pub fn read_signed_at<'t>(record: JsRecord<'t>, key: &str, label: &str) -> Keyin
 /// `readStringArray`: an array of strings, none empty.
 ///
 /// # Errors
-///
-/// `invalid_shape` unless the property is an array, then for its first item
-/// that is not such a string.
+/// `invalid_shape` unless `key` is an array of non-empty strings.
 pub fn read_string_array<'t>(
     record: JsRecord<'t>,
     key: &str,
@@ -346,44 +336,49 @@ pub fn read_string_array<'t>(
     let Some(items) = record.get(key).as_array() else {
         return invalid_shape(format!("{field} must be an array"));
     };
-    items
-        .iter()
-        .enumerate()
-        .map(|(index, item)| match item.as_string() {
-            Some(text) if !text.is_empty() => Ok(text),
-            _ => invalid_shape(format!("{field}[{index}] must be a string")),
-        })
-        .collect()
+    let mut out = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        match item.as_string() {
+            Some(text) if !text.is_empty() => out.push(text),
+            _ => return invalid_shape(format!("{field}[{index}] must be a string")),
+        }
+    }
+    Ok(out)
 }
 
 /// `readHashArray`: an array of hashes. `label` names the array itself.
 ///
 /// # Errors
-///
-/// `invalid_shape` unless `value` is an array, then `hash_mismatch` for its
-/// first item that is not a hash.
+/// `invalid_shape` unless `value` is an array, then `hash_mismatch` on non-hashes.
 pub fn read_hash_array<'t>(value: JsValue<'t>, label: &str) -> KeyingResult<Vec<&'t str>> {
     let Some(items) = value.as_array() else {
         return invalid_shape(format!("{label} must be an array"));
     };
-    items
-        .iter()
-        .enumerate()
-        .map(|(index, item)| match item.well_formed_str() {
-            Some(text) if is_sha256_hex(text) => Ok(text),
-            _ => hash_mismatch(format!(
-                "{label}[{index}] must be a 64-character lowercase hex hash"
-            )),
-        })
-        .collect()
+    let mut out = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        match item.well_formed_str() {
+            Some(text) if is_sha256_hex(text) => out.push(text),
+            _ => {
+                return hash_mismatch(format!(
+                    "{label}[{index}] must be a 64-character lowercase hex hash"
+                ));
+            }
+        }
+    }
+    Ok(out)
 }
 
-/// `normalizeUniqueSortedStrings`: `values` in canonical order. Strings are
-/// compared as JavaScript compares them, so two with lone surrogates are equal
-/// only if they are the same string.
+#[inline(never)]
+fn duplicate_entry_error(label: &str) -> KeyingRefusal {
+    KeyingRefusal::verification(
+        KeyingVerificationCode::DuplicateEntry,
+        format!("{label} contains a duplicate"),
+    )
+}
+
+/// `normalizeUniqueSortedStrings`: `values` in canonical order.
 ///
 /// # Errors
-///
 /// `duplicate_entry` if two are equal.
 pub fn normalize_unique_sorted_strings<'t, S: Copy + Into<JsString<'t>>>(
     mut values: Vec<S>,
@@ -396,10 +391,7 @@ pub fn normalize_unique_sorted_strings<'t, S: Copy + Into<JsString<'t>>>(
         .windows(2)
         .any(|pair| matches!(pair, [left, right] if (*left).into() == (*right).into()));
     if repeats {
-        return refuse(
-            KeyingVerificationCode::DuplicateEntry,
-            format!("{label} contains a duplicate"),
-        );
+        return Err(duplicate_entry_error(label));
     }
     Ok(values)
 }
@@ -464,33 +456,39 @@ impl<'t, S: Into<JsString<'t>>> From<S> for SortKey {
     }
 }
 
-/// `normalizeSortedUniqueArray`: every value normalized, in the canonical
-/// order of their keys.
+#[inline(never)]
+fn sort_and_check_unique_keys(keys: &[SortKey], label: &str) -> KeyingResult<Vec<usize>> {
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    crate::canonical::sort_stable_by(&mut order, |&a, &b| keys.get(a).cmp(&keys.get(b)));
+    if order
+        .windows(2)
+        .any(|w| matches!(w, [a, b] if keys.get(*a) == keys.get(*b)))
+    {
+        return Err(duplicate_entry_error(label));
+    }
+    Ok(order)
+}
+
+/// `normalizeSortedUniqueArray`: every value normalized, in canonical key order.
 ///
 /// # Errors
-///
-/// The first refusal `normalize` gives, in the order of `values`; then
-/// `duplicate_entry` if two normalized values share a key.
+/// The first refusal from `normalize`, or `duplicate_entry` on equal keys.
 pub fn normalize_sorted_unique_array<'t, T>(
     values: impl IntoIterator<Item = JsValue<'t>>,
-    normalize: impl FnMut(JsValue<'t>) -> KeyingResult<T>,
+    mut normalize: impl FnMut(JsValue<'t>) -> KeyingResult<T>,
     key: impl Fn(&T) -> SortKey,
     label: &str,
 ) -> KeyingResult<Vec<T>> {
-    let mut keyed = values
-        .into_iter()
-        .map(normalize)
-        .map(|normalized| normalized.map(|value| (key(&value), value)))
-        .collect::<KeyingResult<Vec<_>>>()?;
-    crate::canonical::sort_stable_by(&mut keyed, |left, right| left.0.cmp(&right.0));
-    let repeats = keyed
-        .windows(2)
-        .any(|pair| matches!(pair, [left, right] if left.0 == right.0));
-    if repeats {
-        return refuse(
-            KeyingVerificationCode::DuplicateEntry,
-            format!("{label} contains a duplicate"),
-        );
+    let mut items = Vec::new();
+    let mut keys = Vec::new();
+    for value in values {
+        let item = normalize(value)?;
+        keys.push(key(&item));
+        items.push(item);
     }
-    Ok(keyed.into_iter().map(|(_, value)| value).collect())
+    let mut order = sort_and_check_unique_keys(&keys, label)?;
+    crate::canonical::apply_permutation_swaps(items.len(), &mut order, &mut |a, b| {
+        items.swap(a, b);
+    });
+    Ok(items)
 }

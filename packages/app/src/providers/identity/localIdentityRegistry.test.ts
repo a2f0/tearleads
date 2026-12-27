@@ -3,13 +3,10 @@ import {
   createIdentityKeyPackage,
   type IdentityKeyPackage,
 } from "@tearleads/client-sdk";
-import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
+import { createTestIdentityRepository } from "../../../test/helpers/providers/identityTestFixtures";
 import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
-import { localIdentityScope } from "../local-keyring/localKeyringScopes";
-import {
-  LocalIdentityRepository,
-  type LocalIdentityStorage,
-} from "./localIdentityRegistry";
+import { hasOtherLocalIdentityNamespaceRegistries } from "./localIdentityPersistence";
+import { LocalIdentityRepository } from "./localIdentityRegistry";
 
 async function createRootKeyPackage(
   createdAt: string,
@@ -42,33 +39,17 @@ async function createDeviceBackedKeyPackage(
   return { ...keyPackage, createdAt };
 }
 
-function createMemoryStorage(): LocalIdentityStorage & {
-  readonly values: Map<string, string>;
-} {
-  const values = new Map<string, string>();
-  return {
-    getItem: (key) => values.get(key) ?? null,
-    removeItem: (key) => {
-      values.delete(key);
-    },
-    setItem: (key, value) => {
-      values.set(key, value);
-    },
-    values,
-  };
+async function createRootPair() {
+  const identityA = await createRootKeyPackage("2026-01-01T00:00:00.000Z");
+  const identityB = await createRootKeyPackage("2026-01-02T00:00:00.000Z");
+  return { identityA, identityB };
 }
 
 test("local identity registry retains multiple identities and active selection", async () => {
-  const storage = createMemoryStorage();
-  const repository = new LocalIdentityRepository({
-    identityKeys: testEngineIdentityKeys,
-    keyring: createSharedMemoryLocalKeyringFactory()(),
-    scope: localIdentityScope("registry-test"),
-    storage,
-    storageKey: "identities",
+  const { memoryStorage, repository } = createTestIdentityRepository({
+    namespace: "registry-test",
   });
-  const identityA = await createRootKeyPackage("2026-01-01T00:00:00.000Z");
-  const identityB = await createRootKeyPackage("2026-01-02T00:00:00.000Z");
+  const { identityA, identityB } = await createRootPair();
 
   await repository.upsert(identityA);
   await repository.upsert(identityB);
@@ -87,24 +68,15 @@ test("local identity registry retains multiple identities and active selection",
       signingFingerprint: identityB.signingFingerprint,
     },
   ]);
-  expect(storage.values.get("identities")).not.toContain(
+  expect(memoryStorage?.values.get("identities")).not.toContain(
     identityA.signingFingerprint,
   );
 });
 
 test("removing one identity leaves the shared registry key usable by another", async () => {
-  const storage = createMemoryStorage();
-  const keyring = createSharedMemoryLocalKeyringFactory()();
-  const scope = localIdentityScope("registry-remove-test");
-  const repository = new LocalIdentityRepository({
-    identityKeys: testEngineIdentityKeys,
-    keyring,
-    scope,
-    storage,
-    storageKey: "identities",
-  });
-  const identityA = await createRootKeyPackage("2026-01-01T00:00:00.000Z");
-  const identityB = await createRootKeyPackage("2026-01-02T00:00:00.000Z");
+  const { keyring, memoryStorage, repository, scope } =
+    createTestIdentityRepository({ namespace: "registry-remove-test" });
+  const { identityA, identityB } = await createRootPair();
 
   await repository.upsert(identityA);
   await repository.upsert(identityB);
@@ -116,20 +88,15 @@ test("removing one identity leaves the shared registry key usable by another", a
   expect(await keyring.loadSession(scope)).not.toBeNull();
 
   await repository.remove(identityB.signingFingerprint);
-  expect(storage.values.has("identities")).toBe(false);
+  expect(memoryStorage?.values.has("identities")).toBe(false);
   expect(await keyring.loadSession(scope)).toBeNull();
 });
 
 test("removing the active identity selects the first remaining identity", async () => {
-  const repository = new LocalIdentityRepository({
-    identityKeys: testEngineIdentityKeys,
-    keyring: createSharedMemoryLocalKeyringFactory()(),
-    scope: localIdentityScope("registry-active-fallback-test"),
-    storage: createMemoryStorage(),
-    storageKey: "identities",
+  const { repository } = createTestIdentityRepository({
+    namespace: "registry-active-fallback-test",
   });
-  const identityA = await createRootKeyPackage("2026-01-01T00:00:00.000Z");
-  const identityB = await createRootKeyPackage("2026-01-02T00:00:00.000Z");
+  const { identityA, identityB } = await createRootPair();
   const identityC = await createRootKeyPackage("2026-01-03T00:00:00.000Z");
 
   await repository.upsert(identityA);
@@ -146,12 +113,8 @@ test("removing the active identity selects the first remaining identity", async 
 });
 
 test("local identity registry persists and parses version 2 device-backed packages", async () => {
-  const repository = new LocalIdentityRepository({
-    identityKeys: testEngineIdentityKeys,
-    keyring: createSharedMemoryLocalKeyringFactory()(),
-    scope: localIdentityScope("registry-v2-test"),
-    storage: createMemoryStorage(),
-    storageKey: "identities",
+  const { repository } = createTestIdentityRepository({
+    namespace: "registry-v2-test",
   });
   const deviceBacked = await createDeviceBackedKeyPackage(
     "2026-12-04T06:00:00.000Z",
@@ -163,16 +126,10 @@ test("local identity registry persists and parses version 2 device-backed packag
 });
 
 test("local identity registry refuses to save mismatched keys or phrases", async () => {
-  const storage = createMemoryStorage();
-  const repository = new LocalIdentityRepository({
-    identityKeys: testEngineIdentityKeys,
-    keyring: createSharedMemoryLocalKeyringFactory()(),
-    scope: localIdentityScope("registry-reject-test"),
-    storage,
-    storageKey: "identities",
+  const { memoryStorage, repository } = createTestIdentityRepository({
+    namespace: "registry-reject-test",
   });
-  const identityA = await createRootKeyPackage("2026-01-01T00:00:00.000Z");
-  const identityB = await createRootKeyPackage("2026-01-02T00:00:00.000Z");
+  const { identityA, identityB } = await createRootPair();
   const deviceBacked = await createDeviceBackedKeyPackage(
     "2026-01-03T00:00:00.000Z",
   );
@@ -212,6 +169,93 @@ test("local identity registry refuses to save mismatched keys or phrases", async
     }),
   ).rejects.toThrow("signing fingerprint does not match the public key");
 
-  expect(storage.values.has("identities")).toBe(false);
+  expect(memoryStorage?.values.has("identities")).toBe(false);
   expect((await repository.load()).identities).toEqual([]);
+});
+
+test("remove and upsert reject instead of erasing saved identities when the keyring session is locked or unavailable", async () => {
+  const { keyring, memoryStorage, repository } = createTestIdentityRepository({
+    namespace: "registry-locked-write-test",
+  });
+  const { identityA, identityB } = await createRootPair();
+  const identityC = await createRootKeyPackage("2026-01-03T00:00:00.000Z");
+
+  await repository.upsert(identityA);
+  await repository.upsert(identityB);
+  const savedEnvelope = memoryStorage?.values.get("identities");
+  expect(savedEnvelope).toBeTruthy();
+
+  const originalLoadSession = keyring.loadSession.bind(keyring);
+  keyring.loadSession = async () => null;
+  try {
+    await expect(
+      repository.remove(identityA.signingFingerprint),
+    ).rejects.toThrow("locked or unavailable");
+    expect(memoryStorage?.values.get("identities")).toBe(savedEnvelope);
+
+    await expect(repository.upsert(identityC)).rejects.toThrow(
+      "locked or unavailable",
+    );
+    expect(memoryStorage?.values.get("identities")).toBe(savedEnvelope);
+
+    await expect(
+      repository.setActive(identityA.signingFingerprint),
+    ).rejects.toThrow("locked or unavailable");
+  } finally {
+    keyring.loadSession = originalLoadSession;
+  }
+
+  const loaded = await repository.load();
+  expect(
+    loaded.identities.map((identity) => identity.signingFingerprint),
+  ).toEqual([identityA.signingFingerprint, identityB.signingFingerprint]);
+});
+
+test("remove distinguishes locked keyring from missing keyring manifest when envelope exists", async () => {
+  const { keyring, memoryStorage, scope } = createTestIdentityRepository({
+    namespace: "registry-lock-vs-missing-test",
+  });
+  if (!memoryStorage) throw new Error("Expected memory storage.");
+  const { identityA } = await createRootPair();
+  const makeRepo = (isLocked: boolean) =>
+    new LocalIdentityRepository({
+      identityKeys: testEngineIdentityKeys,
+      isKeyringLocked: () => isLocked,
+      keyring,
+      scope,
+      storage: memoryStorage,
+      storageKey: "identities",
+    });
+  await makeRepo(false).upsert(identityA);
+  const originalLoad = keyring.loadSession.bind(keyring);
+  keyring.loadSession = async () => null;
+  try {
+    await expect(
+      makeRepo(true).remove(identityA.signingFingerprint),
+    ).rejects.toThrow("registry is locked; unlock");
+    await expect(
+      makeRepo(false).remove(identityA.signingFingerprint),
+    ).rejects.toThrow("key is missing; use Reset Device");
+  } finally {
+    keyring.loadSession = originalLoad;
+  }
+});
+
+test("hasOtherLocalIdentityNamespaceRegistries detects sibling namespaces without matching the current namespace", () => {
+  const keys = ["tearleads.local-identity-registry:left", "other-key"];
+  const fakeStorage: Pick<Storage, "key" | "length"> = {
+    key: (index) => keys[index] ?? null,
+    get length() {
+      return keys.length;
+    },
+  };
+  expect(hasOtherLocalIdentityNamespaceRegistries("left", fakeStorage)).toBe(
+    false,
+  );
+  expect(hasOtherLocalIdentityNamespaceRegistries("right", fakeStorage)).toBe(
+    true,
+  );
+  expect(hasOtherLocalIdentityNamespaceRegistries(null, fakeStorage)).toBe(
+    true,
+  );
 });

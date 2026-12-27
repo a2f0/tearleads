@@ -26,8 +26,8 @@ use super::document_builder::{
 };
 use super::document_online_recovery::{FoundingContentCheck, recover_409_online_document};
 use super::documents::{
-    PreparedAttachment, SeedDocument, continuity_seed_tag, prepare_continuity_attachments,
-    with_continuity_avatar,
+    OWNER_SEED_DOCUMENT_KEY, PreparedAttachment, SeedDocument, continuity_seed_tag,
+    prepare_continuity_attachments, with_continuity_avatar,
 };
 use super::held_containers::current_container_projection;
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
@@ -80,22 +80,28 @@ where
                 )));
             }
             report.documents_skipped_existing += 1;
-            report.attachments_uploaded += resume_existing_doc_vacant_attachments(
-                storage,
-                blob_store,
-                sync_client,
-                crypto,
-                rng,
-                asset_source,
-                assets,
-                doc_spec,
-                &existing,
-                existing_doc_id,
-                local_id,
-                container_id,
-                input,
-                timestamp_iso,
-            )?;
+            if doc_spec.key != OWNER_SEED_DOCUMENT_KEY && !doc_spec.attachments.is_empty() {
+                let prepared = prepare_continuity_attachments(
+                    local_id,
+                    doc_spec,
+                    &assets.manifest_entries,
+                    asset_source,
+                )?;
+                report.attachments_uploaded += resume_existing_doc_vacant_attachments(
+                    storage,
+                    blob_store,
+                    sync_client,
+                    crypto,
+                    rng,
+                    &existing,
+                    existing_doc_id,
+                    local_id,
+                    container_id,
+                    &prepared,
+                    input,
+                    timestamp_iso,
+                )?;
+            }
             return Ok(());
         }
     }
@@ -234,7 +240,7 @@ where
             }
             Ok(())
         }
-        Err(SyncError::HttpStatus { status: 409, .. }) => handle_409_recovered_doc(
+        Err(SyncError::HttpStatus(http)) if http.status == 409 => handle_409_recovered_doc(
             storage,
             blob_store,
             sync_client,
@@ -252,7 +258,7 @@ where
             timestamp_iso,
             report,
         ),
-        Err(SyncError::HttpStatus { status: 410, .. }) => {
+        Err(SyncError::HttpStatus(http)) if http.status == 410 => {
             verify_and_pin_purged_online_document(
                 storage,
                 sync_client,
@@ -296,6 +302,15 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let founding_check = if doc_with_avatar.key == OWNER_SEED_DOCUMENT_KEY {
+        FoundingContentCheck::OwnerSelfContact
+    } else {
+        FoundingContentCheck::Continuity {
+            doc_spec: doc_with_avatar,
+            seed_tag,
+            prepared,
+        }
+    };
     let recovered = match recover_409_online_document(
         storage,
         sync_client,
@@ -307,19 +322,13 @@ where
         container_id,
         Some(container_proj),
         input.organization_id,
-        &FoundingContentCheck::Continuity {
-            doc_spec: doc_with_avatar,
-            seed_tag,
-            prepared,
-        },
+        &founding_check,
         &input.mutation_ctx,
         &mut input.known_keks,
         timestamp_iso,
     ) {
         Ok(rec) => rec,
-        Err(SeedError::Sync(SyncError::HttpStatus {
-            status: 404 | 410, ..
-        })) => {
+        Err(SeedError::Sync(SyncError::HttpStatus(http))) if matches!(http.status, 404 | 410) => {
             verify_and_pin_purged_online_document(
                 storage,
                 sync_client,
@@ -335,7 +344,7 @@ where
         Err(err) => return Err(err),
     };
     report.documents_skipped_existing += 1;
-    if !prepared.is_empty() {
+    if !prepared.is_empty() && doc_with_avatar.key != OWNER_SEED_DOCUMENT_KEY {
         report.attachments_uploaded += upload_vacant_seed_attachments(
             storage,
             blob_store,

@@ -58,6 +58,7 @@ interface VerifyChallengeResult {
 }
 
 type VerifyChallengeErrorReason =
+  | "account_deleted"
   | "account_suspended"
   | "challenge_not_found"
   | "invalid_signature"
@@ -73,6 +74,10 @@ export class VerifyChallengeError extends Error {
   ) {
     super(message);
   }
+}
+
+function deletedError(): VerifyChallengeError {
+  return new VerifyChallengeError("Account deleted", "account_deleted");
 }
 
 function suspendedError(): VerifyChallengeError {
@@ -150,6 +155,7 @@ async function openVerifiedSession(
     ipAddress: input.ipAddress,
     ...rest,
   });
+  if (session.status === "deleted") throw deletedError();
   if (session.status === "suspended") throw suspendedError();
   if (session.status === "device_removed") {
     throw new VerifyChallengeError(
@@ -187,6 +193,7 @@ async function loadSignInUser(runtime: ApiServiceRuntime, fingerprint: string) {
   const [user] = await runtime.db
     .select({
       defaultOrganizationId: users.defaultOrganizationId,
+      deletedAt: users.deletedAt,
       id: users.id,
       isRoot: holdsRootSql(users.id),
       rootContainerId: containers.id,
@@ -277,6 +284,9 @@ export async function verifyChallenge(
     throw new VerifyChallengeError("Invalid signature", "invalid_signature");
   }
   // Checked only after the signature, so only the key holder learns of it.
+  if (user.deletedAt) {
+    throw deletedError();
+  }
   if (user.suspendedAt) {
     throw suspendedError();
   }

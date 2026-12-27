@@ -18,6 +18,7 @@ billing = [
     "tearleads-engine/billing",
     "tearleads-engine-wasm/billing",
     "tearleads-ffi/billing",
+    "tearleads-host/billing",
 ]
 
 [dependencies]
@@ -28,6 +29,8 @@ tearleads-core = { path = "../tearleads-core" }
 tearleads-engine = { path = "../tearleads-engine", default-features = false }
 tearleads-engine-wasm = { path = "../tearleads-engine-wasm", default-features = false, features = ["dev-services"] }
 tearleads-ffi = { path = "../tearleads-ffi", default-features = false }
+tearleads-host = { path = "../tearleads-host", default-features = false }
+tearleads-proto = { path = "../tearleads-proto", default-features = false }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 zeroize.workspace = true
 
@@ -47,7 +50,6 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 serde_json.workspace = true
 
 [dev-dependencies]
-tearleads-proto = { path = "../tearleads-proto", default-features = false }
 tungstenite.workspace = true
 ureq.workspace = true
 

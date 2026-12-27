@@ -3,6 +3,16 @@ import { OrganizationPolicyHistoryResponseSchema } from "../response";
 import { operationRequestPathWithQuery } from "./definition";
 import { getOrganizationPolicyHistoryOperation } from "./organizationPolicyHistory";
 
+const organizationId = "11111111-1111-4111-8111-111111111111";
+
+const basePolicyHistoryResponse = {
+  beforeVersion: 2,
+  evidence: { groups: [], organization: null, organizationPayloads: [] },
+  nextBeforeVersion: null,
+  organizationId,
+  stateHash: "head",
+};
+
 test("history requests require an exact head and encode it as a query parameter", () => {
   const operation = getOrganizationPolicyHistoryOperation;
   expect(operation.auth).toBe("session");
@@ -14,39 +24,36 @@ test("history requests require an exact head and encode it as a query parameter"
   expect(
     operationRequestPathWithQuery(
       operation,
-      { organizationId: "11111111-1111-4111-8111-111111111111" },
+      { organizationId },
       { stateHash: "head+/=" },
     ),
   ).toBe(
-    "/organizations/11111111-1111-4111-8111-111111111111/policy-history?stateHash=head%2B%2F%3D",
+    `/organizations/${organizationId}/policy-history?stateHash=head%2B%2F%3D`,
   );
 });
 
 test("history pages require compact evidence and bounded cursors", () => {
-  const response = {
-    organizationId: "11111111-1111-4111-8111-111111111111",
-    stateHash: "head",
-    beforeVersion: 2,
-    nextBeforeVersion: null,
-    evidence: { organization: null, organizationPayloads: [], groups: [] },
-  };
   expect(
-    OrganizationPolicyHistoryResponseSchema.safeParse(response).success,
+    OrganizationPolicyHistoryResponseSchema.safeParse(basePolicyHistoryResponse)
+      .success,
   ).toBe(true);
   for (const invalid of [
-    { ...response, evidence: null },
+    { ...basePolicyHistoryResponse, evidence: null },
     {
-      ...response,
+      ...basePolicyHistoryResponse,
       evidence: {
-        ...response.evidence,
+        ...basePolicyHistoryResponse.evidence,
         organizationPayloads: [{ stateHash: "head" }],
       },
     },
     {
-      ...response,
-      evidence: { ...response.evidence, groups: [{ currentState: {} }] },
+      ...basePolicyHistoryResponse,
+      evidence: {
+        ...basePolicyHistoryResponse.evidence,
+        groups: [{ currentState: {} }],
+      },
     },
-    { ...response, stateHash: "" },
+    { ...basePolicyHistoryResponse, stateHash: "" },
   ]) {
     expect(
       OrganizationPolicyHistoryResponseSchema.safeParse(invalid).success,
@@ -55,18 +62,11 @@ test("history pages require compact evidence and bounded cursors", () => {
 });
 
 test("history response cursors reject unsafe, fractional, and exhausted boundaries", () => {
-  const response = {
-    organizationId: "11111111-1111-4111-8111-111111111111",
-    stateHash: "head",
-    beforeVersion: 2,
-    nextBeforeVersion: null,
-    evidence: { organization: null, organizationPayloads: [], groups: [] },
-  };
   for (const field of ["beforeVersion", "nextBeforeVersion"]) {
     for (const cursor of [1, Number.MAX_SAFE_INTEGER + 1, 0, 2.5]) {
       expect(
         OrganizationPolicyHistoryResponseSchema.safeParse({
-          ...response,
+          ...basePolicyHistoryResponse,
           [field]: cursor,
         }).success,
       ).toBe(false);
@@ -74,7 +74,7 @@ test("history response cursors reject unsafe, fractional, and exhausted boundari
     for (const cursor of [2, Number.MAX_SAFE_INTEGER]) {
       expect(
         OrganizationPolicyHistoryResponseSchema.safeParse({
-          ...response,
+          ...basePolicyHistoryResponse,
           [field]: cursor,
         }).success,
       ).toBe(true);

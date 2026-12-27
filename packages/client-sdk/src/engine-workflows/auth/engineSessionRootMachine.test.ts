@@ -8,6 +8,7 @@ import {
 const question = (organizationId: string): SessionRootQuestion => ({
   organizationId,
   ownerUserId: null,
+  rootSigningPublicKey: null,
   signingFingerprint: "fp",
   userId: "alice",
 });

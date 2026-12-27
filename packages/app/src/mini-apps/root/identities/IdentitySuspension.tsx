@@ -19,6 +19,7 @@ import {
   MiniAppModalForm,
   MiniAppModalPanel,
   MiniAppStatus,
+  useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import {
@@ -63,6 +64,11 @@ function SuspendConfirmationDialog({
 }) {
   const titleId = useId();
   const messageId = useId();
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef, {
+    escapeDisabled: busy,
+  });
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     // Reflects the last render only; the suspension machine is what keeps a
@@ -87,7 +93,12 @@ function SuspendConfirmationDialog({
             the suspension is lifted. Its data is untouched.
           </MiniAppStatus>
           <MiniAppActions>
-            <MiniAppButton disabled={busy} onClick={onCancel} type="button">
+            <MiniAppButton
+              ref={cancelButtonRef}
+              disabled={busy}
+              onClick={onCancel}
+              type="button"
+            >
               Cancel
             </MiniAppButton>
             <MiniAppButton disabled={busy} type="submit">
@@ -116,12 +127,20 @@ function useIdentitySuspensionMachine() {
   return [state, send] as const;
 }
 
+function canShowSuspensionAction(identity: RootIdentity): boolean {
+  return (
+    identity.deletedAt === null &&
+    (!identity.isRoot || identity.suspendedAt !== null)
+  );
+}
+
 /**
  * Suspend and lift, as a window toolbar action beside Audit activity; the
- * confirmation and any failure render in the view. A root identity, the
- * operator's own among them, is never offered suspension, which the server
- * refuses anyway. One granted root while suspended keeps the lift action,
- * since granting root does not lift a suspension.
+ * confirmation and any failure render in the view. A deleted account or a
+ * non-suspended root identity, the operator's own among them, is never offered
+ * suspension, which the server refuses anyway. A root identity granted root
+ * while suspended keeps the lift action, since granting root does not lift a
+ * suspension.
  */
 export function IdentitySuspension({
   identity,
@@ -155,9 +174,8 @@ export function IdentitySuspension({
 
   const action = suspended ? LIFT_ACTION : SUSPEND_ACTION;
   useWindowTitleBarAction(
-    identity.isRoot && !suspended
-      ? null
-      : {
+    canShowSuspensionAction(identity)
+      ? {
           disabled: running !== null,
           icon: action.icon,
           id: action.id,
@@ -166,7 +184,8 @@ export function IdentitySuspension({
             ? () => void run("lift")
             : () => send({ type: "ask-to-suspend" }),
           priority: 110,
-        },
+        }
+      : null,
   );
 
   // A suspension keeps its dialog open, reading "Suspending...", while it runs.

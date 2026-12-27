@@ -1,50 +1,39 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { organizationBilling } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import type { QueryDocumentPullsResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { sharedWriterDocument } from "../../../test/helpers/documentPeerOwnership";
 import {
-  bootstrapRoot,
+  buildDocumentPullQueryItem,
+  createSharedAndPersonalPullBatch,
+  runDocumentPullsWorkflow,
+} from "../../../test/helpers/documents/pullQueryFixtures";
+import { postDocumentPullsQuery } from "../../../test/helpers/documents/routeFixtures";
+import {
   createDocument,
+  registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { withRequestTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
-import { runQueryDocumentPullsWorkflow } from "../../workflows/documents/mutations";
+
+function expectPersonalSucceededAndSharedFailed(
+  results: QueryDocumentPullsResponse["results"],
+  docPersonalId: string,
+  docSharedId: string,
+  expectedFailure: { readonly body: unknown; readonly status: number },
+): void {
+  expect(results[0]).toMatchObject({
+    documentId: docPersonalId,
+    sync: { documentId: docPersonalId },
+  });
+  expect<unknown>(results[1]).toEqual({
+    documentId: docSharedId,
+    failure: expectedFailure,
+  });
+}
 
 test("billing-disabled and two-factor-enforced organizations fail only their own items in a batch", async () => {
-  const shared = await sharedWriterDocument();
-  const writerPersonalRoot = await bootstrapRoot(shared.writer);
-  const docPersonal = await createDocument({
-    owner: shared.writer,
-    root: writerPersonalRoot,
-  });
-  const docShared = shared.created;
-  const sharedOrgId = await getDefaultOrganizationId(shared.owner.userId);
-
-  const items = [
-    {
-      contentKeyEpoch: docPersonal.contentKeyEpoch,
-      documentId: docPersonal.id,
-      expectedLinkSetManifestHash: docPersonal.manifestHash,
-      expectedTargetHash: docPersonal.targetHash,
-      localVersionVector: null,
-      supportsPullPagination: true as const,
-    },
-    {
-      contentKeyEpoch: docShared.contentKeyEpoch,
-      documentId: docShared.id,
-      expectedLinkSetManifestHash: docShared.manifestHash,
-      expectedTargetHash: docShared.targetHash,
-      localVersionVector: null,
-      supportsPullPagination: true as const,
-    },
-  ];
+  const { docPersonal, docShared, items, shared, sharedOrgId } =
+    await createSharedAndPersonalPullBatch();
 
   // Two-factor requirement on sharedOrgId fails docShared with 403 while docPersonal succeeds.
   const twoFactorResult = await withRequestTwoFactorStanding(
@@ -53,23 +42,17 @@ test("billing-disabled and two-factor-enforced organizations fail only their own
       twoFactorVerified: false,
     },
     () =>
-      runQueryDocumentPullsWorkflow(
-        db,
-        {
-          fingerprint: shared.writer.fingerprint,
-          request: { items },
-          userId: shared.writer.userId,
-        },
-        getDefaultApiServiceRuntime().documentSyncCursorHmacKey,
-      ),
+      runDocumentPullsWorkflow({
+        fingerprint: shared.writer.fingerprint,
+        items,
+        userId: shared.writer.userId,
+      }),
   );
-  expect(twoFactorResult.results[0]).toMatchObject({
-    documentId: docPersonal.id,
-    sync: { documentId: docPersonal.id },
-  });
-  expect(twoFactorResult.results[1]).toEqual({
-    documentId: docShared.id,
-    failure: {
+  expectPersonalSucceededAndSharedFailed(
+    twoFactorResult.results,
+    docPersonal.id,
+    docShared.id,
+    {
       body: {
         code: "organization_two_factor_required",
         error: expect.any(String),
@@ -77,58 +60,27 @@ test("billing-disabled and two-factor-enforced organizations fail only their own
       },
       status: 403,
     },
-  });
+  );
 });
 
 test("billing-deleting organization fails only its own items with 402 in a batch", async () => {
-  const shared = await sharedWriterDocument();
-  const writerPersonalRoot = await bootstrapRoot(shared.writer);
-  const docPersonal = await createDocument({
-    owner: shared.writer,
-    root: writerPersonalRoot,
-  });
-  const docShared = shared.created;
-  const sharedOrgId = await getDefaultOrganizationId(shared.owner.userId);
-  const items = [
-    {
-      contentKeyEpoch: docPersonal.contentKeyEpoch,
-      documentId: docPersonal.id,
-      expectedLinkSetManifestHash: docPersonal.manifestHash,
-      expectedTargetHash: docPersonal.targetHash,
-      localVersionVector: null,
-      supportsPullPagination: true as const,
-    },
-    {
-      contentKeyEpoch: docShared.contentKeyEpoch,
-      documentId: docShared.id,
-      expectedLinkSetManifestHash: docShared.manifestHash,
-      expectedTargetHash: docShared.targetHash,
-      localVersionVector: null,
-      supportsPullPagination: true as const,
-    },
-  ];
+  const { docPersonal, docShared, items, shared, sharedOrgId } =
+    await createSharedAndPersonalPullBatch();
 
   await db
     .update(organizationBilling)
     .set({ status: "deleting" })
     .where(eq(organizationBilling.organizationId, sharedOrgId));
-  const billingResp = await routeApp.request("/documents/pulls/query", {
-    body: JSON.stringify({ items }),
-    headers: {
-      Authorization: `Bearer ${shared.writer.token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
+  const billingResp = await postDocumentPullsQuery(shared.writer.token, {
+    items,
   });
   expect(billingResp.status).toBe(200);
   const billingBody = (await billingResp.json()) as QueryDocumentPullsResponse;
-  expect(billingBody.results[0]).toMatchObject({
-    documentId: docPersonal.id,
-    sync: { documentId: docPersonal.id },
-  });
-  expect(billingBody.results[1]).toEqual({
-    documentId: docShared.id,
-    failure: {
+  expectPersonalSucceededAndSharedFailed(
+    billingBody.results,
+    docPersonal.id,
+    docShared.id,
+    {
       body: {
         error: "Organization sync is not active",
         organizationId: sharedOrgId,
@@ -136,45 +88,19 @@ test("billing-deleting organization fails only its own items with 402 in a batch
       },
       status: 402,
     },
-  });
+  );
 });
 
 test("an unregistered or revoked signer fingerprint refuses every item in the batch with 403", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const docA = await createDocument({ owner, root });
   const docB = await createDocument({ owner, root });
 
-  const result = await runQueryDocumentPullsWorkflow(
-    db,
-    {
-      fingerprint: "0".repeat(64),
-      request: {
-        items: [
-          {
-            contentKeyEpoch: docA.contentKeyEpoch,
-            documentId: docA.id,
-            expectedLinkSetManifestHash: docA.manifestHash,
-            expectedTargetHash: docA.targetHash,
-            localVersionVector: null,
-            supportsPullPagination: true,
-          },
-          {
-            contentKeyEpoch: docB.contentKeyEpoch,
-            documentId: docB.id,
-            expectedLinkSetManifestHash: docB.manifestHash,
-            expectedTargetHash: docB.targetHash,
-            localVersionVector: null,
-            supportsPullPagination: true,
-          },
-        ],
-      },
-      userId: owner.userId,
-    },
-    getDefaultApiServiceRuntime().documentSyncCursorHmacKey,
-  );
+  const result = await runDocumentPullsWorkflow({
+    fingerprint: "0".repeat(64),
+    items: [buildDocumentPullQueryItem(docA), buildDocumentPullQueryItem(docB)],
+    userId: owner.userId,
+  });
   expect(result.results).toEqual([
     {
       documentId: docA.id,

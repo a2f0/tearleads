@@ -1,25 +1,18 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { useEffect, useMemo } from "react";
 import {
-  forceMobileRoutedTier,
-  forceTabletRoutedTier,
-  renderRoutedPane,
-} from "../routed/routedPane.testUtils";
-import { Window } from "../window/Window";
+  cleanup,
+  fireEvent,
+  type RenderResult,
+  waitFor,
+} from "@testing-library/react";
+import { useMemo } from "react";
+import { renderTieredRoutedPane } from "../routed/routedPane.testUtils";
+import { renderSingleWindow } from "../window/desktop.testUtils";
 import {
   useWindowBackAction,
   useWindowTitleBarAction,
 } from "../window/WindowMenuContext";
-import {
-  useRegisteredWindowSidebar,
-  useWindowSidebar,
-} from "../window/WindowSidebarContext";
-import {
-  useWindowActions,
-  useWindowStateData,
-  WindowStateProvider,
-} from "../window/WindowStateProvider";
+import { usePrimarySidebar } from "./paneKeyboard.testUtils";
 import {
   KEYBOARD_COMPOSITE_ATTR,
   KEYBOARD_ITEM_ATTR,
@@ -28,14 +21,12 @@ import {
 
 afterEach(cleanup);
 
-function RenderedWindows() {
-  const { windows } = useWindowStateData();
-  return windows.map((window) => (
-    <Window key={window.id} windowId={window.id} />
-  ));
-}
+const TWO_PANE_SIDEBAR = [
+  { key: "folder-a", label: "Folder A", tabIndex: 0 },
+  { key: "folder-b", label: "Folder B", tabIndex: -1 },
+];
 
-function TwoPaneWindowHarness({
+function renderTwoPaneWindow({
   includeHeaderAction = false,
   includeInlineRowAction = false,
   includeSearch = false,
@@ -51,59 +42,82 @@ function TwoPaneWindowHarness({
   includeTrailingAction?: boolean;
   onBack?: () => void;
   showDialog?: boolean;
-}) {
-  const { create } = useWindowActions();
+} = {}): RenderResult {
+  function TwoPaneApp() {
+    const backAction = useMemo(
+      () => (onBack ? { label: "Back", onClick: onBack } : null),
+      [],
+    );
+    useWindowBackAction(backAction);
+    usePrimarySidebar(TWO_PANE_SIDEBAR);
 
-  useEffect(() => {
-    function TwoPaneApp() {
-      const { setSidebar } = useWindowSidebar();
-      const backAction = useMemo(
-        () => (onBack ? { label: "Back", onClick: onBack } : null),
-        [],
-      );
-      useWindowBackAction(backAction);
-
-      const sidebar = useMemo(
-        () => (
-          <div
-            {...{
-              [KEYBOARD_COMPOSITE_ATTR]: "true",
-              [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-            }}
-          >
-            <button
-              {...{ [KEYBOARD_ITEM_ATTR]: "folder-a" }}
-              tabIndex={0}
-              type="button"
-            >
-              Folder A
-            </button>
-            <button
-              {...{ [KEYBOARD_ITEM_ATTR]: "folder-b" }}
-              tabIndex={-1}
-              type="button"
-            >
-              Folder B
-            </button>
+    return (
+      <div>
+        {includeHeaderAction ? (
+          <button type="button">Folder Actions</button>
+        ) : null}
+        {includeSearch ? (
+          <div>
+            <input aria-label="Filter items" type="search" />
+            <select aria-label="Kind filter">
+              <option value="all">All</option>
+            </select>
           </div>
-        ),
-        [],
-      );
-      useRegisteredWindowSidebar({ setSidebar, sidebar });
-
-      return (
-        <div>
-          {includeHeaderAction ? (
-            <button type="button">Folder Actions</button>
-          ) : null}
-          {includeSearch ? (
-            <div>
-              <input aria-label="Filter items" type="search" />
-              <select aria-label="Kind filter">
-                <option value="all">All</option>
-              </select>
-            </div>
-          ) : null}
+        ) : null}
+        <table
+          {...{
+            [KEYBOARD_COMPOSITE_ATTR]: "true",
+            [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
+          }}
+        >
+          <thead>
+            <tr>
+              <th>
+                <button type="button">Sort Name</button>
+                <hr
+                  aria-label="Resize column"
+                  aria-orientation="vertical"
+                  tabIndex={0}
+                />
+              </th>
+              <th>
+                <button aria-label="Choose columns" type="button">
+                  Cols
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <button
+                  {...{ [KEYBOARD_ITEM_ATTR]: "item-1" }}
+                  tabIndex={0}
+                  type="button"
+                >
+                  Item 1
+                </button>
+              </td>
+              {includeInlineRowAction ? (
+                <td>
+                  <button type="button">Revoke</button>
+                </td>
+              ) : null}
+            </tr>
+            <tr>
+              <td>
+                <button
+                  {...{ [KEYBOARD_ITEM_ATTR]: "item-2" }}
+                  tabIndex={-1}
+                  type="button"
+                >
+                  Item 2
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        {includeSecondPrimaryTable ? (
           <table
             {...{
               [KEYBOARD_COMPOSITE_ATTR]: "true",
@@ -113,17 +127,7 @@ function TwoPaneWindowHarness({
             <thead>
               <tr>
                 <th>
-                  <button type="button">Sort Name</button>
-                  <hr
-                    aria-label="Resize column"
-                    aria-orientation="vertical"
-                    tabIndex={0}
-                  />
-                </th>
-                <th>
-                  <button aria-label="Choose columns" type="button">
-                    Cols
-                  </button>
+                  <button type="button">Sort Second</button>
                 </th>
               </tr>
             </thead>
@@ -131,94 +135,34 @@ function TwoPaneWindowHarness({
               <tr>
                 <td>
                   <button
-                    {...{ [KEYBOARD_ITEM_ATTR]: "item-1" }}
+                    {...{ [KEYBOARD_ITEM_ATTR]: "second-1" }}
                     tabIndex={0}
                     type="button"
                   >
-                    Item 1
-                  </button>
-                </td>
-                {includeInlineRowAction ? (
-                  <td>
-                    <button type="button">Revoke</button>
-                  </td>
-                ) : null}
-              </tr>
-              <tr>
-                <td>
-                  <button
-                    {...{ [KEYBOARD_ITEM_ATTR]: "item-2" }}
-                    tabIndex={-1}
-                    type="button"
-                  >
-                    Item 2
+                    Second Table Row 1
                   </button>
                 </td>
               </tr>
             </tbody>
           </table>
-          {includeSecondPrimaryTable ? (
-            <table
-              {...{
-                [KEYBOARD_COMPOSITE_ATTR]: "true",
-                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-              }}
-            >
-              <thead>
-                <tr>
-                  <th>
-                    <button type="button">Sort Second</button>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>
-                    <button
-                      {...{ [KEYBOARD_ITEM_ATTR]: "second-1" }}
-                      tabIndex={0}
-                      type="button"
-                    >
-                      Second Table Row 1
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          ) : null}
-          {includeTrailingAction ? (
-            <button type="button">Load more</button>
-          ) : null}
-          {showDialog ? (
-            <div aria-label="Confirm" role="dialog">
-              <button type="button">Dialog OK</button>
-            </div>
-          ) : null}
-        </div>
-      );
-    }
+        ) : null}
+        {includeTrailingAction ? (
+          <button type="button">Load more</button>
+        ) : null}
+        {showDialog ? (
+          <div aria-label="Confirm" role="dialog">
+            <button type="button">Dialog OK</button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
-    create("Explorer", 0, 0, TwoPaneApp);
-  }, [
-    create,
-    includeHeaderAction,
-    includeInlineRowAction,
-    includeSearch,
-    includeSecondPrimaryTable,
-    includeTrailingAction,
-    onBack,
-    showDialog,
-  ]);
-
-  return <RenderedWindows />;
+  return renderSingleWindow("Explorer", TwoPaneApp);
 }
 
 test("Tab and Shift+Tab jump cleanly between sidebar and content primary item without wrapping in windowed mode", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <TwoPaneWindowHarness />
-    </WindowStateProvider>,
-  );
+  const view = renderTwoPaneWindow();
 
   const folderA = await view.findByRole("button", { name: "Folder A" });
   const item1 = await view.findByRole("button", { name: "Item 1" });
@@ -249,17 +193,13 @@ test("Tab and Shift+Tab jump cleanly between sidebar and content primary item wi
 });
 
 test("Tab and Shift+Tab reach toolbar controls, sibling tables, and trailing actions while skipping table headers", async () => {
-  const view = render(
-    <WindowStateProvider>
-      <TwoPaneWindowHarness
-        includeHeaderAction
-        includeInlineRowAction
-        includeSearch
-        includeSecondPrimaryTable
-        includeTrailingAction
-      />
-    </WindowStateProvider>,
-  );
+  const view = renderTwoPaneWindow({
+    includeHeaderAction: true,
+    includeInlineRowAction: true,
+    includeSearch: true,
+    includeSecondPrimaryTable: true,
+    includeTrailingAction: true,
+  });
 
   const folderA = await view.findByRole("button", { name: "Folder A" });
   const headerAction = await view.findByRole("button", {
@@ -323,11 +263,7 @@ test("Tab and Shift+Tab reach toolbar controls, sibling tables, and trailing act
 
 test("F6 cycles panes even from editable fields, and Alt+ArrowLeft invokes back only outside editors", async () => {
   const onBack = mock(() => {});
-  const view = render(
-    <WindowStateProvider>
-      <TwoPaneWindowHarness includeSearch onBack={onBack} />
-    </WindowStateProvider>,
-  );
+  const view = renderTwoPaneWindow({ includeSearch: true, onBack });
 
   const folderA = await view.findByRole("button", { name: "Folder A" });
   const search = await view.findByRole("searchbox", { name: "Filter items" });
@@ -356,11 +292,7 @@ test("F6 cycles panes even from editable fields, and Alt+ArrowLeft invokes back 
 
 test("modal dialogs inside a window isolate Tab, F6, and Alt+ArrowLeft from pane navigation", async () => {
   const onBack = mock(() => {});
-  const view = render(
-    <WindowStateProvider>
-      <TwoPaneWindowHarness onBack={onBack} showDialog />
-    </WindowStateProvider>,
-  );
+  const view = renderTwoPaneWindow({ onBack, showDialog: true });
 
   const dialogOk = await view.findByRole("button", { name: "Dialog OK" });
   dialogOk.focus();
@@ -375,44 +307,33 @@ test("modal dialogs inside a window isolate Tab, F6, and Alt+ArrowLeft from pane
 });
 
 test("WindowToolBar applies roving toolbar navigation across registered window actions", async () => {
-  function ToolbarWindowHarness() {
-    const { create } = useWindowActions();
-    useEffect(() => {
-      function ToolbarApp() {
-        const back = useMemo(() => ({ label: "Back", onClick: () => {} }), []);
-        const actionA = useMemo(
-          () => ({
-            icon: <span aria-hidden>a</span>,
-            id: "action-a",
-            label: "Action A",
-            onClick: () => {},
-          }),
-          [],
-        );
-        const actionB = useMemo(
-          () => ({
-            icon: <span aria-hidden>b</span>,
-            id: "action-b",
-            label: "Action B",
-            onClick: () => {},
-          }),
-          [],
-        );
-        useWindowBackAction(back);
-        useWindowTitleBarAction(actionA);
-        useWindowTitleBarAction(actionB);
-        return <div>Body</div>;
-      }
-      create("Tools", 0, 0, ToolbarApp);
-    }, [create]);
-    return <RenderedWindows />;
+  function ToolbarApp() {
+    const back = useMemo(() => ({ label: "Back", onClick: () => {} }), []);
+    const actionA = useMemo(
+      () => ({
+        icon: <span aria-hidden>a</span>,
+        id: "action-a",
+        label: "Action A",
+        onClick: () => {},
+      }),
+      [],
+    );
+    const actionB = useMemo(
+      () => ({
+        icon: <span aria-hidden>b</span>,
+        id: "action-b",
+        label: "Action B",
+        onClick: () => {},
+      }),
+      [],
+    );
+    useWindowBackAction(back);
+    useWindowTitleBarAction(actionA);
+    useWindowTitleBarAction(actionB);
+    return <div>Body</div>;
   }
 
-  const view = render(
-    <WindowStateProvider>
-      <ToolbarWindowHarness />
-    </WindowStateProvider>,
-  );
+  const view = renderSingleWindow("Tools", ToolbarApp);
 
   const backButton = await view.findByRole("button", { name: "Back" });
   const actionA = await view.findByRole("button", { name: "Action A" });
@@ -432,31 +353,26 @@ test("WindowToolBar applies roving toolbar navigation across registered window a
 });
 
 test("RoutedPaneNav supports arrow navigation in tablet rail and mobile launcher grid", () => {
-  const restoreTablet = forceTabletRoutedTier();
-  let tabletView: ReturnType<typeof renderRoutedPane> | undefined;
+  const tablet = renderTieredRoutedPane("tablet");
   try {
-    tabletView = renderRoutedPane();
     fireEvent.click(
-      tabletView.getByRole("button", { name: "Expand navigation rail" }),
+      tablet.view.getByRole("button", { name: "Expand navigation rail" }),
     );
-    const explorer = tabletView.getByRole("link", { name: "Explorer" });
-    const contacts = tabletView.getByRole("link", { name: "Contacts" });
+    const explorer = tablet.view.getByRole("link", { name: "Explorer" });
+    const contacts = tablet.view.getByRole("link", { name: "Contacts" });
     explorer.focus();
     fireEvent.keyDown(explorer, { key: "ArrowDown" });
     expect(document.activeElement).toBe(contacts);
     fireEvent.keyDown(contacts, { key: "Home" });
     expect(document.activeElement).toBe(explorer);
   } finally {
-    tabletView?.unmount();
-    restoreTablet();
+    tablet.restore();
   }
 
-  const restoreMobile = forceMobileRoutedTier();
-  let mobileView: ReturnType<typeof renderRoutedPane> | undefined;
+  const mobile = renderTieredRoutedPane("mobile");
   try {
-    mobileView = renderRoutedPane();
-    fireEvent.click(mobileView.getByRole("button", { name: "Menu" }));
-    const tiles = mobileView.container.querySelectorAll<HTMLElement>(
+    fireEvent.click(mobile.view.getByRole("button", { name: "Menu" }));
+    const tiles = mobile.view.container.querySelectorAll<HTMLElement>(
       "a.routed-pane-sheet-tile",
     );
     const firstTile = tiles[0];
@@ -478,7 +394,6 @@ test("RoutedPaneNav supports arrow navigation in tablet rail and mobile launcher
       expect(document.activeElement).toBe(firstTile);
     }
   } finally {
-    mobileView?.unmount();
-    restoreMobile();
+    mobile.restore();
   }
 });

@@ -181,9 +181,7 @@ fn native_restore_provision_replays_until_removed_then_starts_fresh() {
         &input,
     );
     assert!(matches!(
-        first_err,
-        Err(SyncError::HttpStatus { status: 503, .. })
-    ));
+        first_err, Err(SyncError::HttpStatus(http)) if http.status == 503));
     assert_eq!(server.requests[0]["nativeSubscriptionRestore"], true);
     let stored = get_org_provisioning_attempt(&mut db, &restore_key)
         .unwrap()

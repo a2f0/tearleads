@@ -183,22 +183,20 @@ fn transition_covers_settled_unanswered_interrupted_retry_now_and_handover() {
 
 #[test]
 fn rotation_error_and_http_classifiers_fail_closed() {
-    let http = |status: u16, code: Option<&str>| SyncError::HttpStatus {
-        status,
-        code: code.map(str::to_owned),
-        message: "err".to_owned(),
-        body: None,
-        retry_after_ms: None,
+    let http = |status: u16, code: Option<&str>| {
+        SyncError::http_status(
+            status,
+            code.map(str::to_owned),
+            "err".to_owned(),
+            None,
+            None,
+        )
     };
     for yes in [
         SyncError::Port(PortError::Network("offline".to_owned())),
         SyncError::Port(PortError::Busy("locked".to_owned())),
         SyncError::Repo(RepoError::Storage(PortError::Busy("locked".to_owned()))),
-        SyncError::PreparationExhausted {
-            attempts: 1,
-            retry_after_ms: Some(100),
-            progress_token: None,
-        },
+        SyncError::preparation_exhausted(1, None, Some(100)),
         http(401, None),
         http(408, None),
         http(409, Some("principal_policy_conflict")),
@@ -244,11 +242,7 @@ fn rotation_error_and_http_classifiers_fail_closed() {
         Some(RenewalFailure::Final)
     );
     for retryable_err in [
-        SyncError::PreparationExhausted {
-            attempts: 3,
-            retry_after_ms: Some(250),
-            progress_token: None,
-        },
+        SyncError::preparation_exhausted(3, None, Some(250)),
         SyncError::RecipientBehind(
             tearleads_engine::sync::recipient_checkpoints::Recipient::User("u-1".to_owned()),
         ),

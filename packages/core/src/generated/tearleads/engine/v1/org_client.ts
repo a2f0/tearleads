@@ -51,6 +51,7 @@ export function createEngineOrgServiceClient(transport: CoreWasmTransport): Engi
       assertWellFormedString("identity trust domain", request?.identityTrustDomain);
       assertWellFormedString("organization id", request?.organizationId);
       assertWellFormedString("owner user id", request?.ownerUserId);
+      assertWellFormedString("root signing public key", request?.rootSigningPublicKey);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineOrgService/GetOrganizationRoot", GetOrganizationRootRequestSchema, GetOrganizationRootResponseSchema, request);
     },
     listLocalOrganizations(request) {
@@ -176,6 +177,7 @@ export function createAsyncEngineOrgServiceClient(transport: CoreAsyncTransport)
       assertWellFormedString("identity trust domain", request?.identityTrustDomain);
       assertWellFormedString("organization id", request?.organizationId);
       assertWellFormedString("owner user id", request?.ownerUserId);
+      assertWellFormedString("root signing public key", request?.rootSigningPublicKey);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineOrgService/GetOrganizationRoot", GetOrganizationRootRequestSchema, GetOrganizationRootResponseSchema, request);
     },
     listLocalOrganizations(request) {

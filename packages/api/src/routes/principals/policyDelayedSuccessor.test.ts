@@ -6,49 +6,31 @@ import {
   isPrincipalPolicyBundleResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   addUserToAdminGroup,
   getCurrentOrganizationAdminAuthority,
 } from "../../../test/helpers/organizationAdmin";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
+import { createOrganizationGroupAndAssert } from "../../../test/helpers/organizations/groupRouteFixtures";
 import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
-import {
-  createSignedPrincipalState,
-  getDefaultOrganizationId,
-  submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
+import { submitOrganizationGroupPolicyCommit } from "../../../test/helpers/principalPolicy";
 import { toPrincipalStateExternalAuthority } from "../../../test/helpers/principalState";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
+import {
+  registerAndAuthenticateWithOrganization,
+  registerUser,
+} from "../../../test/helpers/registerUser";
 
 test("an honest group history remains readable across an intervening Admins advance", async () => {
   const actor = createTestUser();
   const replacement = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   await registerUser(replacement);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
-  const groupId = crypto.randomUUID();
-  const created = await requestAfterPrincipalPreparation(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(
-        await createGroupRequest({
-          actor,
-          groupId,
-          includeActorAsAdmin: false,
-          name: "Delayed group",
-        }),
-      ),
-    },
-  );
-  expect(created.status).toBe(200);
+  const { groupId } = await createOrganizationGroupAndAssert({
+    actor,
+    includeActorAsAdmin: false,
+    name: "Delayed group",
+    organizationId,
+  });
 
   async function fetchPolicy(principalId: string) {
     const response = await requestPreparedPrincipalPolicy(
@@ -96,7 +78,8 @@ test("an honest group history remains readable across an intervening Admins adva
 
   async function advanceGroup() {
     const previous = await fetchPolicy(groupId);
-    const successor = await createSignedPrincipalState({
+    const successor = await signGroupPolicyForActor({
+      actor,
       externalAuthority:
         await getCurrentOrganizationAdminAuthority(organizationId),
       keyEpoch: previous.currentState.keyEpoch + 1,
@@ -104,10 +87,6 @@ test("an honest group history remains readable across an intervening Admins adva
       projection: [],
       prevStateHash: previous.currentState.stateHash,
       principalId: groupId,
-      principalType: "group",
-      signerUserId: actor.userId,
-      signerUserKeyFingerprint: actor.fingerprint,
-      signingPrivateKey: actor.signing.signingPrivateKey,
       version: previous.currentState.version + 1,
     });
     const response = await submitOrganizationGroupPolicyCommit({

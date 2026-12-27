@@ -1,6 +1,6 @@
 # Co-Located Rust Engine Dedicated Worker
 
-Co-locates `tearleads_engine_wasm.wasm` (Loro CRDT, 85-table schema, 26 document
+Co-locates `tearleads_engine_wasm.wasm` (Loro CRDT, 90-table schema, 26 document
 projectors, FTS5, step-driven sync, encrypted v2 blobs, and `.tbu` v19 backup /
 restore), `sqlite3.wasm` (`opfs-sahpool` + ChaCha20), and synchronous OPFS
 `FileSystemSyncAccessHandle` encrypted dual-pack blob storage inside one browser
@@ -109,10 +109,16 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
 
 ## Calls without a database
 
-The three calls of `EngineIdentityService` create an identity, derive one from a
-seed phrase, and check saved keys. The app needs them before it knows which
-database to open, so the worker answers them in any state but `disposed`
+The first three calls of `EngineIdentityService` (`CreateIdentity`,
+`DeriveIdentity`, `CheckIdentity`) create an identity, derive one from a seed
+phrase, and check saved keys. The app needs them before it knows which database
+to open, so the worker answers them in any state but `disposed`
 ([`coLocatedRustDatabaseFreeCalls.ts`](coLocatedRustDatabaseFreeCalls.ts)). Each
 one gets an engine instance of its own, without a database, stored files, or a
 session, whose memory is wiped after the answer. The engine of an open database
 never sees the call.
+
+The other two calls (`OpenIdentity`, `CloseIdentity`) are forwarded to the open
+engine instance so it holds the active identity's root key pairs in memory
+(zeroized on `CloseIdentity`, `ClearSession`, or disposal) while auth workflows
+name that identity by fingerprint instead of carrying root secret keys.

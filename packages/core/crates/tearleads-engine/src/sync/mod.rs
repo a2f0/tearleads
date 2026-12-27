@@ -73,7 +73,10 @@ pub mod device_chain;
 pub mod device_chain_history;
 pub(crate) mod device_chain_step;
 mod device_chain_warmup;
-pub use device_chain_warmup::warm_missing_projection_device_signers;
+pub use device_chain_warmup::{
+    WarmedScopedChain, warm_missing_projection_device_signers,
+    warm_missing_projection_device_signers_for_org,
+};
 pub mod current_folder;
 #[cfg(test)]
 mod deleted_folder_names_tests;
@@ -137,7 +140,7 @@ mod executor_group_warmup_tests;
 mod executor_keys;
 mod executor_lanes;
 mod executor_peer_collect;
-mod executor_peer_warmup;
+pub(crate) mod executor_peer_warmup;
 #[cfg(test)]
 mod executor_policy_detach_tests;
 mod executor_principal_signers;
@@ -287,6 +290,7 @@ mod step_attach_bind;
 mod step_attach_detach;
 mod step_attach_hydrate;
 mod step_attach_hydrate_download;
+mod step_attach_hydrate_missing;
 #[cfg(test)]
 mod step_attach_local_file_tests;
 /// Resumable step-phase state machine for detached attachment grace-period recovery.
@@ -298,6 +302,7 @@ mod step_attach_recover_tests;
 mod step_attach_refused;
 #[cfg(test)]
 mod step_attach_refused_tests;
+mod step_attach_repair;
 mod step_attach_stage;
 mod step_attach_upload;
 mod step_attach_upload_retry;
@@ -459,16 +464,11 @@ pub use self::served_organization::check_known_organization;
 pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};
 pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
-/// Converts a parsed `serde_json::Value` into a canonical [`ArtifactJson`] ready
-/// for [`tearleads_core::keying::read_artifact`] / `read_artifacts`.
-///
-/// Note: because `value` is already parsed into `serde_json::Value`, duplicate
-/// object keys in raw JSON wire text were collapsed during JSON decoding; this
-/// helper enforces canonical serialization (key ordering, numbers, depth).
+/// Canonicalizes `value` into an [`ArtifactJson`] for keying verification.
 ///
 /// # Errors
-/// Returns [`SyncError::Protocol`] if serialization fails or [`SyncError::Keying`]
-/// if the canonical JSON serializer rejects the value.
+/// Returns [`SyncError::Protocol`] or [`SyncError::Keying`] if serialization
+/// or canonicalization fails.
 #[inline(never)]
 pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
     let raw = serde_json::to_string(value)

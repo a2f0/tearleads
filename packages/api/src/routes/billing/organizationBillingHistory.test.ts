@@ -1,26 +1,39 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
-import { isOrganizationBillingHistoryResponse } from "@tearleads/validators/response";
-import invariant from "invariant";
 import {
-  billingAuthHeader as authHeader,
+  expectOkBillingHistory,
+  registerBillingOrg,
+  requestBillingRoute,
+} from "../../../test/helpers/billing/billingRouteFixtures";
+import {
   clearBillingHistory,
   insertInvoiceEvent,
   insertSeatEvent,
   insertWebhookEvent,
 } from "../../../test/helpers/organizationBillingHistory";
 import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
+async function registerCleanHistoryOrg() {
+  const org = await registerBillingOrg();
+  await clearBillingHistory(org.organizationId);
+  return org;
+}
+
+function readBillingHistory(
+  organizationId: string,
+  user: Awaited<ReturnType<typeof registerBillingOrg>>["user"],
+) {
+  return requestBillingRoute(
+    routeApp,
+    `/organizations/${organizationId}/billing/history`,
+    { user },
+  );
+}
+
 test("an org admin reads meaningful mixed billing history newest-first", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const other = createTestUser();
-  const otherOrganizationId =
-    await registerAndAuthenticateWithOrganization(other);
-  await clearBillingHistory(organizationId);
-  await clearBillingHistory(otherOrganizationId);
+  const { organizationId, user: admin } = await registerCleanHistoryOrg();
+  const { organizationId: otherOrganizationId, user: other } =
+    await registerCleanHistoryOrg();
   const base = Date.parse("2026-07-01T00:00:00.000Z");
   const periodStartsAt = new Date(base);
   const periodEndsAt = new Date("2026-08-01T00:00:00.000Z");
@@ -103,15 +116,8 @@ test("an org admin reads meaningful mixed billing history newest-first", async (
     seatCount: 9,
   });
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/history`,
-    { headers: authHeader(admin) },
-  );
-  expect(response.status).toBe(200);
-  const history = await response.json();
-  invariant(
-    isOrganizationBillingHistoryResponse(history),
-    "expected billing history response",
+  const history = await expectOkBillingHistory(
+    await readBillingHistory(organizationId, admin),
   );
   expect(history.organizationId).toBe(organizationId);
   expect(history.entries).toEqual([
@@ -197,9 +203,7 @@ test("an org admin reads meaningful mixed billing history newest-first", async (
 });
 
 test("an unmatched provider seat event remains visible as seat activity", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  await clearBillingHistory(organizationId);
+  const { organizationId, user: admin } = await registerCleanHistoryOrg();
   const id = "00000000-0000-4000-8000-000000000040";
 
   await insertSeatEvent({
@@ -214,14 +218,8 @@ test("an unmatched provider seat event remains visible as seat activity", async 
     sourceType: "provider_event",
   });
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/history`,
-    { headers: authHeader(admin) },
-  );
-  const history = await response.json();
-  invariant(
-    isOrganizationBillingHistoryResponse(history),
-    "expected billing history response",
+  const history = await expectOkBillingHistory(
+    await readBillingHistory(organizationId, admin),
   );
   expect(history.entries).toHaveLength(1);
   expect(history.entries[0]).toMatchObject({
@@ -234,9 +232,7 @@ test("an unmatched provider seat event remains visible as seat activity", async 
 });
 
 test("a lifecycle event is enriched beyond the recent seat window", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  await clearBillingHistory(organizationId);
+  const { organizationId, user: admin } = await registerCleanHistoryOrg();
   const base = Date.parse("2026-07-03T00:00:00.000Z");
   const lifecycleId = "00000000-0000-4000-8000-000000000050";
   const seatId = "00000000-0000-4000-8000-000000000051";
@@ -277,14 +273,8 @@ test("a lifecycle event is enriched beyond the recent seat window", async () => 
     store: "PLAY_STORE",
   });
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/history`,
-    { headers: authHeader(admin) },
-  );
-  const history = await response.json();
-  invariant(
-    isOrganizationBillingHistoryResponse(history),
-    "expected billing history response",
+  const history = await expectOkBillingHistory(
+    await readBillingHistory(organizationId, admin),
   );
   expect(history.entries).toHaveLength(50);
   expect(history.entries[0]).toMatchObject({
@@ -299,62 +289,36 @@ test("a lifecycle event is enriched beyond the recent seat window", async () => 
 });
 
 test("an organization with no billing events returns an empty history", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  await clearBillingHistory(organizationId);
+  const { organizationId, user: admin } = await registerCleanHistoryOrg();
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/history`,
-    { headers: authHeader(admin) },
-  );
-  expect(response.status).toBe(200);
-  const history = await response.json();
-  invariant(
-    isOrganizationBillingHistoryResponse(history),
-    "expected billing history response",
+  const history = await expectOkBillingHistory(
+    await readBillingHistory(organizationId, admin),
   );
   expect(history.organizationId).toBe(organizationId);
   expect(history.entries).toEqual([]);
 });
 
 test("a non-member cannot read another org's billing history", async () => {
-  const owner = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(owner);
-  const intruder = createTestUser();
-  await registerAndAuthenticateWithOrganization(intruder);
+  const { organizationId } = await registerBillingOrg();
+  const { user: intruder } = await registerBillingOrg();
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/history`,
-    { headers: authHeader(intruder) },
-  );
-  expect(response.status).toBe(403);
+  expect((await readBillingHistory(organizationId, intruder)).status).toBe(403);
 });
 
 test("a direct organization member cannot read admin-only billing history", async () => {
-  const owner = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(owner);
-  const member = createTestUser();
-  await registerAndAuthenticateWithOrganization(member);
+  const { organizationId, user: owner } = await registerBillingOrg();
+  const { user: member } = await registerBillingOrg();
   await addMemberGroupUser({
     actor: owner,
     memberUserId: member.userId,
     organizationId,
   });
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/history`,
-    { headers: authHeader(member) },
-  );
-  expect(response.status).toBe(403);
+  expect((await readBillingHistory(organizationId, member)).status).toBe(403);
 });
 
 test("an invalid organization id is rejected", async () => {
-  const admin = createTestUser();
-  await registerAndAuthenticateWithOrganization(admin);
+  const { user: admin } = await registerBillingOrg();
 
-  const response = await routeApp.request(
-    "/organizations/not-a-uuid/billing/history",
-    { headers: authHeader(admin) },
-  );
-  expect(response.status).toBe(400);
+  expect((await readBillingHistory("not-a-uuid", admin)).status).toBe(400);
 });

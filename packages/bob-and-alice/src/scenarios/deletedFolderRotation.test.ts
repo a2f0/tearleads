@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
   loadBuiltinGroupIds,
@@ -13,6 +14,10 @@ import {
   folderOfGroup,
   memberOf,
 } from "./deletedFolder.testUtils";
+
+keepPersistentDeviceBacking(
+  "restarts enrolled devices and rewinds key-look timestamps via SQL",
+);
 
 let world: World | null = null;
 afterEach(() => {

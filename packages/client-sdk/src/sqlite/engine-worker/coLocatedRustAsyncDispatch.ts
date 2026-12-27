@@ -16,6 +16,7 @@ import type { CoLocatedRustEngineCommand as EngineClientCommand } from "./coLoca
 import {
   createRunnerDispatchSync,
   type EngineDispatchSync,
+  type NativeSyncDispatchHooks,
 } from "./coLocatedRustDispatchSync";
 import type { CoLocatedRustEngineMutationCommand } from "./coLocatedRustEngineMutationProtocol";
 import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "./coLocatedRustEngineProtocol";
@@ -208,6 +209,7 @@ async function dispatchContainerDocExtra(
 async function dispatchOrgSliceExtra(
   engine: AsyncEngineHost,
   command: OrgSliceExtraCommand,
+  sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "getOrgReadModel":
@@ -229,6 +231,9 @@ async function dispatchOrgSliceExtra(
         command.paused,
         command.resumeNonce,
       );
+      if (updated.paused) {
+        await sync.kickAfterWrite();
+      }
       return {
         kind: "orgSyncPauseUpdated",
         organizationId: updated.organizationId,
@@ -302,6 +307,8 @@ function dispatchExtraCommand(
     case "inspectDocumentHistory":
     case "runIndexBackfillBatch":
       return dispatchAsyncSessionCommand(engine, command, sync);
+    case "openIdentity":
+    case "closeIdentity":
     case "beginBackupExport":
     case "readBackupExportChunk":
     case "finishBackupExport":
@@ -340,7 +347,7 @@ function dispatchExtraCommand(
     case "getDeviceEnrollment":
     case "listSliceRevisions":
     case "getSliceSnapshot":
-      return dispatchOrgSliceExtra(engine, command);
+      return dispatchOrgSliceExtra(engine, command, sync);
     default:
       return dispatchAsyncQueryOrSyncCommand(engine, command, sync);
   }
@@ -405,6 +412,7 @@ export function dispatchAsyncRustEngineCommand(
   command: EngineClientCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
   isClosed?: () => boolean,
+  nativeSync?: NativeSyncDispatchHooks,
 ): Promise<EngineClientCommandResult> {
   if (isSyncControlCommand(command)) {
     return dispatchAsyncSyncCommand(engine, command, syncRunner, isClosed);
@@ -412,6 +420,6 @@ export function dispatchAsyncRustEngineCommand(
   return dispatchAsyncForwardedEngineCommand(
     engine,
     command,
-    createRunnerDispatchSync(engine, syncRunner, isClosed),
+    createRunnerDispatchSync(engine, syncRunner, isClosed, nativeSync),
   );
 }

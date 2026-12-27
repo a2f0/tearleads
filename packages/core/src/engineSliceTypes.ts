@@ -156,6 +156,13 @@ export interface EngineSystemMonitorSliceParams {
   readonly intentLimit?: number;
 }
 
+export interface EngineGroupKeyRefusalSummary {
+  readonly organizationId: string;
+  readonly groupId: string;
+  readonly userId: string | null;
+  readonly reason: string;
+}
+
 export interface EngineSystemMonitorSliceState {
   readonly version: string;
   readonly schemaVersion: number;
@@ -165,6 +172,7 @@ export interface EngineSystemMonitorSliceState {
   readonly recentIncidents: ReadonlyArray<EngineSecurityIncidentSummary>;
   readonly recentIntents: ReadonlyArray<EngineLocalIntentSummary>;
   readonly recentNotices: ReadonlyArray<EngineLocalSyncNoticeSummary>;
+  readonly groupKeyRefusals: ReadonlyArray<EngineGroupKeyRefusalSummary>;
 }
 
 export interface EngineSliceParamsMap {

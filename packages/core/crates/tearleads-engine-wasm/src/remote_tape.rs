@@ -384,6 +384,7 @@ const SAVEPOINT_BEGIN_SQL: &str = "SAVEPOINT tearleads_remote_wf_step";
 const SAVEPOINT_ROLLBACK_SQL: &str = "ROLLBACK TO SAVEPOINT tearleads_remote_wf_step";
 const SAVEPOINT_RELEASE_SQL: &str = "RELEASE SAVEPOINT tearleads_remote_wf_step";
 
+#[inline(never)]
 fn exec_savepoint_sql<S: StoragePort + ?Sized>(
     storage: &mut S,
     sql: &'static str,
@@ -394,6 +395,12 @@ fn exec_savepoint_sql<S: StoragePort + ?Sized>(
             bindings: Vec::new(),
         })
         .map(|_| ())
+}
+
+#[inline(never)]
+fn abort_commit_savepoint<S: StoragePort + ?Sized>(storage: &mut S) {
+    let _ = exec_savepoint_sql(storage, SAVEPOINT_ROLLBACK_SQL);
+    let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
 }
 
 fn savepoint_error_outcome(err: &PortError) -> RemoteStepOutcome {
@@ -459,11 +466,17 @@ where
     F: FnOnce(&mut S) -> Result<T, SyncError>,
 {
     exec_savepoint_sql(storage, SAVEPOINT_BEGIN_SQL)?;
-    let result = f(storage)
-        .and_then(|value| Ok(exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL).map(|()| value)?));
-    if result.is_err() {
-        let _ = exec_savepoint_sql(storage, SAVEPOINT_ROLLBACK_SQL);
-        let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
+    match f(storage) {
+        Ok(value) => match exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL) {
+            Ok(()) => Ok(value),
+            Err(err) => {
+                abort_commit_savepoint(storage);
+                Err(err.into())
+            }
+        },
+        Err(err) => {
+            abort_commit_savepoint(storage);
+            Err(err)
+        }
     }
-    result
 }

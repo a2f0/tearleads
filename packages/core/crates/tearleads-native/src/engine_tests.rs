@@ -44,7 +44,10 @@ pub(super) fn take_bytes(ptr: u64, len: u64) -> Vec<u8> {
     out
 }
 
-fn call_proto<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
+pub(crate) fn call_proto<
+    Req: tearleads_proto::Message,
+    Resp: tearleads_proto::Message + Default,
+>(
     handle: u64,
     method: &str,
     req: &Req,
@@ -277,7 +280,7 @@ fn native_engine_persistent_encrypts_sqlite_and_disk_blobs_across_reopen() {
     let _ = fs::remove_dir_all(&root);
 }
 
-fn open_seeded_memory_handle(blob_key: &[u8; 32]) -> u64 {
+pub(crate) fn open_seeded_memory_handle(blob_key: &[u8; 32]) -> u64 {
     let handle = open_memory_handle();
     let _ = call_native_proto_ok(
         handle,

@@ -81,13 +81,7 @@ fn fail(failed_tries: &mut FailedTries, local_id: String, at_ms: u64) {
         container_id: ROOT_ID.to_owned(),
         frozen_seed: None,
     };
-    let err = SyncError::HttpStatus {
-        status: 503,
-        code: None,
-        message: "busy".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    };
+    let err = SyncError::http_status(503, None, "busy".to_owned(), None, None);
     failed_tries.note(&work, at_ms, &err);
 }
 

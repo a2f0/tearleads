@@ -1,5 +1,15 @@
 import type { BlobDownloadResponse } from "@tearleads/validators/operation";
+import {
+  BLOB_BYTES_ERROR_CODES,
+  type BlobBytesErrorCode,
+  type ReportMissingBlobBytesResponse,
+} from "@tearleads/validators/response";
 import type { BlobObjectReadStream } from "../../adapters/blobObjectStore";
+import { publishBestEffort } from "../../utils/publishBestEffort";
+import {
+  runClearBlobBytesMissingWorkflow,
+  runMarkBlobBytesMissingWorkflow,
+} from "../../workflows/blobs/missingBlobBytes";
 import { resolveRecoverableDocumentBlobAccess } from "../../workflows/blobs/recoverableAttachmentAccess";
 import {
   KeyingReadAccessError,
@@ -30,6 +40,7 @@ export class GetBlobError extends Error {
   constructor(
     message: string,
     readonly status: 403 | 404 | 409,
+    readonly code?: BlobBytesErrorCode | undefined,
   ) {
     super(message);
   }
@@ -80,16 +91,70 @@ async function loadRecoverableDocumentBlobRow(
   }
 }
 
+async function notifyMissingBlobBytes(
+  runtime: ApiServiceRuntime,
+  blobId: string,
+): Promise<void> {
+  try {
+    const notifications = await runMarkBlobBytesMissingWorkflow(
+      runtime.db,
+      blobId,
+    );
+    for (const notification of notifications) {
+      const containerPaths = Object.fromEntries(
+        Object.entries(notification.containerPaths).map(([id, path]) => [
+          id,
+          [...path],
+        ]),
+      );
+      await publishBestEffort(
+        runtime.eventPublisher.publish,
+        {
+          attachmentRepair: true,
+          containerIds: [...notification.containerIds],
+          containerPaths,
+          documentId: notification.documentId,
+          type: "document_update_created",
+        },
+        "missing blob repair wakeup",
+      );
+    }
+  } catch (error) {
+    console.error("Failed to record missing blob bytes wakeup", error);
+  }
+}
+
+async function clearMissingBlobBytesIfSet(
+  runtime: ApiServiceRuntime,
+  row: Pick<ReadableBlobRow, "blobId" | "bytesMissingAt">,
+): Promise<void> {
+  if (!row.bytesMissingAt) return;
+  try {
+    await runClearBlobBytesMissingWorkflow(runtime.db, row.blobId);
+  } catch (error) {
+    console.error("Failed to clear missing blob bytes marker", error);
+  }
+}
+
 async function loadBlobBytesForRow(
   runtime: ApiServiceRuntime,
   row: ReadableBlobRow,
+  options: { readonly notifyOnMissing?: boolean } = {},
 ): Promise<BlobBytesResponse> {
   const encryptedBytes = await runtime.blobObjectStore.getObjectStream(
     row.storageKey,
   );
   if (encryptedBytes === null) {
-    throw new GetBlobError("Blob bytes not found", 409);
+    if (options.notifyOnMissing !== false) {
+      await notifyMissingBlobBytes(runtime, row.blobId);
+    }
+    throw new GetBlobError(
+      "Blob bytes not found",
+      409,
+      BLOB_BYTES_ERROR_CODES.blobBytesMissing,
+    );
   }
+  await clearMissingBlobBytesIfSet(runtime, row);
 
   return {
     byteLength: row.byteLength,
@@ -128,6 +193,23 @@ export async function getBlobBytes(
   );
 }
 
+export async function reportMissingBlobBytes(
+  runtime: ApiServiceRuntime,
+  input: GetBlobInput,
+): Promise<ReportMissingBlobBytesResponse> {
+  const row = await loadReadableBlobRow(runtime, input);
+  const encryptedBytes = await runtime.blobObjectStore.getObjectStream(
+    row.storageKey,
+  );
+  if (encryptedBytes !== null) {
+    await encryptedBytes.cancel().catch(() => undefined);
+    await clearMissingBlobBytesIfSet(runtime, row);
+    return { blobId: row.blobId, bytesMissing: false };
+  }
+  await notifyMissingBlobBytes(runtime, row.blobId);
+  return { blobId: row.blobId, bytesMissing: true };
+}
+
 export async function getBlobDownload(
   runtime: ApiServiceRuntime,
   input: GetBlobInput,
@@ -146,6 +228,7 @@ export async function getRecoverableDocumentAttachmentBytes(
   return loadBlobBytesForRow(
     runtime,
     await loadRecoverableDocumentBlobRow(runtime, input),
+    { notifyOnMissing: false },
   );
 }
 

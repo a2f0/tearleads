@@ -44,7 +44,7 @@ afterEach(async () => {
 for (const seed of configuredSeeds()) {
   const steps = configuredSteps();
   test(`seeded chaos run converges with the access model (seed=${seed}, steps=${steps})`, async () => {
-    world = await World.create();
+    world = await World.create({ persistent: true });
     const result = await runSeededChaosSequence(world, seed, steps, cleanups);
     expect(result.transcript.length).toBeGreaterThanOrEqual(steps);
   }, 240_000);

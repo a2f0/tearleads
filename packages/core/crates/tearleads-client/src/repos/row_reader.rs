@@ -167,11 +167,7 @@ mod tests {
         assert!(!invoked.get());
         assert!(matches!(
             r.finish(()),
-            Err(RepoError::CorruptRow {
-                table: "items",
-                column: "bad_text",
-                ..
-            })
+            Err(RepoError::CorruptRow(row)) if row.table == "items" && row.column == "bad_text"
         ));
     }
 

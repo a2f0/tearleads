@@ -12,7 +12,8 @@ use tearleads_client::repos::document_runtime::{
     record_attachment_slots, restore_attachment_slots,
 };
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document,
+    BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE,
+    get_document, set_document_sync_failure,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
@@ -266,12 +267,27 @@ fn attachment_upload_403_verifies_fresh_projection_before_recording_refusal() {
             );
         } else {
             assert!(matches!(
-                out.result,
-                Err(SyncError::HttpStatus { status: 403, .. })
-            ));
+                out.result, Err(SyncError::HttpStatus(http)) if http.status == 403));
             assert_eq!(note.stored_reason(), None);
         }
     }
+}
+
+fn assert_upload_403_records_write_access_denied(
+    note: &mut Note,
+    blobs: &mut MemoryBlobStore,
+    write_proj: &Value,
+    read_proj: &Value,
+) {
+    let out = run_note_attach(note, blobs, &[write_proj, read_proj], true);
+    out.result.unwrap();
+    assert_eq!(out.init_posts, 1);
+    assert_eq!(out.proj_reads, 2);
+    assert!(out.attach_lists >= 1);
+    assert_eq!(
+        note.stored_reason().as_deref(),
+        Some(WRITE_ACCESS_DENIED_REFUSAL_CODE)
+    );
 }
 
 /// If a pre-upload write-access check from a cached read-only projection
@@ -284,15 +300,30 @@ fn pre_upload_cached_check_held_still_verifies_upload_403() {
     note.device
         .exec
         .insert_verified_doc_projection(DOC.to_owned(), read_proj.clone());
-    let out = run_note_attach(&mut note, &mut blobs, &[&write_proj, &read_proj], true);
-    out.result.unwrap();
-    assert_eq!(out.init_posts, 1);
-    assert_eq!(out.proj_reads, 2);
-    assert!(out.attach_lists >= 1);
-    assert_eq!(
-        note.stored_reason().as_deref(),
-        Some(WRITE_ACCESS_DENIED_REFUSAL_CODE)
+    assert_upload_403_records_write_access_denied(&mut note, &mut blobs, &write_proj, &read_proj);
+}
+
+#[test]
+fn blob_bytes_missing_is_overwritten_by_attachment_upload_403_write_access_denied() {
+    let (mut note, write_proj, read_proj, mut blobs) =
+        unfailed_attachment_note(b"own-bytes", b"remote-bytes");
+    let local_id = note.device.local_id;
+    let missing = DocumentSyncFailure::Failed {
+        code: Some(BLOB_BYTES_MISSING_REFUSAL_CODE.to_owned()),
+        message: "Blob bytes not found".to_owned(),
+        attempted_at: SIGNED_AT.to_owned(),
+    };
+    assert!(
+        set_document_sync_failure(
+            &mut note.device.storage,
+            "documents",
+            local_id,
+            &missing,
+            SIGNED_AT
+        )
+        .unwrap()
     );
+    assert_upload_403_records_write_access_denied(&mut note, &mut blobs, &write_proj, &read_proj);
 }
 
 fn append_slot_removal(storage: &mut NativeSqliteConnection, local_id: &str, slot_id: &str) {
@@ -410,3 +441,12 @@ fn remote_attachment_removal_on_read_only_note_prunes_slot_without_refusal() {
     assert_eq!(group_reads2, 0);
     assert_eq!(lists2, 0);
 }
+
+#[path = "step_attach_repair_tests.rs"]
+mod repair_tests;
+
+#[path = "step_attach_repair_durable_tests.rs"]
+mod repair_durable_tests;
+
+#[path = "step_attach_repair_access_tests.rs"]
+mod repair_access_tests;

@@ -197,11 +197,12 @@ The current fresh web profile registers automatically. For recovery into the
 second profile, wait for the explicit recovery-complete state before navigating
 away. Wait for the note and blob to arrive before downloading. For cleanup, move
 the test folder to Trash and use Delete Forever; wait for purge completion
-before closing its progress dialog. Account identities and system metadata may
-remain when the app has no account-deletion flow. Purged blobs also remain until
-the normal [GC grace period](../../sync/attachment-retention.md#retention-model)
-expires; report both residues without shortening retention or deleting objects
-directly.
+before closing its progress dialog, then permanently delete the disposable test
+identity through **Identity Manager → Delete Account** (or **Settings → Account
+→ Delete account**). Tombstoned public-key/audit residue remains for historical
+signature integrity and non-reuse, and purged blobs remain until the normal
+[GC grace period](../../sync/attachment-retention.md#retention-model) expires;
+report both residues without shortening retention or deleting objects directly.
 
 Verify old server sessions are refused where a safely held test token permits,
 and that production and staging point to different databases/blob buckets and

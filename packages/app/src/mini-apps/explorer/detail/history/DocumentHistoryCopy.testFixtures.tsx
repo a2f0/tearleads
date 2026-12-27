@@ -1,8 +1,14 @@
+import { expect } from "bun:test";
 import type {
   DocumentHistoryView,
   DocumentSummary,
 } from "@tearleads/client-sdk";
-import { fireEvent, type RenderResult, render } from "@testing-library/react";
+import {
+  fireEvent,
+  type RenderResult,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { useMemo } from "react";
 import { EXPLORER_LABELS } from "../../labels";
 import {
@@ -141,11 +147,58 @@ export function copyButton(view: MountedCopy) {
   });
 }
 
-export async function confirmCopy(view: MountedCopy) {
+export async function openCopyDialog(view: MountedCopy) {
   fireEvent.click(copyButton(view));
+  return view.findByRole("dialog", {
+    name: EXPLORER_LABELS.documentHistoryCopyTitle,
+  });
+}
+
+export async function confirmCopy(view: MountedCopy) {
+  await openCopyDialog(view);
   fireEvent.click(
     await view.findByRole("button", {
       name: EXPLORER_LABELS.documentHistoryCopyConfirm,
     }),
+  );
+}
+
+export async function expectConfirmationEscapeRestoresFocus(input: {
+  cancelLabel: string;
+  trigger: HTMLElement;
+  view: RenderResult;
+}) {
+  input.trigger.focus();
+  fireEvent.click(input.trigger);
+  const cancel = await input.view.findByRole("button", {
+    name: input.cancelLabel,
+  });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(input.view.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(input.trigger);
+}
+
+export async function expectConfirmationCancelClosesDialog(input: {
+  cancelLabel: string;
+  view: RenderResult;
+}) {
+  fireEvent.click(input.view.getByRole("button", { name: input.cancelLabel }));
+  await waitFor(() => expect(input.view.queryByRole("dialog")).toBeNull());
+}
+
+export async function expectNoticeClearedOnStopChange(input: {
+  index: number;
+  noticeText: string;
+  view: {
+    getByText: RenderResult["getByText"];
+    queryByText: RenderResult["queryByText"];
+    update: (next: { index: number }) => void;
+  };
+}) {
+  expect(input.view.getByText(input.noticeText)).toBeTruthy();
+  input.view.update({ index: input.index });
+  await waitFor(() =>
+    expect(input.view.queryByText(input.noticeText)).toBeNull(),
   );
 }

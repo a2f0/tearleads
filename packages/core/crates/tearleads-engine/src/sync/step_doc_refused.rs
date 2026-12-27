@@ -57,15 +57,16 @@ enum WriteAccess {
 /// verification/crypto tampering, storage errors, auth, or billing challenges.
 pub(super) fn is_unread_group_error(err: &SyncError) -> bool {
     match err {
-        SyncError::HttpStatus {
-            status: 401 | 402, ..
-        } => false,
-        SyncError::HttpStatus {
-            status: 403, code, ..
-        } if code.as_deref() == Some("organization_two_factor_required") => false,
+        SyncError::HttpStatus(http) if matches!(http.status, 401 | 402) => false,
+        SyncError::HttpStatus(http)
+            if http.status == 403
+                && http.code.as_deref() == Some("organization_two_factor_required") =>
+        {
+            false
+        }
         SyncError::Port(PortError::Network(_))
-        | SyncError::HttpStatus { .. }
-        | SyncError::PreparationExhausted { .. }
+        | SyncError::HttpStatus(_)
+        | SyncError::PreparationExhausted(_)
         | SyncError::AmbiguousPreparationOutcome(_) => true,
         _ => false,
     }
@@ -374,6 +375,11 @@ impl DocumentSyncStepMachine {
         deps: &mut StepRuntimeDeps<'_, P>,
         proj: &Value,
     ) -> Result<bool, SyncError> {
+        if get_document(deps.storage, &self.app_kind, &self.local_id)?
+            .is_some_and(|doc| doc.sync_failure.is_blob_bytes_missing())
+        {
+            return Ok(false);
+        }
         if self.outgoing != OutgoingWrites::Send
             && has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
         {

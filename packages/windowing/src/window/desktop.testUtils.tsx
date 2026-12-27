@@ -1,4 +1,11 @@
 import { fireEvent, type RenderResult, render } from "@testing-library/react";
+import {
+  type ComponentProps,
+  type ComponentType,
+  type ReactNode,
+  useEffect,
+  useState,
+} from "react";
 import { stubLayout } from "./layout.testUtils";
 import { Window } from "./Window";
 import {
@@ -8,8 +15,86 @@ import {
   WindowStateProvider,
 } from "./WindowStateProvider";
 
-// A desktop for geometry tests: buttons that drive the window state, the
-// windows themselves, and a probe that prints the committed geometry.
+export type TestWindowProps = Omit<ComponentProps<typeof Window>, "windowId">;
+
+export function RenderedWindows(windowProps: TestWindowProps) {
+  const { windows } = useWindowStateData();
+  return (
+    <>
+      {windows.map((entry) => (
+        <Window key={entry.id} {...windowProps} windowId={entry.id} />
+      ))}
+    </>
+  );
+}
+
+export interface WindowSeedSpec {
+  readonly content?: ComponentType | undefined;
+  readonly options?: WindowCreateOptions | undefined;
+  readonly title: string;
+  readonly x?: number | undefined;
+  readonly y?: number | undefined;
+}
+
+function SeededWindows({
+  specs,
+  windowProps,
+  wrapSurface,
+}: {
+  specs: ReadonlyArray<WindowSeedSpec>;
+  windowProps?: TestWindowProps | undefined;
+  wrapSurface?: ((children: ReactNode) => ReactNode) | undefined;
+}) {
+  const { create } = useWindowActions();
+
+  useEffect(() => {
+    for (const spec of specs) {
+      create(spec.title, spec.x ?? 0, spec.y ?? 0, spec.content, spec.options);
+    }
+  }, [create, specs]);
+
+  const rendered = <RenderedWindows {...windowProps} />;
+  return wrapSurface ? wrapSurface(rendered) : rendered;
+}
+
+export function renderSeededWindows(
+  specs: ReadonlyArray<WindowSeedSpec>,
+  options: {
+    windowProps?: TestWindowProps | undefined;
+    wrapSurface?: ((children: ReactNode) => ReactNode) | undefined;
+  } = {},
+): RenderResult {
+  return render(
+    <WindowStateProvider>
+      <SeededWindows
+        specs={specs}
+        windowProps={options.windowProps}
+        wrapSurface={options.wrapSurface}
+      />
+    </WindowStateProvider>,
+  );
+}
+
+export function renderSingleWindow(
+  title: string,
+  content?: ComponentType,
+  options?: {
+    createOptions?: WindowCreateOptions | undefined;
+    windowProps?: TestWindowProps | undefined;
+    wrapSurface?: ((children: ReactNode) => ReactNode) | undefined;
+  },
+): RenderResult {
+  return renderSeededWindows(
+    [{ content, options: options?.createOptions, title }],
+    {
+      windowProps: options?.windowProps,
+      wrapSurface: options?.wrapSurface,
+    },
+  );
+}
+
+// A desktop for geometry and accessibility tests: buttons that drive the window
+// state, the windows themselves, and a probe that prints the committed geometry.
 
 export function GeometryProbe() {
   const { windows } = useWindowStateData();
@@ -27,17 +112,30 @@ function NotesContent() {
   return <p>notes</p>;
 }
 
-export function DesktopHarness({ options }: { options: WindowCreateOptions }) {
+export function DesktopHarness({
+  content = NotesContent,
+  options,
+}: {
+  content?: ComponentType | undefined;
+  options: WindowCreateOptions;
+}) {
   const { windows } = useWindowStateData();
-  const { create, minimize, restore, setGeometry, toggleMaximize } =
-    useWindowActions();
+  const {
+    bringToFront,
+    create,
+    minimize,
+    restore,
+    setGeometry,
+    toggleMaximize,
+  } = useWindowActions();
+  const [desktopShown, setDesktopShown] = useState(true);
   const first = windows[0];
 
   return (
     <>
       <button
         type="button"
-        onClick={() => create("Notes", 0, 0, NotesContent, options)}
+        onClick={() => create("Notes", 0, 0, content, options)}
       >
         Open notes
       </button>
@@ -79,24 +177,29 @@ export function DesktopHarness({ options }: { options: WindowCreateOptions }) {
       >
         Move notes
       </button>
-      <div data-testid="surface">
-        {windows.map((entry) => (
-          <Window key={entry.id} windowId={entry.id} />
-        ))}
-      </div>
+      <button type="button" onClick={() => setDesktopShown((shown) => !shown)}>
+        Toggle desktop
+      </button>
+      <button type="button" onClick={() => first && bringToFront(first.id)}>
+        Raise first notes
+      </button>
+      <div data-testid="surface">{desktopShown && <RenderedWindows />}</div>
     </>
   );
 }
 
 // The surface gets its size before the window opens, so the window's first
 // layout clamps against it.
-export function renderDesktop(options: WindowCreateOptions = {}): {
+export function renderDesktop(
+  options: WindowCreateOptions = {},
+  content?: ComponentType,
+): {
   view: RenderResult;
   windowRoot: HTMLElement;
 } {
   const view = render(
     <WindowStateProvider>
-      <DesktopHarness options={options} />
+      <DesktopHarness content={content} options={options} />
       <GeometryProbe />
     </WindowStateProvider>,
   );

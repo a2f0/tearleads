@@ -45,7 +45,9 @@ test("a writer sends a restore-lost edit again with its next edit", async () => 
 // Alice's operations. If Alice's device is gone, Bob never writes again.
 test("gap (#3625): a restore-lost edit blocks other writers until its writer edits again", async () => {
   world = await World.create();
-  const { alice, bob, document, bobDevice } = await sharedFolder(world);
+  const { alice, bob, document, bobDevice } = await sharedFolder(world, {
+    persistentAlice: true,
+  });
   const backup = await snapshotDatabase();
   await world.editDocument(alice, document, "seed\nlost\n");
   expect(await readText(bobDevice, world.documentRef(document))).toBe(

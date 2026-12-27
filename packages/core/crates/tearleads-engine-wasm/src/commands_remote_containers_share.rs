@@ -94,13 +94,17 @@ pub(crate) fn share_with_person<H: EngineHostCallbacks>(
     else {
         return Err(SyncError::protocol("expected a share with a person"));
     };
-    let person = ports.newest_key_of(user_id, now_iso)?;
+    let org_id = spec.author.loaded()?.organization_id.as_str();
+    let person = ports.newest_key_of_in(Some(org_id), user_id, now_iso)?;
     let (answer, mut slices) =
         ports.change_current_folder(container_id, now_iso, |ports, folder| {
             if access_by_name(folder, "user", user_id) == Some(access_level) {
                 return Ok(already_so());
             }
-            let user = ports.exec.user_targets().get(user_id).cloned();
+            let user = ports
+                .exec
+                .user_target_for_org(Some(org_id), user_id)
+                .cloned();
             let user = user.as_ref().unwrap_or(&person);
             let renewed =
                 match ports.folder_for_share(container_id, folder, user, access_level, now_iso)? {

@@ -53,10 +53,10 @@ impl SessionContext {
     /// Returns [`SyncError::SessionActorChanged`] if `renewed.user_id != self.user_id`.
     pub fn apply_renewal(&mut self, renewed: Self) -> Result<(), SyncError> {
         if renewed.user_id != self.user_id {
-            return Err(SyncError::SessionActorChanged {
-                expected_user_id: self.user_id.clone(),
-                actual_user_id: renewed.user_id,
-            });
+            return Err(SyncError::session_actor_changed(
+                self.user_id.clone(),
+                renewed.user_id,
+            ));
         }
         *self = renewed;
         Ok(())

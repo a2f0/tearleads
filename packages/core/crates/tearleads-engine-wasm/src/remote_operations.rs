@@ -194,27 +194,27 @@ remote_operations! {
 impl AuthWorkflowSpec {
     pub(crate) const fn operation(&self) -> AuthOperation {
         match self {
-            Self::Login { .. } => AuthOperation::Login,
+            Self::Login(_) => AuthOperation::Login,
             Self::Logout => AuthOperation::Logout,
             Self::StartDevicePairing { .. } => AuthOperation::StartDevicePairing,
             Self::PollDevicePairingStatus { .. } => AuthOperation::PollDevicePairingStatus,
             Self::CancelDevicePairing { .. } => AuthOperation::CancelDevicePairing,
             Self::ExportPairingSession { .. } => AuthOperation::ExportPairingSession,
-            Self::FinishDevicePairing { .. } => AuthOperation::FinishDevicePairing,
+            Self::FinishDevicePairing(_) => AuthOperation::FinishDevicePairing,
             Self::InspectDevicePairing { .. } => AuthOperation::InspectDevicePairing,
-            Self::ApproveDevicePairing { .. } => AuthOperation::ApproveDevicePairing,
-            Self::RecoverWithSeedPhrase { .. } => AuthOperation::RecoverWithSeedPhrase,
-            Self::Register { .. } => AuthOperation::Register,
-            Self::EnrollDevice { .. } => AuthOperation::EnrollDevice,
-            Self::ListDevices { .. } => AuthOperation::ListDevices,
-            Self::UpdateDeviceField { update, .. } => match update {
+            Self::ApproveDevicePairing(_) => AuthOperation::ApproveDevicePairing,
+            Self::RecoverWithSeedPhrase(_) => AuthOperation::RecoverWithSeedPhrase,
+            Self::Register(_) => AuthOperation::Register,
+            Self::EnrollDevice(_) => AuthOperation::EnrollDevice,
+            Self::ListDevices(_) => AuthOperation::ListDevices,
+            Self::UpdateDeviceField(spec) => match &spec.update {
                 DeviceFieldUpdate::Label(_) => AuthOperation::RenameDevice,
                 DeviceFieldUpdate::Descriptor(_) => AuthOperation::UpdateDeviceDescriptor,
             },
-            Self::RemoveDevice { .. } => AuthOperation::RemoveDevice,
+            Self::RemoveDevice(_) => AuthOperation::RemoveDevice,
             Self::TwoFactorStatus => AuthOperation::TwoFactorStatus,
             Self::TwoFactorSetup { .. } => AuthOperation::TwoFactorSetup,
-            Self::TwoFactorEnable { .. } => AuthOperation::TwoFactorEnable,
+            Self::TwoFactorEnable(_) => AuthOperation::TwoFactorEnable,
             Self::TwoFactorDisable { .. } => AuthOperation::TwoFactorDisable,
             Self::TwoFactorRegenerateRecoveryCodes { .. } => {
                 AuthOperation::TwoFactorRegenerateRecoveryCodes
@@ -230,12 +230,12 @@ impl OrgWorkflowSpec {
         match self {
             Self::SyncDataUsage { .. } => OrgOperation::SyncDataUsage,
             Self::ListPendingBlobDeletions { .. } => OrgOperation::ListPendingBlobDeletions,
-            Self::PolicyJournalRecover { .. } => OrgOperation::PolicyJournalRecover,
+            Self::PolicyJournalRecover(_) => OrgOperation::PolicyJournalRecover,
             Self::FinalizeOrganizationReplacement { .. } => OrgOperation::CreateOrganization,
             #[cfg(feature = "billing")]
             Self::CompleteNativeSubscriptionRestore { .. } => OrgOperation::CreateOrganization,
-            Self::ProvisionOrganization { .. } => OrgOperation::ProvisionOrganization,
-            Self::LeaveOrganization { .. } => OrgOperation::LeaveOrganization,
+            Self::ProvisionOrganization(_) => OrgOperation::ProvisionOrganization,
+            Self::LeaveOrganization(_) => OrgOperation::LeaveOrganization,
             Self::ListUserOrganizations => OrgOperation::ListUserOrganizations,
             Self::UpdateOrganizationMembership { .. } => OrgOperation::UpdateOrganizationMembership,
             Self::GroupCommit(spec) => match &spec.change {
@@ -254,7 +254,7 @@ impl OrgWorkflowSpec {
             Self::UpdateRosterEntry { .. } => OrgOperation::UpdateRosterEntry,
             Self::SetRosterTwoFactorRequired { .. } => OrgOperation::SetRosterTwoFactorRequired,
             Self::LoadPolicyHistoryPage(_) => OrgOperation::LoadPolicyHistoryPage,
-            Self::ImportVerifiedUser { .. } => OrgOperation::ImportVerifiedUser,
+            Self::ImportVerifiedUser(_) => OrgOperation::ImportVerifiedUser,
             Self::FlushPersonalOrgRotation(_) => OrgOperation::FlushPersonalOrgRotation,
         }
     }

@@ -60,17 +60,22 @@ async function createAliceDocumentFixture() {
   });
 }
 
-test("GET /blobs/:blobId/bytes streams committed encrypted blob bytes", async () => {
+async function createBoundAliceBlob(input: {
+  readonly encryptedBytes: string;
+  readonly slotId: string;
+  readonly uploadToStore: boolean;
+}) {
   const createdDocument = await createAliceDocumentFixture();
   const documentId = String(createdDocument.id ?? "");
-  const stagedBlobInput = await createStagedBlobInput("streamed-image-bytes");
+  const stagedBlobInput = await createStagedBlobInput(input.encryptedBytes);
   const storageKey = `organizations/${await getDefaultOrganizationId(alice.userId)}/blob-stages/${crypto.randomUUID()}`;
-  await uploadBlobObject(
-    getDefaultApiServiceRuntime().blobObjectStore,
-    storageKey,
-    stagedBlobInput.encryptedBytes,
-  );
-
+  if (input.uploadToStore) {
+    await uploadBlobObject(
+      getDefaultApiServiceRuntime().blobObjectStore,
+      storageKey,
+      stagedBlobInput.encryptedBytes,
+    );
+  }
   const [blob] = await db
     .insert(blobs)
     .values({
@@ -83,13 +88,20 @@ test("GET /blobs/:blobId/bytes streams committed encrypted blob bytes", async ()
   await db.insert(attachmentBindings).values({
     blobId: blob.id,
     documentId,
+    slotId: input.slotId,
+  });
+  return { blob, stagedBlobInput };
+}
+
+test("GET /blobs/:blobId/bytes streams committed encrypted blob bytes", async () => {
+  const { blob, stagedBlobInput } = await createBoundAliceBlob({
+    encryptedBytes: "streamed-image-bytes",
     slotId: "slot_streamed_image",
+    uploadToStore: true,
   });
 
   const blobResponse = await routeApp.request(`/blobs/${blob.id}/bytes`, {
-    headers: {
-      Authorization: `Bearer ${alice.token}`,
-    },
+    headers: { Authorization: `Bearer ${alice.token}` },
     method: "GET",
   });
 
@@ -113,6 +125,38 @@ test("GET /blobs/:blobId/bytes streams committed encrypted blob bytes", async ()
   expect(exposedHeaders).toContain("x-tearleads-blob-byte-length");
   expect(exposedHeaders).toContain("x-tearleads-blob-sha256");
   expect(await blobResponse.text()).toBe(stagedBlobInput.encryptedBytes);
+});
+
+test("GET /blobs/:blobId/bytes returns 409 blob_bytes_missing when stored bytes are gone", async () => {
+  const { blob } = await createBoundAliceBlob({
+    encryptedBytes: "missing-object-bytes",
+    slotId: "slot_missing_bytes",
+    uploadToStore: false,
+  });
+
+  const blobResponse = await routeApp.request(`/blobs/${blob.id}/bytes`, {
+    headers: { Authorization: `Bearer ${alice.token}` },
+    method: "GET",
+  });
+
+  expect(blobResponse.status).toBe(409);
+  expect(await blobResponse.json()).toEqual({
+    code: "blob_bytes_missing",
+    error: "Blob bytes not found",
+  });
+
+  const reportResponse = await routeApp.request(
+    `/blobs/${blob.id}/report-missing`,
+    {
+      headers: { Authorization: `Bearer ${alice.token}` },
+      method: "POST",
+    },
+  );
+  expect(reportResponse.status).toBe(200);
+  expect(await reportResponse.json()).toEqual({
+    blobId: blob.id,
+    bytesMissing: true,
+  });
 });
 
 test("GET /blobs/:blobId/bytes rejects malformed blob ids", async () => {

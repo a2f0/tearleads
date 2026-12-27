@@ -342,7 +342,7 @@ fn known_newer_keys<S: StoragePort + ?Sized>(
                 continue;
             };
             let mut current = executor
-                .trusted_user_chain(user_id)
+                .trusted_user_chain_for_org(Some(organization_id), user_id)
                 .map(|chain| f64_to_u64(chain.head_key_epoch))
                 .transpose()?
                 .unwrap_or(0);

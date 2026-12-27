@@ -110,10 +110,10 @@ test("document sync completion emits only on a syncing-to-idle transition", () =
   unsubscribe();
 });
 
-type QueuedUpdates = Extract<
+type EngineSyncState = Extract<
   EngineClientCommandResult,
-  { kind: "pendingWrites" }
->["result"]["queuedUpdates"];
+  { kind: "documentSyncState" }
+>["state"];
 
 type LoadedDocument = NonNullable<
   Extract<EngineClientCommandResult, { kind: "documentSummary" }>["document"]
@@ -127,9 +127,20 @@ const NOTE = {
   title: "Note",
 };
 
+const SYNCED_STATE: EngineSyncState = {
+  category: null,
+  lastError: null,
+  pendingAttachmentBytes: 0,
+  pendingAttachmentCount: 0,
+  pendingUpdateCount: 0,
+  refusalCode: null,
+  status: "synced",
+  syncFailureAttemptedAt: null,
+};
+
 function makeClient(
   documentId: string | null,
-  queuedUpdates: QueuedUpdates = [],
+  syncState: EngineSyncState = SYNCED_STATE,
   dispatchedMethods: string[] = [],
   signedState: Pick<LoadedDocument, "accessStateHash" | "security"> = {
     accessStateHash: null,
@@ -153,21 +164,8 @@ function makeClient(
           kind: "documentSummary",
         };
       }
-      if (command.method === "listPendingWrites") {
-        return {
-          kind: "pendingWrites",
-          result: {
-            heldPlaces: [],
-            localIntents: [],
-            orphanedDocumentCount: 0,
-            orphanedDocumentIds: [],
-            pendingAttachments: [],
-            queuedUpdates,
-            retainedRecoveryFolderCount: 0,
-            retainedRecoveryFolderIds: [],
-            totalCount: 0,
-          },
-        };
+      if (command.method === "loadDocumentSyncState") {
+        return { kind: "documentSyncState", state: syncState };
       }
       if (command.method === "listBlobInfo") {
         return {
@@ -189,7 +187,7 @@ function makeClient(
 test("loadEngineLocalDocumentInfo reports voidUpdateCount for synced docs and skips lookup for local-only docs", async () => {
   const dispatchedMethods: string[] = [];
   const synced = await loadEngineLocalDocumentInfo(
-    makeClient("srv-doc-1", [], dispatchedMethods),
+    makeClient("srv-doc-1", SYNCED_STATE, dispatchedMethods),
     "loc-1",
   );
   expect(synced.local.voidUpdateCount).toBe(2);
@@ -197,7 +195,7 @@ test("loadEngineLocalDocumentInfo reports voidUpdateCount for synced docs and sk
 
   dispatchedMethods.length = 0;
   const localOnly = await loadEngineLocalDocumentInfo(
-    makeClient(null, [], dispatchedMethods),
+    makeClient(null, SYNCED_STATE, dispatchedMethods),
     "loc-1",
   );
   expect(localOnly.local.voidUpdateCount).toBe(0);
@@ -210,17 +208,15 @@ test("a document's info says when its text was last refused", async () => {
     syncFailureCode: "write_access_denied",
     syncFailureMessage: "Write access was lost",
   };
-  const queued: QueuedUpdates[number] = {
-    ...NOTE,
-    ...refusal,
-    appKind: "documents",
-    documentId: "srv-doc-1",
-    lastTry: null,
-    newestCreatedAt: "2026-12-21T00:00:00.000Z",
-    oldestCreatedAt: "2026-12-21T00:00:00.000Z",
-    updateCount: 1,
-  };
-  const client = makeClient("srv-doc-1", [queued]);
+  const client = makeClient("srv-doc-1", {
+    ...SYNCED_STATE,
+    category: "access-lost",
+    lastError: refusal.syncFailureMessage,
+    pendingUpdateCount: 1,
+    refusalCode: refusal.syncFailureCode,
+    status: "blocked",
+    syncFailureAttemptedAt: refusal.syncFailureAttemptedAt,
+  });
   const { local } = await loadEngineLocalDocumentInfo(client, "loc-1");
   expect(local).toMatchObject(refusal);
 
@@ -238,7 +234,7 @@ test("a document's info holds the security values that the engine sent", async (
     peerPreemptionCount: 2,
   };
   const known = await loadEngineLocalDocumentInfo(
-    makeClient("srv-doc-1", [], [], {
+    makeClient("srv-doc-1", SYNCED_STATE, [], {
       accessStateHash: "state-hash",
       security,
     }),

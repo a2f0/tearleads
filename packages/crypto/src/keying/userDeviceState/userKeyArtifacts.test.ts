@@ -1,14 +1,12 @@
 import { expect, test } from "bun:test";
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes } from "@tearleads/encoding";
 import {
   MAX_USER_DEVICE_LABEL_BYTES,
   MAX_USER_DEVICES,
 } from "@tearleads/validators/util";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { KeyingVerificationError } from "../index";
-import { advanceUserDeviceChain } from "./userDeviceChain";
 import { openUserDeviceLabel, sealUserDeviceLabel } from "./userDeviceLabel";
-import { signUserDeviceState } from "./userDeviceState";
 import {
   createRotatedUserDeviceChain,
   createUserDevices,
@@ -17,6 +15,10 @@ import {
   refusalCodeOf,
 } from "./userDeviceState.testFixtures";
 import { verifyUserDeviceStateBundle } from "./userDeviceStateBundle";
+import {
+  createRotatedDeviceFieldScenario,
+  defaceDeviceFieldAndRevokeWriter,
+} from "./userDeviceStateScenario.testFixtures";
 import {
   computeUserKeyEnvelopesHash,
   normalizeUserKeyEnvelopes,
@@ -233,36 +235,34 @@ test("a bundle's envelopes must cover exactly the active devices", async () => {
 });
 
 test("a rotation re-seals device labels under the new key epoch", async () => {
-  const { chain, laptop, previous, rotated } =
-    await createRotatedUserDeviceChain();
-  const labelOf = (progress: typeof previous) =>
-    progress.head.devices.find((device) => device.deviceId === laptop.deviceId)
-      ?.encryptedLabel ?? "";
+  const {
+    chain,
+    laptop,
+    previousValue: prevLabel,
+    rotatedValue: rotatedLabel,
+    secretForEpoch,
+  } = await createRotatedDeviceFieldScenario("encryptedLabel");
   const open = (
     encryptedLabel: string,
     epoch: number,
     deviceId = laptop.deviceId,
   ) =>
     openUserDeviceLabel({
-      secret: chain.secrets[epoch - 1] ?? new Uint8Array(),
+      secret: secretForEpoch(epoch),
       userId: chain.identity.userId,
       deviceId,
       encryptedLabel,
     });
   const label = `device ${laptop.deviceId.slice(0, 8)}`;
 
-  expect(labelOf(rotated.progress)).not.toBe(labelOf(previous));
-  expect(await open(labelOf(previous), 1)).toBe(label);
-  expect(await open(labelOf(rotated.progress), 2)).toBe(label);
+  expect(rotatedLabel).not.toBe(prevLabel);
+  expect(await open(prevLabel, 1)).toBe(label);
+  expect(await open(rotatedLabel, 2)).toBe(label);
   // The old epoch cannot read the new label, nor one device another's.
-  expect(await refusalCodeOf(open(labelOf(rotated.progress), 1))).toBe(
+  expect(await refusalCodeOf(open(rotatedLabel, 1))).toBe("hash_mismatch");
+  expect(await refusalCodeOf(open(rotatedLabel, 2, crypto.randomUUID()))).toBe(
     "hash_mismatch",
   );
-  expect(
-    await refusalCodeOf(
-      open(labelOf(rotated.progress), 2, crypto.randomUUID()),
-    ),
-  ).toBe("hash_mismatch");
   expect(await refusalCodeOf(open("not a sealed label", 2))).toBe(
     "invalid_shape",
   );
@@ -272,7 +272,7 @@ test("a rotation re-seals device labels under the new key epoch", async () => {
         secret: new Uint8Array(8),
         userId: chain.identity.userId,
         deviceId: laptop.deviceId,
-        encryptedLabel: labelOf(rotated.progress),
+        encryptedLabel: rotatedLabel,
       }),
     ),
   ).toBe("invalid_shape");
@@ -294,42 +294,10 @@ test("a rotation re-seals device labels under the new key epoch", async () => {
 });
 
 test("a label that does not open cannot block removing its writer", async () => {
-  const { chain, laptop, phone, rotated } =
-    await createRotatedUserDeviceChain();
-  const { head } = rotated.progress;
   // The phone, compromised, overwrites the laptop's label with bytes of a
   // valid shape that open under no key.
-  const garbage = bytesToBase64(crypto.getRandomValues(new Uint8Array(40)));
-  const defaced = await signUserDeviceState(
-    {
-      ...head,
-      version: head.version + 1,
-      prevStateHash: rotated.progress.stateHashes.at(-1) ?? null,
-      devices: head.devices.map((device) =>
-        device.deviceId === laptop.deviceId
-          ? { ...device, encryptedLabel: garbage }
-          : device,
-      ),
-      signerDeviceId: phone.deviceId,
-      signerKeyFingerprint:
-        head.devices.find((device) => device.deviceId === phone.deviceId)
-          ?.signingKeyFingerprint ?? "",
-    },
-    phone.signingKeyPair.signingPrivateKey,
-  );
-  const accepted = await advanceUserDeviceChain({
-    identity: chain.identity,
-    progress: rotated.progress,
-    link: {
-      state: defaced,
-      addedDeviceKeys: [],
-      userEncryptionPublicKey: null,
-    },
-  });
-  if (!accepted.ok) throw accepted.error;
-  chain.progress = accepted.value;
-
-  const revoked = await chain.apply({ remove: [phone], signer: laptop });
+  const { laptop, revoked } =
+    await defaceDeviceFieldAndRevokeWriter("encryptedLabel");
   expect(revoked.progress.head.devices).toEqual([
     expect.objectContaining({
       deviceId: laptop.deviceId,

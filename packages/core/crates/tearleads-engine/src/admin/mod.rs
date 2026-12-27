@@ -128,4 +128,4 @@ pub(crate) mod shared_org_rotation_members;
 mod shared_org_rotation_policies;
 pub mod shared_org_rotation_refusals;
 mod shared_org_rotation_served_folder;
-mod wire;
+pub(crate) mod wire;

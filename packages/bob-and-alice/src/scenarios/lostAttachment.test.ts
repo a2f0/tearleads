@@ -6,10 +6,13 @@ import {
   readAttachmentText,
 } from "../harness/attachments";
 import type { Device } from "../harness/device";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 import { originalDevice } from "../harness/worldTypes";
+
+keepPersistentDeviceBacking("restarts a device to verify attachment recovery");
 
 let world: World | null = null;
 afterEach(() => {

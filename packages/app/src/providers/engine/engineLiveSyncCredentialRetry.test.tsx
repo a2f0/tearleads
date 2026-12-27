@@ -62,7 +62,11 @@ test("credentials that the engine could not take are sent again", async () => {
   );
   expect(refused).toHaveLength(2);
   await settle();
-  expect(sentCommands).toHaveLength(2);
+  expect(sentCommands.map(({ method }) => method)).toEqual([
+    "syncStart",
+    "openIdentity",
+    "syncInstallCredentials",
+  ]);
   expect(removedReports()).toBe(0);
 });
 
@@ -101,4 +105,67 @@ test("the page's own key is never offered while the device cannot be read", asyn
       method: "syncInstallCredentials",
     }),
   );
+});
+
+test("rerendering with cloned key arrays mid-install still installs credentials and retries failures", async () => {
+  const openStarted = Promise.withResolvers<void>();
+  const releaseOpen = Promise.withResolvers<void>();
+  const fixture = makeLiveSyncFixture({ startRetryBaseDelayMs: 5 });
+  const { engineClient } = fixture.baseInput;
+  if (!engineClient) throw new Error("the fixture has no engine");
+  let failOnce = true;
+  const input = {
+    ...fixture.baseInput,
+    engineClient: {
+      ...engineClient,
+      dispatch: async (command: EngineClientCommand) => {
+        if (command.method === "openIdentity") {
+          openStarted.resolve();
+          await releaseOpen.promise;
+          return engineClient.dispatch(command);
+        }
+        if (command.method === "syncInstallCredentials" && failOnce) {
+          failOnce = false;
+          throw new Error(UNREADABLE);
+        }
+        return engineClient.dispatch(command);
+      },
+    },
+  };
+  const view = render(<LiveSyncHarness input={input} />);
+  await openStarted.promise;
+
+  // Republish the exact same identity with cloned key arrays while openIdentity is in flight.
+  view.rerender(
+    <LiveSyncHarness
+      input={{
+        ...input,
+        crypto: {
+          encapsulationKeyPair: {
+            ...fixture.kemKeyPair,
+            publicKey: fixture.kemKeyPair.publicKey.slice(),
+            secretKey: fixture.kemKeyPair.secretKey.slice(),
+          },
+          signingFingerprint: fixture.signingFingerprint,
+          signingKeyPair: {
+            ...fixture.signingKeyPair,
+            signingPrivateKey: fixture.signingKeyPair.signingPrivateKey.slice(),
+            signingPublicKey: fixture.signingKeyPair.signingPublicKey.slice(),
+          },
+          userEncryptionSecretKeys: [fixture.kemKeyPair.secretKey.slice()],
+        },
+      }}
+    />,
+  );
+  releaseOpen.resolve();
+
+  await waitFor(() =>
+    expect(fixture.dispatched.map(({ method }) => method)).toEqual([
+      "syncStart",
+      "openIdentity",
+      "syncInstallCredentials",
+    ]),
+  );
+  expect(failOnce).toBe(false);
+  view.unmount();
 });

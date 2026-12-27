@@ -307,4 +307,55 @@ describe("syncInstallCredentials wipes the secret keys once the engine has read 
       });
     }
   }
+
+  test("open-root syncInstallCredentials carries zero secrets and fails closed after closeIdentity", () => {
+    const transport = createNativeCoreTransport();
+    const pqc = createPqcClient(transport);
+    const sign = pqc.mlDsa87Keygen({ seed: new Uint8Array(32).fill(0x71) });
+    const kem = pqc.mlKem1024Keygen({ seed: new Uint8Array(64).fill(0x72) });
+    const engine = openNativeMemoryEngine();
+    try {
+      engine.migrateSchema();
+      engine.syncInit({
+        apiOrigin: "https://api.example",
+        deviceId: "dev-open-root",
+        userId: "alice",
+      });
+      engine.syncSetSession({
+        issuedAtMs: 1_775_044_800_000,
+        token: "tok-open-root",
+        userId: "alice",
+      });
+      const opened = engine.openIdentity({
+        encapsulationPublicKey: kem.publicKey,
+        encapsulationSecretKey: kem.secretKey,
+        signingPublicKey: sign.publicKey,
+        signingSecretKey: sign.secretKey,
+      });
+      const openCreds = {
+        author: {
+          organizationId: "org-open-root",
+          rootSigningKeyFingerprint: opened.signingFingerprint,
+          signerDeviceId: "dev-open-root",
+          signerUserId: "alice",
+          useOpenRootIdentity: true as const,
+        },
+        callerKeys: {
+          rootSigningKeyFingerprint: opened.signingFingerprint,
+          useOpenRootIdentity: true,
+        },
+      };
+      const built = buildSyncInstallCredentialsRequest(openCreds, "seed-1");
+      expect(built.secrets).toHaveLength(0);
+      expect(
+        engine.syncInstallCredentials(openCreds).credentialsInstalled,
+      ).toBe(true);
+      engine.closeIdentity();
+      expect(() => engine.syncInstallCredentials(openCreds)).toThrow(
+        /open root identity/i,
+      );
+    } finally {
+      engine.close();
+    }
+  });
 });

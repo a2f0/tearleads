@@ -19,8 +19,8 @@ use tearleads_proto::engine::v1::{
     ListDownloadHistoryResponse, ListItemWindowRequest, ListItemWindowResponse,
     ListPendingDownloadsRequest, ListPendingDownloadsResponse, ListPendingWritesRequest,
     ListPendingWritesResponse, LoadDocumentSummaryRequest, LoadDocumentSummaryResponse,
-    QueryCalendarRequest, QueryCalendarResponse, QueryScopeKind, SearchDocumentsRequest,
-    SearchDocumentsResponse,
+    LoadDocumentSyncStateRequest, LoadDocumentSyncStateResponse, QueryCalendarRequest,
+    QueryCalendarResponse, QueryScopeKind, SearchDocumentsRequest, SearchDocumentsResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -36,7 +36,9 @@ use crate::commands_document_digests::{digest_document_folders, digest_documents
 use crate::commands_document_summaries::with_security;
 use crate::commands_held_places::confirm_held_place_proto;
 use crate::commands_item_window::list_item_window_proto;
-use crate::commands_pending_writes::list_pending_writes_core;
+use crate::commands_pending_writes::view::{
+    list_pending_writes_proto, load_document_sync_state_proto,
+};
 use crate::commands_queries::{
     ListAllDocumentsCoreInput, encode_rich_document_summaries_proto, find_document_summary_core,
     list_all_documents_core, load_document_summary_core,
@@ -54,11 +56,10 @@ use crate::proto_queries_encode::{
     decode_list_all_documents_sort, decode_opt_offset, decode_opt_string_list,
     decode_scope_filter_proto, decode_search_item_kinds, decode_search_sort,
     encode_calendar_item_proto, encode_calendar_source_proto, encode_completed_download_proto,
-    encode_identity_candidate_proto, encode_pending_download_proto, encode_pending_writes_proto,
+    encode_identity_candidate_proto, encode_pending_download_proto,
     encode_search_documents_response,
 };
 use crate::read_transaction::ReadTransaction;
-use crate::sync_intent_eligible::name_leavers;
 
 impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
     fn encode_summary(
@@ -375,24 +376,14 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         &mut self,
         request: ListPendingWritesRequest,
     ) -> Result<ListPendingWritesResponse, Self::Error> {
-        let limit = validate_opt_limit(request.limit, "limit", 500, 2000)?;
-        let mut res =
-            list_pending_writes_core(self.host, limit).map_err(EngineProtoError::from_cmd_err)?;
-        let mut leavers_error = None;
-        if let Some(sync) = self.state.sync.as_ref() {
-            sync.name_failed_tries(&mut res);
-            let mut storage = HostStoragePort::new(self.host);
-            // Keep the list usable if computing folder-move leavers fails, and return the
-            // error so the caller logs it (sync never reads leaver names and skips leaver
-            // resolution when every folder move is waiting for a new folder).
-            if request.with_leavers
-                && let Err(err) = name_leavers(&sync.engine, &mut storage, &mut res)
-            {
-                res.intent_leavers.clear();
-                leavers_error = Some(err.to_string());
-            }
-        }
-        Ok(encode_pending_writes_proto(res, leavers_error))
+        list_pending_writes_proto(self.host, self.state, request)
+    }
+
+    fn load_document_sync_state(
+        &mut self,
+        request: LoadDocumentSyncStateRequest,
+    ) -> Result<LoadDocumentSyncStateResponse, Self::Error> {
+        load_document_sync_state_proto(self.host, &request)
     }
 
     fn list_pending_downloads(

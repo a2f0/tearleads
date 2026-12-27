@@ -5,9 +5,13 @@ import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
+  captureOpenRootIdentityBinding,
+  type OpenRootIdentityBinding,
+} from "../auth/engineOpenIdentity";
+import {
   buildSyncCredentialsPayload,
   resolveCanonicalApiOrigin,
-  resolveEncryptionSecretKeys,
+  resolveLiveSyncCallerKeys,
   type SyncInstallCredentialsPayload,
 } from "../engineLiveSyncCredentials";
 import {
@@ -27,6 +31,7 @@ export interface OrgMutationEnv {
   readonly client: EngineClient;
   readonly credentials: SyncInstallCredentialsPayload;
   readonly journalScope: EnginePolicyJournalScope;
+  readonly openRoot: OpenRootIdentityBinding;
   readonly organizationId: string;
   readonly readModelCursor: string | undefined;
   readonly tearleads: Tearleads;
@@ -68,6 +73,7 @@ export async function prepareOrgMutationEnv(
   tearleads: Tearleads,
   apiBaseUrl: string,
 ): Promise<OrgMutationEnv> {
+  const openRoot = captureOpenRootIdentityBinding(tearleads);
   const reader = await resolvePolicyReader({ apiBaseUrl, client, tearleads });
   const identityTrustDomain = resolveCanonicalApiOrigin(apiBaseUrl);
   if (!reader || !identityTrustDomain) {
@@ -75,8 +81,13 @@ export async function prepareOrgMutationEnv(
   }
   const { organizationId, runtime, signer, userId } = reader;
   await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
+  const callerKeys = resolveLiveSyncCallerKeys(
+    runtime.crypto,
+    openRoot.identity.signingFingerprint,
+  );
   const credentials = await buildSyncCredentialsPayload({
-    encryptionKeys: resolveEncryptionSecretKeys(runtime.crypto),
+    encryptionKeys: callerKeys.extraEncryptionKeys,
+    openRootSigningFingerprint: callerKeys.openRootSigningFingerprint,
     organizationId,
     signer: signer.credentials,
     userId,
@@ -100,6 +111,7 @@ export async function prepareOrgMutationEnv(
     client,
     credentials,
     journalScope,
+    openRoot,
     organizationId,
     readModelCursor,
     tearleads,

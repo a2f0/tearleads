@@ -131,9 +131,7 @@ fn a_group_is_read_again_a_few_times_at_most() {
     assert_eq!(endless.cited(), [3, 4, 4]);
     assert!(
         matches!(
-            &endless.result,
-            Err(SyncError::HttpStatus { status: 409, .. })
-        ),
+            &endless.result, Err(SyncError::HttpStatus(http)) if http.status == 409),
         "{:?}",
         endless.result
     );

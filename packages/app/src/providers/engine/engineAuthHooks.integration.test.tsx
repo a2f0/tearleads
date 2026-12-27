@@ -360,8 +360,8 @@ test("workflow ignores mismatched requestId push and drains secrets on abort", a
       {
         claimToken: "secret-claim-777",
         operation: "twoFactorSetup",
+        rootSigningKeyFingerprint: "fp-1",
         rootSigningPublicKeyBase64: "pub",
-        rootSigningSecretKeyBase64: "sec",
       },
       { signal: controller.signal },
     );

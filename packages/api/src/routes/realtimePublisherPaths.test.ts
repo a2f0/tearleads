@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
 import {
   blobAttachmentTestRuntime,
   buildBind,
@@ -7,12 +6,8 @@ import {
   stageBlob,
 } from "../../test/helpers/blobAttachmentKit";
 import { deleteContainerAs } from "../../test/helpers/containerDelete";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../test/helpers/keyingWriterProjectionKit";
+import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
 import { createOwnedTree } from "../../test/helpers/ownedContainerTree";
-import { registerAndAuthenticateUsers } from "../../test/helpers/principalPolicyReadFixtures";
 import {
   createPureApiDocument,
   linkPureApiDocument,
@@ -37,6 +32,36 @@ function capturePublishedEvents() {
   return { events, stop };
 }
 
+function findContainerMutationEvent(
+  events: readonly PublishedRealtimeEvent[],
+  containerId: string,
+  eventType: string,
+) {
+  return events.find(
+    (event) =>
+      event.type === "container_mutation_created" &&
+      event.containerId === containerId &&
+      event.eventType === eventType,
+  );
+}
+
+function expectRootDocumentUpdateEvent(
+  published: readonly PublishedRealtimeEvent[],
+  rootContainerId: string,
+  documentId: string,
+): void {
+  expect(published).toContainEqual(
+    expect.objectContaining({
+      containerIds: [rootContainerId],
+      containerPaths: {
+        [rootContainerId]: [rootContainerId],
+      },
+      documentId,
+      type: "document_update_created",
+    }),
+  );
+}
+
 test("container create, share, rekey, move, delete, and document link publish verified ancestor paths", async () => {
   const tree = await createOwnedTree(1);
   const member = tree.members[0];
@@ -48,13 +73,9 @@ test("container create, share, rekey, move, delete, and document link publish ve
     const parentA = await tree.createChild(tree.rootId);
     const parentB = await tree.createChild(tree.rootId);
     const child = await tree.createChild(parentA);
-    const childCreateEvent = capture.events.find(
-      (event) =>
-        event.type === "container_mutation_created" &&
-        event.containerId === child &&
-        event.eventType === "container.create",
-    );
-    expect(childCreateEvent).toMatchObject({
+    expect(
+      findContainerMutationEvent(capture.events, child, "container.create"),
+    ).toMatchObject({
       ancestorIds: [tree.rootId, parentA],
       containerId: child,
       eventType: "container.create",
@@ -64,13 +85,9 @@ test("container create, share, rekey, move, delete, and document link publish ve
     // 2. container.grant
     capture.events.length = 0;
     await tree.share(child, member.userId);
-    const grantEvent = capture.events.find(
-      (event) =>
-        event.type === "container_mutation_created" &&
-        event.containerId === child &&
-        event.eventType === "container.grant",
-    );
-    expect(grantEvent).toMatchObject({
+    expect(
+      findContainerMutationEvent(capture.events, child, "container.grant"),
+    ).toMatchObject({
       ancestorIds: [tree.rootId, parentA],
       containerId: child,
       eventType: "container.grant",
@@ -79,13 +96,9 @@ test("container create, share, rekey, move, delete, and document link publish ve
     // 3. container.move (both new ancestorIds and previousAncestorIds)
     capture.events.length = 0;
     await tree.move(child, parentB);
-    const moveEvent = capture.events.find(
-      (event) =>
-        event.type === "container_mutation_created" &&
-        event.containerId === child &&
-        event.eventType === "container.move",
-    );
-    expect(moveEvent).toMatchObject({
+    expect(
+      findContainerMutationEvent(capture.events, child, "container.move"),
+    ).toMatchObject({
       ancestorIds: [tree.rootId, parentB],
       containerId: child,
       eventType: "container.move",
@@ -166,10 +179,7 @@ test("container create, share, rekey, move, delete, and document link publish ve
 }, 60_000);
 
 test("blob bind and detach publish verified containerPaths", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticateUsers(owner);
-  const root = await bootstrapRoot(owner);
-  const doc = await createDocument({ owner, root });
+  const { created: doc, owner, root } = await registeredRootDocument();
   const blobId = crypto.randomUUID();
   const staged = await stageBlob(owner, blobId);
 
@@ -196,16 +206,7 @@ test("blob bind and detach publish verified containerPaths", async () => {
     sessionId: "sess-1",
     userId: owner.userId,
   });
-  expect(published).toContainEqual(
-    expect.objectContaining({
-      containerIds: [root.kekState.containerId],
-      containerPaths: {
-        [root.kekState.containerId]: [root.kekState.containerId],
-      },
-      documentId: doc.id,
-      type: "document_update_created",
-    }),
-  );
+  expectRootDocumentUpdateEvent(published, root.kekState.containerId, doc.id);
 
   published.length = 0;
   const detachRequest = await buildDetach({
@@ -222,14 +223,5 @@ test("blob bind and detach publish verified containerPaths", async () => {
     sessionId: "sess-1",
     userId: owner.userId,
   });
-  expect(published).toContainEqual(
-    expect.objectContaining({
-      containerIds: [root.kekState.containerId],
-      containerPaths: {
-        [root.kekState.containerId]: [root.kekState.containerId],
-      },
-      documentId: doc.id,
-      type: "document_update_created",
-    }),
-  );
+  expectRootDocumentUpdateEvent(published, root.kekState.containerId, doc.id);
 }, 60_000);

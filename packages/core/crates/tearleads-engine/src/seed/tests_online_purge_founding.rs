@@ -180,12 +180,13 @@ fn run_founding_refusal_case(case: &str) {
     let dir = TempTestDir::new(&format!("seed-founding-{case}"));
     let mut rng = TestRng(251);
     let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let bob = UserActor::new(&mut rng, "org-1", "user-bob", "dev-bob");
+    let (alice, bob) = (
+        UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice"),
+        UserActor::new(&mut rng, "org-1", "user-bob", "dev-bob"),
+    );
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let mut share_rng = SplitMixRng(900);
     let (shared_root_proj, _) = share_container_with_writer(
-        &mut share_rng,
+        &mut SplitMixRng(900),
         &root.writer_projection,
         &alice,
         &bob,
@@ -238,19 +239,16 @@ fn run_founding_refusal_case(case: &str) {
         st.stored_updates.insert(note_doc_id, vec![bad_update]);
     }
 
-    let mut db2 = open_chacha_db(&dir, "d2.db", 253);
-    let mut blobs2 = MemoryBlobStore::new();
+    let (mut db2, mut blobs2) = (open_chacha_db(&dir, "d2.db", 253), MemoryBlobStore::new());
     seed_container(&mut db2, "ctr-root", "org-1", None, true);
-    let crypto = PureRustBulkCrypto;
-    let caller_keys = alice.caller_keys();
+    let (caller_keys, empty_groups) = (alice.caller_keys(), StringMap::new());
     let user_targets = StringMap::from([("user-alice".to_owned(), alice.target.clone())]);
-    let empty_groups = StringMap::new();
     let signers = signer_keys_for(&[&alice, &bob]);
     let err = seed_continuity_online(
         &mut db2,
         &mut blobs2,
         &mut client,
-        &crypto,
+        &PureRustBulkCrypto,
         &mut rng,
         &clock,
         &mut source,
@@ -266,6 +264,8 @@ fn run_founding_refusal_case(case: &str) {
             container_projections: BTreeMap::new(),
             known_keks: StringMap::new(),
             existing_grants: Vec::new(),
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
         },
         NoRoster::None,
     )

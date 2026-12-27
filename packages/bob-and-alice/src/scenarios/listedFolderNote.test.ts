@@ -1,10 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { readDocument, readFolderName } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
 import { aliceWithBob, editListedFolders } from "./listedFolder.testUtils";
+
+keepPersistentDeviceBacking(
+  "restarts an offline device and relays/inspects queued document updates via SQL",
+);
 
 let world: World | null = null;
 afterEach(() => {

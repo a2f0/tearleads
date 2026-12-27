@@ -98,7 +98,7 @@ restate the table locally with `unsafe_code = "deny"`:
     (`pkg/tearleads_wasm_bg.wasm`, gzip ceiling `TEARLEADS_WASM_MAX_GZIP_BYTES`,
     default `540000` bytes) and the slim `page-only` browser/renderer helper
     profile (`pkg/page/tearleads_page_wasm_bg.wasm`, gzip ceiling
-    `TEARLEADS_PAGE_WASM_MAX_GZIP_BYTES`, default `155000` bytes), each after
+    `TEARLEADS_PAGE_WASM_MAX_GZIP_BYTES`, default `118000` bytes), each after
     `wasm-opt -Oz --one-caller-inline-max-function-size=20` (capping one-caller
     inlining prevents a single mega-function from breaking gzip's 32 KB window
     and slowing cold compilation, as measured in PR #3756) and remaps local
@@ -109,7 +109,7 @@ restate the table locally with `unsafe_code = "deny"`:
     `f64::Display` or `f64::clamp` on error/clamp paths). Attribute regressions
     with `bun run perf:wasm-size -- --symbols --top 40 --diff <base.json>`.
   - [buildEngineWasm.sh](../../packages/core/scripts/buildEngineWasm.sh) builds
-    `tearleads-engine-wasm` (`wasm32-wasip1`) for the opt-in co-located browser
+    `tearleads-engine-wasm` (`wasm32-wasip1`) for the co-located browser
     Dedicated Worker and enforces `TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES`
     (default `2408000` bytes, covering Loro CRDT, 26 projectors, `.tbu` v19
     streaming backups, PQC `fips203`/`fips204` + `tearleads-core::keying`,
@@ -117,12 +117,19 @@ restate the table locally with `unsafe_code = "deny"`:
     container/auth/org/root remote workflows) on `pkg/engine/` and
     `TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES` (default `2475000` bytes, adding
     `dev-services`) on `pkg/engine-dev/` after `wasm-opt -Oz --converge` and two
-    rounds of `--flatten --rereloop`, which build the control flow of each
-    function again from its basic blocks. Before that,
+    rounds of `--flatten --rereloop -Oz -Oz --merge-similar-functions`, which
+    build the control flow of each function again from its basic blocks. Before
+    that,
     [wasmBacktracePrinter.ts](../../packages/core/scripts/wasmBacktracePrinter.ts)
     empties the code of Rust's standard library that prints the frames of a
     backtrace, because there are none on WebAssembly.
-    Both WASM builds pass `--low-memory-unused`, which is safe only while the
+    Both WASM builds share
+    [wasmCargoFlags.sh](../../packages/core/scripts/wasmCargoFlags.sh), which
+    passes LLVM's `--max-store-memcpy=1`, `--max-store-memmove=1`, and
+    `--max-store-memset=1` so 12–64 byte moves and fills lower to single
+    `memory.copy` / `memory.fill` instructions under `--enable-bulk-memory`
+    instead of unrolled store sequences (~150 KB gzip on engine WASM).
+    Both WASM builds also pass `--low-memory-unused`, which is safe only while the
     linker puts the stack at the bottom of memory;
     [wasmMemoryLayout.ts](../../packages/core/scripts/wasmMemoryLayout.ts) stops
     the build otherwise. `--dealign` clears the alignment hints of loads and

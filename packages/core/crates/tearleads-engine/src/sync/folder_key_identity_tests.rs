@@ -5,10 +5,10 @@
 use std::rc::Rc;
 
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::blobs::PureRustBulkCrypto;
@@ -126,7 +126,13 @@ fn nobody_who_is_invented_gets_the_new_key_of_a_folder() {
         let sent = case.run(case.lane(), &lying, work);
         assert_eq!(opened(&sent.requests, &invented.ep1_secret), 0, "{label}");
         assert_stopped(&mut case, label, sent);
-        let stored = get_trusted_user_identity_pin(&mut case.world.db, ORIGIN, dana.user_id);
+        let org_id = case.world.alice.author.organization_id.clone();
+        let stored = get_effective_user_identity_pin(
+            &mut case.world.db,
+            ORIGIN,
+            Some(&org_id),
+            dana.user_id,
+        );
         assert!(stored.unwrap().is_none(), "{label}");
 
         // The same work goes on once the server tells the truth.

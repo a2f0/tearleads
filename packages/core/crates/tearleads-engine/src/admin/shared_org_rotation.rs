@@ -109,7 +109,7 @@ pub(super) fn has_outdated_member(wraps: &[WrappedMember], trust: &ResolvedRotat
 
 /// Whether another administrator changed the organization since it was read.
 const fn lost_the_race(err: &SyncError) -> bool {
-    matches!(err, SyncError::HttpStatus { status: 409, .. })
+    matches!(err, SyncError::HttpStatus(http) if http.status == 409)
 }
 
 /// Outcome of trying to rotate one outdated group.

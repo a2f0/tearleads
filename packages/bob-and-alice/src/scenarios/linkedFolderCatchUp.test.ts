@@ -23,9 +23,11 @@ afterEach(() => {
 });
 
 /** A document in two folders. Alice can open only the first, Bob the second. */
-async function documentInTwoFolders(current: World) {
+async function documentInTwoFolders(current: World, persistentAlice = false) {
   const owner = await current.register("owner");
-  const alice = await current.register("alice");
+  const alice = await current.register("alice", {
+    persistent: persistentAlice,
+  });
   const bob = await current.register("bob");
   const carol = await current.register("carol");
   for (const member of [alice, bob, carol])
@@ -77,10 +79,12 @@ for (const opensBoth of [true, false]) {
   test(`an edit made offline is sent after ${which} changed four times`, async () => {
     world = await World.create();
     const { alice, carol, document, first, owner, second } =
-      await documentInTwoFolders(world);
+      await documentInTwoFolders(world, !opensBoth);
     const writer = opensBoth ? owner : alice;
     // The owner's first device makes the changes, so it is never behind.
-    const device = opensBoth ? await world.newDevice(owner) : alice.devices[0];
+    const device = opensBoth
+      ? await world.newDevice(owner, { persistent: true })
+      : alice.devices[0];
     if (!device) throw new Error("Expected a device that falls behind");
     await world.editDocument(writer, document, "v2", device);
     expect(await servedWithKeys(device, document, second)).toBe(opensBoth);

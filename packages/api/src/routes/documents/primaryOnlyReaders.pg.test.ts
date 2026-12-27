@@ -1,13 +1,7 @@
 import { expect, test } from "bun:test";
-import { createDefaultManagedApiDatabase } from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { withPrimaryOnlyDatabase } from "../../../test/helpers/documents/primaryOnlyFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registeredRootDocument } from "../../../test/helpers/keyingWriterProjectionKit";
 import {
   commitLsnEvents,
   traceSyncQueries,
@@ -22,35 +16,19 @@ import { listMissingSyncUpdatesForResponse } from "../../workflows/documents/mut
 
 const { API_DATABASE } = process.env;
 const pgTest = test.skipIf(API_DATABASE !== "postgres");
+
 pgTest(
   "primary-only direct page and response readers retain committed updates",
-  async () => {
-    const { DATABASE_URL: connectionString } = process.env;
-    if (!connectionString) throw new Error("DATABASE_URL is required");
-    const primary = createDefaultManagedApiDatabase(
-      { API_DATABASE: "postgres", DATABASE_URL: connectionString },
-      {
-        readRouting: {
-          connectionString,
-          transport: "direct",
-          readTarget: "primary",
-          queryCache: "disabled",
-        },
-      },
-    );
-    try {
-      const owner = createTestUser();
-      await registerUser(owner);
-      await authenticate(owner);
-      const root = await bootstrapRoot(owner);
-      const document = await createDocument({ owner, root });
+  () =>
+    withPrimaryOnlyDatabase(async (primaryDb) => {
+      const { created: document, owner, root } = await registeredRootDocument();
       const sync = await createSignedDocumentSyncRequest({
         owner,
         root,
         created: document,
       });
       await runDocumentSyncWorkflow(
-        primary.db,
+        primaryDb,
         {
           documentId: document.id,
           fingerprint: owner.fingerprint,
@@ -62,7 +40,7 @@ pgTest(
       const contentKeyBundle = await getDocumentContentKeyBundle(
         document.id,
         document.contentKeyEpoch,
-        primary.db,
+        primaryDb,
       );
       if (!contentKeyBundle)
         throw new Error("Expected stored content-key bundle");
@@ -72,7 +50,7 @@ pgTest(
         minLsn: "FFFFFFFF/FFFFFFFF",
       };
       const { events, result } = await traceSyncQueries(
-        primary.db,
+        primaryDb,
         async (database) => {
           const upperBoundSequence = await readDocumentUpdateSequenceUpperBound(
             database,
@@ -108,8 +86,5 @@ pgTest(
         sync.updateId,
       ]);
       expect(commitLsnEvents(events)).toEqual([]);
-    } finally {
-      await primary.close();
-    }
-  },
+    }),
 );

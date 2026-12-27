@@ -41,15 +41,20 @@ pub struct LeaveRequestCheckReport {
 
 struct Judgement {
     genuine: bool,
+    /// Root signing & recovery fingerprints of the device chain the signer was looked up in.
+    root_signing_key_fingerprint: Option<String>,
+    root_recovery_key_fingerprint: Option<String>,
     /// Version of the device chain the signer was looked up in.
     device_chain_version: Option<i64>,
 }
 
 impl Judgement {
-    const fn refused(device_chain_version: Option<i64>) -> Self {
+    const fn refused() -> Self {
         Self {
             genuine: false,
-            device_chain_version,
+            root_signing_key_fingerprint: None,
+            root_recovery_key_fingerprint: None,
+            device_chain_version: None,
         }
     }
 }
@@ -77,7 +82,11 @@ where
         return Ok(report);
     }
     let api_origin = client.as_sync_client().api_origin().to_owned();
-    let mut cache = StagedAdmissionCache::new(api_origin.clone(), now_iso.to_owned());
+    let mut cache = StagedAdmissionCache::new(
+        api_origin.clone(),
+        organization_id.to_owned(),
+        now_iso.to_owned(),
+    );
     let members = load_verified_members_history(
         storage,
         client,
@@ -131,6 +140,12 @@ where
                         request: &entry.request,
                         members_state_hash: &members.head.state_hash,
                         identity_trust_domain: &api_origin,
+                        root_signing_key_fingerprint: judgement
+                            .root_signing_key_fingerprint
+                            .as_deref(),
+                        root_recovery_key_fingerprint: judgement
+                            .root_recovery_key_fingerprint
+                            .as_deref(),
                         device_chain_version: judgement.device_chain_version,
                         genuine: judgement.genuine,
                     },
@@ -167,13 +182,13 @@ where
         .ok()
         .and_then(|value| OrganizationLeaveRequest::from_json(&value).ok());
     let Some(request) = parsed else {
-        return Ok(Some(Judgement::refused(None)));
+        return Ok(Some(Judgement::refused()));
     };
     let Some(member) = find_projection_member(&members.current_projection, &entry.user_id) else {
-        return Ok(Some(Judgement::refused(None)));
+        return Ok(Some(Judgement::refused()));
     };
     if !belongs_to_current_membership(&request, members, &entry.user_id) {
-        return Ok(Some(Judgement::refused(None)));
+        return Ok(Some(Judgement::refused()));
     }
     let Some(pin) = cache.load_pin(storage, client, &entry.user_id)? else {
         return Ok(None);
@@ -215,8 +230,18 @@ where
         )
         .is_ok()
     });
+    let (root_signing_key_fingerprint, root_recovery_key_fingerprint) = if chain_version.is_some() {
+        (
+            Some(pin.signing_key_fingerprint),
+            Some(pin.encapsulation_key_fingerprint),
+        )
+    } else {
+        (None, None)
+    };
     Ok(Some(Judgement {
         genuine,
+        root_signing_key_fingerprint,
+        root_recovery_key_fingerprint,
         device_chain_version: chain_version,
     }))
 }

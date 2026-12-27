@@ -144,6 +144,19 @@ impl WasmSyncRuntime {
         push_invalidation_effect(effects, invalidate_slices);
         if invalidate_slices.contains(&"org-manager") {
             self.plan_organization_checks(host);
+            let is_shared_rotation = matches!(
+                &st.run.spec,
+                RemoteTapeSpec::OrgWorkflow(org)
+                    if matches!(
+                        **org,
+                        crate::commands_remote_org_local::OrgWorkflowSpec::FlushPersonalOrgRotation(
+                            ref flush
+                        ) if flush.include_all_members
+                    )
+            );
+            if !is_shared_rotation {
+                self.note_shared_org_rotation_wanted(None, host.now_ms());
+            }
         }
         if ok
             && matches!(

@@ -4,6 +4,11 @@ import { UserDeviceStateHeadSchema } from "../../userDeviceStateSchemas";
 
 export const VERIFY_ERROR_CODES = {
   /**
+   * The signature is valid but the account has been permanently deleted.
+   * Terminal: renewing the session can never succeed.
+   */
+  accountDeleted: "account_deleted",
+  /**
    * The signature is valid but a platform operator suspended the account.
    * Terminal: renewing the session cannot succeed until the suspension lifts.
    */
@@ -21,6 +26,7 @@ export const VERIFY_ERROR_CODES = {
 } as const;
 
 export const VerifyErrorCodeSchema = z.literal([
+  VERIFY_ERROR_CODES.accountDeleted,
   VERIFY_ERROR_CODES.accountSuspended,
   VERIFY_ERROR_CODES.twoFactorRequired,
   VERIFY_ERROR_CODES.twoFactorInvalid,

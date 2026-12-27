@@ -66,7 +66,8 @@ pub(super) fn joining<S: StoragePort + ?Sized>(
     user_targets: &StringMap<UserEncryptionTarget>,
 ) -> Result<GroupCommitChange, SyncError> {
     let trust_domain = &spec.scope.identity_trust_domain;
-    let known = RecipientCheckpoints::load_with_identities(storage)?;
+    let known =
+        RecipientCheckpoints::load_with_identities_for_org(storage, &spec.scope.organization_id)?;
     let key = user_targets.get(user_id);
     if let Some(key) = key {
         known.check_target(key)?;

@@ -1,4 +1,5 @@
 export { ApiClient } from "./ApiClient";
+export { AccountDeletedError } from "./accountDeleted";
 export {
   type ApiReachability,
   type ApiReachabilityProbe,

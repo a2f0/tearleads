@@ -79,11 +79,11 @@ holds the current key. See the
 ### Direct Grant Key Currency
 
 [`container-keying/DirectGrantKeyCurrency.tla`](./container-keying/DirectGrantKeyCurrency.tla)
-models a folder that is shared directly with a user who then removes a device.
-An administrator's device gives the folder a new key in any case. A device that
-can do so gives it one before it writes. Making anyone wait for that new key
-bricks a writer who was granted only a folder further down. Five negative
-controls cover the rules. See the
+models a folder shared directly with a user who removes a device: an admin's
+device gives it a new key, a capable writer does so before writing without
+bricking leaf-only writers, and missing/empty cited device chains record an
+incident instead of pinning unvouched identities. Seven negative controls cover
+the rules. See the
 [mapping and boundaries](./container-keying/DirectGrantKeyCurrency.md).
 
 ### Container Tombstone Recovery
@@ -175,11 +175,11 @@ container history. See the [mapping and boundaries](./container-keying/Principal
 
 [`container-keying/SignedContainerDeletion.tla`](./container-keying/SignedContainerDeletion.tla)
 models when a device may leave a deleted folder out of a group's key change on
-the strength of a signed deletion, and when it may drop the folder's grant. An
-honest deletion has to stay acceptable after the folder above has changed and
-after its signer has left, or the group could never change its key again. Seven
-negative controls cover the rules. See
-the [mapping and boundaries](./container-keying/SignedContainerDeletion.md).
+the strength of a signed deletion and drop its grant. Honest deletions stay
+acceptable after ancestor changes and signer revocation, and accepted proofs
+bind active device signers to their cited `state_hash`. Eight negative controls
+cover the rules. See the
+[mapping and boundaries](./container-keying/SignedContainerDeletion.md).
 
 ## Document Sync
 
@@ -249,9 +249,11 @@ pending local edits keep their edit clock. See the
 checks that persistent
 [fingerprint-to-user bindings](../../docs/developer/client-sdk/trusted-user-identity.md#pinning)
 survive session recreation and stay unique per
-[trust domain](../../docs/glossary/principals.md#identity-trust-domain), and
-that only [link or self pins](../../docs/glossary/principals.md#identity-pin)
-directly admit identities and new roster enrollments. See the
+[trust domain](../../docs/glossary/principals.md#identity-trust-domain), that
+only [link or self pins](../../docs/glossary/principals.md#identity-pin)
+directly admit identities and enrollments, and that peer warmup holds fetched
+identities until verified before persisting organization-observed pins. Six
+negative controls cover the rules. See the
 [mapping and boundaries](./local-trust/DurableIdentityBinding.md).
 
 ### Members Identity Commitments and Admission
@@ -349,6 +351,19 @@ create of a purged id can stop the owner's recreation of it. See the
 checks that unsigned listing edges cannot select purge candidates outside a
 user-selected subtree. See the
 [mapping and boundaries](./local-trust/SubtreePurgeScope.md).
+
+[`local-trust/TrashPurgePlacement.tla`](./local-trust/TrashPurgePlacement.tla)
+models single-document Trash purge against concurrent restores, subfolder moves
+out of Trash, hydration, and local hides, reproducing #4105 when menu folder or
+Trash bindings drop. See the [mapping](./local-trust/TrashPurgePlacement.md).
+
+### Typed Place Consent
+
+[`local-trust/TypedPlaceConsent.tla`](./local-trust/TypedPlaceConsent.tla)
+models `document_typed_places` consent, `HeldByPlace` prompts, listing rechecks,
+and backup restore resets, reproducing #4314 (missing Recovery sentinel) and an
+unimplemented narrowing gap on later edits. See
+[`TypedPlaceConsent.md`](./local-trust/TypedPlaceConsent.md).
 
 ### Session Retry Identity
 

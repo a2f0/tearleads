@@ -1,6 +1,7 @@
 import {
   type ContinuityAssetReader,
   loadContinuityAssetsFromReader,
+  type SeedSpec,
 } from "@tearleads/app-domain/document-types/continuity/continuityAssets";
 import { deriveSeedUuid } from "@tearleads/app-domain/providers/seed/seedAccount";
 import {
@@ -13,9 +14,10 @@ import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflow
 import { bytesToBase64 } from "@tearleads/encoding";
 import { type BrowserSeedOutcome, plural } from "./browserSeedOutcome";
 import { createContinuityAssetFetcher } from "./continuityAssetFetcher";
+import { seedLocalContinuityFavorites } from "./seedContinuityFavorites";
 import type { SeedRunTraceEmitter } from "./seedRunTrace";
 
-export function encodeSecretBytesZeroizingCopy(secret: Uint8Array): string {
+function encodeSecretBytesZeroizingCopy(secret: Uint8Array): string {
   const copy = secret.slice();
   try {
     return bytesToBase64(copy);
@@ -96,7 +98,11 @@ async function resolveEngineSeedScope(
 async function loadRawContinuityAssetsForEngine(
   reader: ContinuityAssetReader,
   signal: AbortSignal,
-): Promise<Readonly<Record<string, string>>> {
+): Promise<{
+  readonly datasetSha256: string;
+  readonly rawAssets: Readonly<Record<string, string>>;
+  readonly spec: SeedSpec;
+}> {
   const rawAssets: Record<string, string> = {};
   const capturingReader: ContinuityAssetReader = async (relativePath) => {
     throwIfSeedAborted(signal);
@@ -104,8 +110,12 @@ async function loadRawContinuityAssetsForEngine(
     rawAssets[relativePath] = bytesToBase64(bytes);
     return bytes;
   };
-  await loadContinuityAssetsFromReader(capturingReader);
-  return rawAssets;
+  const loaded = await loadContinuityAssetsFromReader(capturingReader);
+  return {
+    datasetSha256: loaded.datasetSha256,
+    rawAssets,
+    spec: loaded.spec,
+  };
 }
 
 export interface RunEngineContinuitySeedInput {
@@ -208,7 +218,7 @@ export async function runEngineContinuitySeed(
   const reader =
     input.assetReader ??
     createContinuityAssetFetcher(input.continuityAssetsUrl, signal);
-  const rawAssets = await loadRawContinuityAssetsForEngine(reader, signal);
+  const loadedAssets = await loadRawContinuityAssetsForEngine(reader, signal);
   throwIfSeedAborted(signal);
   trace?.phase("assets-loaded");
 
@@ -228,7 +238,7 @@ export async function runEngineContinuitySeed(
   });
   throwIfSeedAborted(signal);
   const sharedSeedParams = {
-    assets: rawAssets,
+    assets: loadedAssets.rawAssets,
     ...(scope.epoch1UserEncryptionSecretKeyBase64
       ? {
           epoch1UserEncryptionSecretKeyBase64:
@@ -271,6 +281,8 @@ export async function runEngineContinuitySeed(
     throw new Error("Local Continuity seed verification failed.");
   }
   throwIfSeedAborted(signal);
+  await maybeSeedContinuityFavorites(sdk, scope, loadedAssets, signal);
+  throwIfSeedAborted(signal);
 
   if (sdk.session.isAuthenticated && sdk.session.syncEnabled) {
     await engineClient.dispatch({ method: "syncNow" }).catch(() => undefined);
@@ -281,6 +293,29 @@ export async function runEngineContinuitySeed(
     foldersVerified: verifiedRes.result.foldersVerified,
     seeded: seededRes.result,
     trace,
+  });
+}
+
+async function maybeSeedContinuityFavorites(
+  sdk: Tearleads,
+  scope: {
+    readonly rootId: string;
+    readonly signingPrivateKey: Uint8Array;
+  },
+  loadedAssets: {
+    readonly datasetSha256: string;
+    readonly spec: Parameters<typeof seedLocalContinuityFavorites>[0]["spec"];
+  },
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (!sdk.identity.signingFingerprint) return;
+  await seedLocalContinuityFavorites({
+    datasetSha256: loadedAssets.datasetSha256,
+    rootId: scope.rootId,
+    signal,
+    signingFingerprint: sdk.identity.signingFingerprint,
+    signingPrivateKey: scope.signingPrivateKey,
+    spec: loadedAssets.spec,
   });
 }
 
@@ -307,7 +342,7 @@ export async function runEngineSyncRefusalsSeed(
   throwIfSeedAborted(signal);
   trace?.phase("account-ready");
 
-  const expectedFolderId = deriveSeedUuid(
+  const expectedFolderId = await deriveSeedUuid(
     scope.signingPrivateKey,
     SYNC_REFUSALS_NAMESPACE,
     `${scope.rootId}/folder/sync-refusals`,

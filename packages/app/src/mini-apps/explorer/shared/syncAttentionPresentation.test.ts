@@ -45,24 +45,35 @@ function syncStateWith(
   };
 }
 
+function bannerFor(
+  overrides: Partial<DocumentAttentionInput> = {},
+  syncOverrides?: Partial<ContainerDocumentObjectSyncState>,
+) {
+  return resolveDocumentAttentionBanner(
+    attentionInput(
+      syncOverrides
+        ? { ...overrides, syncState: syncStateWith(syncOverrides) }
+        : overrides,
+    ),
+  );
+}
+
 describe("resolveDocumentAttentionBanner", () => {
   test("returns null for a healthy synced document outside Trash", () => {
-    expect(resolveDocumentAttentionBanner(attentionInput())).toBeNull();
+    expect(bannerFor()).toBeNull();
   });
 
   test("locks remotely_purged documents read-only and removes move/retry actions", () => {
-    const banner = resolveDocumentAttentionBanner(
-      attentionInput({
-        isOrphaned: true,
-        syncState: syncStateWith({
+    expect(
+      bannerFor(
+        { isOrphaned: true },
+        {
           category: "lifecycle",
           refusalCode: "remotely_purged",
           status: "error",
-        }),
-      }),
-    );
-
-    expect(banner).toMatchObject({
+        },
+      ),
+    ).toMatchObject({
       actions: ["save-copy", "discard-local-copy"],
       readOnly: true,
       title: "Permanently deleted remotely",
@@ -71,14 +82,13 @@ describe("resolveDocumentAttentionBanner", () => {
   });
 
   test("a refusal built on another writer's changes asks for a retry instead of promising one", () => {
-    const banner = resolveDocumentAttentionBanner(
-      attentionInput({
-        syncState: syncStateWith({
-          category: "sync-problem",
-          refusalCode: "peer_ownership_terminal",
-          status: "error",
-        }),
-      }),
+    const banner = bannerFor(
+      {},
+      {
+        category: "sync-problem",
+        refusalCode: "peer_ownership_terminal",
+        status: "error",
+      },
     );
 
     // The edit lands on its own once the other writer edits again; Retry and
@@ -97,20 +107,15 @@ describe("resolveDocumentAttentionBanner", () => {
   });
 
   test("offers Move to folder for active-org orphans, but hides Move for detached-org orphans", () => {
-    const activeOrg = resolveDocumentAttentionBanner(
-      attentionInput({ isOrphaned: true }),
-    );
-    expect(activeOrg).toMatchObject({
+    expect(bannerFor({ isOrphaned: true })).toMatchObject({
       actions: ["move-to-folder", "save-copy", "discard-local-copy"],
       readOnly: true,
       title: "Saved only on this device",
       tone: "warning",
     });
-
-    const detachedOrg = resolveDocumentAttentionBanner(
-      attentionInput({ isDetachedOrganization: true, isOrphaned: true }),
-    );
-    expect(detachedOrg).toMatchObject({
+    expect(
+      bannerFor({ isDetachedOrganization: true, isOrphaned: true }),
+    ).toMatchObject({
       actions: ["save-copy", "discard-local-copy"],
       readOnly: true,
       title: "Organization no longer accessible",
@@ -119,18 +124,16 @@ describe("resolveDocumentAttentionBanner", () => {
   });
 
   test("locks write_access_denied read-only and exposes escape hatches", () => {
-    const banner = resolveDocumentAttentionBanner(
-      attentionInput({
-        hasPendingMove: true,
-        syncState: syncStateWith({
+    expect(
+      bannerFor(
+        { hasPendingMove: true },
+        {
           category: "access-lost",
           refusalCode: "write_access_denied",
           status: "error",
-        }),
-      }),
-    );
-
-    expect(banner).toMatchObject({
+        },
+      ),
+    ).toMatchObject({
       actions: [
         "save-copy",
         "retry-sync",
@@ -145,10 +148,7 @@ describe("resolveDocumentAttentionBanner", () => {
   });
 
   test("renders informational read-only banner with Restore for Trash documents", () => {
-    const banner = resolveDocumentAttentionBanner(
-      attentionInput({ inTrash: true }),
-    );
-    expect(banner).toMatchObject({
+    expect(bannerFor({ inTrash: true })).toMatchObject({
       actions: ["restore", "save-copy"],
       readOnly: true,
       title: "In Trash",
@@ -157,32 +157,31 @@ describe("resolveDocumentAttentionBanner", () => {
   });
 
   test("maps two_factor_required and billing_paused to direct recovery banners", () => {
-    const twoFactor = resolveDocumentAttentionBanner(
-      attentionInput({
-        syncState: syncStateWith({
+    expect(
+      bannerFor(
+        {},
+        {
           category: "waiting",
           refusalCode: "two_factor_required",
           status: "blocked",
-        }),
-      }),
-    );
-    expect(twoFactor).toMatchObject({
+        },
+      ),
+    ).toMatchObject({
       actions: ["enable-2fa", "inspect-outgoing"],
       readOnly: false,
       title: "Two-factor authentication required",
       tone: "info",
     });
-
-    const billing = resolveDocumentAttentionBanner(
-      attentionInput({
-        syncState: syncStateWith({
+    expect(
+      bannerFor(
+        {},
+        {
           category: "waiting",
           refusalCode: "billing_paused",
           status: "blocked",
-        }),
-      }),
-    );
-    expect(billing).toMatchObject({
+        },
+      ),
+    ).toMatchObject({
       actions: ["open-billing", "inspect-outgoing"],
       readOnly: false,
       title: "Sync paused for billing",
@@ -191,61 +190,58 @@ describe("resolveDocumentAttentionBanner", () => {
   });
 
   test("maps limit-exceeded, move refusals, sync-problem, and blocked states", () => {
-    const destinationDeleted = resolveDocumentAttentionBanner(
-      attentionInput({
-        hasPendingMove: true,
-        syncState: syncStateWith({
-          category: "limit-exceeded",
-          refusalCode: "destination_deleted",
-          status: "error",
-        }),
-      }),
+    const destinationDeleted = bannerFor(
+      { hasPendingMove: true },
+      {
+        category: "limit-exceeded",
+        refusalCode: "destination_deleted",
+        status: "error",
+      },
     );
     expect(destinationDeleted?.title).toBe("Move destination unavailable");
     expect(destinationDeleted?.actions).toContain("cancel-move");
 
-    const moveDenied = resolveDocumentAttentionBanner(
-      attentionInput({
-        hasPendingMove: true,
-        syncState: syncStateWith({
+    expect(
+      bannerFor(
+        { hasPendingMove: true },
+        {
           category: "access-lost",
           refusalCode: "move_access_denied",
           status: "error",
-        }),
-      }),
-    );
-    expect(moveDenied).toMatchObject({
+        },
+      ),
+    ).toMatchObject({
       actions: ["retry-sync", "cancel-move", "inspect-outgoing"],
       readOnly: false,
       title: "Move could not complete",
       tone: "warning",
     });
 
-    const syncProblem = resolveDocumentAttentionBanner(
-      attentionInput({
-        syncState: syncStateWith({
+    expect(
+      bannerFor(
+        {},
+        {
           category: "sync-problem",
           refusalCode: "rekey_attempts_exhausted",
           status: "error",
-        }),
-      }),
-    );
-    expect(syncProblem).toMatchObject({
+        },
+      ),
+    ).toMatchObject({
       readOnly: false,
       title: "Sync problem",
       tone: "error",
     });
 
-    const blocked = resolveDocumentAttentionBanner(
-      attentionInput({
-        syncState: syncStateWith({
+    expect(
+      bannerFor(
+        {},
+        {
           category: "waiting",
           refusalCode: "folder_move_refused",
           status: "blocked",
-        }),
-      }),
-    );
-    expect(blocked).toMatchObject({
+        },
+      ),
+    ).toMatchObject({
       actions: ["inspect-outgoing"],
       description: expect.stringContaining("Cancel that move in Outgoing"),
       readOnly: false,

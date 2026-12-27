@@ -1,12 +1,9 @@
 import { expect, test } from "bun:test";
-import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
-import { createVerifiedDocumentAccessEvent } from "../access/accessEvent.testFixtures";
-import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
+import { createSingleUserContainerFixture } from "../containerAccess/containerAccessScenario.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import type {
   AttachmentBindAccessEventBody,
   AttachmentDetachAccessEventBody,
-  DocumentAccessEventBody,
   KeyingCanonicalJson,
 } from "../index";
 import {
@@ -15,64 +12,42 @@ import {
   verifyDocumentLinkSetManifest,
 } from "../index";
 import { createSignedAttachmentEvent } from "./attachmentAccessEvent.testFixtures";
-import { createDocumentLinkSetManifestFixture } from "./documentLinkSetManifest.testFixtures";
+import {
+  buildDocumentLinkTransition,
+  verifyDocumentLinkTransition,
+} from "./documentAccessScenario.testFixtures";
+
+async function createWriterContainerPair() {
+  const writerUserId = "writer-user";
+  const { container: firstContainer, signer: writerSigning } =
+    await createSingleUserContainerFixture({
+      containerId: "container-a",
+      containerKeyEpochId: "container-a-key-epoch-1",
+      userId: writerUserId,
+      accessLevel: "write",
+    });
+  const { container: secondContainer } = await createSingleUserContainerFixture(
+    {
+      containerId: "container-b",
+      containerKeyEpochId: "container-b-key-epoch-1",
+      userId: writerUserId,
+      accessLevel: "write",
+      signer: writerSigning,
+    },
+  );
+  return { firstContainer, secondContainer, writerSigning, writerUserId };
+}
 
 test("verifyDocumentLinkSetManifest advances signed link and unlink heads", async () => {
-  const writerUserId = "writer-user";
-  const writerSigning = generateSigningSeedAndKeyPair();
-  const firstContainer = await createContainerManifestFixture({
-    containerId: "container-a",
-    containerKeyEpochId: "container-a-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const secondContainer = await createContainerManifestFixture({
-    containerId: "container-b",
-    containerKeyEpochId: "container-b-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
+  const { firstContainer, secondContainer, writerSigning, writerUserId } =
+    await createWriterContainerPair();
   const documentId = "document-1";
-  const initialBody: DocumentAccessEventBody = {
-    blobRewraps: [],
-    eventType: "document.link",
-    containerId: firstContainer.state.containerId,
-    containerManifestHash: firstContainer.manifestHash,
-  };
-  const initialEvent = await createVerifiedDocumentAccessEvent({
-    body: initialBody,
-    dependencyManifestHashes: [firstContainer.manifestHash],
-    objectId: documentId,
-    organizationId: firstContainer.state.organizationId,
-    previousManifestHash: null,
+  const { result: initialResult } = await verifyDocumentLinkTransition({
+    documentId,
+    targetContainer: firstContainer,
+    linkedContainerIds: [firstContainer.state.containerId],
     signer: writerSigning,
     signerUserId: writerUserId,
-  });
-  const initialManifest = await createDocumentLinkSetManifestFixture({
-    documentId,
-    event: initialEvent,
-    linkedContainerIds: [firstContainer.state.containerId],
-    organizationId: firstContainer.state.organizationId,
-  });
-  const initialResult = await verifyDocumentLinkSetManifest({
-    manifest: initialManifest.manifest,
-    expectedManifestHash: initialManifest.manifestHash,
-    event: initialEvent,
-    targetContainerPath: [firstContainer],
   });
 
   expect(initialResult.ok).toBe(true);
@@ -80,42 +55,23 @@ test("verifyDocumentLinkSetManifest advances signed link and unlink heads", asyn
     throw initialResult.error;
   }
 
-  const linkBody: DocumentAccessEventBody = {
-    blobRewraps: [],
-    eventType: "document.link",
-    containerId: secondContainer.state.containerId,
-    containerManifestHash: secondContainer.manifestHash,
-  };
-  const linkEvent = await createVerifiedDocumentAccessEvent({
-    body: linkBody,
-    dependencyManifestHashes: [
-      firstContainer.manifestHash,
-      secondContainer.manifestHash,
-    ],
-    objectId: documentId,
-    organizationId: firstContainer.state.organizationId,
-    previousManifestHash: initialResult.value.manifestHash,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const linkedManifest = await createDocumentLinkSetManifestFixture({
-    documentId,
+  const {
     event: linkEvent,
+    manifest: linkedManifest,
+    result: linkResult,
+  } = await verifyDocumentLinkTransition({
+    documentId,
+    targetContainer: secondContainer,
     linkedContainerIds: [
       firstContainer.state.containerId,
       secondContainer.state.containerId,
     ],
-    organizationId: firstContainer.state.organizationId,
-    previousManifestHash: initialResult.value.manifestHash,
-    epoch: 2,
-  });
-  const linkResult = await verifyDocumentLinkSetManifest({
-    manifest: linkedManifest.manifest,
-    expectedManifestHash: linkedManifest.manifestHash,
-    event: linkEvent,
+    dependencyContainers: [firstContainer, secondContainer],
     previousManifest: initialResult.value,
+    epoch: 2,
+    signer: writerSigning,
+    signerUserId: writerUserId,
     authorizingContainerPaths: [[firstContainer]],
-    targetContainerPath: [secondContainer],
   });
   // A link request carries only the hash: the derived manifest verifies the
   // same way.
@@ -138,39 +94,17 @@ test("verifyDocumentLinkSetManifest advances signed link and unlink heads", asyn
     secondContainer.state.containerId,
   ]);
 
-  const unlinkBody: DocumentAccessEventBody = {
-    blobRewraps: [],
+  const { result: unlinkResult } = await verifyDocumentLinkTransition({
+    documentId,
     eventType: "document.unlink",
-    containerId: secondContainer.state.containerId,
-    containerManifestHash: secondContainer.manifestHash,
-  };
-  const unlinkEvent = await createVerifiedDocumentAccessEvent({
-    body: unlinkBody,
-    dependencyManifestHashes: [
-      firstContainer.manifestHash,
-      secondContainer.manifestHash,
-    ],
-    objectId: documentId,
-    organizationId: firstContainer.state.organizationId,
-    previousManifestHash: linkResult.value.manifestHash,
+    targetContainer: secondContainer,
+    linkedContainerIds: [firstContainer.state.containerId],
+    dependencyContainers: [firstContainer, secondContainer],
+    previousManifest: linkResult.value,
+    epoch: 3,
     signer: writerSigning,
     signerUserId: writerUserId,
-  });
-  const unlinkedManifest = await createDocumentLinkSetManifestFixture({
-    documentId,
-    event: unlinkEvent,
-    linkedContainerIds: [firstContainer.state.containerId],
-    organizationId: firstContainer.state.organizationId,
-    previousManifestHash: linkResult.value.manifestHash,
-    epoch: 3,
-  });
-  const unlinkResult = await verifyDocumentLinkSetManifest({
-    manifest: unlinkedManifest.manifest,
-    expectedManifestHash: unlinkedManifest.manifestHash,
-    event: unlinkEvent,
-    previousManifest: linkResult.value,
     authorizingContainerPaths: [[firstContainer]],
-    targetContainerPath: [secondContainer],
   });
 
   expect(unlinkResult.ok).toBe(true);
@@ -183,64 +117,17 @@ test("verifyDocumentLinkSetManifest advances signed link and unlink heads", asyn
 });
 
 test("verifyDocumentLinkSetManifest rejects forged linked containers", async () => {
-  const writerUserId = "writer-user";
-  const writerSigning = generateSigningSeedAndKeyPair();
-  const firstContainer = await createContainerManifestFixture({
-    containerId: "container-a",
-    containerKeyEpochId: "container-a-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const secondContainer = await createContainerManifestFixture({
-    containerId: "container-b",
-    containerKeyEpochId: "container-b-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const initialBody: DocumentAccessEventBody = {
-    blobRewraps: [],
-    eventType: "document.link",
-    containerId: firstContainer.state.containerId,
-    containerManifestHash: firstContainer.manifestHash,
-  };
-  const initialEvent = await createVerifiedDocumentAccessEvent({
-    body: initialBody,
-    dependencyManifestHashes: [firstContainer.manifestHash],
-    objectId: "document-1",
-    organizationId: firstContainer.state.organizationId,
-    previousManifestHash: null,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const forgedManifest = await createDocumentLinkSetManifestFixture({
+  const { firstContainer, secondContainer, writerSigning, writerUserId } =
+    await createWriterContainerPair();
+  const { result } = await verifyDocumentLinkTransition({
     documentId: "document-1",
-    event: initialEvent,
+    targetContainer: firstContainer,
     linkedContainerIds: [
       firstContainer.state.containerId,
       secondContainer.state.containerId,
     ],
-    organizationId: firstContainer.state.organizationId,
-  });
-
-  const result = await verifyDocumentLinkSetManifest({
-    manifest: forgedManifest.manifest,
-    expectedManifestHash: forgedManifest.manifestHash,
-    event: initialEvent,
-    targetContainerPath: [firstContainer],
+    signer: writerSigning,
+    signerUserId: writerUserId,
   });
 
   expectVerificationError(result, "hash_mismatch");
@@ -248,40 +135,34 @@ test("verifyDocumentLinkSetManifest rejects forged linked containers", async () 
 
 test("attachment binding events prove signed document write authority", async () => {
   const writerUserId = "writer-user";
-  const writerSigning = generateSigningSeedAndKeyPair();
-  const container = await createContainerManifestFixture({
-    containerId: "attachment-container",
-    containerKeyEpochId: "attachment-container-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const documentEvent = await createVerifiedDocumentAccessEvent({
-    body: {
-      blobRewraps: [],
-      eventType: "document.link",
-      containerId: container.state.containerId,
-      containerManifestHash: container.manifestHash,
-    },
-    dependencyManifestHashes: [container.manifestHash],
-    objectId: "attachment-document",
-    organizationId: container.state.organizationId,
-    previousManifestHash: null,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
-  const documentManifest = await createDocumentLinkSetManifestFixture({
+  const { container, signer: writerSigning } =
+    await createSingleUserContainerFixture({
+      containerId: "attachment-container",
+      containerKeyEpochId: "attachment-container-key-epoch-1",
+      userId: writerUserId,
+      accessLevel: "write",
+    });
+  const { manifest: documentManifest } = await buildDocumentLinkTransition({
     documentId: "attachment-document",
-    event: documentEvent,
+    targetContainer: container,
     linkedContainerIds: [container.state.containerId],
-    organizationId: container.state.organizationId,
+    signer: writerSigning,
+    signerUserId: writerUserId,
   });
+  const signAttachment = (
+    body: AttachmentBindAccessEventBody | AttachmentDetachAccessEventBody,
+  ) =>
+    createSignedAttachmentEvent({
+      body,
+      dependencyManifestHashes: [
+        documentManifest.manifestHash,
+        container.manifestHash,
+      ],
+      objectId: body.blobId,
+      organizationId: documentManifest.state.organizationId,
+      signer: writerSigning,
+      signerUserId: writerUserId,
+    });
   const bindBody: AttachmentBindAccessEventBody = {
     eventType: "attachment.bind",
     bindingId: "binding-1",
@@ -291,17 +172,7 @@ test("attachment binding events prove signed document write authority", async ()
     expectedBindingId: null,
     documentManifestHash: documentManifest.manifestHash,
   };
-  const bindEvent = await createSignedAttachmentEvent({
-    body: bindBody,
-    dependencyManifestHashes: [
-      documentManifest.manifestHash,
-      container.manifestHash,
-    ],
-    objectId: bindBody.blobId,
-    organizationId: documentManifest.state.organizationId,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
+  const bindEvent = await signAttachment(bindBody);
 
   const bindResult = await verifyAttachmentBindingEvent({
     body: bindBody as unknown as KeyingCanonicalJson,
@@ -338,17 +209,7 @@ test("attachment binding events prove signed document write authority", async ()
     slotId: bindBody.slotId,
     documentManifestHash: documentManifest.manifestHash,
   };
-  const detachEvent = await createSignedAttachmentEvent({
-    body: detachBody,
-    dependencyManifestHashes: [
-      documentManifest.manifestHash,
-      container.manifestHash,
-    ],
-    objectId: detachBody.blobId,
-    organizationId: documentManifest.state.organizationId,
-    signer: writerSigning,
-    signerUserId: writerUserId,
-  });
+  const detachEvent = await signAttachment(detachBody);
   const detachResult = await verifyAttachmentDetachEvent({
     body: detachBody as unknown as KeyingCanonicalJson,
     event: detachEvent,

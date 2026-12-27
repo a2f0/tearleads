@@ -21,10 +21,12 @@ const SENT = " Sent before.";
 const OTHER = " From the other device.";
 const TYPED = " Typed afterwards.";
 
-async function noteOnTwoDevices() {
+async function noteOnTwoDevices(persistentAlice = false) {
   const current = await World.create();
   world = current;
-  const alice = await current.register("alice");
+  const alice = await current.register("alice", {
+    persistent: persistentAlice,
+  });
   const laptop = alice.devices[0];
   if (!laptop) throw new Error("alice has no device");
   const folder = await current.createFolder(
@@ -76,7 +78,7 @@ async function expectEverywhere(
 
 /** A device whose backup is older than what it has sent since, still offline. */
 async function restoredLaptop() {
-  const setup = await noteOnTwoDevices();
+  const setup = await noteOnTwoDevices(true);
   const { alice, current, document, phone } = setup;
   const backup = await setup.laptop.exportBackup();
   await current.editDocument(alice, document, START + SENT, setup.laptop);

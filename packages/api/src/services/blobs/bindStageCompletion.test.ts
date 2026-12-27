@@ -1,195 +1,66 @@
 import { expect, test } from "bun:test";
-import { blobStages, blobs } from "@tearleads/api-shared/schema";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { documentWithRoot } from "../../../test/helpers/attachmentDocumentVersionKit";
 import {
   bindForTest,
   blobAttachmentTestRuntime,
   buildBind,
-  stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
-import { createBlobEnvelopeFixture } from "../../../test/helpers/blobEnvelope";
-import {
-  isSignedMemoryStore,
-  readBlobObjectText,
-} from "../../../test/helpers/blobObjectStore";
+import { readBlobObjectText } from "../../../test/helpers/blobObjectStore";
 import {
   completeStageAsBind,
   firstPartOf,
 } from "../../../test/helpers/blobStageParts";
 import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
+  createDeclaredStageBindScenario,
+  createStagedBindScenario,
+  loadStageCompletedAt,
+  loadStoredBlobs,
+  uploadRawMemoryStagePart,
+} from "../../../test/helpers/blobs/bindTestFixtures";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
-import { registerUser } from "../../../test/helpers/registerUser";
 import { BlobObjectStoreError } from "../../adapters/blobObjectStore";
 import { sha256Hex } from "../../utils/sha256";
-import { storageKeyForBlobStage } from "../../workflows/blobs/storageKeys";
 import { initiateMultipartBlobStage } from "./multipartStage";
 
 const runtime = blobAttachmentTestRuntime;
 
-async function bindScenario() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
-  return { document, owner, root };
-}
-
-// Seeds one part directly into the in-memory object store (bypassing part-number
-// authorization so storage-level anomalies like extra or missing parts can be tested).
-async function uploadPart(input: {
-  readonly bytes: Uint8Array;
-  readonly partNumber: number;
-  readonly stage: {
-    readonly organizationId: string;
-    readonly stageId: string;
-    readonly uploadId: string;
-  };
-}): Promise<void> {
-  const store = runtime.blobObjectStore;
-  if (!isSignedMemoryStore(store)) {
-    throw new Error("Expected signed memory blob store with test uploadPart");
-  }
-  await store.uploadPart({
-    body: {
-      byteLength: input.bytes.byteLength,
-      bytes: input.bytes,
-      sha256: sha256Hex(input.bytes),
-    },
-    key: storageKeyForBlobStage(
-      input.stage.organizationId,
-      input.stage.stageId,
-    ),
-    partNumber: input.partNumber,
-    uploadId: input.stage.uploadId,
-  });
-}
-
-async function stageDeclaredEnvelope(input: {
-  readonly blobId: string;
-  readonly owner: TestUser;
-  readonly uploaded: "envelope" | "nothing" | "tampered";
-}) {
-  const organizationId = await getDefaultOrganizationId(input.owner.userId);
-  const { bytes } = await createBlobEnvelopeFixture({
-    blobId: input.blobId,
-    organizationId,
-  });
-  const sha256 = sha256Hex(bytes);
-  const stage = await initiateMultipartBlobStage(runtime, {
-    organizationId,
-    byteLength: bytes.byteLength,
-    firstParts: firstPartOf(bytes),
-    sha256,
-    userId: input.owner.userId,
-  });
-  if (input.uploaded !== "nothing") {
-    await uploadPart({
-      bytes:
-        input.uploaded === "envelope" ? bytes : bytes.map((byte) => byte ^ 1),
-      partNumber: 1,
-      stage,
-    });
-  }
-  return {
-    bytes,
-    key: storageKeyForBlobStage(organizationId, stage.stageId),
-    stage,
-    stagedBlob: { sha256, stageId: stage.stageId },
-  };
-}
-
-async function storedBlob(blobId: string) {
-  return runtime.db.select().from(blobs).where(eq(blobs.id, blobId));
-}
-
 test("a bind assembles and promotes a stage nobody completed", async () => {
-  const { document, owner, root } = await bindScenario();
-  const blobId = crypto.randomUUID();
-  const stagedBlob = await stageBlob(owner, blobId);
-  const [pending] = await runtime.db
-    .select({ completedAt: blobStages.completedAt })
-    .from(blobStages)
-    .where(eq(blobStages.id, stagedBlob.stageId));
-  expect(pending?.completedAt).toBeNull();
+  const { blobId, owner, request, stagedBlob } =
+    await createStagedBindScenario();
+  expect(await loadStageCompletedAt(stagedBlob.stageId)).toBeNull();
 
-  const { request } = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    stagedBlob,
-  });
   await expect(
     bindForTest({ blobId, owner, request }),
   ).resolves.toBeUndefined();
-  expect(await storedBlob(blobId)).toHaveLength(1);
+  expect(await loadStoredBlobs(blobId)).toHaveLength(1);
 });
 
 test("a bind refuses a stage with no uploaded parts", async () => {
-  const { document, owner, root } = await bindScenario();
-  const blobId = crypto.randomUUID();
-  const { stagedBlob } = await stageDeclaredEnvelope({
-    blobId,
-    owner,
+  const { blobId, owner, request } = await createDeclaredStageBindScenario({
     uploaded: "nothing",
-  });
-  const { request } = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    stagedBlob,
   });
   await expect(bindForTest({ blobId, owner, request })).rejects.toMatchObject({
     status: 409,
     message: "Blob multipart stage has no uploaded parts",
   });
-  expect(await storedBlob(blobId)).toEqual([]);
+  expect(await loadStoredBlobs(blobId)).toEqual([]);
 });
 
 test("a bind refuses and deletes assembled bytes that miss the declared digest", async () => {
-  const { document, owner, root } = await bindScenario();
-  const blobId = crypto.randomUUID();
-  const { key, stagedBlob } = await stageDeclaredEnvelope({
-    blobId,
-    owner,
-    uploaded: "tampered",
-  });
-  const { request } = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    stagedBlob,
-  });
+  const { blobId, key, owner, request } = await createDeclaredStageBindScenario(
+    { uploaded: "tampered" },
+  );
   await expect(bindForTest({ blobId, owner, request })).rejects.toMatchObject({
     status: 409,
     message: "Blob sha256 does not match multipart upload",
   });
-  expect(await storedBlob(blobId)).toEqual([]);
+  expect(await loadStoredBlobs(blobId)).toEqual([]);
   expect(await readBlobObjectText(runtime.blobObjectStore, key)).toBeNull();
 });
 
 test("a bind retried after it completed the stage promotes the same bytes", async () => {
-  const { document, owner, root } = await bindScenario();
-  const blobId = crypto.randomUUID();
-  const { stagedBlob } = await stageDeclaredEnvelope({
-    blobId,
-    owner,
+  const { blobId, owner, request } = await createDeclaredStageBindScenario({
     uploaded: "envelope",
-  });
-  const { request } = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    stagedBlob,
   });
   // The first attempt completes the stage, then its transaction is refused.
   const { stagedBlob: staged } = request;
@@ -209,91 +80,52 @@ test("a bind retried after it completed the stage promotes the same bytes", asyn
   ).rejects.toMatchObject({
     message: "Blob content-key target hash mismatch",
   });
-  const [completed] = await runtime.db
-    .select({ completedAt: blobStages.completedAt })
-    .from(blobStages)
-    .where(eq(blobStages.id, staged.stageId));
-  expect(completed?.completedAt).not.toBeNull();
+  expect(await loadStageCompletedAt(staged.stageId)).not.toBeNull();
   await expect(
     bindForTest({ blobId, owner, request }),
   ).resolves.toBeUndefined();
-  expect(await storedBlob(blobId)).toHaveLength(1);
+  expect(await loadStoredBlobs(blobId)).toHaveLength(1);
 });
 
 // Completion assembles only parts 1..k covering the declared length: a stray
 // part numbered past them cannot change, or poison, the object.
 test("a bind ignores a stray part past the declared length", async () => {
-  const { document, owner, root } = await bindScenario();
-  const blobId = crypto.randomUUID();
-  const { stage, stagedBlob } = await stageDeclaredEnvelope({
-    blobId,
-    owner,
-    uploaded: "envelope",
-  });
-  await uploadPart({
+  const { blobId, owner, request, stage } =
+    await createDeclaredStageBindScenario({ uploaded: "envelope" });
+  await uploadRawMemoryStagePart({
     bytes: new Uint8Array([1, 2, 3]),
     partNumber: 2,
     stage,
-  });
-  const { request } = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    stagedBlob,
   });
 
   await expect(
     bindForTest({ blobId, owner, request }),
   ).resolves.toBeUndefined();
-  expect(await storedBlob(blobId)).toHaveLength(1);
+  expect(await loadStoredBlobs(blobId)).toHaveLength(1);
 });
 
 test("a bind names a missing part without consuming the upload", async () => {
-  const { document, owner, root } = await bindScenario();
-  const blobId = crypto.randomUUID();
-  const { bytes, stage, stagedBlob } = await stageDeclaredEnvelope({
-    blobId,
-    owner,
-    uploaded: "nothing",
-  });
-  await uploadPart({ bytes, partNumber: 2, stage });
-  const { request } = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    stagedBlob,
-  });
+  const { blobId, bytes, owner, request, stage } =
+    await createDeclaredStageBindScenario({ uploaded: "nothing" });
+  await uploadRawMemoryStagePart({ bytes, partNumber: 2, stage });
   await expect(bindForTest({ blobId, owner, request })).rejects.toMatchObject({
     status: 409,
     message: "Blob multipart stage is missing part 1",
   });
 
   // The upload survives the refusal: sending the missing part completes it.
-  await uploadPart({ bytes, partNumber: 1, stage });
+  await uploadRawMemoryStagePart({ bytes, partNumber: 1, stage });
   await expect(
     bindForTest({ blobId, owner, request }),
   ).resolves.toBeUndefined();
-  expect(await storedBlob(blobId)).toHaveLength(1);
+  expect(await loadStoredBlobs(blobId)).toHaveLength(1);
 });
 
 // The completion that assembles the object digests it while the envelope
 // header is observed, so a first bind never reads the object a second time.
 test("a first bind reads the assembled object once", async () => {
-  const { document, owner, root } = await bindScenario();
-  const blobId = crypto.randomUUID();
-  const { stagedBlob } = await stageDeclaredEnvelope({
-    blobId,
-    owner,
+  const { blobId, owner, request } = await createDeclaredStageBindScenario({
     uploaded: "envelope",
-  });
-  const { request } = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    stagedBlob,
   });
   const store = runtime.blobObjectStore;
   const reads: string[] = [];
@@ -316,7 +148,7 @@ test("a first bind reads the assembled object once", async () => {
     runtime.blobObjectStore = store;
   }
   expect(reads).toEqual(["completion observed"]);
-  expect(await storedBlob(blobId)).toHaveLength(1);
+  expect(await loadStoredBlobs(blobId)).toHaveLength(1);
 });
 
 // Two binds complete one stage at once. The second finds the upload consumed
@@ -324,11 +156,7 @@ test("a first bind reads the assembled object once", async () => {
 // now-complete stage adopts that object, instead of reporting the stage gone
 // (which would make the client discard it and upload the bytes again).
 test("a completion racing another completion adopts the completed stage", async () => {
-  const { owner } = await bindScenario();
-  const blobId = crypto.randomUUID();
-  const { stage, stagedBlob } = await stageDeclaredEnvelope({
-    blobId,
-    owner,
+  const { owner, stage, stagedBlob } = await createDeclaredStageBindScenario({
     uploaded: "envelope",
   });
   const input = { stageId: stage.stageId, userId: owner.userId };
@@ -389,18 +217,18 @@ test("a completion racing another completion adopts the completed stage", async 
 // A malformed envelope is refused without un-completing the stage, so a retry
 // reads the same object and is refused the same way rather than reassembling.
 test("a bind refuses a malformed envelope after completing its stage", async () => {
-  const { document, owner, root } = await bindScenario();
+  const { document, owner, root } = await documentWithRoot();
   const organizationId = await getDefaultOrganizationId(owner.userId);
   const blobId = crypto.randomUUID();
   const bytes = new Uint8Array(64).fill(7);
   const stage = await initiateMultipartBlobStage(runtime, {
-    organizationId,
     byteLength: bytes.byteLength,
     firstParts: firstPartOf(bytes),
+    organizationId,
     sha256: sha256Hex(bytes),
     userId: owner.userId,
   });
-  await uploadPart({ bytes, partNumber: 1, stage });
+  await uploadRawMemoryStagePart({ bytes, partNumber: 1, stage });
   const { request } = await buildBind({
     blobId,
     document,
@@ -413,11 +241,7 @@ test("a bind refuses a malformed envelope after completing its stage", async () 
     await expect(bindForTest({ blobId, owner, request })).rejects.toMatchObject(
       { status: 400 },
     );
-    const [row] = await runtime.db
-      .select({ completedAt: blobStages.completedAt })
-      .from(blobStages)
-      .where(eq(blobStages.id, stage.stageId));
-    expect(row?.completedAt).not.toBeNull();
+    expect(await loadStageCompletedAt(stage.stageId)).not.toBeNull();
   }
-  expect(await storedBlob(blobId)).toEqual([]);
+  expect(await loadStoredBlobs(blobId)).toEqual([]);
 });

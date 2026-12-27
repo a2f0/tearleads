@@ -350,6 +350,20 @@ fn fuzz_backup_trusted_identity_pins_keep_this_devices_word() {
                     Some(&BackupSqlValue::String(local_prov.to_owned())),
                     "a file does not change what this device established"
                 );
+            } else if restored_prov == "observed" && matches!(local_prov, "link" | "self") {
+                let merged = pin_res
+                    .expect("verified local pin must supersede stale backup observed pin")
+                    .unwrap();
+                assert_eq!(
+                    merged.rows[0].get("signing_key_fingerprint"),
+                    Some(&BackupSqlValue::String(hex_hash(*fp_local))),
+                    "verified local pin must keep its own keys"
+                );
+                assert_eq!(
+                    merged.rows[0].get("provenance"),
+                    Some(&BackupSqlValue::String(local_prov.to_owned())),
+                    "verified local provenance must stay intact"
+                );
             } else {
                 assert!(
                     pin_res.is_err(),

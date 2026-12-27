@@ -3,12 +3,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES } from "@tearleads/validators/util";
+import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { KeyingVerificationError } from "../core/verificationError";
 import {
   openDevicePairingDescriptor,
   sealDevicePairingDescriptor,
 } from "./devicePairingDescriptor";
-import { advanceUserDeviceChain } from "./userDeviceChain";
 import {
   decodeUserDeviceDescriptor,
   encodeUserDeviceDescriptor,
@@ -21,7 +21,6 @@ import {
 } from "./userDeviceDescriptor";
 import {
   normalizeUnsignedUserDeviceState,
-  signUserDeviceState,
   toUnsignedUserDeviceState,
 } from "./userDeviceState";
 import {
@@ -30,6 +29,11 @@ import {
   refusalCodeOf,
 } from "./userDeviceState.testFixtures";
 import { authorUserDeviceState } from "./userDeviceStateAuthoring";
+import {
+  createRotatedDeviceFieldScenario,
+  defaceDeviceFieldAndRevokeWriter,
+  deviceEncryptedFieldOf,
+} from "./userDeviceStateScenario.testFixtures";
 import {
   createUserKeyEpochSecret,
   deriveUserDeviceDescriptorKey,
@@ -198,9 +202,29 @@ test("a descriptor encodes as canonical JSON and decodes only from it", () => {
     decodeUserDeviceDescriptor(new TextEncoder().encode(text));
   expect(decode('{"platform":"ios","os":"iOS 19.1","version":1}')).toBeNull();
   expect(decode('{"os":"iOS 19.1","platform":"ios","version":2}')).toBeNull();
+  expect(decode('{"os":"\\u0069OS","platform":"ios","version":1}')).toBeNull();
   expect(decode('{"os":null,"platform":"tv","version":1}')).toBeNull();
   expect(decode("not json")).toBeNull();
   expect(decodeUserDeviceDescriptor(new Uint8Array([0xff]))).toBeNull();
+  for (const sample of [
+    { platform: "web", os: null },
+    { platform: "desktop", os: 'macOS "26" \\ arm64' },
+    { platform: "android", os: "Android 16 \u6f22 \u{1f680}" },
+    { platform: "cli", os: "Linux 6.12" },
+    { platform: "ios", os: "iOS 19.1" },
+  ] as const) {
+    const encodedSample = new TextDecoder().decode(
+      encodeUserDeviceDescriptor(sample),
+    );
+    expect(encodedSample).toBe(
+      serializeKeyingCanonicalJson({
+        version: 1,
+        platform: sample.platform,
+        os: sample.os,
+      }),
+    );
+    expect(decode(encodedSample)).toEqual(sample);
+  }
   // Escapes count against the encoded bound, not only the name's own bytes.
   expect(
     refusal(() =>
@@ -220,83 +244,49 @@ test("the descriptor key is independent of the label key", () => {
 });
 
 test("a descriptor re-seals across a key epoch and opens only there", async () => {
-  const { chain, laptop, previous, rotated } =
-    await createRotatedUserDeviceChain();
-  const descriptorOf = (progress: typeof previous) =>
-    progress.head.devices.find((device) => device.deviceId === laptop.deviceId)
-      ?.encryptedDescriptor ?? "";
+  const {
+    chain,
+    laptop,
+    rotated,
+    previousValue: prevDescriptor,
+    rotatedValue: rotatedDescriptor,
+    secretForEpoch,
+  } = await createRotatedDeviceFieldScenario("encryptedDescriptor");
   const open = (
     encryptedDescriptor: string,
     epoch: number,
     deviceId = laptop.deviceId,
   ) =>
     openUserDeviceDescriptor({
-      secret: chain.secrets[epoch - 1] ?? new Uint8Array(),
+      secret: secretForEpoch(epoch),
       userId: chain.identity.userId,
       deviceId,
       encryptedDescriptor,
     });
 
-  expect(descriptorOf(rotated.progress)).not.toBe(descriptorOf(previous));
-  expect(await open(descriptorOf(previous), 1)).toEqual(
-    FIXTURE_DEVICE_DESCRIPTOR,
-  );
-  expect(await open(descriptorOf(rotated.progress), 2)).toEqual(
-    FIXTURE_DEVICE_DESCRIPTOR,
-  );
-  expect(await refusalCodeOf(open(descriptorOf(rotated.progress), 1))).toBe(
-    "hash_mismatch",
-  );
+  expect(rotatedDescriptor).not.toBe(prevDescriptor);
+  expect(await open(prevDescriptor, 1)).toEqual(FIXTURE_DEVICE_DESCRIPTOR);
+  expect(await open(rotatedDescriptor, 2)).toEqual(FIXTURE_DEVICE_DESCRIPTOR);
+  expect(await refusalCodeOf(open(rotatedDescriptor, 1))).toBe("hash_mismatch");
   expect(
-    await refusalCodeOf(
-      open(descriptorOf(rotated.progress), 2, crypto.randomUUID()),
-    ),
+    await refusalCodeOf(open(rotatedDescriptor, 2, crypto.randomUUID())),
   ).toBe("hash_mismatch");
   // A label sealed for the same device does not open as its descriptor.
-  const label = rotated.progress.head.devices.find(
-    (device) => device.deviceId === laptop.deviceId,
-  )?.encryptedLabel;
-  expect(await refusalCodeOf(open(label ?? "", 2))).toBe("hash_mismatch");
+  const label = deviceEncryptedFieldOf(
+    rotated.progress,
+    laptop.deviceId,
+    "encryptedLabel",
+  );
+  expect(await refusalCodeOf(open(label, 2))).toBe("hash_mismatch");
   expect(await refusalCodeOf(open("not sealed", 2))).toBe("invalid_shape");
 });
 
 test("a descriptor that does not open cannot block removing its writer", async () => {
   // Any active device may rewrite another's descriptor, as with a label, and
   // the verifier sees only ciphertext, so the phone's garbage is accepted.
-  const { chain, laptop, phone, rotated } =
-    await createRotatedUserDeviceChain();
-  const { head } = rotated.progress;
-  const garbage = bytesToBase64(crypto.getRandomValues(new Uint8Array(40)));
-  const defaced = await signUserDeviceState(
-    {
-      ...head,
-      version: head.version + 1,
-      prevStateHash: rotated.progress.stateHashes.at(-1) ?? null,
-      devices: head.devices.map((device) =>
-        device.deviceId === laptop.deviceId
-          ? { ...device, encryptedDescriptor: garbage }
-          : device,
-      ),
-      signerDeviceId: phone.deviceId,
-      signerKeyFingerprint:
-        head.devices.find((device) => device.deviceId === phone.deviceId)
-          ?.signingKeyFingerprint ?? "",
-    },
-    phone.signingKeyPair.signingPrivateKey,
+  const { laptop, revoked } = await defaceDeviceFieldAndRevokeWriter(
+    "encryptedDescriptor",
   );
-  const accepted = await advanceUserDeviceChain({
-    identity: chain.identity,
-    progress: rotated.progress,
-    link: {
-      state: defaced,
-      addedDeviceKeys: [],
-      userEncryptionPublicKey: null,
-    },
-  });
-  if (!accepted.ok) throw accepted.error;
-  chain.progress = accepted.value;
-
-  const revoked = await chain.apply({ remove: [phone], signer: laptop });
   expect(revoked.progress.head.devices).toEqual([
     expect.objectContaining({
       deviceId: laptop.deviceId,

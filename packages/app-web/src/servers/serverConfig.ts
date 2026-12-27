@@ -8,6 +8,9 @@ import { type EngineKind, engineFilePath } from "./engineFile";
 
 const require = createRequire(import.meta.url);
 
+const webAppManifest = Bun.file(
+  new URL("../../public/manifest.webmanifest", import.meta.url),
+);
 const pdfWorker = Bun.file(
   new URL(
     "../../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs",
@@ -117,6 +120,9 @@ export function coreRoutes(engine: EngineKind) {
     ...continuityAssetRoutes,
     "/engine-worker.js": new Response(engineFile("engine-worker.js"), {
       headers: { "Content-Type": "application/javascript" },
+    }),
+    "/manifest.webmanifest": new Response(webAppManifest, {
+      headers: { "Content-Type": "application/manifest+json" },
     }),
     "/sqlite3.wasm": compressedWasmRoute(engineFile("sqlite3.wasm")),
     "/tearleads_engine_wasm.wasm": compressedWasmRoute(

@@ -15,6 +15,7 @@ import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type { Tearleads } from "../../Tearleads";
 import { setUnfiledDocumentFolder } from "../documents/engineUnfiledDocuments";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
+import { resolveRootPublicKeys } from "./engineDeviceIdentityHelpers";
 import {
   type SessionRootQuestion,
   type SessionRootReaderEvent,
@@ -40,6 +41,7 @@ export function engineLocalRootContainerId(
 const QUESTION_FIELDS = [
   "organizationId",
   "ownerUserId",
+  "rootSigningPublicKey",
   "signingFingerprint",
   "userId",
 ] as const satisfies ReadonlyArray<keyof SessionRootQuestion>;
@@ -53,9 +55,16 @@ function currentQuestion(tearleads: Tearleads): SessionRootQuestion | null {
   // to be founded by somebody else has to meet that rule too.
   const isOwn =
     defaultOrganizationId === null || organizationId === defaultOrganizationId;
+  const resolvedOrgId = userId === null ? null : organizationId;
+  const rootSigningPublicKey =
+    resolvedOrgId === null
+      ? (resolveRootPublicKeys(tearleads.identity)
+          ?.rootSigningPublicKeyBase64 ?? null)
+      : null;
   return {
-    organizationId: userId === null ? null : organizationId,
+    organizationId: resolvedOrgId,
     ownerUserId: isOwn ? userId : null,
+    rootSigningPublicKey,
     signingFingerprint,
     userId,
   };
@@ -80,6 +89,9 @@ async function askEngine(
       identityTrustDomain,
       organizationId: question.organizationId,
       ownerUserId: question.ownerUserId,
+      ...(question.rootSigningPublicKey !== null
+        ? { rootSigningPublicKey: question.rootSigningPublicKey }
+        : {}),
     },
     method: "getOrganizationRoot",
   });

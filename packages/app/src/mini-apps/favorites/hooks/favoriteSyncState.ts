@@ -24,17 +24,23 @@ function withQueuedSyncState(
   const attachments = operations.filter(({ kind }) => kind === "attachment");
   const updates = operations.filter(({ kind }) => kind === "update");
   // The note's own refusal comes before that of a folder move it only waits for.
-  const refusals = items.flatMap((item) => item.primaryRefusalCode ?? []);
-  const refusalCode =
-    refusals.find((code) => code !== "folder_move_refused") ??
-    refusals[0] ??
+  const leadingItem =
+    items.find(
+      (item) =>
+        item.primaryRefusalCode !== null &&
+        item.primaryRefusalCode !== "folder_move_refused",
+    ) ??
+    items.find((item) => item.primaryRefusalCode !== null) ??
     null;
+  const refusalCode = leadingItem?.primaryRefusalCode ?? null;
+  const category = leadingItem?.category ?? null;
   return {
     ...row,
     syncState: createContainerDocumentObjectSyncState({
       blocked:
         refusalCode !== null ||
         items.some(({ status }) => status !== "pending"),
+      category,
       hasPendingIntent: true,
       lastError:
         operations.find(

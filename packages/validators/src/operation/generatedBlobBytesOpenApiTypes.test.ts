@@ -1,50 +1,21 @@
 import { test } from "bun:test";
 import type { BlobBytesResponseHeaders } from "./blobBytes";
-import type { operations, paths } from "./generatedOpenApi";
+import type { operations } from "./generatedOpenApi";
+import {
+  assertTypes,
+  type IsEqual,
+  type PathOperationMatches,
+  type WireEqual,
+} from "./openApiTypeAssertions.testUtils";
 
-type IsEqual<Left, Right> =
-  (<Value>() => Value extends Left ? 1 : 2) extends <
-    Value,
-  >() => Value extends Right ? 1 : 2
-    ? (<Value>() => Value extends Right ? 1 : 2) extends <
-        Value,
-      >() => Value extends Left ? 1 : 2
-      ? true
-      : false
-    : false;
-type WithoutIndexSignatures<Value> = {
-  [Key in keyof Value as string extends Key
-    ? never
-    : number extends Key
-      ? never
-      : symbol extends Key
-        ? never
-        : Key]: Value[Key];
-};
-type NormalizeWireType<Value> = Value extends readonly (infer Item)[]
-  ? NormalizeWireType<Item>[]
-  : Value extends object
-    ? {
-        [Key in keyof WithoutIndexSignatures<Value>]: NormalizeWireType<
-          Exclude<WithoutIndexSignatures<Value>[Key], undefined>
-        >;
-      }
-    : Value;
-
-type GetOperation = operations["blobs.bytes.get"];
-type GetHeaders = GetOperation["responses"][200]["headers"];
-type GetBody =
-  GetOperation["responses"][200]["content"]["application/octet-stream"];
-
-function assertType<Condition extends true>(_condition?: Condition): void {}
+type GetResponse = operations["blobs.bytes.get"]["responses"][200];
 
 test("generated OpenAPI types match blob byte contracts", () => {
-  assertType<IsEqual<paths["/blobs/{blobId}/bytes"]["get"], GetOperation>>();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GetHeaders>,
-      NormalizeWireType<BlobBytesResponseHeaders>
-    >
+  assertTypes<
+    [
+      PathOperationMatches<"/blobs/{blobId}/bytes", "get", "blobs.bytes.get">,
+      WireEqual<GetResponse["headers"], BlobBytesResponseHeaders>,
+      IsEqual<GetResponse["content"]["application/octet-stream"], string>,
+    ]
   >();
-  assertType<IsEqual<GetBody, string>>();
 });

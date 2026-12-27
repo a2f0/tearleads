@@ -10,9 +10,16 @@ import {
   apiBaseUrl,
   type CapturedHttpCall,
   captureHttpCall,
+  recordedRoute,
   server,
+  summarizeHttpCalls,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { expectSingleAnonymousGet } from "../test/helpers/client/httpTestHelpers";
+import {
+  billingInactivePaymentRequiredResponse,
+  createPaymentRequiredTrackingClient,
+} from "../test/helpers/paymentRequiredTestHelpers";
 import { principalPolicyAcknowledgementFor } from "../test/helpers/principalPolicyPage";
 import { ApiClient } from "./ApiClient";
 
@@ -84,17 +91,40 @@ function organizationBillingResponse(): OrganizationBillingResponse {
   };
 }
 
+function stubPolicyCommitPaymentRequired(
+  organizationId: string,
+  error: string,
+) {
+  server.use(
+    http.put(
+      `${apiBaseUrl}/organizations/:organizationId/groups/:groupId/policy-commit`,
+      () => billingInactivePaymentRequiredResponse(organizationId, error),
+    ),
+  );
+  return createPaymentRequiredTrackingClient();
+}
+
+function commitPrincipalPolicyFixture(client: ApiClient) {
+  return client.commitOrganizationGroupPolicy(
+    principalPolicyId,
+    organizationGroupId,
+    {
+      groupPolicy: createPrincipalPolicyRequest(),
+      organizationPolicy: createPrincipalPolicyRequest(),
+    },
+  );
+}
+
 testApiClient(
   "posts a native subscription claim to its store route",
   async () => {
     const calls: CapturedHttpCall[] = [];
     server.use(
-      http.post(
-        `${apiBaseUrl}/organizations/:organizationId/billing/native/:store/claim`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(organizationBillingResponse());
-        },
+      recordedRoute(
+        "post",
+        "/organizations/:organizationId/billing/native/:store/claim",
+        calls,
+        () => HttpResponse.json(organizationBillingResponse()),
       ),
     );
 
@@ -117,12 +147,11 @@ testApiClient(
 testApiClient("reads native purchase eligibility before checkout", async () => {
   const calls: CapturedHttpCall[] = [];
   server.use(
-    http.get(
-      `${apiBaseUrl}/organizations/:organizationId/billing/native/eligibility`,
-      async ({ request }) => {
-        calls.push(await captureHttpCall(request));
-        return HttpResponse.json({ eligible: true, reason: null });
-      },
+    recordedRoute(
+      "get",
+      "/organizations/:organizationId/billing/native/eligibility",
+      calls,
+      () => HttpResponse.json({ eligible: true, reason: null }),
     ),
   );
 
@@ -130,50 +159,21 @@ testApiClient("reads native purchase eligibility before checkout", async () => {
     apiBaseUrl,
   ).getOrganizationNativePurchaseEligibility("org-1", "play_store");
   expect(result).toEqual({ eligible: true, reason: null });
-  expect(calls).toEqual([
-    {
-      authorization: null,
-      body: null,
-      contentType: null,
-      method: "GET",
-      url: `${apiBaseUrl}/organizations/org-1/billing/native/eligibility?store=play_store`,
-    },
-  ]);
+  expectSingleAnonymousGet(
+    calls,
+    "/organizations/org-1/billing/native/eligibility?store=play_store",
+  );
 });
 
 testApiClient(
   "principal policy billing failures notify with the validated organization",
   async () => {
-    server.use(
-      http.put(
-        `${apiBaseUrl}/organizations/:organizationId/groups/:groupId/policy-commit`,
-        () =>
-          HttpResponse.json(
-            {
-              error: "Organization cannot sync",
-              organizationId: principalPolicyId,
-              reason: "billing_inactive",
-            },
-            { status: 402, statusText: "Payment Required" },
-          ),
-      ),
+    const { blockedOrganizations, client } = stubPolicyCommitPaymentRequired(
+      principalPolicyId,
+      "Organization cannot sync",
     );
-    const blockedOrganizations: (string | null)[] = [];
-    const client = new ApiClient(apiBaseUrl);
-    client.setOnPaymentRequired((organizationId) => {
-      blockedOrganizations.push(organizationId);
-    });
 
-    await expect(
-      client.commitOrganizationGroupPolicy(
-        principalPolicyId,
-        organizationGroupId,
-        {
-          groupPolicy: createPrincipalPolicyRequest(),
-          organizationPolicy: createPrincipalPolicyRequest(),
-        },
-      ),
-    ).resolves.toBeNull();
+    await expect(commitPrincipalPolicyFixture(client)).resolves.toBeNull();
 
     expect(blockedOrganizations).toEqual([principalPolicyId]);
   },
@@ -182,38 +182,14 @@ testApiClient(
 testApiClient(
   "principal policy billing failures reject a mismatched organization",
   async () => {
-    server.use(
-      http.put(
-        `${apiBaseUrl}/organizations/:organizationId/groups/:groupId/policy-commit`,
-        () =>
-          HttpResponse.json(
-            {
-              error: "Misdirected payment failure",
-              organizationId: dataUsageOrganizationId,
-              reason: "billing_inactive",
-            },
-            { status: 402, statusText: "Payment Required" },
-          ),
-      ),
+    const { blockedOrganizations, client } = stubPolicyCommitPaymentRequired(
+      dataUsageOrganizationId,
+      "Misdirected payment failure",
     );
-    const blockedOrganizations: (string | null)[] = [];
     const errors: string[] = [];
-    const client = new ApiClient(apiBaseUrl);
     client.setOnError((message) => errors.push(message));
-    client.setOnPaymentRequired((organizationId) => {
-      blockedOrganizations.push(organizationId);
-    });
 
-    await expect(
-      client.commitOrganizationGroupPolicy(
-        principalPolicyId,
-        organizationGroupId,
-        {
-          groupPolicy: createPrincipalPolicyRequest(),
-          organizationPolicy: createPrincipalPolicyRequest(),
-        },
-      ),
-    ).resolves.toBeNull();
+    await expect(commitPrincipalPolicyFixture(client)).resolves.toBeNull();
 
     expect(blockedOrganizations).toEqual([]);
     expect(errors).toHaveLength(1);
@@ -332,13 +308,7 @@ testApiClient("uses organization manager route namespaces", async () => {
     ),
   ).not.toBeNull();
 
-  expect(
-    calls.map((call) => ({
-      body: call.body,
-      input: call.url,
-      method: call.method,
-    })),
-  ).toEqual([
+  expect(summarizeHttpCalls(calls)).toEqual([
     {
       body: null,
       input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/data-usage`,

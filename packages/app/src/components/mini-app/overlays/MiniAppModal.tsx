@@ -55,6 +55,7 @@ export function MiniAppModalBackdrop({
 export function MiniAppModalPanel({
   className,
   floating = false,
+  tabIndex = -1,
   ...props
 }: HTMLAttributes<HTMLDivElement> & { floating?: boolean }) {
   return (
@@ -67,6 +68,7 @@ export function MiniAppModalPanel({
           : "mini-app-modal-panel--takeover",
         className,
       )}
+      tabIndex={tabIndex}
     />
   );
 }

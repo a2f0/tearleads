@@ -25,6 +25,7 @@ import {
   resolveAppHostProfile,
 } from "./AppHostProfile";
 import type { BackgroundAudioPlayer } from "./BackgroundAudioPlayer";
+import type { BackgroundSyncController } from "./BackgroundSyncController";
 import type { CreateFileViewerFn } from "./FileViewer";
 import type { CreatePasswordKeychainFn } from "./PasswordKeychain";
 import type { CreateScannerFn } from "./Scanner";
@@ -39,6 +40,7 @@ export type {
   BackgroundAudioSnapshot,
   BackgroundAudioTrack,
 } from "./BackgroundAudioPlayer";
+export type { BackgroundSyncController } from "./BackgroundSyncController";
 export { browserPasswordKeychainFactory } from "./browserPasswordKeychain";
 export type { FileViewer } from "./FileViewer";
 export type {
@@ -169,6 +171,8 @@ export interface AppHostConfigOptions {
   readonly apiBaseUrl: string;
   /** Native background audio player (iOS AVPlayer / Android Media3); omitted on web. */
   readonly backgroundAudioPlayer?: BackgroundAudioPlayer | undefined;
+  /** Native mobile background sync controller (iOS BGTaskScheduler / Android WorkManager); omitted on web/desktop. */
+  readonly backgroundSyncController?: BackgroundSyncController | undefined;
   /** Web destination for public identity links on custom native deployments. */
   readonly identityLinkWebUrl?: string | undefined;
   readonly diagnostics?: AppDiagnostics | undefined;
@@ -318,6 +322,12 @@ export interface AppHostConfigOptions {
    */
   readonly releaseDatabaseOnPageHide?: boolean | undefined;
   /**
+   * Shows the standing pre-GA deployment warning above the taskbar. Off by
+   * default so production store, web, and desktop releases stay clean;
+   * staging, demo, and non-production deployments opt in explicitly.
+   */
+  readonly showTestSystemWarning?: boolean | undefined;
+  /**
    * How the local SQLite database and OPFS blob store are persisted. When
    * omitted, {@link AppRuntimeLifecycleProvider} auto-detects (persistent
    * OPFS-SAHPool when OPFS is available, in-memory otherwise). Platform shells
@@ -339,8 +349,12 @@ export interface AppHostConfigOptions {
  * {@link createAppHostConfig}.
  */
 export interface AppHostConfig
-  extends Omit<AppHostConfigOptions, "profile" | "telemetryConsent"> {
+  extends Omit<
+    AppHostConfigOptions,
+    "profile" | "showTestSystemWarning" | "telemetryConsent"
+  > {
   readonly profile: AppHostProfile;
+  readonly showTestSystemWarning: boolean;
   readonly telemetryConsent: TelemetryConsent;
   /**
    * Returns a copy with key-presence semantics: spread copies explicit
@@ -358,6 +372,7 @@ export function createAppHostConfig(
   return {
     ...options,
     profile: options.profile ?? DEFAULT_APP_HOST_PROFILE,
+    showTestSystemWarning: options.showTestSystemWarning ?? false,
     telemetryConsent: options.telemetryConsent ?? createTelemetryConsent(),
     // Receiver-based on purpose: a spread-composed copy (`{ ...config, extra }`)
     // carries this method along, and cloning must read the copy's own fields —

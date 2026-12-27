@@ -20,9 +20,12 @@ interface CreateTestHostConfigOptions {
   readonly promptAccountName?: boolean | undefined;
   /**
    * Keep each engine vault in a file, for a test that closes a vault's engine
-   * and opens the vault again. A `localIdentityNamespace` implies it.
+   * and opens the vault again. Defaults to `true` when `localIdentityNamespace`
+   * is set; pass `false` to override that default when a test never reopens a
+   * closed vault.
    */
   readonly reopenableEngineVaults?: boolean | undefined;
+  readonly showTestSystemWarning?: boolean | undefined;
 }
 
 export function createTestHostConfig(
@@ -51,6 +54,7 @@ export function createTestHostConfig(
       options.localIdentityNamespace === undefined,
     localIdentityNamespace: options.localIdentityNamespace,
     profile: resolvedProfile,
+    showTestSystemWarning: options.showTestSystemWarning,
     storagePersistence: {
       databasePersistence: "memory",
       requestPersistentStorage: false,

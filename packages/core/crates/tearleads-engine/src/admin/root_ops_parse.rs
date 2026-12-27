@@ -93,19 +93,29 @@ pub(super) fn parse_root_job_run_detail(value: &Value) -> Result<RootJobRunDetai
 }
 
 #[inline(never)]
+fn parse_section_header<'a>(
+    root: &'a serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<(&'a [Value], bool), SyncError> {
+    let val = root
+        .get(key)
+        .ok_or_else(|| SyncError::Protocol(format!("root_ops_health missing {key}")))?;
+    let obj = req_obj(val, key)?;
+    Ok((
+        req_array(obj, "rows", key)?,
+        req_bool(obj, "truncated", key)?,
+    ))
+}
+
 fn parse_section<T>(
     root: &serde_json::Map<String, Value>,
     key: &str,
     parse_row: fn(&Value) -> Result<T, SyncError>,
 ) -> Result<RootOpsHealthSection<T>, SyncError> {
-    let val = root
-        .get(key)
-        .ok_or_else(|| SyncError::Protocol(format!("root_ops_health missing {key}")))?;
-    let obj = req_obj(val, key)?;
-    let rows = map_json_array(req_array(obj, "rows", key)?, parse_row)?;
+    let (raw_rows, truncated) = parse_section_header(root, key)?;
     Ok(RootOpsHealthSection {
-        rows,
-        truncated: req_bool(obj, "truncated", key)?,
+        rows: map_json_array(raw_rows, parse_row)?,
+        truncated,
     })
 }
 

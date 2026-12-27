@@ -30,15 +30,25 @@ class TearleadsEnginePluginTest {
         }
     }
 
-    @Test
-    fun exposesTheMethodsTheWebLayerCalls() {
-        val plugin = TearleadsEnginePlugin::class.java
-        assertEquals("TearleadsEngine", plugin.getAnnotation(CapacitorPlugin::class.java)?.name)
-        val methods = plugin.declaredMethods
+    private fun assertPluginSurface(
+        plugin: Class<*>,
+        expectedName: String,
+        expectedMethods: List<String>,
+    ) {
+        val annotation = plugin.getAnnotation(CapacitorPlugin::class.java)
+        assertEquals(expectedName, annotation?.name)
+        val actual = plugin.declaredMethods
             .filter { it.isAnnotationPresent(PluginMethod::class.java) }
             .map { it.name }
             .sorted()
-        assertEquals(
+        assertEquals(expectedMethods, actual)
+    }
+
+    @Test
+    fun exposesTheMethodsTheWebLayerCalls() {
+        assertPluginSurface(
+            TearleadsEnginePlugin::class.java,
+            "TearleadsEngine",
             listOf(
                 "engineRpc",
                 "getCapabilities",
@@ -46,9 +56,17 @@ class TearleadsEnginePluginTest {
                 "keystoreEnsure",
                 "keystoreUnwrap",
                 "keystoreWrap",
+                "manifestCreateIfAbsent",
+                "manifestDelete",
+                "manifestLoad",
+                "manifestSave",
                 "storageWipe",
             ),
-            methods,
+        )
+        assertPluginSurface(
+            BackgroundSyncPlugin::class.java,
+            "BackgroundSync",
+            listOf("clearProfile", "getStatus", "publishProfile", "setPendingWriteCount"),
         )
     }
 
@@ -65,10 +83,14 @@ class TearleadsEnginePluginTest {
         assertEquals(
             listOf(
                 "nativeAbiVersion",
+                "nativeEngineCancelBackgroundSync",
                 "nativeEngineClose",
+                "nativeEngineEnableNativeSync",
                 "nativeEngineOpenMemory",
                 "nativeEngineOpenPersistent",
+                "nativeEnginePollEvents",
                 "nativeEngineProtoCall",
+                "nativeEngineRunBackgroundSync",
             ),
             engineNativeMethods,
         )

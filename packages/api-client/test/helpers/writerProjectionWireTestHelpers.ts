@@ -5,13 +5,84 @@ import {
   encodeDocumentWriterProjectionBatch,
   type HeldKekLevelDigest,
 } from "@tearleads/validators/response";
-import { HttpResponse, type JsonBodyType } from "msw";
+import { HttpResponse, http, type JsonBodyType } from "msw";
 import {
+  createContainerWriterProjectionResponse,
+  createDocumentWriterProjectionResponse,
+} from "./apiClientTestFactories";
+import {
+  apiBaseUrl,
   type CapturedHttpCall,
   createDeferred,
   recordedRoute,
   server,
 } from "./apiClientTestHarness";
+
+export function createContainerProjectionFixture(
+  id: string,
+): ContainerWriterProjectionResponse {
+  const base = createContainerWriterProjectionResponse();
+  return {
+    ...base,
+    containerId: id,
+    containerKeks: base.containerKeks.map((kek) => ({
+      ...kek,
+      accessManifestHash: `manifest-${id}`,
+      containerId: id,
+      keyEpoch: { ...kek.keyEpoch, containerId: id },
+    })),
+    path: base.path.map((entry) => ({
+      ...entry,
+      manifest: { objectId: id, objectKind: "container" },
+      manifestHash: `manifest-${id}`,
+      state: { containerId: id },
+    })),
+  };
+}
+
+export function createDocumentProjectionFixture(
+  id: string,
+  container: ContainerWriterProjectionResponse,
+): DocumentWriterProjectionResponse {
+  const base = createDocumentWriterProjectionResponse();
+  return {
+    ...base,
+    authorizingContainerPaths: [container],
+    contentKeyBundle: { ...base.contentKeyBundle, documentId: id },
+    documentId: id,
+    documentKekTargets: { ...base.documentKekTargets, documentId: id },
+    documentManifest: {
+      ...base.documentManifest,
+      manifest: { objectId: id, objectKind: "document" },
+      manifestHash: `doc-manifest-${id}`,
+      state: { documentId: id },
+    },
+    policyEvidence: container.policyEvidence,
+  };
+}
+
+export function encodeContainerProjectionBatchForIds(
+  ids: readonly string[],
+  byId: ReadonlyMap<string, ContainerWriterProjectionResponse>,
+) {
+  const firstId = ids[0];
+  const first = firstId === undefined ? undefined : byId.get(firstId);
+  if (!first) {
+    throw new Error(`missing fixture ${firstId ?? "<empty>"}`);
+  }
+  return encodeContainerWriterProjectionBatch({
+    policyEvidenceByOrganization: {
+      [first.organizationId]: first.policyEvidence,
+    },
+    results: ids.map((id) => {
+      const match = byId.get(id);
+      if (!match) {
+        throw new Error(`missing fixture ${id}`);
+      }
+      return { containerId: id, projection: match };
+    }),
+  });
+}
 
 export function encodeSingleContainerProjectionBatch(
   projection: ContainerWriterProjectionResponse,
@@ -131,6 +202,69 @@ export function holdProjectionQuery<K extends WriterProjectionKind>(
     ),
   );
   return { calls, release: () => released.resolve(), started: started.promise };
+}
+
+const writerProjectionBatchIdFields = {
+  container: "containerIds",
+  document: "documentIds",
+} as const;
+
+function serveProjectionBatchQuery<K extends WriterProjectionKind>(
+  kind: K,
+  handle: (ids: readonly string[]) => Response,
+) {
+  server.use(
+    http.post(
+      `${apiBaseUrl}/${kind}s/writer-projections/query`,
+      async ({ request }) => {
+        const body = (await request.json()) as Record<string, string[]>;
+        return handle(body[writerProjectionBatchIdFields[kind]] ?? []);
+      },
+    ),
+  );
+}
+
+/**
+ * Returns a malformed 200 for multi-item batch queries and serves matching
+ * 1-item fallback queries from `byId`, recording each single-item fallback id.
+ */
+export function serveMalformedProjectionBatchWithSingleFallback<
+  K extends WriterProjectionKind,
+>(
+  kind: K,
+  byId: ReadonlyMap<string, WriterProjections[K]>,
+  onSingle: (id: string) => void,
+) {
+  serveProjectionBatchQuery(kind, (ids) => {
+    if (ids.length > 1) {
+      return HttpResponse.json({ malformed: true }, { status: 200 });
+    }
+    const id = ids[0] ?? "";
+    onSingle(id);
+    const match = byId.get(id);
+    if (!match) {
+      return HttpResponse.json({ error: "missing" }, { status: 404 });
+    }
+    return HttpResponse.json(singleProjectionBatchEncoders[kind](match));
+  });
+}
+
+/**
+ * Serves a fixed HTTP error status for `kind` writer-projection batch queries,
+ * notifying `onSingle` if any 1-item fallback request is sent.
+ */
+export function serveProjectionBatchStatus<K extends WriterProjectionKind>(
+  kind: K,
+  status: number,
+  error: string,
+  onSingle: (id: string) => void,
+) {
+  serveProjectionBatchQuery(kind, (ids) => {
+    if (ids.length === 1) {
+      onSingle(ids[0] ?? "");
+    }
+    return HttpResponse.json({ error }, { status });
+  });
 }
 
 const writerProjectionCaches = {

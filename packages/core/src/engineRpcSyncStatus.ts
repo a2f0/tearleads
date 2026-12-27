@@ -58,3 +58,16 @@ export function readRpcResponseSyncStatus(
   detachBytesFields(status);
   return mapProtoSyncStatus(status);
 }
+
+/**
+ * Decodes raw binary `tearleads.engine.v1.SyncStatus` bytes pushed by the
+ * native Rust sync driver (`tearleads_native_engine_poll_events`) into the
+ * public {@link EngineWasmSyncStatus} shape with detached byte fields.
+ */
+export function decodeEngineSyncStatusProto(
+  bytes: Uint8Array,
+): EngineWasmSyncStatus {
+  const status = fromBinary(SyncStatusSchema, bytes, READ_OPTIONS);
+  detachBytesFields(status);
+  return mapProtoSyncStatus(status);
+}

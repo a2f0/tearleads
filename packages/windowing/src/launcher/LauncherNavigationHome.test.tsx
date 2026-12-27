@@ -6,31 +6,12 @@ import {
   useLauncherNavigationActions,
   useLauncherNavigationState,
 } from "./LauncherNavigationProvider";
-import type { MiniAppDefinition } from "./launcherDefinition";
+import {
+  captureHistoryMutations,
+  createLauncherMiniApps,
+} from "./launcher.testUtils";
 
-function EmptyMiniApp() {
-  return null;
-}
-
-const TEST_MINI_APPS: Readonly<Record<string, MiniAppDefinition>> = {
-  "backup-restore": {
-    createComponent: () => EmptyMiniApp,
-    title: "Backup / Restore",
-  },
-  contacts: { createComponent: () => EmptyMiniApp, title: "Contacts" },
-  explorer: { createComponent: () => EmptyMiniApp, title: "Explorer" },
-  "identity-manager": {
-    createComponent: () => EmptyMiniApp,
-    title: "Identity Manager",
-  },
-  notes: { createComponent: () => EmptyMiniApp, title: "Notes" },
-  "org-manager": { createComponent: () => EmptyMiniApp, title: "Org Manager" },
-  root: { createComponent: () => () => null, title: "Root" },
-  "system-monitor": {
-    createComponent: () => EmptyMiniApp,
-    title: "System Monitor",
-  },
-};
+const TEST_MINI_APPS = createLauncherMiniApps();
 
 afterEach(() => {
   cleanup();
@@ -65,21 +46,6 @@ function HomeNavigationProbe() {
   );
 }
 
-function spyPushState(onPush: (url: string | URL | null | undefined) => void) {
-  const originalPushState = window.history.pushState;
-  window.history.pushState = function pushStateSpy(
-    data: unknown,
-    unused: string,
-    url?: string | URL | null,
-  ) {
-    onPush(url);
-    return originalPushState.call(window.history, data, unused, url);
-  };
-  return () => {
-    window.history.pushState = originalPushState;
-  };
-}
-
 function renderHomeNavigationProbe(mode: "routed" | "windowed") {
   return render(
     <WindowStateProvider>
@@ -94,8 +60,7 @@ function renderHomeNavigationProbe(mode: "routed" | "windowed") {
 }
 
 test("routed navigation can return to home through app history", async () => {
-  const pushedUrls: Array<string | URL | null | undefined> = [];
-  const restorePushState = spyPushState((url) => pushedUrls.push(url));
+  const history = captureHistoryMutations();
   const view = renderHomeNavigationProbe("routed");
 
   try {
@@ -112,15 +77,17 @@ test("routed navigation can return to home through app history", async () => {
       expect(view.getByTestId("active-app").textContent).toBe("none");
       expect(view.getByTestId("active-path").textContent).toBe("");
     });
-    expect(pushedUrls).toEqual(["/app/contacts/contact/ada", "/"]);
+    expect(history.pushed.map((entry) => entry.url)).toEqual([
+      "/app/contacts/contact/ada",
+      "/",
+    ]);
   } finally {
-    restorePushState();
+    history.restore();
   }
 });
 
 test("windowed home navigation does not touch browser history", () => {
-  const pushedUrls: Array<string | URL | null | undefined> = [];
-  const restorePushState = spyPushState((url) => pushedUrls.push(url));
+  const history = captureHistoryMutations();
   const view = renderHomeNavigationProbe("windowed");
 
   try {
@@ -128,8 +95,8 @@ test("windowed home navigation does not touch browser history", () => {
 
     expect(view.getByTestId("active-app").textContent).toBe("none");
     expect(view.getByTestId("active-path").textContent).toBe("");
-    expect(pushedUrls).toEqual([]);
+    expect(history.pushed).toEqual([]);
   } finally {
-    restorePushState();
+    history.restore();
   }
 });

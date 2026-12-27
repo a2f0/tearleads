@@ -9,7 +9,10 @@ import {
 import type { DocumentAccessEventBody } from "@tearleads/crypto";
 import { computeAccessEventHash } from "@tearleads/crypto";
 import type { DocumentLinkSetMutationRequest } from "@tearleads/validators/request";
-import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
+import {
+  type DocumentLinkSetMutationResponse,
+  isDocumentLinkSetMutationResponse,
+} from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import invariant from "invariant";
 import { postJson } from "../../test/helpers/containerMutationRoutes";
@@ -22,14 +25,28 @@ import {
   postDocumentUnlink,
   rootDocumentWithChild,
 } from "../../test/helpers/documentLinkMutation";
-import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,
   createSignedAccessEvent,
   registeredRootDocument,
 } from "../../test/helpers/keyingWriterProjectionKit";
-import { postDocumentSync } from "../../test/helpers/staleBundleHealKit";
+import { commitSignedDocumentUpdate } from "../../test/helpers/routes/writerProjectionFixtures";
+
+async function expectUnlinkCommit(
+  response: Response,
+  expectedEpoch: number,
+  expectedManifestHash?: string,
+): Promise<DocumentLinkSetMutationResponse> {
+  expect(response.status).toBe(200);
+  const unlinked = await response.json();
+  expect(isDocumentLinkSetMutationResponse(unlinked)).toBe(true);
+  if (expectedManifestHash !== undefined) {
+    expect(unlinked.manifestHash).toBe(expectedManifestHash);
+  }
+  expect(unlinked.contentKeyEpoch).toBe(expectedEpoch);
+  return unlinked as DocumentLinkSetMutationResponse;
+}
 
 test("POST /documents/:documentId/link advances a signed link-set manifest", async () => {
   const fixture = await rootDocumentWithChild();
@@ -89,15 +106,11 @@ test("POST /documents/:documentId/link rejects stale previous manifests", async 
 async function linkDocumentWithCommittedUpdate() {
   const fixture = await rootDocumentWithChild();
   const { createdDocument, owner, root } = fixture;
-  const preRotationSync = await createSignedDocumentSyncRequest({
+  await commitSignedDocumentUpdate({
     created: createdDocument,
     owner,
     root,
   });
-  expect(
-    (await postDocumentSync(owner, createdDocument.id, preRotationSync.request))
-      .status,
-  ).toBe(200);
   const { linkedDocument } = await linkDocumentToChild(fixture);
 
   return { ...fixture, linkedDocument };
@@ -119,15 +132,10 @@ test("POST /documents/:documentId/unlink rotates with a signed bundle and DEK ke
   expect(unsignedResponse.status).toBe(400);
 
   // Unlink succeeds with verified signedBundle + bridge + keyring.
-  const unlinkResponse = await postDocumentUnlink(
-    owner,
-    createdDocument.id,
-    unlinkRequest,
+  await expectUnlinkCommit(
+    await postDocumentUnlink(owner, createdDocument.id, unlinkRequest),
+    linkedDocument.contentKeyEpoch + 1,
   );
-  expect(unlinkResponse.status).toBe(200);
-  const unlinked = await unlinkResponse.json();
-  expect(isDocumentLinkSetMutationResponse(unlinked)).toBe(true);
-  expect(unlinked.contentKeyEpoch).toBe(linkedDocument.contentKeyEpoch + 1);
 });
 
 test("POST /documents/:documentId/unlink advances a signed link-set manifest", async () => {
@@ -147,22 +155,16 @@ test("POST /documents/:documentId/unlink advances a signed link-set manifest", a
     );
 
   const unlinkRequest = await buildDocumentUnlinkRequest(fixture);
-  const unlinkResponse = await postDocumentUnlink(
-    owner,
-    createdDocument.id,
-    unlinkRequest,
+  const unlinked = await expectUnlinkCommit(
+    await postDocumentUnlink(owner, createdDocument.id, unlinkRequest),
+    linkedDocument.contentKeyEpoch + 1,
+    unlinkRequest.expectedManifestHash,
   );
-
-  expect(unlinkResponse.status).toBe(200);
-  const unlinked = await unlinkResponse.json();
-  expect(isDocumentLinkSetMutationResponse(unlinked)).toBe(true);
-  expect(unlinked.manifestHash).toBe(unlinkRequest.expectedManifestHash);
   // The acknowledged target hash commits to the one remaining target.
   expect(unlinked.targetHash).toBe(unlinkRequest.contentKeyBundle.targetHash);
   expect(
     unlinkRequest.contentKeyBundle.targets.map((target) => target.containerId),
   ).toEqual([root.kekState.containerId]);
-  expect(unlinked.contentKeyEpoch).toBe(linkedDocument.contentKeyEpoch + 1);
 
   const rows = await currentDocumentLinkRows(createdDocument.id);
   expect(rows.map((row) => row.containerId)).toEqual([
@@ -226,17 +228,11 @@ test("POST /documents/:documentId/unlink accepts an unlink for an empty committe
     ...fixture,
     linkedDocument,
   });
-  const unlinkResponse = await postDocumentUnlink(
-    owner,
-    createdDocument.id,
-    unlinkRequest,
+  await expectUnlinkCommit(
+    await postDocumentUnlink(owner, createdDocument.id, unlinkRequest),
+    linkedDocument.contentKeyEpoch + 1,
+    unlinkRequest.expectedManifestHash,
   );
-
-  expect(unlinkResponse.status).toBe(200);
-  const unlinked = await unlinkResponse.json();
-  expect(isDocumentLinkSetMutationResponse(unlinked)).toBe(true);
-  expect(unlinked.manifestHash).toBe(unlinkRequest.expectedManifestHash);
-  expect(unlinked.contentKeyEpoch).toBe(linkedDocument.contentKeyEpoch + 1);
 
   const rows = await currentDocumentLinkRows(createdDocument.id);
   expect(rows.map((row) => row.containerId)).toEqual([

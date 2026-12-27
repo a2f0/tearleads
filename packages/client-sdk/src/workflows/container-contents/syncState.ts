@@ -1,7 +1,6 @@
-import {
-  classifySyncRefusalCode,
-  type SyncAttentionCategory,
-  type SyncRefusalCode,
+import type {
+  SyncAttentionCategory,
+  SyncRefusalCode,
 } from "../../data/sync/syncAttention";
 import type { PendingHeldPlace } from "./pendingWrites/pendingWritesTypes";
 
@@ -57,16 +56,28 @@ function resolveObjectSyncStatus(input: {
   return input.localOnly ? "local-only" : "pending";
 }
 
-export function createContainerDocumentObjectSyncState(input: {
-  blocked?: boolean | undefined;
-  hasPendingIntent?: boolean | undefined;
-  lastError?: string | null | undefined;
-  localOnly?: boolean | undefined;
-  pendingAttachmentBytes?: number | null | undefined;
-  pendingAttachmentCount?: number | null | undefined;
-  pendingUpdateCount?: number | null | undefined;
-  refusalCode?: SyncRefusalCode | null | undefined;
-}): ContainerDocumentObjectSyncState {
+type SyncStateRefusalInput =
+  | {
+      category?: SyncAttentionCategory | null | undefined;
+      refusalCode?: null | undefined;
+    }
+  | {
+      /** Required when supplying a `refusalCode`; engine RPCs return both together. */
+      category: SyncAttentionCategory | null;
+      refusalCode: SyncRefusalCode | null;
+    };
+
+export function createContainerDocumentObjectSyncState(
+  input: {
+    blocked?: boolean | undefined;
+    hasPendingIntent?: boolean | undefined;
+    lastError?: string | null | undefined;
+    localOnly?: boolean | undefined;
+    pendingAttachmentBytes?: number | null | undefined;
+    pendingAttachmentCount?: number | null | undefined;
+    pendingUpdateCount?: number | null | undefined;
+  } & SyncStateRefusalInput,
+): ContainerDocumentObjectSyncState {
   const blocked = input.blocked === true;
   const hasPendingIntent = input.hasPendingIntent === true;
   const localOnly = input.localOnly === true;
@@ -90,7 +101,9 @@ export function createContainerDocumentObjectSyncState(input: {
     return syncedContainerDocumentObjectSyncState;
   }
 
-  const category = refusalCode ? classifySyncRefusalCode(refusalCode) : null;
+  const category =
+    input.category ??
+    (refusalCode === "server_rejected" ? "sync-problem" : null);
 
   return {
     category,

@@ -32,24 +32,20 @@ enum RemoteDeviceActorKind {
   REMOTE_DEVICE_ACTOR_KIND_ENROLLED_DEVICE = 3;
 }
 
-message RemoteRootKeys {
-  bytes signing_public_key = 1;
-  bytes signing_secret_key = 2 [(tearleads.core.v1.zeroize) = true];
-  bytes recovery_public_key = 3;
-  bytes recovery_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
-}
-
 message RemoteDeviceDescriptor {
   RemoteDevicePlatform platform = 1;
   optional string os = 2 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteDeviceActor {
+  reserved 2;
+  reserved "root_keys";
   RemoteDeviceActorKind kind = 1;
-  optional RemoteRootKeys root_keys = 2;
   optional string device_id = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional bytes signing_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
   optional bytes encapsulation_secret_key = 5 [(tearleads.core.v1.zeroize) = true];
+  // Names the open root identity (`OpenIdentity`) when `kind` is `ROOT`.
+  optional string root_signing_key_fingerprint = 6 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteTwoFactorInput {
@@ -98,10 +94,13 @@ enum RemoteOrgWorkflowOperation {
 }
 
 message RemotePrincipalSigner {
+  reserved 4;
+  reserved "signing_secret_key";
   string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   string device_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   bytes signing_public_key = 3;
-  bytes signing_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
+  // Names the open root identity (`OpenIdentity`) that holds the signing secret key.
+  string root_signing_key_fingerprint = 5 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 // One change to an organization group, named by what the user asked for. The engine reads
@@ -170,8 +169,9 @@ message RemoteOrgWorkflowRequest {
   repeated RemoteProvisionedSystemContainer system_containers = 22;
   // `leaveOrganization` / `updateOrganizationMembership` fields.
   bool withdraw = 23;
-  // The root key, which the page holds. `leaveOrganization` takes `actor`
-  // instead where the enrolled device signs with the key that the engine holds.
+  // Names the open root identity (`OpenIdentity`) by fingerprint when the root
+  // key signs. `leaveOrganization` takes `actor` instead where the enrolled
+  // device signs with the key that the engine holds.
   optional RemotePrincipalSigner signer = 26;
   optional bool sync_paused = 27;
   // `updateOrgProfile`, `updateRosterEntry`, `setRosterTwoFactorRequired`.

@@ -2,7 +2,6 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import type {
   DocumentHistory,
   DocumentHistoryChange,
-  DocumentHistoryView,
   DocumentSummary,
   Tearleads,
 } from "@tearleads/client-sdk";
@@ -11,6 +10,7 @@ import * as Runtime from "../../../../providers/sdk/TearleadsProvider";
 import * as History from "../../../../stores/document-history/useDocumentHistory";
 import * as Verification from "../../../../stores/document-history/useDocumentHistoryVerification";
 import * as Documents from "../../../../stores/documents/DocumentsProvider";
+import { VIEW } from "./DocumentHistoryCopy.testFixtures";
 import { ExplorerDocumentHistoryPanel } from "./ExplorerDocumentHistoryPanel";
 import type { ExplorerDocumentVersionCopy } from "./useExplorerDocumentVersionCopy";
 
@@ -34,15 +34,6 @@ afterEach(() => {
   for (const restore of restorers.splice(0)) restore();
 });
 
-const VIEW: DocumentHistoryView = {
-  attachments: [],
-  documentKind: "note",
-  fieldValidationIssues: [],
-  rows: [],
-  structuredFields: {},
-  text: "a past version",
-  title: "a past version",
-};
 const NO_CHANGE: DocumentHistoryChange = {
   attachments: { added: [], removed: [], replaced: [] },
   fields: [],
@@ -173,44 +164,40 @@ test("History is read-only when the document's own folder is, whatever route ope
   expect(new Set(panel.asked)).toEqual(new Set(["trash"]));
 });
 
-test("a document the route was refused never has its history opened", async () => {
-  documentSaves();
+function renderUnresolvedHistoryPanel(
+  loadDocumentSummary: () => Promise<DocumentSummary | null>,
+) {
+  const saves = documentSaves();
   const historySpy = spyOn(History, "useDocumentHistory");
   restorers.push(() => historySpy.mockRestore());
-  // No summary to fall back on, and the routed loader refuses the document:
-  // an orphan the active organization does not own.
   const view = render(
     <ExplorerDocumentHistoryPanel
       fallbackDocumentSummary={null}
       isContainerReadOnly={() => false}
-      loadDocumentSummary={async () => null}
+      loadDocumentSummary={loadDocumentSummary}
       localId="local-1"
       versionCopy={NO_VERSION_COPY}
     />,
   );
+  return { historySpy, saves, view };
+}
+
+test("a document the route was refused never has its history opened", async () => {
+  // No summary to fall back on, and the routed loader refuses the document:
+  // an orphan the active organization does not own.
+  const { historySpy, view } = renderUnresolvedHistoryPanel(async () => null);
 
   await view.findByText("This document is not available.");
   // Not while the summary was loading, and not after it was refused: the
   // history holds the document's content, and its title is content too.
   expect(historySpy).not.toHaveBeenCalled();
-  expect(view.container.textContent).not.toContain("a past version");
+  expect(view.container.textContent).not.toContain("an earlier version");
 });
 
 test("a document whose summary failed to load never has its history opened", async () => {
-  documentSaves();
-  const historySpy = spyOn(History, "useDocumentHistory");
-  restorers.push(() => historySpy.mockRestore());
-  const view = render(
-    <ExplorerDocumentHistoryPanel
-      fallbackDocumentSummary={null}
-      isContainerReadOnly={() => false}
-      loadDocumentSummary={async () => {
-        throw new Error("database closed");
-      }}
-      localId="local-1"
-      versionCopy={NO_VERSION_COPY}
-    />,
-  );
+  const { historySpy, view } = renderUnresolvedHistoryPanel(async () => {
+    throw new Error("database closed");
+  });
 
   await view.findByText("History could not be loaded: database closed");
   expect(historySpy).not.toHaveBeenCalled();

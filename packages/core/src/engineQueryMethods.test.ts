@@ -121,8 +121,14 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
       expect(detailed.totalCount).toBe(1);
 
       const pending = host.listPendingWrites();
-      expect(pending.queuedUpdates.length).toBeGreaterThanOrEqual(1);
-      expect(pending.heldPlaces).toEqual([]);
+      expect(pending.items.length).toBeGreaterThanOrEqual(1);
+      expect(pending.items.every((item) => item.heldPlace === undefined)).toBe(
+        true,
+      );
+      expect(host.loadDocumentSyncState("doc-wasm-1")).toMatchObject({
+        pendingUpdateCount: 1,
+        status: "pending",
+      });
       expect(
         host.confirmHeldPlace({
           appKind: "documents",

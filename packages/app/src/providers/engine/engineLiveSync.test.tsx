@@ -7,7 +7,6 @@ import {
   generateSigningSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import {
   LiveSyncHarness,
@@ -132,16 +131,16 @@ test("resolveCanonicalApiOrigin normalizes absolute and origin-relative API URLs
   expect(resolveCanonicalApiOrigin("ftp://invalid.example")).toBeNull();
 });
 
-test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving live keys), syncSetSession, onSyncError, and syncLogout", async () => {
+test("useEngineLiveSync dispatches syncStart, openIdentity, syncInstallCredentials (preserving live keys), syncSetSession, onSyncError, and syncLogout", async () => {
   const {
     baseInput,
     dispatched,
     emitError,
     kemKeyPair,
     loggedErrors,
+    signingFingerprint,
     signingKeyPair,
   } = makeLiveSyncFixture();
-  const expectedKemFp = await toFingerprint(kemKeyPair.publicKey);
   const signingSecretBefore = signingKeyPair.signingPrivateKey.slice();
   const kemSecretBefore = kemKeyPair.secretKey.slice();
 
@@ -150,6 +149,7 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
   await waitFor(() => {
     expect(dispatched.map((c) => c.method)).toEqual([
       "syncStart",
+      "openIdentity",
       "syncInstallCredentials",
     ]);
   });
@@ -164,21 +164,23 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
     expect(startCmd.online).toBe(true);
   }
 
-  const credsCmd = dispatched[1];
+  const credsCmd = dispatched[2];
   expect(credsCmd?.method).toBe("syncInstallCredentials");
   if (credsCmd?.method === "syncInstallCredentials") {
-    expect(credsCmd.credentials.author.organizationId).toBe("org-1");
-    expect("signerPublicKeyBase64" in credsCmd.credentials.author).toBe(true);
-    if ("signerPublicKeyBase64" in credsCmd.credentials.author) {
-      expect(credsCmd.credentials.author.signerPublicKeyBase64).toBe(
-        bytesToBase64(signingKeyPair.signingPublicKey),
-      );
-    }
-    expect(
-      credsCmd.credentials.callerKeys?.userSecretKeysByFingerprint?.[
-        expectedKemFp
-      ],
-    ).toBe(bytesToBase64(kemSecretBefore));
+    expect(credsCmd.credentials.author).toEqual({
+      organizationId: "org-1",
+      rootSigningKeyFingerprint: signingFingerprint,
+      signerDeviceId: `signing-key:${signingFingerprint}`,
+      signerUserId: "user-1",
+      useOpenRootIdentity: true,
+    });
+    expect(credsCmd.credentials.author).not.toHaveProperty(
+      "signerSecretKeyBase64",
+    );
+    expect(credsCmd.credentials.callerKeys).toEqual({
+      rootSigningKeyFingerprint: signingFingerprint,
+      useOpenRootIdentity: true,
+    });
   }
   // Caller's live Tearleads key buffers must never be mutated/zeroized.
   expect(signingKeyPair.signingPrivateKey).toEqual(signingSecretBefore);
@@ -197,14 +199,19 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
   await waitFor(() => {
     expect(dispatched.map((c) => c.method)).toEqual([
       "syncStart",
+      "openIdentity",
       "syncInstallCredentials",
       "syncSetSession",
     ]);
   });
 
-  // Another signing key changes deviceId -> restarts syncStart + syncInstallCredentials.
+  // Another signing key changes deviceId -> restarts syncStart + openIdentity + syncInstallCredentials.
   const baseCrypto = baseInput.crypto;
   if (!baseCrypto) return;
+  const secondSigningKeyPair = generateSigningSeedAndKeyPair();
+  const secondSigningFp = await toFingerprint(
+    secondSigningKeyPair.signingPublicKey,
+  );
   view.rerender(
     <LiveSyncHarness
       input={{
@@ -212,24 +219,27 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
         authToken: "token-b",
         crypto: {
           ...baseCrypto,
-          signingFingerprint: "fp-user-2",
-          signingKeyPair: generateSigningSeedAndKeyPair(),
+          signingFingerprint: secondSigningFp,
+          signingKeyPair: secondSigningKeyPair,
         },
+        signingFingerprint: secondSigningFp,
       }}
     />,
   );
   await waitFor(() => {
     expect(dispatched.map((c) => c.method)).toEqual([
       "syncStart",
+      "openIdentity",
       "syncInstallCredentials",
       "syncSetSession",
       "syncStart",
+      "openIdentity",
       "syncInstallCredentials",
     ]);
   });
-  const secondStart = dispatched[3];
+  const secondStart = dispatched[4];
   if (secondStart?.method === "syncStart") {
-    expect(secondStart.config.deviceId).toBe("signing-key:fp-user-2");
+    expect(secondStart.config.deviceId).toBe(`signing-key:${secondSigningFp}`);
   }
 
   // Disabling sync stops live sync via local-only syncLogout (never revoking the server session).
@@ -258,6 +268,7 @@ test("useEngineLiveSync retries after a transient syncStart failure and installs
     expect(dispatched.map((c) => c.method)).toEqual([
       "syncStart",
       "syncStart",
+      "openIdentity",
       "syncInstallCredentials",
     ]);
   });

@@ -327,13 +327,7 @@ impl ProjectionBatchFailure {
 
 impl From<ProjectionBatchFailure> for SyncError {
     fn from(failure: ProjectionBatchFailure) -> Self {
-        Self::HttpStatus {
-            status: failure.status,
-            code: failure.code,
-            message: failure.error,
-            retry_after_ms: None,
-            body: None,
-        }
+        Self::http_status(failure.status, failure.code, failure.error, None, None)
     }
 }
 

@@ -112,13 +112,10 @@ pub(super) fn verify_root_identity_pin<S: StoragePort + ?Sized>(
     if pin.signing_key_fingerprint != root_signing_fp
         || pin.encapsulation_key_fingerprint != root_recovery_fp
     {
-        return Err(RepoError::EquivocationDetected {
-            scope: format!("trusted_user_identity_pins:{api_origin}/{user_id}"),
-            detail: format!(
+        return Err(RepoError::equivocation_detected(format!("trusted_user_identity_pins:{api_origin}/{user_id}"), format!(
                 "supplied root keys ({root_signing_fp}:{root_recovery_fp}) disagree with pinned identity ({}:{})",
                 pin.signing_key_fingerprint, pin.encapsulation_key_fingerprint
-            ),
-        }
+            ))
         .into());
     }
     Ok(())
@@ -159,24 +156,19 @@ pub(super) fn verify_against_stored_checkpoint(
     };
     let scope = device_chain_scope(api_origin, user_id);
     if head_ver_i64 < cp.version {
-        return Err(RepoError::RollbackDetected {
-            scope,
-            stored_version: cp.version,
-            candidate_version: head_ver_i64,
-        }
-        .into());
+        return Err(RepoError::rollback_detected(scope, cp.version, head_ver_i64).into());
     }
     let cp_idx = usize::try_from(cp.version - 1)
         .map_err(|_| SyncError::protocol("stored device chain checkpoint version invalid"))?;
     let observed = state_hashes.get(cp_idx).map(|h| hex_lower(h));
     if observed.as_deref() != Some(cp.state_hash.as_str()) {
-        return Err(RepoError::EquivocationDetected {
+        return Err(RepoError::equivocation_detected(
             scope,
-            detail: format!(
+            format!(
                 "device chain at version {} forked from stored checkpoint",
                 cp.version
             ),
-        }
+        )
         .into());
     }
     Ok(())

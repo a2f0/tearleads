@@ -15,6 +15,7 @@ impl WasmSyncRuntime {
     /// be sent goes out as soon as those are read. Without a session, the next one does that.
     fn note_restore<H: EngineHostCallbacks>(&mut self, host: &H) {
         self.first_request_since_restore = self.driver.next_request_id();
+        self.attempted_root_proof_backfills.get_mut().clear();
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.engine.forget_organization_pauses();
         self.memberships.refresh_pending = true;

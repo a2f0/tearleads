@@ -101,12 +101,14 @@ fn a_founder_with_a_device_key_reads_a_group_name_after_a_restart() {
     let elsewhere = create(&[&server.folder])["metadataProjection"].clone();
     let other = downloaded(&server);
     let _ = other.enrol_phone();
-    for (mut device, folder) in [(groups, folder), (other, elsewhere)] {
+    let verify_restarted = |mut device: Groups, folder: Value| {
         device.state = start_app(&device.host, USER_ID, true);
         read_again(&mut device);
         let opened = stored_name(&device, &folder, CallerUnwrapKeys::default());
         assert_eq!(opened.unwrap(), "Family Care");
-    }
+    };
+    verify_restarted(groups, folder);
+    verify_restarted(other, elsewhere);
 }
 
 /// Bob is in Members alone, so Admins' key is none of his.

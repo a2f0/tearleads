@@ -112,25 +112,19 @@ fn device_chain_read_refuses_rollback_equivocation_and_server_head_mismatch() {
     // 1. Empty chain after checkpoint v2 -> RollbackDetected (0 < 2).
     assert!(matches!(
         fetch(&mut db, &mut client).unwrap_err(),
-        SyncError::Repo(RepoError::RollbackDetected {
-            stored_version: 2,
-            candidate_version: 0,
-            ..
-        })
+        SyncError::Repo(RepoError::RollbackDetected(rb))
+            if rb.stored_version == 2 && rb.candidate_version == 0
     ));
     // 2. Shorter chain (v1 after checkpoint v2) -> RollbackDetected (1 < 2).
     assert!(matches!(
         fetch(&mut db, &mut client).unwrap_err(),
-        SyncError::Repo(RepoError::RollbackDetected {
-            stored_version: 2,
-            candidate_version: 1,
-            ..
-        })
+        SyncError::Repo(RepoError::RollbackDetected(rb))
+            if rb.stored_version == 2 && rb.candidate_version == 1
     ));
     // 3. Longer forked chain (v1 -> v2_fork -> v3_fork after checkpoint v2) -> EquivocationDetected!
     assert!(matches!(
         fetch(&mut db, &mut client).unwrap_err(),
-        SyncError::Repo(RepoError::EquivocationDetected { .. })
+        SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
     // 4. Server head.version and head.stateHash mismatches -> Protocol errors.
     assert!(matches!(
@@ -494,6 +488,6 @@ fn device_enrollment_non_conflict_409_is_not_retried() {
         "2026-06-01T00:02:00.000Z",
     )
     .unwrap_err();
-    assert!(matches!(err, SyncError::HttpStatus { status: 409, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 409));
     assert_eq!(client.http().seen.len(), 3); // 1 GET states + 1 GET keys + 1 PUT (NO retry!)
 }

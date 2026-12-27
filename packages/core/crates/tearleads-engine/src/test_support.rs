@@ -13,7 +13,7 @@ use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, StagedAttachmentUpload, StagedMultipartUpload,
 };
 use tearleads_client::repos::containers::{
-    ContainerRecord, list_verified_organization_roots, upsert_container,
+    ContainerRecord, get_personal_root_proof, list_verified_organization_roots, upsert_container,
 };
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, find_document_by_server_id,
@@ -393,4 +393,24 @@ pub(crate) fn assert_own_root<S: StoragePort + ?Sized>(
     let (organization, user) = (&registered.organization_id, &registered.user_id);
     let roots = list_verified_organization_roots(db, organization, Some(user)).unwrap();
     assert_eq!(roots, [registered.root_container_id.as_str()]);
+    let proof = get_personal_root_proof(db, organization, &registered.root_container_id)
+        .unwrap()
+        .expect("registration must persist signed personal root proof");
+    let pin_row = db
+        .exec(&tearleads_client::ports::SqlQuery {
+            sql: r#"SELECT signing_public_key FROM "trusted_user_identity_pins"
+                    WHERE user_id = ?1 AND provenance = 'self' LIMIT 1"#
+                .to_owned(),
+            bindings: vec![tearleads_client::ports::SqlValue::Text(user.clone())],
+        })
+        .unwrap();
+    let pk_b64 = match pin_row.rows[0].columns.get("signing_public_key") {
+        Some(tearleads_client::ports::SqlValue::Text(s)) => s.as_str(),
+        _ => panic!("expected signing_public_key text"),
+    };
+    let pk = tearleads_core::keying::base64::decode_canonical_base64(pk_b64).unwrap();
+    assert_eq!(
+        crate::sync::session_root::verify_personal_root_proof(&proof, &pk).as_deref(),
+        Some(user.as_str())
+    );
 }

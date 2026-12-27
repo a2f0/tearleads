@@ -31,7 +31,9 @@
     "add_device_chain_progress",
     "add_document_create_target_container_ids",
     "add_directory_user_key_epoch",
-    "add_blob_thumbnail_retry_budget"
+    "add_blob_thumbnail_retry_budget",
+    "add_leave_request_check_root_keys",
+    "add_document_attachment_repair_requested_at"
   ],
   "tables": [
     {
@@ -3971,6 +3973,16 @@
           "description": "The last terminal sync\nfailure or quarantined incoming update for this scope.\nThe durable write queue (queued rows of `documentHistoryUpdates`) has no\nstatus columns, so these let the write-queue view and footer explain why\nthe document is blocked. `syncFailureMessage` is non-null exactly when a\nfailure is recorded; a newer failure replaces the old, and a later fully\nvalidated sync pass, a remote reset, or the scope's teardown clears\nboth."
         },
         {
+          "name": "attachment_repair_requested_at",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "ISO-8601 time a container document\nlisting marked `hasMissingBlobBytes: true` for this document, persisted\nin the same savepoint that advances the container lane watermark so a\nrestart or mid-crawl failure cannot lose the holder-side repair\nobligation. Cleared once a repair pass settles terminally."
+        },
+        {
           "name": "updated_at",
           "type": "text",
           "notNull": true,
@@ -4037,16 +4049,28 @@
           "where": "\"sync_failure_message\" IS NOT NULL",
           "method": null,
           "description": null
+        },
+        {
+          "name": "documents_attachment_repair_idx",
+          "unique": false,
+          "columns": [
+            "app_kind",
+            "local_id"
+          ],
+          "where": "\"attachment_repair_requested_at\" IS NOT NULL",
+          "method": null,
+          "description": null
         }
       ],
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"documents\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"document_id\" TEXT,\n  \"access_epoch\" INTEGER NOT NULL DEFAULT 1,\n  \"access_state_hash\" TEXT,\n  \"effective_access_level\" TEXT NOT NULL DEFAULT 'read',\n  \"last_commit_lsn\" TEXT,\n  \"document_manifest_bundle\" TEXT,\n  \"content_key_bundle\" TEXT,\n  \"document_kek_targets\" TEXT,\n  \"pending_base_version\" TEXT,\n  \"pull_continuation\" TEXT,\n  \"peer_salt\" TEXT,\n  \"committed_version\" TEXT,\n  \"recovery_generation\" INTEGER NOT NULL DEFAULT 0,\n  \"recovery_document_id\" TEXT,\n  \"create_target_container_ids\" TEXT,\n  \"snapshot_end_version\" TEXT NOT NULL DEFAULT '',\n  \"restored_from_backup\" INTEGER NOT NULL DEFAULT 0,\n  \"sync_failure_code\" TEXT,\n  \"sync_failure_message\" TEXT,\n  \"sync_failure_attempted_at\" TEXT,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"app_kind\", \"local_id\")\n)",
+        "CREATE TABLE IF NOT EXISTS \"documents\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"document_id\" TEXT,\n  \"access_epoch\" INTEGER NOT NULL DEFAULT 1,\n  \"access_state_hash\" TEXT,\n  \"effective_access_level\" TEXT NOT NULL DEFAULT 'read',\n  \"last_commit_lsn\" TEXT,\n  \"document_manifest_bundle\" TEXT,\n  \"content_key_bundle\" TEXT,\n  \"document_kek_targets\" TEXT,\n  \"pending_base_version\" TEXT,\n  \"pull_continuation\" TEXT,\n  \"peer_salt\" TEXT,\n  \"committed_version\" TEXT,\n  \"recovery_generation\" INTEGER NOT NULL DEFAULT 0,\n  \"recovery_document_id\" TEXT,\n  \"create_target_container_ids\" TEXT,\n  \"snapshot_end_version\" TEXT NOT NULL DEFAULT '',\n  \"restored_from_backup\" INTEGER NOT NULL DEFAULT 0,\n  \"sync_failure_code\" TEXT,\n  \"sync_failure_message\" TEXT,\n  \"sync_failure_attempted_at\" TEXT,\n  \"attachment_repair_requested_at\" TEXT,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"app_kind\", \"local_id\")\n)",
         "CREATE INDEX IF NOT EXISTS \"documents_app_document_idx\" ON \"documents\" (\"app_kind\", \"document_id\") WHERE \"document_id\" IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS \"documents_deferred_tail_idx\" ON \"documents\" (\"app_kind\", \"local_id\") WHERE \"snapshot_end_version\" <> '' AND \"pending_base_version\" IS NOT \"snapshot_end_version\"",
         "CREATE INDEX IF NOT EXISTS \"documents_local_create_order_idx\" ON \"documents\" (\"app_kind\", \"updated_at\", \"local_id\") WHERE \"document_id\" IS NULL AND \"sync_failure_code\" IS NULL AND \"sync_failure_message\" IS NULL",
-        "CREATE INDEX IF NOT EXISTS \"documents_sync_failure_idx\" ON \"documents\" (\"app_kind\", \"local_id\") WHERE \"sync_failure_message\" IS NOT NULL"
+        "CREATE INDEX IF NOT EXISTS \"documents_sync_failure_idx\" ON \"documents\" (\"app_kind\", \"local_id\") WHERE \"sync_failure_message\" IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS \"documents_attachment_repair_idx\" ON \"documents\" (\"app_kind\", \"local_id\") WHERE \"attachment_repair_requested_at\" IS NOT NULL"
       ]
     },
     {
@@ -5086,6 +5110,26 @@
           "description": "API origin the member's identity belongs to."
         },
         {
+          "name": "root_signing_key_fingerprint",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 fingerprint of the member's root\nsigning key when judged against a device chain; null for root-signed or refused checks."
+        },
+        {
+          "name": "root_recovery_key_fingerprint",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 fingerprint of the member's root\nrecovery key when judged against a device chain; null for root-signed or refused checks."
+        },
+        {
           "name": "device_chain_version",
           "type": "integer",
           "notNull": false,
@@ -5121,7 +5165,157 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"organization_leave_request_checks\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"request\" TEXT NOT NULL,\n  \"members_state_hash\" TEXT NOT NULL,\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"device_chain_version\" INTEGER,\n  \"genuine\" INTEGER NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"user_id\")\n)"
+        "CREATE TABLE IF NOT EXISTS \"organization_leave_request_checks\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"request\" TEXT NOT NULL,\n  \"members_state_hash\" TEXT NOT NULL,\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"root_signing_key_fingerprint\" TEXT,\n  \"root_recovery_key_fingerprint\" TEXT,\n  \"device_chain_version\" INTEGER,\n  \"genuine\" INTEGER NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"user_id\")\n)"
+      ]
+    },
+    {
+      "name": "organization_observed_identity_pins",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs",
+      "description": "Organization-scoped pins for unverified (`observed`) user identity bundles.\n\nWhen a device first observes a peer user through an organization's signed\npolicy, folder share, or purge proof without holding an independently\nverified `link` or `self` pin in `trusted_user_identity_pins`, the observed\nkeys are pinned strictly within `(identity_trust_domain, organization_id,\nuser_id)`. A compromised administrator and server in one organization can\ntherefore neither block collaboration with that user in other organizations\nnor prevent a later verified identity link from superseding the observed pin.\n\nIndexes:\n- `(identityTrustDomain, organizationId, userId)` is the primary key.\n- `(identityTrustDomain, organizationId, signingKeyFingerprint)` prevents two\n  users within the same organization from sharing one signing key.",
+      "columns": [
+        {
+          "name": "identity_trust_domain",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "API authority the pin belongs to: its canonical URL."
+        },
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Organization whose signed state vouched for this observed pin."
+        },
+        {
+          "name": "user_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Id of the observed user."
+        },
+        {
+          "name": "format_version",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Pin format version, always `1`."
+        },
+        {
+          "name": "signing_suite",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Signing algorithm of the identity, always `ML-DSA-87`."
+        },
+        {
+          "name": "signing_public_key",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The user's signing public key, base64."
+        },
+        {
+          "name": "signing_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 of the signing public key's bytes."
+        },
+        {
+          "name": "encapsulation_suite",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Key encapsulation algorithm of the identity, always `ML-KEM-1024`."
+        },
+        {
+          "name": "encapsulation_public_key",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The user's encapsulation public key, base64."
+        },
+        {
+          "name": "encapsulation_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 of the encapsulation public key's bytes."
+        },
+        {
+          "name": "first_seen_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "ISO-8601 time the identity was first accepted in this organization."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "organization_observed_identity_pins_identity_trust_domain_organization_id_user_id_pk",
+          "columns": [
+            "identity_trust_domain",
+            "organization_id",
+            "user_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "organization_observed_identity_pins_domain_org_signing_fp_idx",
+          "unique": true,
+          "columns": [
+            "identity_trust_domain",
+            "organization_id",
+            "signing_key_fingerprint"
+          ],
+          "where": null,
+          "method": null,
+          "description": null
+        }
+      ],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"organization_observed_identity_pins\" (\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"format_version\" INTEGER NOT NULL,\n  \"signing_suite\" TEXT NOT NULL,\n  \"signing_public_key\" TEXT NOT NULL,\n  \"signing_key_fingerprint\" TEXT NOT NULL,\n  \"encapsulation_suite\" TEXT NOT NULL,\n  \"encapsulation_public_key\" TEXT NOT NULL,\n  \"encapsulation_key_fingerprint\" TEXT NOT NULL,\n  \"first_seen_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"identity_trust_domain\", \"organization_id\", \"user_id\")\n)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS \"organization_observed_identity_pins_domain_org_signing_fp_idx\" ON \"organization_observed_identity_pins\" (\"identity_trust_domain\", \"organization_id\", \"signing_key_fingerprint\")"
       ]
     },
     {
@@ -6346,6 +6540,101 @@
       "checks": [],
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"pending_personal_org_rotations\" (\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"target_key_epoch\" INTEGER NOT NULL,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"identity_trust_domain\", \"user_id\")\n)"
+      ]
+    },
+    {
+      "name": "personal_root_proofs",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
+      "description": "Self-verifying ML-DSA-87-signed epoch-1 `container.create` statements for\npersonal-organization root folders, carried across local backups so a new\ndevice with the user's own root signing key can verify which restored folder\nis the user's personal root offline before its first sign-in.\n\nNothing in the engine trusts a row in this table without re-verifying the\nML-DSA-87 signature, body hash, root topology (`parentContainerId == null`,\n`systemSlot == null`, `previousManifestHash == null`), and personal\norganization binding against the active user's own root signing public key.",
+      "columns": [
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Personal organization id derived from `container_id`."
+        },
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Root container id created at registration."
+        },
+        {
+          "name": "signer_user_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "User id recorded in the signed `container.create` event."
+        },
+        {
+          "name": "signer_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 of the root signing public key that signed the event."
+        },
+        {
+          "name": "event_json",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical JSON of the signed epoch-1 `AccessEvent`."
+        },
+        {
+          "name": "body_json",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical JSON of the epoch-1 `container.create` event body."
+        },
+        {
+          "name": "updated_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "ISO-8601 timestamp when the proof was stored locally."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "personal_root_proofs_organization_id_container_id_pk",
+          "columns": [
+            "organization_id",
+            "container_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"personal_root_proofs\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"container_id\" TEXT NOT NULL,\n  \"signer_user_id\" TEXT NOT NULL,\n  \"signer_key_fingerprint\" TEXT NOT NULL,\n  \"event_json\" TEXT NOT NULL,\n  \"body_json\" TEXT NOT NULL,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"container_id\")\n)"
       ]
     },
     {

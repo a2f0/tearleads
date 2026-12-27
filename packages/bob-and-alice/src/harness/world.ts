@@ -57,11 +57,22 @@ export class World {
     return new World(await startApiServer(), options);
   }
 
-  async register(name: string): Promise<User> {
+  private deviceOptions(
+    overrides?: Pick<WorldOptions, "persistent">,
+  ): WorldOptions {
+    return overrides?.persistent !== undefined
+      ? { ...this.options, persistent: overrides.persistent }
+      : this.options;
+  }
+
+  async register(
+    name: string,
+    overrides?: Pick<WorldOptions, "persistent">,
+  ): Promise<User> {
     const { device, keys } = await Device.register(
       this.origin,
       name,
-      this.options,
+      this.deviceOptions(overrides),
     );
     const user: User = { name, userId: device.userId, keys, devices: [device] };
     this.users.push(user);
@@ -75,13 +86,16 @@ export class World {
   }
 
   /** A fresh install of `user` with an empty local database. */
-  async newDevice(user: User): Promise<Device> {
+  async newDevice(
+    user: User,
+    overrides?: Pick<WorldOptions, "persistent">,
+  ): Promise<Device> {
     const label = `${user.name}-device-${user.devices.length + 1}`;
     const device = await Device.login(
       this.origin,
       label,
       user.keys,
-      this.options,
+      this.deviceOptions(overrides),
     );
     const organizationId = this.workingOrganizations.get(user.userId);
     if (organizationId) device.enterOrganization(organizationId);
@@ -90,8 +104,17 @@ export class World {
   }
 
   /** An install that has not signed in, with an empty database and no key but `user`'s. */
-  openBlankDevice(label: string, user?: User): Promise<Device> {
-    return Device.openBlank(this.origin, label, user?.keys, this.options);
+  openBlankDevice(
+    label: string,
+    user?: User,
+    overrides?: Pick<WorldOptions, "persistent">,
+  ): Promise<Device> {
+    return Device.openBlank(
+      this.origin,
+      label,
+      user?.keys,
+      this.deviceOptions(overrides),
+    );
   }
 
   /** Registers a newly paired or recovered device under `user`. */

@@ -5,57 +5,33 @@ import {
   normalizeDocumentAccessEventBody,
   readKeyingCanonicalJson,
 } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
-import {
-  bindForTest,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  commitDocumentLinkSet,
 } from "../../../test/helpers/documentLinkMutation";
-import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
+import { setupRootChildBlobRewrap } from "../../../test/helpers/documents/blobRewrapFixtures";
 import {
-  bootstrapRoot,
-  createDocument,
-  kekStateFromContainerResponse,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { getCurrentAccessManifestHead } from "../../access/read/accessManifestStore";
-import { routeApp } from "../../routeApp";
+  postDocumentRoute,
+  readStoredAccessManifestHeadHash,
+} from "../../../test/helpers/documents/routeFixtures";
 
 test("link and unlink atomically cover active blob bindings and retain prior wraps", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const document = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
-  const stagedBlob = await stageBlob(owner, blobId);
-  const { request: bind } = await buildBind({
+  const {
     blobId,
+    child,
     document,
     owner,
+    rewrap,
     root,
-    stagedBlob,
-  });
-  await bindForTest({ blobId, owner, request: bind });
+    rootTarget: target,
+  } = await setupRootChildBlobRewrap("new-child-wrap");
   const post = (operation: "link" | "unlink", request: unknown) =>
-    routeApp.request(`/documents/${document.id}/${operation}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    });
+    postDocumentRoute(owner.token, document.id, operation, request);
+
   const missing = await buildDocumentLinkRequest({
     child,
     createdDocument: document,
@@ -63,38 +39,11 @@ test("link and unlink atomically cover active blob bindings and retain prior wra
     root,
   });
   expect((await post("link", missing)).status).toBe(409);
-  expect(
-    (await getCurrentAccessManifestHead("document", document.id, db))
-      ?.manifestHash,
-  ).toBe(document.manifestHash);
-  const childKek = await kekStateFromContainerResponse(child);
-  const rawTarget = bind.contentKeyBundle.targets[0];
-  if (!rawTarget) throw new Error("Expected initial blob target");
-  const target = {
-    ...rawTarget,
-    wrappingMetadata: readKeyingCanonicalJson(
-      rawTarget.wrappingMetadata,
-      "test wrap",
-    ),
-  };
-  const blobRewraps = [
-    {
-      blobId,
-      contentKeyEpoch: 1,
-      targets: [
-        target,
-        {
-          ...target,
-          containerId: child.containerId,
-          containerManifestHash: childKek.accessManifestHash,
-          containerKeyEpochId: childKek.containerKeyEpochId,
-          containerKeyEpoch: childKek.containerKeyEpoch,
-          wrappedKey: contentKeyEnvelopeFixture("Blob", "new-child-wrap")
-            .wrappedKey,
-        },
-      ],
-    },
-  ];
+  expect(await readStoredAccessManifestHeadHash("document", document.id)).toBe(
+    document.manifestHash,
+  );
+
+  const blobRewraps = [rewrap];
   const link = await buildDocumentLinkRequest({
     child,
     createdDocument: document,
@@ -118,9 +67,9 @@ test("link and unlink atomically cover active blob bindings and retain prior wra
     createdDocument: document,
     owner,
     root,
-    blobRewraps: blobRewraps.map((rewrap) => ({
-      ...rewrap,
-      targets: rewrap.targets.map((rewrapTarget, index) =>
+    blobRewraps: blobRewraps.map((entry) => ({
+      ...entry,
+      targets: entry.targets.map((rewrapTarget, index) =>
         index === 0 ? { ...rewrapTarget, wrappedKey: "AA==" } : rewrapTarget,
       ),
     })),
@@ -134,31 +83,32 @@ test("link and unlink atomically cover active blob bindings and retain prior wra
   expect(malformedBody).toContain(
     "Blob content-key target wrapped key has an invalid encoded length",
   );
-  expect(
-    (await getCurrentAccessManifestHead("document", document.id, db))
-      ?.manifestHash,
-  ).toBe(document.manifestHash);
+  expect(await readStoredAccessManifestHeadHash("document", document.id)).toBe(
+    document.manifestHash,
+  );
 
-  const response = await post("link", link);
-  const linked = await response.json();
-  expect({ status: response.status, body: linked }).toMatchObject({
-    status: 200,
+  const wrappedKeysForBinding = async () =>
+    (
+      await db
+        .select({ wrappedKey: blobContentKeyTargets.wrappedKey })
+        .from(blobContentKeyTargets)
+        .where(eq(blobContentKeyTargets.bindingId, target.bindingId))
+    ).map((row) => row.wrappedKey);
+  const newChildWrapKey = contentKeyEnvelopeFixture(
+    "Blob",
+    "new-child-wrap",
+  ).wrappedKey;
+
+  const linked = await commitDocumentLinkSet({
+    documentId: document.id,
+    operation: "link",
+    owner,
+    request: link,
   });
-  if (!isDocumentLinkSetMutationResponse(linked))
-    throw new Error("Expected linked document");
-  const wrapsAfterLink = await db
-    .select()
-    .from(blobContentKeyTargets)
-    .where(eq(blobContentKeyTargets.bindingId, target.bindingId));
+  const wrapsAfterLink = await wrappedKeysForBinding();
+  expect(wrapsAfterLink).toContain(newChildWrapKey);
   expect(
-    wrapsAfterLink.some(
-      (row) =>
-        row.wrappedKey ===
-        contentKeyEnvelopeFixture("Blob", "new-child-wrap").wrappedKey,
-    ),
-  ).toBe(true);
-  expect(
-    wrapsAfterLink.filter((row) => row.wrappedKey === target.wrappedKey),
+    wrapsAfterLink.filter((wrappedKey) => wrappedKey === target.wrappedKey),
   ).toHaveLength(2);
   const unlink = await buildDocumentUnlinkRequest({
     child,
@@ -167,79 +117,56 @@ test("link and unlink atomically cover active blob bindings and retain prior wra
     root,
     blobRewraps: [{ blobId, contentKeyEpoch: 1, targets: [target] }],
   });
-  const unlinked = await post("unlink", unlink);
-  const unlinkedBody = await unlinked.json();
-  expect({ status: unlinked.status, body: unlinkedBody }).toMatchObject({
-    status: 200,
-  });
-  if (!isDocumentLinkSetMutationResponse(unlinkedBody))
-    throw new Error("Expected unlinked document");
-  const wrapsAfterUnlink = await db
-    .select()
-    .from(blobContentKeyTargets)
-    .where(eq(blobContentKeyTargets.bindingId, target.bindingId));
-  expect(
-    wrapsAfterUnlink.some(
-      (row) =>
-        row.wrappedKey ===
-        contentKeyEnvelopeFixture("Blob", "new-child-wrap").wrappedKey,
-    ),
-  ).toBe(true);
-  expect(
-    wrapsAfterUnlink.some((row) => row.wrappedKey === target.wrappedKey),
-  ).toBe(true);
-  const conflicting = await buildDocumentLinkRequest({
-    child,
-    createdDocument: withDocumentMutationArtifacts(unlink, {
-      ...unlinkedBody,
-      createdAt: document.createdAt,
-    }),
+  const unlinkedBody = await commitDocumentLinkSet({
+    documentId: document.id,
+    operation: "unlink",
     owner,
-    root,
-    blobRewraps: blobRewraps.map((rewrap) => ({
-      ...rewrap,
-      targets: rewrap.targets.map((envelope) =>
-        envelope.containerId === target.containerId
+    request: unlink,
+  });
+  const wrapsAfterUnlink = await wrappedKeysForBinding();
+  expect(wrapsAfterUnlink).toContain(newChildWrapKey);
+  expect(wrapsAfterUnlink).toContain(target.wrappedKey);
+  const unlinkedDoc = withDocumentMutationArtifacts(unlink, {
+    ...unlinkedBody,
+    createdAt: document.createdAt,
+  });
+  const withReplacedWrap = (containerId: string, wrapSeed: string) =>
+    blobRewraps.map((entry) => ({
+      ...entry,
+      targets: entry.targets.map((envelope) =>
+        envelope.containerId === containerId
           ? {
               ...envelope,
-              wrappedKey: contentKeyEnvelopeFixture(
-                "Blob",
-                "conflicting-active-root-wrap",
-              ).wrappedKey,
+              wrappedKey: contentKeyEnvelopeFixture("Blob", wrapSeed)
+                .wrappedKey,
             }
           : envelope,
       ),
-    })),
+    }));
+  const conflicting = await buildDocumentLinkRequest({
+    child,
+    createdDocument: unlinkedDoc,
+    owner,
+    root,
+    blobRewraps: withReplacedWrap(
+      target.containerId,
+      "conflicting-active-root-wrap",
+    ),
   });
   const refused = await post("link", conflicting);
   expect(refused.status).toBe(409);
   expect(await refused.json()).toEqual({
     error: "Blob content-key bundle conflict",
   });
-  expect(
-    (await getCurrentAccessManifestHead("document", document.id, db))
-      ?.manifestHash,
-  ).toBe(unlinkedBody.manifestHash);
+  expect(await readStoredAccessManifestHeadHash("document", document.id)).toBe(
+    unlinkedBody.manifestHash,
+  );
   const relink = await buildDocumentLinkRequest({
     child,
-    createdDocument: withDocumentMutationArtifacts(unlink, {
-      ...unlinkedBody,
-      createdAt: document.createdAt,
-    }),
+    createdDocument: unlinkedDoc,
     owner,
     root,
-    blobRewraps: blobRewraps.map((rewrap) => ({
-      ...rewrap,
-      targets: rewrap.targets.map((envelope) =>
-        envelope.containerId === child.containerId
-          ? {
-              ...envelope,
-              wrappedKey: contentKeyEnvelopeFixture("Blob", "fresh-child-wrap")
-                .wrappedKey,
-            }
-          : envelope,
-      ),
-    })),
+    blobRewraps: withReplacedWrap(child.containerId, "fresh-child-wrap"),
   });
   const relinked = await post("link", relink);
   expect({
@@ -248,22 +175,9 @@ test("link and unlink atomically cover active blob bindings and retain prior wra
   }).toMatchObject({
     status: 200,
   });
-  const wrapsAfterRelink = await db
-    .select()
-    .from(blobContentKeyTargets)
-    .where(eq(blobContentKeyTargets.bindingId, target.bindingId));
-  expect(
-    wrapsAfterRelink.some(
-      (row) =>
-        row.wrappedKey ===
-        contentKeyEnvelopeFixture("Blob", "fresh-child-wrap").wrappedKey,
-    ),
-  ).toBe(false);
-  expect(
-    wrapsAfterRelink.some(
-      (row) =>
-        row.wrappedKey ===
-        contentKeyEnvelopeFixture("Blob", "new-child-wrap").wrappedKey,
-    ),
-  ).toBe(true);
+  const wrapsAfterRelink = await wrappedKeysForBinding();
+  expect(wrapsAfterRelink).not.toContain(
+    contentKeyEnvelopeFixture("Blob", "fresh-child-wrap").wrappedKey,
+  );
+  expect(wrapsAfterRelink).toContain(newChildWrapKey);
 });

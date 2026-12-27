@@ -84,12 +84,13 @@ pub fn list_recorded_import_voids<S: StoragePort + ?Sized>(
         .iter()
         .map(|row| {
             let raw_stage = req_text(row, "document_void_updates", "stage")?;
-            let stage =
-                DocumentVoidStage::parse(&raw_stage).ok_or_else(|| RepoError::CorruptRow {
-                    table: "document_void_updates",
-                    column: "stage",
-                    detail: format!("unknown void stage {raw_stage}"),
-                })?;
+            let stage = DocumentVoidStage::parse(&raw_stage).ok_or_else(|| {
+                RepoError::corrupt_row(
+                    "document_void_updates",
+                    "stage",
+                    format!("unknown void stage {raw_stage}"),
+                )
+            })?;
             Ok(RecordedDocumentVoid {
                 update_id: req_text(row, "document_void_updates", "update_id")?,
                 stage,

@@ -1,35 +1,29 @@
 import { expect, spyOn, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
-import { createTestUser } from "@tearleads/test-utils";
-import {
-  isDocumentLinkSetMutationResponse,
-  isDocumentPurgeProofResponse,
-} from "@tearleads/validators/response";
+import { isDocumentPurgeProofResponse } from "@tearleads/validators/response";
 import { grantContainerThroughReadGroup } from "../../../test/helpers/containerGroupGrant";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  commitDocumentLinkSet,
 } from "../../../test/helpers/documentLinkMutation";
 import { postDocumentPurge } from "../../../test/helpers/documentPurge";
+import { buildDocumentPullSyncRequest } from "../../../test/helpers/documents/pullQueryFixtures";
+import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
 import { createChildContainerFixture } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
-  bootstrapRoot,
   createDocument,
   kekStateFromContainerResponse,
+  registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import { routeApp } from "../../routeApp";
 
 test("API purge proof retains an old group-only citation and sync rejects a purged document", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticateUsers(owner);
-  const root = await recoverRegisteredRootKek({
-    owner,
-    root: await bootstrapRoot(owner),
-  });
+  const { owner, root: initialRoot } = await registeredRoot();
+  const root = await recoverRegisteredRootKek({ owner, root: initialRoot });
   const groupedChild = await createChildContainerFixture({
     parent: root,
     signer: owner,
@@ -59,36 +53,24 @@ test("API purge proof retains an old group-only citation and sync rejects a purg
       owner,
       root,
     });
-    const link = await routeApp.request(`/documents/${created.id}/link`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(linkRequest),
+    const linked = await commitDocumentLinkSet({
+      documentId: created.id,
+      operation: "link",
+      owner,
+      request: linkRequest,
     });
-    expect(link.status, await link.clone().text()).toBe(200);
-    const linked: unknown = await link.json();
-    if (!isDocumentLinkSetMutationResponse(linked))
-      throw new Error("Expected document link");
     const unlinkRequest = await buildDocumentUnlinkRequest({
       child,
       linkedDocument: withDocumentMutationArtifacts(linkRequest, linked),
       owner,
       root,
     });
-    const unlink = await routeApp.request(`/documents/${created.id}/unlink`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(unlinkRequest),
+    const unlinked = await commitDocumentLinkSet({
+      documentId: created.id,
+      operation: "unlink",
+      owner,
+      request: unlinkRequest,
     });
-    expect(unlink.status, await unlink.clone().text()).toBe(200);
-    const unlinked: unknown = await unlink.json();
-    if (!isDocumentLinkSetMutationResponse(unlinked))
-      throw new Error("Expected document unlink");
     current = withDocumentMutationArtifacts(unlinkRequest, {
       ...unlinked,
       createdAt: created.createdAt,
@@ -140,23 +122,16 @@ test("API purge proof retains an old group-only citation and sync rejects a purg
     expect(terminalCitations).not.toContain(
       grouped.response.accessManifest.manifestHash,
     );
-    const syncAfterPurge = await routeApp.request(
-      `/documents/${created.id}/sync`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${owner.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          contentKeyEpoch: current.contentKeyBundle.contentKeyEpoch,
-          expectedLinkSetManifestHash: current.manifestHash,
-          expectedTargetHash: current.contentKeyBundle.targetHash,
-          localVersionVector: null,
-          outgoingUpdates: [],
-          supportsPullPagination: true,
-        }),
-      },
+    const syncAfterPurge = await postDocumentRoute(
+      owner.token,
+      created.id,
+      "sync",
+      buildDocumentPullSyncRequest({
+        contentKeyEpoch: current.contentKeyBundle.contentKeyEpoch,
+        id: created.id,
+        manifestHash: current.manifestHash,
+        targetHash: current.contentKeyBundle.targetHash,
+      }),
     );
     expect(syncAfterPurge.status).toBe(404);
     const secondProof = await apiClient.getDocumentPurgeProof(created.id);

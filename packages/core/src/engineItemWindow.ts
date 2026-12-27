@@ -32,6 +32,8 @@ export interface EngineListItemWindowInput {
 export interface EngineItemSyncState {
   /** Something was refused, or it waits for the user. */
   readonly blocked: boolean;
+  /** The attention category of `refusalCode` (or `server_rejected` on `lastError`). */
+  readonly category: string | null;
   readonly hasPendingIntent: boolean;
   /** The error that belongs to the refusal, or one without a reason. */
   readonly lastError: string | null;

@@ -56,13 +56,14 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreErr
 
 /// Routes only the browser/renderer page-helper subset of `tearleads.core.v1.*`.
 ///
-/// Leaving PQC, envelope, keying verification, transparency, and seed-phrase
-/// key-derivation handlers unreferenced allows LTO and `wasm-opt` to strip them
-/// completely from the slim page WASM bundle.
+/// Leaving PQC, envelope, canonical JSON/signer, HMAC, streaming SHA-256,
+/// keying verification, transparency, and seed-phrase key-derivation handlers
+/// unreferenced allows LTO and `wasm-opt` to strip them completely from the
+/// slim page WASM bundle.
 pub(crate) fn route_page_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreError> {
     use proto::{
-        CanonicalServiceHandler as _, CoreServiceHandler as _, HashServiceHandler as _,
-        IdentityServiceHandler as _, UserDeviceStateServiceHandler as _,
+        CoreServiceHandler as _, HashServiceHandler as _, IdentityServiceHandler as _,
+        UserDeviceStateServiceHandler as _,
     };
 
     require_rpc_method(method, CoreError::InvalidArgument)?;
@@ -79,19 +80,10 @@ pub(crate) fn route_page_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, Co
     page_match! {
         "tearleads.core.v1.CoreService/Ping" => core::CoreHandler, ping;
         "tearleads.core.v1.HashService/Sha256" => hash::HashHandler, sha256;
-        "tearleads.core.v1.HashService/Sha256StreamUpdate" => hash::HashHandler, sha256_stream_update;
-        "tearleads.core.v1.HashService/Sha256StreamFinalize" => hash::HashHandler, sha256_stream_finalize;
-        "tearleads.core.v1.HashService/HmacSha256" => hash::HashHandler, hmac_sha256;
-        "tearleads.core.v1.CanonicalService/CanonicalizeJson" => canonical::CanonicalHandler, canonicalize_json;
-        "tearleads.core.v1.CanonicalService/KeyingDomainFrame" => canonical::CanonicalHandler, keying_domain_frame;
-        "tearleads.core.v1.CanonicalService/KeyingDomainHash" => canonical::CanonicalHandler, keying_domain_hash;
-        "tearleads.core.v1.CanonicalService/ParseArtifactSigner" => canonical::CanonicalHandler, parse_artifact_signer;
-        "tearleads.core.v1.CanonicalService/DeviceSignerName" => canonical::CanonicalHandler, device_signer_name;
         "tearleads.core.v1.IdentityService/NormalizeSeedPhrase" => identity::IdentityHandler, normalize_seed_phrase;
         "tearleads.core.v1.IdentityService/ValidateSeedPhrase" => identity::IdentityHandler, validate_seed_phrase;
         "tearleads.core.v1.IdentityService/UserIdentityBundleFingerprint" => identity::IdentityHandler, user_identity_bundle_fingerprint;
         "tearleads.core.v1.UserDeviceStateService/ParseDevicePairingToken" => keying_user_device::UserDeviceStateHandler, parse_device_pairing_token;
-        "tearleads.core.v1.UserDeviceStateService/FormatDevicePairingToken" => keying_user_device::UserDeviceStateHandler, format_device_pairing_token;
     }
 }
 

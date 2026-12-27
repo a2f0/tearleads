@@ -121,14 +121,13 @@ fn canonical_auth_origin_normalizes_and_rejects_invalid_inputs() {
 
 fn assert_402_error(result: &Result<Value, SyncError>) {
     #[cfg(feature = "billing")]
-    assert!(
-        matches!(result, Err(SyncError::PaymentRequired { organization_id: Some(id), .. }) if id == "org-1")
-    );
-    #[cfg(not(feature = "billing"))]
     assert!(matches!(
         result,
-        Err(SyncError::HttpStatus { status: 402, .. })
+        Err(SyncError::PaymentRequired(pay)) if pay.organization_id.as_deref() == Some("org-1")
     ));
+    #[cfg(not(feature = "billing"))]
+    assert!(matches!(
+        result, Err(SyncError::HttpStatus(http)) if http.status == 402));
 }
 
 #[test]
@@ -210,9 +209,7 @@ fn http_client_handles_202_prep_retry_503_rollback_and_typed_errors() {
 
     assert!(matches!(
         client.get_json("/test/ambig", false),
-        Err(SyncError::AmbiguousPreparationOutcome(ref inner))
-            if matches!(**inner, SyncError::HttpStatus { status: 503, .. })
-    ));
+        Err(SyncError::AmbiguousPreparationOutcome(ref inner)) if inner.is_http_status(503)));
     let rollback_err = client.get_json("/test/rollback", false).unwrap_err();
     assert!(rollback_err.proves_preparation_rollback());
 
@@ -223,13 +220,13 @@ fn http_client_handles_202_prep_retry_503_rollback_and_typed_errors() {
     ));
     assert!(matches!(
         client.get_json("/test/401", false),
-        Err(SyncError::TwoFactorRequired { ref code, retry_after_ms: None, .. })
-            if code == "two_factor_required"
+        Err(SyncError::TwoFactorRequired(tf))
+            if tf.code == "two_factor_required" && tf.retry_after_ms.is_none()
     ));
     assert!(matches!(
         client.get_json("/test/429", false),
-        Err(SyncError::TwoFactorRequired { ref code, retry_after_ms: Some(60_000), .. })
-            if code == "two_factor_locked"
+        Err(SyncError::TwoFactorRequired(tf))
+            if tf.code == "two_factor_locked" && tf.retry_after_ms == Some(60_000)
     ));
 
     let bare_404 = client.get_json("/test/bare404", false).unwrap_err();
@@ -289,7 +286,7 @@ fn authenticate_verifies_ml_dsa_87_enforces_actor_binding_and_handles_ws_tickets
     };
     assert!(matches!(
         client.set_session(wrong_actor),
-        Err(SyncError::SessionActorChanged { .. })
+        Err(SyncError::SessionActorChanged(_))
     ));
 
     // First WS ticket reuses the login ticket within 30s; second calls POST /auth/ws-ticket
@@ -495,6 +492,6 @@ fn fetch_and_pin_user_identity_pins_and_refuses_key_equivocation() {
     .unwrap_err();
     assert!(matches!(
         err,
-        SyncError::Repo(RepoError::EquivocationDetected { .. })
+        SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
 }

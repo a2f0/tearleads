@@ -119,6 +119,12 @@ test("a folder that is renamed while it is shared keeps the name and the share",
   const carol = await world.register("carol");
   await world.addToOrganization(alice, carol);
   await phone.holdFolder(shelf.id);
+  // Wait for the initial metadata pull before renaming: renaming an unhydrated
+  // folder writes at Lamport 0 and can lose LWW tie-breaking to "Shelf".
+  await until(
+    async () => (await readFolderName(phone, shelf.id)) === "Shelf",
+    "phone to read Shelf's initial name",
+  );
 
   const gate = laptop.transport.hold("before-request", isShare);
   const sharing = world.shareWithUser(alice, shelf, carol);

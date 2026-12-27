@@ -315,8 +315,8 @@ where
         ReplayWorkItem::VerifyOrganizationRoot {
             root_id,
             organization_id,
-            own,
-        } => ctx.verify_root(root_id, organization_id, *own),
+            kind,
+        } => ctx.verify_root(root_id, organization_id, kind.is_own()),
         ReplayWorkItem::ReconcileLocalRoot {
             local_root_id,
             remote_root_id,

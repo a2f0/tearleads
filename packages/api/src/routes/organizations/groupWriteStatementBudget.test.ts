@@ -4,20 +4,18 @@ import {
   getDefaultApiDatabaseKind,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
-import { generateKemSeedAndKeyPair, toFingerprint } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { createPrincipalMemberEnvelopes } from "../../../test/helpers/principalMemberEnvelopes";
+import { postOrganizationGroup } from "../../../test/helpers/organizations/groupRouteFixtures";
 import {
   buildOrganizationGroupPolicyCommitRequest,
-  getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
+  toPolicyRequest,
 } from "../../../test/helpers/principalPolicy";
-import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { submitPolicyCommitRequest } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { signPolicySuccessorBundle } from "../../../test/helpers/principals/policyFixtures";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import {
   getCurrentPrincipalState,
   getPrincipalStatePayloadForState,
@@ -25,22 +23,13 @@ import {
 } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
 
-async function countStatements(run: () => Promise<Response>) {
+async function countStatements(run: () => Promise<Response> | Response) {
   const counter = { statements: 0 };
-  const response = await withDatabaseStatementCounter(counter, run);
+  const response = await withDatabaseStatementCounter(counter, async () =>
+    run(),
+  );
   expect(response.status).toBe(200);
   return counter.statements;
-}
-
-function postGroup(actor: TestUser, organizationId: string, body: unknown) {
-  return routeApp.request(`/organizations/${organizationId}/groups`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${actor.token}`,
-    },
-    body: JSON.stringify(body),
-  });
 }
 
 /** The group's successor: same members and name, rotated principal key. */
@@ -61,38 +50,16 @@ async function signGroupSuccessor(actor: TestUser, groupId: string) {
     userId,
     identityBundleFingerprint,
   }));
-  const principalKem = generateKemSeedAndKeyPair();
-  const { memberEnvelopes, stateMembers } =
-    await createPrincipalMemberEnvelopes({
-      principalSecretKey: principalKem.secretKey,
-      projection,
-    });
-  const signed = await signPrincipalStateBundle({
-    principalType: "group",
-    principalId: groupId,
-    version: current.version + 1,
-    prevStateHash: current.stateHash,
-    keyEpoch: current.keyEpoch + 1,
-    encapsulationPublicKey: bytesToBase64(principalKem.publicKey),
-    keyFingerprint: await toFingerprint(principalKem.publicKey),
-    members: stateMembers,
-    projection,
-    grants: [],
-    externalAuthority: null,
+  const signed = await signPolicySuccessorBundle({
+    actor,
+    currentState: current,
     payloadCiphertext: payload.ciphertext,
-    signedAt: new Date("2026-05-13T12:00:00.000Z").toISOString(),
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
-    memberEnvelopes,
+    principalId: groupId,
+    principalType: "group",
+    projection,
+    signedAt: "2026-05-13T12:00:00.000Z",
   });
-  return {
-    state: signed.state,
-    encryptedPayload: signed.encryptedPayload,
-    projection: signed.projection,
-    grants: signed.grants,
-    memberEnvelopes: signed.memberEnvelopes,
-  };
+  return toPolicyRequest(signed);
 }
 
 // Bounds are the Postgres counts, which include the two transaction-control
@@ -111,9 +78,7 @@ async function signGroupSuccessor(actor: TestUser, groupId: string) {
 // it (92 on PGlite, 94 on Postgres), and sends the same bytes.
 test("group create and group policy commit stay within their statement budgets", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const groupId = crypto.randomUUID();
   const createBody = await createGroupRequest({
     actor,
@@ -121,8 +86,13 @@ test("group create and group policy commit stay within their statement budgets",
     name: "Operators",
   });
 
-  const create = await countStatements(async () =>
-    postGroup(actor, organizationId, createBody),
+  const create = await countStatements(() =>
+    postOrganizationGroup({
+      actor,
+      body: createBody,
+      organizationId,
+      raw: true,
+    }),
   );
   const groupPolicy = await signGroupSuccessor(actor, groupId);
   const commit = await countStatements(() =>
@@ -144,18 +114,13 @@ test("group create and group policy commit stay within their statement budgets",
       keepKeyWith,
       organizationId,
     });
-    return countStatements(async () =>
-      routeApp.request(
-        `/organizations/${organizationId}/groups/${groupId}/policy-commit`,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${actor.token}`,
-          },
-          body: JSON.stringify(body),
-        },
-      ),
+    return countStatements(() =>
+      submitPolicyCommitRequest({
+        body,
+        groupId,
+        organizationId,
+        token: actor.token,
+      }),
     );
   };
   const rotatedRoute = await routeStatements();
@@ -180,9 +145,7 @@ test("group create and group policy commit stay within their statement budgets",
 // preparation round (which re-ran the whole transaction: 142 statements).
 test("the first Admins-governed group create stays within its statement budget", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const groupId = crypto.randomUUID();
   const createBody = await createGroupRequest({
     actor,
@@ -191,8 +154,13 @@ test("the first Admins-governed group create stays within its statement budget",
     name: "Governed",
   });
 
-  const create = await countStatements(async () =>
-    postGroup(actor, organizationId, createBody),
+  const create = await countStatements(() =>
+    postOrganizationGroup({
+      actor,
+      body: createBody,
+      organizationId,
+      raw: true,
+    }),
   );
 
   // Measured 87 on PGlite and 89 on Postgres.

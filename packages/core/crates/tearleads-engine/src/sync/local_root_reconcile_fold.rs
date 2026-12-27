@@ -2,11 +2,12 @@
 //! reconciliation entry points for [`super::local_root_reconcile`].
 
 use std::collections::VecDeque;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
-    ContainerRecord, VerifiedSessionRoot, list_all_containers, upsert_verified_session_root,
+    ContainerRecord, PersonalRootProof, VerifiedSessionRoot, list_all_containers,
+    upsert_personal_root_proof, upsert_verified_session_root,
 };
 use tearleads_client::repos::documents::{
     delete_document_local_records, find_document_by_server_id,
@@ -29,6 +30,7 @@ use super::local_root_reconcile::{
     require_personal_root, verify_root_reconciliation_target, verify_system_reconciliation_target,
 };
 use super::projections_wire::HeldProjectionCitations;
+use super::session_root::proof::extract_personal_root_proof_if_root;
 use super::session_root::require_own_identity_pin;
 
 #[path = "merged_places.rs"]
@@ -38,8 +40,7 @@ fn collect_local_descendant_ids(
     all: &[ContainerRecord],
     root_id: &str,
 ) -> (Vec<String>, Vec<String>) {
-    let mut children_by_parent: tearleads_core::canonical::StringMap<Vec<&ContainerRecord>> =
-        tearleads_core::canonical::StringMap::new();
+    let mut children_by_parent: StringMap<Vec<&ContainerRecord>> = StringMap::new();
     for ctr in all {
         if let Some(ref pid) = ctr.parent_id
             && let Some(kids) = children_by_parent.get_or_insert_default(pid)
@@ -49,8 +50,7 @@ fn collect_local_descendant_ids(
     }
     let mut direct_children = Vec::new();
     let mut all_local_descendants = Vec::new();
-    let mut visited: StringSet =
-        tearleads_core::canonical::StringSet::from_iter([root_id.to_owned()]);
+    let mut visited = StringSet::from_iter([root_id.to_owned()]);
     let mut queue = VecDeque::from([root_id]);
     while let Some(cur) = queue.pop_front() {
         let Some(kids) = children_by_parent.get(cur) else {
@@ -324,6 +324,8 @@ pub(crate) struct FoldTarget<'a> {
     pub(crate) organization_id: &'a str,
     /// What was verified for it, to be recorded in the same step.
     pub(crate) verified: Option<&'a VerifiedSessionRoot>,
+    /// Root-key-signed epoch-1 personal-root proof to commit in the same step.
+    pub(crate) root_proof: Option<&'a PersonalRootProof>,
     /// What was written in the other folder goes along without a question if this is set:
     /// see `place_that_only_the_user_reads`.
     pub(crate) place: Option<&'a str>,
@@ -343,6 +345,9 @@ pub(crate) fn fold_local_container<S: StoragePort + ?Sized>(
     let sp = run_in_savepoint(storage, "reconcile_local_container", |tx| {
         if let Some(verified) = into.verified {
             upsert_verified_session_root(tx, verified)?;
+        }
+        if let Some(proof) = into.root_proof {
+            upsert_personal_root_proof(tx, proof)?;
         }
         let merged = reconcile_local_container_in_tx(
             tx,
@@ -371,47 +376,70 @@ pub(crate) fn fold_local_container<S: StoragePort + ?Sized>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn reconcile_verified_target<S, H, K, F>(
+#[inline(never)]
+fn reconcile_verified_target<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     local_id: &str,
     remote_id: &str,
+    remote_root_id: &str,
+    remote_org_id: &str,
+    system_slot: Option<&str>,
     now_iso: &str,
-    verify: F,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    F: FnOnce(&serde_json::Value, &str) -> Result<VerifiedSessionRoot, SyncError>,
-{
+) -> Result<(), SyncError> {
     let user_id = exec.author().signer_user_id.clone();
     require_own_identity_pin(storage, client.api_origin(), &user_id)?;
     let proj =
         fetch_and_verify_container_projection(exec, storage, client, held, remote_id, now_iso)?;
-    let verified = verify(&proj, &user_id)?;
+    require_personal_root(remote_org_id, remote_root_id)?;
+    let verified = match system_slot {
+        None => verify_root_reconciliation_target(&proj, remote_id, remote_org_id, &user_id)?,
+        Some(slot) => verify_system_reconciliation_target(
+            &proj,
+            remote_id,
+            remote_root_id,
+            remote_org_id,
+            slot,
+            &user_id,
+        )?,
+    };
     let place = place_that_only_the_user_reads(&proj, &user_id, exec.group_policies());
+    let root_proof = extract_personal_root_proof_if_root(
+        storage,
+        client.api_origin(),
+        &proj,
+        &verified,
+        &user_id,
+        now_iso,
+    )?;
     let into = FoldTarget {
         container_id: &verified.container_id,
         organization_id: &verified.organization_id,
         verified: Some(&verified),
+        root_proof: root_proof.as_ref(),
         place: place.as_deref(),
     };
     fold_local_container(storage, local_id, &into, now_iso)
 }
 
-/// Fetches & cryptographically verifies `remote_root_id`, enforces that the
-/// session user signed its epoch-1 `container.create` and that it is the root of a
-/// personal organization, records `verified_session_roots`, and folds
-/// `local_root_id` into `remote_root_id` atomically inside a SQLite `SAVEPOINT`.
+/// Verifies `remote_root_id` (personal root created by session user) and folds
+/// `local_root_id` into it inside one savepoint with `verified_session_roots`
+/// and any root-signed `personal_root_proofs`.
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] when creator/topology verification rejects
-/// `remote_root_id`, or [`SyncError`] on transport/storage failure.
+/// Returns [`SyncError::Crypto`] on verification refusal, or [`SyncError`] on I/O failure.
 #[allow(clippy::too_many_arguments)]
-pub fn reconcile_local_root_container<S, H, K>(
+pub fn reconcile_local_root_container<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -420,12 +448,7 @@ pub fn reconcile_local_root_container<S, H, K>(
     remote_root_id: &str,
     remote_org_id: &str,
     now_iso: &str,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
+) -> Result<(), SyncError> {
     reconcile_verified_target(
         exec,
         storage,
@@ -433,25 +456,24 @@ where
         held,
         local_root_id,
         remote_root_id,
+        remote_root_id,
+        remote_org_id,
+        None,
         now_iso,
-        |proj, user_id| {
-            require_personal_root(remote_org_id, remote_root_id)?;
-            verify_root_reconciliation_target(proj, remote_root_id, remote_org_id, user_id)
-        },
     )
 }
 
-/// Fetches & cryptographically verifies `remote_container_id`, enforces that
-/// the session user created both `remote_root_id`, the root of a personal
-/// organization, and `remote_container_id` on `system_slot`, records
-/// `verified_session_roots`, and folds `local_container_id` into
-/// `remote_container_id` atomically inside a SQLite `SAVEPOINT`.
+/// Verifies `remote_container_id` on `system_slot` under `remote_root_id` and
+/// folds `local_container_id` into it inside one savepoint.
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] when creator/topology verification rejects
-/// `remote_container_id`, or [`SyncError`] on transport/storage failure.
+/// Returns [`SyncError::Crypto`] on verification refusal, or [`SyncError`] on I/O failure.
 #[allow(clippy::too_many_arguments)]
-pub fn reconcile_local_system_container<S, H, K>(
+pub fn reconcile_local_system_container<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -462,12 +484,7 @@ pub fn reconcile_local_system_container<S, H, K>(
     remote_org_id: &str,
     system_slot: &str,
     now_iso: &str,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
+) -> Result<(), SyncError> {
     reconcile_verified_target(
         exec,
         storage,
@@ -475,17 +492,9 @@ where
         held,
         local_container_id,
         remote_container_id,
+        remote_root_id,
+        remote_org_id,
+        Some(system_slot),
         now_iso,
-        |proj, user_id| {
-            require_personal_root(remote_org_id, remote_root_id)?;
-            verify_system_reconciliation_target(
-                proj,
-                remote_container_id,
-                remote_root_id,
-                remote_org_id,
-                system_slot,
-                user_id,
-            )
-        },
     )
 }

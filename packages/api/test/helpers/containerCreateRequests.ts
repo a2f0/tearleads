@@ -1,7 +1,6 @@
 import { expect } from "bun:test";
 import type {
   AccessEvent,
-  ContainerAccessEventBody,
   ContainerAccessManifestState,
   DocumentLinkAccessEventBody,
   DocumentLinkSetManifestState,
@@ -17,65 +16,34 @@ import {
   deriveContainerAccessManifest,
   deriveDocumentLinkSetManifest,
   signAccessEvent,
-  verifySignedAccessEvent,
 } from "@tearleads/crypto";
-import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import type { TestUser } from "@tearleads/test-utils";
 import type {
   AccessManifestBundleWire,
   ContainerMutationRequest,
   DocumentCreateRequest,
 } from "@tearleads/validators/request";
-import { userRecipientKey } from "./containerGrantMutation";
-import { createTestContainerKekId } from "./containerKekMaterial";
-import {
-  createContainerKeyEpoch,
-  createContainerKeyWrap,
-  parentKekRef,
-} from "./containerKeying";
-import { containerManifestRefs } from "./containerManifestRefs";
 import {
   asVerifiedContainerManifest,
-  createManifestBundle,
-  loadPrincipalPoliciesForContainerPaths,
-} from "./containerMutationRotations";
+  type ContainerEventSignInput,
+  signAccessEventForTest,
+  uniqueManifestHashes,
+} from "./containerEventWire";
+import { userRecipientKey } from "./containerGrantMutation";
+import { createTestContainerKekId } from "./containerKekMaterial";
+import { createContainerKeyWrap } from "./containerKeying";
+import { assembleContainerCreateRequest } from "./containerMutationWire";
 import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
-import { principalPolicyRefs } from "./principalPolicyRefs";
 import { rememberRequestManifest } from "./requestManifests";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "./signedDocumentContentKeyBundleFixture";
 
-export async function signAndCheckContainerEvent(input: {
-  readonly body: ContainerAccessEventBody;
-  readonly dependencyManifestHashes?: readonly string[];
-  readonly objectId: string;
-  readonly organizationId: string;
-  readonly previousManifestHash: string | null;
-  readonly signer: TestUser;
-}): Promise<VerifiedAccessEvent> {
-  const event = await signAccessEvent(
-    {
-      version: 1,
-      eventId: crypto.randomUUID(),
-      eventType: input.body.eventType,
-      objectKind: "container",
-      objectId: input.objectId,
-      organizationId: input.organizationId,
-      previousManifestHash: input.previousManifestHash,
-      dependencyManifestHashes: [...(input.dependencyManifestHashes ?? [])],
-      bodyHash: await computeAccessEventBodyHash(
-        input.body as unknown as KeyingCanonicalJson,
-      ),
-      signerUserId: input.signer.userId,
-      signerDeviceId: "test-device",
-      signerKeyFingerprint: input.signer.fingerprint,
-      signedAt: "2026-04-26T12:00:00.000Z",
-    },
-    input.signer.signing.signingPrivateKey,
-  );
-  const verifiedEvent = await verifySignedAccessEvent({
-    body: input.body as unknown as KeyingCanonicalJson,
-    event,
-    signerPublicKey: input.signer.signing.signingPublicKey,
+export async function signAndCheckContainerEvent(
+  input: ContainerEventSignInput,
+): Promise<VerifiedAccessEvent> {
+  const verifiedEvent = await signAccessEventForTest({
+    ...input,
+    objectKind: "container",
+    signedAt: "2026-04-26T12:00:00.000Z",
   });
 
   expect(verifiedEvent.ok).toBe(true);
@@ -98,14 +66,11 @@ export async function buildCreateRequest(input: {
   readonly parentManifestHashOverride?: string;
   readonly signer: TestUser;
 }): Promise<ContainerMutationRequest> {
-  const parent = asVerifiedContainerManifest(input.parent);
   const parentContainerPath = input.parentContainerPath ?? [input.parent];
   const containerKeyEpochId = await createTestContainerKekId(
     input.containerId,
     1,
   );
-  const parentManifestHash =
-    input.parentManifestHashOverride ?? input.parent.manifestHash;
   const metadataDocumentId = input.metadataDocumentId ?? crypto.randomUUID();
   const grantRecipientKey = input.directUserGrant
     ? await userRecipientKey(input.directUserGrant)
@@ -129,97 +94,50 @@ export async function buildCreateRequest(input: {
         },
       ]
     : [];
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey:
-      containerWrappingPublicKeyForTest(containerKeyEpochId),
-    systemSlot: input.systemSlot ?? null,
-    eventType: "container.create",
-    parentContainerId: parent.state.containerId,
-    parentManifestHash,
-    metadataDocumentId,
-    containerKeyEpochId,
-    directGrants,
-    referencedPrincipalHeads: [],
-    referencedUserDeviceHeads,
-  };
-  const event = await signAndCheckContainerEvent({
-    body,
-    dependencyManifestHashes: input.dependencyManifestHashesOverride ?? [
-      ...new Set(parentContainerPath.map((manifest) => manifest.manifestHash)),
-    ],
-    objectId: input.containerId,
-    organizationId: parent.state.organizationId,
-    previousManifestHash: null,
-    signer: input.signer,
-  });
-  const bundle = await createManifestBundle(
-    {
-      containerKeyPublicKey:
-        containerWrappingPublicKeyForTest(containerKeyEpochId),
-      systemSlot: input.systemSlot ?? null,
-      version: 1,
-      containerId: input.containerId,
-      organizationId: parent.state.organizationId,
-      epoch: 1,
-      previousManifestHash: null,
-      eventHash: event.eventHash,
-      parentContainerId: parent.state.containerId,
-      parentManifestHash,
-      metadataDocumentId,
-      containerKeyEpochId,
-      directGrants,
-      referencedPrincipalHeads: [],
-      referencedUserDeviceHeads,
-    },
-    event,
-  );
-  const keyEpoch = createContainerKeyEpoch({
-    containerKeyEpochId,
-    keyEpoch: 1,
-    manifest: bundle,
-    parentKekState: input.parentKekState,
-  });
-  const wraps = [
-    createContainerKeyWrap({
-      containerKeyEpochId,
-      recipientKind: "container",
-      recipientId: input.parentKekState.containerId,
-      recipientKeyEpochId: input.parentKekState.containerKeyEpochId,
-      recipientKeyFingerprint: input.parentKekState.keyEpochHash,
-      wrapManifestHash: bundle.manifestHash,
-    }),
-    ...(grantRecipientKey
-      ? [
-          createContainerKeyWrap({
-            containerKeyEpochId,
-            recipientId: grantRecipientKey.userId,
-            recipientKeyEpochId: grantRecipientKey.recipientKeyEpochId,
-            recipientKeyFingerprint: grantRecipientKey.recipientKeyFingerprint,
-            recipientKind: "user",
-            wrapManifestHash: bundle.manifestHash,
-          }),
-        ]
-      : []),
-  ];
-  const principalPolicies = await loadPrincipalPoliciesForContainerPaths([
-    parentContainerPath,
-  ]);
 
-  return {
-    event: event.event as unknown as Record<string, unknown>,
-    body: body as unknown,
-    expectedManifestHash: bundle.manifestHash,
-    parentContainerPathRefs: containerManifestRefs(parentContainerPath),
-    principalPolicyRefs: principalPolicyRefs(principalPolicies),
-    keyEpoch: keyEpoch as unknown as Record<string, unknown>,
-    keyring: null,
-    predecessorBridge: null,
-    wraps: wraps as unknown as Record<string, unknown>[],
-    parentKekRef: parentKekRef(input.parentKekState),
-    userRecipientKeys: grantRecipientKey
-      ? [grantRecipientKey as unknown as Record<string, unknown>]
-      : [],
-  };
+  return assembleContainerCreateRequest({
+    buildWraps: (wrapManifestHash) => [
+      createContainerKeyWrap({
+        containerKeyEpochId,
+        recipientKind: "container",
+        recipientId: input.parentKekState.containerId,
+        recipientKeyEpochId: input.parentKekState.containerKeyEpochId,
+        recipientKeyFingerprint: input.parentKekState.keyEpochHash,
+        wrapManifestHash,
+      }),
+      ...(grantRecipientKey
+        ? [
+            createContainerKeyWrap({
+              containerKeyEpochId,
+              recipientId: grantRecipientKey.userId,
+              recipientKeyEpochId: grantRecipientKey.recipientKeyEpochId,
+              recipientKeyFingerprint:
+                grantRecipientKey.recipientKeyFingerprint,
+              recipientKind: "user",
+              wrapManifestHash,
+            }),
+          ]
+        : []),
+    ],
+    containerId: input.containerId,
+    containerKeyEpochId,
+    dependencyManifestHashes:
+      input.dependencyManifestHashesOverride ??
+      uniqueManifestHashes(parentContainerPath),
+    directGrants,
+    metadataDocumentId,
+    parent: input.parent,
+    parentContainerPath,
+    parentKekState: input.parentKekState,
+    ...(input.parentManifestHashOverride !== undefined
+      ? { parentManifestHash: input.parentManifestHashOverride }
+      : {}),
+    referencedUserDeviceHeads,
+    signEvent: signAndCheckContainerEvent,
+    signer: input.signer,
+    ...(input.systemSlot !== undefined ? { systemSlot: input.systemSlot } : {}),
+    userRecipientKeys: grantRecipientKey ? [grantRecipientKey] : [],
+  });
 }
 
 export async function buildMetadataDocumentCreateRequest(input: {

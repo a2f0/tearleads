@@ -200,8 +200,9 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::CalendarSourceSummary>();
     assert_zeroize_on_drop::<engine_v1::ContactSummary>();
     assert_zeroize_on_drop::<engine_v1::ContactIdentityCandidate>();
-    assert_zeroize_on_drop::<engine_v1::PendingQueuedUpdateItem>();
-    assert_zeroize_on_drop::<engine_v1::PendingAttachmentUploadItem>();
+    assert_zeroize_on_drop::<engine_v1::PendingLeaver>();
+    assert_zeroize_on_drop::<engine_v1::PendingHeldPlace>();
+    assert_zeroize_on_drop::<engine_v1::PendingWriteItem>();
     assert_zeroize_on_drop::<engine_v1::PendingContentDownloadItem>();
     assert_zeroize_on_drop::<engine_v1::PendingAttachmentDownloadItem>();
     assert_zeroize_on_drop::<engine_v1::CompletedDocumentDownloadItem>();
@@ -215,11 +216,9 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::SyncDeliverHttpResponseRequest>();
     assert_zeroize_on_drop::<engine_v1::SyncOnWsFrameRequest>();
     assert_zeroize_on_drop::<engine_v1::RemoteContainerMutationRequest>();
-    assert_zeroize_on_drop::<engine_v1::RemoteRootKeys>();
     assert_zeroize_on_drop::<engine_v1::RemoteDeviceActor>();
     assert_zeroize_on_drop::<engine_v1::RemoteTwoFactorInput>();
     assert_zeroize_on_drop::<engine_v1::RemoteAuthWorkflowRequest>();
-    assert_zeroize_on_drop::<engine_v1::RemotePrincipalSigner>();
     assert_zeroize_on_drop::<engine_v1::RemoteGroupCommit>();
     assert_zeroize_on_drop::<engine_v1::RemoteOrgWorkflowRequest>();
     assert_zeroize_on_drop::<engine_v1::RemoteRootAdminRequest>();
@@ -286,6 +285,8 @@ fn generated_zeroize_clears_scalars_optionals_and_maps() {
     let mut unwrap_keys = SyncCallerUnwrapKeys {
         user_secret_keys_by_fingerprint: HashMap::from([("fp1".to_owned(), vec![0xaa; 32])]),
         group_secret_keys_by_epoch_id: HashMap::from([("ep1".to_owned(), vec![0xbb; 32])]),
+        use_open_root_identity: false,
+        root_signing_key_fingerprint: None,
     };
     unwrap_keys.zeroize();
     assert_eq!(

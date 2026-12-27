@@ -6,6 +6,7 @@ import {
 import { type FavoriteRecord, parseFavoriteRecords } from "./favoritesModel";
 
 const FAVORITES_STORAGE_KEY_PREFIX = "tearleads.favorites:v1";
+const FAVORITES_SEEDED_KEY_PREFIX = "tearleads.favorites:seeded:v1";
 
 type StorageKeyListener = (next: ReadonlyArray<FavoriteRecord>) => void;
 
@@ -18,6 +19,14 @@ const listenersByKey = new Map<string, Set<StorageKeyListener>>();
  */
 export function getFavoritesStorageKey(scopeId: string): string {
   return `${FAVORITES_STORAGE_KEY_PREFIX}:${scopeId}`;
+}
+
+/**
+ * Storage key recording which Continuity `(rootId, datasetSha256)` already
+ * seeded favorites for `scopeId`, cleared alongside favorites on logout/wipe.
+ */
+export function getSeededFavoritesMarkerKey(scopeId: string): string {
+  return `${FAVORITES_SEEDED_KEY_PREFIX}:${scopeId}`;
 }
 
 export function loadLocalFavorites(
@@ -51,6 +60,7 @@ export function saveLocalFavorites(
 export function clearLocalFavoritesForScope(scopeId: string): void {
   const storageKey = getFavoritesStorageKey(scopeId);
   clearStoredPreference(storageKey);
+  clearStoredPreference(getSeededFavoritesMarkerKey(scopeId));
   notifyLocalFavoritesListeners(storageKey, []);
 }
 

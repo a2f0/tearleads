@@ -3,71 +3,108 @@ import { create } from "@bufbuild/protobuf";
 import {
   buildListPendingWritesRequest,
   mapContactSummary,
+  mapDocumentSyncStateResponse,
   mapPendingWritesResponse,
 } from "./engineProtoQueryListMappers";
 import {
   ContactSummarySchema,
   ListPendingWritesResponseSchema,
+  LoadDocumentSyncStateResponseSchema,
 } from "./generated/tearleads/engine/v1/queries_pb";
+import {
+  DocumentSyncStatus,
+  PendingWriteObjectKind,
+  PendingWriteOperationKind,
+  PendingWriteStatus,
+} from "./generated/tearleads/engine/v1/queries_types_pb";
 
-const intent = { lane: "document.placement", syncStatus: "pending" };
-
-test("waiting writes keep their organization and their last attempt", () => {
-  const { localIntents, pendingAttachments, queuedUpdates } =
-    mapPendingWritesResponse(
-      create(ListPendingWritesResponseSchema, {
-        intentOrganizationIds: { tried: "org-1" },
-        localIntents: [
-          { ...intent, id: "tried", lastAttemptedAt: "tried-at" },
-          { ...intent, id: "new" },
-        ],
-        pendingAttachments: [{ organizationId: "org-1" }, {}],
-        queuedUpdates: [
-          { organizationId: "org-1", syncFailureAttemptedAt: "failed-at" },
-          {},
-        ],
-      }),
-    );
-  expect(localIntents).toMatchObject([
-    { lastAttemptedAt: "tried-at", organizationId: "org-1" },
-    { lastAttemptedAt: null, organizationId: null },
-  ]);
-  expect(pendingAttachments).toMatchObject([
-    { organizationId: "org-1" },
-    { organizationId: null },
-  ]);
-  expect(queuedUpdates).toMatchObject([
-    { organizationId: "org-1", syncFailureAttemptedAt: "failed-at" },
-    { organizationId: null, syncFailureAttemptedAt: null },
-  ]);
-});
-
-test("only who asks for it learns what has to leave a folder", () => {
-  expect(buildListPendingWritesRequest()).toEqual({ withLeavers: false });
-  expect(
-    buildListPendingWritesRequest({ limit: 5, withLeavers: true }),
-  ).toEqual({ limit: 5, withLeavers: true });
-});
-
-test("a folder that is kept back says what has to leave it", () => {
-  const { leaversError, localIntents } = mapPendingWritesResponse(
+test("pending writes map finished items, operations, move blockers, and leaversError", () => {
+  const mapped = mapPendingWritesResponse(
     create(ListPendingWritesResponseSchema, {
-      intentLeavers: {
-        named: { isFolder: true, name: "Budget", others: 2n },
-        unnamed: {},
-      },
-      localIntents: ["named", "unnamed", "free"].map((id) => ({
-        ...intent,
-        id,
-      })),
+      items: [
+        {
+          category: "waiting",
+          containerId: "folder",
+          createdAt: "2026-07-01T00:00:00.000Z",
+          localId: "folder-1",
+          objectKind: PendingWriteObjectKind.CONTAINER,
+          operations: [
+            {
+              count: 1n,
+              kind: PendingWriteOperationKind.MOVE,
+              lastAttemptedAt: "tried-at",
+              lastTryError: "HTTP 500",
+              leaver: { isFolder: true, name: "Budget", others: 2n },
+              refusalCode: "folder_move_refused",
+              returnContainerId: "drafts",
+              status: PendingWriteStatus.PENDING,
+              targetContainerId: "archive",
+            },
+            {
+              count: 1n,
+              kind: PendingWriteOperationKind.CREATE,
+              status: PendingWriteStatus.PENDING,
+            },
+          ],
+          organizationId: "org-1",
+          primaryRefusalCode: "folder_move_refused",
+          remoteId: "folder-1",
+          status: PendingWriteStatus.PENDING,
+        },
+        {
+          heldPlace: {
+            containerIds: ["shared", "plans"],
+            containerNames: ["", "Plans"],
+            heldPath: "plans/shared//",
+          },
+          localId: "note-1",
+          name: "Note",
+          objectKind: PendingWriteObjectKind.DOCUMENT,
+          operations: [
+            {
+              byteLength: 12n,
+              count: 1n,
+              kind: PendingWriteOperationKind.ATTACHMENT,
+              status: PendingWriteStatus.BLOCKED,
+            },
+          ],
+          status: PendingWriteStatus.BLOCKED,
+        },
+      ],
+      totalCount: 2n,
     }),
   );
-  expect(leaversError).toBeNull();
-  expect(localIntents.map(({ leaver }) => leaver)).toEqual([
-    { isFolder: true, name: "Budget", others: 2 },
-    { isFolder: false, name: null, others: 0 },
-    null,
-  ]);
+
+  expect(mapped.leaversError).toBeNull();
+  expect(mapped.totalCount).toBe(2);
+  expect(mapped.items[0]).toMatchObject({
+    category: "waiting",
+    localId: "folder-1",
+    objectKind: "container",
+    organizationId: "org-1",
+    primaryRefusalCode: "folder_move_refused",
+    status: "pending",
+  });
+  expect(mapped.items[0]?.operations[0]).toMatchObject({
+    kind: "move",
+    lastAttemptedAt: "tried-at",
+    lastTryError: "HTTP 500",
+    leaver: { isFolder: true, name: "Budget", others: 2 },
+    returnContainerId: "drafts",
+    status: "pending",
+  });
+  expect(mapped.items[0]?.operations[1]?.leaver).toBeUndefined();
+  expect(mapped.items[0]?.operations[1]?.returnContainerId).toBeUndefined();
+  expect(mapped.items[1]).toMatchObject({
+    heldPlace: {
+      containerIds: ["shared", "plans"],
+      containerNames: ["", "Plans"],
+      heldPath: "plans/shared//",
+    },
+    name: "Note",
+    objectKind: "document",
+    status: "blocked",
+  });
 
   const failed = mapPendingWritesResponse(
     create(ListPendingWritesResponseSchema, {
@@ -77,23 +114,48 @@ test("a folder that is kept back says what has to leave it", () => {
   expect(failed.leaversError).toBe("sqlite: missing table");
 });
 
-test("a waiting write says how its last try ended, if one failed", () => {
-  const lastTry = { error: "HTTP 500", failedAt: "failed-at" };
-  const mapped = mapPendingWritesResponse(
-    create(ListPendingWritesResponseSchema, {
-      intentLastTries: { failed: lastTry },
-      localIntents: [
-        { ...intent, id: "failed" },
-        { ...intent, id: "new" },
-      ],
-      pendingAttachments: [{ lastTry }, {}],
-      queuedUpdates: [{ lastTry }, {}],
+test("only who asks for it learns what has to leave a folder", () => {
+  expect(buildListPendingWritesRequest()).toEqual({ withLeavers: false });
+  expect(
+    buildListPendingWritesRequest({ limit: 5, withLeavers: true }),
+  ).toEqual({ limit: 5, withLeavers: true });
+});
+
+test("document sync state maps held place, refused move, and attempted timestamp", () => {
+  const mapped = mapDocumentSyncStateResponse(
+    create(LoadDocumentSyncStateResponseSchema, {
+      category: "access-lost",
+      heldPlace: {
+        containerIds: ["folder"],
+        containerNames: ["Plans"],
+        heldPath: "folder/",
+      },
+      lastError: "move denied",
+      pendingAttachmentBytes: 42n,
+      pendingAttachmentCount: 2,
+      pendingUpdateCount: 3n,
+      refusalCode: "move_access_denied",
+      refusedMove: { returnContainerId: "drafts" },
+      status: DocumentSyncStatus.BLOCKED,
+      syncFailureAttemptedAt: "2026-12-21T01:00:00.000Z",
     }),
   );
-  const expected = [{ lastTry }, { lastTry: null }];
-  expect(mapped.localIntents).toMatchObject(expected);
-  expect(mapped.pendingAttachments).toMatchObject(expected);
-  expect(mapped.queuedUpdates).toMatchObject(expected);
+  expect(mapped).toEqual({
+    category: "access-lost",
+    heldPlace: {
+      containerIds: ["folder"],
+      containerNames: ["Plans"],
+      heldPath: "folder/",
+    },
+    lastError: "move denied",
+    pendingAttachmentBytes: 42,
+    pendingAttachmentCount: 2,
+    pendingUpdateCount: 3,
+    refusalCode: "move_access_denied",
+    refusedMove: { returnContainerId: "drafts" },
+    status: "blocked",
+    syncFailureAttemptedAt: "2026-12-21T01:00:00.000Z",
+  });
 });
 
 test("contact summaries carry their projected avatar when present", () => {

@@ -54,14 +54,27 @@ fn a_folder_says_that_its_organization_cannot_be_checked() {
     assert!(device.knows(ORG_ID, WORK));
 }
 
-#[test]
-fn a_suspended_account_ends_the_batch() {
-    let mut device = Device::new("founder-suspended");
+fn read_forbidden_account(name: &str, code: &'static str) -> Result<(), SyncError> {
+    let mut device = Device::new(name);
     let work = device.root_by(&device.carol, ORG_ID, WORK);
     let own = device.root_by(&device.alice, OTHER_ORG, CLUB);
-    let read = device.read(&[&own, &work], Policies::Forbidden("account_suspended"));
+    device.read(&[&own, &work], Policies::Forbidden(code))
+}
+
+#[test]
+fn a_suspended_account_ends_the_batch() {
+    let read = read_forbidden_account("founder-suspended", "account_suspended");
     assert!(
         matches!(read, Err(SyncError::AccountSuspended(_))),
+        "{read:?}"
+    );
+}
+
+#[test]
+fn a_deleted_account_ends_the_batch() {
+    let read = read_forbidden_account("founder-deleted", "account_deleted");
+    assert!(
+        matches!(read, Err(SyncError::AccountDeleted(_))),
         "{read:?}"
     );
 }

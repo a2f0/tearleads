@@ -3,6 +3,7 @@ import {
   act,
   cleanup,
   fireEvent,
+  type RenderResult,
   render,
   waitFor,
 } from "@testing-library/react";
@@ -179,6 +180,20 @@ function Probe() {
   );
 }
 
+async function stepHistory(
+  view: RenderResult,
+  direction: "Back" | "Forward",
+  testId: string,
+  expected: string,
+) {
+  act(() => {
+    fireEvent.click(view.getByRole("button", { name: direction }));
+  });
+  await waitFor(() => {
+    expect(view.getByTestId(testId).textContent).toBe(expected);
+  });
+}
+
 describe("LauncherNavigationProvider historyEntryKey", () => {
   test("issues fresh keys on push, preserves keys on replace, and restores exact keys across Back and Forward", async () => {
     const harness = installBrowserHistoryHarness("/");
@@ -222,35 +237,13 @@ describe("LauncherNavigationProvider historyEntryKey", () => {
       expect(view.getByTestId("search-key").textContent).toBe("null");
 
       // Back -> Forward -> Back restores the exact entry keys every time.
-      act(() => {
-        fireEvent.click(view.getByRole("button", { name: "Back" }));
-      });
-      await waitFor(() => {
-        expect(view.getByTestId("search-key").textContent).toBe(firstSearchKey);
-      });
-
-      act(() => {
-        fireEvent.click(view.getByRole("button", { name: "Forward" }));
-      });
-      await waitFor(() => {
-        expect(view.getByTestId("explorer-key").textContent).toBe(documentKey);
-      });
-
-      act(() => {
-        fireEvent.click(view.getByRole("button", { name: "Back" }));
-      });
-      await waitFor(() => {
-        expect(view.getByTestId("search-key").textContent).toBe(firstSearchKey);
-      });
+      await stepHistory(view, "Back", "search-key", firstSearchKey);
+      await stepHistory(view, "Forward", "explorer-key", documentKey);
+      await stepHistory(view, "Back", "search-key", firstSearchKey);
 
       // Returning to Explorer and pushing a brand-new Search entry creates a
       // separate entry key, leaving the earlier Search entry distinct in history.
-      act(() => {
-        fireEvent.click(view.getByRole("button", { name: "Forward" }));
-      });
-      await waitFor(() => {
-        expect(view.getByTestId("explorer-key").textContent).toBe(documentKey);
-      });
+      await stepHistory(view, "Forward", "explorer-key", documentKey);
       fireEvent.click(view.getByRole("button", { name: "Open Search" }));
       const secondSearchKey = view.getByTestId("search-key").textContent ?? "";
       expect(secondSearchKey).not.toBe("null");
@@ -318,12 +311,7 @@ describe("LauncherNavigationProvider historyEntryKey", () => {
       expect(view.getByTestId("explorer-key").textContent).toBe("entry-doc-1");
 
       // Pop back onto entry 0 (has cursor, no entry key).
-      act(() => {
-        fireEvent.click(view.getByRole("button", { name: "Back" }));
-      });
-      await waitFor(() => {
-        expect(view.getByTestId("app").textContent).toBe("search");
-      });
+      await stepHistory(view, "Back", "app", "search");
       const backfilledKey = view.getByTestId("search-key").textContent ?? "";
       expect(backfilledKey).not.toBe("null");
       expect(backfilledKey).not.toBe("entry-doc-1");
@@ -334,20 +322,8 @@ describe("LauncherNavigationProvider historyEntryKey", () => {
       });
 
       // Forward -> Back preserves that exact backfilled key.
-      act(() => {
-        fireEvent.click(view.getByRole("button", { name: "Forward" }));
-      });
-      await waitFor(() => {
-        expect(view.getByTestId("explorer-key").textContent).toBe(
-          "entry-doc-1",
-        );
-      });
-      act(() => {
-        fireEvent.click(view.getByRole("button", { name: "Back" }));
-      });
-      await waitFor(() => {
-        expect(view.getByTestId("search-key").textContent).toBe(backfilledKey);
-      });
+      await stepHistory(view, "Forward", "explorer-key", "entry-doc-1");
+      await stepHistory(view, "Back", "search-key", backfilledKey);
     } finally {
       harness.restore();
     }

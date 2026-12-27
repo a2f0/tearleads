@@ -78,24 +78,7 @@ pub fn build_events_ws_url(api_origin: &str, ticket: &str) -> Result<String, Syn
     Ok(format!("{ws_origin}/events?ticket={encoded_ticket}"))
 }
 
-pub(crate) fn percent_encode_query_value(input: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            let hi = usize::from(byte >> 4);
-            let lo = usize::from(byte & 0x0f);
-            if let (Some(&h), Some(&l)) = (HEX.get(hi), HEX.get(lo)) {
-                out.push(char::from(h));
-                out.push(char::from(l));
-            }
-        }
-    }
-    out
-}
+pub(crate) use crate::admin::wire::encode_query_component as percent_encode_query_value;
 
 /// Client-to-server WebSocket subscription declaration (`WsClientDeclaration`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,6 +283,8 @@ pub enum WsServerMessage {
         document_id: String,
         /// Optional update UUID hints.
         update_ids: Vec<String>,
+        /// True when a bound blob's bytes were verified missing and holders should repair.
+        attachment_repair: bool,
     },
     /// Lossy hint that a document was linked, unlinked, or purged.
     DocumentMutationCreated {
@@ -397,6 +382,10 @@ pub fn parse_ws_server_message(text: &str) -> Result<WsServerMessage, SyncError>
             container_ids: req_str_vec(obj, "containerIds")?,
             document_id: req_str(obj, "documentId")?.to_owned(),
             update_ids: opt_str_vec(obj, "updateIds")?,
+            attachment_repair: obj
+                .get("attachmentRepair")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         }),
         "document_mutation_created" => {
             let kind = match req_str(obj, "eventType")? {

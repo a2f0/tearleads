@@ -93,6 +93,14 @@ _tearleads_native_engine_open_persistent
 _tearleads_native_engine_proto_call
 -u
 _tearleads_native_engine_close
+-u
+_tearleads_native_engine_enable_native_sync
+-u
+_tearleads_native_engine_poll_events
+-u
+_tearleads_native_engine_run_background_sync
+-u
+_tearleads_native_engine_cancel_background_sync
 EOF
 
 if [ -f "$OUT_FILE" ] && cmp -s "$TMP_FILE" "$OUT_FILE" \

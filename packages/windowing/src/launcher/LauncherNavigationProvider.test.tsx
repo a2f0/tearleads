@@ -3,6 +3,7 @@ import {
   act,
   cleanup,
   fireEvent,
+  type RenderResult,
   render,
   waitFor,
 } from "@testing-library/react";
@@ -16,10 +17,11 @@ import {
   useLauncherNavigationState,
   useMiniAppRouteSegments,
 } from "./LauncherNavigationProvider";
-import type { MiniAppDefinition } from "./launcherDefinition";
+import {
+  captureHistoryMutations,
+  createLauncherMiniApps,
+} from "./launcher.testUtils";
 import { MiniAppWindow } from "./MiniAppWindow";
-
-const EmptyMiniApp = () => null;
 
 function ContactsRouteProbe() {
   const { pathSegments, setPathSegments } = useMiniAppRouteSegments("contacts");
@@ -37,19 +39,9 @@ function ContactsRouteProbe() {
   );
 }
 
-const TEST_MINI_APPS: Readonly<Record<string, MiniAppDefinition>> = {
-  "backup-restore": { createComponent: () => EmptyMiniApp, title: "Backup" },
-  contacts: { createComponent: () => ContactsRouteProbe, title: "Contacts" },
-  explorer: { createComponent: () => EmptyMiniApp, title: "Explorer" },
-  "identity-manager": { createComponent: () => EmptyMiniApp, title: "ID" },
-  notes: { createComponent: () => EmptyMiniApp, title: "Notes" },
-  "org-manager": { createComponent: () => EmptyMiniApp, title: "Org Manager" },
-  root: { createComponent: () => () => null, title: "Root" },
-  "system-monitor": {
-    createComponent: () => EmptyMiniApp,
-    title: "System Monitor",
-  },
-};
+const TEST_MINI_APPS = createLauncherMiniApps({
+  contacts: { createComponent: () => ContactsRouteProbe },
+});
 
 afterEach(() => {
   cleanup();
@@ -158,41 +150,7 @@ function readAppNavigationHistoryState(state: unknown) {
   ).__tearleadsAppNavigation;
 }
 
-function spyPushState(
-  onPush: (data: unknown, url: string | URL | null | undefined) => void,
-) {
-  const originalPushState = window.history.pushState;
-  window.history.pushState = function pushStateSpy(
-    data: unknown,
-    unused: string,
-    url?: string | URL | null,
-  ) {
-    onPush(data, url);
-    return originalPushState.call(window.history, data, unused, url);
-  };
-  return () => {
-    window.history.pushState = originalPushState;
-  };
-}
-
-function spyReplaceState(
-  onReplace: (data: unknown, url: string | URL | null | undefined) => void,
-) {
-  const originalReplaceState = window.history.replaceState;
-  window.history.replaceState = function replaceStateSpy(
-    data: unknown,
-    unused: string,
-    url?: string | URL | null,
-  ) {
-    onReplace(data, url);
-    return originalReplaceState.call(window.history, data, unused, url);
-  };
-  return () => {
-    window.history.replaceState = originalReplaceState;
-  };
-}
-
-function renderNavigationProbe(mode: "routed" | "windowed") {
+function renderNavigationProbe(mode: "routed" | "windowed"): RenderResult {
   return render(
     <WindowStateProvider>
       <LauncherNavigationProvider
@@ -205,92 +163,119 @@ function renderNavigationProbe(mode: "routed" | "windowed") {
   );
 }
 
-test("routed navigation pushes mini-app routes without creating windows", async () => {
-  let pushedUrl: string | URL | null | undefined;
-  const restorePushState = spyPushState((_data, url) => {
-    pushedUrl = url;
+async function expectHistoryAvailability(
+  view: RenderResult,
+  canGoBack: boolean,
+  canGoForward: boolean,
+  expectedPath?: string,
+) {
+  await waitFor(() => {
+    if (expectedPath !== undefined) {
+      expect(view.getByTestId("active-path").textContent).toBe(expectedPath);
+    }
+    expect(view.getByTestId("can-go-back").textContent).toBe(String(canGoBack));
+    expect(view.getByTestId("can-go-forward").textContent).toBe(
+      String(canGoForward),
+    );
   });
-  const view = renderNavigationProbe("routed");
+}
 
-  fireEvent.click(view.getByRole("button", { name: "Open Contacts" }));
+async function expectRoutedClickPushes(
+  buttonName: string,
+  expectedUrl: string,
+  checks: Record<string, string>,
+) {
+  const history = captureHistoryMutations();
+  const view = renderNavigationProbe("routed");
+  fireEvent.click(view.getByRole("button", { name: buttonName }));
 
   try {
     await waitFor(() => {
-      expect(pushedUrl).toBe("/app/contacts");
-      expect(view.getByTestId("active-app").textContent).toBe("contacts");
-      expect(view.getByTestId("window-count").textContent).toBe("0");
+      expect(history.pushed.at(-1)?.url).toBe(expectedUrl);
+      for (const [testId, expected] of Object.entries(checks)) {
+        expect(view.getByTestId(testId).textContent).toBe(expected);
+      }
     });
   } finally {
-    restorePushState();
+    history.restore();
   }
+}
+
+function expectWindowedClickNoPush(
+  buttonName: string,
+  checks: Record<string, string>,
+) {
+  const history = captureHistoryMutations();
+  const view = renderNavigationProbe("windowed");
+
+  try {
+    fireEvent.click(view.getByRole("button", { name: buttonName }));
+    expect(history.pushed).toHaveLength(0);
+    for (const [testId, expected] of Object.entries(checks)) {
+      expect(view.getByTestId(testId).textContent).toBe(expected);
+    }
+  } finally {
+    history.restore();
+  }
+}
+
+test("routed navigation pushes mini-app routes without creating windows", async () => {
+  await expectRoutedClickPushes("Open Contacts", "/app/contacts", {
+    "active-app": "contacts",
+    "window-count": "0",
+  });
 });
 
 test("routed navigation tracks app-owned history availability", async () => {
-  const pushedStates: unknown[] = [];
-  const pushedUrls: Array<string | URL | null | undefined> = [];
-  const replacedStates: unknown[] = [];
-  const restorePushState = spyPushState((data, url) => {
-    pushedStates.push(data);
-    pushedUrls.push(url);
-  });
-  const restoreReplaceState = spyReplaceState((data) => {
-    replacedStates.push(data);
-  });
+  const history = captureHistoryMutations();
   const view = renderNavigationProbe("routed");
 
   try {
     expect(view.getByTestId("can-go-back").textContent).toBe("false");
     expect(view.getByTestId("can-go-forward").textContent).toBe("false");
 
-    fireEvent.click(view.getByRole("button", { name: "Open Contacts" }));
+    const steps = [
+      {
+        button: "Open Contacts",
+        entries: 2,
+        previousIndex: 0,
+        nextIndex: 1,
+        url: "/app/contacts",
+      },
+      {
+        button: "Open Ada",
+        entries: 3,
+        expectedPath: "contact/ada",
+        previousIndex: 1,
+        nextIndex: 2,
+        url: "/app/contacts/contact/ada",
+      },
+    ];
 
-    await waitFor(() => {
-      expect(view.getByTestId("can-go-back").textContent).toBe("true");
-      expect(view.getByTestId("can-go-forward").textContent).toBe("false");
-    });
-    expect(readAppNavigationHistoryState(replacedStates.at(-1))).toEqual({
-      entries: 2,
-      index: 0,
-    });
-    expect(pushedUrls.at(-1)).toBe("/app/contacts");
-    expect(readAppNavigationHistoryState(pushedStates.at(-1))).toEqual({
-      entries: 2,
-      index: 1,
-    });
-
-    fireEvent.click(view.getByRole("button", { name: "Open Ada" }));
-
-    await waitFor(() => {
-      expect(view.getByTestId("active-path").textContent).toBe("contact/ada");
-      expect(view.getByTestId("can-go-back").textContent).toBe("true");
-      expect(view.getByTestId("can-go-forward").textContent).toBe("false");
-    });
-    expect(readAppNavigationHistoryState(replacedStates.at(-1))).toEqual({
-      entries: 3,
-      index: 1,
-    });
-    expect(pushedUrls.at(-1)).toBe("/app/contacts/contact/ada");
-    expect(readAppNavigationHistoryState(pushedStates.at(-1))).toEqual({
-      entries: 3,
-      index: 2,
-    });
+    for (const step of steps) {
+      fireEvent.click(view.getByRole("button", { name: step.button }));
+      await expectHistoryAvailability(view, true, false, step.expectedPath);
+      expect(
+        readAppNavigationHistoryState(history.replaced.at(-1)?.data),
+      ).toEqual({
+        entries: step.entries,
+        index: step.previousIndex,
+      });
+      expect(history.pushed.at(-1)?.url).toBe(step.url);
+      expect(
+        readAppNavigationHistoryState(history.pushed.at(-1)?.data),
+      ).toEqual({
+        entries: step.entries,
+        index: step.nextIndex,
+      });
+    }
   } finally {
-    restorePushState();
-    restoreReplaceState();
+    history.restore();
   }
 });
 
 test("routed replace navigation preserves the current history cursor", async () => {
-  const pushedUrls: Array<string | URL | null | undefined> = [];
-  const replacedStates: unknown[] = [];
-  const replacedUrls: Array<string | URL | null | undefined> = [];
-  const restorePushState = spyPushState((_data, url) => {
-    pushedUrls.push(url);
-  });
-  const restoreReplaceState = spyReplaceState((data, url) => {
-    replacedStates.push(data);
-    replacedUrls.push(url);
-  });
+  const history = captureHistoryMutations();
   const view = renderNavigationProbe("routed");
 
   try {
@@ -300,21 +285,18 @@ test("routed replace navigation preserves the current history cursor", async () 
     });
 
     fireEvent.click(view.getByRole("button", { name: "Replace Ada" }));
+    await expectHistoryAvailability(view, true, false, "contact/ada");
 
-    await waitFor(() => {
-      expect(view.getByTestId("active-path").textContent).toBe("contact/ada");
-      expect(view.getByTestId("can-go-back").textContent).toBe("true");
-      expect(view.getByTestId("can-go-forward").textContent).toBe("false");
-    });
-    expect(pushedUrls).toEqual(["/app/contacts"]);
-    expect(replacedUrls.at(-1)).toBe("/app/contacts/contact/ada");
-    expect(readAppNavigationHistoryState(replacedStates.at(-1))).toEqual({
+    expect(history.pushed.map((entry) => entry.url)).toEqual(["/app/contacts"]);
+    expect(history.replaced.at(-1)?.url).toBe("/app/contacts/contact/ada");
+    expect(
+      readAppNavigationHistoryState(history.replaced.at(-1)?.data),
+    ).toEqual({
       entries: 2,
       index: 1,
     });
   } finally {
-    restorePushState();
-    restoreReplaceState();
+    history.restore();
   }
 });
 
@@ -342,11 +324,7 @@ test("routed popstate restores route and forward availability", async () => {
       );
     });
 
-    await waitFor(() => {
-      expect(view.getByTestId("active-path").textContent).toBe("");
-      expect(view.getByTestId("can-go-back").textContent).toBe("true");
-      expect(view.getByTestId("can-go-forward").textContent).toBe("true");
-    });
+    await expectHistoryAvailability(view, true, true, "");
 
     const forwardButton = view.getByRole("button", { name: "Go Forward" });
     fireEvent.click(forwardButton);
@@ -386,75 +364,37 @@ test("routed history actions are no-ops at history boundaries", () => {
 });
 
 test("routed navigation pushes mini-app subroutes", async () => {
-  let pushedUrl: string | URL | null | undefined;
-  const restorePushState = spyPushState((_data, url) => {
-    pushedUrl = url;
+  await expectRoutedClickPushes("Open Ada", "/app/contacts/contact/ada", {
+    "active-app": "contacts",
+    "active-path": "contact/ada",
+    "contacts-path": "contact/ada",
   });
-  const view = renderNavigationProbe("routed");
-
-  fireEvent.click(view.getByRole("button", { name: "Open Ada" }));
-
-  try {
-    await waitFor(() => {
-      expect(pushedUrl).toBe("/app/contacts/contact/ada");
-      expect(view.getByTestId("active-app").textContent).toBe("contacts");
-      expect(view.getByTestId("active-path").textContent).toBe("contact/ada");
-      expect(view.getByTestId("contacts-path").textContent).toBe("contact/ada");
-    });
-  } finally {
-    restorePushState();
-  }
 });
 
 test("windowed navigation creates a mini-app window without changing route", () => {
-  let pushedUrl: string | URL | null | undefined;
-  const restorePushState = spyPushState((_data, url) => {
-    pushedUrl = url;
+  expectWindowedClickNoPush("Open Contacts", {
+    "active-app": "none",
+    "window-count": "1",
   });
-  const view = renderNavigationProbe("windowed");
-
-  try {
-    fireEvent.click(view.getByRole("button", { name: "Open Contacts" }));
-
-    expect(pushedUrl).toBeUndefined();
-    expect(view.getByTestId("active-app").textContent).toBe("none");
-    expect(view.getByTestId("window-count").textContent).toBe("1");
-  } finally {
-    restorePushState();
-  }
 });
 
 test("windowed direct route navigation does not push browser history", () => {
-  let pushedUrl: string | URL | null | undefined;
-  const restorePushState = spyPushState((_data, url) => {
-    pushedUrl = url;
+  expectWindowedClickNoPush("Open Ada", {
+    "active-app": "none",
+    "active-path": "",
+    "window-count": "0",
   });
-  const view = renderNavigationProbe("windowed");
-
-  try {
-    fireEvent.click(view.getByRole("button", { name: "Open Ada" }));
-
-    expect(pushedUrl).toBeUndefined();
-    expect(view.getByTestId("active-app").textContent).toBe("none");
-    expect(view.getByTestId("active-path").textContent).toBe("");
-    expect(view.getByTestId("window-count").textContent).toBe("0");
-  } finally {
-    restorePushState();
-  }
 });
 
 test("windowed mini-app opens with window-local route segments", async () => {
-  let pushedUrl: string | URL | null | undefined;
-  const restorePushState = spyPushState((_data, url) => {
-    pushedUrl = url;
-  });
+  const history = captureHistoryMutations();
   const view = renderNavigationProbe("windowed");
 
   try {
     fireEvent.click(view.getByRole("button", { name: "Open Contacts at Ada" }));
 
     await waitFor(() => {
-      expect(pushedUrl).toBeUndefined();
+      expect(history.pushed).toHaveLength(0);
       expect(view.getByTestId("window-count").textContent).toBe("1");
       expect(view.getByTestId("contacts-window-path").textContent).toBe(
         "contact/ada",
@@ -469,7 +409,7 @@ test("windowed mini-app opens with window-local route segments", async () => {
       );
     });
   } finally {
-    restorePushState();
+    history.restore();
   }
 });
 

@@ -339,7 +339,7 @@ impl WasmSyncRuntime {
             &mut client,
             &GroupNamesRead {
                 organization_id,
-                signers: trusted_signers(self.executor.as_ref()),
+                signers: trusted_signers(self.executor.as_ref(), Some(organization_id)),
                 now_iso: &run.now_iso,
                 now_epoch_ms: i64::try_from(run.now_ms).unwrap_or(i64::MAX),
             },

@@ -8,19 +8,15 @@ import {
   MAX_USER_KEY_EPOCH,
 } from "@tearleads/validators/util";
 import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
-import {
-  expectKeyingVectorFile,
-  type KeyingVectorCase,
-} from "../core/keyingVectors.testFixtures";
+import type { KeyingVectorCase } from "../core/keyingVectors.testFixtures";
 import {
   computeUserDeviceStateHash,
   normalizeSignedUserDeviceState,
   normalizeUnsignedUserDeviceState,
 } from "./userDeviceState";
+import { expectUserDeviceSceneVectors } from "./userDeviceStateScenario.testFixtures";
 import type { UnsignedUserDeviceState } from "./userDeviceStateTypes";
 import {
-  loadUserDeviceVectorScene,
-  sceneCases,
   sceneOperation,
   type UserDeviceVectorScene,
 } from "./userDeviceVectorScene.testFixtures";
@@ -341,8 +337,7 @@ function probeCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
 }
 
 test("user device states normalize and hash as their recorded vectors say", async () => {
-  const scene = await loadUserDeviceVectorScene();
-  await expectKeyingVectorFile(
+  await expectUserDeviceSceneVectors(
     "device/state.jsonl",
     [
       "normalizeUnsignedUserDeviceState, normalizeSignedUserDeviceState, and",
@@ -350,11 +345,11 @@ test("user device states normalize and hash as their recorded vectors say", asyn
       "Recorded from packages/crypto/src/keying/userDeviceState/userDeviceState.ts",
       "at 30a318fc7, before the core replaced it, under Bun 1.4.3.",
     ],
-    sceneCases([
+    (scene) => [
       ...stateCases(scene),
       ...refusalCases(scene),
       ...probeCases(scene),
-    ]),
+    ],
     {
       [UNSIGNED]: sceneOperation((args: { state: unknown }) =>
         normalizeUnsignedUserDeviceState(args.state),

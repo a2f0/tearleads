@@ -13,26 +13,21 @@ import { PrincipalPolicyBundleResponseSchema } from "@tearleads/validators/respo
 import { eq } from "drizzle-orm";
 import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import {
-  buildOrganizationGroupDeletionRequest,
-  getDefaultOrganizationId,
-} from "../../../test/helpers/principalPolicy";
-import {
-  getPolicy,
-  registerAndAuthenticateUsers,
-} from "../../../test/helpers/principalPolicyReadFixtures";
+import { createOrganizationGroupAndAssert } from "../../../test/helpers/organizations/groupRouteFixtures";
+import { buildOrganizationGroupDeletionRequest } from "../../../test/helpers/principalPolicy";
+import { getPolicy } from "../../../test/helpers/principalPolicyReadFixtures";
 import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalSnapshotVerificationCache";
+import { runWithSaturatedPreparationQueue } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
-import { schedulePrincipalHistoryPreparation } from "../../workflows/principals/principalHistoryScheduler";
 import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projectionDirectoryBindings";
 
 test.each(["creation", "deletion"] as const)(
   "group %s rolls back while preparing a cold long directory",
   async (operation) => {
     const actor = createTestUser();
-    await registerAndAuthenticateUsers(actor);
-    const organizationId = await getDefaultOrganizationId(actor.userId);
+    const organizationId = await registerAndAuthenticateWithOrganization(actor);
     const groupId = crypto.randomUUID();
     const path = `/organizations/${organizationId}/groups`;
     const headers = {
@@ -40,15 +35,13 @@ test.each(["creation", "deletion"] as const)(
       "Content-Type": "application/json",
     };
     if (operation === "deletion") {
-      const created = await routeApp.request(path, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(
-          await createGroupRequest({ actor, groupId, name: "Delete later" }),
-        ),
+      await createOrganizationGroupAndAssert({
+        actor,
+        groupId,
+        name: "Delete later",
+        organizationId,
+        raw: true,
       });
-      expect(created.status).toBe(200);
-      await created.arrayBuffer();
     }
     const policy = PrincipalPolicyBundleResponseSchema.parse(
       await (await getPolicy(actor, "organization", organizationId)).json(),
@@ -63,6 +56,12 @@ test.each(["creation", "deletion"] as const)(
             organizationId,
           });
     const body = JSON.stringify(request);
+    const sendOperation = () =>
+      routeApp.request(operation === "creation" ? path : `${path}/${groupId}`, {
+        method: operation === "creation" ? "POST" : "DELETE",
+        headers,
+        body,
+      });
     await db.delete(principalHistoryProgress);
     await db.delete(principalHistoryIndexNodes);
     clearPrincipalPolicySignatureCaches();
@@ -74,19 +73,8 @@ test.each(["creation", "deletion"] as const)(
       db,
     );
     if (!before) throw new Error("Missing seeded directory");
-    const gate = Promise.withResolvers<void>();
-    const waiting = Array.from({ length: 66 }, (_, index) =>
-      schedulePrincipalHistoryPreparation(
-        db,
-        { ...before, principalId: crypto.randomUUID() },
-        () => (index < 2 ? gate.promise : Promise.resolve()),
-      ).catch((error: unknown) => error),
-    );
-    try {
-      const busy = await routeApp.request(
-        operation === "creation" ? path : `${path}/${groupId}`,
-        { method: operation === "creation" ? "POST" : "DELETE", headers, body },
-      );
+    await runWithSaturatedPreparationQueue(before, async () => {
+      const busy = await sendOperation();
       expect(busy.status).toBe(503);
       expect(await busy.json()).toEqual({
         error: "Principal history preparation is busy; retry later",
@@ -96,17 +84,11 @@ test.each(["creation", "deletion"] as const)(
       expect(
         await getCurrentPrincipalState("organization", organizationId, db),
       ).toEqual(before);
-    } finally {
-      gate.resolve();
-      await Promise.all(waiting);
-    }
+    });
     const progress = new Set<string>();
     const receiptsBefore = await db.select().from(principalPolicyCommits);
     for (let attempt = 0; attempt < 12; attempt++) {
-      const response = await routeApp.request(
-        operation === "creation" ? path : `${path}/${groupId}`,
-        { method: operation === "creation" ? "POST" : "DELETE", headers, body },
-      );
+      const response = await sendOperation();
       if (response.status === 202) {
         const pending =
           commitOrganizationGroupPolicyOperation.responses[202].parse(

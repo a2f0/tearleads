@@ -13,6 +13,7 @@ import {
  * and the API CLI's designation of that organization.
  */
 export const ROOT_AUDIT_ACTIONS = [
+  "auth.account.delete",
   "root.access.grant",
   "root.access.revoke",
   "root.auditEvents.list",

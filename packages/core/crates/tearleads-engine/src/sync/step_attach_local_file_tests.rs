@@ -22,8 +22,7 @@ use tearleads_client::repos::attachments::{
     upsert_pending_attachment,
 };
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::StringMap;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -72,6 +71,7 @@ pub(super) fn local_key(bytes: &[u8]) -> String {
 pub(super) struct World {
     pub(super) db: NativeSqliteConnection,
     pub(super) blobs: MemoryBlobStore,
+    pub(super) download_limits: HydrateDownloadLimits,
     rng: TestRng,
     fx: AttachmentTestFixture,
     exec: DefaultSyncLaneExecutor,
@@ -92,6 +92,7 @@ impl World {
         Self {
             db,
             blobs: MemoryBlobStore::new(),
+            download_limits: HydrateDownloadLimits::default(),
             rng,
             fx,
             exec,
@@ -101,18 +102,22 @@ impl World {
 
     /// A note whose document records one attachment with `recorded` as content.
     pub(super) fn note(&mut self, name: &str, recorded: &[u8]) {
-        seed_loro_doc(
-            &mut self.db,
-            &format!("loc-{name}"),
-            &format!("doc-{name}"),
-            &[DocumentAttachment {
-                slot_id: format!("slot-{name}"),
-                name: format!("{name}.pdf"),
+        self.note_slots(name, &[(&format!("slot-{name}"), recorded)]);
+    }
+
+    pub(super) fn note_slots(&mut self, name: &str, slots: &[(&str, &[u8])]) {
+        let attachments: Vec<_> = slots
+            .iter()
+            .map(|(slot_id, bytes)| DocumentAttachment {
+                slot_id: (*slot_id).to_owned(),
+                name: format!("{slot_id}.pdf"),
                 mime_type: Some("application/pdf".to_owned()),
-                byte_length: recorded.len() as u64,
-                content_sha256: sha(recorded),
-            }],
-        );
+                byte_length: bytes.len() as u64,
+                content_sha256: sha(bytes),
+            })
+            .collect();
+        let (loc, doc) = (format!("loc-{name}"), format!("doc-{name}"));
+        seed_loro_doc(&mut self.db, &loc, &doc, &attachments);
     }
 
     /// The row that names the local file of a note's attachment.
@@ -191,18 +196,28 @@ impl World {
         })
     }
 
-    /// Answers of a server that holds `bytes` as the note's attachment, in the
-    /// order in which a download asks for them.
     pub(super) fn served(&mut self, name: &str, blob_id: &str, bytes: &[u8]) -> Vec<HttpResponse> {
-        let (content_key, nonce_seed) = ([0x61_u8; 32], [0x42_u8; 12]);
+        let (slot, bind) = (format!("slot-{name}"), format!("bind-{name}"));
+        let (summary, desc, body) = self.served_slot(name, &slot, &bind, blob_id, bytes);
+        vec![sec_json_resp(200, &json!([summary])), desc, body]
+    }
+
+    pub(super) fn served_slot(
+        &mut self,
+        name: &str,
+        slot_id: &str,
+        binding_id: &str,
+        blob_id: &str,
+        bytes: &[u8],
+    ) -> (Value, HttpResponse, HttpResponse) {
         let source = SliceBlobSource(bytes);
         let plan = prepare_blob_encryption(
             &PureRustBulkCrypto,
             "org-1",
             blob_id,
             1,
-            &content_key,
-            &nonce_seed,
+            &[0x61_u8; 32],
+            &[0x42_u8; 12],
             &source,
         )
         .unwrap();
@@ -213,25 +228,22 @@ impl World {
             &self.fx,
             &mut self.rng,
             blob_id,
-            &format!("bind-{name}"),
+            binding_id,
             &format!("doc-{name}"),
-            &format!("slot-{name}"),
+            slot_id,
             &"a".repeat(64),
             &"b".repeat(64),
-            &content_key,
+            &[0x61_u8; 32],
             &plan,
         );
-        vec![
-            sec_json_resp(200, &listing),
-            sec_json_resp(
-                200,
-                &json!({
-                    "blobId": blob_id, "byteLength": plan.encrypted_byte_length,
-                    "sha256": plan.encrypted_sha256, "source": { "kind": "api" },
-                }),
-            ),
-            raw_resp(200, ciphertext),
-        ]
+        let desc = sec_json_resp(
+            200,
+            &json!({
+                "blobId": blob_id, "byteLength": plan.encrypted_byte_length,
+                "sha256": plan.encrypted_sha256, "source": { "kind": "api" },
+            }),
+        );
+        (listing[0].clone(), desc, raw_resp(200, ciphertext))
     }
 
     /// Runs one download pass that works and returns the paths that it asked for.
@@ -250,7 +262,7 @@ impl World {
             format!("loc-{name}"),
             format!("doc-{name}"),
             self.projection(name),
-            HydrateDownloadLimits::default(),
+            self.download_limits,
         );
         let mut held = HeldProjectionCitations::default();
         let mut deps = sec_deps(
@@ -484,3 +496,5 @@ fn a_file_stays_if_the_rows_cannot_be_read() {
     delete_unnamed_local_file(&mut db, &mut blobs, &key);
     assert_eq!(blobs.read_blob(&key).unwrap().as_deref(), Some(SHARED));
 }
+#[path = "step_attach_missing_blob_tests.rs"]
+mod missing_blob_tests;

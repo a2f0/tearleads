@@ -486,6 +486,6 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     let rollback_err = sync_once(&mut conn, &mut client, "2026-06-03T00:00:00.000Z").unwrap_err();
     assert!(matches!(
         rollback_err,
-        SyncError::Repo(RepoError::RollbackDetected { .. })
+        SyncError::Repo(RepoError::RollbackDetected(_))
     ));
 }

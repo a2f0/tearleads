@@ -59,6 +59,7 @@ const RULE_TABLE: ReadonlyArray<
     IDENTITY,
     ["CreateIdentity", "DeriveIdentity", "CheckIdentity"],
   ],
+  ["forward", IDENTITY, ["OpenIdentity", "CloseIdentity"]],
   [
     "forward",
     SYSTEM,

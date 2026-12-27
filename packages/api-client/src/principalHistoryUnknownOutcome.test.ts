@@ -1,18 +1,16 @@
 import { expect } from "bun:test";
-import {
-  commitOrganizationGroupPolicyOperation,
-  getPrincipalPolicyOperation,
-} from "@tearleads/validators/operation";
 import { HttpResponse, http } from "msw";
-import { createPrincipalPolicyRequest } from "../test/helpers/apiClientTestFactories";
 import {
   apiBaseUrl,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  commitGroupPolicyPayload,
+  runPrincipalHistoryObjectRequest,
+} from "../test/helpers/client/principalHistoryTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestRuntime } from "./apiRequestRuntime";
-import { principalHistoryRequest } from "./principalHistoryRequest";
 
 for (const method of ["GET", "PUT"] as const) {
   for (const [failure, response] of [
@@ -47,19 +45,9 @@ for (const method of ["GET", "PUT"] as const) {
             return response();
           }),
         );
-        const result = await principalHistoryRequest(
+        const result = await runPrincipalHistoryObjectRequest(
           new ApiRequestRuntime(apiBaseUrl),
-          {
-            path: "/principal",
-            method,
-            operation:
-              method === "GET"
-                ? getPrincipalPolicyOperation
-                : commitOrganizationGroupPolicyOperation,
-            validator: (value): value is Record<string, unknown> =>
-              typeof value === "object" && value !== null,
-            options: { reportErrors: false },
-          },
+          method,
         );
         expect(result.ok).toBe(false);
         if (result.ok) throw new Error("Expected failure");
@@ -86,12 +74,8 @@ for (const status of [200, 401, 408, 409, 499, 502]) {
           return HttpResponse.json({ error: "Test refusal" }, { status });
         }),
       );
-      const result = await principalHistoryRequest(runtime, {
-        path: "/principal",
-        method: "PUT",
-        operation: commitOrganizationGroupPolicyOperation,
-        validator: (value): value is Record<string, unknown> =>
-          typeof value === "object" && value !== null,
+      const result = await runPrincipalHistoryObjectRequest(runtime, "PUT", {
+        options: {},
       });
       expect(result.ok).toBe(false);
       if (result.ok) throw new Error("Expected failure");
@@ -121,10 +105,7 @@ testApiClient(
     const result = await client.commitOrganizationGroupPolicyResult(
       "11111111-1111-4111-8111-111111111111",
       "22222222-2222-4222-8222-222222222222",
-      {
-        groupPolicy: createPrincipalPolicyRequest(),
-        organizationPolicy: createPrincipalPolicyRequest(),
-      },
+      commitGroupPolicyPayload(),
       { reportErrors: false },
     );
     expect(result).toMatchObject({ ok: false, kind: "outcome-unknown" });

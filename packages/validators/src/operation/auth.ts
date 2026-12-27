@@ -5,17 +5,25 @@ import {
 } from "../organizationProvisioningRefinements";
 import {
   ChallengeRequestSchema,
+  DeleteAccountRequestSchema,
   isChallengeRequest,
+  isDeleteAccountRequest,
   isRegistrationRequest,
   isVerifyRequest,
   RegistrationRequestSchema,
   VerifyRequestSchema,
 } from "../request";
 import {
+  AccountDeletionStatusResponseSchema,
   ChallengeErrorResponseSchema,
   ChallengeResponseSchema,
+  DeleteAccountErrorResponseSchema,
+  DeleteAccountResponseSchema,
+  DeleteAccountUnauthorizedResponseSchema,
   DestroySessionResponseSchema,
+  isAccountDeletionStatusResponse,
   isChallengeResponse,
+  isDeleteAccountResponse,
   isDestroySessionResponse,
   isListSessionsResponse,
   isRegistrationResponse,
@@ -74,7 +82,7 @@ export const verifyOperation = defineJsonOperation({
   id: "auth.verify",
   summary: "Verify an auth challenge",
   description:
-    "Completes sign-in by checking the challenge signature, bound to the API origin, against the identity's root signing key or its active device's signing key, then opens a session, bound to that device when a device signed in, and returns its bearer token plus the first WebSocket ticket. Each challenge can be used once. A suspended identity's valid signature is refused with 403 and code `account_suspended`, which clients treat as terminal. An identity with two-factor authentication turned on also needs an authenticator or recovery code, or a device trust token from an earlier sign-in that asked to remember the device: without one the valid signature gets 401 `two_factor_required`, a wrong code 401 `two_factor_invalid`, and repeated wrong codes 429 `two_factor_locked`.",
+    "Completes sign-in by checking the challenge signature, bound to the API origin, against the identity's root signing key or its active device's signing key, then opens a session, bound to that device when a device signed in, and returns its bearer token plus the first WebSocket ticket. Each challenge can be used once. A deleted identity's valid signature is refused with 403 and code `account_deleted`, and a suspended identity's valid signature is refused with 403 and code `account_suspended`; clients treat both as terminal. An identity with two-factor authentication turned on also needs an authenticator or recovery code, or a device trust token from an earlier sign-in that asked to remember the device: without one the valid signature gets 401 `two_factor_required`, a wrong code 401 `two_factor_invalid`, and repeated wrong codes 429 `two_factor_locked`.",
   method: "POST",
   params: AuthPathParamsSchema,
   path: "/auth/verify",
@@ -181,8 +189,48 @@ export const userIdentityOperation = defineJsonOperation({
   },
 });
 
+export const getAccountDeletionStatusOperation = defineJsonOperation({
+  auth: "session",
+  ...operationFailures([401, 500]),
+  id: "auth.account.deletionStatus",
+  summary: "Get account deletion preflight status",
+  description:
+    "Reports whether the signed-in user may delete their account right now, whether two-factor confirmation is required, any shared organizations where they are the sole remaining administrator, shared organizations whose roster entry will be disabled on deletion, and personal billing status including whether a direct Stripe subscription will be cancelled or an active native store subscription must be acknowledged.",
+  method: "GET",
+  params: AuthPathParamsSchema,
+  path: "/auth/account/deletion-status",
+  responses: {
+    200: AccountDeletionStatusResponseSchema,
+  },
+});
+
+export const deleteAccountOperation = defineJsonOperation({
+  auth: "session",
+  body: DeleteAccountRequestSchema,
+  ...operationFailures([400, 401, 409, 429, 500, 502], {
+    401: DeleteAccountUnauthorizedResponseSchema,
+    409: DeleteAccountErrorResponseSchema,
+    429: DeleteAccountErrorResponseSchema,
+    502: DeleteAccountErrorResponseSchema,
+  }),
+  id: "auth.account.delete",
+  summary: "Permanently delete the signed-in account",
+  description:
+    "Permanently deletes the signed-in user's account by cancelling any directly cancellable personal Stripe subscription, tombstoning the identity row while preserving historical device signing keys for shared-organization verification, disabling non-blocking shared-organization roster entries and releasing their seats, scheduling and triggering an immediate personal-organization data purge, and revoking every live session. Refuses platform operators (`409 account_delete_root_forbidden`), sole administrators of shared organizations with other members or active billing (`409 sole_admin_shared_organization`), unacknowledged active native store subscriptions (`409 native_subscription_acknowledgement_required`), missing or invalid second-factor codes (`401` / `429`), and failed Stripe cancellations (`502 stripe_cancellation_failed`) before tombstoning.",
+  method: "DELETE",
+  params: AuthPathParamsSchema,
+  path: "/auth/account",
+  responses: {
+    200: DeleteAccountResponseSchema,
+  },
+});
+
 export const isChallengeOperationRequest = isChallengeRequest;
 export const isChallengeOperationResponse = isChallengeResponse;
+export const isDeleteAccountOperationRequest = isDeleteAccountRequest;
+export const isDeleteAccountOperationResponse = isDeleteAccountResponse;
+export const isGetAccountDeletionStatusOperationResponse =
+  isAccountDeletionStatusResponse;
 export const isRegistrationOperationRequest = isRegistrationRequest;
 export const isRegistrationOperationResponse = isRegistrationResponse;
 export const isVerifyOperationRequest = isVerifyRequest;

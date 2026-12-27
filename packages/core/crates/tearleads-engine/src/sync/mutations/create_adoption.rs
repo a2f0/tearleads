@@ -185,7 +185,7 @@ where
     R: RngPort + ?Sized,
 {
     let author = ports.exec.author_for_organization(parent_org_id);
-    ports.retry_with_current(now_iso, |ports| {
+    ports.retry_with_current_in(Some(parent_org_id), now_iso, |ports| {
         // The attempt before may have shown that the parent has changed.
         let parent_proj = if container_projection_is_current(ports.storage, parent_proj)? {
             parent_proj.clone()
@@ -194,23 +194,24 @@ where
             fetch_or_prime_parent_projection(ports, id, false, None, now_iso)?.0
         };
         let parent_proj = ports.folder_for_child_place(&container.id, parent_proj, now_iso)?;
-        let (ctx, known_keks) = ports
+        ports
             .exec
-            .split_mutation_context_with_author_mut(&author, now_iso);
-        create_container(
-            ports.storage,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            ports.held,
-            parent_proj,
-            Some(&container.id),
-            None,
-            container.system_slot.as_deref(),
-            &[],
-            &ctx,
-            known_keks,
-        )
+            .with_org_mutation_context(&author, now_iso, |ctx, known_keks| {
+                create_container(
+                    ports.storage,
+                    ports.client,
+                    ports.crypto,
+                    ports.rng,
+                    ports.held,
+                    parent_proj,
+                    Some(&container.id),
+                    None,
+                    container.system_slot.as_deref(),
+                    &[],
+                    ctx,
+                    known_keks,
+                )
+            })
     })
 }
 
@@ -316,8 +317,7 @@ where
     // since then is a reason to read it again.
     let read_again = matches!(
         &create_res,
-        Err(err @ SyncError::HttpStatus { status: 409, .. })
-            if used_primed_parent || is_outdated_state_error(err)
+        Err(err) if err.is_http_status(409) && (used_primed_parent || is_outdated_state_error(err))
     );
     if read_again {
         ports
@@ -383,18 +383,18 @@ where
     R: RngPort + ?Sized,
 {
     match err {
-        SyncError::HttpStatus {
-            status: 409,
-            ref code,
-            ref body,
-            ..
-        } if body
-            .as_ref()
-            .and_then(|b| b.get("systemSlotTaken"))
-            .and_then(Value::as_bool)
-            == Some(true)
-            || code.as_deref() == Some(CODE_SYSTEM_SLOT_EXISTS)
-            || code.as_deref() == Some(CODE_SYSTEM_SLOT_TAKEN) =>
+        SyncError::HttpStatus(ref http)
+            if http.status == 409
+                && (http
+                    .body
+                    .as_ref()
+                    .and_then(|b| b.get("systemSlotTaken"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                    || matches!(
+                        http.code.as_deref(),
+                        Some(CODE_SYSTEM_SLOT_EXISTS | CODE_SYSTEM_SLOT_TAKEN)
+                    )) =>
         {
             let _ = record_local_intent_hold_cas(
                 storage,
@@ -413,19 +413,17 @@ where
             })
         }
         SyncError::ContainerPathTooDeep => park_path_too_deep_create(storage, intent, now_iso),
-        SyncError::HttpStatus {
-            status: 409,
-            code: Some(ref code),
-            ..
-        } if code == CODE_CONTAINER_PATH_TOO_DEEP => {
+        SyncError::HttpStatus(ref http)
+            if http.status == 409 && http.code.as_deref() == Some(CODE_CONTAINER_PATH_TOO_DEEP) =>
+        {
             park_path_too_deep_create(storage, intent, now_iso)
         }
-        SyncError::HttpStatus {
-            status: 409,
-            code: Some(ref code),
-            ..
-        } if code == CODE_CONTAINER_MANIFEST_ALREADY_EXISTS
-            || code == CODE_CONTAINER_ALREADY_EXISTS =>
+        SyncError::HttpStatus(ref http)
+            if http.status == 409
+                && matches!(
+                    http.code.as_deref(),
+                    Some(CODE_CONTAINER_MANIFEST_ALREADY_EXISTS | CODE_CONTAINER_ALREADY_EXISTS)
+                ) =>
         {
             try_adopt_existing_container_create(
                 exec, storage, client, rng, held, container, intent, now_iso,

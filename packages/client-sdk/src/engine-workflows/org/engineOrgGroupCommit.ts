@@ -9,7 +9,14 @@ import {
   PendingPrincipalMutationError,
 } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
-import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
+import {
+  type OpenRootIdentityBinding,
+  runWithOptionalEngineRootIdentity,
+} from "../auth/engineOpenIdentity";
+import {
+  authorUsesOpenRootIdentity,
+  installMissingSyncCredentials,
+} from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
   isPlainRecord,
@@ -145,6 +152,22 @@ async function preparesNextRun(
   return answer === "continue";
 }
 
+function dispatchGroupChangeRun(
+  client: EngineClient,
+  input: GroupCommitInput,
+  usesOpenRoot: boolean,
+  openRoot: OpenRootIdentityBinding | undefined,
+): Promise<Readonly<Record<string, unknown>>> {
+  if (!openRoot) return runEngineRemoteOrgWorkflow(client, input);
+  return runWithOptionalEngineRootIdentity(
+    client,
+    openRoot.identity,
+    usesOpenRoot,
+    openRoot.isCurrent,
+    (hooks) => runEngineRemoteOrgWorkflow(client, input, hooks),
+  );
+}
+
 /**
  * Makes one group change that the engine plans itself: it finds out what became of an
  * earlier one whose answer never came, reads the policies and the people, and starts over if
@@ -159,13 +182,20 @@ export async function runEngineGroupChange(
   client: EngineClient,
   input: GroupCommitInput,
   failureMessage: string,
+  openRoot?: OpenRootIdentityBinding | undefined,
 ): Promise<CommittedGroupChange | null> {
+  const usesOpenRoot = authorUsesOpenRootIdentity(input.author);
   let diverged = 0;
   let hasListedFolders = false;
   for (let run = 0; run < MAX_RUNS; run += 1) {
     let outcome: Readonly<Record<string, unknown>>;
     try {
-      outcome = await runEngineRemoteOrgWorkflow(client, input);
+      outcome = await dispatchGroupChangeRun(
+        client,
+        input,
+        usesOpenRoot,
+        openRoot,
+      );
     } catch (error) {
       // Live sync has learned something in the middle of the run. Nothing was sent yet.
       const isDiverged =
@@ -194,12 +224,16 @@ export async function runEngineGroupChange(
 export async function changeEngineGroup(
   env: Pick<
     OrgMutationEnv,
-    "client" | "credentials" | "journalScope" | "readModelCursor"
+    "client" | "credentials" | "journalScope" | "openRoot" | "readModelCursor"
   >,
   change: EngineRemoteGroupCommitChange & { readonly groupId: string },
   failureMessage: string,
 ): Promise<CommittedGroupChange | null> {
-  await installMissingSyncCredentials(env.client, env.credentials);
+  await installMissingSyncCredentials(
+    env.client,
+    env.credentials,
+    env.openRoot,
+  );
   return runEngineGroupChange(
     env.client,
     {
@@ -209,5 +243,6 @@ export async function changeEngineGroup(
       scope: env.journalScope,
     },
     failureMessage,
+    env.openRoot,
   );
 }

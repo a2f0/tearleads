@@ -24,7 +24,7 @@ async function currentSession(device: Device) {
 
 test("each install signs in with its own device key once it is enrolled", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const [laptop] = alice.devices;
   if (!laptop) throw new Error("alice has no device");
 
@@ -37,7 +37,7 @@ test("each install signs in with its own device key once it is enrolled", async 
   expect(laptopSession.deviceId).toBe(firstSession.deviceId);
 
   // A second install of the same user is a different device, and enrolls itself.
-  const phone = await world.newDevice(alice);
+  const phone = await world.newDevice(alice, { persistent: true });
   const enrollingSession = await currentSession(phone);
   expect(enrollingSession.deviceId).not.toBeNull();
   const phoneSession = await currentSession(
@@ -51,7 +51,7 @@ test("each install signs in with its own device key once it is enrolled", async 
 
 test("an enrolled install's edits are signed by its device and read by others", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
   const folder = await world.createFolder(alice, world.root(alice), "Shared");
@@ -134,7 +134,7 @@ function outgoingWriterDeviceNames(request: ObservedRequest): string[] {
 
 test("an enrolled install shares, edits, and revokes like any other", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   const carol = await world.register("carol");
   await world.addToOrganization(alice, bob);
@@ -174,7 +174,7 @@ async function openEnrolledPair(
   const laptop = await currentWorld.restartDevice(alice);
   const phone = await currentWorld.restartDevice(
     alice,
-    await currentWorld.newDevice(alice),
+    await currentWorld.newDevice(alice, { persistent: true }),
   );
   const laptopId = (await currentSession(laptop)).deviceId;
   const phoneId = (await currentSession(phone)).deviceId;
@@ -184,7 +184,7 @@ async function openEnrolledPair(
 
 test("a removed device loses its session and its device key", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
   const folder = await world.createFolder(alice, world.root(alice), "Shared");
@@ -236,7 +236,7 @@ test("a removed device loses its session and its device key", async () => {
 
 test("a removed install re-enrolls with fresh keys after an explicit root-key sign-in", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const folder = await world.createFolder(alice, world.root(alice), "Private");
   const document = await world.createDocument(alice, folder, "before removal");
 

@@ -216,7 +216,7 @@ fn select_earliest_failed_new_note<S: StoragePort + ?Sized>(
     if candidates.is_empty() {
         return Ok(None);
     }
-    candidates.sort_unstable();
+    tearleads_core::canonical::sort_stable(&mut candidates);
     let mut start = 0;
     while start < candidates.len() {
         let mut end = (start + NOTE_PAGE_SIZE).min(candidates.len());

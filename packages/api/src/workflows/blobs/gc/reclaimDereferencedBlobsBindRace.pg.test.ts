@@ -1,133 +1,49 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import {
-  attachmentBindings,
-  blobAuditObjects,
-  blobs,
-  documents,
-} from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
+import { attachmentBindings, blobs } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../../test/helpers/authenticate";
+import { bindForTest } from "../../../../test/helpers/blobAttachmentKit";
 import {
-  bindForTest,
-  buildBind,
-  buildDetach,
-  detachForTest,
-  stageBlob,
-} from "../../../../test/helpers/blobAttachmentKit";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../../test/helpers/keyingWriterProjectionKit";
-import {
-  holdPostgresLock,
-  waitForPostgresLockWait,
-} from "../../../../test/helpers/postgresConcurrency";
-import { registerUser } from "../../../../test/helpers/registerUser";
+  createDereferencedBindRaceFixture,
+  GC_GRACE_PERIOD_MS,
+  lockBlobAuditRowForUpdate,
+  lockDocumentRowForUpdate,
+  settleBindOutcome,
+} from "../../../../test/helpers/blobWorkflows/gcFixtures";
+import { runSynchronizedLockRace } from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
 import { runReclaimDereferencedBlobsWorkflow } from "./reclaimDereferencedBlobs";
 
-const HOUR_MS = 60 * 60 * 1000;
-
-async function createDereferencedBlobFixture() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
-  const initialBind = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    slotId: "gc-race-initial",
-    stagedBlob: await stageBlob(owner, blobId),
-  });
-  await bindForTest({
-    blobId,
-    owner,
-    request: initialBind.request,
-  });
-  await detachForTest({
-    binding: initialBind.binding,
-    blobId,
-    owner,
-    request: await buildDetach({
-      binding: initialBind.binding,
-      document,
-      owner,
-      root,
+function startRebind(
+  fixture: Awaited<ReturnType<typeof createDereferencedBindRaceFixture>>,
+) {
+  return settleBindOutcome(
+    bindForTest({
+      blobId: fixture.blobId,
+      owner: fixture.owner,
+      request: fixture.rebind.request,
     }),
-  });
+  );
+}
 
-  const sweepAt = new Date();
-  await db
-    .update(blobs)
-    .set({ dereferencedAt: new Date(sweepAt.getTime() - 48 * HOUR_MS) })
-    .where(eq(blobs.id, blobId));
-  const rebind = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    slotId: "gc-race-rebind",
+function startReclaim(sweepAt: Date) {
+  return runReclaimDereferencedBlobsWorkflow(db, {
+    gracePeriodMs: GC_GRACE_PERIOD_MS,
+    now: sweepAt,
   });
-  return { blobId, document, owner, rebind, sweepAt };
 }
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a bind that locks first revives the blob before reclamation",
   async () => {
-    const fixture = await createDereferencedBlobFixture();
-    const documentLock = await holdPostgresLock(async (tx) => {
-      const query = tx
-        .select({ id: documents.id })
-        .from(documents)
-        .where(eq(documents.id, fixture.document.id))
-        .limit(1);
-      await query.for("update");
+    const fixture = await createDereferencedBindRaceFixture();
+    const [bindResult, result] = await runSynchronizedLockRace({
+      acquireLock: (tx) => lockDocumentRowForUpdate(tx, fixture.document.id),
+      firstQueryFragment: "documents",
+      secondQueryFragment: "blobs",
+      startFirst: () => startRebind(fixture),
+      startSecond: () => startReclaim(fixture.sweepAt),
     });
 
-    const bind = bindForTest({
-      blobId: fixture.blobId,
-      owner: fixture.owner,
-      request: fixture.rebind.request,
-    }).then(
-      () => ({ kind: "fulfilled" as const }),
-      (error: unknown) => ({ error, kind: "rejected" as const }),
-    );
-    let reclaim:
-      | ReturnType<typeof runReclaimDereferencedBlobsWorkflow>
-      | undefined;
-    let synchronizationError: unknown;
-    try {
-      await waitForPostgresLockWait({
-        blockerPid: documentLock.backendPid,
-        queryFragment: "documents",
-      });
-      const activeReclaim = runReclaimDereferencedBlobsWorkflow(db, {
-        gracePeriodMs: 24 * HOUR_MS,
-        now: fixture.sweepAt,
-      });
-      reclaim = activeReclaim;
-      await waitForPostgresLockWait({
-        blockerPid: documentLock.backendPid,
-        queryFragment: "blobs",
-      });
-    } catch (error) {
-      synchronizationError = error;
-    } finally {
-      await documentLock.release();
-    }
-    if (synchronizationError) {
-      await Promise.allSettled([bind, ...(reclaim ? [reclaim] : [])]);
-      throw synchronizationError;
-    }
-    if (!reclaim) {
-      throw new Error("Expected blob reclamation to start");
-    }
-    const [bindResult, result] = await Promise.all([bind, reclaim]);
     expect(bindResult).toEqual({ kind: "fulfilled" });
     expect(result.reclaimedBlobIds).not.toContain(fixture.blobId);
     const [blob] = await db
@@ -147,57 +63,15 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "reclamation that locks first rejects the bind without a dangling row",
   async () => {
-    const fixture = await createDereferencedBlobFixture();
-    const auditLock = await holdPostgresLock(async (tx) => {
-      const query = tx
-        .select({ blobId: blobAuditObjects.blobId })
-        .from(blobAuditObjects)
-        .where(eq(blobAuditObjects.blobId, fixture.blobId))
-        .limit(1);
-      await query.for("update");
+    const fixture = await createDereferencedBindRaceFixture();
+    const [result, bindResult] = await runSynchronizedLockRace({
+      acquireLock: (tx) => lockBlobAuditRowForUpdate(tx, fixture.blobId),
+      firstQueryFragment: "blob_audit_objects",
+      secondQueryFragment: "blobs",
+      startFirst: () => startReclaim(fixture.sweepAt),
+      startSecond: () => startRebind(fixture),
     });
 
-    const reclaim = runReclaimDereferencedBlobsWorkflow(db, {
-      gracePeriodMs: 24 * HOUR_MS,
-      now: fixture.sweepAt,
-    });
-    let bind:
-      | Promise<
-          | { readonly kind: "fulfilled" }
-          | { readonly error: unknown; readonly kind: "rejected" }
-        >
-      | undefined;
-    let synchronizationError: unknown;
-    try {
-      await waitForPostgresLockWait({
-        blockerPid: auditLock.backendPid,
-        queryFragment: "blob_audit_objects",
-      });
-      bind = bindForTest({
-        blobId: fixture.blobId,
-        owner: fixture.owner,
-        request: fixture.rebind.request,
-      }).then(
-        () => ({ kind: "fulfilled" as const }),
-        (error: unknown) => ({ error, kind: "rejected" as const }),
-      );
-      await waitForPostgresLockWait({
-        blockerPid: auditLock.backendPid,
-        queryFragment: "blobs",
-      });
-    } catch (error) {
-      synchronizationError = error;
-    } finally {
-      await auditLock.release();
-    }
-    if (synchronizationError) {
-      await Promise.allSettled([reclaim, ...(bind ? [bind] : [])]);
-      throw synchronizationError;
-    }
-    if (!bind) {
-      throw new Error("Expected blob bind to start");
-    }
-    const [result, bindResult] = await Promise.all([reclaim, bind]);
     expect(result.reclaimedBlobIds).toContain(fixture.blobId);
     expect(bindResult).toMatchObject({
       error: { message: "Blob not found", status: 404 },

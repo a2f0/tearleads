@@ -171,10 +171,10 @@ pub(super) fn citations(summary: &VerifiedPrincipalHistorySummary) -> impl Itera
 }
 
 pub(super) fn false_group_policy(organization_id: &str, group_id: &str) -> SyncError {
-    SyncError::Repo(RepoError::FalseGroupPolicy {
-        organization_id: organization_id.to_owned(),
-        group_id: group_id.to_owned(),
-    })
+    SyncError::Repo(RepoError::false_group_policy(
+        organization_id.to_owned(),
+        group_id.to_owned(),
+    ))
 }
 
 /// State hash of the local checkpoint, if it is newer than `version`.

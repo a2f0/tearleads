@@ -1,7 +1,7 @@
 import { fixtureHash } from "../core/canonical.testFixtures";
-import { deriveUserRecipientKeyEpochId } from "../userDeviceState/userDeviceHead";
 import type { ReferencedUserDeviceHead } from "../userDeviceState/userDeviceStateTypes";
 import type { ContainerUserRecipientKey } from "./containerKekTypes";
+import { containerUserRecipientKeyFromHead } from "./containerUserRecipientKey";
 
 export async function createReferencedUserDeviceHead(
   userId: string,
@@ -26,11 +26,5 @@ export async function createContainerUserRecipientKey(
   userKeyEpoch = 1,
 ): Promise<ContainerUserRecipientKey> {
   const head = await createReferencedUserDeviceHead(userId, userKeyEpoch);
-  return {
-    userId: head.userId,
-    userDeviceStateHash: head.userDeviceStateHash,
-    userKeyEpoch: head.userKeyEpoch,
-    recipientKeyEpochId: deriveUserRecipientKeyEpochId(head),
-    recipientKeyFingerprint: head.keyFingerprint,
-  };
+  return containerUserRecipientKeyFromHead(head);
 }

@@ -20,6 +20,7 @@ export const apiClientRootExports: readonly string[] = [
   // The client.
   "ApiClient",
   // Request results and failures.
+  "AccountDeletedError",
   "ApiNetworkError",
   "ApiNetworkFailureClass",
   "ApiNetworkFailureDetails",

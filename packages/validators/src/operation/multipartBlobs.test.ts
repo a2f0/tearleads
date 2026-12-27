@@ -1,14 +1,11 @@
 import { expect, test } from "bun:test";
 import { InitiateMultipartBlobStageRequestSchema } from "../request";
 import {
-  ErrorResponseSchema,
   InitiateMultipartBlobStageResponseSchema,
   MULTIPART_BLOB_STAGE_ERROR_CODES,
   MultipartBlobStageConflictErrorResponseSchema,
   MultipartBlobStageNotFoundErrorResponseSchema,
   MultipartBlobStageStatusResponseSchema,
-  PaymentRequiredErrorResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import { MAX_BLOB_ENCRYPTED_BYTES } from "../util";
 import { operationRequestPath, operationRoutePath } from "./definition";
@@ -18,47 +15,39 @@ import {
   MultipartBlobStagePathParamsSchema,
 } from "./multipartBlobs";
 import { openApiDocument } from "./openApi";
+import { expectSessionContracts } from "./operationContract.testUtils";
 
 const stageId = "11111111-1111-4111-8111-111111111111";
 const legacyStageId = "123E4567-E89B-12D3-A456-426614174000";
+const multipartFailureStatuses = [400, 401, 402, 403, 404, 409, 500, 503];
 
 test("multipart control operations own their shared HTTP contracts", () => {
-  expect(initiateMultipartBlobStageOperation).toMatchObject({
-    auth: "session",
-    body: InitiateMultipartBlobStageRequestSchema,
-    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
-    id: "blobs.multipartStages.initiate",
-    method: "POST",
-    responses: { 200: InitiateMultipartBlobStageResponseSchema },
-  });
-  expect(getMultipartBlobStageOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
-    id: "blobs.multipartStages.get",
-    method: "GET",
-    params: MultipartBlobStagePathParamsSchema,
-    responses: { 200: MultipartBlobStageStatusResponseSchema },
-  });
-  expect(initiateMultipartBlobStageOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
-  expect(getMultipartBlobStageOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: MultipartBlobStageNotFoundErrorResponseSchema,
-    409: MultipartBlobStageConflictErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
+  expectSessionContracts([
+    [
+      initiateMultipartBlobStageOperation,
+      "blobs.multipartStages.initiate",
+      "POST",
+      multipartFailureStatuses,
+      {
+        body: InitiateMultipartBlobStageRequestSchema,
+        responses: { 200: InitiateMultipartBlobStageResponseSchema },
+      },
+    ],
+    [
+      getMultipartBlobStageOperation,
+      "blobs.multipartStages.get",
+      "GET",
+      multipartFailureStatuses,
+      {
+        params: MultipartBlobStagePathParamsSchema,
+        responses: { 200: MultipartBlobStageStatusResponseSchema },
+      },
+      {
+        404: MultipartBlobStageNotFoundErrorResponseSchema,
+        409: MultipartBlobStageConflictErrorResponseSchema,
+      },
+    ],
+  ]);
 });
 
 test("multipart resume replacement requires exact status-specific codes", () => {

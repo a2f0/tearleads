@@ -98,6 +98,20 @@ function createEnrolledEngine(onClear?: () => void) {
   });
 }
 
+function recoverPurged(
+  client: ReturnType<typeof createEnrolledEngine>["client"],
+  tearleads: Tearleads,
+  extra?: Partial<Parameters<typeof recoverEnginePurgedOrganization>[0]>,
+) {
+  return recoverEnginePurgedOrganization({
+    apiBaseUrl: "https://api.example",
+    client,
+    organizationId: "purged-org",
+    tearleads,
+    ...extra,
+  });
+}
+
 test("throws PurgedOrganizationRecoveryBillingRequiredError before local reset when replacement cannot sync", async () => {
   let clearCount = 0;
   const mockEngine = createEnrolledEngine(() => {
@@ -106,12 +120,9 @@ test("throws PurgedOrganizationRecoveryBillingRequiredError before local reset w
   stubRecoveryDeps("local");
 
   await expect(
-    recoverEnginePurgedOrganization({
+    recoverPurged(mockEngine.client, createFakeTearleads().tearleads, {
       apiBaseUrl: "https://api.example/v1",
-      client: mockEngine.client,
-      organizationId: "purged-org",
       organizationProfileName: "Recovered",
-      tearleads: createFakeTearleads().tearleads,
     }),
   ).rejects.toBeInstanceOf(PurgedOrganizationRecoveryBillingRequiredError);
   expect(clearCount).toBe(0);
@@ -137,38 +148,41 @@ test("fails closed when user has no active enrolled device", async () => {
   );
 
   await expect(
-    recoverEnginePurgedOrganization({
-      apiBaseUrl: "https://api.example",
-      client: mockEngine.client,
-      organizationId: "purged-org",
-      tearleads: createFakeTearleads().tearleads,
-    }),
+    recoverPurged(mockEngine.client, createFakeTearleads().tearleads),
   ).rejects.toThrow("enrolled user device encryption key");
   expect(provisionSpy).not.toHaveBeenCalled();
 });
 
-test("runs clearRemoteSyncState, finalizes replacement, and switches session context", async () => {
-  const mockEngine = createEnrolledEngine();
-  const setContext = mock(() => undefined);
-  const finalizeSpy = spyOn(
-    engineWorkflows,
-    "runEngineRemoteOrgWorkflow",
-  ).mockResolvedValue({
+function stubFinalizeOrgWorkflow(
+  impl?: () => Promise<Readonly<Record<string, unknown>>>,
+) {
+  const defaultResult = {
     organizationId: "rep-org",
     outcome: "finalized",
     rootContainerId: "rep-root",
     userId: "user-1",
-  });
+  };
+  const finalizeSpy = spyOn(engineWorkflows, "runEngineRemoteOrgWorkflow");
+  if (impl) {
+    finalizeSpy.mockImplementation(impl);
+  } else {
+    finalizeSpy.mockResolvedValue(defaultResult);
+  }
   spies.push(finalizeSpy);
+  return finalizeSpy;
+}
+
+test("runs clearRemoteSyncState, finalizes replacement, and switches session context", async () => {
+  const mockEngine = createEnrolledEngine();
+  const setContext = mock(() => undefined);
+  const finalizeSpy = stubFinalizeOrgWorkflow();
   stubRecoveryDeps("active");
 
-  const result = await recoverEnginePurgedOrganization({
-    apiBaseUrl: "https://api.example",
-    client: mockEngine.client,
-    organizationId: "purged-org",
-    organizationProfileName: "Recovered",
-    tearleads: createFakeTearleads(setContext).tearleads,
-  });
+  const result = await recoverPurged(
+    mockEngine.client,
+    createFakeTearleads(setContext).tearleads,
+    { organizationProfileName: "Recovered" },
+  );
 
   expect(result).toEqual({
     containerId: "rep-root",
@@ -193,10 +207,7 @@ test("surfaces finalize failure without switching context and succeeds on retry"
   const mockEngine = createEnrolledEngine();
   const setContext = mock(() => undefined);
   let finalizeAttempt = 0;
-  const finalizeSpy = spyOn(
-    engineWorkflows,
-    "runEngineRemoteOrgWorkflow",
-  ).mockImplementation(async () => {
+  const finalizeSpy = stubFinalizeOrgWorkflow(async () => {
     finalizeAttempt += 1;
     if (finalizeAttempt === 1) {
       throw new Error("network timeout during finalization");
@@ -208,26 +219,15 @@ test("surfaces finalize failure without switching context and succeeds on retry"
       userId: "user-1",
     };
   });
-  spies.push(finalizeSpy);
   stubRecoveryDeps("active");
 
   const { tearleads } = createFakeTearleads(setContext);
-  await expect(
-    recoverEnginePurgedOrganization({
-      apiBaseUrl: "https://api.example",
-      client: mockEngine.client,
-      organizationId: "purged-org",
-      tearleads,
-    }),
-  ).rejects.toThrow("network timeout during finalization");
+  await expect(recoverPurged(mockEngine.client, tearleads)).rejects.toThrow(
+    "network timeout during finalization",
+  );
   expect(setContext).not.toHaveBeenCalled();
 
-  const retried = await recoverEnginePurgedOrganization({
-    apiBaseUrl: "https://api.example",
-    client: mockEngine.client,
-    organizationId: "purged-org",
-    tearleads,
-  });
+  const retried = await recoverPurged(mockEngine.client, tearleads);
   expect(retried?.organizationId).toBe("rep-org");
   expect(finalizeSpy).toHaveBeenCalledTimes(2);
   expect(setContext).toHaveBeenCalledTimes(1);
@@ -240,24 +240,10 @@ test("still finalizes replacement on server when active org changes after local 
     // User switches to another org while clearRemoteSyncState runs.
     session.organizationId = "other-org";
   });
-  const finalizeSpy = spyOn(
-    engineWorkflows,
-    "runEngineRemoteOrgWorkflow",
-  ).mockResolvedValue({
-    organizationId: "rep-org",
-    outcome: "finalized",
-    rootContainerId: "rep-root",
-    userId: "user-1",
-  });
-  spies.push(finalizeSpy);
+  const finalizeSpy = stubFinalizeOrgWorkflow();
   stubRecoveryDeps("active");
 
-  const result = await recoverEnginePurgedOrganization({
-    apiBaseUrl: "https://api.example",
-    client: mockEngine.client,
-    organizationId: "purged-org",
-    tearleads,
-  });
+  const result = await recoverPurged(mockEngine.client, tearleads);
   expect(result).toBeNull();
   expect(finalizeSpy).toHaveBeenCalledTimes(1);
   expect(setContext).not.toHaveBeenCalled();

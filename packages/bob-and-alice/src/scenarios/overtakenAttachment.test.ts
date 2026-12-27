@@ -32,10 +32,12 @@ const PHONE = "the card from the phone";
 // Typing this before a replacement therefore settles which one the note names.
 const MORE_CHANGES = "v1, and many more changes than one replacement makes";
 
-async function twoDevices() {
+async function twoDevices(persistentPhone = false) {
   world = await World.create();
   const first = await noteOnFirstDevice(world);
-  const phone = await world.newDevice(first.alice);
+  const phone = await world.newDevice(first.alice, {
+    persistent: persistentPhone,
+  });
   const phoneStore = await openNote(world, phone, first.document);
   return {
     ...first,
@@ -46,8 +48,8 @@ async function twoDevices() {
   };
 }
 
-async function twoDevicesWithOneFile() {
-  const setup = await twoDevices();
+async function twoDevicesWithOneFile(persistentPhone = false) {
+  const setup = await twoDevices(persistentPhone);
   const { current, document, laptop, laptopStore, phone } = setup;
   const slotId = await attachAndBind(
     laptop,
@@ -176,8 +178,8 @@ for (const kind of ["first file", "replacement"] as const) {
   test(`a ${kind} still goes up after a restart in the middle of its upload`, async () => {
     const setup =
       kind === "replacement"
-        ? await twoDevicesWithOneFile()
-        : { ...(await twoDevices()), slotId: null };
+        ? await twoDevicesWithOneFile(true)
+        : { ...(await twoDevices(true)), slotId: null };
     const { alice, current, document, laptop, phone, phoneStore } = setup;
     const bind = phone.transport.hold("before-request", isBind);
     if (setup.slotId === null) phoneStore.attachFiles([fileOf(PHONE)]);

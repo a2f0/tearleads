@@ -19,7 +19,10 @@ use crate::backup_stream_store::BackupStreamSessionStore;
 use crate::commands::req_str;
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
+use crate::proto_identity::InstalledRootIdentity;
 use crate::sync_runtime::WasmSyncRuntime;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::sync_runtime::shared_org_rotation_retry::SharedKeyRotationTimingMs;
 
 /// Blob encryption key + namespace installed once per WASM instance.
 #[derive(Clone)]
@@ -196,6 +199,7 @@ pub(crate) struct SyncHostDeps<'a> {
 #[derive(Debug, Default)]
 pub struct WasmEngineState {
     pub(crate) blob_encryption: Option<InstalledBlobEncryption>,
+    pub(crate) open_root_identity: Option<InstalledRootIdentity>,
     pub(crate) sync: Option<WasmSyncRuntime>,
     pub(crate) editing_sessions: DocumentSessionManager,
     pub(crate) backup_sessions: BackupStreamSessionStore,
@@ -205,6 +209,8 @@ pub struct WasmEngineState {
     local_seeding_policy: Option<bool>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) lane_backoff_ms: Option<(u64, u64)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) shared_key_rotation_timing: Option<SharedKeyRotationTimingMs>,
 }
 
 impl WasmEngineState {
@@ -261,9 +267,34 @@ impl WasmEngineState {
         }
     }
 
+    /// Overrides shared-organization key rotation timing for native test harnesses.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_shared_key_rotation_timing(&mut self, timing: SharedKeyRotationTimingMs) {
+        self.shared_key_rotation_timing = Some(timing);
+        if let Some(sync) = self.sync.as_mut() {
+            sync.shared_org_rotation.set_timing(timing);
+        }
+    }
+
     /// Installs (or replaces) the 32-byte AES-256-GCM blob key and namespace.
     pub fn install_blob_encryption(&mut self, key: Zeroizing<[u8; 32]>, namespace: String) {
         self.blob_encryption = Some(InstalledBlobEncryption { key, namespace });
+    }
+
+    /// Installs (or replaces) the open identity's root key pairs (zeroized on drop).
+    pub(crate) fn install_root_identity(&mut self, identity: InstalledRootIdentity) {
+        self.open_root_identity = Some(identity);
+    }
+
+    /// Zeroizes and drops any installed open root identity.
+    pub(crate) fn clear_root_identity(&mut self) {
+        self.open_root_identity = None;
+    }
+
+    /// Returns the installed open root identity, if any.
+    #[must_use]
+    pub(crate) const fn open_root_identity(&self) -> Option<&InstalledRootIdentity> {
+        self.open_root_identity.as_ref()
     }
 
     /// Zeroizes and drops all installed secrets and live sync session state
@@ -271,6 +302,7 @@ impl WasmEngineState {
     /// bump all slices via `dirty_slices_for_command("clearSession", ...)`).
     pub fn clear(&mut self) {
         self.blob_encryption = None;
+        self.open_root_identity = None;
         self.sync = None;
         self.editing_sessions.clear();
         self.backup_sessions.clear_metadata_only();

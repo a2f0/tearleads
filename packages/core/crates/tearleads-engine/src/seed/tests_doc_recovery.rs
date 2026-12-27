@@ -281,6 +281,8 @@ pub(super) fn run_recovery_online<H: tearleads_client::ports::HttpPort>(
             container_projections: BTreeMap::new(),
             known_keks: StringMap::new(),
             existing_grants: Vec::new(),
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
         },
         NoRoster::None,
     )

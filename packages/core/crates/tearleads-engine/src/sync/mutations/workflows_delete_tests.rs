@@ -387,9 +387,7 @@ fn a_folder_that_is_gone_counts_as_deleted() {
         vec![refusal(409, "container_not_empty")],
     );
     assert!(matches!(
-        outcome,
-        Err(SyncError::HttpStatus { status: 409, .. })
-    ));
+        outcome, Err(SyncError::HttpStatus(http)) if http.status == 409));
 }
 
 #[test]
@@ -471,8 +469,6 @@ fn a_stale_cached_folder_is_evicted_even_when_the_retry_fails() {
         vec![refusal(409, "container_mutation_state_stale")],
     );
     assert!(matches!(
-        outcome,
-        Err(SyncError::HttpStatus { status: 503, .. })
-    ));
+        outcome, Err(SyncError::HttpStatus(http)) if http.status == 503));
     assert!(!cached, "stale folder stayed in cache after retry failure");
 }

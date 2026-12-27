@@ -163,7 +163,7 @@ fn a_folder_that_was_removed_is_not_listed_again_in_another_organization() {
         };
         assert!(matches!(
             upsert_container(&mut db, &elsewhere),
-            Err(RepoError::OwnershipMismatch { .. })
+            Err(RepoError::OwnershipMismatch(_))
         ));
         assert!(refused(&mut db, &folder_in(FOREIGN)));
         assert!(!refused(&mut db, &folder_in(HOME)));

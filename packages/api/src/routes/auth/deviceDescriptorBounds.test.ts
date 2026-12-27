@@ -1,11 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import {
-  authorUserDeviceState,
   generateUserDeviceKeys,
-  signDevicePairingRequest,
   type UserDeviceStateBundle,
-  type UserDeviceStateLink,
-  verifyUserDeviceChain,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
@@ -13,12 +9,16 @@ import {
   MAX_USER_DEVICE_DESCRIPTOR_BYTES,
   SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES,
 } from "@tearleads/validators/util";
+import { commitUserDeviceState } from "../../../test/helpers/api";
 import {
-  commitUserDeviceState,
-  fetchUserDeviceChain,
-} from "../../../test/helpers/api";
+  authorUserDeviceTransition,
+  loadVerifiedUserDeviceChain,
+} from "../../../test/helpers/auth/deviceStateFixtures";
+import {
+  buildPairingRequest,
+  createPairingRequest,
+} from "../../../test/helpers/devicePairing";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
 
 /** The most bytes a sealed descriptor holds: its IV, plaintext, and tag. */
 const LARGEST_SEALED_DESCRIPTOR =
@@ -35,46 +35,25 @@ beforeAll(async () => {
   await registerAndAuthenticate(alice);
 });
 
-function createPairingRequest(
-  sealedDescriptor: string,
-  directClientIp: string,
-) {
-  const device = generateUserDeviceKeys();
-  const body = {
-    deviceId: device.deviceId,
-    encapsulationPublicKey: bytesToBase64(
-      device.encapsulationKeyPair.publicKey,
-    ),
+function sendPairingRequest(sealedDescriptor: string, directClientIp: string) {
+  const { body } = buildPairingRequest(
+    generateUserDeviceKeys(),
     sealedDescriptor,
-    selfSignature: signDevicePairingRequest({
-      deviceId: device.deviceId,
-      encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-      signingPrivateKey: device.signingKeyPair.signingPrivateKey,
-      signingPublicKey: device.signingKeyPair.signingPublicKey,
-    }),
-    signingPublicKey: bytesToBase64(device.signingKeyPair.signingPublicKey),
-  };
-  return routeApp.fetch(
-    new Request("http://localhost/auth/device-pairing", {
-      body: JSON.stringify(body),
-      headers: { "content-type": "application/json" },
-      method: "POST",
-    }),
-    { directClientIp },
   );
+  return createPairingRequest(body, directClientIp);
 }
 
 test("a pairing request's sealed descriptor is bounded before it is relayed", async () => {
   // The server only relays the descriptor, so one at the bound is taken.
   expect(
     (
-      await createPairingRequest(
+      await sendPairingRequest(
         sealedOf(LARGEST_SEALED_DESCRIPTOR),
         "198.51.100.60",
       )
     ).status,
   ).toBe(200);
-  const oversized = await createPairingRequest(
+  const oversized = await sendPairingRequest(
     sealedOf(LARGEST_SEALED_DESCRIPTOR + 3),
     "198.51.100.61",
   );
@@ -85,39 +64,18 @@ test("a pairing request's sealed descriptor is bounded before it is relayed", as
 async function nextStateWithDescriptor(
   encryptedDescriptor: string,
 ): Promise<UserDeviceStateBundle> {
-  const served = (await (
-    await fetchUserDeviceChain(alice.userId, alice.token)
-  ).json()) as { links: UserDeviceStateLink[] };
-  const identity = {
-    rootRecoveryPublicKey: alice.kem.publicKey,
-    rootSigningPublicKey: alice.signing.signingPublicKey,
-    userId: alice.userId,
-  };
-  const verified = await verifyUserDeviceChain({
-    identity,
-    links: served.links,
-  });
-  if (!verified.ok) throw verified.error;
+  const progress = await loadVerifiedUserDeviceChain(alice);
   const added = generateUserDeviceKeys();
-  const { bundle } = await authorUserDeviceState({
+  const { bundle } = await authorUserDeviceTransition({
     addDevices: [
       {
         descriptor: { os: "Android 16", platform: "android" },
-        deviceId: added.deviceId,
-        encapsulationPublicKey: added.encapsulationKeyPair.publicKey,
-        label: null,
-        signingPublicKey: added.signingKeyPair.signingPublicKey,
+        device: added,
       },
     ],
-    identity,
-    keyEpochSecrets: [alice.userKeyEpochSecret],
-    progress: verified.value,
-    removeDeviceIds: [],
-    signedAt: new Date().toISOString(),
-    signer: {
-      kind: "root",
-      signingPrivateKey: alice.signing.signingPrivateKey,
-    },
+    progress,
+    signer: "root",
+    user: alice,
   });
   const { state } = bundle.link;
   return {
