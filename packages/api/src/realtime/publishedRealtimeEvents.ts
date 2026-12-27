@@ -5,6 +5,7 @@ import {
   WsOrganizationMembershipsChangedHintSchema,
   WsOrganizationReadModelChangedFrameSchema,
   WsSharedWithYouHintSchema,
+  WsUserKeyEpochChangedHintSchema,
   WsUserRegisteredHintSchema,
 } from "@tearleads/validators/realtime";
 import { MAX_CONTAINER_PATH_LENGTH } from "@tearleads/validators/util";
@@ -72,6 +73,15 @@ const PublishedRealtimeEventSchema = z.discriminatedUnion("type", [
     origin: wsOriginSchema.optional(),
   }),
   WsUserRegisteredHintSchema.extend({ origin: wsOriginSchema.optional() }),
+  // Audience-scoped server-side to active co-members (`recipientUserIds`) and
+  // sockets covering live direct-grant containers (`containerIds` +
+  // `containerPaths`). All routing metadata is stripped before sending.
+  WsUserKeyEpochChangedHintSchema.extend({
+    containerIds: z.array(z.string().min(1)).optional(),
+    containerPaths: containerPathsSchema.optional(),
+    origin: wsOriginSchema.optional(),
+    recipientUserIds: z.array(z.string().min(1)).optional(),
+  }),
   // Server-only control events: consumed by the router, never forwarded.
   z.object({
     type: z.literal("principal_access_changed"),

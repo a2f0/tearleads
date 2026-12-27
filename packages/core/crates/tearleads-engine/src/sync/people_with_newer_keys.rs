@@ -170,7 +170,40 @@ pub(super) fn check_named_key(
     })
 }
 
+/// Maximum distinct users tracked in-memory for untrusted realtime key-epoch hints.
+pub const MAX_HINTED_USER_KEY_EPOCHS: usize = 2_048;
+
 impl DefaultSyncLaneExecutor {
+    /// Records an untrusted realtime wake-up hint that `user_id` opened
+    /// `key_epoch`, monotonically keeping the highest epoch per user within
+    /// [`MAX_HINTED_USER_KEY_EPOCHS`]. Never trusted without chain verification.
+    pub fn note_hinted_user_key_epoch(&mut self, user_id: &str, key_epoch: u32) {
+        if key_epoch == 0 || user_id.is_empty() {
+            return;
+        }
+        if let Some(existing) = self.hinted_user_key_epochs.get_mut(user_id) {
+            *existing = (*existing).max(key_epoch);
+            return;
+        }
+        if self.hinted_user_key_epochs.len() < MAX_HINTED_USER_KEY_EPOCHS {
+            let _ = self
+                .hinted_user_key_epochs
+                .insert(user_id.to_owned(), key_epoch);
+        }
+    }
+
+    /// Clears all untrusted realtime key-epoch hints (for example on disconnect).
+    pub fn clear_hinted_user_key_epochs(&mut self) {
+        self.hinted_user_key_epochs.clear();
+    }
+
+    /// Returns the highest untrusted realtime key-epoch hint observed on the
+    /// active connection for `user_id`, if any.
+    #[must_use]
+    pub fn hinted_user_key_epoch(&self, user_id: &str) -> Option<u32> {
+        self.hinted_user_key_epochs.get(user_id).copied()
+    }
+
     /// The epoch of the newest key of `user_id` that this device has verified
     /// for `organization_id`.
     fn verified_key_epoch(&self, organization_id: &str, user_id: &str) -> Option<u32> {
@@ -279,7 +312,12 @@ impl DefaultSyncLaneExecutor {
             };
             let directory = load_directory_key_epochs(storage, organization_id, &others)?;
             let named_epoch = |user_id: &str, wrapped_for: u64| {
-                let epoch = u32::try_from(*directory.get(user_id)?).ok()?;
+                let dir_epoch = directory.get(user_id).and_then(|&v| u32::try_from(v).ok());
+                let hint_epoch = self.hinted_user_key_epoch(user_id);
+                let epoch = match (dir_epoch, hint_epoch) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                }?;
                 let is_known = self.verified_key_epoch(organization_id, user_id) >= Some(epoch);
                 (!is_known && wrapped_for < u64::from(epoch)).then_some(epoch)
             };

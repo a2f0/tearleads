@@ -351,3 +351,43 @@ fn a_new_note_is_made_once_however_often_it_is_edited() {
     let edits = sent.iter().filter(|path| path.ends_with("/sync")).count();
     assert_eq!((made, edits), (1, 2), "{sent:?}");
 }
+
+/// A realtime `user_key_epoch_changed` hint wakes the next pre-write chain read
+/// without disconnecting or reading the org directory, and a forged hint causes
+/// at most one verified read for that number.
+#[test]
+fn user_key_epoch_hint_wakes_pre_write_check_and_bounds_forged_epochs() {
+    let mut device = Device::new();
+    // Initial write asks Bob and caches his epoch-2 verified chain on the connection.
+    assert_eq!(device.write(Write::Edit), 0, "first text already asked");
+    assert_eq!(device.write(Write::Edit), 0);
+
+    // Server sends a forged hint (epoch 999) while Bob's verified chain stays at epoch 2.
+    let forged = json!({
+        "text": json!({
+            "type": "user_key_epoch_changed",
+            "userId": BOB_ID,
+            "keyEpoch": 999,
+        })
+        .to_string(),
+    });
+    let _ = device.call("syncOnWsFrame", &forged);
+    // Next write verifies Bob's chain ONCE and sees epoch 2 (no rotation to 999).
+    assert_eq!(device.write(Write::Edit), 1, "{:?}", device.requests);
+    // Subsequent writes and duplicate forged hints trigger ZERO additional reads.
+    assert_eq!(device.write(Write::Edit), 0, "{:?}", device.requests);
+    let _ = device.call("syncOnWsFrame", &forged);
+    assert_eq!(device.write(Write::Edit), 0, "{:?}", device.requests);
+
+    // Disconnecting clears hinted epochs cleanly.
+    device.lose_connection();
+    assert!(
+        device
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .hinted_user_key_epochs
+            .is_empty()
+    );
+}

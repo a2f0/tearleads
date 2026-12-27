@@ -1,7 +1,43 @@
-import type { ApiDatabase } from "@tearleads/api-shared/postgres";
-import { organizationRosterEntries } from "@tearleads/api-shared/schema";
-import { and, asc, eq, sql } from "drizzle-orm";
+import type {
+  ApiDatabase,
+  DatabaseSession,
+} from "@tearleads/api-shared/postgres";
+import {
+  accessManifestContainerGrantProjection,
+  accessManifestHeads,
+  containers,
+  organizationRosterEntries,
+} from "@tearleads/api-shared/schema";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { textExpression } from "../../utils/postgresSql";
+import { resolveMissingContainerAncestorPaths } from "../containers/containerAncestorPaths";
 import { appendOrganizationReadModelChangeInTransaction } from "./readModelChanges";
+
+const MAX_KEY_EPOCH_HINT_CONTAINERS = 1_000;
+
+export interface UserKeyEpochHintAudience {
+  readonly containerIds: readonly string[];
+  readonly containerPaths: Readonly<Record<string, readonly string[]>>;
+  readonly recipientUserIds: readonly string[];
+}
+
+export async function listActiveRosterOrganizationIds(
+  executor: DatabaseSession,
+  userId: string,
+): Promise<string[]> {
+  return (
+    await executor
+      .select({ organizationId: organizationRosterEntries.organizationId })
+      .from(organizationRosterEntries)
+      .where(
+        and(
+          eq(organizationRosterEntries.userId, userId),
+          eq(organizationRosterEntries.status, "active"),
+        ),
+      )
+      .orderBy(asc(organizationRosterEntries.organizationId))
+  ).map((row) => row.organizationId);
+}
 
 /**
  * Marks the directory lane of every organization the user is an active member
@@ -21,18 +57,9 @@ export async function runStampMemberKeyEpochChangeWorkflow(
   db: ApiDatabase,
   userId: string,
 ): Promise<void> {
-  const memberships = await db
-    .select({ organizationId: organizationRosterEntries.organizationId })
-    .from(organizationRosterEntries)
-    .where(
-      and(
-        eq(organizationRosterEntries.userId, userId),
-        eq(organizationRosterEntries.status, "active"),
-      ),
-    )
-    .orderBy(asc(organizationRosterEntries.organizationId));
+  const organizationIds = await listActiveRosterOrganizationIds(db, userId);
   const failures: unknown[] = [];
-  for (const { organizationId } of memberships) {
+  for (const organizationId of organizationIds) {
     try {
       await db.transaction(async (tx) => {
         await tx.execute(sql`set local lock_timeout = '2s'`);
@@ -51,4 +78,79 @@ export async function runStampMemberKeyEpochChangeWorkflow(
       "Organizations were not told of a member's new key epoch",
     );
   }
+}
+
+async function listLiveDirectGrantContainerIds(
+  db: ApiDatabase,
+  userId: string,
+): Promise<string[]> {
+  const result = await db.execute(sql`
+    select distinct ${textExpression(sql`p.container_id`)} as "containerId"
+    from ${accessManifestContainerGrantProjection} p
+    inner join ${accessManifestHeads} h
+      on h.object_kind = 'container'
+      and h.object_id = p.container_id
+      and h.manifest_hash = p.manifest_hash
+    inner join ${containers} c on c.id = p.container_id
+    where p.subject_type = 'user'
+      and p.subject_id = ${userId}
+    order by "containerId" asc
+    limit ${MAX_KEY_EPOCH_HINT_CONTAINERS}
+  `);
+  const ids: string[] = [];
+  for (const row of result.rows) {
+    const id = Reflect.get(row, "containerId");
+    if (typeof id === "string" && id.length > 0) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * Resolves the strictly scoped realtime wake-up audience when `userId` opens
+ * a new key epoch:
+ * - active co-members across every organization where `userId` is an active
+ *   roster member (waking clients even when currently viewing another org), and
+ * - live containers where `userId` holds an active direct user grant plus
+ *   their ancestor paths (waking sockets watching cross-org shared subtrees).
+ *
+ * Uses read-only queries with no locks on `organization_read_model_heads`.
+ */
+export async function resolveUserKeyEpochHintAudience(
+  db: ApiDatabase,
+  userId: string,
+): Promise<UserKeyEpochHintAudience> {
+  const [organizationIds, containerIds] = await Promise.all([
+    listActiveRosterOrganizationIds(db, userId),
+    listLiveDirectGrantContainerIds(db, userId),
+  ]);
+  const [coMembers, containerPaths] = await Promise.all([
+    organizationIds.length > 0
+      ? db
+          .select({ userId: organizationRosterEntries.userId })
+          .from(organizationRosterEntries)
+          .where(
+            and(
+              inArray(
+                organizationRosterEntries.organizationId,
+                organizationIds,
+              ),
+              eq(organizationRosterEntries.status, "active"),
+            ),
+          )
+          .groupBy(organizationRosterEntries.userId)
+          .orderBy(asc(organizationRosterEntries.userId))
+      : Promise.resolve([]),
+    resolveMissingContainerAncestorPaths({
+      containerIds,
+      executor: db,
+    }),
+  ]);
+  const validContainerIds = containerIds.filter(
+    (id) => containerPaths[id] !== undefined,
+  );
+  return {
+    containerIds: validContainerIds,
+    containerPaths,
+    recipientUserIds: coMembers.map((row) => row.userId),
+  };
 }

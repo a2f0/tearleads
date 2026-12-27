@@ -10,6 +10,7 @@ import {
 import {
   hintContainerIds,
   hintCoverageKey,
+  hintRecipientUserIds,
   type PublishedHintEvent,
   resolveHintPaths,
   scopeHintToInterest,
@@ -356,7 +357,12 @@ export class WsEventRouter {
       }
       const interest = this.interestBySocket.get(ws);
       if (!interest) continue;
-      const frame = this.cachedScopedFrame(resolved, interest, frames);
+      const frame = this.cachedScopedFrame(
+        resolved,
+        interest,
+        ws.data.userId,
+        frames,
+      );
       if (frame !== null) {
         sendSafely(ws, frame);
       }
@@ -366,12 +372,13 @@ export class WsEventRouter {
   private cachedScopedFrame(
     resolved: PublishedHintEvent,
     interest: ReadonlySet<string>,
+    recipientUserId: string,
     frames: Map<string, string | null>,
   ): string | null {
-    const key = hintCoverageKey(resolved, interest);
+    const key = hintCoverageKey(resolved, interest, recipientUserId);
     const cached = frames.get(key);
     if (cached !== undefined) return cached;
-    const hint = scopeHintToInterest(resolved, interest);
+    const hint = scopeHintToInterest(resolved, interest, recipientUserId);
     const frame = hint === null ? null : serializeWsServerMessage(hint);
     frames.set(key, frame);
     return frame;
@@ -432,24 +439,13 @@ export class WsEventRouter {
 
   private recipientsForHint(event: PublishedHintEvent): Set<WsConnection> {
     const recipients = new Set<WsConnection>();
-    const containerIds = hintContainerIds(event);
-    if (containerIds.length > 0) {
-      for (const containerId of containerIds) {
-        for (const ws of this.socketsByContainerId.get(containerId) ?? []) {
-          recipients.add(ws);
-        }
+    for (const containerId of hintContainerIds(event)) {
+      for (const ws of this.socketsByContainerId.get(containerId) ?? []) {
+        recipients.add(ws);
       }
-      return recipients;
     }
-
-    // No container scope (e.g. user_registered): fall back to user scope so the
-    // event reaches that user's own connected sockets and no one else's.
-    if (
-      event.type === "organization_memberships_changed" ||
-      event.type === "shared_with_you" ||
-      event.type === "user_registered"
-    ) {
-      for (const ws of this.socketsByUserId.get(event.userId) ?? []) {
+    for (const userId of hintRecipientUserIds(event)) {
+      for (const ws of this.socketsByUserId.get(userId) ?? []) {
         recipients.add(ws);
       }
     }

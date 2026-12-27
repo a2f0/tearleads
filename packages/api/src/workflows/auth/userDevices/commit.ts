@@ -38,6 +38,7 @@ export interface UserDeviceStateCommit {
   readonly head: UserDeviceChainHead;
   readonly opensKeyEpoch: boolean;
   readonly removedDeviceIds: readonly string[];
+  readonly userKeyEpoch: number;
 }
 
 /** A refused device-state commit, with its HTTP status and stable code. */
@@ -127,6 +128,7 @@ function committed(
     removedDeviceIds: progress.devices
       .filter((device) => device.removedVersion === progress.head.version)
       .map((device) => device.deviceId),
+    userKeyEpoch: progress.head.keyEpoch,
   };
 }
 

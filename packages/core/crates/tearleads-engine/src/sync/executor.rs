@@ -36,6 +36,7 @@ use super::mutations::author::{
 };
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
+pub use super::people_with_newer_keys::MAX_HINTED_USER_KEY_EPOCHS;
 use super::people_with_newer_keys::{AskedPeople, KeptFolderKeys};
 use crate::admin::member_key_look::UnfinishedKeyLook;
 
@@ -69,6 +70,7 @@ pub struct DefaultSyncLaneExecutor {
     unfinished_key_look: UnfinishedKeyLook,
     pub(super) kept_folder_keys: KeptFolderKeys,
     pub(super) asked_people: AskedPeople,
+    pub(super) hinted_user_key_epochs: StringMap<u32>,
     stats: SyncExecutorStats,
 }
 
@@ -138,6 +140,7 @@ impl DefaultSyncLaneExecutor {
             unfinished_key_look: UnfinishedKeyLook::default(),
             kept_folder_keys: KeptFolderKeys::default(),
             asked_people: AskedPeople::default(),
+            hinted_user_key_epochs: StringMap::new(),
             stats: SyncExecutorStats::default(),
         }
     }

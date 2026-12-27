@@ -2,15 +2,12 @@ import type {
   ApiDatabase,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  organizationRosterEntries,
-  users,
-} from "@tearleads/api-shared/schema";
+import { organizationBilling, users } from "@tearleads/api-shared/schema";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
-import { and, asc, eq, or } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import type { StripeApiDeps } from "../../../billing/stripeApi";
+import { listActiveRosterOrganizationIds } from "../../organizations/memberKeyEpochChange";
 import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../organizations/readModelChanges";
 import { holdsRootSql } from "../../root/operatorOrganization";
 import { lockUserDeviceChain } from "../userDevices/store";
@@ -96,23 +93,6 @@ function assertStripeTargetsMatchBeforeCommit(input: {
       ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
     );
   }
-}
-
-async function listActiveRosterOrganizationIds(
-  tx: DatabaseTransaction,
-  userId: string,
-): Promise<string[]> {
-  const rows = await tx
-    .select({ organizationId: organizationRosterEntries.organizationId })
-    .from(organizationRosterEntries)
-    .where(
-      and(
-        eq(organizationRosterEntries.userId, userId),
-        eq(organizationRosterEntries.status, "active"),
-      ),
-    )
-    .orderBy(asc(organizationRosterEntries.organizationId));
-  return rows.map((row) => row.organizationId);
 }
 
 async function lockOrganizationHeadsInOrder(

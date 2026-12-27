@@ -14,7 +14,7 @@ user may give a new key. Its own user's devices are read elsewhere.
 | --- | --- |
 | In a folder that names nobody else, or that this user may not change | None |
 | The first one on a connection | 1 for each other person whom the folder and those above it name, 16 at most |
-| Later ones on that connection | None, unless the organization's directory names a newer key of somebody, or the earlier one asked only some of them |
+| Later ones on that connection | None, unless the organization's directory or a realtime `user_key_epoch_changed` hint names a newer key of somebody, or the earlier one asked only some of them |
 | In a folder where somebody is known to have a newer key | 1 for each person named there whose devices this install has not read since it started, or 2 if it has never met them; a new document, a move or a new folder reads about 44 at most, and the key waits if that is not enough |
 | In a folder of another organization than the one declared on the connection, or without a connection | 1 for each person who was not asked in the last 10 minutes |
 | After somebody's devices could not be read, or the server did not know them | 1 for that person after 10 minutes, or on the next connection |

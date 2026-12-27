@@ -18,6 +18,7 @@ export {
   WsInvalidationHintSchema,
   WsOrganizationMembershipsChangedHintSchema,
   WsSharedWithYouHintSchema,
+  WsUserKeyEpochChangedHintSchema,
   WsUserRegisteredHintSchema,
 } from "./wsInvalidationHints";
 export {

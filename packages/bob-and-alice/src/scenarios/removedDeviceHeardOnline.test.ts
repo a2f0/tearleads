@@ -5,6 +5,7 @@ import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
+import { expectDeviceReadThenRekeyBeforeWrite } from "./realtimeObserver.testUtils";
 
 keepPersistentDeviceBacking("restarts enrolled devices before removal");
 
@@ -70,16 +71,12 @@ test.each(["online", "offline"])(
 
     const writtenFrom = writer.transport.history.length;
     const written = await current.createDocument(bob, folder, "after");
-    const paths = writer.transport.history
-      .slice(writtenFrom)
-      .map(({ path }) => path);
-    const devices = `/auth/device-states/${alice.userId}`;
-    const [read, ...more] = paths.filter((path) => path.includes(devices));
-    if (!read) throw writer.failure("did not read Alice's devices");
-    expect(more).toEqual([]);
-    const rekeyed = paths.indexOf(`/containers/${folder.id}/rekey`);
-    expect(rekeyed).toBeGreaterThan(paths.indexOf(read));
-    expect(paths.indexOf("/documents")).toBeGreaterThan(rekeyed);
+    expectDeviceReadThenRekeyBeforeWrite(
+      writer,
+      writtenFrom,
+      alice.userId,
+      folder.id,
+    );
     await until(
       async () =>
         (await readText(laptop, current.documentRef(written))) === "after",

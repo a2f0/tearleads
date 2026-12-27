@@ -5,7 +5,9 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{WebSocketFrame, WebSocketState};
 use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
-use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
+use tearleads_client::repos::org_read_model::{
+    list_organizations_with_directory_user, load_applied_org_read_model_cursor,
+};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_engine::sync::auth::logout_session;
@@ -187,6 +189,9 @@ impl WasmSyncRuntime {
                 }
             }
         }
+        if !rt_effects.user_key_epochs.is_empty() {
+            self.apply_user_key_epoch_hints(host, &rt_effects.user_key_epochs);
+        }
         if rt_effects.outcome == RealtimeOutcomeKind::InitialAcknowledged {
             self.personal_org_rotation
                 .apply(PersonalOrgRotationEvent::LocalCheckWanted);
@@ -229,6 +234,32 @@ impl WasmSyncRuntime {
         }
     }
 
+    fn apply_user_key_epoch_hints<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        epochs: &tearleads_core::canonical::StringMap<u32>,
+    ) {
+        let now_ms = host.now_ms();
+        let own_uid = self.engine.session().map(|s| s.user_id.clone());
+        let mut key_storage = HostStoragePort::new(host);
+        for (user_id, &key_epoch) in epochs {
+            if !self.record_hinted_user_key_epoch(user_id, key_epoch) {
+                continue;
+            }
+            if own_uid.as_deref() == Some(user_id.as_str()) {
+                self.personal_org_rotation
+                    .apply(PersonalOrgRotationEvent::LocalCheckWanted);
+            }
+            if let Ok(orgs) = list_organizations_with_directory_user(&mut key_storage, user_id) {
+                for (org_id, stored_epoch) in orgs {
+                    if stored_epoch.is_none_or(|e| e < i64::from(key_epoch)) {
+                        self.note_shared_org_rotation_wanted(Some(org_id), now_ms);
+                    }
+                }
+            }
+        }
+    }
+
     pub(crate) fn on_ws_close<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -244,6 +275,7 @@ impl WasmSyncRuntime {
             return effects;
         }
         self.engine.on_ws_close(now_ms);
+        self.clear_hinted_user_key_epochs();
         let _ = self.apply_shared_org_rotation_event(
             SharedOrgRotationEvent::Disconnected,
             Some(&mut effects),
@@ -285,6 +317,7 @@ impl WasmSyncRuntime {
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;
         self.pending_org_read_model_syncs.clear();
+        self.hinted_user_key_epochs.clear();
         self.checks.clear();
         self.inspected_pairings.clear();
         self.pending_ack_discovery_recovery = false;
@@ -310,6 +343,7 @@ impl WasmSyncRuntime {
             .apply(PersonalOrgRotationEvent::RetryNow);
         let mut effects = Vec::new();
         if !online {
+            self.clear_hinted_user_key_epochs();
             let _ = self.apply_shared_org_rotation_event(
                 SharedOrgRotationEvent::Disconnected,
                 Some(&mut effects),

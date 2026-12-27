@@ -1,7 +1,6 @@
 //! Realtime WebSocket ticket minting/reuse (`POST /auth/ws-ticket`),
-//! `/events?ticket=...` URL construction, and strict codecs for
-//! `WsClientDeclaration` and `WsServerMessage` matching
-//! `packages/validators/src/realtime/*` and `packages/api-client/src/webSocketTickets.ts`.
+//! `/events?ticket=...` URL construction, and strict `WsClientDeclaration` /
+//! `WsServerMessage` codecs matching `packages/validators/src/realtime/*`.
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort};
@@ -9,18 +8,17 @@ use tearleads_client::ports::{ClockPort, HttpPort};
 use super::SyncError;
 use super::http::{SyncHttpClient, canonical_auth_origin};
 
-/// Server WebSocket ticket lifetime (`60_000` ms).
+/// Ticket lifetime and half-TTL reuse window (`60s` / `30s`).
 pub const WS_TICKET_TTL_MS: u64 = 60_000;
-/// Maximum age (`30_000` ms = half TTL) at which a login `wsTicket` may be reused
-/// before minting a fresh ticket via `POST /auth/ws-ticket`.
+/// Maximum age at which a login `wsTicket` may be reused before minting a new one.
 pub const WS_TICKET_REUSE_WINDOW_MS: u64 = WS_TICKET_TTL_MS / 2;
-/// Maximum byte length of one serialized client WebSocket declaration frame.
+/// Wire limits for serialized client declarations (matching `wsShared.ts`).
 pub const MAX_WS_DECLARATION_BYTES: usize = 1_000_000;
 /// Maximum `containerIds` carried in one `known_containers*` declaration.
 pub const MAX_WS_KNOWN_CONTAINERS: usize = 256;
 /// Maximum `declarationId` string length.
 pub const MAX_WS_DECLARATION_ID_LEN: usize = 128;
-/// Maximum `organizationMembershipsRevision` string length (matches `wsShared.ts`).
+/// Maximum `organizationMembershipsRevision` string length.
 pub const MAX_WS_MEMBERSHIPS_REVISION_LEN: usize = 128;
 
 /// Resolves a single-use WebSocket ticket for `/events?ticket=...`: reuses the
@@ -335,6 +333,13 @@ pub enum WsServerMessage {
         /// Optional signing fingerprint.
         fingerprint: Option<String>,
     },
+    /// Lossy untrusted wake-up hint that `user_id` opened a newer key epoch.
+    UserKeyEpochChanged {
+        /// User ID whose device chain opened a new key epoch.
+        user_id: String,
+        /// Unverified positive key epoch hint (never trusted without chain verification).
+        key_epoch: u32,
+    },
 }
 
 /// Parses one UTF-8 server WebSocket text frame into a typed [`WsServerMessage`].
@@ -427,6 +432,15 @@ pub fn parse_ws_server_message(text: &str) -> Result<WsServerMessage, SyncError>
             user_id: req_str(obj, "userId")?.to_owned(),
             fingerprint: opt_str(obj, "fingerprint"),
         }),
+        "user_key_epoch_changed" => Ok(WsServerMessage::UserKeyEpochChanged {
+            user_id: req_str(obj, "userId")?.to_owned(),
+            key_epoch: obj
+                .get("keyEpoch")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|&ep| ep > 0)
+                .ok_or_else(|| SyncError::protocol("user_key_epoch_changed invalid keyEpoch"))?,
+        }),
         other => Err(SyncError::Protocol(format!(
             "unsupported WS server message type: {other}"
         ))),
@@ -435,26 +449,23 @@ pub fn parse_ws_server_message(text: &str) -> Result<WsServerMessage, SyncError>
 
 #[inline(never)]
 fn req_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a str, SyncError> {
+    opt_str_ref(obj, key)
+        .ok_or_else(|| SyncError::Protocol(format!("WS frame missing string field {key}")))
+}
+
+fn opt_str_ref<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     obj.get(key)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("WS frame missing string field {key}")))
 }
 
 #[inline(never)]
 fn opt_str(obj: &Map<String, Value>, key: &str) -> Option<String> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    opt_str_ref(obj, key).map(str::to_owned)
 }
 
 #[inline(never)]
-fn req_str_vec(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, SyncError> {
-    let arr = obj
-        .get(key)
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol(format!("WS frame missing array field {key}")))?;
+fn decode_str_array(arr: &[Value], key: &str) -> Result<Vec<String>, SyncError> {
     arr.iter()
         .map(|v| {
             v.as_str()
@@ -465,17 +476,19 @@ fn req_str_vec(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, SyncE
 }
 
 #[inline(never)]
+fn req_str_vec(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, SyncError> {
+    let arr = obj
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::Protocol(format!("WS frame missing array field {key}")))?;
+    decode_str_array(arr, key)
+}
+
+#[inline(never)]
 fn opt_str_vec(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, SyncError> {
     match obj.get(key) {
         None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .map(|v| {
-                v.as_str().map(str::to_owned).ok_or_else(|| {
-                    SyncError::Protocol(format!("WS frame {key} item must be a string"))
-                })
-            })
-            .collect(),
+        Some(Value::Array(arr)) => decode_str_array(arr, key),
         Some(_) => Err(SyncError::Protocol(format!(
             "WS frame field {key} must be an array"
         ))),
