@@ -56,9 +56,8 @@ async function resolveResumeAfterVersion(
   },
   currentState: StoredPrincipalState,
 ): Promise<number> {
-  const resume = input.resume === true || input.resume === "true";
   if (
-    !resume ||
+    !input.resume ||
     input.ifVersion === undefined ||
     input.ifStateHash === undefined ||
     currentState.version <= input.ifVersion

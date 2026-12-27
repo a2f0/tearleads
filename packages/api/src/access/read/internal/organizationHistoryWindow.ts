@@ -12,22 +12,14 @@ import {
   toStoredPrincipalState,
 } from "../../shared/internal/principalStateRecords";
 
-/** At most 32 display entries and their immediate predecessor, optionally starting after `afterVersion`. */
+/** Reads organization directory rows in `[firstVersion, beforeVersion)` up to one bounded page. */
 export async function loadOrganizationHistoryWindow(
   executor: DatabaseSession,
   organizationId: string,
+  firstVersion: number,
   beforeVersion: number,
-  afterVersion?: number,
 ) {
   beginPrincipalHistoryVerification();
-  const defaultFirstVersion = Math.max(
-    1,
-    beforeVersion - PRINCIPAL_DISPLAY_HISTORY_PAGE_SIZE - 1,
-  );
-  const firstVersion =
-    afterVersion === undefined
-      ? defaultFirstVersion
-      : Math.max(defaultFirstVersion, afterVersion + 1);
   const rows = await executor
     .select({
       state: principalStateSelect,

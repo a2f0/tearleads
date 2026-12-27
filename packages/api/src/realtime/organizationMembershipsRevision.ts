@@ -33,23 +33,6 @@ export async function readOrganizationMembershipsRevisionWithService(
 }
 
 /**
- * Reads the socket user's membership revision for the acknowledgement of a
- * full declaration that named the revision its client holds.
- *
- * Ordering. The caller runs this on the declaring socket's own queue, so the
- * read starts after `WsEventRouter.open` indexed the socket by user: from then
- * on every `organization_memberships_changed` and `shared_with_you` published
- * for the user is routed to it. A change committed before the read is in the
- * revision; one committed after it publishes its hint to a socket that is
- * already routed. The read is its own statement, never part of the container
- * authorization query: tabs of one session share a running query, whose
- * snapshot can predate a later tab's socket.
- *
- * The read only spares the client a request, so it never fails or stalls the
- * declaration: a failed or slow read yields no revision and the client reads
- * the list over HTTP.
- */
-/**
  * Runs an optional read that only spares the client an HTTP request under a
  * tight deadline, reporting failures and returning `undefined` on error or
  * timeout so declarations never fail or stall.
@@ -75,6 +58,23 @@ export async function readOptionalWithinDeadline<T>(
   }
 }
 
+/**
+ * Reads the socket user's membership revision for the acknowledgement of a
+ * full declaration that named the revision its client holds.
+ *
+ * Ordering. The caller runs this on the declaring socket's own queue, so the
+ * read starts after `WsEventRouter.open` indexed the socket by user: from then
+ * on every `organization_memberships_changed` and `shared_with_you` published
+ * for the user is routed to it. A change committed before the read is in the
+ * revision; one committed after it publishes its hint to a socket that is
+ * already routed. The read is its own statement, never part of the container
+ * authorization query: tabs of one session share a running query, whose
+ * snapshot can predate a later tab's socket.
+ *
+ * The read only spares the client a request, so it never fails or stalls the
+ * declaration: a failed or slow read yields no revision and the client reads
+ * the list over HTTP.
+ */
 export function createDeclaredMembershipsRevisionReader(
   read: ReadOrganizationMembershipsRevision,
   timeoutMs: number,

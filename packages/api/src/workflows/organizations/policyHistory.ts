@@ -149,8 +149,8 @@ export async function runGetOrganizationPolicyHistoryWorkflow(
     const rows = await loadOrganizationHistoryWindow(
       tx,
       input.organizationId,
+      firstVersion,
       beforeVersion,
-      input.afterVersion,
     );
     if (rows.length !== beforeVersion - firstVersion)
       reject("directory window is incomplete");
@@ -165,14 +165,17 @@ export async function runGetOrganizationPolicyHistoryWorkflow(
         head: selected,
       }),
     });
+    const nextBeforeVersion =
+      input.afterVersion !== undefined && firstVersion <= input.afterVersion + 1
+        ? null
+        : beforeVersion > PRINCIPAL_DISPLAY_HISTORY_PAGE_SIZE + 1
+          ? beforeVersion - PRINCIPAL_DISPLAY_HISTORY_PAGE_SIZE
+          : null;
     return {
       organizationId: input.organizationId,
       stateHash: input.stateHash,
       beforeVersion,
-      nextBeforeVersion:
-        beforeVersion > PRINCIPAL_DISPLAY_HISTORY_PAGE_SIZE + 1
-          ? beforeVersion - PRINCIPAL_DISPLAY_HISTORY_PAGE_SIZE
-          : null,
+      nextBeforeVersion,
       evidence: {
         organization: source(head),
         organizationPayloads: rows.map(({ state, payload }) => ({

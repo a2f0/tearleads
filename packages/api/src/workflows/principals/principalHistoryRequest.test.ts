@@ -15,7 +15,7 @@ const reference = {
 };
 const loaders = [
   (executor: typeof db) =>
-    loadOrganizationHistoryWindow(executor, reference.principalId, 2),
+    loadOrganizationHistoryWindow(executor, reference.principalId, 1, 2),
   (executor: typeof db) =>
     loadVerifiedPrincipalPolicySnapshotsForReferences(executor, [reference]),
   (executor: typeof db) => listPrincipalStateHistory(reference, executor),

@@ -26,10 +26,12 @@ const headVersion = registerJsonSchemaFragment(
   { ...cursorJsonSchema, minimum: 1 },
 );
 
-// Arrives as a string over HTTP and as a boolean from typed clients; the
-// OpenAPI view stays a boolean.
+// Arrives as a string over HTTP and as a boolean from typed clients; normalized
+// to a boolean at the boundary while the OpenAPI view stays a boolean.
 const resumeFlagSchema = registerJsonSchemaFragment(
-  z.union([z.boolean(), z.literal(["true", "false"])]),
+  z
+    .union([z.boolean(), z.literal(["true", "false"])])
+    .transform((value) => value === true || value === "true"),
   { type: "boolean" },
 );
 
