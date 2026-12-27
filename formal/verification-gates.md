@@ -59,7 +59,7 @@ suite below.
 | Forged grant, omitted target, swapped recipient key | [keyingProperties.test.ts](../packages/crypto/src/keying/properties/keyingProperties.test.ts): mutated grants, missing document KEK targets, and swapped recipient fingerprints |
 | Split projection, key-epoch reuse after shrink | Same suite: unsigned policy projection members and signed shrink without key rotation |
 | Same-epoch fork and rollback below checkpoint | Same suite: container and policy checkpoint checks against independently valid signed alternatives |
-| Stale manifest and inherited path authority | [keyingPathProperties.test.ts](../packages/crypto/src/keying/properties/keyingPathProperties.test.ts): old signed manifest under a requested newer hash, removal of the authorizing root or cited parent, splicing an unrelated or cross-organization authorizing root (`object_mismatch`), 3+ node signed-path mutations (skipped intermediate, duplicated ancestor/parent, swapped interior nodes), and benign F1 ancestor advancement |
+| Stale manifest and inherited path authority | [keyingPathProperties.test.ts](../packages/crypto/src/keying/properties/keyingPathProperties.test.ts): old signed manifest under a requested newer hash, removal of the authorizing root or cited parent, splicing an unrelated or cross-organization authorizing root (`object_mismatch`), 3+ node signed `container.create` and `container.move` path mutations (skipped intermediate, duplicated ancestor/parent, swapped interior nodes, non-root start, cross-org splice), and benign F1 ancestor advancement |
 | Fail-closed path resolver topology and authorization | [containerPathAccess.test.ts](../packages/crypto/src/keying/containerAccess/containerPathAccess.test.ts): exact `KeyingVerificationError` codes, messages, and check precedence across empty paths, non-root starts, cross-organization entries, duplicate roots/children, ancestor cycles, skipped intermediates, swapped interior nodes, `current` vs `referenced` membership, and F1 historical ancestor advancement |
 | Exhaustive Merkle prefix and inclusion matrix | [transparencyProofs.test.ts](../packages/crypto/src/keying/transparency/transparencyProofs.test.ts): all 2,145 pairs `0 <= m <= n <= 64`, all 2,080 leaf positions through size 64, independent iterative root oracle, and explicit 5-to-6 proof shape |
 | Merkle mutation negatives | [transparencyProofMutations.test.ts](../packages/crypto/src/keying/transparency/transparencyProofMutations.test.ts): every node position of every nontrivial prefix and every inclusion proof through size 32; deletion, replacement, adjacent swaps, extra nodes, wrong leaves/positions, and decoy checkpoints |
@@ -105,20 +105,22 @@ leaves / 16-leaf mutations plus 24 checkpoint-wrapper cases for transparency;
 lineage-floor cases in Rust `tearleads-engine`; plus 35 canonical
 UTF-16 ordering / `.tbu` v19 backup security-anchor cases, 61 sync
 create-adoption / system-slot fold cases, and 988 HTTP slot and workflow
-admission cases in Rust). Twenty-three direct Kani proof harnesses across
+admission cases in Rust). Twenty-six direct Kani proof harnesses across
 [`kani_proofs.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
 [`kani_proofs_checkpoints.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoints.rs),
 [`kani_proofs_checkpoint_decisions.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoint_decisions.rs),
 [`kani_proofs_http_slots.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_http_slots.rs),
 [`kani_proofs_sync.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync.rs),
+[`kani_proofs_sync_lanes.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync_lanes.rs),
 and
-[`kani_proofs_sync_lanes.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync_lanes.rs)
+[`kani_proofs_transparency.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_transparency.rs)
 (verified under CBMC in
 [`.github/workflows/kani-and-fuzz.yml`](../.github/workflows/kani-and-fuzz.yml)
-and continuously sampled by Bolero in `cargo test`) further cover Rust framing,
-ordering, date math, checkpoint/epoch transitions, and sync state-machine
-guards. Broader multi-party keying histories, signature verification, and
-storage atomicity remain covered by the property tests and bounded TLA+ models.
+and continuously sampled by Bolero in `cargo test`) further cover Rust
+transparency verifier guards and hex-digest normalization, framing, ordering,
+date math, checkpoint/epoch transitions, and sync state-machine guards. Broader
+multi-party keying histories, signature verification, and storage atomicity
+remain covered by the property tests and bounded TLA+ models.
 
 ## Member identity commitments and chains
 

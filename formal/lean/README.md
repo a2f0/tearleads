@@ -82,9 +82,11 @@ hash they read "or a collision exists".
 ### Access, checkpoint, and lineage algebra (Gate F4 of #2682)
 
 [`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean),
-[`Tearleads/Access/PathIntegrity.lean`](Tearleads/Access/PathIntegrity.lean),
-[`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean),
-and [`Tearleads/Access/LineageFloor.lean`](Tearleads/Access/LineageFloor.lean)
+[`PathIntegrity.lean`](Tearleads/Access/PathIntegrity.lean),
+[`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean),
+[`LineageFloor.lean`](Tearleads/Access/LineageFloor.lean),
+[`LineageFloorWalkProofs.lean`](Tearleads/Access/LineageFloorWalkProofs.lean),
+and [`LineageFloorProofs.lean`](Tearleads/Access/LineageFloorProofs.lean)
 prove the Gate F4 invariants over arbitrary path lengths, predecessor chains,
 verified manifest graphs, and key-epoch histories:
 
@@ -375,16 +377,18 @@ and
   over protobuf/JS evidence.
 - **Decision**: Retain the zero-dependency Lean 4 model + `leanchecker-paranoid`
   kernel re-check + Rust/TypeScript vector replay architecture for unbounded
-  algebraic theorems, and complement it with 23 Kani proof harnesses
+  algebraic theorems, and complement it with 26 Kani proof harnesses
   (`#[cfg(kani)] #[kani::proof]`) across
   [`kani_proofs.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
   [`kani_proofs_checkpoints.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoints.rs),
   [`kani_proofs_checkpoint_decisions.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoint_decisions.rs),
   [`kani_proofs_http_slots.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_http_slots.rs),
   [`kani_proofs_sync.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync.rs),
+  [`kani_proofs_sync_lanes.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync_lanes.rs),
   and
-  [`kani_proofs_sync_lanes.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync_lanes.rs)
+  [`kani_proofs_transparency.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_transparency.rs)
   over production Rust functions (`largest_power_of_two_less_than`,
+  `verify_inclusion`, `verify_consistency`, `digest_from_hex`,
   `compare_canonical_strings`, `.tbu` header/IV codecs, `unix_days_to_ymd`,
   `check_normalized_access_manifest_local_checkpoint`, the shared pure
   checkpoint transition helpers in
@@ -393,7 +397,7 @@ and
   library target depends only on the pure Sans-I/O crates (`tearleads-core`,
   `tearleads-client`, and `tearleads-viewmodels`), so
   [`runKani.sh`](../../packages/core/scripts/runKani.sh) (`bun run --cwd
-  packages/core check:kani`) verifies all 23 bounded harnesses directly under
+  packages/core check:kani`) verifies all 26 bounded harnesses directly under
   CBMC (with full assertion-reachability checks enabled; for CBMC tractability,
   `unix_days_to_ymd` checks both `i64` clamping tails plus a 10,900+ year civil
   span while Bolero samples arbitrary `i64`) in CI via
@@ -426,9 +430,13 @@ and
   `proof.treeSize = 0` with `invalid_shape` in
   [`transparencyProofs.ts`](../../packages/crypto/src/keying/transparency/transparencyProofs.ts)
   before calling Rust — whereas Rust/Lean report `object_mismatch` when
-  `checkpoint.treeSize > 0` and `proof.treeSize = 0`; shared
-  `checkpointInclusion` vectors cover `proofTreeSize >= 1` plus `(0, 0)` where
-  all three layers agree on `invalid_shape`) remains outside the Lean model. In
+  `checkpoint.treeSize > 0` and `proof.treeSize = 0`, pinned in
+  [`refusal_tests.rs`](../../packages/core/crates/tearleads-core/src/transparency/refusal_tests.rs)
+  and
+  [`transparencyBoundary.test.ts`](../../packages/crypto/src/keying/transparency/transparencyBoundary.test.ts);
+  shared `checkpointInclusion` vectors cover `proofTreeSize >= 1` plus `(0, 0)`
+  where all three layers agree on `invalid_shape`) remains outside the Lean
+  model. In
   `CheckpointLineage.lean`, absent/falsy `local_checkpoint` (which Rust accepts
   as `Ok(None)`) and non-numeric `current.epoch == None` are likewise outside
   the symbolic model.

@@ -12,10 +12,11 @@ Check-for-check model of the lineage-floor and ancestor non-regression rules in
 `assert_cited_ancestors_do_not_regress`,
 `assert_served_ancestors_descend_from_citations`).
 
-Unbounded walk soundness, completeness, same-epoch fork impossibility, and
-chain-wide transitivity live in `Tearleads/Access/LineageFloorWalkProofs.lean`;
-verifier-level soundness and F1 no-brick preservation live in
-`Tearleads/Access/LineageFloorProofs.lean`.
+Unbounded walk soundness, completeness, same-epoch fork impossibility,
+chain-wide transitivity, served-ancestor historical floor coverage, and F1
+no-brick preservation live in `Tearleads/Access/LineageFloorWalkProofs.lean`;
+cited-ancestor, served-ancestor list, and document lineage-floor verifier
+soundness live in `Tearleads/Access/LineageFloorProofs.lean`.
 -/
 
 namespace Tearleads.Access

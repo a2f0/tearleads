@@ -43,6 +43,12 @@ EOF
 fi
 echo "Running Kani proofs (${installed_version}, pinned ${KANI_VERSION}, timeout ${KANI_HARNESS_TIMEOUT})"
 
+# Use sha2's portable pure-Rust backend when compiling Kani harnesses so
+# x86_64/aarch64 SIMD intrinsics and cpufeatures inline assembly are absent
+# from reachable transparency verifier call graphs.
+RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }--cfg sha2_backend=\"soft\""
+export RUSTFLAGS
+
 exec cargo kani \
   --manifest-path "$PKG_ROOT/Cargo.toml" \
   -p tearleads-fuzz \

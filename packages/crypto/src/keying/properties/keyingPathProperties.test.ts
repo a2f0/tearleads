@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import * as fc from "fast-check";
+import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
 import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
+import { createMoveBody } from "../containerAccess/containerAccessScenario.testFixtures";
 import { assertContainerPathIntegrity } from "../containerAccess/containerParentAuthority";
 import { requireContainerPathUserAccess } from "../containerAccess/containerPathAccess";
 import { fixtureContainerKekMaterialId } from "../containerKek/containerKekMaterial.testFixtures";
@@ -12,6 +14,8 @@ import {
   expectVerificationError,
 } from "../core/verificationError.testFixtures";
 import {
+  computeAccessManifestHash,
+  deriveContainerAccessManifest,
   resolveContainerPathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,
   type VerifiedContainerAccessManifest,
@@ -28,6 +32,44 @@ import {
   buildContainerPath,
   containerPathPlanArb,
 } from "./keyingPathArbitraries.testFixtures";
+
+type ContainerPathPlan = Parameters<typeof buildContainerPath>[0];
+
+function padDeepPathPlan(plan: ContainerPathPlan): ContainerPathPlan {
+  const extraChildren = Array.from(
+    { length: Math.max(0, 4 - plan.children.length) },
+    () => [] as const,
+  );
+  return { ...plan, children: [...plan.children, ...extraChildren] };
+}
+
+async function createVerifiedForeignRoot(
+  containerId: string,
+): Promise<VerifiedContainerAccessManifest> {
+  const pool = await signerPool();
+  const creator = pool[0];
+  if (!creator) throw new Error("signer pool is never empty");
+  const created = await createContainerManifestFixture({
+    containerId,
+    directGrants: [
+      {
+        subjectType: "user",
+        subjectId: creator.userId,
+        accessLevel: "admin",
+      },
+    ],
+    organizationId: "organization-foreign",
+    signer: creator.signing,
+    signerUserId: creator.userId,
+  });
+  const verified = await verifyContainerAccessManifest({
+    manifest: created.manifest,
+    expectedManifestHash: created.manifestHash,
+    event: created.event,
+  });
+  if (!verified.ok) throw verified.error;
+  return verified.value;
+}
 
 function expectMalformedPathRefused(
   path: readonly VerifiedContainerAccessManifest[],
@@ -164,15 +206,10 @@ test("property: signed 3+ node path topology mutations fail closed while benign 
       // Guarantee a 5-node signed path [root, child0, child1, child2, leaf]
       // without discarding runs so parentPath keeps child2 as the cited parent
       // while still having two interior nodes (child0, child1) to swap/skip.
-      const extraChildren = Array.from(
-        { length: Math.max(0, 4 - plan.children.length) },
-        () => [] as const,
+      const fullPath = await buildContainerPath(
+        padDeepPathPlan(plan),
+        "path-mutations",
       );
-      const deepPlan = {
-        ...plan,
-        children: [...plan.children, ...extraChildren],
-      };
-      const fullPath = await buildContainerPath(deepPlan, "path-mutations");
       const [root, child0, child1, child2, leaf] = fullPath;
       if (!root || !child0 || !child1 || !child2 || !leaf) {
         throw new Error("deep path always has five nodes");
@@ -238,26 +275,10 @@ test("property: signed 3+ node path topology mutations fail closed while benign 
       }
 
       // Cross-organization signed root splice fails closed with object_mismatch.
-      const foreignCreated = await createContainerManifestFixture({
-        containerId: "container-cross-org-root",
-        directGrants: [
-          {
-            subjectType: "user",
-            subjectId: creator.userId,
-            accessLevel: "admin",
-          },
-        ],
-        organizationId: "organization-foreign",
-        signer: creator.signing,
-        signerUserId: creator.userId,
-      });
-      const foreignVerified = await verifyContainerAccessManifest({
-        manifest: foreignCreated.manifest,
-        expectedManifestHash: foreignCreated.manifestHash,
-        event: foreignCreated.event,
-      });
-      if (!foreignVerified.ok) throw foreignVerified.error;
-      const crossOrgSplice = [foreignVerified.value, child0, child1, child2];
+      const foreignRoot = await createVerifiedForeignRoot(
+        "container-cross-org-root",
+      );
+      const crossOrgSplice = [foreignRoot, child0, child1, child2];
       expectMalformedPathRefused(
         crossOrgSplice,
         userId,
@@ -326,6 +347,109 @@ test("property: signed 3+ node path topology mutations fail closed while benign 
           userId,
         }),
       ).not.toThrow();
+    }),
+    { numRuns: KEYING_PROPERTY_RUNS },
+  );
+});
+
+test("property: signed 3+ node container.move source and destination path mutations fail closed", async () => {
+  await fc.assert(
+    fc.property(containerPathPlanArb, async (plan) => {
+      const deepPlan = padDeepPathPlan(plan);
+      const sourceFull = await buildContainerPath(deepPlan, "move-source");
+      const destFull = await buildContainerPath(deepPlan, "move-dest");
+      const [sRoot, s0, s1, s2, leaf] = sourceFull;
+      const [dRoot, d0, d1, d2] = destFull;
+      if (!sRoot || !s0 || !s1 || !s2 || !leaf || !dRoot || !d0 || !d1 || !d2) {
+        throw new Error("deep paths always have at least five nodes");
+      }
+      const destParentPath = [dRoot, d0, d1, d2];
+      const pool = await signerPool();
+      const creator = pool[0];
+      if (!creator) throw new Error("signer pool is never empty");
+
+      const moveEpochId = await fixtureContainerKekMaterialId(
+        `${leaf.state.containerId}:move:${leaf.state.epoch + 1}`,
+        leaf.state.containerId,
+        leaf.state.epoch + 10,
+      );
+      const body = createMoveBody(leaf, d2, {
+        containerKeyEpochId: moveEpochId,
+      });
+      const event = await createVerifiedContainerAccessEvent({
+        body,
+        objectId: leaf.state.containerId,
+        organizationId: leaf.state.organizationId,
+        previousManifestHash: leaf.manifestHash,
+        signer: creator.signing,
+        signerUserId: creator.userId,
+      });
+      const movedState = {
+        ...leaf.state,
+        epoch: leaf.state.epoch + 1,
+        eventHash: event.eventHash,
+        previousManifestHash: leaf.manifestHash,
+        parentContainerId: d2.state.containerId,
+        parentManifestHash: d2.manifestHash,
+        containerKeyEpochId: body.containerKeyEpochId,
+        containerKeyPublicKey: body.containerKeyPublicKey,
+      };
+      const manifest = await deriveContainerAccessManifest(movedState);
+      const expectedManifestHash = await computeAccessManifestHash(manifest);
+
+      const verifyMove = (
+        previousContainerPath: readonly VerifiedContainerAccessManifest[],
+        destinationParentContainerPath: readonly VerifiedContainerAccessManifest[],
+      ) =>
+        verifyContainerAccessManifest({
+          event,
+          manifest,
+          expectedManifestHash,
+          previousManifest: leaf,
+          previousContainerPath,
+          destinationParentContainerPath,
+        });
+
+      // Honest twin succeeds.
+      expect((await verifyMove(sourceFull, destParentPath)).ok).toBe(true);
+
+      const foreignRoot = await createVerifiedForeignRoot(
+        "container-move-foreign-root",
+      );
+
+      // Malformed source paths (keeping `leaf` last so topology checks fire).
+      for (const badSource of [
+        [sRoot, s0, s2, leaf],
+        [sRoot, sRoot, s0, s1, s2, leaf],
+        [sRoot, s1, s0, s2, leaf],
+        [s0, s1, s2, leaf],
+      ]) {
+        expectVerificationError(
+          await verifyMove(badSource, destParentPath),
+          "missing_dependency",
+        );
+      }
+      expectVerificationError(
+        await verifyMove([foreignRoot, s0, s1, s2, leaf], destParentPath),
+        "object_mismatch",
+      );
+
+      // Malformed destination paths (keeping `d2` last so topology checks fire).
+      for (const badDest of [
+        [dRoot, d0, d2],
+        [dRoot, dRoot, d0, d1, d2],
+        [dRoot, d1, d0, d2],
+        [d0, d1, d2],
+      ]) {
+        expectVerificationError(
+          await verifyMove(sourceFull, badDest),
+          "missing_dependency",
+        );
+      }
+      expectVerificationError(
+        await verifyMove(sourceFull, [foreignRoot, d0, d1, d2]),
+        "object_mismatch",
+      );
     }),
     { numRuns: KEYING_PROPERTY_RUNS },
   );

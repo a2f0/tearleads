@@ -216,6 +216,29 @@ fn an_empty_tree_includes_nothing() {
 }
 
 #[test]
+fn inclusion_size_mismatch_refuses_zero_proof_size_as_object_mismatch() {
+    let honest = Inclusion::honest(7, 5);
+    let head = honest.head();
+    let leaf_hash = honest.leaf_hash();
+    let zero_size_proof = InclusionProof {
+        tree_size: 0,
+        leaf_index: 0,
+        audit_path: &[],
+    };
+    // Rust and Lean (`inclusionCheckpoint_size_mismatch_refused`) compare
+    // proof.tree_size against checkpoint.tree_size before checking leaf_index
+    // bounds; contrast with TypeScript wire normalization (`transparencyProofs.ts`),
+    // which rejects `proof.treeSize = 0` as `invalid_shape` via `readPositiveInteger`.
+    assert_eq!(
+        refused(verify_inclusion(&leaf_hash, &head, &zero_size_proof)),
+        (
+            RefusalCode::ObjectMismatch,
+            "transparency inclusion proof tree size does not match tree head"
+        )
+    );
+}
+
+#[test]
 fn consistency_shape_refusals_are_checked_in_the_documented_order() {
     let tree = leaves(7);
     let nodes = create_consistency_proof(&tree, 3).unwrap();

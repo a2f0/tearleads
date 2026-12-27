@@ -30,6 +30,9 @@ pub mod kani_proofs_sync;
 /// Direct Kani proof predicates and harnesses for sync lane run/request
 /// scheduling and fail-closed organization sync pause reads.
 pub mod kani_proofs_sync_lanes;
+/// Direct Kani proof predicates and harnesses for transparency verifiers and
+/// hex digest wire normalization (`tearleads-core::transparency`).
+pub mod kani_proofs_transparency;
 
 #[cfg(test)]
 mod attachments;
