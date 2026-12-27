@@ -159,6 +159,7 @@ test("selects native, proof, and infrastructure checks without skipping their de
     "packages/crypto/src/index.ts",
     "packages/test-utils/src/index.ts",
     "scripts/testing/runRustLiveApiParity.ts",
+    "scripts/testing/rustLiveApiSuites.ts",
   ]) {
     expect(ciScopes([path])).toMatchObject({ bindings: true, core: false });
   }

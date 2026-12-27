@@ -87,6 +87,7 @@ export function ciScopes(
             path,
           ) ||
           path === "scripts/testing/runRustLiveApiParity.ts" ||
+          path === "scripts/testing/rustLiveApiSuites.ts" ||
           path === "scripts/lib/installDependencies.sh",
       ),
     native:

@@ -85,7 +85,11 @@ test("one job tests the bindings and the live API on the core that CI built", as
         string,
         {
           needs?: string | string[];
-          steps?: { run?: string; uses?: string }[];
+          steps?: {
+            run?: string;
+            uses?: string;
+            with?: { "shared-key"?: string; "save-if"?: boolean };
+          }[];
           with?: { core_wasm_artifact?: string };
         }
       >;
@@ -95,6 +99,11 @@ test("one job tests the bindings and the live API on the core that CI built", as
   expect(caller?.with?.core_wasm_artifact).toBe("tearleads-core-wasm");
   const { test: job } = (await read("core-bindings.yml")).jobs;
   const steps = (job?.steps ?? []).map(({ run, uses }) => run ?? uses);
+  const rustCache = (job?.steps ?? []).find(({ uses }) =>
+    uses?.startsWith("Swatinem/rust-cache@"),
+  );
+  expect(rustCache?.with?.["shared-key"]).toBe("core-bindings-test");
+  expect(rustCache?.with?.["save-if"]).toBeUndefined();
   const restored = steps.indexOf("./.github/actions/use-core-wasm");
   expect(restored).toBeGreaterThan(-1);
   for (const command of [
