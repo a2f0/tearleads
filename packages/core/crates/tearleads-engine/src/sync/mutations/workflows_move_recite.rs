@@ -165,7 +165,10 @@ pub(in crate::sync) fn plan_best_effort_recite<R: RngPort + ?Sized>(
 }
 
 pub(in crate::sync) const fn is_ignorable_recite_http_error(err: &SyncError) -> bool {
-    matches!(err, SyncError::HttpStatus(http) if matches!(http.status, 400 | 402..=499))
+    matches!(
+        err,
+        SyncError::HttpStatus(http) if matches!(http.status, 400 | 403..=407 | 409..=428 | 430..=499)
+    )
 }
 
 fn map_recite_ack_refusal(err: SyncError) -> SyncError {
