@@ -112,10 +112,10 @@ function stubFixture(parent?: string) {
       cwd: repo.cwd,
       env: {
         ...repo.env,
-        // Lint exports this for its own check:fast; fixtures choose their own.
+        // Lint exports these for its own check:fast; fixtures choose their own.
         CI_DEFER_PROTOCOL_MODELS: "",
         CI_DEFER_SOFT_RESET_TESTS: "",
-        CI_FAST_CHECKS_JOBS: "",
+        CI_FAST_CHECKS_PART: "",
         PATH: `${join(repo.cwd, "bin")}:${PATH}`,
         COMMAND_LOG: log,
         FAILING_COMMAND: failing,
@@ -205,143 +205,44 @@ test("check:fast stops at the first failing check", () => {
   }
 }, 20_000);
 
-test("check:fast runs the exact same check set in parallel after sequential setup", () => {
+test("check:fast workspace and static parts partition the exact full check set", () => {
   const repo = stubFixture();
-  const nonEmpty = () =>
-    readFileSync(repo.log, "utf8").split("\n").filter(Boolean);
-  try {
-    const sequential = repo.run(
-      { CI_DEFER_PROTOCOL_MODELS: "1", CI_DEFER_SOFT_RESET_TESTS: "1" },
-      "",
-      "sh",
-      "scripts/checks/checkFast.sh",
-    );
-    expect(sequential.exitCode, sequential.stderr.toString()).toBe(0);
-    const expected = nonEmpty();
-
+  const runPart = (env: Record<string, string>) => {
     repo.write("commands.log", "");
-    const parallel = repo.run(
-      {
-        CI_DEFER_PROTOCOL_MODELS: "1",
-        CI_DEFER_SOFT_RESET_TESTS: "1",
-        CI_FAST_CHECKS_JOBS: "4",
-      },
-      "",
-      "sh",
-      "scripts/checks/checkFast.sh",
-    );
-    expect(parallel.exitCode, parallel.stderr.toString()).toBe(0);
-    const actual = nonEmpty();
-    // Phase 1 setup steps must finish in order before any Phase 2 check starts.
-    expect(actual.slice(0, 4)).toEqual([
-      "run --cwd packages/app-electrobun prepare:devkit",
-      "run generate:icons",
-      "run lint:biome",
-      "run typecheck:tools",
-    ]);
-    expect(actual.toSorted()).toEqual(expected.toSorted());
-  } finally {
-    rmSync(repo.cwd, { recursive: true, force: true });
-  }
-}, 20_000);
-
-test("check:fast parallel pool stops launching after failure and validates concurrency", () => {
-  const repo = stubFixture();
-  const nonEmpty = () =>
-    readFileSync(repo.log, "utf8").split("\n").filter(Boolean);
+    const result = repo.run(env, "", "sh", "scripts/checks/checkFast.sh");
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return readFileSync(repo.log, "utf8").split("\n").filter(Boolean);
+  };
   try {
-    const failed = repo.run(
-      {
-        CI_DEFER_PROTOCOL_MODELS: "1",
-        CI_DEFER_SOFT_RESET_TESTS: "1",
-        CI_FAST_CHECKS_JOBS: "4",
-      },
-      "run lint:markdown",
-      "sh",
-      "scripts/checks/checkFast.sh",
-    );
-    expect(failed.exitCode).toBe(23);
-    expect(failed.stderr.toString()).toContain("[markdown] failed (exit 23)");
-    expect(nonEmpty()).not.toContain("run lint:diagrams");
+    for (const extra of [
+      {},
+      { CI_DEFER_PROTOCOL_MODELS: "1", CI_DEFER_SOFT_RESET_TESTS: "1" },
+    ]) {
+      const all = runPart(extra);
+      const workspace = runPart({ ...extra, CI_FAST_CHECKS_PART: "workspace" });
+      const staticPart = runPart({ ...extra, CI_FAST_CHECKS_PART: "static" });
+      expect(workspace.length).toBeGreaterThan(0);
+      expect(staticPart.length).toBeGreaterThan(0);
+      // Both parts are disjoint and together match check:fast in exact order.
+      expect([...workspace, ...staticPart]).toEqual(all);
+      const overlap = workspace.filter((cmd) => staticPart.includes(cmd));
+      expect(overlap).toEqual([]);
+    }
 
-    for (const invalid of ["0", "01", "two"]) {
+    for (const invalid of ["0", "1", "unknown"]) {
       repo.write("commands.log", "");
       const rejected = repo.run(
-        { CI_FAST_CHECKS_JOBS: invalid },
+        { CI_FAST_CHECKS_PART: invalid },
         "",
         "sh",
         "scripts/checks/checkFast.sh",
       );
       expect(rejected.exitCode, invalid).toBe(1);
       expect(rejected.stderr.toString(), invalid).toContain(
-        "CI_FAST_CHECKS_JOBS must be a positive integer.",
+        "CI_FAST_CHECKS_PART must be 'all', 'workspace', or 'static'.",
       );
-      expect(nonEmpty(), invalid).toEqual([]);
+      expect(readFileSync(repo.log, "utf8").trim(), invalid).toBe("");
     }
-  } finally {
-    rmSync(repo.cwd, { recursive: true, force: true });
-  }
-}, 20_000);
-
-test("check:fast parallel pool cleans up children and temp dir on SIGTERM", async () => {
-  const repo = stubFixture();
-  const childPidFile = join(repo.cwd, "hang.pid");
-  const poolTmp = join(repo.cwd, "pool-tmp");
-  mkdirSync(poolTmp);
-  try {
-    repo.write(
-      "bin/bun",
-      "#!/bin/sh\n" +
-        'if [ "$*" = "run test:static-analysis" ]; then\n' +
-        "  sleep 30 &\n" +
-        "  pid=$!\n" +
-        '  trap \'kill -TERM "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; exit 143\' TERM INT HUP\n' +
-        '  printf "%s\\n" "$pid" > "$HANG_PID_FILE.tmp"\n' +
-        '  mv "$HANG_PID_FILE.tmp" "$HANG_PID_FILE"\n' +
-        '  wait "$pid"\n' +
-        "fi\n",
-    );
-    chmodSync(join(repo.cwd, "bin/bun"), 0o755);
-    const { PATH = "" } = process.env;
-    const child = Bun.spawn(["sh", "scripts/checks/checkFast.sh"], {
-      cwd: repo.cwd,
-      env: {
-        ...repo.env,
-        CI_DEFER_PROTOCOL_MODELS: "1",
-        CI_DEFER_SOFT_RESET_TESTS: "1",
-        CI_FAST_CHECKS_JOBS: "2",
-        HANG_PID_FILE: childPidFile,
-        TMPDIR: poolTmp,
-        PATH: `${join(repo.cwd, "bin")}:${PATH}`,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const deadline = Date.now() + 5000;
-    let pidText = "";
-    while (!pidText && Date.now() < deadline) {
-      try {
-        pidText = readFileSync(childPidFile, "utf8").trim();
-      } catch {
-        await Bun.sleep(20);
-      }
-    }
-    const hangPid = Number(pidText);
-    expect(Number.isInteger(hangPid) && hangPid > 0).toBe(true);
-    child.kill("SIGTERM");
-    expect(await child.exited).toBe(143);
-    let alive = true;
-    for (let i = 0; i < 50 && alive; i++) {
-      try {
-        process.kill(hangPid, 0);
-        await Bun.sleep(20);
-      } catch {
-        alive = false;
-      }
-    }
-    expect(alive).toBe(false);
-    const leftover = [...new Bun.Glob("fast-checks.*").scanSync(poolTmp)];
-    expect(leftover).toEqual([]);
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }

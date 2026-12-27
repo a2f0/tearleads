@@ -14,12 +14,13 @@ fixture](audits/test-optimization.md#balance-shards-by-measured-time) runs
 
 ## CI and the push gate
 
-[CI's](ci-merge-gate.md) `Lint` job runs `check:fast`, the check list in
-[`scripts/checks/fastChecks.sh`](../../scripts/checks/fastChecks.sh) (`Lint`
-sets `CI_FAST_CHECKS_JOBS=4`; local runs default to `1`). Add workspace-writing
-setup checks (generated config, icons, `dist/`) to sequential Phase 1, and
-read-only or temp-dir checks to parallel Phase 2. `Lint` defers TLC passes to
-`Protocol models (...)` and soft-reset fixtures to `Build and test`.
+[CI's](ci-merge-gate.md) `Lint` and
+[`lint-static`](../../.github/workflows/lint-static.yml) split `check:fast`
+([`scripts/checks/fastChecks.sh`](../../scripts/checks/fastChecks.sh)) via
+`CI_FAST_CHECKS_PART` (`workspace` in `Lint`; `static` in `lint-static`, which
+starts without `core-wasm`, Node, Ruby, or `oasdiff`). Add tool-dependent checks
+to `workspace` and standalone ones to `static`. CI defers TLC to `Protocol
+models (...)` and soft-reset fixtures to `Build and test`.
 
 The pre-push hook is agent-tool's push gate. The tracked
 [`pre-push`](../../scripts/git/hooks/pre-push) is the exact output of

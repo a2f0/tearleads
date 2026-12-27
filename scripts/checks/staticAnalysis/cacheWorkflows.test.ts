@@ -19,6 +19,8 @@ interface Workflow {
   jobs: Record<
     string,
     {
+      if?: string;
+      needs?: string | string[];
       uses?: string;
       with?: { force?: boolean | string };
       steps?: {
@@ -32,7 +34,7 @@ interface Workflow {
           CI_TURBO_PROTOCOL_CACHE?: string;
           CI_DEFER_PROTOCOL_MODELS?: string;
           CI_DEFER_SOFT_RESET_TESTS?: string;
-          CI_FAST_CHECKS_JOBS?: string;
+          CI_FAST_CHECKS_PART?: string;
         };
       }[];
       strategy?: { matrix?: { include?: { check?: string }[] } };
@@ -117,10 +119,24 @@ test("the soft-reset tests that Lint leaves out run in the required build job", 
   expect(step?.if).toBeUndefined();
 });
 
-test("Lint runs read-only fast checks across four parallel workers", async () => {
-  const { lint } = (await workflow("ci")).jobs;
-  const fast = lint?.steps?.find(({ run }) => run === "bun run check:fast");
-  expect(fast?.env?.CI_FAST_CHECKS_JOBS).toBe("4");
+test("CI splits check:fast across Lint (workspace) and lint-static (static)", async () => {
+  const { lint, "lint-static": caller } = (await workflow("ci")).jobs;
+  expect(lint?.if).toBeUndefined();
+  expect(caller?.if).toBeUndefined();
+  expect(caller?.needs).toBeUndefined();
+  expect(caller?.uses).toBe("./.github/workflows/lint-static.yml");
+  const { static: lintStatic } = (await workflow("lint-static")).jobs;
+  expect(lintStatic?.if).toBeUndefined();
+  const workspaceStep = lint?.steps?.find(
+    ({ run }) => run === "bun run check:fast",
+  );
+  const staticStep = lintStatic?.steps?.find(
+    ({ run }) => run === "bun run check:fast",
+  );
+  expect(workspaceStep?.env?.CI_FAST_CHECKS_PART).toBe("workspace");
+  expect(staticStep?.env?.CI_FAST_CHECKS_PART).toBe("static");
+  expect(staticStep?.env?.CI_DEFER_PROTOCOL_MODELS).toBe("1");
+  expect(staticStep?.env?.CI_DEFER_SOFT_RESET_TESTS).toBe("1");
 });
 
 test("every Turbo cache server lets the OS assign its port", async () => {
