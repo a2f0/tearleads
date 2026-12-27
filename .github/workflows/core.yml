@@ -37,6 +37,9 @@ jobs:
           - name: Test Rust engine
             cache: core-test-engine
             run: bun run --cwd packages/core test:rust:engine
+          - name: Test Rust engine-wasm
+            cache: core-test-engine-wasm
+            run: bun run --cwd packages/core test:rust:engine-wasm
           - name: Test other Rust crates
             cache: core-test
             run: bun run --cwd packages/core test:rust:others
@@ -44,6 +47,10 @@ jobs:
             cache: core-test-engine
             restore-only: true
             run: bun run --cwd packages/core check:oss-billing engine-tests
+          - name: Test engine-wasm without billing
+            cache: core-test-engine-wasm
+            restore-only: true
+            run: bun run --cwd packages/core check:oss-billing engine-wasm-tests
           - name: Test other crates without billing
             cache: core-test
             restore-only: true

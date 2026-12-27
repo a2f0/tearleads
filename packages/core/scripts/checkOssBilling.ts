@@ -17,8 +17,10 @@ export const OSS_CRATES = [
   "tearleads-sim",
   "tearleads-fuzz",
 ];
-/** Its tests take as long as those of all the others, so CI runs them apart. */
+/** Their tests dominate the workspace suite, so CI runs each apart. */
 const ENGINE_CRATE = "tearleads-engine";
+const ENGINE_WASM_CRATE = "tearleads-engine-wasm";
+const SPLIT_CRATES = new Set([ENGINE_CRATE, ENGINE_WASM_CRATE]);
 
 export interface ForbiddenOssMatch {
   readonly offset: number;
@@ -191,12 +193,13 @@ function checkArtifacts(pkgRoot: string): void {
 /** The parts that CI runs side by side. Together they are the whole check. */
 const PARTS = new Map<string, (pkgRoot: string) => void>([
   ["engine-tests", (pkgRoot) => testCrates(pkgRoot, [ENGINE_CRATE])],
+  ["engine-wasm-tests", (pkgRoot) => testCrates(pkgRoot, [ENGINE_WASM_CRATE])],
   [
     "other-tests",
     (pkgRoot) =>
       testCrates(
         pkgRoot,
-        OSS_CRATES.filter((name) => name !== ENGINE_CRATE),
+        OSS_CRATES.filter((name) => !SPLIT_CRATES.has(name)),
       ),
   ],
   ["artifacts", checkArtifacts],

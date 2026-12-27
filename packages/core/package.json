@@ -61,7 +61,8 @@
     "test:sim": "cargo test -p tearleads-sim",
     "test:rust": "cargo test --workspace && cargo test -p tearleads-wasm --features page-only",
     "test:rust:engine": "cargo test -p tearleads-engine",
-    "test:rust:others": "cargo test --workspace --exclude tearleads-engine && cargo test -p tearleads-wasm --features page-only",
+    "test:rust:engine-wasm": "cargo test -p tearleads-engine-wasm",
+    "test:rust:others": "cargo test --workspace --exclude tearleads-engine --exclude tearleads-engine-wasm && cargo test -p tearleads-wasm --features page-only",
     "test:ts": "bun test src scripts",
     "test:all": "bun run test:rust && bun run build && bun run test:ts"
   },

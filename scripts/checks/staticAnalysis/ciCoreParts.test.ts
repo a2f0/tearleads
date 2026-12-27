@@ -46,13 +46,14 @@ test("the parts of the core workflow together test every crate", async () => {
   const { scripts } = (await Bun.file(
     `${repoRoot}/packages/core/package.json`,
   ).json()) as { scripts: Record<string, string> };
-  // One part leaves out exactly what another one runs.
+  // One part leaves out exactly what the split parts run.
   expect(scripts).toMatchObject({
     "test:rust":
       "cargo test --workspace && cargo test -p tearleads-wasm --features page-only",
     "test:rust:engine": "cargo test -p tearleads-engine",
+    "test:rust:engine-wasm": "cargo test -p tearleads-engine-wasm",
     "test:rust:others":
-      "cargo test --workspace --exclude tearleads-engine && cargo test -p tearleads-wasm --features page-only",
+      "cargo test --workspace --exclude tearleads-engine --exclude tearleads-engine-wasm && cargo test -p tearleads-wasm --features page-only",
   });
   for (const script of [
     "lint:rust",
@@ -62,8 +63,10 @@ test("the parts of the core workflow together test every crate", async () => {
     "check:oss-proto",
     "lint:native-abi:fresh",
     "test:rust:engine",
+    "test:rust:engine-wasm",
     "test:rust:others",
     "check:oss-billing engine-tests",
+    "check:oss-billing engine-wasm-tests",
     "check:oss-billing other-tests",
     "check:oss-billing artifacts",
   ]) {
