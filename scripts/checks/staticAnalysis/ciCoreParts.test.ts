@@ -6,8 +6,13 @@ const repoRoot = resolve(import.meta.dir, "../../..");
 
 interface CorePart {
   cache: string;
+  components?: string;
+  "install-deps"?: boolean;
+  mise?: string;
+  name: string;
   "restore-only"?: boolean;
   run: string;
+  targets?: string;
 }
 
 async function coreParts(): Promise<CorePart[]> {
@@ -37,6 +42,30 @@ test("one part of the core workflow saves each cache", async () => {
   expect(saved.map(({ cache }) => cache).sort()).toEqual(
     [...new Set(parts.map(({ cache }) => cache))].sort(),
   );
+});
+
+test("only lint and WASM core parts install extra toolchains or JS dependencies", async () => {
+  const parts = await coreParts();
+  for (const part of parts) {
+    if (part.name === "Lint Rust and Protobuf") {
+      expect(part.mise).toBe(
+        "bun rust aqua:bufbuild/buf aqua:EmbarkStudios/cargo-deny",
+      );
+      expect(part.targets).toBe("wasm32-unknown-unknown wasm32-wasip1");
+      expect(part.components).toBe("clippy rustfmt");
+      expect(part["install-deps"]).toBe(true);
+    } else if (part.name === "Build and scan WASM without billing") {
+      expect(part.mise).toBe("bun rust aqua:WebAssembly/binaryen");
+      expect(part.targets).toBe("wasm32-unknown-unknown wasm32-wasip1");
+      expect(part.components).toBeUndefined();
+      expect(part["install-deps"]).toBeUndefined();
+    } else {
+      expect(part.mise, part.name).toBeUndefined();
+      expect(part.targets, part.name).toBeUndefined();
+      expect(part.components, part.name).toBeUndefined();
+      expect(part["install-deps"], part.name).toBeUndefined();
+    }
+  }
 });
 
 test("the parts of the core workflow together test every crate", async () => {

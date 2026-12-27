@@ -29,6 +29,10 @@ jobs:
         include:
           - name: Lint Rust and Protobuf
             cache: core-lint
+            mise: bun rust aqua:bufbuild/buf aqua:EmbarkStudios/cargo-deny
+            targets: wasm32-unknown-unknown wasm32-wasip1
+            components: clippy rustfmt
+            install-deps: true
             run: |
               bun run --cwd packages/core lint:rust
               bun run --cwd packages/core lint:rust:deny
@@ -74,6 +78,8 @@ jobs:
             run: bun run --cwd packages/core check:oss-billing other-tests
           - name: Build and scan WASM without billing
             cache: core-build-oss-wasm
+            mise: bun rust aqua:WebAssembly/binaryen
+            targets: wasm32-unknown-unknown wasm32-wasip1
             run: bun run --cwd packages/core check:oss-billing wasm-artifacts
           - name: Build and scan native without billing
             cache: core-build-oss-native
@@ -86,17 +92,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Rust, WASM, and Protobuf tooling
+      - name: Set up Rust and tooling
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: 2026.12.16
-          install_args: bun rust aqua:WebAssembly/binaryen aqua:bufbuild/buf aqua:EmbarkStudios/cargo-deny
+          install_args: ${{ matrix.mise || 'bun rust' }}
           cache: true
 
-      - name: Ensure Rust toolchain targets and components
+      - name: Ensure Rust targets
+        if: matrix.targets
+        env:
+          RUST_TARGETS: ${{ matrix.targets }}
         run: |
-          rustup target add wasm32-unknown-unknown wasm32-wasip1
-          rustup component add clippy rustfmt
+          # shellcheck disable=SC2086
+          rustup target add $RUST_TARGETS
+
+      - name: Ensure Rust lint components
+        if: matrix.components
+        env:
+          RUST_COMPONENTS: ${{ matrix.components }}
+        run: |
+          # shellcheck disable=SC2086
+          rustup component add $RUST_COMPONENTS
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -107,6 +124,7 @@ jobs:
           cache-bin: false
 
       - name: Install dependencies
+        if: matrix.install-deps
         run: sh scripts/lib/installDependencies.sh
 
       - name: ${{ matrix.name }}
