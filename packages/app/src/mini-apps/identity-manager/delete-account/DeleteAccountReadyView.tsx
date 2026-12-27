@@ -1,5 +1,5 @@
 import type { AccountDeletionStatus } from "@tearleads/client-sdk/engine-workflows";
-import { useId } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   MiniAppButton,
   MiniAppCheckbox,
@@ -7,9 +7,85 @@ import {
   MiniAppStatus,
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
+import { useLog } from "../../../providers/logging/LogProvider";
+import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { isSafeHttpsUrl } from "../../../utils/safeHttpsUrl";
 import { useOptionalMiniAppBusActions } from "../../shared/bus/bus";
 import { compactIdentifier } from "../sessions/IdentityManagerSessionDisplay";
+import {
+  loadNativeManagementUrl,
+  resolveNativeSubscriptionManagementFallbackUrl,
+} from "./deleteAccountErrors";
 import { canProceedWithAccountDeletion } from "./deleteAccountMachine";
+
+function useNativeSubscriptionManagement(input: {
+  readonly deletionStatus: AccountDeletionStatus;
+  readonly onNativeClosed: () => void;
+}) {
+  const { deletionStatus, onNativeClosed } = input;
+  const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
+  const hostConfig = useOptionalAppHostConfig();
+  const { logError } = useLog();
+  const mountedRef = useRef(true);
+  const [managementUrl, setManagementUrl] = useState<string | null>(null);
+  const [managementError, setManagementError] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!deletionStatus.personalBilling.hasActiveNativeSubscription) {
+      setManagementUrl(null);
+      setManagementError(null);
+      return;
+    }
+    let cancelled = false;
+    setManagementUrl(resolveNativeSubscriptionManagementFallbackUrl());
+    void loadNativeManagementUrl({
+      defaultOrganizationId: deletionStatus.defaultOrganizationId,
+      engineClient,
+      tearleads,
+    }).then((resolved) => {
+      if (!cancelled) setManagementUrl(resolved);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [deletionStatus, engineClient, tearleads]);
+
+  const openManageSubscription = useCallback(() => {
+    if (!managementUrl || !isSafeHttpsUrl(managementUrl)) return;
+    setManagementError(null);
+    if (!hostConfig?.openSubscriptionManagement) {
+      window.open(managementUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+    void hostConfig.openSubscriptionManagement(managementUrl).then(
+      (outcome) => {
+        if (outcome === "native-closed" && mountedRef.current) {
+          onNativeClosed();
+        }
+      },
+      (error: unknown) => {
+        logError("Failed to open subscription management", error);
+        if (mountedRef.current) {
+          setManagementError(
+            "Could not open subscription management. Open your store subscription settings directly.",
+          );
+        }
+      },
+    );
+  }, [hostConfig, logError, managementUrl, onNativeClosed]);
+
+  return { managementError, managementUrl, openManageSubscription };
+}
 
 function formatBillingEndDate(iso: string | null): string | null {
   if (!iso) {
@@ -94,19 +170,20 @@ function BlockingOrganizationsNotice({
 function BillingNotices({
   acknowledgedNativeSubscription,
   deletionStatus,
-  managementError,
-  managementUrl,
-  onOpenManageSubscription,
+  onRefresh,
   onToggleNativeAcknowledgement,
 }: {
   readonly acknowledgedNativeSubscription: boolean;
   readonly deletionStatus: AccountDeletionStatus;
-  readonly managementError: string | null;
-  readonly managementUrl: string | null;
-  readonly onOpenManageSubscription: () => void;
+  readonly onRefresh: () => void;
   readonly onToggleNativeAcknowledgement: (acknowledged: boolean) => void;
 }) {
   const checkboxId = useId();
+  const { managementError, managementUrl, openManageSubscription } =
+    useNativeSubscriptionManagement({
+      deletionStatus,
+      onNativeClosed: onRefresh,
+    });
   const { personalBilling } = deletionStatus;
   const periodEnd = formatBillingEndDate(personalBilling.currentPeriodEndsAt);
 
@@ -135,7 +212,7 @@ function BillingNotices({
           <MiniAppNoticeBanner
             actions={
               managementUrl ? (
-                <MiniAppButton onClick={onOpenManageSubscription} type="button">
+                <MiniAppButton onClick={openManageSubscription} type="button">
                   Manage subscription
                 </MiniAppButton>
               ) : undefined
@@ -172,20 +249,14 @@ export function DeleteAccountReadyView({
   acknowledgedNativeSubscription,
   actionError,
   deletionStatus,
-  managementError,
-  managementUrl,
   onOpenConfirmation,
-  onOpenManageSubscription,
   onRefresh,
   onToggleNativeAcknowledgement,
 }: {
   readonly acknowledgedNativeSubscription: boolean;
   readonly actionError: string | null;
   readonly deletionStatus: AccountDeletionStatus;
-  readonly managementError: string | null;
-  readonly managementUrl: string | null;
   readonly onOpenConfirmation: () => void;
-  readonly onOpenManageSubscription: () => void;
   readonly onRefresh: () => void;
   readonly onToggleNativeAcknowledgement: (acknowledged: boolean) => void;
 }) {
@@ -222,9 +293,7 @@ export function DeleteAccountReadyView({
       <BillingNotices
         acknowledgedNativeSubscription={acknowledgedNativeSubscription}
         deletionStatus={deletionStatus}
-        managementError={managementError}
-        managementUrl={managementUrl}
-        onOpenManageSubscription={onOpenManageSubscription}
+        onRefresh={onRefresh}
         onToggleNativeAcknowledgement={onToggleNativeAcknowledgement}
       />
 

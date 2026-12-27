@@ -8,15 +8,21 @@ import type {
  * local/native cleanup.
  *
  * Every async phase carries a monotonic `requestId` so a stale response from a
- * superseded request cannot overwrite a newer state. Once server deletion
- * completes (`cleaning-local` -> `local-cleanup-failed` | `deleted`), the flow
- * stays mounted and ignores `signed-out` transitions triggered by the deletion
- * itself, so local wipe can retry cleanly without re-calling `DELETE /auth/account`
- * and the user sees a clear permanent-deletion receipt rather than a sign-in prompt.
+ * superseded request cannot overwrite a newer state. Ambiguous deletion errors
+ * (dropped connection / revoked session before response) enter `outcome-unknown`
+ * rather than falsely telling the user their account was not deleted. Once
+ * deletion is confirmed (`cleaning-local` -> `local-cleanup-failed` | `deleted`),
+ * `signed-out` is ignored so local cleanup can retry without re-calling
+ * `DELETE /auth/account`, while `deleting` records any concurrent sign-out and
+ * replays it if a definite server refusal arrives.
  */
 export type DeleteAccountState =
   | { readonly status: "signed-out" }
-  | { readonly requestId: number; readonly status: "loading-status" }
+  | {
+      readonly pendingActionError: string | null;
+      readonly requestId: number;
+      readonly status: "loading-status";
+    }
   | { readonly message: string; readonly status: "load-error" }
   | {
       readonly acknowledgedNativeSubscription: boolean;
@@ -29,23 +35,28 @@ export type DeleteAccountState =
       readonly acknowledgedNativeSubscription: boolean;
       readonly deletionStatus: AccountDeletionStatus;
       readonly requestId: number;
+      readonly signedOutDuringDelete: boolean;
       readonly signingFingerprint: string;
       readonly status: "deleting";
-      readonly wasLastIdentity: boolean;
+    }
+  | {
+      readonly checkingRequestId: number | null;
+      readonly deletionStatus: AccountDeletionStatus;
+      readonly message: string;
+      readonly signingFingerprint: string;
+      readonly status: "outcome-unknown";
     }
   | {
       readonly requestId: number;
       readonly result: DeleteAccountResult;
       readonly signingFingerprint: string;
       readonly status: "cleaning-local";
-      readonly wasLastIdentity: boolean;
     }
   | {
       readonly message: string;
       readonly result: DeleteAccountResult;
       readonly signingFingerprint: string;
       readonly status: "local-cleanup-failed";
-      readonly wasLastIdentity: boolean;
     }
   | {
       readonly result: DeleteAccountResult;
@@ -56,7 +67,11 @@ export type DeleteAccountState =
 
 export type DeleteAccountEvent =
   | { readonly type: "signed-out" }
-  | { readonly requestId: number; readonly type: "load-started" }
+  | {
+      readonly pendingActionError?: string | null | undefined;
+      readonly requestId: number;
+      readonly type: "load-started";
+    }
   | {
       readonly deletionStatus: AccountDeletionStatus;
       readonly requestId: number;
@@ -77,24 +92,47 @@ export type DeleteAccountEvent =
       readonly requestId: number;
       readonly signingFingerprint: string;
       readonly type: "delete-started";
-      readonly wasLastIdentity: boolean;
     }
   | {
       readonly keepConfirmationOpen: boolean;
       readonly message: string;
       readonly requestId: number;
       readonly requireTwoFactor?: boolean | undefined;
+      readonly signedOut?: boolean | undefined;
       readonly type: "delete-failed";
+    }
+  | {
+      readonly message: string;
+      readonly requestId: number;
+      readonly type: "delete-outcome-unknown";
     }
   | {
       readonly requestId: number;
       readonly result: DeleteAccountResult;
       readonly type: "delete-succeeded";
     }
+  | { readonly requestId: number; readonly type: "check-outcome-started" }
+  | {
+      readonly requestId: number;
+      readonly result: DeleteAccountResult;
+      readonly type: "check-outcome-confirmed-deleted";
+    }
+  | {
+      readonly message: string;
+      readonly reloadRequestId: number | null;
+      readonly requestId: number;
+      readonly type: "check-outcome-still-alive";
+    }
+  | {
+      readonly message: string;
+      readonly requestId: number;
+      readonly type: "check-outcome-inconclusive";
+    }
   | {
       readonly requestId: number;
       readonly type: "local-cleanup-succeeded";
       readonly warnings: readonly string[];
+      readonly wasLastIdentity: boolean;
     }
   | {
       readonly message: string;
@@ -121,22 +159,15 @@ export function canProceedWithAccountDeletion(
   );
 }
 
-export function isDeleteAccountBusy(state: DeleteAccountState): boolean {
-  return state.status === "deleting" || state.status === "cleaning-local";
-}
-
-function isProtectedFromSignOut(state: DeleteAccountState): boolean {
+/**
+ * True whenever identity switching, creation, or logout must be blocked so a
+ * pending deletion, outcome verification, or local cleanup cannot collide with
+ * another live identity on this device.
+ */
+export function isDeleteAccountLocked(state: DeleteAccountState): boolean {
   return (
     state.status === "deleting" ||
-    state.status === "cleaning-local" ||
-    state.status === "local-cleanup-failed" ||
-    state.status === "deleted"
-  );
-}
-
-function isProtectedFromLoad(state: DeleteAccountState): boolean {
-  return (
-    state.status === "deleting" ||
+    state.status === "outcome-unknown" ||
     state.status === "cleaning-local" ||
     state.status === "local-cleanup-failed"
   );
@@ -150,6 +181,23 @@ function matchesRequest<
   requestId: number,
 ): state is Extract<DeleteAccountState, { status: S }> {
   return state.status === status && state.requestId === requestId;
+}
+
+function transitionSignedOut(state: DeleteAccountState): DeleteAccountState {
+  if (state.status === "deleting") {
+    return state.signedOutDuringDelete
+      ? state
+      : { ...state, signedOutDuringDelete: true };
+  }
+  if (
+    state.status === "outcome-unknown" ||
+    state.status === "cleaning-local" ||
+    state.status === "local-cleanup-failed" ||
+    state.status === "deleted"
+  ) {
+    return state;
+  }
+  return INITIAL_DELETE_ACCOUNT_STATE;
 }
 
 function transitionLoadSettlement(
@@ -167,18 +215,42 @@ function transitionLoadSettlement(
   }
   return {
     acknowledgedNativeSubscription: false,
-    actionError: null,
+    actionError: state.pendingActionError,
     confirmationOpen: false,
     deletionStatus: event.deletionStatus,
     status: "ready",
   };
 }
 
-function transitionOpenConfirmation(
+function transitionReadyCommand(
   state: DeleteAccountState,
+  event: Extract<
+    DeleteAccountEvent,
+    {
+      type:
+        | "close-confirmation"
+        | "delete-started"
+        | "open-confirmation"
+        | "toggle-native-acknowledgement";
+    }
+  >,
 ): DeleteAccountState {
+  if (state.status !== "ready") {
+    return state;
+  }
+  if (event.type === "toggle-native-acknowledgement") {
+    return {
+      ...state,
+      acknowledgedNativeSubscription: event.acknowledged,
+      actionError: null,
+    };
+  }
+  if (event.type === "close-confirmation") {
+    return state.confirmationOpen
+      ? { ...state, actionError: null, confirmationOpen: false }
+      : state;
+  }
   if (
-    state.status !== "ready" ||
     !canProceedWithAccountDeletion(
       state.deletionStatus,
       state.acknowledgedNativeSubscription,
@@ -186,30 +258,19 @@ function transitionOpenConfirmation(
   ) {
     return state;
   }
-  return { ...state, actionError: null, confirmationOpen: true };
-}
-
-function transitionDeleteStarted(
-  state: DeleteAccountState,
-  event: Extract<DeleteAccountEvent, { type: "delete-started" }>,
-): DeleteAccountState {
-  if (
-    state.status !== "ready" ||
-    !state.confirmationOpen ||
-    !canProceedWithAccountDeletion(
-      state.deletionStatus,
-      state.acknowledgedNativeSubscription,
-    )
-  ) {
+  if (event.type === "open-confirmation") {
+    return { ...state, actionError: null, confirmationOpen: true };
+  }
+  if (!state.confirmationOpen) {
     return state;
   }
   return {
     acknowledgedNativeSubscription: state.acknowledgedNativeSubscription,
     deletionStatus: state.deletionStatus,
     requestId: event.requestId,
+    signedOutDuringDelete: false,
     signingFingerprint: event.signingFingerprint,
     status: "deleting",
-    wasLastIdentity: event.wasLastIdentity,
   };
 }
 
@@ -217,13 +278,27 @@ function transitionDeleteSettlement(
   state: DeleteAccountState,
   event: Extract<
     DeleteAccountEvent,
-    { type: "delete-failed" | "delete-succeeded" }
+    {
+      type: "delete-failed" | "delete-outcome-unknown" | "delete-succeeded";
+    }
   >,
 ): DeleteAccountState {
   if (!matchesRequest(state, "deleting", event.requestId)) {
     return state;
   }
+  if (event.type === "delete-outcome-unknown") {
+    return {
+      checkingRequestId: null,
+      deletionStatus: state.deletionStatus,
+      message: event.message,
+      signingFingerprint: state.signingFingerprint,
+      status: "outcome-unknown",
+    };
+  }
   if (event.type === "delete-failed") {
+    if (state.signedOutDuringDelete || event.signedOut) {
+      return INITIAL_DELETE_ACCOUNT_STATE;
+    }
     return {
       acknowledgedNativeSubscription: state.acknowledgedNativeSubscription,
       actionError: event.message,
@@ -239,7 +314,54 @@ function transitionDeleteSettlement(
     result: event.result,
     signingFingerprint: state.signingFingerprint,
     status: "cleaning-local",
-    wasLastIdentity: state.wasLastIdentity,
+  };
+}
+
+function transitionOutcomeCheck(
+  state: DeleteAccountState,
+  event: Extract<
+    DeleteAccountEvent,
+    {
+      type:
+        | "check-outcome-confirmed-deleted"
+        | "check-outcome-inconclusive"
+        | "check-outcome-started"
+        | "check-outcome-still-alive";
+    }
+  >,
+): DeleteAccountState {
+  if (state.status !== "outcome-unknown") {
+    return state;
+  }
+  if (event.type === "check-outcome-started") {
+    return state.checkingRequestId === null
+      ? { ...state, checkingRequestId: event.requestId }
+      : state;
+  }
+  if (state.checkingRequestId !== event.requestId) {
+    return state;
+  }
+  if (event.type === "check-outcome-confirmed-deleted") {
+    return {
+      requestId: event.requestId,
+      result: event.result,
+      signingFingerprint: state.signingFingerprint,
+      status: "cleaning-local",
+    };
+  }
+  if (event.type === "check-outcome-still-alive") {
+    return event.reloadRequestId === null
+      ? INITIAL_DELETE_ACCOUNT_STATE
+      : {
+          pendingActionError: event.message,
+          requestId: event.reloadRequestId,
+          status: "loading-status",
+        };
+  }
+  return {
+    ...state,
+    checkingRequestId: null,
+    message: event.message,
   };
 }
 
@@ -259,14 +381,13 @@ function transitionLocalCleanupSettlement(
       result: state.result,
       signingFingerprint: state.signingFingerprint,
       status: "local-cleanup-failed",
-      wasLastIdentity: state.wasLastIdentity,
     };
   }
   return {
     result: state.result,
     status: "deleted",
     warnings: event.warnings,
-    wasLastIdentity: state.wasLastIdentity,
+    wasLastIdentity: event.wasLastIdentity,
   };
 }
 
@@ -280,35 +401,32 @@ export function transitionDeleteAccount(
 ): DeleteAccountState {
   switch (event.type) {
     case "signed-out":
-      return isProtectedFromSignOut(state)
-        ? state
-        : INITIAL_DELETE_ACCOUNT_STATE;
+      return transitionSignedOut(state);
     case "load-started":
-      return isProtectedFromLoad(state)
+      return isDeleteAccountLocked(state)
         ? state
-        : { requestId: event.requestId, status: "loading-status" };
+        : {
+            pendingActionError: event.pendingActionError ?? null,
+            requestId: event.requestId,
+            status: "loading-status",
+          };
     case "load-succeeded":
     case "load-failed":
       return transitionLoadSettlement(state, event);
     case "toggle-native-acknowledgement":
-      return state.status === "ready"
-        ? {
-            ...state,
-            acknowledgedNativeSubscription: event.acknowledged,
-            actionError: null,
-          }
-        : state;
     case "open-confirmation":
-      return transitionOpenConfirmation(state);
     case "close-confirmation":
-      return state.status === "ready" && state.confirmationOpen
-        ? { ...state, actionError: null, confirmationOpen: false }
-        : state;
     case "delete-started":
-      return transitionDeleteStarted(state, event);
+      return transitionReadyCommand(state, event);
     case "delete-failed":
+    case "delete-outcome-unknown":
     case "delete-succeeded":
       return transitionDeleteSettlement(state, event);
+    case "check-outcome-started":
+    case "check-outcome-confirmed-deleted":
+    case "check-outcome-still-alive":
+    case "check-outcome-inconclusive":
+      return transitionOutcomeCheck(state, event);
     case "local-cleanup-succeeded":
     case "local-cleanup-failed":
       return transitionLocalCleanupSettlement(state, event);
@@ -319,7 +437,6 @@ export function transitionDeleteAccount(
             result: state.result,
             signingFingerprint: state.signingFingerprint,
             status: "cleaning-local",
-            wasLastIdentity: state.wasLastIdentity,
           }
         : state;
     case "reset":

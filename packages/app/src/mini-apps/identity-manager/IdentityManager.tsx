@@ -216,7 +216,7 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
   useIdentityManagerSidebarPanel({ setView: route.setView, view });
   useIdentityManagerLogoutAction({
     disabled:
-      deleteAccount.busy ||
+      deleteAccount.locked ||
       model.identity.identityTransitionInFlight ||
       identityMutations.identityBusy !== null ||
       sessionMutations.mutatingSessionId !== null,
@@ -228,7 +228,7 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
     <MiniAppRoot className="identity-manager">
       <IdentitySwitcher
         switcher={
-          deleteAccount.busy
+          deleteAccount.locked
             ? { ...identitySwitcher, busy: true }
             : identitySwitcher
         }

@@ -153,11 +153,14 @@ test("Delete Account gates native subscriptions behind acknowledgement and opens
       expect(statusCalls).toBeGreaterThanOrEqual(2);
     });
 
-    const checkbox = view.getByRole("checkbox", {
+    const checkbox = await view.findByRole("checkbox", {
       name: /I understand I must cancel my App Store or Google Play subscription separately/u,
     });
     fireEvent.click(checkbox);
-    expect(deleteButton.disabled).toBe(false);
+    const liveDeleteButton = view.getByRole("button", {
+      name: "Delete Account",
+    }) as HTMLButtonElement;
+    expect(liveDeleteButton.disabled).toBe(false);
   } finally {
     tearleads.organizations.loadBillingManagementUrl = originalLoadBillingUrl;
     managementUrlSpy.mockRestore();

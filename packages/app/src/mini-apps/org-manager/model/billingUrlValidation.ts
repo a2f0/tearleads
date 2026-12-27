@@ -1,3 +1,5 @@
+import { isSafeHttpsUrl } from "../../../utils/safeHttpsUrl";
+
 /**
  * Client-side URL validation for billing redirects and external links so a
  * compromised or misconfigured response cannot invoke `javascript:`, `data:`,
@@ -5,22 +7,10 @@
  */
 
 export function isValidStripeCheckoutUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:") return false;
-    if (url.username || url.password) return false;
-    const host = url.hostname.toLowerCase();
-    return host === "checkout.stripe.com";
-  } catch {
-    return false;
-  }
+  if (!isSafeHttpsUrl(value)) return false;
+  return new URL(value).hostname.toLowerCase() === "checkout.stripe.com";
 }
 
 export function isValidBillingManagementUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password;
-  } catch {
-    return false;
-  }
+  return isSafeHttpsUrl(value);
 }

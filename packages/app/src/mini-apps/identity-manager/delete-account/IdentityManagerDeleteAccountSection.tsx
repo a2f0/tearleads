@@ -13,6 +13,7 @@ import { DeleteAccountConfirmationDialog } from "./DeleteAccountConfirmationDial
 import { DeleteAccountReadyView } from "./DeleteAccountReadyView";
 import {
   DeleteAccountLocalCleanupFailedView,
+  DeleteAccountOutcomeUnknownView,
   DeleteAccountReceiptView,
 } from "./DeleteAccountReceiptView";
 import type { DeleteAccountFlow } from "./useDeleteAccountFlow";
@@ -56,10 +57,7 @@ function DeleteAccountReadyOrDeletingBody({
         acknowledgedNativeSubscription={state.acknowledgedNativeSubscription}
         actionError={inlineError}
         deletionStatus={state.deletionStatus}
-        managementError={flow.managementError}
-        managementUrl={flow.managementUrl}
         onOpenConfirmation={flow.openConfirmation}
-        onOpenManageSubscription={flow.openManageSubscription}
         onRefresh={() => void flow.refreshStatus()}
         onToggleNativeAcknowledgement={flow.setNativeAcknowledgement}
       />
@@ -108,6 +106,16 @@ export function IdentityManagerDeleteAccountSection({
           <DeleteAccountLocalCleanupFailedView
             message={state.message}
             onRetry={flow.retryLocalCleanup}
+          />
+        </DeleteAccountSectionFrame>
+      );
+    case "outcome-unknown":
+      return (
+        <DeleteAccountSectionFrame>
+          <DeleteAccountOutcomeUnknownView
+            checking={state.checkingRequestId !== null}
+            message={state.message}
+            onCheckStatus={() => void flow.checkOutcome()}
           />
         </DeleteAccountSectionFrame>
       );

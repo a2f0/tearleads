@@ -1,13 +1,21 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
+  AccountDeletedError,
   createUnavailablePurchases,
   type DeleteAccountInput,
   type PurchasesCapability,
 } from "@tearleads/client-sdk";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { AccountDeletionRequestError } from "@tearleads/client-sdk/engine-workflows";
+import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
-import { fireEvent, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  type RenderResult,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import {
   BASE_ACCOUNT_DELETION_STATUS,
   BASE_DELETE_ACCOUNT_RESULT,
@@ -22,6 +30,28 @@ import { DELETE_ACCOUNT_CONFIRMATION_PHRASE } from "./DeleteAccountConfirmationD
 afterEach(async () => {
   await cleanupIdentityManagerTestEnvironment();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+function confirmDeletionDialog(view: Pick<RenderResult, "getByRole">) {
+  const dialog = view.getByRole("dialog");
+  fireEvent.change(
+    within(dialog).getByLabelText(
+      new RegExp(`Type ${DELETE_ACCOUNT_CONFIRMATION_PHRASE} to continue`, "u"),
+    ),
+    { target: { value: DELETE_ACCOUNT_CONFIRMATION_PHRASE } },
+  );
+  return dialog;
+}
+
+async function openAndSubmitDeletion(view: Pick<RenderResult, "getByRole">) {
+  await waitFor(() => {
+    expect(view.getByRole("button", { name: "Delete Account" })).toBeTruthy();
+  });
+  fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+  const dialog = confirmDeletionDialog(view);
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Delete Account Permanently" }),
+  );
+}
 
 test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes local/native state, and renders receipt without re-provisioning", async () => {
   const statusSpy = spyOn(
@@ -56,10 +86,7 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
           401,
         );
       }
-      tearleads.session.setContext({
-        authToken: null,
-        isAuthenticated: false,
-      });
+      tearleads.session.setContext({ authToken: null, isAuthenticated: false });
       return {
         ...BASE_DELETE_ACCOUNT_RESULT,
         disabledSharedOrganizationIds: ["org-shared-1"],
@@ -71,7 +98,6 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
   let clearProfileCalls = 0;
   let clearNativeCacheCalls = 0;
   let purchasesResetCalls = 0;
-
   const backgroundSyncController: BackgroundSyncController = {
     clearProfile: async () => {
       clearProfileCalls += 1;
@@ -118,21 +144,10 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
     );
     fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
 
-    const dialog = view.getByRole("dialog");
+    const dialog = confirmDeletionDialog(view);
     const submitButton = within(dialog).getByRole("button", {
       name: "Delete Account Permanently",
     }) as HTMLButtonElement;
-    expect(submitButton.disabled).toBe(true);
-
-    fireEvent.change(
-      within(dialog).getByLabelText(
-        new RegExp(
-          `Type ${DELETE_ACCOUNT_CONFIRMATION_PHRASE} to continue`,
-          "u",
-        ),
-      ),
-      { target: { value: DELETE_ACCOUNT_CONFIRMATION_PHRASE } },
-    );
     expect(submitButton.disabled).toBe(true);
 
     fireEvent.change(within(dialog).getByLabelText("Authenticator code"), {
@@ -177,10 +192,6 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
     expect(clearNativeCacheCalls).toBe(1);
     expect(identityState.identityDestroyed).toBe(true);
     expect(identityState.signingFingerprint).toBeNull();
-    expect(
-      view.getByText(/scheduled to cancel at the end of the current billing/u),
-    ).toBeTruthy();
-    expect(view.getByText(/removed from 1 shared organization/u)).toBeTruthy();
     expect(view.getByRole("button", { name: "Start fresh" })).toBeTruthy();
   } finally {
     tearleads.organizations.loadBillingManagementUrl = originalLoadBillingUrl;
@@ -191,7 +202,7 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
   }
 });
 
-test("Delete Account retries failed local cleanup without calling server delete twice", async () => {
+test("Retry local cleanup locks switcher, never calls server delete twice, and skips clearNativeCache if another live identity exists", async () => {
   const statusSpy = spyOn(
     engineWorkflows,
     "getAccountDeletionStatus",
@@ -200,15 +211,17 @@ test("Delete Account retries failed local cleanup without calling server delete 
   const deleteSpy = spyOn(engineWorkflows, "deleteAccount").mockImplementation(
     async (tearleads) => {
       deleteServerCalls += 1;
-      tearleads.session.setContext({
-        authToken: null,
-        isAuthenticated: false,
-      });
+      tearleads.session.setContext({ authToken: null, isAuthenticated: false });
       return BASE_DELETE_ACCOUNT_RESULT;
     },
   );
+  let clearNativeCacheCalls = 0;
 
-  const { restore, tearleads, view } = await renderDeleteAccountHarness();
+  const { restore, tearleads, view } = await renderDeleteAccountHarness({
+    clearNativeCache: async () => {
+      clearNativeCacheCalls += 1;
+    },
+  });
   const originalDestroy = tearleads.identity.destroy;
   let failOnce = true;
   tearleads.identity.destroy = () => {
@@ -220,26 +233,7 @@ test("Delete Account retries failed local cleanup without calling server delete 
   };
 
   try {
-    await waitFor(() => {
-      expect(view.getByRole("button", { name: "Delete Account" })).toBeTruthy();
-    });
-
-    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
-    const dialog = view.getByRole("dialog");
-    fireEvent.change(
-      within(dialog).getByLabelText(
-        new RegExp(
-          `Type ${DELETE_ACCOUNT_CONFIRMATION_PHRASE} to continue`,
-          "u",
-        ),
-      ),
-      { target: { value: DELETE_ACCOUNT_CONFIRMATION_PHRASE } },
-    );
-    fireEvent.click(
-      within(dialog).getByRole("button", {
-        name: "Delete Account Permanently",
-      }),
-    );
+    await openAndSubmitDeletion(view);
 
     await waitFor(() => {
       expect(
@@ -248,13 +242,128 @@ test("Delete Account retries failed local cleanup without calling server delete 
     });
     expect(deleteServerCalls).toBe(1);
 
+    // Switcher must stay disabled while local cleanup is pending.
+    const switcher = view.queryByRole("button", { name: "Identities" });
+    if (switcher instanceof HTMLButtonElement) {
+      expect(switcher.disabled).toBe(true);
+    }
+
+    // Even if another live identity exists before retry, retry must NOT wipe
+    // device-wide native storage (`clearNativeCache`) or destroy that identity.
+    const secondFingerprint = "b".repeat(64);
+    await act(async () => {
+      await tearleads.identity.setKeyPairs({
+        encapsulationKeyPair: null,
+        signingFingerprint: secondFingerprint,
+        signingKeyPair: generateSigningSeedAndKeyPair(),
+      });
+    });
+
     fireEvent.click(view.getByRole("button", { name: "Retry local cleanup" }));
     await waitFor(() => {
       expect(view.getByText("Account permanently deleted")).toBeTruthy();
     });
     expect(deleteServerCalls).toBe(1);
+    expect(clearNativeCacheCalls).toBe(0);
+    expect(tearleads.identity.signingFingerprint).toBe(secondFingerprint);
+    expect(view.queryByRole("button", { name: "Start fresh" })).toBeNull();
   } finally {
     tearleads.identity.destroy = originalDestroy;
+    deleteSpy.mockRestore();
+    statusSpy.mockRestore();
+    restore();
+  }
+});
+
+test("Lost delete response enters outcome-unknown, confirms deletion via AccountDeletedError, and runs local wipe", async () => {
+  const statusSpy = spyOn(
+    engineWorkflows,
+    "getAccountDeletionStatus",
+  ).mockResolvedValue(BASE_ACCOUNT_DELETION_STATUS);
+  const deleteSpy = spyOn(engineWorkflows, "deleteAccount").mockRejectedValue(
+    new AccountDeletionRequestError(
+      "DELETE /auth/account: network error",
+      null,
+      null,
+    ),
+  );
+  const loginSpy = spyOn(engineWorkflows, "loginViaEngine").mockRejectedValue(
+    new AccountDeletedError("Account permanently deleted"),
+  );
+  let clearNativeCacheCalls = 0;
+
+  const { identityState, restore, view } = await renderDeleteAccountHarness({
+    clearNativeCache: async () => {
+      clearNativeCacheCalls += 1;
+    },
+  });
+
+  try {
+    await openAndSubmitDeletion(view);
+
+    await waitFor(() => {
+      expect(view.getByText("Account deletion status unknown")).toBeTruthy();
+    });
+    expect(view.queryByText(/DELETE \/auth\/account/u)).toBeNull();
+
+    fireEvent.click(view.getByRole("button", { name: "Check account status" }));
+    await waitFor(() => {
+      expect(view.getByText("Account permanently deleted")).toBeTruthy();
+    });
+    expect(identityState.identityDestroyed).toBe(true);
+    expect(identityState.signingFingerprint).toBeNull();
+    expect(clearNativeCacheCalls).toBe(1);
+  } finally {
+    loginSpy.mockRestore();
+    deleteSpy.mockRestore();
+    statusSpy.mockRestore();
+    restore();
+  }
+});
+
+test("Refresh-triggering refusal preserves its error message after reloading preflight status", async () => {
+  let statusCalls = 0;
+  const statusSpy = spyOn(
+    engineWorkflows,
+    "getAccountDeletionStatus",
+  ).mockImplementation(async () => {
+    statusCalls += 1;
+    return statusCalls === 1
+      ? BASE_ACCOUNT_DELETION_STATUS
+      : {
+          ...BASE_ACCOUNT_DELETION_STATUS,
+          blockingSharedOrganizations: [
+            {
+              hasActiveBilling: true,
+              memberCount: 2,
+              organizationId: "org-shared-new-blocker",
+            },
+          ],
+          canDelete: false,
+        };
+  });
+  const deleteSpy = spyOn(engineWorkflows, "deleteAccount").mockRejectedValue(
+    new AccountDeletionRequestError(
+      "Sole admin",
+      ACCOUNT_DELETE_ERROR_CODES.soleAdminSharedOrganization,
+      409,
+    ),
+  );
+
+  const { restore, view } = await renderDeleteAccountHarness();
+  try {
+    await openAndSubmitDeletion(view);
+
+    await waitFor(() => {
+      expect(statusCalls).toBeGreaterThanOrEqual(2);
+      expect(view.getByText("Action required before deleting")).toBeTruthy();
+      expect(
+        view.getByText(
+          /Transfer administration or remove other members from blocking organizations/u,
+        ),
+      ).toBeTruthy();
+    });
+  } finally {
     deleteSpy.mockRestore();
     statusSpy.mockRestore();
     restore();

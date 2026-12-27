@@ -6,6 +6,71 @@ import {
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 
+function DeleteAccountRecoveryNotice({
+  actionLabel,
+  busy = false,
+  danger = false,
+  description,
+  message,
+  onAction,
+  title,
+}: {
+  readonly actionLabel: string;
+  readonly busy?: boolean;
+  readonly danger?: boolean;
+  readonly description: string;
+  readonly message: string;
+  readonly onAction: () => void;
+  readonly title: string;
+}) {
+  return (
+    <div className="delete-account-section">
+      <MiniAppNoticeBanner
+        description={description}
+        title={title}
+        tone="warning"
+      />
+      <MiniAppStatus role="alert" tone="error">
+        {message}
+      </MiniAppStatus>
+      <MiniAppToolbar wrap>
+        <MiniAppButton
+          disabled={busy}
+          loading={busy}
+          onClick={onAction}
+          type="button"
+          variant={danger ? "danger" : "default"}
+        >
+          {actionLabel}
+        </MiniAppButton>
+      </MiniAppToolbar>
+    </div>
+  );
+}
+
+export function DeleteAccountOutcomeUnknownView({
+  checking,
+  message,
+  onCheckStatus,
+}: {
+  readonly checking: boolean;
+  readonly message: string;
+  readonly onCheckStatus: () => void;
+}) {
+  return (
+    <DeleteAccountRecoveryNotice
+      actionLabel={
+        checking ? "Checking account status..." : "Check account status"
+      }
+      busy={checking}
+      description="The server may have already permanently deleted your account before the connection ended."
+      message={message}
+      onAction={onCheckStatus}
+      title="Account deletion status unknown"
+    />
+  );
+}
+
 export function DeleteAccountLocalCleanupFailedView({
   message,
   onRetry,
@@ -14,21 +79,14 @@ export function DeleteAccountLocalCleanupFailedView({
   readonly onRetry: () => void;
 }) {
   return (
-    <div className="delete-account-section">
-      <MiniAppNoticeBanner
-        description="Your Tearleads account has already been permanently deleted on the server. Local keys or data on this device could not be completely removed yet."
-        title="Account deleted — finish local cleanup"
-        tone="warning"
-      />
-      <MiniAppStatus role="alert" tone="error">
-        {message}
-      </MiniAppStatus>
-      <MiniAppToolbar wrap>
-        <MiniAppButton onClick={onRetry} type="button" variant="danger">
-          Retry local cleanup
-        </MiniAppButton>
-      </MiniAppToolbar>
-    </div>
+    <DeleteAccountRecoveryNotice
+      actionLabel="Retry local cleanup"
+      danger
+      description="Your Tearleads account has already been permanently deleted on the server. Local keys or data on this device could not be completely removed yet."
+      message={message}
+      onAction={onRetry}
+      title="Account deleted — finish local cleanup"
+    />
   );
 }
 
