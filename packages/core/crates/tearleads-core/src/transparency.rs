@@ -28,7 +28,7 @@ mod tests;
 
 use thiserror::Error;
 
-pub use frame::{digest_from_hex, empty_tree_hash, node_hash};
+pub use frame::{digest_from_hex, digest_from_hex_bytes, empty_tree_hash, node_hash};
 pub use tree::{
     create_consistency_proof, create_inclusion_proof, largest_power_of_two_less_than, merkle_root,
 };

@@ -1,6 +1,7 @@
 //! Direct Kani bounded model-checking proof harnesses for `tearleads-core`'s
 //! keying transparency verifiers (`verify_inclusion`, `verify_consistency`) and
-//! lowercase-hex digest wire normalizer (`digest_from_hex`).
+//! lowercase-hex digest wire normalizer (`digest_from_hex` /
+//! `digest_from_hex_bytes`).
 //!
 //! These harnesses directly verify compiled production Rust across the full
 //! `0..=u64::MAX` tree-size domain without modeling indirection, complementing
@@ -11,18 +12,20 @@ use std::cmp::Ordering;
 
 use tearleads_core::transparency::{
     Checkpoint, ConsistencyProof, DIGEST_LEN, Digest, InclusionProof, Refusal, RefusalCode,
-    digest_from_hex, verify_consistency, verify_inclusion,
+    digest_from_hex, digest_from_hex_bytes, verify_consistency, verify_inclusion,
 };
 
 const HEX_LEN: usize = DIGEST_LEN * 2;
 const EXTRA_NODE: Digest = [0x5a; DIGEST_LEN];
+const ZERO_HEX: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+const UPPER_HEX: &str = "000000000000000000000000000000000000000000000000000000000000000A";
 const NON_ASCII_64: &str = "00000000000000000000000000000000000000000000000000000000000000\u{00e9}";
 
-const fn hex_char(nibble: u8) -> char {
+const fn hex_digit(nibble: u8) -> u8 {
     if nibble < 10 {
-        (b'0' + nibble) as char
+        b'0' + nibble
     } else {
-        (b'a' + (nibble - 10)) as char
+        b'a' + (nibble - 10)
     }
 }
 
@@ -64,6 +67,15 @@ fn assert_refusal(outcome: &Result<(), Refusal>, expected: RefusalCode, message:
         outcome,
         Err(refusal) if refusal.code == expected && refusal.message == message
     ));
+}
+
+fn encode_digest_stack(digest: &Digest) -> [u8; HEX_LEN] {
+    let mut out = [0_u8; HEX_LEN];
+    let (pairs, _) = out.as_chunks_mut::<2>();
+    for (pair, &byte) in pairs.iter_mut().zip(digest) {
+        *pair = [hex_digit(byte >> 4), hex_digit(byte & 0x0f)];
+    }
+    out
 }
 
 /// Proves `verify_inclusion` check precedence, OOB refusal, single-leaf exact
@@ -233,55 +245,54 @@ pub fn prove_transparency_verify_consistency_guards(
     }
 }
 
-/// Proves `digest_from_hex` wire-normalization lossless roundtrip over all
-/// 32-byte digests, short-length (`0..=63`) and over-length (`65`, `66`)
-/// rejection, non-ASCII 64-byte UTF-8 rejection, and exact single-character
-/// lowercase-hex grammar acceptance/rejection across all 64 character positions
-/// and all 128 ASCII byte values (including uppercase `'A'..='F'`).
+/// Proves `digest_from_hex_bytes` (the byte core of `digest_from_hex`) lossless
+/// roundtrip over all 32-byte digests, exact 64-byte lowercase-hex grammar
+/// acceptance/rejection across all 64-byte inputs (including uppercase and
+/// non-ASCII bytes `0x80..=0xFF`), short-length (`0..=63`) and over-length
+/// (`65`, `66`) rejection, plus `&str` wrapper parity on `digest_from_hex`.
 ///
 /// # Panics
-/// Panics if `digest_from_hex` accepts malformed hex or fails to invert valid
-/// lowercase hex.
+/// Panics if `digest_from_hex_bytes` or `digest_from_hex` accepts malformed
+/// hex or fails to invert valid lowercase hex.
 pub fn prove_transparency_digest_from_hex_roundtrip(
     digest: Digest,
-    probe_idx: u8,
-    probe_byte: u8,
+    raw: [u8; HEX_LEN],
     short_len: u8,
 ) {
-    let mut encoded = String::with_capacity(HEX_LEN + 2);
-    for &byte in &digest {
-        encoded.push(hex_char(byte >> 4));
-        encoded.push(hex_char(byte & 0x0f));
-    }
-    assert_eq!(digest_from_hex(&encoded), Some(digest));
+    let encoded = encode_digest_stack(&digest);
+    assert_eq!(digest_from_hex_bytes(&encoded), Some(digest));
 
     let short_slice = encoded.get(..usize::from(short_len % 64));
     assert!(short_slice.is_some());
     if let Some(short) = short_slice {
-        assert_eq!(digest_from_hex(short), None);
+        assert_eq!(digest_from_hex_bytes(short), None);
     }
 
-    encoded.push('a');
-    assert_eq!(digest_from_hex(&encoded), None);
-    encoded.push('a');
-    assert_eq!(digest_from_hex(&encoded), None);
-
-    let pos = usize::from(probe_idx % 64);
-    let probe_ascii = probe_byte & 0x7f;
-    let mut probe = String::with_capacity(HEX_LEN);
-    let mut i = 0;
-    while i < HEX_LEN {
-        probe.push(if i == pos {
-            char::from(probe_ascii)
-        } else {
-            '0'
-        });
-        i += 1;
+    let mut over_len = [b'a'; HEX_LEN + 2];
+    if let Some(prefix) = over_len.get_mut(..HEX_LEN) {
+        prefix.copy_from_slice(&encoded);
     }
-    assert_eq!(digest_from_hex(&probe).is_some(), is_lower_hex(probe_ascii));
+    assert_eq!(digest_from_hex_bytes(&over_len), None);
+    let odd_over = over_len.get(..HEX_LEN + 1);
+    assert!(odd_over.is_some());
+    if let Some(odd) = odd_over {
+        assert_eq!(digest_from_hex_bytes(odd), None);
+    }
 
+    let (pairs, _) = raw.as_chunks::<2>();
+    let mut all_valid = true;
+    for &[hi, lo] in pairs {
+        if !is_lower_hex(hi) || !is_lower_hex(lo) {
+            all_valid = false;
+        }
+    }
+    assert_eq!(digest_from_hex_bytes(&raw).is_some(), all_valid);
+
+    assert_eq!(digest_from_hex(ZERO_HEX), Some([0; DIGEST_LEN]));
+    assert_eq!(digest_from_hex(UPPER_HEX), None);
     assert_eq!(NON_ASCII_64.len(), HEX_LEN);
     assert_eq!(digest_from_hex(NON_ASCII_64), None);
+    assert_eq!(digest_from_hex(""), None);
 }
 
 #[cfg(kani)]
@@ -376,21 +387,12 @@ mod kani_harnesses {
     }
 
     #[kani::proof]
-    #[kani::unwind(68)]
+    #[kani::unwind(36)]
     fn kani_transparency_digest_from_hex_roundtrip() {
         let digest: Digest = kani::any();
-        let probe_idx: u8 = kani::any();
-        let probe_byte: u8 = kani::any();
+        let raw: [u8; HEX_LEN] = kani::any();
         let short_len: u8 = kani::any();
-        kani::cover!(
-            is_lower_hex(probe_byte & 0x7f),
-            "reaches valid lowercase-hex probe acceptance"
-        );
-        kani::cover!(
-            !is_lower_hex(probe_byte & 0x7f),
-            "reaches non-lowercase-hex probe rejection"
-        );
-        prove_transparency_digest_from_hex_roundtrip(digest, probe_idx, probe_byte, short_len);
+        prove_transparency_digest_from_hex_roundtrip(digest, raw, short_len);
     }
 }
 
@@ -447,9 +449,9 @@ mod tests {
     #[test]
     fn kani_predicate_transparency_digest_from_hex_roundtrip() {
         bolero::check!()
-            .with_type::<(Digest, u8, u8, u8)>()
-            .for_each(|(digest, idx, byte, short)| {
-                prove_transparency_digest_from_hex_roundtrip(*digest, *idx, *byte, *short);
+            .with_type::<(Digest, [u8; HEX_LEN], u8)>()
+            .for_each(|(digest, raw, short)| {
+                prove_transparency_digest_from_hex_roundtrip(*digest, *raw, *short);
             });
     }
 }

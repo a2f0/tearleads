@@ -388,7 +388,7 @@ and
   and
   [`kani_proofs_transparency.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_transparency.rs)
   over production Rust functions (`largest_power_of_two_less_than`,
-  `verify_inclusion`, `verify_consistency`, `digest_from_hex`,
+  `verify_inclusion`/`verify_consistency` guards, `digest_from_hex`,
   `compare_canonical_strings`, `.tbu` header/IV codecs, `unix_days_to_ymd`,
   `check_normalized_access_manifest_local_checkpoint`, the shared pure
   checkpoint transition helpers in
