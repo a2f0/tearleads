@@ -115,149 +115,194 @@ test("Locking the keyring mid-delete while Identity Manager unmounts preserves o
   }
 });
 
-test("Deleting last identity with native keystore wipe clears keyring manifests and clears receipt when a new identity is created", async () => {
+const SQLITE_SCOPE = { namespace: "tearleads.sqlite" };
+const BLOB_SCOPE = { namespace: "tearleads.blob-store" };
+
+async function startNativeKeystoreDeletion(options: {
+  readonly failSqliteDeleteOnce?: boolean;
+  readonly localIdentityNamespace: string;
+  readonly beforeRender?: (ctx: {
+    readonly keystore: ReturnType<typeof createLiveKeystoreProxy>;
+    readonly manifestStore: ReturnType<
+      typeof createMemoryLocalKeyringManifestStore
+    >;
+  }) => Promise<void>;
+}) {
   const manifestStore = createMemoryLocalKeyringManifestStore();
-  let keystore = createMemoryWrappingKeyKeystore();
-  const keystoreProxy = createLiveKeystoreProxy(() => keystore);
+  let backingKeystore = createMemoryWrappingKeyKeystore();
+  const baseProxy = createLiveKeystoreProxy(() => backingKeystore);
+  let failOnce = Boolean(options.failSqliteDeleteOnce);
+  const keystore = {
+    ...baseProxy,
+    deleteWrappingKey: async (scope: { readonly namespace: string }) => {
+      if (failOnce && scope.namespace === SQLITE_SCOPE.namespace) {
+        failOnce = false;
+        throw new Error("OS keychain temporarily busy");
+      }
+      return baseProxy.deleteWrappingKey(scope);
+    },
+    get provider() {
+      return baseProxy.provider;
+    },
+  };
   let wipeCalls = 0;
+  await options.beforeRender?.({ keystore, manifestStore });
 
-  const { identityRef, lockRef, restore, tearleads, view } =
-    await renderToggleableDeleteAccountRuntime({
-      clearNativeCache: async () => {
-        wipeCalls += 1;
-        // Mirrors Electrobun wipeStorage(): wipes OS wrapping keys while
-        // leaving WebView manifest storage untouched.
-        keystore = createMemoryWrappingKeyKeystore();
+  const runtime = await renderToggleableDeleteAccountRuntime({
+    clearNativeCache: async () => {
+      wipeCalls += 1;
+      // Mirrors Electrobun wipeStorage(): wipes OS wrapping keys while
+      // leaving WebView manifest storage untouched.
+      backingKeystore = createMemoryWrappingKeyKeystore();
+    },
+    hostOverrides: {
+      createLocalKeyring: undefined,
+      createLocalKeyringManifestStore: () => manifestStore,
+      createWrappingKeyKeystore: () => keystore,
+    },
+    localIdentityNamespace: options.localIdentityNamespace,
+    workflows: {
+      deleteAccount: async (sdk) => {
+        sdk.session.setContext({ authToken: null, isAuthenticated: false });
+        return BASE_DELETE_ACCOUNT_RESULT;
       },
-      hostOverrides: {
-        createLocalKeyring: undefined,
-        createLocalKeyringManifestStore: () => manifestStore,
-        createWrappingKeyKeystore: () => keystoreProxy,
-      },
-      localIdentityNamespace: "delete-account-native-keystore-test",
-      workflows: {
-        deleteAccount: async (sdk) => {
-          sdk.session.setContext({ authToken: null, isAuthenticated: false });
-          return BASE_DELETE_ACCOUNT_RESULT;
-        },
-        getAccountDeletionStatus: async () => BASE_ACCOUNT_DELETION_STATUS,
-      },
-    });
+      getAccountDeletionStatus: async () => BASE_ACCOUNT_DELETION_STATUS,
+    },
+  });
+
+  await act(async () => {
+    expect(await runtime.identityRef.current?.generateKey()).toBe(true);
+  });
+  const preSession = await runtime.lockRef.current
+    ?.createLocalKeyring?.()
+    .getOrCreateSession(SQLITE_SCOPE);
+  preSession?.dispose();
+  authenticateDeleteAccountSession(runtime.tearleads);
+
+  return {
+    ...runtime,
+    getWipeCalls: () => wipeCalls,
+    manifestStore,
+    submitDelete: async () => {
+      fireEvent.click(
+        runtime.view.getByRole("button", { name: "Delete Account" }),
+      );
+      await openAndSubmitAccountDeletion(runtime.view);
+    },
+  };
+}
+
+test("Deleting last identity with native keystore wipe clears keyring manifests and clears receipt when a new identity is created", async () => {
+  const ctx = await startNativeKeystoreDeletion({
+    localIdentityNamespace: "delete-account-native-keystore-test",
+  });
   try {
-    await act(async () => {
-      expect(await identityRef.current?.generateKey()).toBe(true);
-    });
-    const sqliteScope = { namespace: "tearleads.sqlite" };
-    const preSession = await lockRef.current
-      ?.createLocalKeyring?.()
-      .getOrCreateSession(sqliteScope);
-    preSession?.dispose();
-    expect(await manifestStore.loadManifest(sqliteScope)).not.toBeNull();
-    authenticateDeleteAccountSession(tearleads);
-
-    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
-    await openAndSubmitAccountDeletion(view);
+    expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).not.toBeNull();
+    await ctx.submitDelete();
     await waitFor(() =>
-      expect(view.getByText("Account permanently deleted")).toBeTruthy(),
+      expect(ctx.view.getByText("Account permanently deleted")).toBeTruthy(),
     );
-    expect(wipeCalls).toBe(1);
-    expect(await manifestStore.loadManifest(sqliteScope)).toBeNull();
+    expect(ctx.getWipeCalls()).toBe(1);
+    expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).toBeNull();
 
-    const postSession = await lockRef.current
+    const postSession = await ctx.lockRef.current
       ?.createLocalKeyring?.()
-      .getOrCreateSession(sqliteScope);
+      .getOrCreateSession(SQLITE_SCOPE);
     expect(postSession).toBeTruthy();
     postSession?.dispose();
 
     // Generating a new signed-out identity immediately clears the stale receipt
     // so "Start fresh" cannot wipe the newly created identity.
     await act(async () => {
-      expect(await identityRef.current?.generateKey()).toBe(true);
+      expect(await ctx.identityRef.current?.generateKey()).toBe(true);
     });
-    expect(tearleads.identity.signingFingerprint).toBeTruthy();
+    expect(ctx.tearleads.identity.signingFingerprint).toBeTruthy();
     await waitFor(() => {
-      expect(view.queryByText("Account permanently deleted")).toBeNull();
-      expect(view.queryByRole("button", { name: "Start fresh" })).toBeNull();
+      expect(ctx.view.queryByText("Account permanently deleted")).toBeNull();
+      expect(
+        ctx.view.queryByRole("button", { name: "Start fresh" }),
+      ).toBeNull();
     });
   } finally {
-    restore();
+    ctx.restore();
   }
 });
 
 test("Deleting last identity in one namespace preserves shared keyring scopes and skips clearNativeCache when another namespace has saved identities", async () => {
-  const manifestStore = createMemoryLocalKeyringManifestStore();
-  let keystore = createMemoryWrappingKeyKeystore();
-  const keystoreProxy = createLiveKeystoreProxy(() => keystore);
-  let wipeCalls = 0;
+  const sibling: {
+    fingerprint: string;
+    keyring: ReturnType<typeof createLocalKeyring> | null;
+    repo: LocalIdentityRepository | null;
+  } = { fingerprint: "", keyring: null, repo: null };
 
-  // Persist an identity in a sibling namespace on the same origin (e.g. dual-pane demo).
-  const siblingNamespace = "delete-account-sibling-right";
-  const siblingKeyring = createLocalKeyring({
-    keystore: keystoreProxy,
-    manifestStore,
+  const ctx = await startNativeKeystoreDeletion({
+    beforeRender: async ({ keystore, manifestStore }) => {
+      const siblingNamespace = "delete-account-sibling-right";
+      sibling.keyring = createLocalKeyring({ keystore, manifestStore });
+      sibling.repo = new LocalIdentityRepository({
+        identityKeys: testEngineIdentityKeys,
+        keyring: sibling.keyring,
+        scope: localIdentityScope(siblingNamespace),
+        storage: localStorage,
+        storageKey: `tearleads.local-identity-registry:${siblingNamespace}`,
+      });
+      const siblingPkg = await createIdentityKeyPackage(
+        await testEngineIdentityKeys.create(),
+      );
+      sibling.fingerprint = siblingPkg.signingFingerprint;
+      await sibling.repo.upsert(siblingPkg);
+      const preBlob = await sibling.keyring.getOrCreateSession(BLOB_SCOPE);
+      preBlob.dispose();
+    },
+    localIdentityNamespace: "delete-account-sibling-left",
   });
-  const siblingRepo = new LocalIdentityRepository({
-    identityKeys: testEngineIdentityKeys,
-    keyring: siblingKeyring,
-    scope: localIdentityScope(siblingNamespace),
-    storage: localStorage,
-    storageKey: `tearleads.local-identity-registry:${siblingNamespace}`,
-  });
-  const siblingPkg = await createIdentityKeyPackage(
-    await testEngineIdentityKeys.create(),
-  );
-  await siblingRepo.upsert(siblingPkg);
-  const sqliteScope = { namespace: "tearleads.sqlite" };
-  const blobScope = { namespace: "tearleads.blob-store" };
-  const preSqlite = await siblingKeyring.getOrCreateSession(sqliteScope);
-  const preBlob = await siblingKeyring.getOrCreateSession(blobScope);
-  preSqlite.dispose();
-  preBlob.dispose();
-
-  const { identityRef, restore, tearleads, view } =
-    await renderToggleableDeleteAccountRuntime({
-      clearNativeCache: async () => {
-        wipeCalls += 1;
-        keystore = createMemoryWrappingKeyKeystore();
-      },
-      hostOverrides: {
-        createLocalKeyring: undefined,
-        createLocalKeyringManifestStore: () => manifestStore,
-        createWrappingKeyKeystore: () => keystoreProxy,
-      },
-      localIdentityNamespace: "delete-account-sibling-left",
-      workflows: {
-        deleteAccount: async (sdk) => {
-          sdk.session.setContext({ authToken: null, isAuthenticated: false });
-          return BASE_DELETE_ACCOUNT_RESULT;
-        },
-        getAccountDeletionStatus: async () => BASE_ACCOUNT_DELETION_STATUS,
-      },
-    });
   try {
-    await act(async () => {
-      expect(await identityRef.current?.generateKey()).toBe(true);
-    });
-    authenticateDeleteAccountSession(tearleads);
-
-    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
-    await openAndSubmitAccountDeletion(view);
+    await ctx.submitDelete();
     await waitFor(() =>
-      expect(view.getByText("Account permanently deleted")).toBeTruthy(),
+      expect(ctx.view.getByText("Account permanently deleted")).toBeTruthy(),
     );
-
-    expect(wipeCalls).toBe(0);
-    expect(view.queryByRole("button", { name: "Start fresh" })).toBeNull();
-    expect(await manifestStore.loadManifest(sqliteScope)).not.toBeNull();
-    expect(await manifestStore.loadManifest(blobScope)).not.toBeNull();
-    expect((await siblingRepo.load()).activeSigningFingerprint).toBe(
-      siblingPkg.signingFingerprint,
+    expect(ctx.getWipeCalls()).toBe(0);
+    expect(ctx.view.queryByRole("button", { name: "Start fresh" })).toBeNull();
+    expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).not.toBeNull();
+    expect(await ctx.manifestStore.loadManifest(BLOB_SCOPE)).not.toBeNull();
+    expect((await sibling.repo?.load())?.activeSigningFingerprint).toBe(
+      sibling.fingerprint,
     );
-    const postSqlite = await siblingKeyring.loadSession(sqliteScope);
+    const postSqlite = await sibling.keyring?.loadSession(SQLITE_SCOPE);
     expect(postSqlite).not.toBeNull();
     postSqlite?.dispose();
   } finally {
-    siblingKeyring.close?.();
-    restore();
+    sibling.keyring?.close?.();
+    ctx.restore();
+  }
+});
+
+test("Retrying local cleanup after clearAllKeyringSessions fails still clears manifests, runs clearNativeCache, and reports wasLastIdentity", async () => {
+  const ctx = await startNativeKeystoreDeletion({
+    failSqliteDeleteOnce: true,
+    localIdentityNamespace: "delete-account-keyring-retry-test",
+  });
+  try {
+    await ctx.submitDelete();
+    await waitFor(() =>
+      expect(
+        ctx.view.getByText("Account deleted — finish local cleanup"),
+      ).toBeTruthy(),
+    );
+    // Raw internal error must not leak; fallback copy is shown and clearNativeCache did not run yet.
+    expect(ctx.view.queryByText(/OS keychain temporarily busy/u)).toBeNull();
+    expect(ctx.getWipeCalls()).toBe(0);
+
+    fireEvent.click(
+      ctx.view.getByRole("button", { name: "Retry local cleanup" }),
+    );
+    await waitFor(() =>
+      expect(ctx.view.getByText("Account permanently deleted")).toBeTruthy(),
+    );
+    expect(ctx.getWipeCalls()).toBe(1);
+    expect(await ctx.manifestStore.loadManifest(SQLITE_SCOPE)).toBeNull();
+    expect(ctx.view.getByRole("button", { name: "Start fresh" })).toBeTruthy();
+  } finally {
+    ctx.restore();
   }
 });

@@ -1,13 +1,8 @@
 import { expect, test } from "bun:test";
-import {
-  AccountDeletionRequestError,
-  type AccountDeletionStatus,
-  type DeleteAccountResult,
+import type {
+  AccountDeletionStatus,
+  DeleteAccountResult,
 } from "@tearleads/client-sdk/engine-workflows";
-import {
-  classifyAccountDeletionError,
-  describeAccountDeletionLoadError,
-} from "./deleteAccountErrors";
 import {
   canProceedWithAccountDeletion,
   type DeleteAccountEvent,
@@ -459,20 +454,6 @@ test("local cleanup failure locks switcher and retries without re-entering delet
     warnings: ["Cache warning"],
     wasLastIdentity: false,
   });
-});
-
-test("null-status AccountDeletionRequestError maps to user-facing copy instead of raw transport text", () => {
-  const transportError = new AccountDeletionRequestError(
-    "DELETE /auth/account: Failed to fetch",
-    null,
-    null,
-  );
-  expect(describeAccountDeletionLoadError(transportError)).not.toContain(
-    "DELETE /auth/account",
-  );
-  const classified = classifyAccountDeletionError(transportError);
-  expect(classified.kind).toBe("outcome-unknown");
-  expect(classified.message).not.toContain("DELETE /auth/account");
 });
 
 test("runtime-scoped delete-account store preserves pending cleanup across remounts and isolates runtimes", () => {

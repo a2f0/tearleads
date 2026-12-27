@@ -23,8 +23,14 @@ import {
 const PURCHASES_RESET_TIMEOUT_MS = 3_000;
 const KEYCHAIN_LOCKED_WIPE_ERROR =
   "Local keychain is locked. Unlock to finish removing local keys and data from this device.";
+const OPERATION_IN_PROGRESS_WIPE_ERROR =
+  "Another identity operation is in progress. Retry local cleanup to finish removing keys and data from this device.";
 const LOCAL_CLEANUP_FALLBACK_ERROR =
   "Your account was permanently deleted on the server, but local data cleanup on this device did not finish. Retry local cleanup to remove remaining keys and files.";
+const USER_FACING_WIPE_ERRORS = new Set([
+  KEYCHAIN_LOCKED_WIPE_ERROR,
+  OPERATION_IN_PROGRESS_WIPE_ERROR,
+]);
 
 export interface DeleteAccountStore {
   dispatch(event: DeleteAccountEvent): DeleteAccountState;
@@ -89,7 +95,7 @@ export function dispatchLocalWipeFailure(
 ): void {
   logError("Local cleanup failed after account deletion", error);
   const message =
-    error instanceof Error && error.message.length > 0
+    error instanceof Error && USER_FACING_WIPE_ERRORS.has(error.message)
       ? error.message
       : LOCAL_CLEANUP_FALLBACK_ERROR;
   store.dispatch({ message, requestId, type: "local-cleanup-failed" });
@@ -221,9 +227,7 @@ export async function runLocalAccountWipe(
     },
   });
   if (!destroyed) {
-    throw new Error(
-      "Another identity operation is in progress. Retry local cleanup to finish removing keys and data from this device.",
-    );
+    throw new Error(OPERATION_IN_PROGRESS_WIPE_ERROR);
   }
 
   // Decide whether this was the last identity on the device from the
@@ -247,7 +251,7 @@ export async function runLocalAccountWipe(
           error,
         );
         warnings.push(
-          "Could not clear staged native preview files automatically.",
+          "Some native app data or keys could not be cleared automatically. Choose Start fresh to finish resetting this device.",
         );
       }
     }

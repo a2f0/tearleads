@@ -50,7 +50,6 @@ function useLocalWipeExecutor(input: {
   const { log, logError } = useLog();
   const liveRegistry = {
     identities: identity.localIdentities,
-    keyringLocked: localKeyringLock.isLocked,
     restoreSettled: identity.localIdentityRestoreSettled,
   };
   const liveRegistryRef = useRef(liveRegistry);
@@ -62,9 +61,7 @@ function useLocalWipeExecutor(input: {
       readonly signingFingerprint: string;
     }) => {
       const bgController = hostConfig?.backgroundSyncController;
-      const isKeyringLocked = () =>
-        localKeyringLock.isLockedNow?.() ??
-        liveRegistryRef.current.keyringLocked;
+      const isKeyringLocked = localKeyringLock.isLockedNow;
       const activeFpBeforeWipe = tearleads.identity.signingFingerprint;
       try {
         const { warnings, wasLastIdentity } = await runLocalAccountWipe({

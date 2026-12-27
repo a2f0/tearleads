@@ -20,6 +20,10 @@ import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/serve
 import type { OpenSubscriptionManagementFn } from "../../../host/AppHostConfig";
 import { SignInDatabaseUnavailableError } from "../../../providers/crypto/CryptoSessionProvider";
 import * as MiniAppBus from "../../shared/bus/bus";
+import {
+  classifyAccountDeletionError,
+  describeAccountDeletionLoadError,
+} from "./deleteAccountErrors";
 
 afterEach(async () => {
   await cleanupIdentityManagerTestEnvironment();
@@ -382,4 +386,44 @@ test("Refresh-triggering refusal preserves its error message after reloading pre
   } finally {
     restore();
   }
+});
+
+test("transport, truncated 2xx, and uncoded 4xx AccountDeletionRequestErrors map safely without leaking raw transport text", () => {
+  const transportError = new AccountDeletionRequestError(
+    "DELETE /auth/account: Failed to fetch",
+    null,
+    null,
+  );
+  expect(describeAccountDeletionLoadError(transportError)).not.toContain(
+    "DELETE /auth/account",
+  );
+  expect(classifyAccountDeletionError(transportError).kind).toBe(
+    "outcome-unknown",
+  );
+  const truncated200 = new AccountDeletionRequestError(
+    "DELETE /auth/account: 200 Unexpected end of JSON input",
+    null,
+    200,
+  );
+  expect(classifyAccountDeletionError(truncated200).kind).toBe(
+    "outcome-unknown",
+  );
+  const rateLimited = new AccountDeletionRequestError(
+    "DELETE /auth/account: 429 Too Many Requests",
+    null,
+    429,
+  );
+  expect(describeAccountDeletionLoadError(rateLimited)).toContain("Too many");
+  expect(classifyAccountDeletionError(rateLimited)).toMatchObject({
+    kind: "refused",
+    message: "Too many requests. Wait a moment and try again.",
+  });
+  const uncoded400 = new AccountDeletionRequestError(
+    "DELETE /auth/account: 400 Bad Request",
+    null,
+    400,
+  );
+  expect(classifyAccountDeletionError(uncoded400).message).not.toContain(
+    "DELETE /auth/account",
+  );
 });

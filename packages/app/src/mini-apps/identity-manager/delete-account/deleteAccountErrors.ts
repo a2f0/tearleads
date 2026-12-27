@@ -29,7 +29,10 @@ export function describeAccountDeletionLoadError(error: unknown): string {
     if (error.status === 401) {
       return "Your session expired. Log in again to review account deletion.";
     }
-    return error.message;
+    if (error.status === 429) {
+      return "Too many requests. Wait a moment and try again.";
+    }
+    return "Could not load account deletion details. Try again shortly.";
   }
   return "Could not load account deletion details. Check your connection and try again.";
 }
@@ -109,15 +112,20 @@ export function classifyAccountDeletionError(
   if (mapped) return mapped;
   if (
     error.status === null ||
+    error.status < 400 ||
     error.status >= 500 ||
     (error.status === 401 && error.code === null)
   ) {
     return { kind: "outcome-unknown", message: OUTCOME_UNKNOWN_MESSAGE };
   }
+  const message =
+    error.status === 429
+      ? "Too many requests. Wait a moment and try again."
+      : "Could not delete your account right now. Review your account details and try again.";
   return {
     keepConfirmationOpen: true,
     kind: "refused",
-    message: error.message,
+    message,
     refreshStatus: false,
   };
 }
