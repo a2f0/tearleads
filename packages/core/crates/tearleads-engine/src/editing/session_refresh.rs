@@ -43,7 +43,6 @@ pub(super) struct StorageRefreshOutcome {
     pub last_durable_version: String,
     pub has_queued_updates: bool,
     pub birth_settled: bool,
-    pub storage_advanced: bool,
 }
 
 fn merge_storage_history_into_doc<S: StoragePort + ?Sized>(
@@ -117,7 +116,6 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
             && !fresh.snapshot_end_version.is_empty()
             && !satisfies_version_vector(Some(&fresh.snapshot_end_version), last_durable_version)
                 .unwrap_or(true));
-    let storage_advanced = was_rebased || fresh.snapshot_end_version != last_durable_version;
     if was_rebased {
         let old_vv = doc.oplog_vv();
         let next_doc = LoroDoc::new();
@@ -188,7 +186,6 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
         last_durable_version: next_durable,
         has_queued_updates,
         birth_settled,
-        storage_advanced,
     }))
 }
 

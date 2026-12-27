@@ -238,14 +238,12 @@ pub(crate) fn cmd_inspect_document_history<H: EngineHostCallbacks>(
 pub(crate) fn flush_deferred_search_indexes_core<H: EngineHostCallbacks>(
     host: &H,
     editing_sessions: &mut DocumentSessionManager,
-) -> Result<usize, (&'static str, String)> {
+) -> usize {
     if !editing_sessions.has_deferred_search_indexes() {
-        return Ok(0);
+        return 0;
     }
     let mut storage = HostStoragePort::new(host);
-    editing_sessions
-        .flush_all_deferred_search_indexes(&mut storage)
-        .map_err(|err| map_editing_error(&err))
+    editing_sessions.flush_all_deferred_search_indexes(&mut storage)
 }
 
 pub(crate) fn run_index_backfill_batch_core<H: EngineHostCallbacks>(
@@ -255,13 +253,15 @@ pub(crate) fn run_index_backfill_batch_core<H: EngineHostCallbacks>(
     after_cursor: Option<&str>,
 ) -> Result<IndexBackfillBatchResult, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
-    let flushed = if batch_limit > 0
+    // Reserve at least one slot for `run_index_backfill_batch_with_cursor` so
+    // it never sees `batch_limit == 0` (read-only mode) and omits
+    // `next_document_cursor` while stale documents or containers remain.
+    let deferred_budget = batch_limit.saturating_sub(1);
+    let flushed = if deferred_budget > 0
         && after_cursor.is_none()
         && editing_sessions.has_deferred_search_indexes()
     {
-        editing_sessions
-            .flush_deferred_search_indexes_bounded(&mut storage, batch_limit)
-            .map_err(|err| map_editing_error(&err))?
+        editing_sessions.flush_deferred_search_indexes_bounded(&mut storage, deferred_budget)
     } else {
         0
     };

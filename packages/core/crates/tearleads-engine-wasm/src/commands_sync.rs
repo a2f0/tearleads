@@ -236,8 +236,8 @@ pub(crate) fn cmd_sync_ws_close<H: EngineHostCallbacks>(
             "'code' must be a 16-bit integer".to_owned(),
         ));
     }
-    let runtime = require_sync(state)?;
-    let effects = runtime.on_ws_close(host);
+    let (runtime, sync_deps) = split_sync(state)?;
+    let effects = runtime.on_ws_close(host, sync_deps.editing_sessions);
     Ok(runtime.status_json(&effects))
 }
 

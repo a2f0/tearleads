@@ -4,11 +4,13 @@
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::sync::http_slots::BackgroundPass;
+use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 use tearleads_engine::sync::ws_codec::resolve_ws_ticket;
 
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::sync_background::DEFERRED_SEARCH_IDLE_FLUSH_MS;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
@@ -214,20 +216,16 @@ impl WasmSyncRuntime {
         )
     }
 
-    pub(crate) fn reconcile_wakeup_timer(&mut self, now_ms: u64, effects: &mut Vec<HostEffect>) {
-        self.reconcile_wakeup_timer_with_deferred_search(now_ms, None, effects);
-    }
-
-    pub(crate) fn reconcile_wakeup_timer_with_deferred_search(
+    pub(crate) fn reconcile_wakeup_timer(
         &mut self,
         now_ms: u64,
-        deferred_search_at_ms: Option<u64>,
+        editing_sessions: &DocumentSessionManager,
         effects: &mut Vec<HostEffect>,
     ) {
-        let desired_at_ms = min_opt_u64(
-            self.compute_next_wakeup_ms(now_ms),
-            deferred_search_at_ms.filter(|&t| t > now_ms),
-        );
+        let deferred_search_at_ms = editing_sessions
+            .next_deferred_search_flush_ms(DEFERRED_SEARCH_IDLE_FLUSH_MS)
+            .filter(|&t| t > now_ms);
+        let desired_at_ms = min_opt_u64(self.compute_next_wakeup_ms(now_ms), deferred_search_at_ms);
         self.driver.transition(
             DriverEvent::ReconcileTimer {
                 now_ms,

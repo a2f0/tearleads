@@ -40,42 +40,37 @@ impl DocumentSessionManager {
         session.flush_deferred_search_index(storage)
     }
 
-    /// Flushes all open sessions with deferred FTS5 search indexes.
-    ///
-    /// # Errors
-    /// Returns [`EditingError`] on the first SQLite or reconstruction failure.
+    /// Flushes all open sessions with deferred FTS5 search indexes, skipping
+    /// any individual session that fails to reconstruct or write so sibling
+    /// sessions and callers (such as search or backfill) still make progress.
     pub fn flush_all_deferred_search_indexes<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
-    ) -> Result<usize, EditingError> {
+    ) -> usize {
         self.flush_deferred_search_indexes_bounded(storage, usize::MAX)
     }
 
-    /// Flushes up to `max_count` open sessions with deferred FTS5 search indexes.
-    ///
-    /// # Errors
-    /// Returns [`EditingError`] on the first SQLite or reconstruction failure.
+    /// Flushes up to `max_count` open sessions with deferred FTS5 search
+    /// indexes, continuing past individual session errors.
     pub fn flush_deferred_search_indexes_bounded<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         max_count: usize,
-    ) -> Result<usize, EditingError> {
+    ) -> usize {
         self.flush_matching_search_indexes(storage, max_count, |session| {
             session.search_index.is_deferred()
         })
     }
 
     /// Flushes every open session whose deferred FTS5 index has been idle for
-    /// at least `idle_delay_ms` as of `now_ms`.
-    ///
-    /// # Errors
-    /// Returns [`EditingError`] on the first SQLite or reconstruction failure.
+    /// at least `idle_delay_ms` as of `now_ms`, continuing past individual
+    /// session errors.
     pub fn flush_due_deferred_search_indexes<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         now_ms: u64,
         idle_delay_ms: u64,
-    ) -> Result<usize, EditingError> {
+    ) -> usize {
         self.flush_matching_search_indexes(storage, usize::MAX, |session| {
             session.search_index.is_due(now_ms, idle_delay_ms)
         })
@@ -86,13 +81,13 @@ impl DocumentSessionManager {
         storage: &mut S,
         max_count: usize,
         matches: F,
-    ) -> Result<usize, EditingError>
+    ) -> usize
     where
         S: StoragePort + ?Sized,
         F: Fn(&DocumentSession) -> bool,
     {
         if max_count == 0 || !self.has_deferred_search_indexes() {
-            return Ok(0);
+            return 0;
         }
         let ids: Vec<String> = self
             .sessions
@@ -103,10 +98,13 @@ impl DocumentSessionManager {
             .collect();
         let mut flushed = 0_usize;
         for local_id in ids {
-            if self.flush_session_search_index(storage, &local_id)? {
+            if self
+                .flush_session_search_index(storage, &local_id)
+                .unwrap_or(false)
+            {
                 flushed += 1;
             }
         }
-        Ok(flushed)
+        flushed
     }
 }

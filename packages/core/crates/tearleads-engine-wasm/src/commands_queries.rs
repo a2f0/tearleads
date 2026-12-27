@@ -444,7 +444,7 @@ pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
         let _ = crate::commands_sessions_history::flush_deferred_search_indexes_core(
             host,
             &mut state.editing_sessions,
-        )?;
+        );
     }
     let res = search_documents_core(
         host,

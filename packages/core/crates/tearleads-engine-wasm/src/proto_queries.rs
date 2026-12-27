@@ -229,8 +229,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             let _ = crate::commands_sessions_history::flush_deferred_search_indexes_core(
                 self.host,
                 &mut self.state.editing_sessions,
-            )
-            .map_err(EngineProtoError::from_cmd_err)?;
+            );
         }
         let _read = ReadTransaction::begin(self.host);
         let res = search_documents_core(

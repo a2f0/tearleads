@@ -1,4 +1,3 @@
-use loro::LoroDoc;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::documents::{get_document, get_document_projection, upsert_document};
 use tearleads_client::repos::search::search_documents_hybrid;
@@ -10,8 +9,24 @@ use crate::editing::{
     run_index_backfill_batch, transition_session_search_index,
 };
 use crate::editing_sessions_tests::seed_container;
-use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+
+fn open_note_in_manager(
+    mgr: &mut DocumentSessionManager,
+    conn: &mut tearleads_sqlite::NativeSqliteConnection,
+    rng: &mut TestRng,
+    local_id: &str,
+    peer_id: u64,
+    initial_text: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut opts = OpenDocumentSessionOptions::new(local_id, peer_id, "2026-04-01T00:00:00Z");
+    opts.container_id = Some("c-1".to_owned());
+    opts.organization_id = Some("org-1".to_owned());
+    opts.create_if_missing = true;
+    opts.initial_text = Some(initial_text.to_owned());
+    let _ = mgr.open_session(conn, rng, &opts)?;
+    Ok(())
+}
 
 fn open_note_fixture(
     name: &str,
@@ -32,12 +47,7 @@ fn open_note_fixture(
     let mut rng = TestRng(key_byte);
     seed_container(&mut conn, "c-1")?;
     let mut mgr = DocumentSessionManager::new();
-    let mut opts = OpenDocumentSessionOptions::new(local_id, 7, "2026-04-01T00:00:00Z");
-    opts.container_id = Some("c-1".to_owned());
-    opts.organization_id = Some("org-1".to_owned());
-    opts.create_if_missing = true;
-    opts.initial_text = Some(initial_text.to_owned());
-    let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    open_note_in_manager(&mut mgr, &mut conn, &mut rng, local_id, 7, initial_text)?;
     Ok((dir, conn, rng, mgr))
 }
 
@@ -61,6 +71,13 @@ fn set_note_text(
         now_iso,
     )?;
     Ok(())
+}
+
+fn fts_hits(
+    conn: &mut tearleads_sqlite::NativeSqliteConnection,
+    query: &str,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    Ok(search_documents_hybrid(conn, query, 10)?)
 }
 
 #[test]
@@ -143,27 +160,18 @@ fn session_edits_update_projections_immediately_while_deferring_fts5_until_flush
         _ => "",
     };
     assert!(body.contains("zephyrtoken"));
+    assert_eq!(fts_hits(&mut conn, "zephyrtoken")?, Vec::<String>::new());
     assert_eq!(
-        search_documents_hybrid(&mut conn, "zephyrtoken", 10)?,
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        mgr.flush_due_deferred_search_indexes(&mut conn, 10_999, 1_000)?,
+        mgr.flush_due_deferred_search_indexes(&mut conn, 10_999, 1_000),
         0
     );
     assert_eq!(
-        mgr.flush_due_deferred_search_indexes(&mut conn, 11_000, 1_000)?,
+        mgr.flush_due_deferred_search_indexes(&mut conn, 11_000, 1_000),
         1
     );
     assert!(!mgr.has_deferred_search_indexes());
-    assert_eq!(
-        search_documents_hybrid(&mut conn, "zephyrtoken", 10)?,
-        vec!["note-1"]
-    );
-    assert_eq!(
-        search_documents_hybrid(&mut conn, "phyrtok", 10)?,
-        vec!["note-1"]
-    );
+    assert_eq!(fts_hits(&mut conn, "zephyrtoken")?, vec!["note-1"]);
+    assert_eq!(fts_hits(&mut conn, "phyrtok")?, vec!["note-1"]);
     Ok(())
 }
 
@@ -196,23 +204,17 @@ fn flushing_deferred_search_never_leaks_uncommitted_stage_only_edits()
     );
 
     assert!(mgr.flush_session_search_index(&mut conn, "note-2")?);
+    assert_eq!(fts_hits(&mut conn, "committedalpha")?, vec!["note-2"]);
     assert_eq!(
-        search_documents_hybrid(&mut conn, "committedalpha", 10)?,
-        vec!["note-2"]
-    );
-    assert_eq!(
-        search_documents_hybrid(&mut conn, "secretstagedbeta", 10)?,
+        fts_hits(&mut conn, "secretstagedbeta")?,
         Vec::<String>::new()
     );
-    assert_eq!(
-        search_documents_hybrid(&mut conn, "stagedbet", 10)?,
-        Vec::<String>::new()
-    );
+    assert_eq!(fts_hits(&mut conn, "stagedbet")?, Vec::<String>::new());
     Ok(())
 }
 
 #[test]
-fn ungraceful_session_drop_is_recovered_by_index_backfill_and_storage_advance_clears_dirty()
+fn ungraceful_session_drop_is_recovered_by_index_backfill_and_peer_recovery_preserves_deferred()
 -> Result<(), Box<dyn std::error::Error>> {
     let (_dir, mut conn, mut rng, mut mgr) =
         open_note_fixture("deferred-search-crash", 0x33, "note-3", "Before")?;
@@ -246,29 +248,76 @@ fn ungraceful_session_drop_is_recovered_by_index_backfill_and_storage_advance_cl
         &mut conn,
         &mut rng,
         "note-3",
-        "Before crashrecoveredword localedit",
+        "Before crashrecoveredword peerrecoveredtoken",
         DocumentSessionCommitMode::Immediate,
         "2026-04-01T00:00:03Z",
     )?;
     assert!(mgr.has_deferred_search_indexes());
+    assert_eq!(
+        search_documents_hybrid(&mut conn, "peerrecoveredtoken", 10)?,
+        Vec::<String>::new()
+    );
 
-    let remote_doc = LoroDoc::new();
-    let _ = materialize_document_projections(
-        &mut conn,
-        &remote_doc,
-        &DocumentMaterializationInput {
-            local_id: "note-3",
-            document_id: None,
-            container_id: Some("c-1"),
-            organization_id: Some("org-1"),
-            icon: None,
-            updated_at: "2026-04-01T00:00:04Z",
-        },
-    )?;
+    // Simulate `commit_peer_recovery_cas`: advance `peer_salt` without
+    // re-materializing FTS5 projections. Refreshing must keep `Deferred`.
     let mut rec = get_document(&mut conn, "documents", "note-3")?.ok_or("missing doc")?;
-    rec.snapshot_end_version = crate::crdt::encode_version_vector(&remote_doc);
+    rec.peer_salt = Some("rebased-salt-2".to_owned());
     let _ = upsert_document(&mut conn, &rec)?;
     assert!(mgr.sync_refresh_all(&mut conn).is_empty());
+    assert!(mgr.has_deferred_search_indexes());
+
+    assert_eq!(mgr.flush_all_deferred_search_indexes(&mut conn), 1);
     assert!(!mgr.has_deferred_search_indexes());
+    assert_eq!(
+        search_documents_hybrid(&mut conn, "peerrecoveredtoken", 10)?,
+        vec!["note-3"]
+    );
+    Ok(())
+}
+
+#[test]
+fn batch_deferred_search_flush_continues_past_one_corrupt_session()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_dir, mut conn, mut rng, mut mgr) =
+        open_note_fixture("deferred-search-corrupt", 0x34, "note-a-bad", "Bad")?;
+    open_note_in_manager(&mut mgr, &mut conn, &mut rng, "note-b-good", 8, "Good")?;
+
+    for (id, text, mode, iso) in [
+        (
+            "note-a-bad",
+            "Bad committedbad",
+            DocumentSessionCommitMode::Immediate,
+            "2026-04-01T00:00:01Z",
+        ),
+        (
+            "note-a-bad",
+            "Bad committedbad staged",
+            DocumentSessionCommitMode::StageOnly,
+            "2026-04-01T00:00:02Z",
+        ),
+        (
+            "note-b-good",
+            "Good goodsiblingtoken",
+            DocumentSessionCommitMode::Immediate,
+            "2026-04-01T00:00:03Z",
+        ),
+    ] {
+        set_note_text(&mut mgr, &mut conn, &mut rng, id, text, mode, iso)?;
+    }
+    let _ = conn.exec(&SqlQuery {
+        sql: r#"UPDATE "document_history_updates" SET update_data = ?1 WHERE local_id = ?2"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text("!!!not-valid-base64!!!".to_owned()),
+            SqlValue::Text("note-a-bad".to_owned()),
+        ],
+    })?;
+
+    assert_eq!(mgr.flush_all_deferred_search_indexes(&mut conn), 1);
+    assert!(mgr.has_deferred_search_indexes());
+    assert_eq!(
+        search_documents_hybrid(&mut conn, "goodsiblingtoken", 10)?,
+        vec!["note-b-good"]
+    );
     Ok(())
 }

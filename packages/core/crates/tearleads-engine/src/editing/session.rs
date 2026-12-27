@@ -283,14 +283,10 @@ impl DocumentSession {
                 birth_settled: refreshed.birth_settled,
             },
         );
-        if refreshed.storage_advanced {
-            // Remote sync pulls, restores, and whole-doc saves rewrite FTS5
-            // synchronously, so any older deferred edit is now superseded.
-            self.search_index = transition_session_search_index(
-                self.search_index,
-                SessionSearchIndexEvent::SearchIndexSynced,
-            );
-        }
+        // Keep `self.search_index` as `Deferred` across refreshes: peer-refusal
+        // recovery (`commit_peer_recovery_cas`) advances `peer_salt` and
+        // `snapshot_end_version` without materializing FTS5, and flushing an
+        // already-current FTS5 row is idempotent and cheap.
         Ok(true)
     }
 

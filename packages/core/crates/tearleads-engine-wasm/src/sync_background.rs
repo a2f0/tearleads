@@ -56,39 +56,24 @@ impl WasmSyncRuntime {
                     DEFERRED_SEARCH_IDLE_FLUSH_MS,
                 );
         }
-        let deferred_search_at_ms = sync_deps
-            .editing_sessions
-            .next_deferred_search_flush_ms(DEFERRED_SEARCH_IDLE_FLUSH_MS);
         self.dropped_http_pump = DroppedHttpPump::Idle;
         self.settle_abandoned_roles(host, now_ms);
         if !self.online
             || self.engine.lifecycle() != SyncEngineLifecycle::Active
             || self.engine.session().is_none()
         {
-            self.reconcile_wakeup_timer_with_deferred_search(
-                now_ms,
-                deferred_search_at_ms,
-                effects,
-            );
+            self.reconcile_wakeup_timer(now_ms, sync_deps.editing_sessions, effects);
             return;
         }
         if self.flush_pending_policy_cache_clear(host) {
-            self.reconcile_wakeup_timer_with_deferred_search(
-                now_ms,
-                deferred_search_at_ms,
-                effects,
-            );
+            self.reconcile_wakeup_timer(now_ms, sync_deps.editing_sessions, effects);
             return;
         }
         if !self.session_renewal.allows_sync() {
             if !self.driver.is_http_in_flight() {
                 self.try_start_session_renewal(host, now_ms, effects);
             }
-            self.reconcile_wakeup_timer_with_deferred_search(
-                now_ms,
-                deferred_search_at_ms,
-                effects,
-            );
+            self.reconcile_wakeup_timer(now_ms, sync_deps.editing_sessions, effects);
             return;
         }
         self.try_start_open_enrollment(host, now_ms, effects);
@@ -107,10 +92,7 @@ impl WasmSyncRuntime {
             self.try_admit_discovery_lane(host, now_ms, effects);
         }
         self.delete_unused_files_if_due(host, sync_deps.editing_sessions, now_ms);
-        let deferred_search_at_ms = sync_deps
-            .editing_sessions
-            .next_deferred_search_flush_ms(DEFERRED_SEARCH_IDLE_FLUSH_MS);
-        self.reconcile_wakeup_timer_with_deferred_search(now_ms, deferred_search_at_ms, effects);
+        self.reconcile_wakeup_timer(now_ms, sync_deps.editing_sessions, effects);
     }
 
     /// Starts the most urgent background pass that is due.
