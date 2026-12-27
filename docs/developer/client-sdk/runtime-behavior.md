@@ -409,12 +409,11 @@ never writes a name. `containerContents.documentQueries()` exposes
 [`PendingDownloadQueueItem`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/types.ts)
 for known document and folder metadata pulls (initial hydration or remaining
 pages), including durable errors. The queue does not estimate undiscovered
-objects or on-demand blob reads. The SDK keeps the downloads that finished in
-each
-[`DomainScope`](../../../packages/client-sdk/src/data/shared/domainScope.ts),
-newest first, like the sync coordinator keeps its lanes: in memory, from scope
-creation, whether or not any view is watching, and gone on reload. It records
-one as
+objects or on-demand blob reads. The Rust engine keeps the downloads that
+finished in the active session
+([`sync_download_history.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_download_history.rs)),
+newest first (bounded to 2,000 entries), in memory whether or not any view is
+watching, and cleared on session reset or reload. It records one as
 [`CompletedDownloadItem`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)
 when a queued document's pull drains (a key-rotation recovery pull included), a
 queued folder's metadata pull drains, or a file slot gets its first local copy.
@@ -422,18 +421,12 @@ A one-page sync of already-stored content is not a download; an update that
 pages is queued until its last page lands, then recorded like any queued pull. A
 row that left the queue because it was deleted, detached, or reset is never
 recorded. Each says where to open it: a document's projected `containerId` (null
-when orphaned), and a file's `storageKey` and `blobId`. Read it through
-[`getDomainDownloadHistorySnapshot`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)
+when orphaned), and a file's `storageKey` and `blobId`. Hosts read and clear
+completions through the engine's `listDownloadHistory` and
+`clearDownloadHistory` commands (for example
+[`domainDownloadHistory.ts`](../../../packages/app/src/providers/sdk/domainDownloadHistory.ts)
 and
-[`subscribeToDomainDownloadHistory`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts),
-and drop recorded completions with
-[`clearDomainDownloadHistory`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts).
-[`getOrCreateDomainDownloadHistory`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)
-returns the scope's history object, mirroring how the Rust engine tracks sync
-lanes in
-[`coordinator.rs`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs);
-its `recordCompleted` exists for host tests, since the SDK records downloads
-itself.
+[`useDomainDownloadHistory.ts`](../../../packages/app/src/providers/sdk/useDomainDownloadHistory.ts)).
 
 ## Runtime restart
 

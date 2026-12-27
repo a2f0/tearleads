@@ -208,7 +208,6 @@ export function createShellDocuments(input: {
       "documents",
       "readFoundingUpdate",
     ),
-    retryDownload: retiredLegacyAsyncMethod("documents", "retryDownload"),
     subscribe: NOOP_UNSUBSCRIBE,
     verifyHistory: retiredLegacyAsyncMethod("documents", "verifyHistory"),
     workflowRuntime: (containerId) => input.documentsRuntime(containerId),

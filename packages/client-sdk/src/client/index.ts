@@ -128,7 +128,6 @@ export type {
   DocumentsRuntime,
   OpenDocumentInput,
   PersistedDocumentListener,
-  RetryDocumentDownloadInput,
 } from "./documents";
 export type { FileSaver, SaveFileRequest } from "./host/fileSaver";
 export type { IdentitySnapshot } from "./identity";

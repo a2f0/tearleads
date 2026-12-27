@@ -4,7 +4,6 @@ import {
   type ContainerDocumentQueries,
   createDomainScope,
   type PendingDownloadQueueItem,
-  type Tearleads,
 } from "@tearleads/client-sdk";
 import {
   act,
@@ -15,11 +14,9 @@ import {
 } from "@testing-library/react";
 import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
-import * as TearleadsProvider from "../../../../providers/sdk/TearleadsProvider";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerDownloadsPanel } from "./ExplorerDownloadsPanel";
 
-let tearleadsSpy: ReturnType<typeof spyOn> | null = null;
 let engineClientSpy: ReturnType<typeof spyOn> | null = null;
 let engineHistory: ReadonlyArray<CompletedDownloadItem> = [];
 let mockEngine = createMockEngineClient();
@@ -34,9 +31,6 @@ beforeEach(() => {
       return undefined;
     },
   });
-  tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-    documents: { retryDownload: async () => true },
-  } as unknown as Tearleads);
   engineClientSpy = spyOn(
     UseIdentityEngineClient,
     "useIdentityEngineClient",
@@ -45,7 +39,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  tearleadsSpy?.mockRestore();
   engineClientSpy?.mockRestore();
 });
 

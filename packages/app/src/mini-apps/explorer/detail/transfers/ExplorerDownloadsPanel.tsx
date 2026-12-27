@@ -1,8 +1,8 @@
 import type {
   ContainerDocumentQueries,
   DomainScope,
+  EngineClient,
   PendingDownloadQueueItem,
-  RetryDocumentDownloadInput,
   SyncLaneSnapshot,
   SyncLaneStatus,
 } from "@tearleads/client-sdk";
@@ -25,7 +25,6 @@ import {
   MiniAppTableRow,
 } from "../../../../components/mini-app/MiniAppTable";
 import { useIdentityEngineClient } from "../../../../providers/engine/useIdentityEngineClient";
-import { useTearleads } from "../../../../providers/sdk/TearleadsProvider";
 import { useDomainSyncSnapshot } from "../../../../providers/sdk/useDomainSyncSnapshot";
 import { EXPLORER_LABELS, getExplorerDownloadsCountLabel } from "../../labels";
 import { useExplorerClearCompletedAction } from "../../toolbar/useExplorerClearCompletedAction";
@@ -115,21 +114,28 @@ function getDownloadName(entry: DownloadHistoryEntry): string {
     : EXPLORER_LABELS.downloadsUnknownDocument;
 }
 
-// A synced document only re-lists its file bindings when it pulls again, and
-// its store may not be open, so a retry asks each document with a pending
-// file directly. Only shown rows are retried: each opens and keeps a store.
-// The request names the document id the row was read with.
+// A synced document only re-lists its file bindings when its attachment lane
+// runs, and its store may not be open, so a retry asks the engine's attachment
+// sync for each shown document with a pending file directly (which clears
+// lost-file suppression and lane backoff without opening a document store).
 function retryPendingFileDownloads(
   entries: ReadonlyArray<DownloadHistoryEntry>,
-  retryDownload: (input: RetryDocumentDownloadInput) => Promise<boolean>,
+  engineClient: EngineClient | null,
 ) {
+  if (!engineClient) return;
   const documents = new Map<string, string>();
   for (const { item, status } of entries) {
     if (status === "pending" && item.objectKind === "attachment")
       documents.set(item.localId, item.documentId);
   }
   for (const [localId, documentId] of documents) {
-    void retryDownload({ documentId, localId }).catch(() => false);
+    void engineClient
+      .dispatch({
+        documentId,
+        localId,
+        method: "syncRequestAttachmentSync",
+      })
+      .catch(() => undefined);
   }
 }
 
@@ -313,7 +319,6 @@ export function ExplorerDownloadsPanel(params: {
   isAuthenticated: boolean;
 }) {
   const { domainScope, isAuthenticated, online } = params;
-  const { documents } = useTearleads();
   const engineClient = useIdentityEngineClient();
   const snapshot = useDomainSyncSnapshot(domainScope);
   const { clearCompleted, entries, readNow, state } = useDownloadHistory({
@@ -333,14 +338,12 @@ export function ExplorerDownloadsPanel(params: {
     (entry) => entry.status === "complete",
   );
   const handleRefresh = useCallback(() => {
+    retryPendingFileDownloads(entries.slice(0, limit), engineClient);
     void engineClient
       ?.dispatch({ method: "syncNow", resetBackoff: true })
       .catch(() => undefined);
-    retryPendingFileDownloads(entries.slice(0, limit), (input) =>
-      documents.retryDownload(input),
-    );
     readNow();
-  }, [documents, engineClient, entries, limit, readNow]);
+  }, [engineClient, entries, limit, readNow]);
   useWindowRefreshMenuItem({
     disabled: !online || !isAuthenticated,
     onRefresh: handleRefresh,
