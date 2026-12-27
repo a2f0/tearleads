@@ -7,6 +7,7 @@ import { useId } from "react";
 import {
   PencilSimpleIcon,
   PlusIcon,
+  UploadSimpleIcon,
 } from "../../../components/icons/themedIcons";
 import {
   MiniAppButton,
@@ -34,6 +35,7 @@ function CalendarSourceList(params: {
   readonly hiddenCalendarSet: ReadonlySet<string>;
   readonly onCreateCalendar?: (() => void) | undefined;
   readonly onEditCalendar: (source: CalendarSourceRow) => void;
+  readonly onImportIcs?: (() => void) | undefined;
   readonly onToggleCalendar: (localId: string) => void;
   readonly sources: ReadonlyArray<CalendarSourceRow>;
 }) {
@@ -43,6 +45,7 @@ function CalendarSourceList(params: {
     hiddenCalendarSet,
     onCreateCalendar,
     onEditCalendar,
+    onImportIcs,
     onToggleCalendar,
     sources,
   } = params;
@@ -51,17 +54,33 @@ function CalendarSourceList(params: {
     <section className="calendar-sidebar-section">
       <div className="calendar-sidebar-section-header">
         <span className="calendar-sidebar-heading">{heading}</span>
-        {onCreateCalendar ? (
-          <MiniAppButton
-            aria-label={CALENDAR_LABELS.createCalendarAction}
-            onClick={onCreateCalendar}
-            type="button"
-            variant="ghost"
-            withIcon
-          >
-            <PlusIcon aria-hidden size={14} />
-            New
-          </MiniAppButton>
+        {onCreateCalendar || onImportIcs ? (
+          <div className="calendar-sidebar-section-actions">
+            {onImportIcs ? (
+              <MiniAppButton
+                aria-label={CALENDAR_LABELS.importIcsAction}
+                onClick={onImportIcs}
+                type="button"
+                variant="ghost"
+                withIcon
+              >
+                <UploadSimpleIcon aria-hidden size={14} />
+                {CALENDAR_LABELS.importIcsShortAction}
+              </MiniAppButton>
+            ) : null}
+            {onCreateCalendar ? (
+              <MiniAppButton
+                aria-label={CALENDAR_LABELS.createCalendarAction}
+                onClick={onCreateCalendar}
+                type="button"
+                variant="ghost"
+                withIcon
+              >
+                <PlusIcon aria-hidden size={14} />
+                New
+              </MiniAppButton>
+            ) : null}
+          </div>
         ) : null}
       </div>
       {sources.length === 0 && emptyLabel ? (
@@ -163,11 +182,13 @@ function CalendarVaultOverlaysSection(params: {
 export function CalendarSidebar(params: {
   readonly anchorDate: string;
   readonly canCreateCalendar: boolean;
+  readonly canImportIcs: boolean;
   readonly hiddenCalendarSet: ReadonlySet<string>;
   readonly myCalendars: ReadonlyArray<CalendarSourceRow>;
   readonly onCreateCalendar: () => void;
   readonly onDateContextMenu: CalendarDateContextMenuHandler;
   readonly onEditCalendar: (source: CalendarSourceRow) => void;
+  readonly onImportIcs: () => void;
   readonly onSelectDate: (dateIso: string) => void;
   readonly onSetWeekStartsOn: (weekStartsOn: CalendarWeekStart) => void;
   readonly onToggleCalendar: (localId: string) => void;
@@ -180,11 +201,13 @@ export function CalendarSidebar(params: {
   const {
     anchorDate,
     canCreateCalendar,
+    canImportIcs,
     hiddenCalendarSet,
     myCalendars,
     onCreateCalendar,
     onDateContextMenu,
     onEditCalendar,
+    onImportIcs,
     onSelectDate,
     onSetWeekStartsOn,
     onToggleCalendar,
@@ -210,6 +233,7 @@ export function CalendarSidebar(params: {
         hiddenCalendarSet={hiddenCalendarSet}
         onCreateCalendar={canCreateCalendar ? onCreateCalendar : undefined}
         onEditCalendar={onEditCalendar}
+        onImportIcs={canImportIcs ? onImportIcs : undefined}
         onToggleCalendar={onToggleCalendar}
         sources={myCalendars}
       />

@@ -81,17 +81,21 @@ function CalendarStatusBanner({
 
 function useCalendarSidebarSync(params: {
   readonly canCreateCalendar: boolean;
+  readonly canImportIcs: boolean;
   readonly controller: CalendarController;
   readonly dispatchModal: CalendarController["dispatchModal"];
   readonly onCreateCalendar: () => void;
   readonly onDateContextMenu: CalendarDateContextMenuHandler;
+  readonly onImportIcs: () => void;
 }) {
   const {
     canCreateCalendar,
+    canImportIcs,
     controller,
     dispatchModal,
     onCreateCalendar,
     onDateContextMenu,
+    onImportIcs,
   } = params;
   const {
     anchorDate,
@@ -117,11 +121,13 @@ function useCalendarSidebarSync(params: {
       <CalendarSidebar
         anchorDate={anchorDate}
         canCreateCalendar={canCreateCalendar}
+        canImportIcs={canImportIcs}
         hiddenCalendarSet={hiddenCalendarSet}
         myCalendars={myCalendars}
         onCreateCalendar={onCreateCalendar}
         onDateContextMenu={onDateContextMenu}
         onEditCalendar={handleEditCalendar}
+        onImportIcs={onImportIcs}
         onSelectDate={selectDate}
         onSetWeekStartsOn={setWeekStartsOn}
         onToggleCalendar={toggleCalendarVisibility}
@@ -135,11 +141,13 @@ function useCalendarSidebarSync(params: {
     [
       anchorDate,
       canCreateCalendar,
+      canImportIcs,
       handleEditCalendar,
       hiddenCalendarSet,
       myCalendars,
       onCreateCalendar,
       onDateContextMenu,
+      onImportIcs,
       overlays,
       selectDate,
       setWeekStartsOn,
@@ -200,6 +208,9 @@ function useCalendarModalActions(params: {
   const openCreateCalendar = useCallback(() => {
     dispatchCalendarModal({ type: "open-create-calendar" });
   }, [dispatchCalendarModal]);
+  const openImportIcs = useCallback(() => {
+    dispatchCalendarModal({ type: "open-import-ics" });
+  }, [dispatchCalendarModal]);
   const openEntry = useCallback(
     (entry: CalendarRenderedOccurrence) => {
       const { item, occurrenceDate } = entry.occurrence;
@@ -234,6 +245,7 @@ function useCalendarModalActions(params: {
     openCreateEvent,
     openCreateEventAt,
     openEntry,
+    openImportIcs,
     openSearchMatch,
   };
 }
@@ -331,6 +343,7 @@ function CalendarContent({
   } = controller;
   const hasWritableCalendar = controller.writableCalendars.length > 0;
   const canCreateCalendar = controller.writableFolderOptions.length > 0;
+  const canImportIcs = hasWritableCalendar || canCreateCalendar;
   useOpenSearchFocus(search.searchInputRef, openSearchFocus);
   const { closeContextMenu, contextMenu, handleDateContextMenu } =
     useCalendarContextMenu();
@@ -346,10 +359,12 @@ function CalendarContent({
 
   useCalendarChromeActions({
     canCreateCalendar,
+    canImportIcs,
     hasWritableCalendar,
     modalOpen: modal.status !== "closed",
     onCreateCalendar: modalActions.openCreateCalendar,
     onCreateEvent: modalActions.openCreateEvent,
+    onImportIcs: modalActions.openImportIcs,
   });
   const handleKeyDown = useCalendarKeyDownHandler({
     anchorDate,
@@ -365,10 +380,12 @@ function CalendarContent({
   });
   useCalendarSidebarSync({
     canCreateCalendar,
+    canImportIcs,
     controller,
     dispatchModal: modalActions.dispatchCalendarModal,
     onCreateCalendar: modalActions.openCreateCalendar,
     onDateContextMenu: handleDateContextMenu,
+    onImportIcs: modalActions.openImportIcs,
   });
 
   return (

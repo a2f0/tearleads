@@ -15,6 +15,7 @@ import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
  * | viewing-item          | replaced                   | (same)                     | (same)                           | closed                | (same)                             |
  * | creating-calendar     | replaced (ignored if busy) | form -> saving -> closed   | (same)                           | closed (ignored busy) | (same)                             |
  * | editing-calendar(s)   | replaced (ignored if busy) | form -> saving -> closed   | (same)                           | closed (ignored busy) | closed if missing or read-only     |
+ * | importing-ics         | replaced (ignored if busy) | form -> saving -> closed   | (same)                           | closed (ignored busy) | (same)                             |
  */
 export type CalendarWritableModalPhase =
   | { readonly status: "form" }
@@ -50,6 +51,10 @@ export type CalendarModalState =
       readonly status: "editing-event";
     }
   | {
+      readonly phase: CalendarWritableModalPhase;
+      readonly status: "importing-ics";
+    }
+  | {
       readonly item: CalendarItemRow;
       readonly occurrenceDate: string;
       readonly source: CalendarSourceRow | null;
@@ -74,6 +79,7 @@ export type CalendarModalEvent =
       readonly source: CalendarSourceRow;
       readonly type: "open-edit-calendar";
     }
+  | { readonly type: "open-import-ics" }
   | {
       readonly item: CalendarItemRow;
       readonly occurrenceDate: string;
@@ -251,6 +257,7 @@ type CalendarModalOpenEvent = Extract<
       | "open-create-calendar"
       | "open-create-event"
       | "open-edit-calendar"
+      | "open-import-ics"
       | "open-item";
   }
 >;
@@ -262,6 +269,7 @@ export function isCalendarModalOpenEvent(
     case "open-create-calendar":
     case "open-create-event":
     case "open-edit-calendar":
+    case "open-import-ics":
     case "open-item":
       return true;
     case "begin-delete":
@@ -305,6 +313,8 @@ function transitionOpenModal(
             status: "editing-calendar",
           }
         : state;
+    case "open-import-ics":
+      return { phase: FORM_PHASE, status: "importing-ics" };
     case "open-item":
       return openItemModal(event.item, event.occurrenceDate, event.source);
   }
@@ -332,6 +342,7 @@ export function transitionCalendarModal(
     case "open-create-calendar":
     case "open-create-event":
     case "open-edit-calendar":
+    case "open-import-ics":
     case "open-item":
       return transitionOpenModal(state, event);
     case "sources-changed":
