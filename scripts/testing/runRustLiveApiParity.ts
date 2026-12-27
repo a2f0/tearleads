@@ -19,9 +19,12 @@ const STARTUP_TIMEOUT_MS = 30_000;
 const SHUTDOWN_GRACE_MS = 3_000;
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 
+type SpawnedProcess = Bun.Subprocess<"ignore", "inherit" | "pipe", "inherit">;
+
 async function runCheckedCommand(
   cmd: string[],
   label: string,
+  onSpawn: (proc: SpawnedProcess) => void,
   cwd: string = REPO_ROOT,
 ): Promise<void> {
   const proc = Bun.spawn(cmd, {
@@ -30,13 +33,21 @@ async function runCheckedCommand(
     stdout: "inherit",
     stderr: "inherit",
   });
+  onSpawn(proc);
   const code = await proc.exited;
-  if (code !== 0) {
-    throw new Error(`${label} failed (exit ${code})`);
+  if (code !== 0 || proc.signalCode !== null) {
+    throw new Error(
+      proc.signalCode !== null
+        ? `${label} terminated by ${proc.signalCode}`
+        : `${label} failed (exit ${code})`,
+    );
   }
 }
 
-async function prepareWorkspaceDependencies(): Promise<void> {
+async function prepareWorkspaceDependencies(
+  onSpawn: (proc: SpawnedProcess) => void,
+  checkCancelled: () => void,
+): Promise<void> {
   const coreWasm = join(
     REPO_ROOT,
     "packages",
@@ -53,27 +64,35 @@ async function prepareWorkspaceDependencies(): Promise<void> {
     "tearleads_engine_wasm.wasm",
   );
   if (!existsSync(coreWasm) || !existsSync(engineWasm)) {
+    checkCancelled();
     await runCheckedCommand(
       ["bun", "run", "--cwd", "packages/core", "build"],
       "build @tearleads/core",
+      onSpawn,
     );
   }
   // Always ensure packages/core/pkg/native/<lib> is up to date (incremental
   // cargo build is a fast no-op when fresh) so TS conformance never runs
   // against a stale or missing native library.
+  checkCancelled();
   await runCheckedCommand(
     ["bun", "run", "--cwd", "packages/core", "build:native"],
     "build tearleads-native shared library",
+    onSpawn,
   );
   // Always ensure sqlite3mc wasm (SHA-256 cached) and rebuild @tearleads/client-sdk
   // fresh so packages/api never silently runs against stale SDK dist output.
+  checkCancelled();
   await runCheckedCommand(
     ["bun", "run", "--cwd", "packages/sqlite-instance", "build"],
     "build @tearleads/sqlite-instance",
+    onSpawn,
   );
+  checkCancelled();
   await runCheckedCommand(
     ["bun", "run", "--cwd", "packages/client-sdk", "build"],
     "build @tearleads/client-sdk",
+    onSpawn,
   );
 }
 
@@ -321,11 +340,22 @@ async function runLiveApiSuites(
 
 async function main(): Promise<void> {
   const options = parseRunnerOptions(process.argv.slice(2));
-  let activeProc:
-    | Bun.Subprocess<"ignore", "inherit" | "pipe", "inherit">
-    | undefined;
+  let activeProc: SpawnedProcess | undefined;
   let serverProc: Bun.Subprocess<"ignore", "pipe", "inherit"> | undefined;
+  let receivedSignal: NodeJS.Signals | undefined;
+  const checkCancelled = () => {
+    if (receivedSignal) {
+      throw new Error(`live-API runner interrupted by ${receivedSignal}`);
+    }
+  };
+  const trackSpawn = (proc: SpawnedProcess) => {
+    activeProc = proc;
+    if (receivedSignal && proc.exitCode === null) {
+      proc.kill(receivedSignal);
+    }
+  };
   const forwardSignal = (signal: NodeJS.Signals) => {
+    receivedSignal = signal;
     if (activeProc && activeProc.exitCode === null) {
       activeProc.kill(signal);
     }
@@ -340,12 +370,12 @@ async function main(): Promise<void> {
   let stdoutReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let drainPromise: Promise<void> | undefined;
   try {
-    await prepareWorkspaceDependencies();
+    await prepareWorkspaceDependencies(trackSpawn, checkCancelled);
+    checkCancelled();
     const builtSuites = options.tsOnly
       ? []
-      : await buildRustLiveApiSuites((proc) => {
-          activeProc = proc;
-        });
+      : await buildRustLiveApiSuites(trackSpawn);
+    checkCancelled();
 
     const provisionFile = join(tempRoot, "provision.json");
     const serverScript = join(
@@ -384,9 +414,7 @@ async function main(): Promise<void> {
       provisionFile,
       options,
       builtSuites,
-      (proc) => {
-        activeProc = proc;
-      },
+      trackSpawn,
     );
   } finally {
     process.off("SIGINT", forwardSignal);
