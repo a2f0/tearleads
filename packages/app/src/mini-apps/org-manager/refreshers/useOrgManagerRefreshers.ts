@@ -3,7 +3,6 @@ import type {
   OrganizationDataUsage,
   OrganizationDirectory,
   OrganizationDirectoryAndGroups,
-  OrganizationGroupContainers,
   OrganizationGroupMembers,
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
@@ -35,7 +34,6 @@ import {
   resolveOrgManagerSelectedGroupId,
 } from "../routes";
 import { useOrgManagerDataUsageRefresher } from "./useOrgManagerDataUsageRefresher";
-import { useOrgManagerGroupContainersRefresher } from "./useOrgManagerGroupContainersRefresher";
 import { useOrgManagerGroupDetailsRefresher } from "./useOrgManagerGroupDetailsRefresher";
 import { useOrgManagerUserDetailRefresher } from "./useOrgManagerUserDetailRefresher";
 import { useOrgManagerVisibleRefresher } from "./useOrgManagerVisibleRefresher";
@@ -112,9 +110,6 @@ interface OrgManagerRefreshersParams {
   setDirectory: Dispatch<SetStateAction<OrganizationDirectory | null>>;
   setError: Dispatch<SetStateAction<string | null>>;
   setGrants: Dispatch<SetStateAction<OrganizationContainerGrants | null>>;
-  setGroupContainers: Dispatch<
-    SetStateAction<OrganizationGroupContainers | null>
-  >;
   setGroupPolicyHistory: Dispatch<
     SetStateAction<OrganizationGroupPolicyHistory | null>
   >;
@@ -162,7 +157,6 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     setDirectory,
     setError,
     setGrants,
-    setGroupContainers,
     setGroupPolicyHistory,
     setGroups,
     markDataUsageSettled,
@@ -193,13 +187,6 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
   const invalidateSelectedGroupDetails = useCallback(() => {
     beginRequest("groupDetails");
   }, [beginRequest]);
-  const refreshSelectedGroupContainers = useOrgManagerGroupContainersRefresher({
-    beginRequest,
-    canLoadAuthenticatedOrgData,
-    orgManagerActions,
-    setError,
-    setGroupContainers,
-  });
   const refreshDataUsage = useOrgManagerDataUsageRefresher({
     markDataUsageSettled,
     appData,
@@ -217,7 +204,6 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     setGroups([]);
     setMemberGroupId(null);
     setMembers(null);
-    setGroupContainers(null);
     setGroupPolicyHistory(null);
     setReadModelCursor(null);
     sendDialogEvent({ type: "reset" });
@@ -228,7 +214,6 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     selectGroup,
     sendDialogEvent,
     setDirectory,
-    setGroupContainers,
     setGroupPolicyHistory,
     setGroups,
     setMemberGroupId,
@@ -470,7 +455,6 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     refreshDirectoryAndGroups,
     refreshGrants,
     refreshOrganizationPolicyHistory,
-    refreshSelectedGroupContainers,
     refreshSelectedGroupDetails,
     refreshSelectedUserDetail,
     selectedGroupIdRef,
@@ -487,7 +471,6 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     refreshGrants,
     refreshOrganizationPolicyHistory,
     refreshOrgManager,
-    refreshSelectedGroupContainers,
     refreshSelectedGroupDetails,
     refreshSelectedUserDetail,
     resetDirectoryState,

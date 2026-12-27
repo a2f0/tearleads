@@ -1,7 +1,6 @@
 import type {
   OrganizationContainerGrants,
   OrganizationDirectory,
-  OrganizationGroupContainers,
   OrganizationGroupMembers,
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
@@ -30,8 +29,6 @@ export function useOrgManagerDataState(
   const [readModelCursor, setReadModelCursor] = useState<string | null>(null);
   const [memberGroupId, setMemberGroupId] = useState<string | null>(null);
   const [members, setMembers] = useState<OrganizationGroupMembers | null>(null);
-  const [groupContainers, setGroupContainers] =
-    useState<OrganizationGroupContainers | null>(null);
   const [groupPolicyHistory, setGroupPolicyHistory] =
     useState<OrganizationGroupPolicyHistory | null>(null);
   const [organizationPolicyHistory, setOrganizationPolicyHistory] =
@@ -57,7 +54,6 @@ export function useOrgManagerDataState(
     activeGroups,
     error,
     grants,
-    groupContainers,
     groupPolicyHistory,
     loading,
     loadingUserDetail,
@@ -69,7 +65,6 @@ export function useOrgManagerDataState(
     setDirectory,
     setError,
     setGrants,
-    setGroupContainers,
     setGroupPolicyHistory,
     setGroups,
     setLoading,

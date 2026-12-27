@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
-import { getGrantPrincipalLabel } from "../display";
+import { getContainerDisplayLabel, getGrantPrincipalLabel } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { useOrgManagerTableColumns } from "../orgManagerTableColumns";
 import type { OrgManagerGrantRouteRef } from "../routes";
@@ -80,6 +80,20 @@ function renderGrantTable(
   );
 }
 
+function compactTableSectionLines(
+  table: HTMLElement,
+  section: "thead" | "tbody",
+): Array<Array<string | null>> {
+  return Array.from(
+    table.querySelectorAll(`${section} .mini-app-compact-table-line`),
+    (line) =>
+      Array.from(
+        line.querySelectorAll(".mini-app-compact-table-field"),
+        (field) => field.textContent,
+      ),
+  );
+}
+
 test("org manager grant table renders two-line rows on phones", () => {
   mockPhoneRoutedLayout();
   const view = render(
@@ -95,34 +109,14 @@ test("org manager grant table renders two-line rows on phones", () => {
     />,
   );
   const table = view.getByRole("table", { name: ORG_MANAGER_LABELS.grants });
-  const headerLines = Array.from(
-    table.querySelectorAll("thead .mini-app-compact-table-line"),
-  );
-  const bodyLines = Array.from(
-    table.querySelectorAll("tbody .mini-app-compact-table-line"),
-  );
+  const headerLines = compactTableSectionLines(table, "thead");
+  const bodyLines = compactTableSectionLines(table, "tbody");
 
-  expect(headerLines).toHaveLength(2);
-  expect(bodyLines).toHaveLength(2);
-  expect(
-    headerLines.map((line) =>
-      Array.from(
-        line.querySelectorAll(".mini-app-compact-table-field"),
-        (field) => field.textContent,
-      ),
-    ),
-  ).toEqual([
+  expect(headerLines).toEqual([
     [ORG_MANAGER_LABELS.principal, ORG_MANAGER_LABELS.container],
     [ORG_MANAGER_LABELS.access, ORG_MANAGER_LABELS.updated],
   ]);
-  expect(
-    bodyLines.map((line) =>
-      Array.from(
-        line.querySelectorAll(".mini-app-compact-table-field"),
-        (field) => field.textContent,
-      ),
-    ),
-  ).toEqual([
+  expect(bodyLines).toEqual([
     [
       `${ORG_MANAGER_LABELS.principal}: Admins`,
       `${ORG_MANAGER_LABELS.container}: Root`,
@@ -137,7 +131,7 @@ test("org manager grant table renders two-line rows on phones", () => {
     name: ORG_MANAGER_LABELS.columns,
   });
   const actionsButton = view.getByRole("button", {
-    name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${getGrantPrincipalLabel(grant)}`,
+    name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${getGrantPrincipalLabel(grant)} / ${getContainerDisplayLabel(grant)}`,
   });
   expect(table.querySelector("thead")?.contains(columnsButton)).toBe(true);
   expect(table.querySelector("tbody")?.contains(actionsButton)).toBe(true);
@@ -218,7 +212,7 @@ for (const mode of ["windowed", "routed"] as const) {
       view.queryByRole("button", { name: ORG_MANAGER_LABELS.revoke }),
     ).toBeNull();
     const actionsButton = view.getByRole("button", {
-      name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${getGrantPrincipalLabel(customGrant)}`,
+      name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${getGrantPrincipalLabel(customGrant)} / ${getContainerDisplayLabel(customGrant)}`,
     });
 
     fireEvent.click(actionsButton);
@@ -250,6 +244,45 @@ test("org manager grant table opens grant detail routes from rows", () => {
       subjectType: "user",
     },
   ]);
+});
+
+test("org manager grant table can omit the principal column for single-subject tabs", () => {
+  mockPhoneRoutedLayout();
+  const opened: NamedGrant[] = [];
+  const view = render(
+    <GrantTable
+      canRevokeGrants
+      emptyLabel={ORG_MANAGER_LABELS.noDirectContainerLinks}
+      grants={[grant]}
+      hidePrincipalColumn
+      label={ORG_MANAGER_LABELS.directContainerLinks}
+      mutating={false}
+      openGrantContextMenu={(_event, grantArg) => opened.push(grantArg)}
+      openGrantRoute={() => undefined}
+      revokeGrant={() => undefined}
+    />,
+  );
+  const table = view.getByRole("table", {
+    name: ORG_MANAGER_LABELS.directContainerLinks,
+  });
+
+  expect(compactTableSectionLines(table, "thead")).toEqual([
+    [ORG_MANAGER_LABELS.container],
+    [ORG_MANAGER_LABELS.access, ORG_MANAGER_LABELS.updated],
+  ]);
+  expect(compactTableSectionLines(table, "tbody")).toEqual([
+    [`${ORG_MANAGER_LABELS.container}: Root`],
+    [
+      `${ORG_MANAGER_LABELS.access}: ${ORG_MANAGER_LABELS.accessAdmin}`,
+      `${ORG_MANAGER_LABELS.updated}: ${formatMiniAppDate(grant.updatedAt)}`,
+    ],
+  ]);
+
+  const actionsButton = view.getByRole("button", {
+    name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${getContainerDisplayLabel(grant)}`,
+  });
+  fireEvent.click(actionsButton);
+  expect(opened).toEqual([grant]);
 });
 
 // The shared rule behind every org-manager table (roster, grants, groups).

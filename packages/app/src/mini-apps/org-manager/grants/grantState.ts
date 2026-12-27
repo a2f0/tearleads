@@ -1,7 +1,6 @@
 import type {
   OrganizationContainerGrant,
   OrganizationContainerGrants,
-  OrganizationGroupContainers,
   OrganizationUserDetail,
 } from "@tearleads/client-sdk";
 
@@ -40,26 +39,6 @@ export function removeRevokedGrantFromGrantState(
         grants: removeRevokedGrantRows(grants.grants, revokedGrant),
       }
     : grants;
-}
-
-export function removeRevokedGrantFromGroupContainers(
-  groupContainers: OrganizationGroupContainers | null,
-  revokedGrant: OrganizationContainerGrant,
-): OrganizationGroupContainers | null {
-  if (
-    !groupContainers ||
-    revokedGrant.subjectType !== "group" ||
-    groupContainers.groupId !== revokedGrant.subjectId
-  ) {
-    return groupContainers;
-  }
-
-  return {
-    ...groupContainers,
-    containers: groupContainers.containers.filter(
-      (container) => container.containerId !== revokedGrant.containerId,
-    ),
-  };
 }
 
 export function removeRevokedGrantFromUserDetail(

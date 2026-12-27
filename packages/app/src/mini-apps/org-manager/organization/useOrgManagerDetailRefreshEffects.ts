@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type {
   GroupDetailsEffectKey,
   GroupDetailsRefreshOptions,
+  RefreshBehaviorOptions,
 } from "../refresh";
 import type { OrgManagerView } from "../routes";
 
@@ -15,9 +16,7 @@ export interface LeaveRequestDirectory {
 interface OrgManagerDetailRefreshEffectsInput {
   readonly directory: LeaveRequestDirectory | null;
   readonly readModelCursor: string | null;
-  readonly refreshSelectedGroupContainers: (
-    groupId: string | null,
-  ) => Promise<void>;
+  readonly refreshGrants: (options?: RefreshBehaviorOptions) => Promise<void>;
   readonly refreshSelectedGroupDetails: (
     groupId: string | null,
   ) => Promise<void>;
@@ -70,13 +69,14 @@ export function useOrgManagerDetailRefreshEffects(
   useEffect(() => {
     if (
       input.view === "groups" &&
-      (input.selectedGroupId === null || input.selectedGroupAvailable)
+      input.selectedGroupId !== null &&
+      input.selectedGroupAvailable
     ) {
-      void input.refreshSelectedGroupContainers(input.selectedGroupId);
+      void input.refreshGrants({ clearError: false, manageLoading: false });
     }
   }, [
     input.readModelCursor,
-    input.refreshSelectedGroupContainers,
+    input.refreshGrants,
     input.selectedGroupAvailable,
     input.selectedGroupId,
     input.view,

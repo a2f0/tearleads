@@ -42,7 +42,6 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     setAddUserId,
     setError,
     setGrants,
-    setGroupContainers,
     setGroupPolicyHistory,
     setMembers,
     setMutating,
@@ -130,7 +129,6 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
           if (wasSelectedGroup) {
             selectGroup(null);
             setMembers(null);
-            setGroupContainers(null);
             setGroupPolicyHistory(null);
           }
 
@@ -157,7 +155,6 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
       selectGroup,
       selectedGroupIdRef,
       setError,
-      setGroupContainers,
       setGroupPolicyHistory,
       setMembers,
       setMutating,
@@ -245,7 +242,6 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     profileDisplayNamesByUserId,
     setError,
     setGrants,
-    setGroupContainers,
     setMutating,
     setUserDetail,
   });

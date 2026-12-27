@@ -146,7 +146,6 @@ test("mutation permissions follow what the install can sign and decrypt", () => 
     dataUsage: null,
     databaseReady: true,
     grants: null,
-    groupContainers: null,
     groupPolicyHistory: null,
     keyCapabilities,
     memberGroupId: "members-1",

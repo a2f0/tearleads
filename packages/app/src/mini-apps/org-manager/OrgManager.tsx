@@ -170,10 +170,16 @@ function OrgManagerContent({
     );
   }
 
-  return <OrgManagerGroupsContent model={model} />;
+  return <OrgManagerGroupsContent model={model} revokeGrant={revokeGrant} />;
 }
 
-function OrgManagerGroupsContent({ model }: { model: NamedOrgManagerModel }) {
+function OrgManagerGroupsContent({
+  model,
+  revokeGrant,
+}: {
+  model: NamedOrgManagerModel;
+  revokeGrant: (grant: NamedGrant) => void;
+}) {
   return (
     <GroupsView
       addUser={model.addUser}
@@ -182,25 +188,30 @@ function OrgManagerGroupsContent({ model }: { model: NamedOrgManagerModel }) {
       canCreateGroup={model.canCreateGroup}
       canDeleteGroup={model.canDeleteGroup}
       canMutateSelectedGroup={model.canMutateSelectedGroup}
+      canRevokeGrants={model.canRevokeGrants}
       closeCreateGroupDialog={model.closeCreateGroupDialog}
       createGroup={model.createGroup}
       deleteGroup={model.deleteGroup}
       directory={model.directory}
-      groupContainers={model.groupContainers}
+      grants={model.grants}
+      grantsPending={model.grantsPending}
       groupNameDraft={model.groupNameDraft}
       groupPolicyHistory={model.groupPolicyHistory}
       loadMoreGroupHistory={model.loadMoreGroupHistory}
       groups={model.groups}
       error={model.error}
       isCreateGroupDialogOpen={model.isCreateGroupDialogOpen}
+      memberGroupId={model.memberGroupId}
       members={model.members}
       memberUserIds={model.memberUserIds}
       mutating={model.mutating}
       pending={model.groupDetailsPending}
       openCreateGroupDialog={model.openCreateGroupDialog}
+      openGrantRoute={model.openGrantRoute}
       openRosterUser={model.openRosterUser}
       profileDisplayNamesByUserId={model.profileDisplayNamesByUserId}
       removeMember={model.removeMember}
+      revokeGrant={revokeGrant}
       selectedGroup={model.selectedGroup}
       selectedGroupId={model.selectedGroupId}
       selectGroup={model.selectGroup}

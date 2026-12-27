@@ -2,7 +2,6 @@ import type {
   OrganizationContainerGrants,
   OrganizationDataUsage,
   OrganizationDirectory,
-  OrganizationGroupContainers,
   OrganizationGroupMembers,
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
@@ -26,7 +25,6 @@ interface DeriveOrgManagerStateInput {
   readonly dataUsage: OrganizationDataUsage | null;
   readonly databaseReady: boolean;
   readonly grants: OrganizationContainerGrants | null;
-  readonly groupContainers: OrganizationGroupContainers | null;
   readonly groupPolicyHistory: OrganizationGroupPolicyHistory | null;
   readonly keyCapabilities: UserKeyCapabilities;
   readonly memberGroupId: string | null;
@@ -43,11 +41,6 @@ interface DeriveOrgManagerStateInput {
 function deriveScopedState(input: DeriveOrgManagerStateInput) {
   const activeMembers = scopeSelectedGroupValue(
     input.members,
-    input.organizationId,
-    input.selectedGroupId,
-  );
-  const activeGroupContainers = scopeSelectedGroupValue(
-    input.groupContainers,
     input.organizationId,
     input.selectedGroupId,
   );
@@ -77,7 +70,6 @@ function deriveScopedState(input: DeriveOrgManagerStateInput) {
   return {
     activeDataUsage,
     activeGrants,
-    activeGroupContainers,
     activeGroupPolicyHistory,
     activeMemberGroupId: input.activeDirectory ? input.memberGroupId : null,
     activeMembers,

@@ -34,18 +34,20 @@ function organizationMetadataContainerIds(
 
 /**
  * Removes the organization metadata system grants from every list. The
- * metadata container is identified across all the lists together, so a
- * section without the Members grant (a user's direct grants beside their group
- * grants) still loses its metadata grants.
+ * metadata container is identified across all the lists together (or across
+ * `referenceGrants` when a caller only displays a single principal's slice,
+ * such as the Admins group detail), so a section without the Members grant
+ * still loses its metadata grants without risking hiding root Admins.
  */
 export function withoutOrganizationMetadataSystemGrants<
   Grant extends OrganizationContainerGrant,
 >(
   grantLists: ReadonlyArray<ReadonlyArray<Grant>>,
   memberGroupId: string | null,
+  referenceGrants?: ReadonlyArray<OrganizationContainerGrant>,
 ): ReadonlyArray<ReadonlyArray<Grant>> {
   const metadataContainerIds = organizationMetadataContainerIds(
-    grantLists.flat(),
+    referenceGrants ?? grantLists.flat(),
     memberGroupId,
   );
   if (metadataContainerIds.size === 0) {

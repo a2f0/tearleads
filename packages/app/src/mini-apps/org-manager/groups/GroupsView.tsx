@@ -1,12 +1,13 @@
 import type {
   OrganizationDirectory,
   OrganizationDirectoryUser,
-  OrganizationGroupContainers,
   OrganizationGroupMembers,
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
 import { useContextMenuState } from "@tearleads/windowing";
+import type { NamedGrant, NamedGrants } from "../grants/namedGrants";
+import type { OrgManagerGrantRouteRef } from "../routes";
 import { CreateGroupDialog } from "./CreateGroupDialog";
 import { DeleteGroupConfirmationDialog } from "./DeleteGroupConfirmationDialog";
 import { GroupContextMenu } from "./GroupContextMenu";
@@ -21,25 +22,30 @@ interface GroupsViewProps {
   canCreateGroup: boolean;
   canDeleteGroup: (group: OrganizationGroupSummary) => boolean;
   canMutateSelectedGroup: boolean;
+  canRevokeGrants: boolean;
   closeCreateGroupDialog: () => void;
   createGroup: () => void;
   deleteGroup: (groupId: string) => void;
   directory: OrganizationDirectory | null;
   error: string | null;
-  groupContainers: OrganizationGroupContainers | null;
+  grants: NamedGrants | null;
+  grantsPending: boolean;
   groupNameDraft: string;
   groupPolicyHistory: OrganizationGroupPolicyHistory | null;
   loadMoreGroupHistory?: (() => Promise<void>) | undefined;
   groups: ReadonlyArray<OrganizationGroupSummary>;
   isCreateGroupDialogOpen: boolean;
+  memberGroupId: string | null;
   members: OrganizationGroupMembers | null;
   memberUserIds: ReadonlySet<string>;
   mutating: boolean;
   pending: boolean;
   openCreateGroupDialog: () => void;
+  openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
   openRosterUser: (userId: string) => void;
   profileDisplayNamesByUserId: ReadonlyMap<string, string>;
   removeMember: (userId: string) => void | Promise<void>;
+  revokeGrant: (grant: NamedGrant) => void;
   selectedGroup: OrganizationGroupSummary | null;
   selectedGroupId: string | null;
   selectGroup: (groupId: string | null) => void;
@@ -48,39 +54,25 @@ interface GroupsViewProps {
   userId: string | null;
 }
 
-export function GroupsView({
-  addUser,
-  addUserId,
-  addableUsers,
-  canCreateGroup,
-  canDeleteGroup,
-  canMutateSelectedGroup,
-  closeCreateGroupDialog,
-  createGroup,
-  deleteGroup,
-  directory,
-  error,
-  groupContainers,
-  groupNameDraft,
-  groupPolicyHistory,
-  loadMoreGroupHistory,
-  groups,
-  isCreateGroupDialogOpen,
-  members,
-  memberUserIds,
-  mutating,
-  pending,
-  openCreateGroupDialog,
-  openRosterUser,
-  profileDisplayNamesByUserId,
-  removeMember,
-  selectedGroup,
-  selectedGroupId,
-  selectGroup,
-  setAddUserId,
-  setGroupNameDraft,
-  userId,
-}: GroupsViewProps) {
+export function GroupsView(props: GroupsViewProps) {
+  const {
+    canCreateGroup,
+    canDeleteGroup,
+    closeCreateGroupDialog,
+    createGroup,
+    deleteGroup,
+    error,
+    groupNameDraft,
+    groups,
+    isCreateGroupDialogOpen,
+    mutating,
+    openCreateGroupDialog,
+    selectedGroup,
+    selectedGroupId,
+    selectGroup,
+    setGroupNameDraft,
+    ...detailProps
+  } = props;
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<string | null>();
   const deletion = useGroupDeletionConfirmation({
@@ -91,68 +83,44 @@ export function GroupsView({
   });
   const contextMenuGroup =
     groups.find((group) => group.groupId === contextMenu?.id) ?? null;
-  const groupContextMenu = (
-    <GroupContextMenu
-      canCreateGroup={canCreateGroup}
-      canDeleteGroup={canDeleteGroup}
-      closeContextMenu={closeContextMenu}
-      requestDeleteGroup={deletion.request}
-      group={contextMenuGroup}
-      mutating={mutating}
-      openCreateGroupDialog={openCreateGroupDialog}
-      position={contextMenu?.position ?? null}
-    />
-  );
-  const createGroupDialog = (
-    <CreateGroupDialog
-      canCreateGroup={canCreateGroup}
-      closeCreateGroupDialog={closeCreateGroupDialog}
-      createGroup={createGroup}
-      error={error}
-      groupNameDraft={groupNameDraft}
-      isOpen={isCreateGroupDialogOpen}
-      mutating={mutating}
-      setGroupNameDraft={setGroupNameDraft}
-    />
-  );
-  const groupListSection = (
-    <GroupListSection
-      groups={groups}
-      openGroupContextMenu={openContextMenu}
-      selectedGroupId={selectedGroupId}
-      selectGroup={selectGroup}
-    />
-  );
 
   return (
     <>
       {selectedGroup ? (
         <GroupDetailSection
-          pending={pending}
-          addUser={addUser}
-          addUserId={addUserId}
-          addableUsers={addableUsers}
-          canMutateSelectedGroup={canMutateSelectedGroup}
-          directory={directory}
-          groupContainers={groupContainers}
-          groupPolicyHistory={groupPolicyHistory}
-          loadMoreGroupHistory={loadMoreGroupHistory}
-          members={members}
-          memberUserIds={memberUserIds}
+          {...detailProps}
           mutating={mutating}
           openGroupContextMenu={openContextMenu}
-          openRosterUser={openRosterUser}
-          profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-          removeMember={removeMember}
           selectedGroup={selectedGroup}
-          setAddUserId={setAddUserId}
-          userId={userId}
         />
       ) : (
-        groupListSection
+        <GroupListSection
+          groups={groups}
+          openGroupContextMenu={openContextMenu}
+          selectedGroupId={selectedGroupId}
+          selectGroup={selectGroup}
+        />
       )}
-      {groupContextMenu}
-      {createGroupDialog}
+      <GroupContextMenu
+        canCreateGroup={canCreateGroup}
+        canDeleteGroup={canDeleteGroup}
+        closeContextMenu={closeContextMenu}
+        requestDeleteGroup={deletion.request}
+        group={contextMenuGroup}
+        mutating={mutating}
+        openCreateGroupDialog={openCreateGroupDialog}
+        position={contextMenu?.position ?? null}
+      />
+      <CreateGroupDialog
+        canCreateGroup={canCreateGroup}
+        closeCreateGroupDialog={closeCreateGroupDialog}
+        createGroup={createGroup}
+        error={error}
+        groupNameDraft={groupNameDraft}
+        isOpen={isCreateGroupDialogOpen}
+        mutating={mutating}
+        setGroupNameDraft={setGroupNameDraft}
+      />
       <DeleteGroupConfirmationDialog
         disabled={deletion.disabled}
         group={deletion.group}

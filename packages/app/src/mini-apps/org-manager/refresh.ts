@@ -10,7 +10,6 @@ export type OrgManagerResource =
   | "dataUsage"
   | "directory"
   | "grants"
-  | "groupContainers"
   | "groupDetails"
   | "organizationPolicyHistory"
   | "userDetail";
@@ -85,7 +84,6 @@ export interface OrgManagerVisibleRefreshInput {
     groupId: string | null,
     options?: GroupDetailsRefreshOptions,
   ) => Promise<void>;
-  refreshSelectedGroupContainers: (groupId: string | null) => Promise<void>;
   refreshSelectedUserDetail: (
     userId: string | null,
     options?: GroupDetailsRefreshOptions,
@@ -124,7 +122,7 @@ export async function refreshOrgManagerVisibleData(
       const groupId = input.getSelectedGroupId();
       await Promise.all([
         input.refreshSelectedGroupDetails(groupId, detailOptions),
-        input.refreshSelectedGroupContainers(groupId),
+        ...(groupId ? [input.refreshGrants(viewOptions)] : []),
       ]);
       break;
     }

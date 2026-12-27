@@ -1,41 +1,109 @@
 import type {
   OrganizationDirectory,
   OrganizationDirectoryUser,
-  OrganizationGroupContainers,
   OrganizationGroupMembers,
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
-import { type MouseEvent, useId, useState } from "react";
+import { type MouseEvent, useId, useMemo, useState } from "react";
 import {
   MiniAppHeader,
   MiniAppHeaderCopy,
   MiniAppSection,
   MiniAppSectionHeading,
+  MiniAppStatePanel,
+  MiniAppStatus,
   type MiniAppTabDescriptor,
   MiniAppTabList,
   MiniAppTabPanel,
 } from "../../../components/mini-app/MiniAppLayout";
 import { compactFingerprint, EMPTY_PROFILE_DISPLAY_NAMES } from "../display";
+import { GrantSections } from "../grants/GrantSections";
+import type { NamedGrant, NamedGrants } from "../grants/namedGrants";
 import {
   getOrgManagerEpochLabel,
   groupDisplayName,
   ORG_MANAGER_LABELS,
 } from "../labels";
 import { PolicyHistorySection } from "../policy-history/PolicyHistory";
+import type { OrgManagerGrantRouteRef } from "../routes";
 import { GroupAddMemberToolbar } from "./GroupAddMemberToolbar";
-import { GroupContainers } from "./GroupContainers";
 import { GroupMembers } from "./GroupMembers";
 import { useGroupMemberAction } from "./useGroupMemberAction";
 
-type GroupDetailTabId = "members" | "policy-history" | "links";
+type GroupDetailTabId = "members" | "policy-history" | "grants";
 
 const GROUP_DETAIL_TABS: ReadonlyArray<MiniAppTabDescriptor<GroupDetailTabId>> =
   [
     { id: "members", label: ORG_MANAGER_LABELS.members },
     { id: "policy-history", label: ORG_MANAGER_LABELS.policyHistory },
-    { id: "links", label: ORG_MANAGER_LABELS.groupLinksTab },
+    { id: "grants", label: ORG_MANAGER_LABELS.grants },
   ];
+
+function GroupGrantsTab({
+  canRevokeGrants,
+  grants,
+  grantsPending,
+  memberGroupId,
+  mutating,
+  openGrantRoute,
+  revokeGrant,
+  selectedGroupId,
+}: {
+  canRevokeGrants: boolean;
+  grants: NamedGrants | null;
+  grantsPending: boolean;
+  memberGroupId: string | null;
+  mutating: boolean;
+  openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
+  revokeGrant: (grant: NamedGrant) => void;
+  selectedGroupId: string;
+}) {
+  const sections = useMemo(
+    () =>
+      grants
+        ? [
+            {
+              className: "org-manager-fill-section",
+              emptyLabel: ORG_MANAGER_LABELS.noDirectContainerLinks,
+              grants: grants.grants.filter(
+                (grant) =>
+                  grant.subjectType === "group" &&
+                  grant.subjectId === selectedGroupId,
+              ),
+              hidePrincipalColumn: true,
+              label: ORG_MANAGER_LABELS.directContainerLinks,
+            },
+          ]
+        : null,
+    [grants, selectedGroupId],
+  );
+
+  if (!grants && grantsPending) {
+    return <MiniAppStatePanel busy title={ORG_MANAGER_LABELS.loadingGrants} />;
+  }
+
+  if (!grants || !sections) {
+    return (
+      <MiniAppStatus className="org-manager-hint">
+        {ORG_MANAGER_LABELS.grantsUnavailable}
+      </MiniAppStatus>
+    );
+  }
+
+  return (
+    <GrantSections
+      canRevokeGrants={canRevokeGrants}
+      key={selectedGroupId}
+      memberGroupId={memberGroupId}
+      mutating={mutating}
+      openGrantRoute={openGrantRoute}
+      referenceGrants={grants.grants}
+      revokeGrant={revokeGrant}
+      sections={sections}
+    />
+  );
+}
 
 function GroupDetailHeader({
   openGroupContextMenu,
@@ -74,18 +142,23 @@ export function GroupDetailSection({
   addUserId,
   addableUsers,
   canMutateSelectedGroup,
+  canRevokeGrants,
   directory,
-  groupContainers,
+  grants,
+  grantsPending,
   groupPolicyHistory,
   loadMoreGroupHistory,
+  memberGroupId,
   members,
   memberUserIds,
   mutating,
   pending,
+  openGrantRoute,
   openGroupContextMenu,
   openRosterUser,
   profileDisplayNamesByUserId = EMPTY_PROFILE_DISPLAY_NAMES,
   removeMember,
+  revokeGrant,
   selectedGroup,
   setAddUserId,
   userId,
@@ -94,14 +167,18 @@ export function GroupDetailSection({
   addUserId: string;
   addableUsers: ReadonlyArray<OrganizationDirectoryUser>;
   canMutateSelectedGroup: boolean;
+  canRevokeGrants: boolean;
   directory: OrganizationDirectory | null;
-  groupContainers: OrganizationGroupContainers | null;
+  grants: NamedGrants | null;
+  grantsPending: boolean;
   groupPolicyHistory: OrganizationGroupPolicyHistory | null;
   loadMoreGroupHistory?: (() => Promise<void>) | undefined;
+  memberGroupId: string | null;
   members: OrganizationGroupMembers | null;
   memberUserIds: ReadonlySet<string>;
   mutating: boolean;
   pending: boolean;
+  openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
   openGroupContextMenu: (
     event: MouseEvent<HTMLElement>,
     groupId: string | null,
@@ -109,6 +186,7 @@ export function GroupDetailSection({
   openRosterUser: (userId: string) => void;
   profileDisplayNamesByUserId?: ReadonlyMap<string, string> | undefined;
   removeMember: (userId: string) => void | Promise<void>;
+  revokeGrant: (grant: NamedGrant) => void;
   selectedGroup: OrganizationGroupSummary;
   setAddUserId: (userId: string) => void;
   userId: string | null;
@@ -191,13 +269,17 @@ export function GroupDetailSection({
             profileDisplayNamesByUserId={profileDisplayNamesByUserId}
           />
         ) : null}
-        {activeTab === "links" ? (
-          <MiniAppSection className="org-manager-fill-section">
-            <MiniAppSectionHeading>
-              {ORG_MANAGER_LABELS.directContainerLinks}
-            </MiniAppSectionHeading>
-            <GroupContainers containers={groupContainers?.containers ?? []} />
-          </MiniAppSection>
+        {activeTab === "grants" ? (
+          <GroupGrantsTab
+            canRevokeGrants={canRevokeGrants}
+            grants={grants}
+            grantsPending={grantsPending}
+            memberGroupId={memberGroupId}
+            mutating={mutating}
+            openGrantRoute={openGrantRoute}
+            revokeGrant={revokeGrant}
+            selectedGroupId={selectedGroup.groupId}
+          />
         ) : null}
       </MiniAppTabPanel>
     </section>

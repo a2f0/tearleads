@@ -12,15 +12,17 @@ import type { NamedGrant } from "./namedGrants";
 import { withoutOrganizationMetadataSystemGrants } from "./systemGrants";
 
 interface GrantSectionDescriptor {
+  className?: string | undefined;
   emptyLabel: string;
   grants: ReadonlyArray<NamedGrant>;
+  hidePrincipalColumn?: boolean | undefined;
   label: string;
 }
 
 /**
- * The container-link sections shared by the Grants view and the roster user
- * detail: one titled GrantTable per subject type (in the caller's order), all
- * wired to a single grant context menu. With the
+ * The grant sections shared by the Grants view, the roster user detail, and
+ * the group detail: one titled GrantTable per section (in the caller's order),
+ * all wired to a single grant context menu. With the
  * `hide-org-manager-system-grants` flag on, the organization metadata system
  * grants are left out of every section.
  */
@@ -29,6 +31,7 @@ export function GrantSections({
   memberGroupId,
   mutating,
   openGrantRoute,
+  referenceGrants,
   revokeGrant,
   sections,
 }: {
@@ -36,6 +39,8 @@ export function GrantSections({
   memberGroupId: string | null;
   mutating: boolean;
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
+  /** Full organization grants when the visible sections omit the Members grant. */
+  referenceGrants?: ReadonlyArray<NamedGrant> | undefined;
   revokeGrant: (grant: NamedGrant) => void;
   sections: ReadonlyArray<GrantSectionDescriptor>;
 }) {
@@ -52,17 +57,22 @@ export function GrantSections({
       onRevoke: revokeGrant,
     },
   });
-  const visibleSections = useVisibleGrantSections(sections, memberGroupId);
+  const visibleSections = useVisibleGrantSections(
+    sections,
+    memberGroupId,
+    referenceGrants,
+  );
 
   return (
     <>
       {visibleSections.map((section) => (
-        <MiniAppSection key={section.label}>
+        <MiniAppSection className={section.className} key={section.label}>
           <MiniAppSectionHeading>{section.label}</MiniAppSectionHeading>
           <GrantTable
             canRevokeGrants={canRevokeGrants}
             emptyLabel={section.emptyLabel}
             grants={section.grants}
+            hidePrincipalColumn={section.hidePrincipalColumn}
             label={section.label}
             mutating={mutating}
             openGrantContextMenu={openGrantRowMenu}
@@ -79,6 +89,7 @@ export function GrantSections({
 function useVisibleGrantSections(
   sections: ReadonlyArray<GrantSectionDescriptor>,
   memberGroupId: string | null,
+  referenceGrants?: ReadonlyArray<NamedGrant>,
 ): ReadonlyArray<GrantSectionDescriptor> {
   const { isEnabled } = useAppFeatureFlags();
   const hideSystemGrants = isEnabled("hide-org-manager-system-grants");
@@ -91,10 +102,11 @@ function useVisibleGrantSections(
     const visibleGrants = withoutOrganizationMetadataSystemGrants(
       sections.map((section) => section.grants),
       memberGroupId,
+      referenceGrants,
     );
     return sections.map((section, index) => ({
       ...section,
       grants: visibleGrants[index] ?? section.grants,
     }));
-  }, [hideSystemGrants, memberGroupId, sections]);
+  }, [hideSystemGrants, memberGroupId, referenceGrants, sections]);
 }
