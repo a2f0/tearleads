@@ -159,4 +159,68 @@ describe("CalendarMetadataForm", () => {
       ]),
     );
   });
+
+  test("ignores synchronous double-submit before phase transitions to saving and allows retry after failure", async () => {
+    const dispatched: CalendarModalEvent[] = [];
+    const patches: Array<Record<string, string>> = [];
+    let pending = Promise.withResolvers<void>();
+
+    const view = render(
+      <LogProvider>
+        <CalendarMetadataForm
+          dispatchModal={(event) => dispatched.push(event)}
+          initialDraft={{
+            calendarName: "Work",
+            color: "blue",
+            description: "",
+            timeZone: "",
+          }}
+          isCreate={false}
+          nextModalOpId={makeOpIdGenerator()}
+          phase={{ status: "form" }}
+          submitLabel="Save Calendar"
+          title="Edit Calendar"
+          writer={{
+            canWrite: true,
+            ready: true,
+            savePatch: (patch) => {
+              patches.push(patch);
+              return pending.promise;
+            },
+          }}
+        />
+      </LogProvider>,
+    );
+
+    fireEvent.change(view.getByLabelText("Calendar Name"), {
+      target: { value: "Team" },
+    });
+    const form = view.container.querySelector("form");
+    if (!form) throw new Error("Expected form element");
+
+    // Two synchronous submits before phase updates must only invoke savePatch once.
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(patches).toEqual([{ calendarName: "Team" }]);
+    expect(dispatched).toEqual([{ opId: 1, type: "begin-save" }]);
+
+    // After failure, the ref guard clears so a subsequent retry succeeds.
+    pending.reject(new Error("transient write error"));
+    await view.findByRole("alert");
+    pending = Promise.withResolvers<void>();
+    fireEvent.submit(form);
+    expect(patches).toEqual([
+      { calendarName: "Team" },
+      { calendarName: "Team" },
+    ]);
+    pending.resolve();
+    await waitFor(() =>
+      expect(dispatched).toEqual([
+        { opId: 1, type: "begin-save" },
+        { opId: 1, type: "save-failed" },
+        { opId: 2, type: "begin-save" },
+        { opId: 2, type: "save-succeeded" },
+      ]),
+    );
+  });
 });

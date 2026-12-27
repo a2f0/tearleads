@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
+  createDomainScope,
   createEngineClient,
   type DocumentCalendarCategory,
   type EngineSliceSnapshot,
@@ -153,7 +154,7 @@ test("useCalendarDataQuery consumes live Rust calendar slice with push invalidat
     host: null,
     queryState: null,
   };
-  const domainScope = {};
+  const domainScope = createDomainScope();
   const EMPTY_STRINGS: ReadonlyArray<string> = [];
 
   function Probe({

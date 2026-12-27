@@ -2,6 +2,7 @@ import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/docume
 import {
   type CalendarQueryScope,
   type DocumentCalendarCategory,
+  type DomainScope,
   type EngineClient,
   type EngineSliceParamsMap,
   isDatabaseUnavailableError,
@@ -34,7 +35,7 @@ interface CalendarDataQueryParams {
   readonly categories: ReadonlyArray<DocumentCalendarCategory>;
   readonly containersReady: boolean;
   readonly currentOrganizationId: string | null;
-  readonly domainScope: unknown;
+  readonly domainScope: DomainScope;
   readonly rangeEnd: string;
   readonly rangeStart: string;
   readonly refreshRevision: number;
@@ -203,7 +204,7 @@ function useLegacyCalendarDataQuery(
 
 interface EngineCalendarScope {
   readonly currentOrganizationId: string | null;
-  readonly domainScope: unknown;
+  readonly domainScope: DomainScope;
   readonly engineClient: EngineClient | null;
 }
 

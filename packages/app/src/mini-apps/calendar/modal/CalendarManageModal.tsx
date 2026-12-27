@@ -57,6 +57,60 @@ function CalendarMetadataTargetBridge(params: {
   return null;
 }
 
+function useCreateCalendarFolderSelection(
+  defaultFolderId: string | null,
+  folderOptions: ReadonlyArray<ContainerSelectOption>,
+) {
+  const [selection, setSelection] = useState<{
+    readonly folderId: string;
+    readonly localIdsByFolder: Readonly<Record<string, string>>;
+  }>(() => {
+    const initialFolderId = defaultFolderId ?? folderOptions[0]?.id ?? "";
+    return {
+      folderId: initialFolderId,
+      localIdsByFolder: initialFolderId
+        ? { [initialFolderId]: crypto.randomUUID() }
+        : {},
+    };
+  });
+  const selectedFolderId =
+    folderOptions.find((option) => option.id === selection.folderId)?.id ??
+    defaultFolderId ??
+    folderOptions[0]?.id;
+  const localId = selectedFolderId
+    ? (selection.localIdsByFolder[selectedFolderId] ?? null)
+    : null;
+
+  useEffect(() => {
+    if (!selectedFolderId) return;
+    setSelection((prev) =>
+      prev.localIdsByFolder[selectedFolderId]
+        ? prev
+        : {
+            ...prev,
+            localIdsByFolder: {
+              ...prev.localIdsByFolder,
+              [selectedFolderId]: crypto.randomUUID(),
+            },
+          },
+    );
+  }, [selectedFolderId]);
+
+  const selectFolder = useCallback((nextFolderId: string) => {
+    setSelection((prev) => ({
+      folderId: nextFolderId,
+      localIdsByFolder: prev.localIdsByFolder[nextFolderId]
+        ? prev.localIdsByFolder
+        : {
+            ...prev.localIdsByFolder,
+            [nextFolderId]: crypto.randomUUID(),
+          },
+    }));
+  }, []);
+
+  return { localId, selectedFolderId, selectFolder };
+}
+
 function CalendarCreateModal(params: {
   readonly defaultFolderId: string | null;
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
@@ -73,10 +127,8 @@ function CalendarCreateModal(params: {
   } = params;
   const folderSelectId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const localIdsByFolderRef = useRef<Map<string, string>>(new Map());
-  const [folderId, setFolderId] = useState<string>(
-    () => defaultFolderId ?? folderOptions[0]?.id ?? "",
-  );
+  const { localId, selectedFolderId, selectFolder } =
+    useCreateCalendarFolderSelection(defaultFolderId, folderOptions);
   const [targetWriter, setTargetWriter] = useState<{
     readonly folderId: string;
     readonly writer: CalendarMetadataWriter;
@@ -93,20 +145,12 @@ function CalendarCreateModal(params: {
     dispatchModal({ type: "close" });
   }, panelRef);
 
-  const selectedFolderId =
-    folderOptions.find((option) => option.id === folderId)?.id ??
-    defaultFolderId ??
-    folderOptions[0]?.id;
   if (!selectedFolderId) return null;
 
-  let localId = localIdsByFolderRef.current.get(selectedFolderId);
-  if (!localId) {
-    localId = crypto.randomUUID();
-    localIdsByFolderRef.current.set(selectedFolderId, localId);
-  }
-
   const activeWriter =
-    targetWriter?.folderId === selectedFolderId ? targetWriter.writer : null;
+    localId !== null && targetWriter?.folderId === selectedFolderId
+      ? targetWriter.writer
+      : null;
 
   const folderSlot = (
     <label className="calendar-event-form-field" htmlFor={folderSelectId}>
@@ -114,7 +158,7 @@ function CalendarCreateModal(params: {
       <MiniAppSelect
         disabled={phase.status === "saving"}
         id={folderSelectId}
-        onChange={(event) => setFolderId(event.target.value)}
+        onChange={(event) => selectFolder(event.target.value)}
         value={selectedFolderId}
       >
         {folderOptions.map((option) => (
@@ -136,17 +180,19 @@ function CalendarCreateModal(params: {
         role="dialog"
       >
         <div className="calendar-modal-body" ref={panelRef} tabIndex={-1}>
-          <DocumentsProvider
-            key={localId}
-            containerId={selectedFolderId}
-            initialDocumentKind={CALENDAR_DOCUMENT_KIND}
-            localId={localId}
-          >
-            <CalendarMetadataTargetBridge
-              folderId={selectedFolderId}
-              onWriterChange={handleWriterChange}
-            />
-          </DocumentsProvider>
+          {localId ? (
+            <DocumentsProvider
+              key={localId}
+              containerId={selectedFolderId}
+              initialDocumentKind={CALENDAR_DOCUMENT_KIND}
+              localId={localId}
+            >
+              <CalendarMetadataTargetBridge
+                folderId={selectedFolderId}
+                onWriterChange={handleWriterChange}
+              />
+            </DocumentsProvider>
+          ) : null}
           <CalendarMetadataForm
             dispatchModal={dispatchModal}
             folderSlot={folderSlot}

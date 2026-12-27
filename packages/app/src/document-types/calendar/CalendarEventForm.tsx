@@ -437,7 +437,7 @@ export function CalendarEventForm(params: {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submittingRef.current) return;
+    if (disabled || submittingRef.current) return;
     const resolved = resolveSubmittedDraft(draft, repeatIntervalText);
     const validationError = validateCalendarEventDraft(resolved);
     if (validationError !== null) {
