@@ -56,7 +56,7 @@ export function CalendarTargetSelect(params: {
   );
 }
 
-function defaultWritableCalendarId(
+export function defaultWritableCalendarId(
   writableCalendars: ReadonlyArray<CalendarSourceRow>,
   hiddenCalendarSet: ReadonlySet<string>,
 ): string {
