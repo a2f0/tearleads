@@ -5,8 +5,12 @@ import Tearleads.Access.LineageFloor
 # Path-integrity and lineage-floor vector cases (Gate F4 of #2682)
 
 Provides the `pathIntegrity`, `citedAncestorRegression`, `servedAncestorDescent`,
-and `documentFloors` sections of `formal/lean/vectors/access.json`, replayed
-directly through `tearleads-core`, `tearleads-engine`, and `@tearleads/crypto`.
+and `documentFloors` sections of `formal/lean/vectors/access.json`:
+- `pathIntegrity` replays through both Rust `tearleads-core` and TypeScript
+  `@tearleads/crypto`.
+- `citedAncestorRegression`, `servedAncestorDescent`, and `documentFloors`
+  replay through Rust `tearleads-engine` (`projection_citations.rs` and
+  `cited_paths_floors.rs`).
 -/
 
 namespace Tearleads.Access.Vectors
@@ -105,7 +109,11 @@ def vnode (mh cid org ep : Nat) (prev pmh : Option Nat) (deps : List Nat) : Veri
 /-- Shared verified manifest history graph for lineage-floor vectors:
 - Root container 1: `mh 11` (ep 1) → `mh 12` (ep 2) → `mh 13` (ep 3), plus same-epoch fork `mh 120` (ep 2).
 - Family container 2 (child of 1): `mh 21` (ep 1, pin 11) → `mh 22` (ep 2, pin 11, cites 12) → `mh 23` (ep 3, pin 11, cites 13), plus same-epoch fork `mh 220` (ep 2).
-- Health container 3 (child of 2): `mh 31` (ep 1, pin 22, cites 12, 22), `mh 32` (ep 2, pin 21, cites 12, 21), `mh 33` (ep 2, duplicate root citations 11 & 12).
+- Health container 3 (child of 2):
+  - `mh 31` (ep 1, pin 22, cites 12, 22)
+  - `mh 32` (ep 2, pin 22, cites 12, 21 — isolates `child_pin_floor` over `prev_floor` / `child_cited_floor`)
+  - `mh 33` (ep 2, duplicate root citations 11 & 12)
+  - `mh 34` (ep 1, pin 22, cites only 22 — leaves root uncited so `child_cited_floor` on 22 is isolated in both verifiers)
 - Unrelated container 4: `mh 41` (ep 1).
 - Cyclic pair for container 1: `mh 90` (ep 5 → prev 91) ↔ `mh 91` (ep 4 → prev 90). -/
 def floorMemo : List VerifiedNode := [
@@ -118,8 +126,9 @@ def floorMemo : List VerifiedNode := [
   vnode 23 2 1 3 (some 22) (some 11) [13],
   vnode 220 2 1 2 (some 21) (some 11) [11],
   vnode 31 3 1 1 none (some 22) [12, 22],
-  vnode 32 3 1 2 (some 31) (some 21) [12, 21],
+  vnode 32 3 1 2 (some 31) (some 22) [12, 21],
   vnode 33 3 1 2 (some 31) (some 21) [11, 12, 21],
+  vnode 34 3 1 1 none (some 22) [22],
   vnode 41 4 1 1 none none [],
   vnode 90 1 1 5 (some 91) none [],
   vnode 91 1 1 4 (some 90) none []
@@ -130,6 +139,9 @@ def lookupFloor (mh : Nat) : VerifiedNode :=
   | some n => n
   | none => vnode mh 0 1 0 none none []
 
+/-- Step budget for vector generation. All vector chains have length ≤ 3 (well
+below production's `MAX_HISTORY_CHAIN_STEPS`), so the depth cutoff itself is
+not exercised by vector replay. -/
 def floorBudget : Nat := 64
 
 structure CitedRegressionCase where
@@ -153,15 +165,21 @@ def citedRegressionCases : List CitedRegressionCase := [
   { label := "regressed-below-previous-citation",
     citedAncestors := [11],
     previous := some 22 },
+  { label := "regressed-below-previous-leaf-citation-only",
+    citedAncestors := [11, 21],
+    previous := some 31 },
   { label := "same-epoch-fork-at-ancestor",
     citedAncestors := [120],
     previous := some 22 },
   { label := "regressed-below-child-parent-pin",
     citedAncestors := [12, 21],
-    previous := some 31 },
+    previous := some 32 },
   { label := "regressed-below-child-citation",
     citedAncestors := [11, 22],
     previous := none },
+  { label := "regressed-below-child-citation-with-leaf",
+    citedAncestors := [11, 22],
+    previous := some 34 },
   { label := "duplicate-cited-heads-in-previous",
     citedAncestors := [12, 21],
     previous := some 33 },

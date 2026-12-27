@@ -5,9 +5,13 @@ import Tearleads.Access.VectorsPathLineage
 /-!
 # Access-algebra vector export (Gate F4 of #2682)
 
-Generates `formal/lean/vectors/access.json`, replayed directly through the
-production Rust engine (`packages/core/crates/tearleads-core/src/keying/container/lean_vectors.rs`)
-and through `@tearleads/crypto` (`packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts`).
+Generates `formal/lean/vectors/access.json`:
+- `pathAccess`, `pathIntegrity`, `checkpoint`, and `lineage` replay through
+  Rust `tearleads-core` (`packages/core/crates/tearleads-core/src/keying/container/lean_vectors.rs`)
+  and `@tearleads/crypto` (`packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts`).
+- `citedAncestorRegression`, `servedAncestorDescent`, and `documentFloors`
+  replay through Rust `tearleads-engine`
+  (`packages/core/crates/tearleads-engine/src/sync/mutations/lean_lineage_vectors.rs`).
 -/
 
 namespace Tearleads.Access.Vectors

@@ -63,8 +63,9 @@
     {"manifestHash":23,"containerId":2,"orgId":1,"epoch":3,"previousManifestHash":22,"parentManifestHash":11,"dependencyManifestHashes":[13]},
     {"manifestHash":220,"containerId":2,"orgId":1,"epoch":2,"previousManifestHash":21,"parentManifestHash":11,"dependencyManifestHashes":[11]},
     {"manifestHash":31,"containerId":3,"orgId":1,"epoch":1,"previousManifestHash":null,"parentManifestHash":22,"dependencyManifestHashes":[12,22]},
-    {"manifestHash":32,"containerId":3,"orgId":1,"epoch":2,"previousManifestHash":31,"parentManifestHash":21,"dependencyManifestHashes":[12,21]},
+    {"manifestHash":32,"containerId":3,"orgId":1,"epoch":2,"previousManifestHash":31,"parentManifestHash":22,"dependencyManifestHashes":[12,21]},
     {"manifestHash":33,"containerId":3,"orgId":1,"epoch":2,"previousManifestHash":31,"parentManifestHash":21,"dependencyManifestHashes":[11,12,21]},
+    {"manifestHash":34,"containerId":3,"orgId":1,"epoch":1,"previousManifestHash":null,"parentManifestHash":22,"dependencyManifestHashes":[22]},
     {"manifestHash":41,"containerId":4,"orgId":1,"epoch":1,"previousManifestHash":null,"parentManifestHash":null,"dependencyManifestHashes":[]},
     {"manifestHash":90,"containerId":1,"orgId":1,"epoch":5,"previousManifestHash":91,"parentManifestHash":null,"dependencyManifestHashes":[]},
     {"manifestHash":91,"containerId":1,"orgId":1,"epoch":4,"previousManifestHash":90,"parentManifestHash":null,"dependencyManifestHashes":[]}
@@ -73,9 +74,11 @@
     {"label":"honest-root-advance","citedAncestors":[12],"previous":21,"expect":"ok"},
     {"label":"honest-unchanged-ancestor","citedAncestors":[11],"previous":21,"expect":"ok"},
     {"label":"regressed-below-previous-citation","citedAncestors":[11],"previous":22,"expect":"rollback"},
+    {"label":"regressed-below-previous-leaf-citation-only","citedAncestors":[11,21],"previous":31,"expect":"rollback"},
     {"label":"same-epoch-fork-at-ancestor","citedAncestors":[120],"previous":22,"expect":"rollback"},
-    {"label":"regressed-below-child-parent-pin","citedAncestors":[12,21],"previous":31,"expect":"rollback"},
+    {"label":"regressed-below-child-parent-pin","citedAncestors":[12,21],"previous":32,"expect":"rollback"},
     {"label":"regressed-below-child-citation","citedAncestors":[11,22],"previous":null,"expect":"rollback"},
+    {"label":"regressed-below-child-citation-with-leaf","citedAncestors":[11,22],"previous":34,"expect":"rollback"},
     {"label":"duplicate-cited-heads-in-previous","citedAncestors":[12,21],"previous":33,"expect":"duplicate_entry"},
     {"label":"cyclic-memo-refused","citedAncestors":[90],"previous":21,"expect":"rollback"}
   ],

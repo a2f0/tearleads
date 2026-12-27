@@ -11,6 +11,7 @@ import Tearleads.Access.PathAccess
 import Tearleads.Access.PathIntegrity
 import Tearleads.Access.CheckpointLineage
 import Tearleads.Access.LineageFloor
+import Tearleads.Access.LineageFloorWalkProofs
 import Tearleads.Access.LineageFloorProofs
 import Tearleads.Access.VectorsPathLineage
 import Tearleads.Access.Vectors

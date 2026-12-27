@@ -40,7 +40,7 @@ cryptographic verification, database constraints, or integration tests.
   `access.json` (`pathAccess`, `pathIntegrity`, `checkpoint`, `lineage`) through
   both `cargo test` in `@tearleads/core` and `test:protocol-conformance` in
   `@tearleads/crypto`, replay the `#2167` lineage-floor sections of
-  `access.json` (19 cases) through `tearleads-engine` under `cargo test`, and
+  `access.json` (21 cases) through `tearleads-engine` under `cargo test`, and
   replay `backup_anchors.json` (35 cases), `sync_adoption.json` (61 cases), and
   `sync_http_slots.json` (988 cases) directly through Rust in
   [`lean_backup_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs),
