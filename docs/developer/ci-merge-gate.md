@@ -107,12 +107,18 @@ static checks still run in `Lint`. Local
 still execute TLC.
 
 The `Web E2E (...)` jobs run the app-web Playwright suite in Chromium and the
-themed control tests in Firefox and WebKit, split into Playwright shards
-(`--shard=1/4` and so on) passed to the app-web `e2e` Turbo task. Playwright
-deals whole spec files to shards by test count, not time, and the first
-quarter of the tests holds many quick ones, so it takes four shards for the
-slowest to hold about a third of the suite's time. Each shard keeps
-Playwright's default two workers beside its three app servers and the API.
+`@themed-control` and `@cross-browser` tests in Firefox and WebKit across four
+duration-balanced shards (`--shard=1/4` through `4/4`) passed to the app-web
+`e2e` Turbo task.
+[`runE2e.ts`](../../packages/app-web/scripts/runE2e.ts) and
+[`e2eShards.ts`](../../packages/app-web/scripts/e2eShards.ts) partition the
+suite from
+[`packages/app-web/e2e-timings.json`](../../packages/app-web/e2e-timings.json)
+using longest-processing-time bin packing, pinning Firefox and WebKit specs to
+the final shard (`4/4`) so shards `1/4` through `3/4` install only Chromium;
+see [Web E2E shards](audits/test-optimization.md#web-e2e-shards). Each shard
+keeps Playwright's default two workers beside its three app servers and the
+API.
 Before downloading the `@tearleads/core` WASM artifact or installing browsers,
 `Check Turbo cache`
 ([`isTurboCacheHit.ts`](../../scripts/testing/isTurboCacheHit.ts)) probes that
