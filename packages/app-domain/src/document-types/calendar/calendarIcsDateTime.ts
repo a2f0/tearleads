@@ -60,6 +60,21 @@ function formatUtcInTimeZone(
   }
 }
 
+function wallClockOffsetMs(utcMs: number, timeZone: string): number | null {
+  const formatted = formatUtcInTimeZone(new Date(utcMs), timeZone);
+  if (!formatted) return null;
+  const second = new Date(utcMs).getUTCSeconds();
+  const observedMs = Date.UTC(
+    Number(formatted.date.slice(0, 4)),
+    Number(formatted.date.slice(5, 7)) - 1,
+    Number(formatted.date.slice(8, 10)),
+    Number(formatted.time.slice(0, 2)),
+    Number(formatted.time.slice(3, 5)),
+    second,
+  );
+  return observedMs - utcMs;
+}
+
 function localWallClockToUtcDate(
   dateIso: string,
   clockTime: string,
@@ -73,17 +88,13 @@ function localWallClockToUtcDate(
   const minute = Number(clockTime.slice(3, 5));
   const targetMs = Date.UTC(year, month - 1, day, hour, minute, second);
   if (timeZone === "UTC") return new Date(targetMs);
-  const formatted = formatUtcInTimeZone(new Date(targetMs), timeZone);
-  if (!formatted) return null;
-  const observedMs = Date.UTC(
-    Number(formatted.date.slice(0, 4)),
-    Number(formatted.date.slice(5, 7)) - 1,
-    Number(formatted.date.slice(8, 10)),
-    Number(formatted.time.slice(0, 2)),
-    Number(formatted.time.slice(3, 5)),
-    second,
-  );
-  return new Date(targetMs - (observedMs - targetMs));
+  const firstOffset = wallClockOffsetMs(targetMs, timeZone);
+  if (firstOffset === null) return null;
+  const firstGuess = targetMs - firstOffset;
+  // Re-evaluate offset at the estimated instant so dates adjacent to a DST
+  // transition (e.g. Australia/Sydney 2026-04-04 23:59) resolve accurately.
+  const refinedOffset = wallClockOffsetMs(firstGuess, timeZone);
+  return new Date(targetMs - (refinedOffset ?? firstOffset));
 }
 
 export function convertWallClockBetweenTimeZones(

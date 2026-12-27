@@ -6,6 +6,7 @@ import {
   parseIcsDateOrDateTime,
   parsePositiveInt,
 } from "./calendarIcsDateTime";
+import { addDaysIso } from "./calendarRecurrence";
 
 export interface ParsedIcsRrule {
   readonly repeat: DocumentCalendarRecurrence;
@@ -173,6 +174,45 @@ function parseRruleSegments(rawRrule: string): Map<string, string> {
   return parts;
 }
 
+function resolveExplicitUntilDate(params: {
+  readonly eventTimeZone: string;
+  readonly rawUntil: string;
+  readonly startAllDay: boolean;
+  readonly startDate: string;
+  readonly startTime: string;
+  readonly warnings: string[];
+}): string {
+  const untilTz = params.startAllDay ? "UTC" : params.eventTimeZone;
+  const parsedUntil = parseIcsDateOrDateTime(
+    params.rawUntil,
+    new Map(),
+    untilTz,
+    params.warnings,
+  );
+  if (!parsedUntil) {
+    params.warnings.push(
+      `Clamped invalid RRULE UNTIL "${params.rawUntil}" to start date (${params.startDate}).`,
+    );
+    return params.startDate;
+  }
+  let effectiveDate = parsedUntil.date;
+  if (
+    !params.startAllDay &&
+    !parsedUntil.allDay &&
+    params.startTime.length > 0 &&
+    parsedUntil.time < params.startTime
+  ) {
+    effectiveDate = addDaysIso(effectiveDate, -1);
+  }
+  if (effectiveDate < params.startDate) {
+    params.warnings.push(
+      `Clamped RRULE UNTIL (${parsedUntil.date}) to start date (${params.startDate}).`,
+    );
+    return params.startDate;
+  }
+  return effectiveDate;
+}
+
 function resolveRruleUntil(params: {
   readonly eventTimeZone: string;
   readonly parts: ReadonlyMap<string, string>;
@@ -180,30 +220,19 @@ function resolveRruleUntil(params: {
   readonly repeatInterval: number;
   readonly startAllDay: boolean;
   readonly startDate: string;
+  readonly startTime: string;
   readonly warnings: string[];
 }): string {
   const rawUntil = params.parts.get("UNTIL");
   if (rawUntil) {
-    const untilTz = params.startAllDay ? "UTC" : params.eventTimeZone;
-    const parsedUntil = parseIcsDateOrDateTime(
+    return resolveExplicitUntilDate({
+      eventTimeZone: params.eventTimeZone,
       rawUntil,
-      new Map(),
-      untilTz,
-      params.warnings,
-    );
-    if (!parsedUntil) {
-      params.warnings.push(
-        `Clamped invalid RRULE UNTIL "${rawUntil}" to start date (${params.startDate}).`,
-      );
-      return params.startDate;
-    }
-    if (parsedUntil.date < params.startDate) {
-      params.warnings.push(
-        `Clamped RRULE UNTIL (${parsedUntil.date}) to start date (${params.startDate}).`,
-      );
-      return params.startDate;
-    }
-    return parsedUntil.date;
+      startAllDay: params.startAllDay,
+      startDate: params.startDate,
+      startTime: params.startTime,
+      warnings: params.warnings,
+    });
   }
   const count = parsePositiveInt(params.parts.get("COUNT"), 5000);
   return count === null
@@ -221,6 +250,7 @@ export function parseIcsRrule(params: {
   readonly rawRrule: string;
   readonly startAllDay: boolean;
   readonly startDate: string;
+  readonly startTime?: string | undefined;
   readonly tearleadsWeekdayInterval?: number | null | undefined;
 }): ParsedIcsRrule {
   const warnings: string[] = [];
@@ -252,6 +282,7 @@ export function parseIcsRrule(params: {
     repeatInterval: mapped.interval,
     startAllDay: params.startAllDay,
     startDate: params.startDate,
+    startTime: params.startTime ?? "",
     warnings,
   });
   return {

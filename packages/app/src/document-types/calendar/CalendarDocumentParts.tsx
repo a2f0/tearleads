@@ -121,6 +121,7 @@ export function CalendarDocumentToolbar(params: {
     ready,
   } = params;
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const transferBusy = exporting || importing;
   return (
     <div className="calendar-doc-toolbar">
       <span className="calendar-doc-count">
@@ -137,7 +138,8 @@ export function CalendarDocumentToolbar(params: {
           Open in Calendar
         </MiniAppButton>
         <MiniAppButton
-          disabled={!ready || exporting}
+          disabled={!ready || transferBusy}
+          loading={exporting}
           onClick={onExportIcs}
           type="button"
           variant="ghost"
@@ -161,7 +163,7 @@ export function CalendarDocumentToolbar(params: {
               type="file"
             />
             <MiniAppButton
-              disabled={!ready || importing}
+              disabled={!ready || transferBusy}
               loading={importing}
               onClick={() => fileInputRef.current?.click()}
               type="button"
@@ -175,7 +177,7 @@ export function CalendarDocumentToolbar(params: {
         ) : null}
         {canWrite ? (
           <MiniAppButton
-            disabled={!ready || creating || importing}
+            disabled={!ready || creating || transferBusy}
             onClick={onCreate}
             type="button"
             withIcon

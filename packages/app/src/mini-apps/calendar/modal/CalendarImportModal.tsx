@@ -18,9 +18,9 @@ import {
   CalendarImportDestinationFields,
   IcsPreviewSummary,
 } from "./CalendarImportFormParts";
+import type { CalendarImportWriter } from "./calendarImportRunner";
 import {
   type CalendarImportModalProps,
-  type CalendarImportWriter,
   useCalendarImportController,
 } from "./useCalendarImportController";
 
@@ -142,7 +142,7 @@ export function CalendarImportModal(params: CalendarImportModalProps) {
               onChangeMode={state.setMode}
               onChangeNewCalendarName={state.setNewCalendarName}
               onSelectCalendar={state.setSelectedCalId}
-              onSelectFolder={state.folderSelection.selectFolder}
+              onSelectFolder={state.selectFolder}
               saving={state.saving}
               selectedFolderId={state.folderSelection.selectedFolderId}
               writableCalendars={params.writableCalendars}
