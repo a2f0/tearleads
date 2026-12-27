@@ -12,7 +12,9 @@ use super::attachments::{
     decrypt_verified_binding_bytes, rejected_binding_key, store_downloaded_file,
 };
 use super::error::find_header;
+use super::held_people::HeldPeople;
 use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::vouched_users::VouchedUsers;
 use super::{SyncError, hex_lower};
 
 /// Default chunk size (`8 MiB`) for HTTP `Range` downloads from signed URLs so
@@ -382,19 +384,26 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
 }
 
 pub(super) fn verify_attachment_binding_and_request_download<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
+    deps: &mut StepRuntimeDeps<'_, P>,
     document_id: &str,
     doc_projection: &Value,
     organization_id: &str,
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
+    mut held: HeldPeople,
 ) -> Result<HttpRequest, SyncError> {
+    let vouched = VouchedUsers::compared_for_document(
+        doc_projection,
+        organization_id,
+        &held,
+        deps.exec.group_policies(),
+    )?;
     let binding_doc_auth = super::executor_authz::build_attachment_document_authorization(
         doc_projection,
         &binding.document_manifest_hash,
         deps.exec.group_policies(),
     )?;
-    let signers = deps.exec.signers_for_org(Some(organization_id));
+    let signers = held.effective_signers_for_org(deps.exec, Some(organization_id));
     let _verified = binding.verify_binding_and_write_header(
         document_id,
         &slot.slot_id,
@@ -402,6 +411,8 @@ pub(super) fn verify_attachment_binding_and_request_download<P: StepPorts>(
         &binding_doc_auth,
         &signers,
     )?;
+    drop(signers);
+    held.store_vouched(deps, &vouched)?;
     super::validate_path_segment(&binding.blob_id, "blobId")?;
     deps.env.build_json_request(
         HttpMethod::Get,

@@ -6,7 +6,7 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, StoragePort};
 use tearleads_client::repos::identity_pins::{
     UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint, get_trusted_user_identity_pin,
 };
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, device_signer_name};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
@@ -61,7 +61,7 @@ impl Person {
         let author = ContainerMutationAuthor {
             organization_id: organization.to_owned(),
             signer_user_id: who.user_id.to_owned(),
-            signer_device_id: text("deviceId").to_owned(),
+            signer_device_id: device_signer_name(text("deviceId"), &who.hash1).unwrap(),
             signer_public_key: decode_canonical_base64(text("signingPublicKey")).unwrap(),
             signer_secret_key: Zeroizing::new(who.dev_sign_priv.clone()),
         };

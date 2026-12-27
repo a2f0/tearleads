@@ -16,6 +16,7 @@ use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
 use super::executor_peer_collect::collect_missing_update_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
+use super::held_people::HeldPeople;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_pull::{DrainPullPagesStep, PullPhase};
 use super::step_doc_pull_dek::{
@@ -58,6 +59,7 @@ impl DrainPullPagesStep {
             response,
             is_first_page: false,
             page_count,
+            held: HeldPeople::default(),
         }));
         Ok(())
     }
@@ -82,6 +84,7 @@ impl DrainPullPagesStep {
                     response,
                     is_first_page: true,
                     page_count: 0,
+                    held: HeldPeople::default(),
                 }));
                 Ok(())
             }
@@ -115,20 +118,24 @@ impl DrainPullPagesStep {
             )));
         }
         let org_id = projection_org_id(&self.doc_projection);
-        let mut missing = collect_missing_update_signer_users(
-            &page.response.updates,
-            &page.response.content_key_bundles,
-            &deps.exec.signers_for_org(org_id),
-        );
-        if !missing.is_empty() {
-            warm_pinned_root_signers_from_storage(deps, org_id, &missing)?;
-            missing = collect_missing_update_signer_users(
+        let verify_held = self.verify.as_deref().map(|v| &v.held);
+        let missing_for = |exec: &super::executor::DefaultSyncLaneExecutor| {
+            let signers = match verify_held {
+                Some(held) => held.effective_signers_for_org(exec, org_id),
+                None => exec.signers_for_org(org_id),
+            };
+            collect_missing_update_signer_users(
                 &page.response.updates,
                 &page.response.content_key_bundles,
-                &deps.exec.signers_for_org(org_id),
-            );
+                &signers,
+            )
+        };
+        let mut missing = missing_for(deps.exec);
+        if !missing.is_empty() {
+            warm_pinned_root_signers_from_storage(deps, org_id, &missing)?;
+            missing = missing_for(deps.exec);
         }
-        let warmup = PeerChainWarmupStep::new_in(org_id, missing, warmed_users);
+        let warmup = PeerChainWarmupStep::new_in(org_id, missing, warmed_users).holding();
         if !warmup.is_empty() {
             self.phase = PullPhase::WarmPagePeers { page, warmup };
             return Ok(None);
@@ -140,6 +147,7 @@ impl DrainPullPagesStep {
             &self.document_id,
             &self.doc_projection,
             *page,
+            verify_held,
         )?;
         self.dispatch_dek_need(deps, need)
     }
@@ -434,4 +442,23 @@ pub(super) fn build_batch_pull_http_request<P: StepPorts>(
         true,
     )?;
     Ok(Some((req, expected_extras)))
+}
+
+pub(super) fn apply_recovery_frontier_override(
+    frontier: &mut DocumentPullFrontier,
+    sent_cursor: &mut Option<String>,
+    recovery_start_vvs: &[String],
+) -> Result<(), SyncError> {
+    if let Some(ref local_vv) = frontier.local_version_vector {
+        let mut all_vvs: Vec<&str> = Vec::with_capacity(1 + recovery_start_vvs.len());
+        all_vvs.push(local_vv.as_str());
+        for vv in recovery_start_vvs {
+            all_vvs.push(vv.as_str());
+        }
+        let lowered = crate::crdt::minimum_version_vectors(&all_vvs)?;
+        frontier.local_version_vector = Some(lowered);
+    }
+    frontier.processed_through_update_id = None;
+    *sent_cursor = None;
+    Ok(())
 }
