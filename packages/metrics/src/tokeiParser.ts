@@ -43,7 +43,7 @@ const GENERATED_DATA_PATTERNS = [
   /^packages\/metrics\/data\/[^/]+\.json$/u,
   /^packages\/performance\/results\/.+\.json$/u,
   /^formal\/.+\.json$/u,
-  /(?:^|\/)test-timings\.json$/u,
+  /(?:^|\/)(?:test|e2e)-timings\.json$/u,
 ] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

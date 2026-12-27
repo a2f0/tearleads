@@ -313,7 +313,24 @@ second runner only repeated the setup. Its table still starts the slowest files
 first; refresh it before sharding a suite that has grown back.
 
 Because the cut is contiguous, the slowest shard cannot drop below the slowest
-file and often sits above it. When the legacy Bun CLI suite ran in CI (before
+file and often sits above it.
+
+Web E2E shards
+([`packages/app-web/e2e-timings.json`](../../../packages/app-web/e2e-timings.json))
+use the same `{ version: 1, files }` millisecond schema through
+[`e2eShards.ts`](../../../packages/app-web/scripts/e2eShards.ts) and
+[`runE2e.ts`](../../../packages/app-web/scripts/runE2e.ts), seeded from CI run
+52105425792. Unlike Bun's contiguous cut, `partitionE2eShards` pins
+cross-browser specs (Firefox and WebKit) to the final shard with a 50 s
+install-overhead weight and packs the remaining Chromium-only specs greedily
+longest-first, costing unrecorded specs at 15 s and ignoring deleted entries.
+To refresh
+[`packages/app-web/e2e-timings.json`](../../../packages/app-web/e2e-timings.json),
+read the `Spec durations in shard ...` tables from CI `Web E2E` logs that ran
+the full suite, sum each top-level spec file's reported seconds across all
+browser projects, and record rounded milliseconds in sorted key order.
+
+When the legacy Bun CLI suite ran in CI (before
 retirement in favor of native Rust `tearleads-cli`), its table from six CI runs
 (931 s in all) predicted shards of 161, 231, 140, 154, and 245 s against the
 231 s of `seedAttachmentRace.e2e.test.ts`; four shards would reach 267 s and six

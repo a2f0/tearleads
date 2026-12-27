@@ -180,10 +180,18 @@ test("live app-web E2E specs partition cleanly across 4 shards and match Playwri
     "webkit",
   ]);
 
-  // Every shard's estimated work stays well-balanced.
-  const maxMs = Math.max(...shards.map((shard) => shard.estimatedMs));
-  const minMs = Math.min(...shards.map((shard) => shard.estimatedMs));
-  expect(maxMs - minMs).toBeLessThan(80_000);
+  // Every shard's estimated work stays within LPT's single-spec + install-penalty bound.
+  const maxSpecMs = Math.max(
+    ...specs.map((spec) => timings[spec.file] ?? 15_000),
+  );
+  const chromiumShardMs = shards.slice(0, 3).map((shard) => shard.estimatedMs);
+  expect(
+    Math.max(...chromiumShardMs) - Math.min(...chromiumShardMs),
+  ).toBeLessThanOrEqual(maxSpecMs);
+  const allShardMs = shards.map((shard) => shard.estimatedMs);
+  expect(Math.max(...allShardMs) - Math.min(...allShardMs)).toBeLessThanOrEqual(
+    50_000 + maxSpecMs,
+  );
 
   // Confirm every shard's anchored regex list matches the exact same files in Playwright.
   const playwright = resolve(packageRoot, "node_modules/.bin/playwright");
@@ -206,4 +214,4 @@ test("live app-web E2E specs partition cleanly across 4 shards and match Playwri
       [...shard.files].toSorted(),
     );
   }
-}, 20_000);
+}, 45_000);

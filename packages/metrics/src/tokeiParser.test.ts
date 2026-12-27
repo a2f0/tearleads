@@ -96,6 +96,9 @@ describe("tokeiParser", () => {
       ),
     ).toBe(true);
     expect(
+      isGeneratedDataPath("/repo/packages/app-web/e2e-timings.json", "/repo"),
+    ).toBe(true);
+    expect(
       isGeneratedDataPath(
         "/repo/packages/core/src/generated/tearleads/core/v1/core_pb.ts",
         "/repo",
