@@ -18,7 +18,9 @@ default = ["billing"]
 billing = ["tearleads-client/billing", "tearleads-engine/billing", "tearleads-proto/billing"]
 # What only tests, development, the demo, and native hosts use: `EngineVfsService` and
 # the seeding commands. Not in the engine file that the app downloads.
-# `tearleads-native` always turns it on, so the workspace's tests cover it, and
+# `tearleads-native` always turns it on, and the split CI commands
+# (`test:rust:engine-wasm`, `check:oss-billing engine-wasm-tests`) pass
+# `--features dev-services` explicitly so those 13 tests keep running;
 # `buildEngineWasm.sh` builds a second engine file with it.
 dev-services = []
 

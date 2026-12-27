@@ -87,7 +87,7 @@ describe("the parts that CI runs side by side", () => {
       "test --locked --no-default-features -p tearleads-engine",
     ]);
     expect(engineWasm).toEqual([
-      "test --locked --no-default-features -p tearleads-engine-wasm",
+      "test --locked --no-default-features -p tearleads-engine-wasm --features dev-services",
     ]);
     expect(others).toHaveLength(1);
     expect(others[0]?.match(/-p \S+/g)).toHaveLength(8);

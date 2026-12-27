@@ -128,12 +128,17 @@ function verifyArtifacts(artifacts: readonly string[]): void {
   }
 }
 
-function testCrates(pkgRoot: string, crates: readonly string[]): void {
+function testCrates(
+  pkgRoot: string,
+  crates: readonly string[],
+  extraArgs: readonly string[] = [],
+): void {
   runCargo(pkgRoot, [
     "test",
     "--locked",
     "--no-default-features",
     ...crates.flatMap((name) => ["-p", name]),
+    ...extraArgs,
   ]);
 }
 
@@ -193,7 +198,11 @@ function checkArtifacts(pkgRoot: string): void {
 /** The parts that CI runs side by side. Together they are the whole check. */
 const PARTS = new Map<string, (pkgRoot: string) => void>([
   ["engine-tests", (pkgRoot) => testCrates(pkgRoot, [ENGINE_CRATE])],
-  ["engine-wasm-tests", (pkgRoot) => testCrates(pkgRoot, [ENGINE_WASM_CRATE])],
+  [
+    "engine-wasm-tests",
+    (pkgRoot) =>
+      testCrates(pkgRoot, [ENGINE_WASM_CRATE], ["--features", "dev-services"]),
+  ],
   [
     "other-tests",
     (pkgRoot) =>

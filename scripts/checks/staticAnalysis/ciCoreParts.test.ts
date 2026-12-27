@@ -51,7 +51,8 @@ test("the parts of the core workflow together test every crate", async () => {
     "test:rust":
       "cargo test --workspace && cargo test -p tearleads-wasm --features page-only",
     "test:rust:engine": "cargo test -p tearleads-engine",
-    "test:rust:engine-wasm": "cargo test -p tearleads-engine-wasm",
+    "test:rust:engine-wasm":
+      "cargo test -p tearleads-engine-wasm --features dev-services",
     "test:rust:others":
       "cargo test --workspace --exclude tearleads-engine --exclude tearleads-engine-wasm && cargo test -p tearleads-wasm --features page-only",
   });
