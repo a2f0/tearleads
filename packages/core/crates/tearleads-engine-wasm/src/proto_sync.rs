@@ -288,7 +288,8 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             ));
         }
         let prev_fp = self.state.sync_status_proto_fingerprint();
-        let effects = require_sync(self.state)?.on_ws_close(self.host);
+        let (rt, sync_deps) = split_sync(self.state)?;
+        let effects = rt.on_ws_close(self.host, sync_deps.editing_sessions);
         let status = encode_current_status(self.state, &effects, None)?;
         finalize_sync_delta_slices(self, prev_fp.as_ref(), &effects, false);
         Ok(SyncOnWsCloseResponse { status })

@@ -34,6 +34,18 @@ pub const DOCUMENT_SEARCH_INDEX_VERSION: i64 = 2;
 /// Current document calendar index schema version (`DOCUMENT_CALENDAR_INDEX_VERSION`).
 pub const DOCUMENT_CALENDAR_INDEX_VERSION: i64 = 1;
 
+/// Whether a document materialization updates external FTS5 search tables
+/// synchronously or leaves them deferred for an open editing session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchIndexMode {
+    /// Rewrite `document_search_content` and FTS5 tables inside the same savepoint.
+    #[default]
+    Immediate,
+    /// Skip FTS5 projection and writes; `documents.snapshot_end_version` still
+    /// advances so search flush, close, idle tick, or backfill catches up.
+    Defer,
+}
+
 /// Metadata supplied by the caller when materializing a document's projections.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentMaterializationInput<'a> {
@@ -81,18 +93,12 @@ pub struct DocumentMaterializationSummary {
     pub slice_changes: ProjectionSliceChanges,
 }
 
-fn sync_calendar_projection<S: StoragePort + ?Sized>(
+pub(crate) fn write_document_calendar_projection<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
     snapshot_end_version: &str,
-    calendar_projection: Option<
-        &tearleads_client::persistence::calendar::NormalizedCalendarProjection,
-    >,
+    cal: &tearleads_client::persistence::calendar::NormalizedCalendarProjection,
 ) -> Result<usize, RepoError> {
-    let Some(cal) = calendar_projection else {
-        delete_document_calendar(tx, local_id)?;
-        return Ok(0);
-    };
     let cal_items: Vec<DocumentCalendarItem> = cal
         .items
         .iter()
@@ -133,6 +139,21 @@ fn sync_calendar_projection<S: StoragePort + ?Sized>(
     Ok(count)
 }
 
+fn sync_calendar_projection<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    local_id: &str,
+    snapshot_end_version: &str,
+    calendar_projection: Option<
+        &tearleads_client::persistence::calendar::NormalizedCalendarProjection,
+    >,
+) -> Result<usize, RepoError> {
+    let Some(cal) = calendar_projection else {
+        delete_document_calendar(tx, local_id)?;
+        return Ok(0);
+    };
+    write_document_calendar_projection(tx, local_id, snapshot_end_version, cal)
+}
+
 /// Projects `doc` through all 26 Tearleads document projectors and atomically
 /// updates every dependent SQLite projection table inside one `SAVEPOINT`:
 /// - `document_projection` & `document_projection_text` (always stamping
@@ -153,12 +174,89 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
     doc: &LoroDoc,
     input: &DocumentMaterializationInput<'_>,
 ) -> Result<DocumentMaterializationSummary, RepoError> {
+    materialize_document_projections_with_search_mode(
+        storage,
+        doc,
+        input,
+        SearchIndexMode::Immediate,
+    )
+}
+
+/// Same as [`materialize_document_projections`] with explicit control over
+/// whether external FTS5 search tables are rewritten immediately or deferred.
+pub(crate) fn materialize_document_projections_with_search_mode<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    doc: &LoroDoc,
+    input: &DocumentMaterializationInput<'_>,
+    search_mode: SearchIndexMode,
+) -> Result<DocumentMaterializationSummary, RepoError> {
     run_in_savepoint(storage, "materialize_local_doc", |tx| {
-        let summary = materialize_pulled_document_projections(tx, doc, input)?;
+        let summary =
+            materialize_pulled_document_projections_with_search_mode(tx, doc, input, search_mode)?;
         if input.container_id.is_some_and(|id| !id.is_empty()) {
             tearleads_client::repos::typed_places::keep_place_of_new_note(tx, input.local_id)?;
         }
         Ok(summary)
+    })
+}
+
+pub(crate) fn write_document_search_projection<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    local_id: &str,
+    snapshot_end_version: &str,
+    search_projection: Option<
+        &tearleads_client::persistence::projections::NormalizedDocumentSearchProjection,
+    >,
+) -> Result<bool, RepoError> {
+    if let Some(proj) = search_projection {
+        let _ = upsert_document_search_entry(
+            tx,
+            &DocumentSearchEntry {
+                local_id: local_id.to_owned(),
+                title: proj.title.clone(),
+                structured_text: proj.structured_text.clone(),
+                attachment_text: proj.attachment_text.clone(),
+                body_text: proj.body_text.clone(),
+                type_text: proj.type_text.clone(),
+                index_version: DOCUMENT_SEARCH_INDEX_VERSION,
+                snapshot_end_version: snapshot_end_version.to_owned(),
+            },
+        )?;
+        Ok(true)
+    } else {
+        let _ = delete_document_search_entry(tx, local_id)?;
+        Ok(false)
+    }
+}
+
+/// Projects only the FTS5 search row for `local_id` from `doc` and synchronizes
+/// `document_search_content` + FTS5 (`word` and `trigram`) at `snapshot_end_version`.
+///
+/// Returns `Ok(true)` when a searchable row was upserted, or `Ok(false)` when a
+/// hidden document kind deleted any stale search entry.
+///
+/// # Errors
+/// Returns [`RepoError`] if any SQLite statement fails.
+pub(crate) fn sync_document_search_index_from_doc<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    doc: &LoroDoc,
+    snapshot_end_version: &str,
+) -> Result<bool, RepoError> {
+    let rows = to_projector_rows(&list_document_rows(doc));
+    let state = project_loro_document_with_projector_rows(doc, &rows);
+    let attachment_names: Vec<String> = list_document_attachments(doc)
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
+    let search_projection = extract_document_search_projection(&state, &attachment_names, &rows);
+    run_in_savepoint(storage, "sync_doc_search_index", |tx| {
+        write_document_search_projection(
+            tx,
+            local_id,
+            snapshot_end_version,
+            search_projection.as_ref(),
+        )
     })
 }
 
@@ -170,15 +268,35 @@ pub(crate) fn materialize_pulled_document_projections<S: StoragePort + ?Sized>(
     doc: &LoroDoc,
     input: &DocumentMaterializationInput<'_>,
 ) -> Result<DocumentMaterializationSummary, RepoError> {
+    materialize_pulled_document_projections_with_search_mode(
+        storage,
+        doc,
+        input,
+        SearchIndexMode::Immediate,
+    )
+}
+
+fn materialize_pulled_document_projections_with_search_mode<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    doc: &LoroDoc,
+    input: &DocumentMaterializationInput<'_>,
+    search_mode: SearchIndexMode,
+) -> Result<DocumentMaterializationSummary, RepoError> {
     let rows = to_projector_rows(&list_document_rows(doc));
     let state = project_loro_document_with_projector_rows(doc, &rows);
     let attachments = list_document_attachments(doc);
-    let attachment_names: Vec<String> = attachments.iter().map(|a| a.name.clone()).collect();
     // Always write a JSON object string (`"{}"` when empty) because `NULL` is
     // reserved for unprojected legacy rows targeted by `attachmentFilenameBackfill`.
     let attachment_names_json = serialize_document_attachment_names(doc);
     let snapshot_end_version = encode_version_vector(doc);
-    let search_projection = extract_document_search_projection(&state, &attachment_names, &rows);
+    let search_projection = match search_mode {
+        SearchIndexMode::Immediate => {
+            let attachment_names: Vec<String> =
+                attachments.iter().map(|a| a.name.clone()).collect();
+            extract_document_search_projection(&state, &attachment_names, &rows)
+        }
+        SearchIndexMode::Defer => None,
+    };
     let calendar_projection = extract_document_calendar_projection(&state, &rows);
     let avatar_attachments: Vec<AvatarAttachment<'_>> = attachments
         .iter()
@@ -215,24 +333,14 @@ pub(crate) fn materialize_pulled_document_projections<S: StoragePort + ?Sized>(
         // kind no longer has a photo gallery.
         save_document_avatar_projection(tx, input.local_id, avatar_slot_id.as_deref())?;
 
-        let search_indexed = if let Some(proj) = &search_projection {
-            let _ = upsert_document_search_entry(
+        let search_indexed = match search_mode {
+            SearchIndexMode::Defer => false,
+            SearchIndexMode::Immediate => write_document_search_projection(
                 tx,
-                &DocumentSearchEntry {
-                    local_id: input.local_id.to_owned(),
-                    title: proj.title.clone(),
-                    structured_text: proj.structured_text.clone(),
-                    attachment_text: proj.attachment_text.clone(),
-                    body_text: proj.body_text.clone(),
-                    type_text: proj.type_text.clone(),
-                    index_version: DOCUMENT_SEARCH_INDEX_VERSION,
-                    snapshot_end_version: snapshot_end_version.clone(),
-                },
-            )?;
-            true
-        } else {
-            let _ = delete_document_search_entry(tx, input.local_id)?;
-            false
+                input.local_id,
+                &snapshot_end_version,
+                search_projection.as_ref(),
+            )?,
         };
 
         let (had_contact, had_calendar) = has_secondary_document_projections(tx, input.local_id)?;

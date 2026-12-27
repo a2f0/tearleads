@@ -223,3 +223,77 @@ pub const fn transition_session_lifecycle(
         }
     }
 }
+
+/// Explicit closed state of an open session's external FTS5 search index
+/// relative to its last durable `documents.snapshot_end_version`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionSearchIndexState {
+    /// `document_search_content` matches the last durable session commit.
+    #[default]
+    Fresh,
+    /// One or more durable session commits deferred FTS5 re-indexing.
+    Deferred {
+        /// Host timestamp (ms) of the latest deferred edit, when provided.
+        last_edit_ms: Option<u64>,
+    },
+}
+
+/// Typed events transitioning [`SessionSearchIndexState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionSearchIndexEvent {
+    /// A session delta committed to SQLite without rewriting FTS5.
+    DeferredEditPersisted {
+        /// Host timestamp (ms) of the deferred commit, when provided.
+        at_ms: Option<u64>,
+    },
+    /// External FTS5 search content is now synchronized with durable storage.
+    SearchIndexSynced,
+}
+
+impl SessionSearchIndexState {
+    /// Returns `true` when durable edits are waiting to be flushed to FTS5.
+    #[must_use]
+    pub const fn is_deferred(self) -> bool {
+        matches!(self, Self::Deferred { .. })
+    }
+
+    /// Returns the host timestamp (ms) at which idle flushing becomes due.
+    #[must_use]
+    pub const fn due_flush_at_ms(self, idle_delay_ms: u64) -> Option<u64> {
+        match self {
+            Self::Fresh | Self::Deferred { last_edit_ms: None } => None,
+            Self::Deferred {
+                last_edit_ms: Some(last_edit_ms),
+            } => Some(last_edit_ms.saturating_add(idle_delay_ms)),
+        }
+    }
+
+    /// Returns `true` when this session has been idle long enough to flush FTS5.
+    #[must_use]
+    pub const fn is_due(self, now_ms: u64, idle_delay_ms: u64) -> bool {
+        match self.due_flush_at_ms(idle_delay_ms) {
+            Some(due_at) => now_ms >= due_at,
+            None => false,
+        }
+    }
+}
+
+/// Pure transition function for [`SessionSearchIndexState`].
+#[must_use]
+pub const fn transition_session_search_index(
+    state: SessionSearchIndexState,
+    event: SessionSearchIndexEvent,
+) -> SessionSearchIndexState {
+    match event {
+        SessionSearchIndexEvent::DeferredEditPersisted { at_ms } => {
+            SessionSearchIndexState::Deferred {
+                last_edit_ms: at_ms,
+            }
+        }
+        SessionSearchIndexEvent::SearchIndexSynced => match state {
+            SessionSearchIndexState::Fresh | SessionSearchIndexState::Deferred { .. } => {
+                SessionSearchIndexState::Fresh
+            }
+        },
+    }
+}

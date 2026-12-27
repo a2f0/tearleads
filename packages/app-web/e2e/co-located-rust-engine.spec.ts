@@ -226,13 +226,18 @@ async function verifyInteractiveSessionHistoryAndBackfill(
     localId: "doc-session-e2e-1",
   });
 
-  const backfill = await execOnPage(pageB, {
+  // Session edits defer FTS5 indexing while open; closeDocumentSession flushes it.
+  const readOnlyBackfill = {
     batchLimit: 10,
     method: "runIndexBackfillBatch",
     readOnly: true,
+  } as const;
+  const backfillBeforeClose = await execOnPage(pageB, readOnlyBackfill);
+  expect(backfillBeforeClose.kind).toBe("indexBackfillBatch");
+  expect(backfillBeforeClose.result).toMatchObject({
+    done: false,
+    remainingDocuments: 1,
   });
-  expect(backfill.kind).toBe("indexBackfillBatch");
-  expect(backfill.result).toMatchObject({ done: true });
 
   const closed = await execOnPage(pageB, {
     localId: "doc-session-e2e-1",
@@ -246,6 +251,10 @@ async function verifyInteractiveSessionHistoryAndBackfill(
       localId: "doc-session-e2e-1",
     },
   });
+
+  const backfill = await execOnPage(pageB, readOnlyBackfill);
+  expect(backfill.kind).toBe("indexBackfillBatch");
+  expect(backfill.result).toMatchObject({ done: true });
 }
 
 async function verifyFailoverAndBlobStore(pageB: Page): Promise<void> {

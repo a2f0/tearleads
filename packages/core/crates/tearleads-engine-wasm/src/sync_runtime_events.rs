@@ -7,8 +7,9 @@ use tearleads_client::ports::{WebSocketFrame, WebSocketState};
 use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
 use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_engine::sync::auth::logout_session;
-use tearleads_engine::sync::coordinator::{SyncEngineDeps, SyncEngineLifecycle};
+use tearleads_engine::sync::coordinator::{SyncEngine, SyncEngineDeps, SyncEngineLifecycle};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::realtime::{RealtimeEffects, RealtimeOutcomeKind};
 
@@ -31,7 +32,49 @@ pub(crate) fn forget_names_on_logout<H: EngineHostCallbacks>(host: &H) {
     let _ = forget_kept_folder_names(&mut HostStoragePort::new(host));
 }
 
+type WsStepDeps<'a, 'h, H> = SyncEngineDeps<
+    'a,
+    HostStoragePort<'h, H>,
+    StepHttpPort,
+    EffectWebSocketPort,
+    HostBlobStore<'h, H>,
+    PureRustBulkCrypto,
+    FixedClock,
+    HostRng<'h, H>,
+>;
+
 impl WasmSyncRuntime {
+    fn run_ws_step<'h, H: EngineHostCallbacks, T>(
+        &mut self,
+        host: &'h H,
+        now_ms: u64,
+        ws_state: WebSocketState,
+        op: impl for<'a> FnOnce(&mut SyncEngine, &mut WsStepDeps<'a, 'h, H>) -> T,
+    ) -> (T, Vec<HostEffect>) {
+        let mut storage = HostStoragePort::new(host);
+        let mut http = StepHttpPort::capture();
+        let mut ws = EffectWebSocketPort::new(ws_state);
+        let mut blobs = HostBlobStore::new(host);
+        let mut rng = HostRng::new(host);
+        let clock = FixedClock(now_ms);
+        let mut deps = SyncEngineDeps {
+            storage: &mut storage,
+            http: &mut http,
+            ws: &mut ws,
+            blob_store: &mut blobs,
+            crypto: &PureRustBulkCrypto,
+            clock: &clock,
+            rng: &mut rng,
+        };
+        let out = op(&mut self.engine, &mut deps);
+        let (next_state, ws_effects) = ws.into_parts();
+        let mut effects = Vec::new();
+        self.driver
+            .transition(DriverEvent::WsStateChanged(next_state), &mut effects);
+        effects.extend(ws_effects);
+        (out, effects)
+    }
+
     pub(crate) fn on_ws_open<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -46,26 +89,11 @@ impl WasmSyncRuntime {
             DriverEvent::WsStateChanged(WebSocketState::Open),
             &mut effects,
         );
-        let mut storage = HostStoragePort::new(host);
-        let mut http = StepHttpPort::capture();
-        let mut ws = EffectWebSocketPort::new(WebSocketState::Open);
-        let mut blobs = HostBlobStore::new(host);
-        let mut rng = HostRng::new(host);
-        let clock = FixedClock(now_ms);
-        let mut deps = SyncEngineDeps {
-            storage: &mut storage,
-            http: &mut http,
-            ws: &mut ws,
-            blob_store: &mut blobs,
-            crypto: &PureRustBulkCrypto,
-            clock: &clock,
-            rng: &mut rng,
-        };
-        let open_res = self.engine.on_ws_open(&mut deps);
-        let (ws_state, ws_effects) = ws.into_parts();
-        self.driver
-            .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
-        effects.extend(ws_effects);
+        let (open_res, step_effects) =
+            self.run_ws_step(host, now_ms, WebSocketState::Open, |engine, deps| {
+                engine.on_ws_open(deps)
+            });
+        effects.extend(step_effects);
         match open_res {
             Ok(()) => {
                 self.engine.clear_lane_failure("realtime:open");
@@ -73,7 +101,7 @@ impl WasmSyncRuntime {
             }
             Err(err) => {
                 self.engine.record_lane_failure("realtime:open", &err);
-                self.reconcile_wakeup_timer(now_ms, &mut effects);
+                self.reconcile_wakeup_timer(now_ms, sync_deps.editing_sessions, &mut effects);
             }
         }
         Ok(effects)
@@ -89,27 +117,10 @@ impl WasmSyncRuntime {
             .ensure_active()
             .map_err(crate::cmd_errors::sync_err)?;
         let now_ms = host.now_ms();
-        let mut storage = HostStoragePort::new(host);
-        let mut http = StepHttpPort::capture();
-        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
-        let mut blobs = HostBlobStore::new(host);
-        let mut rng = HostRng::new(host);
-        let clock = FixedClock(now_ms);
-        let mut deps = SyncEngineDeps {
-            storage: &mut storage,
-            http: &mut http,
-            ws: &mut ws,
-            blob_store: &mut blobs,
-            crypto: &PureRustBulkCrypto,
-            clock: &clock,
-            rng: &mut rng,
-        };
-        let frame_res = self
-            .engine
-            .on_ws_frame(&mut deps, &WebSocketFrame::Text(text.to_owned()));
-        let (ws_state, mut effects) = ws.into_parts();
-        self.driver
-            .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
+        let ws_state = self.driver.ws_state();
+        let (frame_res, mut effects) = self.run_ws_step(host, now_ms, ws_state, |engine, deps| {
+            engine.on_ws_frame(deps, &WebSocketFrame::Text(text.to_owned()))
+        });
         match frame_res {
             Ok(rt_effects) => {
                 self.engine.clear_lane_failure("realtime:frame");
@@ -118,7 +129,7 @@ impl WasmSyncRuntime {
             }
             Err(err) => {
                 self.engine.record_lane_failure("realtime:frame", &err);
-                self.reconcile_wakeup_timer(now_ms, &mut effects);
+                self.reconcile_wakeup_timer(now_ms, sync_deps.editing_sessions, &mut effects);
             }
         }
         Ok(effects)
@@ -218,7 +229,11 @@ impl WasmSyncRuntime {
         }
     }
 
-    pub(crate) fn on_ws_close<H: EngineHostCallbacks>(&mut self, host: &H) -> Vec<HostEffect> {
+    pub(crate) fn on_ws_close<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        editing_sessions: &DocumentSessionManager,
+    ) -> Vec<HostEffect> {
         let now_ms = host.now_ms();
         let mut effects = Vec::new();
         self.driver.transition(
@@ -237,7 +252,7 @@ impl WasmSyncRuntime {
             let mut storage = HostStoragePort::new(host);
             self.enqueue_durable_discovery_syncs(&mut storage);
         }
-        self.reconcile_wakeup_timer(now_ms, &mut effects);
+        self.reconcile_wakeup_timer(now_ms, editing_sessions, &mut effects);
         effects
     }
 
@@ -408,68 +423,10 @@ impl WasmSyncRuntime {
         self.engine.enter_logged_out();
     }
 
-    pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {
-        self.engine.request_container_crawl(parent_id);
-    }
-
-    pub(crate) fn request_document_lane_crawl(&mut self, container_id: String) {
-        self.engine.request_document_lane_crawl(container_id);
-    }
-
-    pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
-        self.engine
-            .scheduler_mut()
-            .clear_backoff(&format!("doc:{document_id}"));
-        self.engine.request_document_sync(local_id, document_id);
-    }
-
-    pub(crate) fn request_metadata_document_sync(
-        &mut self,
-        container_id: String,
-        document_id: String,
-    ) {
-        self.engine
-            .scheduler_mut()
-            .clear_backoff(&["meta:", &container_id, ":", &document_id].concat());
-        self.engine
-            .request_metadata_document_sync(container_id, document_id);
-    }
-
-    pub(crate) fn request_local_intents_replay(&mut self) {
-        self.engine.request_local_intents_replay();
-    }
-
-    /// The page asks for the attachments of a note, so its lost files are tried
-    /// once more. The page asks by itself only once for each lost file.
-    pub(crate) fn retry_attachment_sync(&mut self, local_id: String, document_id: String) {
-        if let Some(executor) = self.executor.as_mut() {
-            executor.retry_lost_files(&local_id);
-        }
-        self.request_attachment_sync_immediately(local_id, document_id);
-    }
-
-    pub(crate) fn request_attachment_sync_immediately(
-        &mut self,
-        local_id: String,
-        document_id: String,
-    ) {
-        self.engine
-            .scheduler_mut()
-            .clear_backoff(&format!("blob:{document_id}"));
-        self.request_attachment_sync(local_id, document_id);
-    }
-
-    pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
-        self.engine.request_attachment_sync(local_id, document_id);
-    }
-
     fn drive_ws(
         &mut self,
         effects: &mut Vec<HostEffect>,
-        update: impl FnOnce(
-            &mut tearleads_engine::sync::coordinator::SyncEngine,
-            &mut EffectWebSocketPort,
-        ),
+        update: impl FnOnce(&mut SyncEngine, &mut EffectWebSocketPort),
     ) {
         let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
         update(&mut self.engine, &mut ws);

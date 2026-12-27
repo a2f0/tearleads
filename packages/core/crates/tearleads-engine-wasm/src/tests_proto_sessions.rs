@@ -56,12 +56,11 @@ pub(crate) fn open_doc_session(
     h.call(&sess_rpc("OpenDocumentSession"), &req)
 }
 
-fn stage_splice_text(
+pub(crate) fn apply_doc_session_edit(
     h: &mut ProtoHarness,
     local_id: &str,
-    pos: u64,
-    delete_len: u64,
-    insert: &str,
+    edit: document_session_edit::Edit,
+    commit_mode: DocumentSessionCommitMode,
 ) -> TestRes<ApplyDocumentSessionEditResponse> {
     h.call(
         &sess_rpc("ApplyDocumentSessionEdit"),
@@ -70,17 +69,8 @@ fn stage_splice_text(
             operation: Some(
                 apply_document_session_edit_request::Operation::EditOperation(
                     ApplySessionEditOperation {
-                        edit: Some(DocumentSessionEdit {
-                            edit: Some(document_session_edit::Edit::SpliceText(
-                                SpliceTextSessionEdit {
-                                    pos,
-                                    delete_len,
-                                    insert: insert.to_owned(),
-                                    encoding: TextSpliceEncoding::Unicode.into(),
-                                },
-                            )),
-                        }),
-                        commit_mode: DocumentSessionCommitMode::StageOnly.into(),
+                        edit: Some(DocumentSessionEdit { edit: Some(edit) }),
+                        commit_mode: commit_mode.into(),
                         user_id: Some("user-1".to_owned()),
                         base_version: None,
                     },
@@ -88,6 +78,26 @@ fn stage_splice_text(
             ),
             encryption: None,
         },
+    )
+}
+
+fn stage_splice_text(
+    h: &mut ProtoHarness,
+    local_id: &str,
+    pos: u64,
+    delete_len: u64,
+    insert: &str,
+) -> TestRes<ApplyDocumentSessionEditResponse> {
+    apply_doc_session_edit(
+        h,
+        local_id,
+        document_session_edit::Edit::SpliceText(SpliceTextSessionEdit {
+            pos,
+            delete_len,
+            insert: insert.to_owned(),
+            encoding: TextSpliceEncoding::Unicode.into(),
+        }),
+        DocumentSessionCommitMode::StageOnly,
     )
 }
 

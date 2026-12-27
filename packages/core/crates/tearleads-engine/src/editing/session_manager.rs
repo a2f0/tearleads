@@ -44,6 +44,8 @@ pub struct ApplySessionEditRequest<'a> {
     pub base_version: Option<&'a str>,
     /// ISO-8601 timestamp for persisted history/projection metadata.
     pub now_iso: &'a str,
+    /// Optional host timestamp (ms) used to schedule idle FTS5 search flushing.
+    pub now_ms: Option<u64>,
 }
 
 /// Persisted delta staged inside a remote-purge savepoint awaiting commit
@@ -57,7 +59,7 @@ pub(crate) struct StagedPurgeSessionPersist {
 /// keeping live `LoroDoc`s hot across rapid interactive edits.
 #[derive(Debug, Default)]
 pub struct DocumentSessionManager {
-    sessions: StringMap<DocumentSession>,
+    pub(super) sessions: StringMap<DocumentSession>,
 }
 
 impl DocumentSessionManager {
@@ -309,6 +311,7 @@ impl DocumentSessionManager {
                 commit_mode,
                 base_version: None,
                 now_iso,
+                now_ms: None,
             },
         )
         .map(SessionEditOutcome::into_snapshot)
@@ -384,10 +387,10 @@ impl DocumentSessionManager {
         let (queued_update_id, slice_changes) = match req.commit_mode {
             DocumentSessionCommitMode::StageOnly => (None, ProjectionSliceChanges::default()),
             DocumentSessionCommitMode::DeferRemoteSync => {
-                session.persist_dirty_delta(storage, rng, true, req.now_iso)?
+                session.persist_dirty_delta(storage, rng, true, req.now_iso, req.now_ms)?
             }
             DocumentSessionCommitMode::Immediate => {
-                session.persist_dirty_delta(storage, rng, false, req.now_iso)?
+                session.persist_dirty_delta(storage, rng, false, req.now_iso, req.now_ms)?
             }
         };
         if !previously_live_removed.is_empty()
@@ -408,6 +411,30 @@ impl DocumentSessionManager {
         Ok(SessionEditOutcome::Applied(edited))
     }
 
+    fn persist_session_delta_at<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        rng: &mut R,
+        local_id: &str,
+        now_iso: &str,
+        at_ms: Option<u64>,
+        lift_deferred_birth: bool,
+    ) -> Result<DocumentSessionSnapshot, EditingError> {
+        let session = self.get_writable_refreshed(storage, local_id)?;
+        if lift_deferred_birth {
+            if !session.lifecycle.is_deferred_birth() {
+                return Ok(session.snapshot(None, ProjectionSliceChanges::default()));
+            }
+            session.lifecycle = transition_session_lifecycle(
+                session.lifecycle,
+                DocumentSessionStateEvent::LiftDeferredBirth,
+            );
+        }
+        let (queued_update_id, slice_changes) =
+            session.persist_dirty_delta(storage, rng, false, now_iso, at_ms)?;
+        Ok(session.snapshot(queued_update_id, slice_changes))
+    }
+
     /// Flushes any coalesced in-memory edits (`StageOnly`) on `local_id` into
     /// SQLite history + projections atomically in one savepoint.
     ///
@@ -420,10 +447,22 @@ impl DocumentSessionManager {
         local_id: &str,
         now_iso: &str,
     ) -> Result<DocumentSessionSnapshot, EditingError> {
-        let session = self.get_writable_refreshed(storage, local_id)?;
-        let (queued_update_id, slice_changes) =
-            session.persist_dirty_delta(storage, rng, false, now_iso)?;
-        Ok(session.snapshot(queued_update_id, slice_changes))
+        self.persist_session_delta_at(storage, rng, local_id, now_iso, None, false)
+    }
+
+    /// Like [`Self::flush_session`], recording `at_ms` for idle FTS5 flush scheduling.
+    ///
+    /// # Errors
+    /// Returns [`EditingError`] if the session is not open, read-only, or SQLite fails.
+    pub fn flush_session_at<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        rng: &mut R,
+        local_id: &str,
+        now_iso: &str,
+        at_ms: Option<u64>,
+    ) -> Result<DocumentSessionSnapshot, EditingError> {
+        self.persist_session_delta_at(storage, rng, local_id, now_iso, at_ms, false)
     }
 
     /// Lifts an active `defer_initial_update` hold on `local_id` and enqueues
@@ -438,16 +477,22 @@ impl DocumentSessionManager {
         local_id: &str,
         now_iso: &str,
     ) -> Result<DocumentSessionSnapshot, EditingError> {
-        let session = self.get_writable_refreshed(storage, local_id)?;
-        if !session.lifecycle.is_deferred_birth() {
-            return Ok(session.snapshot(None, ProjectionSliceChanges::default()));
-        }
-        session.lifecycle = transition_session_lifecycle(
-            session.lifecycle,
-            DocumentSessionStateEvent::LiftDeferredBirth,
-        );
-        let (queued_update_id, slice_changes) =
-            session.persist_dirty_delta(storage, rng, false, now_iso)?;
-        Ok(session.snapshot(queued_update_id, slice_changes))
+        self.persist_session_delta_at(storage, rng, local_id, now_iso, None, true)
+    }
+
+    /// Like [`Self::settle_deferred_initial_update`], recording `at_ms` for
+    /// idle FTS5 flush scheduling.
+    ///
+    /// # Errors
+    /// Returns [`EditingError`] if the session is closed, read-only, or SQLite fails.
+    pub fn settle_deferred_initial_update_at<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        rng: &mut R,
+        local_id: &str,
+        now_iso: &str,
+        at_ms: Option<u64>,
+    ) -> Result<DocumentSessionSnapshot, EditingError> {
+        self.persist_session_delta_at(storage, rng, local_id, now_iso, at_ms, true)
     }
 }
