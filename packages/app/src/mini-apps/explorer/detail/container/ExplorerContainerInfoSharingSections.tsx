@@ -11,6 +11,7 @@ import {
 import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
+import type { ExplorerContainerInfoGrantRowItem } from "../sharing/containerInfoShareTargets";
 import {
   ExplorerContainerInfoGrantList,
   type ExplorerContainerInfoGrantRouteTarget,
@@ -42,8 +43,14 @@ function isShareSubjectType(value: string): value is ExplorerShareSubjectType {
   return value === "group" || value === "user";
 }
 export function ExplorerContainerInfoPrincipalGrantsSection(params: {
+  canChangeGrantPermission?:
+    | ((grant: ExplorerContainerInfoGrantRowItem) => boolean)
+    | undefined;
   containerNamesById: ReadonlyMap<string, string>;
   remoteInfo: NonNullable<ContainerInfo["remoteInfo"]>;
+  onChangeGrantPermission?:
+    | ((grant: ExplorerContainerInfoGrantRowItem) => void)
+    | undefined;
   onOpenGrant: (
     grant: ExplorerContainerInfoGrantRouteTarget,
     position?: MiniAppWindowPosition,
@@ -55,8 +62,10 @@ export function ExplorerContainerInfoPrincipalGrantsSection(params: {
       heading={EXPLORER_LABELS.containerInfoPrincipalGrantsHeading}
     >
       <ExplorerContainerInfoGrantList
+        canChangeGrantPermission={params.canChangeGrantPermission}
         containerNamesById={params.containerNamesById}
         containerInfo={params.remoteInfo}
+        onChangeGrantPermission={params.onChangeGrantPermission}
         onOpenGrant={params.onOpenGrant}
         resolveUserLabel={params.resolveUserLabel}
       />
@@ -65,7 +74,7 @@ export function ExplorerContainerInfoPrincipalGrantsSection(params: {
 }
 
 // Picks the recipient kind, then the group or roster user, then the
-// permission; the panel's Share button submits the pick.
+// permission; the panel's Share or Update Permission button submits the pick.
 export function ExplorerContainerInfoNewShareSection(params: {
   isSubmitting: boolean;
   setPanelError: (error: string | null) => void;
@@ -81,7 +90,13 @@ export function ExplorerContainerInfoNewShareSection(params: {
     : EXPLORER_LABELS.containerInfoUserField;
 
   return (
-    <MiniAppInfoSection heading={EXPLORER_LABELS.containerInfoNewShareHeading}>
+    <MiniAppInfoSection
+      heading={
+        shareDraft.isUpdatingGrant
+          ? EXPLORER_LABELS.containerInfoChangePermissionHeading
+          : EXPLORER_LABELS.containerInfoNewShareHeading
+      }
+    >
       <MiniAppFieldGroup>
         <span>{EXPLORER_LABELS.containerInfoShareSubjectField}</span>
         <MiniAppSelectMenu
@@ -128,6 +143,7 @@ export function ExplorerContainerInfoNewShareSection(params: {
         <MiniAppSelectMenu
           ariaLabel={EXPLORER_LABELS.containerInfoPermissionField}
           disabled={isSubmitting || recipientOptions.length === 0}
+          selectRef={shareDraft.permissionSelectRef}
           value={shareDraft.accessLevel}
           onChange={(accessLevel) => {
             setPanelError(null);

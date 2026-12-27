@@ -5,6 +5,7 @@ import { createDeferred } from "../../../../../test/helpers/deferred";
 import {
   createTestContainerGroup,
   createTestContainerInfo,
+  createTestContainerSecurity,
 } from "../../../../../test/helpers/explorer/containerInfoFixtures";
 import { useExplorerContainerInfo } from "./ExplorerContainerInfoState";
 import {
@@ -101,15 +102,30 @@ test("upsertContainerInfoGrant appends and updates remote grants", () => {
   ).toBe(localOnlyInfo);
 });
 
-test("getContainerInfoShareableGroups excludes stale and directly granted groups", () => {
+test("getContainerInfoShareableGroups excludes stale and built-in root Admins grants, and keeps other direct grants", () => {
   const remoteInfo = createContainerInfo().remoteInfo;
   expect(remoteInfo).not.toBeNull();
   if (!remoteInfo) {
     return;
   }
 
+  // Directly granted groups stay shareable so their permission can be updated.
   expect(
     getContainerInfoShareableGroups(remoteInfo).map((group) => group.groupId),
+  ).toEqual(["group-1", "group-2"]);
+
+  // The built-in Admins admin grant on a root container cannot change level.
+  expect(
+    getContainerInfoShareableGroups(
+      {
+        ...remoteInfo,
+        grants: [
+          { accessLevel: "admin", subjectId: "group-1", subjectType: "group" },
+        ],
+        security: createTestContainerSecurity(1),
+      },
+      "group-members",
+    ).map((group) => group.groupId),
   ).toEqual(["group-2"]);
 });
 
@@ -136,7 +152,7 @@ test("getContainerInfoShareableGroups excludes groups without a readable name", 
       ...remoteInfo,
       groups: [...remoteInfo.groups, unreadable, unhydrated],
     }).map((group) => group.groupId),
-  ).toEqual(["group-2"]);
+  ).toEqual(["group-1", "group-2"]);
 });
 
 test("useExplorerContainerInfo loads info and preselects no group", async () => {

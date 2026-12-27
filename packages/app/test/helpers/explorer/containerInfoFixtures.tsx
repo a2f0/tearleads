@@ -191,7 +191,7 @@ export function buildGroupShareHookInput(
     isSubmitting: false,
     logError: () => undefined,
     reloadContainerInfo: async () => undefined,
-    setIsSubmitting: () => undefined,
+    setSubmitState: () => undefined,
     setPanelError: () => undefined,
     shareWithGroup: async () => true,
     ...overrides,

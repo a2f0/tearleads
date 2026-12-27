@@ -1,13 +1,14 @@
 import type {
   ContainerInfo,
   ContainerShareAccessLevel,
-  OrganizationDirectoryUser,
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import type { ContainerInfoLoadOutcome } from "../../../../stores/explorer/containerInfoRefreshMachine";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
+
+export { getContainerInfoShareableGroups } from "../sharing/containerInfoShareTargets";
 
 export const DEFAULT_SHARE_ACCESS_LEVEL: ContainerShareAccessLevel = "write";
 
@@ -70,44 +71,6 @@ export function upsertContainerInfoGrant(
     ...info,
     remoteInfo: { ...info.remoteInfo, grantRows, grants },
   };
-}
-
-export function getContainerInfoShareableGroups(
-  remoteInfo: NonNullable<ContainerInfo["remoteInfo"]>,
-) {
-  const directlyGrantedGroupIds = new Set(
-    remoteInfo.grants.flatMap((grant) =>
-      grant.subjectType === "group" ? [grant.subjectId] : [],
-    ),
-  );
-  // A share binds to the signed name the user chose, so a group without a
-  // readable name cannot be a share target.
-  return remoteInfo.groups.filter(
-    (group) =>
-      group.currentState &&
-      !group.nameUnreadable &&
-      group.name !== "" &&
-      !directlyGrantedGroupIds.has(group.groupId),
-  );
-}
-
-// Roster members a folder can be shared with directly: active, not the
-// viewer, and not already holding a direct grant on this folder.
-export function getContainerInfoShareableUsers(
-  remoteInfo: NonNullable<ContainerInfo["remoteInfo"]>,
-  directoryUsers: ReadonlyArray<OrganizationDirectoryUser>,
-): OrganizationDirectoryUser[] {
-  const directlyGrantedUserIds = new Set(
-    remoteInfo.grants.flatMap((grant) =>
-      grant.subjectType === "user" ? [grant.subjectId] : [],
-    ),
-  );
-  return directoryUsers.filter(
-    (user) =>
-      user.status === "active" &&
-      !user.isSelf &&
-      !directlyGrantedUserIds.has(user.userId),
-  );
 }
 
 export function replaceContainerInfoOrganizationGroups(

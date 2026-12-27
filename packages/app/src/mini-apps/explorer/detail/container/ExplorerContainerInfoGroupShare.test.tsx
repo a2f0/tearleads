@@ -132,7 +132,7 @@ test("useExplorerContainerInfoGroupShare names a signed-name mismatch", async ()
 
 test("useExplorerContainerInfoGroupShare reloads with an optimistic grant", async () => {
   let reloadOptions: Parameters<ReloadExplorerContainerInfo>[0];
-  const submittingStates: boolean[] = [];
+  const submittingStates: string[] = [];
   const panelErrors: Array<string | null> = [];
   const shareCalls: Array<{
     accessLevel: string;
@@ -147,7 +147,10 @@ test("useExplorerContainerInfoGroupShare reloads with an optimistic grant", asyn
         reloadContainerInfo: async (options) => {
           reloadOptions = options;
         },
-        setIsSubmitting: (value) => submittingStates.push(value),
+        setSubmitState: (state) =>
+          submittingStates.push(
+            state.status === "submitting" ? state.mode : state.status,
+          ),
         setPanelError: (error) => panelErrors.push(error),
         shareWithGroup: async (containerId, groupId, accessLevel) => {
           shareCalls.push({ accessLevel, containerId, groupId });
@@ -176,7 +179,7 @@ test("useExplorerContainerInfoGroupShare reloads with an optimistic grant", asyn
     },
   });
   expect(panelErrors).toEqual([null]);
-  expect(submittingStates).toEqual([true, false]);
+  expect(submittingStates).toEqual(["share", "idle"]);
 });
 
 // Sharing seals keys on the main thread, so the busy panel must paint before
@@ -190,7 +193,8 @@ test("useExplorerContainerInfoGroupShare paints the busy state before sharing", 
         buildGroupShareHookInput({
           draftShareAccessLevel: "read",
           draftShareGroupName: "Group One",
-          setIsSubmitting: (value) => events.push(`submitting:${value}`),
+          setSubmitState: (state) =>
+            events.push(`submitting:${state.status === "submitting"}`),
           shareWithGroup: async () => {
             events.push("share");
             return true;
@@ -239,7 +243,8 @@ test("useExplorerContainerInfoGroupShare drops a share whose scope changed durin
           buildGroupShareHookInput({
             draftShareAccessLevel: "read",
             draftShareGroupName: "Group One",
-            setIsSubmitting: (value) => submittingStates.push(value),
+            setSubmitState: (state) =>
+              submittingStates.push(state.status === "submitting"),
             shareScope: {
               ...TEST_CONTAINER_SHARE_SCOPE,
               organizationId: props.organizationId,
