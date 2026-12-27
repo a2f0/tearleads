@@ -1,5 +1,7 @@
 .org-manager-main {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow: auto;
@@ -13,6 +15,7 @@
 }
 
 .org-manager-error {
+  flex: 0 0 auto;
   margin-bottom: var(--space-sm);
   padding: var(--space-sm);
   border: var(--border-width) solid
@@ -22,6 +25,7 @@
 
 .org-manager-two-factor-notice {
   display: grid;
+  flex: 0 0 auto;
   gap: var(--space-sm);
   margin-bottom: var(--space-sm);
   padding: var(--space-sm) var(--space-md);
@@ -46,8 +50,8 @@
 
 .org-manager-profile-panel {
   display: flex;
+  flex: 1 0 auto;
   flex-direction: column;
-  min-height: 100%;
 }
 
 .org-manager-profile-panel > .org-manager-detail-tab-panel,
@@ -83,7 +87,10 @@
 }
 
 .org-manager-panel--context-target {
-  min-height: 100%;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: min(12rem, 100%);
   box-sizing: border-box;
 }
 
@@ -92,7 +99,69 @@
   max-height: var(--mini-app-virtual-max-height);
 }
 
+/* Full-view roster and group tables fill the space `.org-manager-main` has
+   left rather than stopping at the stacked-table cap. Stacked tables (the
+   Grants sections) keep `--mini-app-virtual-max-height`. */
+.org-manager-panel--context-target > .org-manager-virtual-table {
+  flex: 1 1 0;
+  max-height: none;
+}
+
+/* On a phone a full-height bled list pulls `.org-manager-main` through the
+   root's bottom padding so its shaded frame meets the bottom chrome directly,
+   without clipping a negative margin inside the scrollport. */
+.routed-pane--mobile
+  .org-manager-main:has(
+    > .org-manager-panel--context-target > .mini-app-table-frame--bleed
+  ) {
+  margin-block-end: calc(-1 * var(--space-md));
+}
+
+/* A detail tab whose sole body is a virtualized list (a group's members or
+   folder links, a user's groups) hands that list the panel's remaining height
+   while keeping a readable floor when the header, tabs, and toolbar leave
+   little room. Tabs that scroll with the page (profile fields, policy history,
+   stacked grant tables) keep their natural height. */
+.org-manager-panel:has(
+  > .org-manager-detail-tab-panel > .org-manager-fill-section
+) {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.org-manager-panel:has(
+    > .org-manager-detail-tab-panel > .org-manager-fill-section
+  )
+  > .org-manager-detail-tab-panel {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.mini-app-section.org-manager-fill-section {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 12rem;
+}
+
+.org-manager-fill-section > .mini-app-section-heading {
+  flex: 0 0 auto;
+}
+
+.org-manager-fill-section > .org-manager-virtual-table {
+  flex: 0 1 auto;
+  max-height: none;
+}
+
+.org-manager-fill-section > .org-manager-virtual-list {
+  flex: 1 1 0;
+  max-height: none;
+}
+
 .org-manager-form-toolbar {
+  flex: 0 0 auto;
   margin-bottom: var(--space-sm);
 }
 
