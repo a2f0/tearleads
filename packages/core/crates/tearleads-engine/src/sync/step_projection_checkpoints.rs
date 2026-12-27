@@ -430,6 +430,9 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     err: &SyncError,
     now_iso: &str,
 ) {
+    if super::step_doc_pull_dek::key_pin::is_content_key_epoch_pin_refusal(err) {
+        return;
+    }
     let Some(code) = keying_incident_code(err) else {
         return;
     };

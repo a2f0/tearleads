@@ -299,7 +299,7 @@ where
         )? {
             return Ok(idempotent);
         }
-        if check_link_set_pin_before_submit(
+        match check_link_set_pin_before_submit(
             ports.storage,
             ports.client.api_origin(),
             &app_kind,
@@ -308,9 +308,16 @@ where
             doc_from_cache,
             &mut rewind_audited,
             now_iso,
-        )? {
-            attempts.read_again(ports.exec);
-            continue;
+        ) {
+            Ok(true) => {
+                attempts.read_again(ports.exec);
+                continue;
+            }
+            Ok(false) => {}
+            Err(err) => {
+                ports.exec.remove_verified_doc_projection(document_id);
+                return Err(err);
+            }
         }
         let target = LinkSetAttemptTarget {
             document_id,

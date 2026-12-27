@@ -22,7 +22,24 @@ pub(crate) const DOCUMENT_CONTENT_KEY_REWIND_OP: &str = "document.content_key_re
 /// self-authored rotation is in flight at or below the current pinned epoch.
 /// Stripped before any decryption or committed pin overwrite.
 const PENDING_SELF_AUTHORED_FIELD: &str = "_pendingSelfAuthored";
-const MAX_PENDING_SELF_AUTHORED: usize = 4;
+const PIN_CONFLICT_SUFFIX: &str = "conflicts with pinned key commitment";
+
+/// Returns `true` when `err` is the typed `KeyEpochReuse` refusal emitted by
+/// [`assert_push_bundle_matches_pin`], which has already persisted a richer
+/// [`DOCUMENT_CONTENT_KEY_EPOCH_OP`] incident so outer lane error handlers must
+/// not record a duplicate generic `document.sync` incident.
+pub(in crate::sync) fn is_content_key_epoch_pin_refusal(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::Keying(refusal)
+            if matches!(
+                refusal.kind,
+                tearleads_core::keying::KeyingRefusalKind::Verification(
+                    KeyingVerificationCode::KeyEpochReuse
+                )
+            ) && refusal.message.ends_with(PIN_CONFLICT_SUFFIX)
+    )
+}
 
 /// Conflict detected between a locally pinned content-key bundle and the
 /// server's currently served bundle at the same epoch.
@@ -193,10 +210,6 @@ pub(in crate::sync) fn record_pending_self_authored_bundle<S: StoragePort + ?Siz
     let mut entries = read_pending_self_authored(&stored);
     entries.retain(|(ep, comm)| !(*ep == pending_epoch && comm == pending_comm));
     entries.push((pending_epoch, pending_comm.to_owned()));
-    if entries.len() > MAX_PENDING_SELF_AUTHORED {
-        let drop_count = entries.len() - MAX_PENDING_SELF_AUTHORED;
-        entries.drain(0..drop_count);
-    }
     if let Some(obj) = stored.as_object_mut() {
         let encoded: Vec<Value> = entries
             .into_iter()
@@ -301,7 +314,7 @@ pub(in crate::sync) fn assert_push_bundle_matches_pin<S: StoragePort + ?Sized>(
         return Err(SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::KeyEpochReuse,
             format!(
-                "server contentKeyBundle for document {document_id} epoch {epoch} conflicts with pinned key commitment"
+                "server contentKeyBundle for document {document_id} epoch {epoch} {PIN_CONFLICT_SUFFIX}"
             ),
         )));
     }
@@ -473,3 +486,7 @@ pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
 #[cfg(test)]
 #[path = "step_doc_key_pin_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "step_doc_key_pin_recovery_tests.rs"]
+mod recovery_tests;

@@ -25,12 +25,11 @@ use super::step_doc::{
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use super::step_doc_pull_dek::key_pin::{
-    assert_push_bundle_matches_pin, audit_pinned_content_key_rewind,
-    persist_healed_content_key_bundle, reconcile_pending_self_authored_bundle,
+    assert_push_bundle_matches_pin, persist_healed_content_key_bundle,
 };
 use super::step_doc_push::{
-    PendingPushMeta, PushPassContext, RewindAuditState, build_stale_heal_push_request,
-    init_stale_heal_state, settle_push_http_response, unwrap_checked_current_dek,
+    PendingPushMeta, PushPassContext, build_stale_heal_push_request, init_stale_heal_state,
+    settle_push_http_response, unwrap_checked_current_dek,
 };
 use super::step_http::{StepPorts, StepRuntimeDeps, require_incoming_response};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
@@ -53,7 +52,6 @@ impl DocumentSyncStepMachine {
             )));
         }
         self.pass_count = self.pass_count.saturating_add(1);
-        let should_audit_rewind = self.budget.rewind_audit == RewindAuditState::PendingLiveAudit;
         let proj = self.current_projection()?;
         let held = HeldNote {
             app_kind: &self.app_kind,
@@ -64,35 +62,16 @@ impl DocumentSyncStepMachine {
         if leave_foreign_document_in_pass(deps, held, proj)? {
             return Ok(false);
         }
-        if should_audit_rewind {
-            let _ = reconcile_pending_self_authored_bundle(
-                deps.storage,
-                &self.app_kind,
-                &self.local_id,
-                proj,
-            )?;
-            audit_pinned_content_key_rewind(
-                deps.storage,
-                deps.env.api_origin,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                proj,
-                deps.env.now_iso,
-            )?;
-        }
-        let ready = ensure_verified_document_placeholder_projection(
+        self.audit_pending_live_rewind(deps)?;
+        let proj = self.current_projection()?;
+        ensure_verified_document_placeholder_projection(
             deps.storage,
             &self.app_kind,
             &self.local_id,
             &self.document_id,
             proj,
             deps.env.now_iso,
-        )?;
-        if should_audit_rewind {
-            self.budget.rewind_audit = RewindAuditState::Audited;
-        }
-        Ok(ready)
+        )
     }
 
     pub(super) fn enter_push_or_pull_pass<P: StepPorts>(
@@ -104,6 +83,7 @@ impl DocumentSyncStepMachine {
         if matches!(entry, PassEntry::Fresh) && !self.prepare_fresh_pass_entry(deps)? {
             return Ok(None);
         }
+        self.audit_pending_live_rewind(deps)?;
         if self.outgoing == OutgoingWrites::ReadOnly {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
@@ -165,7 +145,7 @@ impl DocumentSyncStepMachine {
             queued,
             after_409_repair,
         };
-        assert_push_bundle_matches_pin(
+        if let Err(err) = assert_push_bundle_matches_pin(
             deps.storage,
             deps.env.api_origin,
             &self.app_kind,
@@ -173,7 +153,10 @@ impl DocumentSyncStepMachine {
             &self.document_id,
             &proj,
             deps.env.now_iso,
-        )?;
+        ) {
+            deps.exec.remove_verified_doc_projection(&self.document_id);
+            return Err(err);
+        }
         if is_content_key_bundle_stale(&proj)? {
             self.enter_stale_heal_push(deps, proj, pass)
         } else {

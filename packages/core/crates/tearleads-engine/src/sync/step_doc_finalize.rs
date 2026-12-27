@@ -1,6 +1,7 @@
 //! Stale-heal DEK log settlement, projection refresh transitions, and final
 //! post-sync tail compaction for [`super::step_doc::DocumentSyncStepMachine`].
 
+use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
@@ -14,12 +15,17 @@ use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use super::held_placements::settle_document_by_verified_head;
 use super::listing_reads::settle_listed_document_read;
 use super::peer_rebase::PeerRefusalKind;
-use super::signed_places::{outgoing_after_moves, outgoing_for_place};
+use super::signed_places::{
+    cached_doc_place_needs_refresh, outgoing_after_moves, outgoing_for_place,
+};
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
 };
 use super::step_doc_pull::DrainPullPagesStep;
-use super::step_doc_pull_dek::key_pin::record_content_key_rewind_incident;
+use super::step_doc_pull_dek::key_pin::{
+    audit_pinned_content_key_rewind, cached_projection_needs_live_pin_check,
+    reconcile_pending_self_authored_bundle, record_content_key_rewind_incident,
+};
 use super::step_doc_purge::is_authoritative_doc_not_found;
 use super::step_doc_push::RewindAuditState;
 use super::step_doc_push::{StaleHealDekFetchState, build_stale_heal_push_request};
@@ -29,6 +35,72 @@ use super::step_projection::FetchVerifiedProjectionStep;
 use super::tail_settlement::compact_deferred_tail_cas;
 
 impl DocumentSyncStepMachine {
+    /// Audits a live server projection against any persisted content-key pin at
+    /// most once per sync pass, regardless of whether the live projection
+    /// arrived via `Fresh`, `AfterRepair`, or `After409Repair`.
+    pub(super) fn audit_pending_live_rewind<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<(), SyncError> {
+        if self.budget.rewind_audit != RewindAuditState::PendingLiveAudit {
+            return Ok(());
+        }
+        let proj = self.current_projection()?;
+        let _ = reconcile_pending_self_authored_bundle(
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            proj,
+        )?;
+        audit_pinned_content_key_rewind(
+            deps.storage,
+            deps.env.api_origin,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            proj,
+            deps.env.now_iso,
+        )?;
+        self.budget.rewind_audit = RewindAuditState::Audited;
+        Ok(())
+    }
+
+    /// Returns `true` when a held projection must be discarded in favor of a
+    /// live fetch (place refresh needed, or cached projection lags/conflicts
+    /// with the persisted content-key pin).
+    pub(super) fn should_drop_held_projection<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        has_queued_local: bool,
+        from_prefetch: bool,
+        proj: &Value,
+    ) -> Result<bool, SyncError> {
+        let place_stale = cached_doc_place_needs_refresh(
+            self.outgoing,
+            has_queued_local,
+            deps.exec,
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            proj,
+        )?;
+        let pin_stale = !from_prefetch
+            && cached_projection_needs_live_pin_check(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                proj,
+            )?;
+        if place_stale || pin_stale {
+            if !from_prefetch {
+                deps.exec.remove_verified_doc_projection(&self.document_id);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Whether queued edits have to wait: for a move of the note or of a folder above it, or
     /// until the user agrees with the signed place that they would go to.
     pub(super) fn edits_wait<P: StepPorts>(
@@ -227,8 +299,17 @@ impl DocumentSyncStepMachine {
             &self.document_id,
             proj,
         )?;
-        deps.exec
-            .insert_verified_doc_projection(self.document_id.clone(), proj.clone());
+        if cached_projection_needs_live_pin_check(
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            proj,
+        )? {
+            deps.exec.remove_verified_doc_projection(&self.document_id);
+        } else {
+            deps.exec
+                .insert_verified_doc_projection(self.document_id.clone(), proj.clone());
+        }
         deps.exec.stats_mut().incr_document_sync();
         Ok(())
     }

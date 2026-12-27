@@ -26,7 +26,6 @@ use super::executor_workflows::DocumentSyncPassOutcome;
 use super::false_deletions::DoubtfulDeletionState;
 use super::held_placements::cached_head_for_sync;
 use super::peer_rebase::PeerRefusalKind;
-use super::signed_places::cached_doc_place_needs_refresh;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_found};
 use super::step_doc_push::{
@@ -369,16 +368,7 @@ impl DocumentSyncStepMachine {
             )?;
         }
         if let Some(ref proj) = held
-            && cached_doc_place_needs_refresh(
-                self.outgoing,
-                has_queued_local,
-                deps.exec,
-                deps.storage,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                proj,
-            )?
+            && self.should_drop_held_projection(deps, has_queued_local, from_prefetch, proj)?
         {
             held = None;
         }

@@ -26,7 +26,9 @@ async function setupRestoredDekRotation(
   options: {
     persistentAlice?: boolean;
     extraFolder?: boolean;
-    afterEdit?: () => Promise<void>;
+    beforeRestore?: (
+      shared: Awaited<ReturnType<typeof sharedFolder>>,
+    ) => Promise<void>;
   } = {},
 ) {
   const shared = await sharedFolder(
@@ -55,8 +57,8 @@ async function setupRestoredDekRotation(
   expect(
     await currentWorld.contentKeyEpoch(shared.alice, shared.document),
   ).toBe(2);
-  if (options.afterEdit) {
-    await options.afterEdit();
+  if (options.beforeRestore) {
+    await options.beforeRestore(shared);
   }
   await restoreDatabase(backup);
   return shared;
@@ -274,23 +276,30 @@ test("a restarted writer audits a restore-dropped DEK rotation and converges wit
 // (`document.content_key_epoch`) security incident so the user/operator sees
 // why the device is stranded instead of failing silently.
 test("a peer that already pulled a restore-dropped epoch-2 edit refuses re-minted epoch-2 updates and records key_epoch_reuse", async () => {
-  world = await World.create();
-  const { alice, bob, folder, document, aliceDevice } =
-    await sharedFolder(world);
-  const aliceSecond = await world.newDevice(alice);
-  expect(await readText(aliceSecond, world.documentRef(document))).toBe(
-    "seed\n",
+  const currentWorld = await World.create();
+  world = currentWorld;
+  let aliceSecond: Awaited<ReturnType<World["newDevice"]>> | null = null;
+  let repairedEpoch2Backup: Awaited<
+    ReturnType<typeof snapshotDatabase>
+  > | null = null;
+  const { alice, document, aliceDevice } = await setupRestoredDekRotation(
+    currentWorld,
+    {
+      beforeRestore: async (shared) => {
+        aliceSecond = await currentWorld.newDevice(shared.alice);
+        expect(
+          await readText(
+            aliceSecond,
+            currentWorld.documentRef(shared.document),
+          ),
+        ).toBe("seed\nrekeyed lost\n");
+        repairedEpoch2Backup = await snapshotDatabase();
+      },
+    },
   );
-
-  await world.revoke(alice, folder, bob);
-  const backup = await snapshotDatabase();
-
-  // Alice rotates DEK to epoch 2, and aliceSecond pulls that epoch-2 edit before restore.
-  await world.editDocument(alice, document, "seed\nrekeyed lost\n");
-  expect(await readText(aliceSecond, world.documentRef(document))).toBe(
-    "seed\nrekeyed lost\n",
-  );
-  await restoreDatabase(backup);
+  if (!aliceSecond || !repairedEpoch2Backup) {
+    throw new Error("Expected peer device and epoch-2 snapshot");
+  }
 
   // Alice edits again, re-healing epoch 2 with a fresh DEK and relaying the lost edit.
   await world.editDocument(
@@ -315,7 +324,8 @@ test("a peer that already pulled a restore-dropped epoch-2 edit refuses re-minte
   expect(incidentCodes(freshAlice)).toEqual([]);
 
   // Local edits on the quarantined peer stay local rather than encrypting and
-  // pushing under the conflicting replacement key.
+  // pushing under the conflicting replacement key, and MUST NOT append a
+  // duplicate generic `key_epoch_reuse document.sync` incident.
   await expect(
     world.editDocument(
       alice,
@@ -326,6 +336,23 @@ test("a peer that already pulled a restore-dropped epoch-2 edit refuses re-minte
   ).rejects.toThrow(/conflicts with pinned key commitment|key_epoch_reuse/i);
   expect(await readText(freshAlice, world.documentRef(document))).toBe(
     "seed\nrekeyed lost\nafter restore\n",
+  );
+  expect(incidentCodes(aliceSecond)).toEqual([
+    "key_epoch_reuse document.content_key_epoch",
+  ]);
+
+  // If the server is repaired back to the pinned epoch-2 state, the peer
+  // unblocks on its next edit without requiring a restart.
+  await restoreDatabase(repairedEpoch2Backup);
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\npeer repaired edit\n",
+    aliceSecond,
+  );
+  const repairedReader = await world.newDevice(alice);
+  expect(await readText(repairedReader, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\npeer repaired edit\n",
   );
 }, 120_000);
 

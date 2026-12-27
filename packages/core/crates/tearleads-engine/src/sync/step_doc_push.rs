@@ -195,6 +195,7 @@ pub(super) fn build_stale_heal_push_request<P: StepPorts>(
             local_id,
             &healed.response_bundle,
         )?;
+        deps.exec.remove_verified_doc_projection(document_id);
     }
     Ok((req, meta))
 }
@@ -229,7 +230,7 @@ pub(super) fn unwrap_checked_current_dek<P: StepPorts>(
     let bundle = proj
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
-    assert_push_bundle_matches_pin(
+    if let Err(err) = assert_push_bundle_matches_pin(
         deps.storage,
         deps.env.api_origin,
         app_kind,
@@ -237,7 +238,10 @@ pub(super) fn unwrap_checked_current_dek<P: StepPorts>(
         document_id,
         proj,
         deps.env.now_iso,
-    )?;
+    ) {
+        deps.exec.remove_verified_doc_projection(document_id);
+        return Err(err);
+    }
     let epoch = read_bundle_epoch(proj)?;
     let comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
     let dek = unwrap_document_dek_from_targets(
