@@ -407,3 +407,52 @@ fn surviving_device_without_marker_detects_stale_envelopes_and_rotates() {
     ));
     assert_eq!(http.commit_count, 2);
 }
+
+#[test]
+fn concurrent_409_conflicts_retry_bounded_and_clear_pending_marker() {
+    let mut rng = TestRng(63);
+    let (root, _dir1, mut db1, _dir3, mut db3, mut http) =
+        setup_two_devices_removed_to_epoch2(&mut rng);
+    let mat1 = build_user_keys_map(&mut db1);
+    let actor1 = mat1.actor(&root);
+    let mut held = HeldProjectionCitations::default();
+
+    // Two 409 conflicts (e.g. sibling device racing Admins and Members) recover cleanly.
+    http.refusals = vec![409, 409];
+    let outcome = run_flush(&mut db1, &mut http, &mut rng, &mut held, &actor1).unwrap();
+    assert!(matches!(
+        outcome,
+        PendingPersonalOrgRotationFlushOutcome::Rotated {
+            rotated_admins: true,
+            rotated_members: true,
+            ..
+        }
+    ));
+    assert_eq!(
+        get_pending_personal_org_rotation(&mut db1, ORIGIN, ALICE).unwrap(),
+        None
+    );
+
+    // Bounded retry: 3 consecutive 409s exceed MAX_CONFLICT_RETRIES and surface 409.
+    let mut rng2 = TestRng(64);
+    let (root2, _d1, mut db1_b, _d3, _db3_b, mut http2) =
+        setup_two_devices_removed_to_epoch2(&mut rng2);
+    let mat2 = build_user_keys_map(&mut db1_b);
+    let actor2 = mat2.actor(&root2);
+    http2.refusals = vec![409, 409, 409];
+    let err = run_flush(&mut db1_b, &mut http2, &mut rng2, &mut held, &actor2).unwrap_err();
+    assert!(
+        err.is_http_status(409),
+        "expected 409 after bound, got {err:?}"
+    );
+    assert_eq!(
+        get_pending_personal_org_rotation(&mut db1_b, ORIGIN, ALICE).unwrap(),
+        Some(2)
+    );
+
+    // Sibling db3 also settles cleanly once personal org is already at epoch 2.
+    let mat3 = build_user_keys_map(&mut db3);
+    let actor3 = mat3.actor(&root);
+    let res3 = run_flush(&mut db3, &mut http, &mut rng, &mut held, &actor3).unwrap();
+    assert!(matches!(res3, PendingPersonalOrgRotationFlushOutcome::None));
+}

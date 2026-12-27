@@ -16,6 +16,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::http::AdminHttpClient;
 use super::personal_org_rotation_rekey::rotate_one_personal_group;
+use super::personal_org_rotation_remat::is_rotation_pending;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
     load_org_and_descriptor, trust_own_devices,
@@ -115,6 +116,11 @@ pub enum PendingPersonalOrgRotationFlushOutcome {
     },
 }
 
+/// Maximum retries after an HTTP `409` version conflict when a surviving sibling
+/// device concurrently rotates `Admins` and/or `Members` (e.g. via
+/// `user_key_epoch_changed` wake-up hints).
+const MAX_CONFLICT_RETRIES: usize = 2;
+
 /// Rotates the user's personal organization `Admins` and `Members` reserved
 /// groups (plus directory policy and all granted containers, including the
 /// personal root container) when their self member envelope targets an older
@@ -147,70 +153,96 @@ where
     let mut trust = trust_own_devices(storage, client, actor, now_iso)?;
     let resent = resend_before_rotation(storage, client, actor, organization_id, &mut effects)?;
 
-    let (cur_org, cur_desc, cur_admins, members_summary) = load_initial_personal_groups(
-        storage,
-        client,
-        &trust,
-        organization_id,
-        now_iso,
-        now_epoch_ms,
-    )?;
-    let api_origin = client.as_sync_client().api_origin();
+    let (mut cur_org, mut cur_desc, mut cur_admins, mut members_summary) =
+        load_initial_personal_groups(
+            storage,
+            client,
+            &trust,
+            organization_id,
+            now_iso,
+            now_epoch_ms,
+        )?;
+    let api_origin = client.as_sync_client().api_origin().to_owned();
     effects.settled_change = resent.settle(
         storage,
-        api_origin,
+        &api_origin,
         actor,
         organization_id,
         &cur_org,
         now_iso,
     )?;
     let recovered_group_id = resent.group_id;
-    let rotate_admins = should_rotate_group(
-        &parse_snapshot_from_summary(&cur_admins)?.member_envelopes,
-        actor.user_id,
-        min_user_key_epoch,
-    );
-    let rotate_members = cur_desc.member_group_id != cur_desc.admin_group_id
-        && should_rotate_group(
-            &parse_snapshot_from_summary(&members_summary)?.member_envelopes,
+    let mut rotated_admins_done =
+        recovered_group_id.as_deref() == Some(cur_desc.admin_group_id.as_str());
+    let mut rotated_members_done =
+        recovered_group_id.as_deref() == Some(cur_desc.member_group_id.as_str());
+    let mut retries = 0;
+    loop {
+        let rotate_admins = should_rotate_group(
+            &parse_snapshot_from_summary(&cur_admins)?.member_envelopes,
             actor.user_id,
             min_user_key_epoch,
         );
-    let recovered_admins = recovered_group_id.as_deref() == Some(cur_desc.admin_group_id.as_str());
-    let recovered_members =
-        recovered_group_id.as_deref() == Some(cur_desc.member_group_id.as_str());
-    if !rotate_admins && !rotate_members {
-        return Ok(PersonalOrgRotationOutcome {
-            skipped: !recovered_admins && !recovered_members,
-            rotated_admins: recovered_admins,
-            rotated_members: recovered_members,
-            effects,
-        });
+        let rotate_members = cur_desc.member_group_id != cur_desc.admin_group_id
+            && should_rotate_group(
+                &parse_snapshot_from_summary(&members_summary)?.member_envelopes,
+                actor.user_id,
+                min_user_key_epoch,
+            );
+        if !rotate_admins && !rotate_members {
+            return Ok(PersonalOrgRotationOutcome {
+                skipped: !rotated_admins_done && !rotated_members_done,
+                rotated_admins: rotated_admins_done,
+                rotated_members: rotated_members_done,
+                effects,
+            });
+        }
+        match execute_selected_personal_rotations(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            actor,
+            &mut trust,
+            organization_id,
+            cur_org,
+            cur_desc,
+            cur_admins,
+            rotate_admins,
+            rotate_members,
+            &mut rotated_admins_done,
+            &mut rotated_members_done,
+            now_iso,
+            now_epoch_ms,
+            &mut effects,
+        ) {
+            Ok(()) => {
+                return Ok(PersonalOrgRotationOutcome {
+                    skipped: false,
+                    rotated_admins: rotated_admins_done,
+                    rotated_members: rotated_members_done,
+                    effects,
+                });
+            }
+            Err(err)
+                if err.is_http_status(409)
+                    && retries < MAX_CONFLICT_RETRIES
+                    && !is_rotation_pending(storage, &api_origin, organization_id, actor)? =>
+            {
+                retries += 1;
+                (cur_org, cur_desc, cur_admins, members_summary) = load_initial_personal_groups(
+                    storage,
+                    client,
+                    &trust,
+                    organization_id,
+                    now_iso,
+                    now_epoch_ms,
+                )?;
+            }
+            Err(err) => return Err(err),
+        }
     }
-    execute_selected_personal_rotations(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        actor,
-        &mut trust,
-        organization_id,
-        cur_org,
-        cur_desc,
-        cur_admins,
-        rotate_admins,
-        rotate_members,
-        now_iso,
-        now_epoch_ms,
-        &mut effects,
-    )?;
-    Ok(PersonalOrgRotationOutcome {
-        skipped: false,
-        rotated_admins: rotate_admins || recovered_admins,
-        rotated_members: rotate_members || recovered_members,
-        effects,
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -228,6 +260,8 @@ fn execute_selected_personal_rotations<S, H, K, R, C>(
     mut cur_admins: VerifiedPrincipalHistorySummary,
     rotate_admins: bool,
     rotate_members: bool,
+    rotated_admins_done: &mut bool,
+    rotated_members_done: &mut bool,
     now_iso: &str,
     now_epoch_ms: i64,
     effects: &mut PersonalOrgRotationEffects,
@@ -258,6 +292,7 @@ where
             now_epoch_ms,
             effects,
         )?;
+        *rotated_admins_done = true;
         if rotate_members {
             (cur_org, cur_desc) = load_org_and_descriptor(
                 storage,
@@ -312,6 +347,7 @@ where
             now_epoch_ms,
             effects,
         )?;
+        *rotated_members_done = true;
     }
     Ok(())
 }
