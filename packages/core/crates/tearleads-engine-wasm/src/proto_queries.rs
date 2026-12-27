@@ -40,12 +40,11 @@ use crate::commands_pending_writes::view::{
     list_pending_writes_proto, load_document_sync_state_proto,
 };
 use crate::commands_queries::{
-    ListAllDocumentsCoreInput, encode_rich_document_summaries_proto, find_document_summary_core,
-    list_all_documents_core, load_document_summary_core,
+    ListAllDocumentsCoreInput, encode_rich_document_summaries_proto,
+    extract_search_document_projections, find_document_summary_core, list_all_documents_core,
+    load_document_summary_core,
 };
-use crate::commands_search::{
-    SearchDocumentsCoreInput, SearchResultItemCore, search_documents_core,
-};
+use crate::commands_search::{SearchDocumentsCoreInput, search_documents_core};
 use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
@@ -226,6 +225,13 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         )?;
         let (sort_key, sort_dir) = decode_search_sort(request.sort.as_ref())?;
         let scope = decode_scope_filter_proto(request.scope.as_ref())?;
+        if include_docs && !request.query.trim().is_empty() {
+            let _ = crate::commands_sessions_history::flush_deferred_search_indexes_core(
+                self.host,
+                &mut self.state.editing_sessions,
+            )
+            .map_err(EngineProtoError::from_cmd_err)?;
+        }
         let _read = ReadTransaction::begin(self.host);
         let res = search_documents_core(
             self.host,
@@ -244,14 +250,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         )
         .map_err(EngineProtoError::from_cmd_err)?;
 
-        let doc_projs: Vec<DocumentProjectionRecord> = res
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                SearchResultItemCore::Document(p) => Some(p.clone()),
-                SearchResultItemCore::Container(_) => None,
-            })
-            .collect();
+        let doc_projs = extract_search_document_projections(&res.items);
         let mut storage = HostStoragePort::new(self.host);
         let rich_docs = encode_rich_document_summaries_proto(&mut storage, &doc_projs)
             .map_err(EngineProtoError::from_cmd_err)?;

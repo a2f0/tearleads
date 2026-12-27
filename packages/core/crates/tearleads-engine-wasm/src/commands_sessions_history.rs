@@ -10,9 +10,9 @@ use tearleads_engine::editing::{DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND
 use tearleads_engine::editing::{
     DocumentAttributionInterval, DocumentBlameReport, DocumentFoundingUpdate,
     DocumentHistoryChange, DocumentHistoryStop, DocumentHistoryView, DocumentHistoryViewer,
-    HistoryVersionEntry, IndexBackfillBatchResult, MAX_BLAME_CHARACTER_COUNT,
-    compute_document_blame_report, read_local_founding_update_from_storage,
-    run_index_backfill_batch_with_cursor,
+    DocumentSessionManager, HistoryVersionEntry, IndexBackfillBatchResult,
+    MAX_BLAME_CHARACTER_COUNT, compute_document_blame_report,
+    read_local_founding_update_from_storage, run_index_backfill_batch_with_cursor,
 };
 #[cfg(test)]
 use zeroize::Zeroizing;
@@ -198,23 +198,7 @@ pub(crate) fn cmd_inspect_document_history<H: EngineHostCallbacks>(
             Some(Zeroizing::new(bytes))
         }
     };
-    let stop_index = match params.get("stopIndex") {
-        None | Some(Value::Null) => None,
-        Some(raw) => {
-            let n = raw.as_i64().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "optional 'stopIndex' must be an integer >= -1".to_owned(),
-                )
-            })?;
-            Some(isize::try_from(n).map_err(|_| {
-                (
-                    "invalid_params",
-                    "optional 'stopIndex' out of range".to_owned(),
-                )
-            })?)
-        }
-    };
+    let stop_index = crate::commands_projection::parse_opt_stop_index(params)?;
     let out = inspect_document_history_core(
         host,
         &InspectHistoryCoreInput {
@@ -251,19 +235,50 @@ pub(crate) fn cmd_inspect_document_history<H: EngineHostCallbacks>(
     }))
 }
 
+pub(crate) fn flush_deferred_search_indexes_core<H: EngineHostCallbacks>(
+    host: &H,
+    editing_sessions: &mut DocumentSessionManager,
+) -> Result<usize, (&'static str, String)> {
+    if !editing_sessions.has_deferred_search_indexes() {
+        return Ok(0);
+    }
+    let mut storage = HostStoragePort::new(host);
+    editing_sessions
+        .flush_all_deferred_search_indexes(&mut storage)
+        .map_err(|err| map_editing_error(&err))
+}
+
 pub(crate) fn run_index_backfill_batch_core<H: EngineHostCallbacks>(
     host: &H,
+    editing_sessions: &mut DocumentSessionManager,
     batch_limit: usize,
     after_cursor: Option<&str>,
 ) -> Result<IndexBackfillBatchResult, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
-    run_index_backfill_batch_with_cursor(&mut storage, batch_limit, after_cursor)
-        .map_err(|err| map_editing_error(&err))
+    let flushed = if batch_limit > 0
+        && after_cursor.is_none()
+        && editing_sessions.has_deferred_search_indexes()
+    {
+        editing_sessions
+            .flush_deferred_search_indexes_bounded(&mut storage, batch_limit)
+            .map_err(|err| map_editing_error(&err))?
+    } else {
+        0
+    };
+    let mut result = run_index_backfill_batch_with_cursor(
+        &mut storage,
+        batch_limit.saturating_sub(flushed),
+        after_cursor,
+    )
+    .map_err(|err| map_editing_error(&err))?;
+    result.processed_documents = result.processed_documents.saturating_add(flushed);
+    Ok(result)
 }
 
 #[cfg(test)]
 pub(crate) fn cmd_run_index_backfill_batch<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let read_only = opt_bool(params, "readOnly", false)?;
@@ -273,7 +288,12 @@ pub(crate) fn cmd_run_index_backfill_batch<H: EngineHostCallbacks>(
     } else {
         opt_limit(params, "batchLimit", DEFAULT_BACKFILL_BATCH_LIMIT, 500)?
     };
-    let result = run_index_backfill_batch_core(host, batch_limit, after_cursor)?;
+    let result = run_index_backfill_batch_core(
+        host,
+        &mut state.editing_sessions,
+        batch_limit,
+        after_cursor,
+    )?;
     Ok(encode_backfill_result(&result))
 }
 
@@ -378,13 +398,14 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
 }
 
 #[cfg(test)]
-pub(crate) fn cmd_close_document_session(
+pub(crate) fn cmd_close_document_session<H: EngineHostCallbacks>(
+    host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let discard_unsaved = opt_bool(params, "discardUnsaved", false)?;
-    let out = close_document_session_core(state, local_id, discard_unsaved)?;
+    let out = close_document_session_core(host, state, local_id, discard_unsaved)?;
     Ok(json!({
         "localId": local_id,
         "closed": out.closed,

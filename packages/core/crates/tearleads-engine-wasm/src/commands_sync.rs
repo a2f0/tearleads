@@ -50,6 +50,10 @@ pub(crate) fn cmd_clear_session<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
 ) -> Value {
+    let _ = crate::commands_sessions_history::flush_deferred_search_indexes_core(
+        host,
+        &mut state.editing_sessions,
+    );
     state.backup_sessions.cleanup_all(host);
     state.clear();
     json!({ "cleared": true })

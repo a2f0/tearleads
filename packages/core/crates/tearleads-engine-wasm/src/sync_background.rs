@@ -16,6 +16,10 @@ use crate::sync_runtime::WasmSyncRuntime;
 mod sync_unused_files;
 pub(crate) use sync_unused_files::UnusedFilesSchedule;
 
+/// Idle pause after the latest interactive edit before flushing deferred FTS5
+/// search entries in the background sync loop.
+pub(crate) const DEFERRED_SEARCH_IDLE_FLUSH_MS: u64 = 1_000;
+
 /// Whether an out-of-band workflow drop needs a sync pump on its late response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum DroppedHttpPump {
@@ -42,24 +46,49 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let now_ms = host.now_ms();
+        if sync_deps.editing_sessions.has_deferred_search_indexes() {
+            let mut storage = HostStoragePort::new(host);
+            let _ = sync_deps
+                .editing_sessions
+                .flush_due_deferred_search_indexes(
+                    &mut storage,
+                    now_ms,
+                    DEFERRED_SEARCH_IDLE_FLUSH_MS,
+                );
+        }
+        let deferred_search_at_ms = sync_deps
+            .editing_sessions
+            .next_deferred_search_flush_ms(DEFERRED_SEARCH_IDLE_FLUSH_MS);
         self.dropped_http_pump = DroppedHttpPump::Idle;
         self.settle_abandoned_roles(host, now_ms);
         if !self.online
             || self.engine.lifecycle() != SyncEngineLifecycle::Active
             || self.engine.session().is_none()
         {
-            self.reconcile_wakeup_timer(now_ms, effects);
+            self.reconcile_wakeup_timer_with_deferred_search(
+                now_ms,
+                deferred_search_at_ms,
+                effects,
+            );
             return;
         }
         if self.flush_pending_policy_cache_clear(host) {
-            self.reconcile_wakeup_timer(now_ms, effects);
+            self.reconcile_wakeup_timer_with_deferred_search(
+                now_ms,
+                deferred_search_at_ms,
+                effects,
+            );
             return;
         }
         if !self.session_renewal.allows_sync() {
             if !self.driver.is_http_in_flight() {
                 self.try_start_session_renewal(host, now_ms, effects);
             }
-            self.reconcile_wakeup_timer(now_ms, effects);
+            self.reconcile_wakeup_timer_with_deferred_search(
+                now_ms,
+                deferred_search_at_ms,
+                effects,
+            );
             return;
         }
         self.try_start_open_enrollment(host, now_ms, effects);
@@ -78,7 +107,10 @@ impl WasmSyncRuntime {
             self.try_admit_discovery_lane(host, now_ms, effects);
         }
         self.delete_unused_files_if_due(host, sync_deps.editing_sessions, now_ms);
-        self.reconcile_wakeup_timer(now_ms, effects);
+        let deferred_search_at_ms = sync_deps
+            .editing_sessions
+            .next_deferred_search_flush_ms(DEFERRED_SEARCH_IDLE_FLUSH_MS);
+        self.reconcile_wakeup_timer_with_deferred_search(now_ms, deferred_search_at_ms, effects);
     }
 
     /// Starts the most urgent background pass that is due.
@@ -160,3 +192,7 @@ impl WasmSyncRuntime {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_deferred_search.rs"]
+mod deferred_search_tests;

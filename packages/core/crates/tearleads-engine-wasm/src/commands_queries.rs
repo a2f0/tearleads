@@ -20,13 +20,18 @@ pub(crate) use crate::commands_query_scope::{
 };
 #[cfg(test)]
 pub(crate) use crate::commands_query_scope::{opt_offset, parse_opt_str_list};
+use crate::commands_search::SearchResultItemCore;
 #[cfg(test)]
 use crate::commands_search::{
-    SearchDocumentsCoreInput, SearchResultItemCore, SearchSortDirCore, SearchSortKeyCore,
-    search_documents_core,
+    SearchDocumentsCoreInput, SearchSortDirCore, SearchSortKeyCore, search_documents_core,
 };
 use crate::document_placements::{in_container_sql, one_in_container_sql};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+
+const DOCUMENT_PROJECTION_SELECT_SQL: &str = r#"SELECT p.local_id, p.document_id, p.container_id, p.organization_id,
+                          p.document_kind, p.icon, p.title, p.updated_at
+                   FROM "document_projection" p
+                   LEFT JOIN "documents" d ON d.app_kind = 'documents' AND d.local_id = p.local_id"#;
 
 #[derive(Clone)]
 pub(crate) struct DocAvatarMeta {
@@ -262,12 +267,7 @@ pub(crate) fn list_all_documents_core<H: EngineHostCallbacks>(
     let rows_res = storage
         .exec(&SqlQuery {
             sql: format!(
-                r#"SELECT p.local_id, p.document_id, p.container_id, p.organization_id,
-                          p.document_kind, p.icon, p.title, p.updated_at
-                   FROM "document_projection" p
-                   LEFT JOIN "documents" d ON d.app_kind = 'documents' AND d.local_id = p.local_id
-                   WHERE {where_sql} ORDER BY {order_sql}
-                   LIMIT ?{lim_idx} OFFSET ?{off_idx}"#
+                "{DOCUMENT_PROJECTION_SELECT_SQL}\n                   WHERE {where_sql} ORDER BY {order_sql}\n                   LIMIT ?{lim_idx} OFFSET ?{off_idx}"
             ),
             bindings,
         })
@@ -349,12 +349,7 @@ fn first_projection_row<H: EngineHostCallbacks>(
     let res = HostStoragePort::new(host)
         .exec(&SqlQuery {
             sql: format!(
-                r#"SELECT p.local_id, p.document_id, p.container_id, p.organization_id,
-                          p.document_kind, p.icon, p.title, p.updated_at
-                   FROM "document_projection" p
-                   LEFT JOIN "documents" d ON d.app_kind = 'documents' AND d.local_id = p.local_id
-                   WHERE {matching}
-                   ORDER BY p.document_id IS NULL, p.local_id LIMIT 1"#
+                "{DOCUMENT_PROJECTION_SELECT_SQL}\n                   WHERE {matching}\n                   ORDER BY p.document_id IS NULL, p.local_id LIMIT 1"
             ),
             bindings,
         })
@@ -410,11 +405,24 @@ fn parse_search_sort(params: &Value) -> (SearchSortKeyCore, SearchSortDirCore) {
     (key, dir)
 }
 
+pub(crate) fn extract_search_document_projections(
+    items: &[SearchResultItemCore],
+) -> Vec<DocumentProjectionRecord> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            SearchResultItemCore::Document(p) => Some(p.clone()),
+            SearchResultItemCore::Container(_) => None,
+        })
+        .collect()
+}
+
 /// Backward-compatible structured search (`searchDocuments`) used by JSON and slices.
 #[cfg(test)]
 #[inline(never)]
 pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut crate::session_state::WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let query = params.get("query").and_then(Value::as_str).unwrap_or("");
@@ -432,6 +440,12 @@ pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
     };
     let (sort_key, sort_dir) = parse_search_sort(params);
     let scope = parse_scope_params(params)?;
+    if include_docs && !query.trim().is_empty() {
+        let _ = crate::commands_sessions_history::flush_deferred_search_indexes_core(
+            host,
+            &mut state.editing_sessions,
+        )?;
+    }
     let res = search_documents_core(
         host,
         &SearchDocumentsCoreInput {
@@ -447,14 +461,7 @@ pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
             scope,
         },
     )?;
-    let doc_projs: Vec<DocumentProjectionRecord> = res
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            SearchResultItemCore::Document(p) => Some(p.clone()),
-            SearchResultItemCore::Container(_) => None,
-        })
-        .collect();
+    let doc_projs = extract_search_document_projections(&res.items);
     let mut storage = HostStoragePort::new(host);
     let mut rich_docs = encode_rich_document_summaries(&mut storage, &doc_projs)?.into_iter();
     let (mut local_ids, mut page) = (Vec::new(), Vec::with_capacity(res.items.len()));

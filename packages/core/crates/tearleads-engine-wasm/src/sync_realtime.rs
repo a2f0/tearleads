@@ -215,7 +215,19 @@ impl WasmSyncRuntime {
     }
 
     pub(crate) fn reconcile_wakeup_timer(&mut self, now_ms: u64, effects: &mut Vec<HostEffect>) {
-        let desired_at_ms = self.compute_next_wakeup_ms(now_ms);
+        self.reconcile_wakeup_timer_with_deferred_search(now_ms, None, effects);
+    }
+
+    pub(crate) fn reconcile_wakeup_timer_with_deferred_search(
+        &mut self,
+        now_ms: u64,
+        deferred_search_at_ms: Option<u64>,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let desired_at_ms = min_opt_u64(
+            self.compute_next_wakeup_ms(now_ms),
+            deferred_search_at_ms.filter(|&t| t > now_ms),
+        );
         self.driver.transition(
             DriverEvent::ReconcileTimer {
                 now_ms,
