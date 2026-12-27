@@ -240,6 +240,7 @@ export async function renderToggleableDeleteAccountRuntime(options: {
   readonly extraWindow?: boolean;
   readonly hostOverrides?: Partial<AppHostConfig>;
   readonly localIdentityNamespace?: string;
+  readonly waitOptions?: { readonly timeout?: number };
   readonly workflows?: DeleteAccountWorkflowMocks;
 }): Promise<ToggleableDeleteAccountRuntimeResult> {
   const originalWebSocket = globalThis.WebSocket;
@@ -291,7 +292,7 @@ export async function renderToggleableDeleteAccountRuntime(options: {
     if (options.browserManagedKeyring) {
       expect(lockRef.current?.canManagePinCode).toBe(true);
     }
-  });
+  }, options.waitOptions);
   const tearleads = tearleadsRef.current;
   if (!tearleads) throw new Error("Expected Tearleads SDK to be ready.");
   spies.push(
@@ -351,6 +352,7 @@ export function confirmDeleteAccountDialog(
 
 export async function openAndSubmitAccountDeletion(
   view: Pick<RenderResult, "getByRole">,
+  waitOptions?: { readonly timeout?: number },
 ): Promise<void> {
   let deleteButton: HTMLElement | null = null;
   await waitFor(() => {
@@ -363,7 +365,7 @@ export async function openAndSubmitAccountDeletion(
       name: "Delete Account",
     });
     expect(deleteButton).toBeTruthy();
-  });
+  }, waitOptions);
   if (!deleteButton) {
     throw new Error("Expected Delete Account action button.");
   }
