@@ -3201,6 +3201,8 @@ export type components = {
             organizationMetadataContainerId: string;
             organizationProfileDocument?: components["schemas"]["DocumentCreateResponse"];
             organizationProfileDocumentId?: string;
+            /** @description Initial read-model snapshot and cursor of the provisioned organization so the creating install starts warm. */
+            readModel?: components["schemas"]["OrganizationReadModelSnapshot"];
             /** @description For a replacement, the identity-signed authorization clients verify before following it. */
             replacementAuthorization: components["schemas"]["OrganizationReplacementAuthorization"] | null;
             /** @description Citation digest of the bundle a writer projection serves for the root container's genesis manifest; the author caches its own bundle for citation only when it matches. */
@@ -4831,6 +4833,106 @@ export type components = {
             /** @constant */
             version: 6;
         };
+        /** @description Initial atomic read-model snapshot carried by organization provisioning responses so clients start warm with the founding cursor. Display data only, never authority. */
+        OrganizationReadModelSnapshot: {
+            currentUser: {
+                isOrgAdmin: boolean;
+            };
+            /** @constant */
+            hasMore: false;
+            lanes: {
+                directory: {
+                    organizationId: string;
+                    profileDocumentId: string | null;
+                    users: {
+                        createdAt: string;
+                        disabledAt: string | null;
+                        disabledByUserId: string | null;
+                        encapsulationKeyFingerprint: string;
+                        isPersonalOrganizationOwner: boolean;
+                        isSelf: boolean;
+                        joinedAt: string;
+                        leaveRequest: components["schemas"]["OrganizationLeaveRequest"] | null;
+                        profileDocumentId: string | null;
+                        signingKeyFingerprint: string;
+                        /** @enum {string} */
+                        status: "active" | "disabled";
+                        twoFactorRequired: boolean;
+                        updatedAt: string;
+                        userId: string;
+                        userKeyEpoch?: number;
+                    }[];
+                };
+                grants: {
+                    grants: {
+                        /** @enum {string} */
+                        accessLevel: "admin" | "read" | "write";
+                        containerId: string;
+                        createdAt: string;
+                        depth: number;
+                        groupId: string | null;
+                        isBuiltin: boolean;
+                        metadataAccessEpoch: number;
+                        metadataAccessStateHash: string;
+                        metadataDocumentId: string | null;
+                        parentId: string | null;
+                        signingKeyFingerprint: string | null;
+                        subjectId: string;
+                        /** @enum {string} */
+                        subjectType: "group" | "user";
+                        updatedAt: string;
+                        userId: string | null;
+                    }[];
+                    organizationId: string;
+                };
+                groupMemberships: {
+                    deletedGroupIds: string[];
+                    groups: {
+                        groupId: string;
+                        members: {
+                            /** @enum {string} */
+                            role: "member" | "admin";
+                            userId: string;
+                        }[];
+                        stateHash: string;
+                    }[];
+                    organizationId: string;
+                };
+                groups: {
+                    groups: {
+                        createdAt: string;
+                        currentState: {
+                            keyEpoch: number;
+                            keyFingerprint: string;
+                            memberCount: number;
+                            stateHash: string;
+                            version: number;
+                        } | null;
+                        groupId: string;
+                        isBuiltin: boolean;
+                        organizationId: string;
+                    }[];
+                    memberGroupId: string;
+                    organizationId: string;
+                };
+                organizationPolicy: {
+                    currentState: {
+                        keyEpoch: number;
+                        keyFingerprint: string;
+                        memberCount: number;
+                        stateHash: string;
+                        version: number;
+                    };
+                    organizationId: string;
+                };
+            };
+            /** @constant */
+            mode: "snapshot";
+            nextCursor: string;
+            organizationId: string;
+            /** @constant */
+            version: 6;
+        };
         /** @description An identity's signed statement that one fresh personal organization replaces a purged one, binding the new organization's root and reserved group heads. */
         OrganizationReplacementAuthorization: {
             adminGroupId: string;
@@ -5491,6 +5593,8 @@ export type components = {
             organizationMetadataContainerId: string;
             organizationProfileDocument?: components["schemas"]["DocumentCreateResponse"];
             organizationProfileDocumentId?: string;
+            /** @description Initial read-model snapshot and cursor of the provisioned organization so the registering install starts warm. */
+            readModel?: components["schemas"]["OrganizationReadModelSnapshot"];
             /** @description Citation digest of the bundle a writer projection serves for the root container's genesis manifest; the author caches its own bundle for citation only when it matches. */
             rootBundleDigest: string;
             rootContainerId: string;
@@ -13405,6 +13509,7 @@ export interface operations {
     "organizations.policyHistory.get": {
         parameters: {
             query: {
+                afterVersion?: number;
                 beforeVersion?: number;
                 stateHash: string;
             };
@@ -13843,6 +13948,7 @@ export interface operations {
                 afterVersion?: number;
                 ifStateHash?: string;
                 ifVersion?: number;
+                resume?: boolean;
                 stateHash?: string;
             };
             header?: never;

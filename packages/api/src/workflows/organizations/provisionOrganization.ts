@@ -17,6 +17,7 @@ import {
 import type {
   ContainerCreateWithMetadataDocumentResponse,
   DocumentCreateResponse,
+  OrganizationReadModelSnapshotResponse,
 } from "@tearleads/validators/response";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { createDocumentWithExecutor } from "../documents/mutations";
@@ -37,6 +38,8 @@ import { OrganizationProvisioningError } from "./provisionOrganizationError";
 import {
   createInitialOrganizationProfileDocument,
   createInitialRosterProfileDocument,
+  listCommittedCoreMetadataUpdateIds,
+  listCommittedProfileUpdateIds,
   readDocumentCreateRequestId,
 } from "./provisionOrganizationProfiles";
 import { storeInitialRootContainer } from "./provisionOrganizationRootContainer";
@@ -48,6 +51,7 @@ import {
   createProvisioningVerifiedContext,
   type ProvisioningVerifiedContext,
 } from "./provisionOrganizationSystemContainers";
+import { loadProvisionedOrganizationReadModelSnapshotInTransaction } from "./readModelFeed";
 
 /**
  * Founding admin identity material: `fingerprint` and `signingPublicKey` are
@@ -268,31 +272,6 @@ async function createInitialRootMetadataDocument(
   return created;
 }
 
-function listCommittedProfileUpdateIds(
-  input: OrganizationProvisioningRequest,
-): string[] {
-  return [
-    input.initialRosterProfileDocument,
-    input.initialOrganizationProfileDocument,
-  ].flatMap((request) =>
-    request
-      ? request.initialSync.outgoingUpdates.map((update) => update.id)
-      : [],
-  );
-}
-
-function listCommittedCoreMetadataUpdateIds(
-  input: OrganizationProvisioningRequest,
-): string[] {
-  return [
-    input.initialRootMetadataDocument.initialSync,
-    input.initialRosterProfileContainer?.initialMetadataSync,
-    input.initialOrganizationMetadataContainer.initialMetadataSync,
-  ].flatMap((initialSync) =>
-    initialSync ? initialSync.outgoingUpdates.map((update) => update.id) : [],
-  );
-}
-
 export interface ProvisionOrganizationOptions {
   readonly identityTrustDomain: string;
   readonly initialBilling: InitialOrganizationBilling;
@@ -320,6 +299,7 @@ export interface ProvisionedOrganization {
   systemContainers: ContainerCreateWithMetadataDocumentResponse[];
   committedCoreMetadataUpdateIds: string[];
   committedProfileUpdateIds: string[];
+  readModel: OrganizationReadModelSnapshotResponse;
 }
 
 async function provisionOrganizationAuthorityAndBilling(
@@ -328,6 +308,7 @@ async function provisionOrganizationAuthorityAndBilling(
   options: ProvisionOrganizationOptions,
 ): Promise<{
   organizationId: string;
+  organizationPolicy: PrincipalPolicyAuthorization;
   rootContainerId: string;
   verifiedPrincipalPolicies: readonly PrincipalPolicyAuthorization[];
 }> {
@@ -379,6 +360,7 @@ async function provisionOrganizationAuthorityAndBilling(
   });
   return {
     organizationId: org.id,
+    organizationPolicy,
     rootContainerId: container.id,
     verifiedPrincipalPolicies: [adminPolicy, memberPolicy, organizationPolicy],
   };
@@ -453,8 +435,12 @@ export async function provisionOrganizationInTransaction(
   signer: OrganizationProvisioningSigner,
   options: ProvisionOrganizationOptions,
 ): Promise<ProvisionedOrganization> {
-  const { organizationId, rootContainerId, verifiedPrincipalPolicies } =
-    await provisionOrganizationAuthorityAndBilling(tx, input, options);
+  const {
+    organizationId,
+    organizationPolicy,
+    rootContainerId,
+    verifiedPrincipalPolicies,
+  } = await provisionOrganizationAuthorityAndBilling(tx, input, options);
   const rootMetadata = await storeInitialRootContainer(
     tx,
     input,
@@ -485,6 +471,17 @@ export async function provisionOrganizationInTransaction(
   ]) {
     await assertProvisionedGroupGrantIndex(tx, policy);
   }
+  const readModel =
+    await loadProvisionedOrganizationReadModelSnapshotInTransaction({
+      organization: {
+        adminGroupId: input.initialAdminGroup.groupId,
+        memberGroupId: input.initialMemberGroup.groupId,
+      },
+      organizationId,
+      organizationPolicy,
+      sessionUserId: input.userId,
+      tx,
+    });
   return {
     organizationId,
     rootBundleDigest: rootMetadata.bundleDigest,
@@ -495,5 +492,6 @@ export async function provisionOrganizationInTransaction(
     ...provisionedContainers,
     committedCoreMetadataUpdateIds: listCommittedCoreMetadataUpdateIds(input),
     committedProfileUpdateIds: listCommittedProfileUpdateIds(input),
+    readModel,
   };
 }

@@ -306,6 +306,8 @@ describeSchema(
       "Ids of the seeded metadata updates the server committed.",
     committedProfileUpdateIds:
       "Ids of the seeded profile updates the server committed.",
+    readModel:
+      "Initial read-model snapshot and cursor of the provisioned organization so the creating install starts warm.",
     rootBundleDigest:
       "Citation digest of the bundle a writer projection serves for the root container's genesis manifest; the author caches its own bundle for citation only when it matches.",
     rootMetadataAccessEpoch:

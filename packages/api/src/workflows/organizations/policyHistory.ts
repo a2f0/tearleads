@@ -73,6 +73,44 @@ async function verifyWindow(
   return [...groupHeads.values()];
 }
 
+function resolveHistoryWindowBounds(
+  headVersion: number,
+  inputBeforeVersion: number | undefined,
+  afterVersion: number | undefined,
+): { readonly beforeVersion: number; readonly firstVersion: number } {
+  const beforeVersion = inputBeforeVersion ?? headVersion + 1;
+  if (
+    !Number.isSafeInteger(beforeVersion) ||
+    beforeVersion < 2 ||
+    beforeVersion > headVersion + 1
+  ) {
+    throw new OrganizationManagerError(
+      "Organization history cursor is invalid",
+      400,
+    );
+  }
+  if (
+    afterVersion !== undefined &&
+    (!Number.isSafeInteger(afterVersion) ||
+      afterVersion < 1 ||
+      afterVersion >= beforeVersion - 1)
+  ) {
+    throw new OrganizationManagerError(
+      "Organization history cursor is invalid",
+      400,
+    );
+  }
+  const defaultFirstVersion = Math.max(
+    1,
+    beforeVersion - PRINCIPAL_DISPLAY_HISTORY_PAGE_SIZE - 1,
+  );
+  const firstVersion =
+    afterVersion === undefined
+      ? defaultFirstVersion
+      : Math.max(defaultFirstVersion, afterVersion + 1);
+  return { beforeVersion, firstVersion };
+}
+
 /** Roster-only, bounded display evidence. Every continuation rechecks access. */
 export async function runGetOrganizationPolicyHistoryWorkflow(
   db: ApiDatabase,
@@ -81,6 +119,7 @@ export async function runGetOrganizationPolicyHistoryWorkflow(
     requesterUserId: string;
     stateHash: string;
     beforeVersion?: number | undefined;
+    afterVersion?: number | undefined;
   },
 ): Promise<OrganizationPolicyHistoryResponse> {
   return runPrincipalHistoryTransaction(db, async (tx) => {
@@ -102,24 +141,16 @@ export async function runGetOrganizationPolicyHistoryWorkflow(
         "Organization policy history unavailable",
         400,
       );
-    const beforeVersion = input.beforeVersion ?? head.version + 1;
-    if (
-      !Number.isSafeInteger(beforeVersion) ||
-      beforeVersion < 2 ||
-      beforeVersion > head.version + 1
-    )
-      throw new OrganizationManagerError(
-        "Organization history cursor is invalid",
-        400,
-      );
+    const { beforeVersion, firstVersion } = resolveHistoryWindowBounds(
+      head.version,
+      input.beforeVersion,
+      input.afterVersion,
+    );
     const rows = await loadOrganizationHistoryWindow(
       tx,
       input.organizationId,
       beforeVersion,
-    );
-    const firstVersion = Math.max(
-      1,
-      beforeVersion - PRINCIPAL_DISPLAY_HISTORY_PAGE_SIZE - 1,
+      input.afterVersion,
     );
     if (rows.length !== beforeVersion - firstVersion)
       reject("directory window is incomplete");

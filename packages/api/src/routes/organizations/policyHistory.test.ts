@@ -29,9 +29,10 @@ function getHistory(
   actor: TestUser,
   organizationId: string,
   stateHash: string,
+  extra: Record<string, string> = {},
 ) {
   return routeApp.request(
-    `/organizations/${organizationId}/policy-history?${new URLSearchParams({ stateHash })}`,
+    `/organizations/${organizationId}/policy-history?${new URLSearchParams({ stateHash, ...extra })}`,
     { headers: { Authorization: `Bearer ${actor.token}` } },
   );
 }
@@ -290,4 +291,88 @@ test("a requested organization head excludes later group membership versions", a
       (member) => member.userId === laterMember.userId,
     ),
   ).toBe(true);
+});
+
+test("afterVersion returns only delta organization directories and validates cursors", async () => {
+  const owner = createTestUser();
+  const member = createTestUser();
+  await registerAndAuthenticateUsers(owner, member);
+  const organizationId = await getDefaultOrganizationId(owner.userId);
+  await addMemberGroupUser({
+    actor: owner,
+    memberUserId: member.userId,
+    organizationId,
+  });
+  const firstGroupId = crypto.randomUUID();
+  const secondGroupId = crypto.randomUUID();
+  await createOrganizationGroup({
+    actor: owner,
+    groupId: firstGroupId,
+    name: "Alpha",
+    organizationId,
+  });
+  await createOrganizationGroup({
+    actor: owner,
+    groupId: secondGroupId,
+    name: "Beta",
+    organizationId,
+  });
+  const head = await getCurrentPrincipalState(
+    "organization",
+    organizationId,
+    db,
+  );
+  if (!head) throw new Error("Expected organization policy");
+  expect(head.version).toBeGreaterThanOrEqual(4);
+
+  const deltaResponse = await getHistory(
+    member,
+    organizationId,
+    head.stateHash,
+    {
+      afterVersion: String(head.version - 1),
+    },
+  );
+  expect(deltaResponse.status, await deltaResponse.clone().text()).toBe(200);
+  const delta = OrganizationPolicyHistoryResponseSchema.parse(
+    await deltaResponse.json(),
+  );
+  expect(
+    delta.evidence.organizationPayloads.map((row) => row.reference.version),
+  ).toEqual([head.version]);
+  expect(delta.beforeVersion).toBe(head.version + 1);
+  expect(
+    delta.evidence.groups.some(
+      (group) => group.head.principalId === secondGroupId,
+    ),
+  ).toBe(true);
+
+  const twoStepResponse = await getHistory(
+    owner,
+    organizationId,
+    head.stateHash,
+    {
+      afterVersion: String(head.version - 2),
+      beforeVersion: String(head.version + 1),
+    },
+  );
+  expect(twoStepResponse.status, await twoStepResponse.clone().text()).toBe(
+    200,
+  );
+  const twoStep = OrganizationPolicyHistoryResponseSchema.parse(
+    await twoStepResponse.json(),
+  );
+  expect(
+    twoStep.evidence.organizationPayloads.map((row) => row.reference.version),
+  ).toEqual([head.version - 1, head.version]);
+
+  for (const params of [
+    { afterVersion: "0" },
+    { afterVersion: String(head.version) },
+    { afterVersion: String(head.version + 1) },
+    { afterVersion: "2", beforeVersion: "3" },
+  ]) {
+    const bad = await getHistory(owner, organizationId, head.stateHash, params);
+    expect(bad.status).toBe(400);
+  }
 });
