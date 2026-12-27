@@ -1,5 +1,4 @@
 import type {
-  ContainerInfo,
   ContainerNode,
   ContainerShareAccessLevel,
   OrganizationDirectoryAndGroups,
@@ -11,26 +10,27 @@ import {
   useEffect,
   useState,
 } from "react";
-import type { MiniAppSelectMenuOption } from "../../../../components/mini-app/controls/MiniAppSelectMenuState";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
-import { compactId } from "../compactId";
 import {
+  type ContainerInfoShareSubmitState,
   type ExplorerContainerInfoUserShareRequest,
-  useExplorerContainerInfo,
+  type ExplorerShareScope,
+  INITIAL_SHARE_SUBMIT_STATE,
   useExplorerContainerInfoGroupShare,
   useExplorerContainerInfoUserShare,
-} from "./ExplorerContainerInfoState";
+} from "../sharing/containerInfoShareActions";
+import { DEFAULT_SHARE_ACCESS_LEVEL } from "../sharing/containerInfoShareTargets";
 import {
-  DEFAULT_SHARE_ACCESS_LEVEL,
-  type ExplorerContainerInfoGrant,
-  type ExplorerShareScope,
-  getContainerInfoShareableGroups,
-  getContainerInfoShareableUsers,
-  useShareRecipientPick,
-} from "./explorerContainerInfoStateHelpers";
+  type ExplorerContainerInfoShareDraft,
+  type ExplorerShareSubjectType,
+  useExplorerContainerInfoShareDraftState,
+} from "../sharing/useContainerInfoShareDraft";
+import { useExplorerContainerInfo } from "./ExplorerContainerInfoState";
+
+export type { ExplorerContainerInfoShareDraft, ExplorerShareSubjectType };
 
 export interface ExplorerContainerInfoPanelProps {
   canManageIcon: boolean;
@@ -81,85 +81,13 @@ export interface ExplorerContainerInfoPanelProps {
 export type ContainerInfoTabId =
   "general" | "icon" | "sharing" | "security" | "sync";
 
-export type ExplorerShareSubjectType =
-  ExplorerContainerInfoGrant["subjectType"];
-
-/** The New Share form's choices, handed down as one unit. */
-export interface ExplorerContainerInfoShareDraft {
-  accessLevel: ContainerShareAccessLevel;
-  groupId: string;
-  groupOptions: ReadonlyArray<MiniAppSelectMenuOption>;
-  setAccessLevel: (value: ContainerShareAccessLevel) => void;
-  setGroupId: (value: string) => void;
-  setSubjectType: (value: ExplorerShareSubjectType) => void;
-  setUserId: (value: string) => void;
-  subjectType: ExplorerShareSubjectType;
-  userId: string;
-  userOptions: ReadonlyArray<MiniAppSelectMenuOption>;
-}
-
-function getShareableUserOptions(
-  remoteInfo: ContainerInfo["remoteInfo"] | undefined,
-  readModelProjection: OrganizationDirectoryAndGroups | null | undefined,
-  resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined,
-): MiniAppSelectMenuOption[] {
-  if (!remoteInfo || !readModelProjection) {
-    return [];
-  }
-  return getContainerInfoShareableUsers(
-    remoteInfo,
-    readModelProjection.directory.users,
-  ).map((user) => {
-    const userIdLabel = compactId(user.userId);
-    const displayName = resolveUserLabel?.(user.userId);
-    // A profile name may repeat, so the ID stays visible in the menu.
-    return displayName
-      ? { id: user.userId, label: displayName, secondaryLabel: userIdLabel }
-      : { id: user.userId, label: userIdLabel };
-  });
-}
-
-// The recipient kind and user pick. No user is preselected, and a pick who
-// leaves the roster or gains a grant clears instead of falling to another
-// member, so a user share always names the person who was chosen.
-function useExplorerContainerInfoUserDraft(params: {
-  containerId: string;
-  readModelProjection: OrganizationDirectoryAndGroups | null | undefined;
-  remoteInfo: ContainerInfo["remoteInfo"] | undefined;
-  resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
-}) {
-  const [subjectType, setSubjectType] =
-    useState<ExplorerShareSubjectType>("group");
-  const userOptions = getShareableUserOptions(
-    params.remoteInfo,
-    params.readModelProjection,
-    params.resolveUserLabel,
-  );
-  const [userId, setUserId] = useShareRecipientPick(
-    params.remoteInfo && params.readModelProjection
-      ? userOptions.map((option) => option.id)
-      : null,
-  );
-
-  useEffect(() => {
-    setSubjectType("group");
-    setUserId("");
-  }, [params.containerId, setUserId]);
-
-  return {
-    setSubjectType,
-    setUserId,
-    subjectType,
-    userId,
-    userOptions,
-  };
-}
-
 // The form submits whichever recipient kind is chosen; the demo peer button
 // shares outside the form with the default permission.
 function useExplorerContainerInfoShareSubmit(params: {
   accessLevel: ContainerShareAccessLevel;
+  currentUserAccessLevel: ContainerShareAccessLevel | undefined;
   handleShareWithGroup: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  onUserShareSuccess: () => void;
   peerUserId: string | null;
   setPanelError: (error: string | null) => void;
   shareWithUser: (
@@ -170,7 +98,9 @@ function useExplorerContainerInfoShareSubmit(params: {
 }) {
   const {
     accessLevel,
+    currentUserAccessLevel,
     handleShareWithGroup,
+    onUserShareSuccess,
     peerUserId,
     setPanelError,
     shareWithUser,
@@ -190,13 +120,20 @@ function useExplorerContainerInfoShareSubmit(params: {
       }
       await shareWithUser({
         accessLevel,
-        failureLabel: EXPLORER_LABELS.containerInfoShareToUserFailure,
+        currentAccessLevel: currentUserAccessLevel,
+        failureLabel:
+          currentUserAccessLevel !== undefined
+            ? EXPLORER_LABELS.containerInfoUpdateUserPermissionFailure
+            : EXPLORER_LABELS.containerInfoShareToUserFailure,
+        onSuccess: onUserShareSuccess,
         userId,
       });
     },
     [
       accessLevel,
+      currentUserAccessLevel,
       handleShareWithGroup,
+      onUserShareSuccess,
       setPanelError,
       shareWithUser,
       subjectType,
@@ -216,12 +153,62 @@ function useExplorerContainerInfoShareSubmit(params: {
   return { handleShare, handleShareWithPeer };
 }
 
+function usePanelShareSubmissions(params: {
+  draftState: ReturnType<typeof useExplorerContainerInfoShareDraftState>;
+  infoState: ReturnType<typeof useExplorerContainerInfo>;
+  isSubmitting: boolean;
+  panelProps: ExplorerContainerInfoPanelProps;
+  setSubmitState: (state: ContainerInfoShareSubmitState) => void;
+}) {
+  const { draftState, infoState, isSubmitting, panelProps, setSubmitState } =
+    params;
+  const { shareDraft } = draftState;
+  const shareParams = {
+    canShareContainer: panelProps.canShareContainer,
+    containerId: panelProps.containerId,
+    isSubmitting,
+    logError: panelProps.logError,
+    reloadContainerInfo: infoState.reloadContainerInfo,
+    setPanelError: infoState.setPanelError,
+    setSubmitState,
+    shareScope: panelProps.shareScope,
+  };
+  const handleShareWithGroup = useExplorerContainerInfoGroupShare({
+    ...shareParams,
+    currentAccessLevel: draftState.currentGroupAccessLevel,
+    draftShareAccessLevel: shareDraft.accessLevel,
+    draftShareGroupId: shareDraft.groupId,
+    // Bind the label displayed for the chosen id at submit time so what the
+    // user sees and what the SDK verifies never diverge.
+    draftShareGroupName: shareDraft.groupOptions.find(
+      (group) => group.id === shareDraft.groupId,
+    )?.label,
+    onSuccess: draftState.clearAfterSubmit,
+    shareWithGroup: panelProps.shareWithGroup,
+  });
+  const shareWithUser = useExplorerContainerInfoUserShare({
+    ...shareParams,
+    shareWithUser: panelProps.shareWithUser,
+  });
+  return useExplorerContainerInfoShareSubmit({
+    accessLevel: shareDraft.accessLevel,
+    currentUserAccessLevel: draftState.currentUserAccessLevel,
+    handleShareWithGroup,
+    onUserShareSuccess: draftState.clearAfterSubmit,
+    peerUserId: panelProps.peerUserId,
+    setPanelError: infoState.setPanelError,
+    shareWithUser,
+    subjectType: shareDraft.subjectType,
+    userId: shareDraft.userId,
+  });
+}
+
 export function useExplorerContainerInfoPanelState(
   params: ExplorerContainerInfoPanelProps,
 ) {
   const { containerId } = params;
   const [activeTab, setActiveTab] = useState<ContainerInfoTabId>("general");
-  const containerInfoState = useExplorerContainerInfo({
+  const infoState = useExplorerContainerInfo({
     containerId,
     loadContainerInfo: params.loadContainerInfo,
     online: params.online,
@@ -230,85 +217,44 @@ export function useExplorerContainerInfoPanelState(
     organizationReadModelScope: params.readModelScope,
     reloadToken: params.containerSyncStatus,
   });
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const remoteInfo = containerInfoState.containerInfo?.remoteInfo;
-  const { setPanelError } = containerInfoState;
-  const groupOptions = remoteInfo
-    ? getContainerInfoShareableGroups(remoteInfo).map((group) => ({
-        id: group.groupId,
-        label: group.name,
-      }))
-    : [];
-  const userDraft = useExplorerContainerInfoUserDraft({
-    containerId,
-    readModelProjection: params.readModelProjection,
-    remoteInfo,
-    resolveUserLabel: params.resolveUserLabel,
-  });
-  const shareParams = {
+  const [submitState, setSubmitState] = useState<ContainerInfoShareSubmitState>(
+    INITIAL_SHARE_SUBMIT_STATE,
+  );
+  const isSubmitting = submitState.status === "submitting";
+  const draftState = useExplorerContainerInfoShareDraftState({
     canShareContainer: params.canShareContainer,
     containerId,
     isSubmitting,
-    logError: params.logError,
-    reloadContainerInfo: containerInfoState.reloadContainerInfo,
-    setIsSubmitting,
-    setPanelError,
-    shareScope: params.shareScope,
-  };
-  const handleShareWithGroup = useExplorerContainerInfoGroupShare({
-    ...shareParams,
-    draftShareAccessLevel: containerInfoState.draftShareAccessLevel,
-    draftShareGroupId: containerInfoState.draftShareGroupId,
-    // The label bound to the signed group name is the one displayed for the
-    // chosen id at the moment Share is clicked, so what the user sees and
-    // what the SDK verifies never diverge. A label the read model changed
-    // underneath fails the share closed at the SDK rather than binding a stale
-    // one.
-    draftShareGroupName: groupOptions.find(
-      (group) => group.id === containerInfoState.draftShareGroupId,
-    )?.label,
-    shareWithGroup: params.shareWithGroup,
+    readModelProjection: params.readModelProjection,
+    readModelScope: params.readModelScope,
+    remoteInfo: infoState.containerInfo?.remoteInfo,
+    resolveUserLabel: params.resolveUserLabel,
+    setPanelError: infoState.setPanelError,
   });
-  const shareWithUser = useExplorerContainerInfoUserShare({
-    ...shareParams,
-    shareWithUser: params.shareWithUser,
+  const submissions = usePanelShareSubmissions({
+    draftState,
+    infoState,
+    isSubmitting,
+    panelProps: params,
+    setSubmitState,
   });
-  const { draftShareAccessLevel } = containerInfoState;
-  const { handleShare, handleShareWithPeer } =
-    useExplorerContainerInfoShareSubmit({
-      accessLevel: draftShareAccessLevel,
-      handleShareWithGroup,
-      peerUserId: params.peerUserId,
-      setPanelError,
-      shareWithUser,
-      subjectType: userDraft.subjectType,
-      userId: userDraft.userId,
-    });
 
   useEffect(() => {
     setActiveTab("general");
   }, [containerId]);
 
-  const shareDraft: ExplorerContainerInfoShareDraft = {
-    accessLevel: draftShareAccessLevel,
-    groupId: containerInfoState.draftShareGroupId,
-    groupOptions,
-    setAccessLevel: containerInfoState.setDraftShareAccessLevel,
-    setGroupId: containerInfoState.setDraftShareGroupId,
-    ...userDraft,
-  };
-
   return {
     activeTab,
-    containerInfo: containerInfoState.containerInfo,
-    containerInfoError: containerInfoState.containerInfoError,
-    handleShare,
-    handleShareWithPeer,
-    isLoadingContainerInfo: containerInfoState.isLoadingContainerInfo,
+    containerInfo: infoState.containerInfo,
+    containerInfoError: infoState.containerInfoError,
+    handleShare: submissions.handleShare,
+    handleShareWithPeer: submissions.handleShareWithPeer,
+    isLoadingContainerInfo: infoState.isLoadingContainerInfo,
     isSubmitting,
-    panelError: containerInfoState.panelError,
+    panelError: infoState.panelError,
     setActiveTab,
-    setPanelError,
-    shareDraft,
+    setPanelError: infoState.setPanelError,
+    shareDraft: draftState.shareDraft,
+    submitState,
   };
 }

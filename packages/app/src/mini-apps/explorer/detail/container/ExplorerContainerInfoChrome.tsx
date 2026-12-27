@@ -9,15 +9,27 @@ import { compactId } from "../compactId";
 import { ExplorerInfoHeader } from "../ExplorerInfoHeader";
 
 /**
- * Fills the info panel while a share runs: it seals keys for its recipient
- * and cannot be cancelled once started, so the form gives way to progress.
+ * Fills the info panel while a share or permission update runs: it seals keys
+ * for its recipient and cannot be cancelled once started, so the form gives way
+ * to progress.
  */
-export function ExplorerContainerInfoSharingProgress() {
+export function ExplorerContainerInfoSharingProgress(params: {
+  mode?: "share" | "update";
+}) {
+  const isUpdate = params.mode === "update";
   return (
     <MiniAppStatePanel
       busy
-      description={EXPLORER_LABELS.containerInfoSharingProgressDescription}
-      title={EXPLORER_LABELS.containerInfoSharingProgressTitle}
+      description={
+        isUpdate
+          ? EXPLORER_LABELS.containerInfoUpdatingPermissionProgressDescription
+          : EXPLORER_LABELS.containerInfoSharingProgressDescription
+      }
+      title={
+        isUpdate
+          ? EXPLORER_LABELS.containerInfoUpdatingPermissionProgressTitle
+          : EXPLORER_LABELS.containerInfoSharingProgressTitle
+      }
     />
   );
 }
@@ -45,33 +57,46 @@ export function ExplorerContainerInfoHeader(params: {
 }
 
 export function ExplorerContainerInfoActions(params: {
-  // The chosen group or user; Share stays disabled until there is one.
+  // The chosen group or user; submit stays disabled until there is one.
   draftShareRecipientId: string;
   isLoadingContainerInfo: boolean;
   isSubmitting: boolean;
+  isUnchangedGrant?: boolean;
+  isUpdatingGrant?: boolean;
   showShareButton: boolean;
 }) {
   const {
     draftShareRecipientId,
     isLoadingContainerInfo,
     isSubmitting,
+    isUnchangedGrant = false,
+    isUpdatingGrant = false,
     showShareButton,
   } = params;
   if (!showShareButton) {
     return null;
   }
 
+  const label = isUpdatingGrant
+    ? isSubmitting
+      ? EXPLORER_LABELS.containerInfoUpdatingPermissionAction
+      : EXPLORER_LABELS.containerInfoUpdatePermissionAction
+    : isSubmitting
+      ? EXPLORER_LABELS.containerInfoSharingAction
+      : EXPLORER_LABELS.containerInfoShareAction;
+
   return (
     <MiniAppActions>
       <MiniAppButton
         type="submit"
         disabled={
-          isSubmitting || isLoadingContainerInfo || !draftShareRecipientId
+          isSubmitting ||
+          isLoadingContainerInfo ||
+          !draftShareRecipientId ||
+          isUnchangedGrant
         }
       >
-        {isSubmitting
-          ? EXPLORER_LABELS.containerInfoSharingAction
-          : EXPLORER_LABELS.containerInfoShareAction}
+        {label}
       </MiniAppButton>
     </MiniAppActions>
   );

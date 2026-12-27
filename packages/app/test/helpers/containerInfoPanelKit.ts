@@ -8,7 +8,7 @@ import type {
 import { act, fireEvent, type render, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { ExplorerContainerInfoPanel } from "../../src/mini-apps/explorer/detail/container/ExplorerContainerInfoPanel";
-import type { ExplorerContainerInfoGrant } from "../../src/mini-apps/explorer/detail/container/explorerContainerInfoStateHelpers";
+import type { ExplorerContainerInfoGrant } from "../../src/mini-apps/explorer/detail/sharing/containerInfoShareTargets";
 import type { LoadContainerInfo } from "../../src/stores/explorer/containerInfo";
 import { profileEditorUser } from "./org-manager/profileEditorHarness";
 

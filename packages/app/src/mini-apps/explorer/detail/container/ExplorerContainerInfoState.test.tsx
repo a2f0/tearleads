@@ -5,11 +5,14 @@ import { createDeferred } from "../../../../../test/helpers/deferred";
 import {
   createTestContainerGroup,
   createTestContainerInfo,
+  createTestContainerSecurity,
 } from "../../../../../test/helpers/explorer/containerInfoFixtures";
-import { useExplorerContainerInfo } from "./ExplorerContainerInfoState";
 import {
   type ExplorerContainerInfoGrant,
   getContainerInfoShareableGroups,
+} from "../sharing/containerInfoShareTargets";
+import { useExplorerContainerInfo } from "./ExplorerContainerInfoState";
+import {
   INITIAL_CONTAINER_INFO_RELOAD_STATE,
   isBlockingContainerInfoReload,
   transitionContainerInfoReload,
@@ -101,15 +104,27 @@ test("upsertContainerInfoGrant appends and updates remote grants", () => {
   ).toBe(localOnlyInfo);
 });
 
-test("getContainerInfoShareableGroups excludes stale and directly granted groups", () => {
+test("getContainerInfoShareableGroups excludes stale and built-in root Admins grants, and keeps other direct grants", () => {
   const remoteInfo = createContainerInfo().remoteInfo;
   expect(remoteInfo).not.toBeNull();
   if (!remoteInfo) {
     return;
   }
 
+  // Directly granted groups stay shareable so their permission can be updated.
   expect(
     getContainerInfoShareableGroups(remoteInfo).map((group) => group.groupId),
+  ).toEqual(["group-1", "group-2"]);
+
+  // The built-in Admins admin grant on a root container cannot change level.
+  expect(
+    getContainerInfoShareableGroups({
+      ...remoteInfo,
+      grants: [
+        { accessLevel: "admin", subjectId: "group-1", subjectType: "group" },
+      ],
+      security: createTestContainerSecurity(1),
+    }).map((group) => group.groupId),
   ).toEqual(["group-2"]);
 });
 
@@ -136,10 +151,10 @@ test("getContainerInfoShareableGroups excludes groups without a readable name", 
       ...remoteInfo,
       groups: [...remoteInfo.groups, unreadable, unhydrated],
     }).map((group) => group.groupId),
-  ).toEqual(["group-2"]);
+  ).toEqual(["group-1", "group-2"]);
 });
 
-test("useExplorerContainerInfo loads info and preselects no group", async () => {
+test("useExplorerContainerInfo loads container info", async () => {
   const loadContainerInfo = async () => createContainerInfo();
   const view = renderHook(() =>
     useExplorerContainerInfo({
@@ -152,8 +167,6 @@ test("useExplorerContainerInfo loads info and preselects no group", async () => 
     expect(
       view.result.current.containerInfo?.remoteInfo?.groups[2]?.groupId,
     ).toBe("group-2");
-    expect(view.result.current.draftShareAccessLevel).toBe("write");
-    expect(view.result.current.draftShareGroupId).toBe("");
     expect(view.result.current.isLoadingContainerInfo).toBe(false);
   });
 });
@@ -181,18 +194,11 @@ test("useExplorerContainerInfo reloads when the reload token changes", async () 
     expect(view.result.current.containerInfo?.remoteInfo).toBeNull();
   });
 
-  act(() => {
-    view.result.current.setDraftShareAccessLevel("admin");
-    view.result.current.setDraftShareGroupId("group-2");
-  });
-
   view.rerender({ reloadToken: "synced" });
 
   await waitFor(() => {
     expect(requestedContainerIds).toEqual(["container-1", "container-1"]);
     expect(view.result.current.containerInfo?.remoteInfo).not.toBeNull();
-    expect(view.result.current.draftShareAccessLevel).toBe("admin");
-    expect(view.result.current.draftShareGroupId).toBe("group-2");
   });
 });
 
@@ -343,7 +349,6 @@ test("useExplorerContainerInfo preserves optimistic grants when reload fails", a
     expect(view.result.current.containerInfoError).toBe(
       "principal policy is not cached",
     );
-    expect(view.result.current.draftShareGroupId).toBe("");
     expect(view.result.current.isLoadingContainerInfo).toBe(false);
   });
 });
