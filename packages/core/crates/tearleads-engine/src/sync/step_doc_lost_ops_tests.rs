@@ -348,10 +348,11 @@ fn persisted_own_peers_survive_compaction_and_peer_salt_rotation_for_relay() {
         compact_deferred_tail_cas(&mut db, "documents", "loc-1", peer_a, "rev-1", now).unwrap(),
         TailCompactionOutcome::Compacted { .. }
     ));
-    assert!(
+    assert_eq!(
         list_history_tail_updates(&mut db, "documents", "loc-1")
             .unwrap()
-            .is_empty()
+            .len(),
+        0
     );
     assert_eq!(
         get_document_sync_progress(&mut db, "documents", "loc-1")
