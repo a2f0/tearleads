@@ -55,6 +55,7 @@ function formatPartialFailureMessage(
 async function syncNewCalendarMetadata(params: {
   readonly createdCalendarName: string | null;
   readonly createdNewCalendar: boolean;
+  readonly defaultTimeZone: string;
   readonly effectiveMode: ImportDestinationMode;
   readonly newCalendarName: string;
   readonly parsedIcs: ParsedIcsCalendar;
@@ -75,7 +76,7 @@ async function syncNewCalendarMetadata(params: {
       calendarName: trimmedName,
       color: "blue",
       description: params.parsedIcs.description,
-      timeZone: params.parsedIcs.timeZone,
+      timeZone: params.parsedIcs.timeZone || params.defaultTimeZone,
     });
     if (!saved) {
       throw new Error(
@@ -102,6 +103,7 @@ async function syncNewCalendarMetadata(params: {
 }
 
 async function runImportAttempt(params: {
+  readonly defaultTimeZone: string;
   readonly effectiveMode: ImportDestinationMode;
   readonly hiddenCalendarSet: ReadonlySet<string>;
   readonly newCalendarName: string;
@@ -125,6 +127,7 @@ async function runImportAttempt(params: {
   const metadata = await syncNewCalendarMetadata({
     createdCalendarName: activeRetry?.createdCalendarName ?? null,
     createdNewCalendar: activeRetry?.createdNewCalendar ?? false,
+    defaultTimeZone: params.defaultTimeZone,
     effectiveMode: params.effectiveMode,
     newCalendarName: params.newCalendarName,
     parsedIcs: params.parsedIcs,
@@ -160,6 +163,7 @@ async function runImportAttempt(params: {
 }
 
 export async function performCalendarImport(params: {
+  readonly defaultTimeZone?: string | undefined;
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly effectiveMode: ImportDestinationMode;
   readonly hiddenCalendarSet: ReadonlySet<string>;
@@ -179,7 +183,10 @@ export async function performCalendarImport(params: {
   params.dispatchModal({ opId, type: "begin-save" });
   params.setSubmitError(null);
   try {
-    const outcome = await runImportAttempt(params);
+    const outcome = await runImportAttempt({
+      ...params,
+      defaultTimeZone: params.defaultTimeZone ?? "",
+    });
     if (outcome.ok) {
       if (params.mountedRef.current) params.setRetryState(null);
       params.dispatchModal({ opId, type: "save-succeeded" });

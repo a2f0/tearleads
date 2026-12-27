@@ -72,7 +72,7 @@ describe("calendarIcs", () => {
         repeatUntil: "2027-02-01",
         startDate: "2026-08-01",
         startTime: "15:00",
-        timeZone: "UTC",
+        timeZone: "America/New_York",
         title: "Bi-Monthly Review",
       }),
     ];
@@ -133,7 +133,6 @@ describe("calendarIcs", () => {
       startTime: "09:00",
       timeZone: "America/New_York",
     });
-    // Recurring UTC event preserves UTC so RRULE days and DST stay exact on round-trip.
     expect(parsed.events[3]).toMatchObject({
       allDay: false,
       endDate: "2026-08-01",
@@ -143,7 +142,7 @@ describe("calendarIcs", () => {
       repeatUntil: "2027-02-01",
       startDate: "2026-08-01",
       startTime: "15:00",
-      timeZone: "UTC",
+      timeZone: "America/New_York",
     });
   });
 

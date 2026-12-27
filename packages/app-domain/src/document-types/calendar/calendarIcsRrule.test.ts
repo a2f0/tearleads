@@ -294,4 +294,135 @@ END:VCALENDAR`.replace(/\n/gu, "\r\n");
       startTime: "09:00",
     });
   });
+
+  test("converts non-shifting recurring UTC events with DST warnings, warns on missing calendar zone, and avoids false BYMONTH/BYMONTHDAY warnings", () => {
+    // 1) Non-shifting recurring UTC event in DST zone converts to local time + emits DST warning;
+    //    date-shifting recurring UTC event stays UTC + warns; overrides match their master.
+    const nyRecurringUtc = `BEGIN:VCALENDAR
+VERSION:2.0
+X-WR-TIMEZONE:America/New_York
+BEGIN:VEVENT
+UID:non-shift@example.com
+DTSTART:20260706T150000Z
+DTEND:20260706T160000Z
+RRULE:FREQ=WEEKLY
+SUMMARY:Noonish UTC Weekly
+END:VEVENT
+BEGIN:VEVENT
+UID:non-shift@example.com
+RECURRENCE-ID:20260713T150000Z
+DTSTART:20260713T170000Z
+DTEND:20260713T180000Z
+SUMMARY:Noonish UTC Moved
+END:VEVENT
+BEGIN:VEVENT
+UID:shift@example.com
+DTSTART:20260706T020000Z
+DTEND:20260706T030000Z
+RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR
+SUMMARY:Late Night UTC Weekdays
+END:VEVENT
+BEGIN:VEVENT
+UID:shift@example.com
+RECURRENCE-ID:20260713T020000Z
+DTSTART:20260713T040000Z
+DTEND:20260713T050000Z
+SUMMARY:Late Night UTC Moved
+END:VEVENT
+END:VCALENDAR`.replace(/\n/gu, "\r\n");
+
+    const parsedNy = parseIcsCalendar(nyRecurringUtc);
+    expect(parsedNy.events[0]).toMatchObject({
+      exdates: ["2026-07-13"],
+      startDate: "2026-07-06",
+      startTime: "11:00",
+      timeZone: "America/New_York",
+    });
+    expect(parsedNy.events[1]).toMatchObject({
+      startDate: "2026-07-13",
+      startTime: "13:00",
+      timeZone: "America/New_York",
+    });
+    expect(parsedNy.events[2]).toMatchObject({
+      exdates: ["2026-07-13"],
+      startDate: "2026-07-06",
+      startTime: "02:00",
+      timeZone: "UTC",
+    });
+    expect(parsedNy.events[3]).toMatchObject({
+      startDate: "2026-07-13",
+      startTime: "04:00",
+      timeZone: "UTC",
+    });
+    expect(parsedNy.warnings.some((w) => w.includes("daylight saving"))).toBe(
+      true,
+    );
+    expect(parsedNy.warnings.some((w) => w.includes("shifts its date"))).toBe(
+      true,
+    );
+
+    // 2) Non-DST zone (Asia/Tokyo) converts non-shifting recurring UTC cleanly with ZERO warnings.
+    const tokyoIcs = `BEGIN:VCALENDAR
+VERSION:2.0
+X-WR-TIMEZONE:Asia/Tokyo
+BEGIN:VEVENT
+DTSTART:20260706T020000Z
+DTEND:20260706T030000Z
+RRULE:FREQ=WEEKLY
+SUMMARY:Tokyo Weekly
+END:VEVENT
+END:VCALENDAR`.replace(/\n/gu, "\r\n");
+    const parsedTokyo = parseIcsCalendar(tokyoIcs);
+    expect(parsedTokyo.warnings).toEqual([]);
+    expect(parsedTokyo.events[0]).toMatchObject({
+      startDate: "2026-07-06",
+      startTime: "11:00",
+      timeZone: "Asia/Tokyo",
+    });
+
+    // 3) One-off UTC without any calendar zone warns.
+    const noZoneIcs = `BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+DTSTART:20260706T150000Z
+SUMMARY:No Zone UTC
+END:VEVENT
+END:VCALENDAR`.replace(/\n/gu, "\r\n");
+    const parsedNoZone = parseIcsCalendar(noZoneIcs);
+    expect(
+      parsedNoZone.warnings.some((w) => w.includes("without a calendar time")),
+    ).toBe(true);
+
+    // 4) Lossless BYMONTHDAY / BYMONTH matching DTSTART produce ZERO warnings,
+    //    while multi-value BYMONTHDAY still warns.
+    const rruleNoiseIcs = `BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260515
+RRULE:FREQ=MONTHLY;BYMONTHDAY=15
+SUMMARY:Mid Month
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260704
+RRULE:FREQ=YEARLY;BYMONTH=7;BYMONTHDAY=4
+SUMMARY:July Fourth
+END:VEVENT
+END:VCALENDAR`.replace(/\n/gu, "\r\n");
+    const parsedLossless = parseIcsCalendar(rruleNoiseIcs);
+    expect(parsedLossless.warnings).toEqual([]);
+
+    const multiMonthDay = `BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260501
+RRULE:FREQ=MONTHLY;BYMONTHDAY=1,15
+SUMMARY:Payday
+END:VEVENT
+END:VCALENDAR`.replace(/\n/gu, "\r\n");
+    expect(
+      parseIcsCalendar(multiMonthDay).warnings.some((w) =>
+        w.includes("BYMONTHDAY"),
+      ),
+    ).toBe(true);
+  });
 });

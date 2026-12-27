@@ -250,6 +250,33 @@ function useCalendarDocumentBodyState(initialEditing: boolean | undefined) {
     canWrite,
     events,
   );
+  const handleCreateSubmit = async (draft: CalendarEventDraft) => {
+    if (view.status !== "creating") return false;
+    const saved = await calendar.addEvent(draft);
+    if (saved) dispatch({ requestId: view.requestId, type: "create-saved" });
+    return saved;
+  };
+  const handleSaveEdit = async (
+    eventId: string,
+    baseline: CalendarEventDraft,
+    draft: CalendarEventDraft,
+  ) => {
+    const requestId =
+      view.status === "editing" && view.eventId === eventId
+        ? view.requestId
+        : 0;
+    const saved = await calendar.updateEvent(eventId, baseline, draft);
+    if (saved) dispatch({ eventId, requestId, type: "edit-saved" });
+    return saved;
+  };
+  const handleConfirmDelete = async () => {
+    if (view.status !== "confirming-delete") return false;
+    const removed = await calendar.removeEvent(view.eventId);
+    if (removed) {
+      dispatch({ eventId: view.eventId, type: "delete-confirmed" });
+    }
+    return removed;
+  };
   return {
     calendar,
     colorCssVar: resolveCalendarColorCssVar(fields.color),
@@ -258,6 +285,9 @@ function useCalendarDocumentBodyState(initialEditing: boolean | undefined) {
         ? events.find((event) => event.id === view.eventId)
         : undefined,
     dispatch,
+    handleConfirmDelete,
+    handleCreateSubmit,
+    handleSaveEdit,
     icsTransfer,
     isEditingMetadata,
     nextRequestId,
@@ -267,12 +297,13 @@ function useCalendarDocumentBodyState(initialEditing: boolean | undefined) {
 }
 
 function CalendarTransferNotice({
-  transfer,
+  canRetry,
+  icsTransfer,
 }: {
-  readonly transfer: ReturnType<
-    typeof useCalendarDocumentIcsTransfer
-  >["transfer"];
+  readonly canRetry: boolean;
+  readonly icsTransfer: ReturnType<typeof useCalendarDocumentIcsTransfer>;
 }) {
+  const { pendingRetryCount, retryFailedImport, transfer } = icsTransfer;
   if (transfer.status !== "notice") return null;
   return (
     <MiniAppStatus
@@ -281,6 +312,15 @@ function CalendarTransferNotice({
       tone={transfer.tone === "error" ? "error" : "muted"}
     >
       {transfer.message}
+      {canRetry && pendingRetryCount > 0 ? (
+        <MiniAppButton
+          onClick={() => void retryFailedImport()}
+          type="button"
+          variant="ghost"
+        >
+          {`Retry ${pendingRetryCount} Failed`}
+        </MiniAppButton>
+      ) : null}
     </MiniAppStatus>
   );
 }
@@ -295,6 +335,9 @@ function CalendarDocumentBody(params: {
     colorCssVar,
     deleteTarget,
     dispatch,
+    handleConfirmDelete,
+    handleCreateSubmit,
+    handleSaveEdit,
     icsTransfer,
     isEditingMetadata,
     nextRequestId,
@@ -330,17 +373,15 @@ function CalendarDocumentBody(params: {
         }
         ready={ready}
       />
-      <CalendarTransferNotice transfer={icsTransfer.transfer} />
+      <CalendarTransferNotice
+        canRetry={ready && canWrite}
+        icsTransfer={icsTransfer}
+      />
       {view.status === "creating" ? (
         <CalendarCreateEventSection
           disabled={!ready || !canWrite}
           onCancel={() => dispatch({ type: "editor-closed" })}
-          onSubmit={async (draft) => {
-            const { requestId } = view;
-            const saved = await calendar.addEvent(draft);
-            if (saved) dispatch({ requestId, type: "create-saved" });
-            return saved;
-          }}
+          onSubmit={handleCreateSubmit}
           today={today}
         />
       ) : null}
@@ -350,15 +391,7 @@ function CalendarDocumentBody(params: {
         dispatch={dispatch}
         events={events}
         nextRequestId={nextRequestId}
-        onSaveEdit={async (eventId, baseline, draft) => {
-          const requestId =
-            view.status === "editing" && view.eventId === eventId
-              ? view.requestId
-              : 0;
-          const saved = await calendar.updateEvent(eventId, baseline, draft);
-          if (saved) dispatch({ eventId, requestId, type: "edit-saved" });
-          return saved;
-        }}
+        onSaveEdit={handleSaveEdit}
         ready={ready}
         today={today}
         view={view}
@@ -367,12 +400,7 @@ function CalendarDocumentBody(params: {
         <CalendarDeleteDialog
           eventTitle={deleteTarget.title}
           onCancel={() => dispatch({ type: "delete-cancelled" })}
-          onConfirm={async () => {
-            const eventId = deleteTarget.id;
-            const removed = await calendar.removeEvent(eventId);
-            if (removed) dispatch({ eventId, type: "delete-confirmed" });
-            return removed;
-          }}
+          onConfirm={handleConfirmDelete}
         />
       ) : null}
     </div>

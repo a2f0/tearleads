@@ -1,4 +1,5 @@
 import {
+  detectLocalIanaTimeZone,
   type ParsedIcsCalendar,
   parseIcsCalendar,
 } from "@tearleads/app-domain/document-types/calendar/calendarIcs";
@@ -81,10 +82,12 @@ function resolveProviderTarget(
     : null;
 }
 
-function suggestCalendarName(fileName: string, rawText: string): string {
-  const preview = parseIcsCalendar(rawText);
+function suggestCalendarName(
+  fileName: string,
+  parsedCalendarName: string,
+): string {
   return (
-    preview.calendarName ||
+    parsedCalendarName ||
     fileName.replace(/\.ics$/iu, "").trim() ||
     "Imported Calendar"
   );
@@ -92,10 +95,9 @@ function suggestCalendarName(fileName: string, rawText: string): string {
 
 function useIcsFilePicker(params: {
   readonly mountedRef: RefObject<boolean>;
-  readonly onFileLoaded: (suggestedName: string) => void;
   readonly onResetErrors: () => void;
 }) {
-  const { mountedRef, onFileLoaded, onResetErrors } = params;
+  const { mountedRef, onResetErrors } = params;
   const [fileState, setFileState] = useState<IcsFileState>({ status: "empty" });
   const readIdRef = useRef(0);
 
@@ -108,7 +110,6 @@ function useIcsFilePicker(params: {
         const rawText = await readIcsFileText(file);
         if (!mountedRef.current || readIdRef.current !== readId) return;
         setFileState({ fileName: file.name, rawText, status: "loaded" });
-        onFileLoaded(suggestCalendarName(file.name, rawText));
       } catch (error) {
         if (!mountedRef.current || readIdRef.current !== readId) return;
         setFileState({
@@ -121,7 +122,7 @@ function useIcsFilePicker(params: {
         });
       }
     },
-    [mountedRef, onFileLoaded, onResetErrors],
+    [mountedRef, onResetErrors],
   );
 
   return { fileState, pickFile };
@@ -213,6 +214,7 @@ function useCalendarImportDestination(params: CalendarImportModalProps) {
 
 function useCalendarImportSubmit(params: {
   readonly canSubmit: boolean;
+  readonly defaultTimeZone: string;
   readonly dest: ReturnType<typeof useCalendarImportDestination>;
   readonly modalProps: CalendarImportModalProps;
   readonly mountedRef: RefObject<boolean>;
@@ -244,6 +246,7 @@ function useCalendarImportSubmit(params: {
     submittingRef.current = true;
     try {
       await performCalendarImport({
+        defaultTimeZone: params.defaultTimeZone,
         dispatchModal: params.modalProps.dispatchModal,
         effectiveMode,
         hiddenCalendarSet: params.modalProps.hiddenCalendarSet,
@@ -287,40 +290,67 @@ function useImportRetryStore(progressKey: string | null) {
   return { activeRetry, updateActiveRetry };
 }
 
-export function useCalendarImportController(params: CalendarImportModalProps) {
+function useSuggestedCalendarNameSync(params: {
+  readonly fileState: IcsFileState;
+  readonly parsedIcs: ParsedIcsCalendar | null;
+  readonly updateNewCalendarName: (value: string) => void;
+  readonly userEditedNameRef: RefObject<boolean>;
+}) {
+  const { fileState, parsedIcs, updateNewCalendarName, userEditedNameRef } =
+    params;
+  const lastSuggestedRawTextRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (fileState.status !== "loaded" || !parsedIcs) return;
+    if (lastSuggestedRawTextRef.current === fileState.rawText) return;
+    lastSuggestedRawTextRef.current = fileState.rawText;
+    if (!userEditedNameRef.current) {
+      updateNewCalendarName(
+        suggestCalendarName(fileState.fileName, parsedIcs.calendarName),
+      );
+    }
+  }, [fileState, parsedIcs, updateNewCalendarName, userEditedNameRef]);
+}
+
+function useMountedRef(): RefObject<boolean> {
   const mountedRef = useRef(true);
-  const userEditedNameRef = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
+  return mountedRef;
+}
+
+export function useCalendarImportController(params: CalendarImportModalProps) {
+  const mountedRef = useMountedRef();
+  const userEditedNameRef = useRef(false);
 
   const dest = useCalendarImportDestination(params);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const clearSubmitError = useCallback(() => setSubmitError(null), []);
   const { setNewCalendarName: updateNewCalendarName } = dest;
-  const applySuggestedName = useCallback(
-    (suggested: string) => {
-      if (!userEditedNameRef.current) updateNewCalendarName(suggested);
-    },
-    [updateNewCalendarName],
-  );
   const { fileState, pickFile } = useIcsFilePicker({
     mountedRef,
-    onFileLoaded: applySuggestedName,
     onResetErrors: clearSubmitError,
   });
 
+  const viewerTimeZone = useMemo(() => detectLocalIanaTimeZone(), []);
+  const defaultTimeZone =
+    dest.effectiveMode === "existing"
+      ? dest.existingTarget?.timeZone || viewerTimeZone
+      : viewerTimeZone;
   const parsedIcs = useMemo<ParsedIcsCalendar | null>(() => {
     if (fileState.status !== "loaded") return null;
-    const defaultTimeZone =
-      dest.effectiveMode === "existing"
-        ? (dest.existingTarget?.timeZone ?? "")
-        : "";
     return parseIcsCalendar(fileState.rawText, { defaultTimeZone });
-  }, [dest.effectiveMode, dest.existingTarget?.timeZone, fileState]);
+  }, [defaultTimeZone, fileState]);
+
+  useSuggestedCalendarNameSync({
+    fileState,
+    parsedIcs,
+    updateNewCalendarName,
+    userEditedNameRef,
+  });
 
   const progressKey =
     fileState.status === "loaded" && dest.providerTarget
@@ -339,6 +369,7 @@ export function useCalendarImportController(params: CalendarImportModalProps) {
 
   const submit = useCalendarImportSubmit({
     canSubmit,
+    defaultTimeZone,
     dest,
     modalProps: params,
     mountedRef,

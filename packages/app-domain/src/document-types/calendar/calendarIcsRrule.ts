@@ -205,6 +205,7 @@ function resolveExplicitUntilDate(params: {
     new Map(),
     untilTz,
     params.warnings,
+    untilTz.length === 0 ? "preserve-utc" : "convert",
   );
   if (!parsedUntil) {
     params.warnings.push(
@@ -264,6 +265,23 @@ function resolveRruleUntil(params: {
       );
 }
 
+function isRedundantRrulePart(
+  part: (typeof UNSUPPORTED_RRULE_PARTS)[number],
+  value: string,
+  repeat: DocumentCalendarRecurrence,
+  startDate: string,
+): boolean {
+  if (!/^\d+$/u.test(value)) return false;
+  const num = Number(value);
+  if (part === "BYMONTHDAY" && (repeat === "monthly" || repeat === "yearly")) {
+    return num === Number(startDate.slice(8, 10));
+  }
+  if (part === "BYMONTH" && repeat === "yearly") {
+    return num === Number(startDate.slice(5, 7));
+  }
+  return false;
+}
+
 export function parseIcsRrule(params: {
   readonly eventTimeZone: string;
   readonly rawRrule: string;
@@ -296,7 +314,11 @@ export function parseIcsRrule(params: {
     }
   }
   for (const unsupported of UNSUPPORTED_RRULE_PARTS) {
-    if (parts.has(unsupported)) {
+    const val = parts.get(unsupported);
+    if (
+      val !== undefined &&
+      !isRedundantRrulePart(unsupported, val, mapped.repeat, params.startDate)
+    ) {
       warnings.push(
         `Simplified recurrence rule with ${unsupported} to ${mapped.repeat}.`,
       );

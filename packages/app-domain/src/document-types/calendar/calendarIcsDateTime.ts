@@ -140,14 +140,39 @@ export function normalizeIanaTimeZone(raw: string | undefined): string {
   return isValidIanaTimeZone(trimmed) ? trimmed : "";
 }
 
-function parseUtcDateTimePoint(
-  match: RegExpExecArray,
-  isoDate: string,
-  clockTime: string,
-  second: number,
-  fallbackTimeZone: string,
-): ParsedIcsDatePoint {
-  const targetTz = normalizeIanaTimeZone(fallbackTimeZone);
+export type IcsUtcConversionMode = "convert" | "preserve-utc" | "recurring";
+
+export function detectLocalIanaTimeZone(): string {
+  try {
+    return normalizeIanaTimeZone(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+  } catch {
+    return "";
+  }
+}
+
+function timeZoneObservesDst(timeZone: string, year: number): boolean {
+  if (timeZone.length === 0 || timeZone === "UTC") return false;
+  const jan = wallClockOffsetMs(Date.UTC(year, 0, 1, 12), timeZone);
+  const jul = wallClockOffsetMs(Date.UTC(year, 6, 1, 12), timeZone);
+  return jan !== null && jul !== null && jan !== jul;
+}
+
+function parseUtcDateTimePoint(params: {
+  readonly clockTime: string;
+  readonly fallbackTimeZone: string;
+  readonly isoDate: string;
+  readonly match: RegExpExecArray;
+  readonly second: number;
+  readonly utcMode: IcsUtcConversionMode;
+  readonly warnings: string[];
+}): ParsedIcsDatePoint {
+  const { clockTime, isoDate, match, second, utcMode, warnings } = params;
+  if (utcMode === "preserve-utc") {
+    return { allDay: false, date: isoDate, time: clockTime, timeZone: "UTC" };
+  }
+  const targetTz = normalizeIanaTimeZone(params.fallbackTimeZone);
   if (targetTz.length > 0 && targetTz !== "UTC") {
     const utcDate = new Date(
       Date.UTC(
@@ -161,6 +186,25 @@ function parseUtcDateTimePoint(
     );
     const converted = formatUtcInTimeZone(utcDate, targetTz);
     if (converted) {
+      if (utcMode === "recurring" && converted.date !== isoDate) {
+        warnings.push(
+          `Kept recurring UTC event in UTC because converting to ${targetTz} shifts its date; calendar views display UTC clock times.`,
+        );
+        return {
+          allDay: false,
+          date: isoDate,
+          time: clockTime,
+          timeZone: "UTC",
+        };
+      }
+      if (
+        utcMode === "recurring" &&
+        timeZoneObservesDst(targetTz, Number(match[1]))
+      ) {
+        warnings.push(
+          `Converted recurring UTC event to ${targetTz}; local clock time stays fixed across daylight saving changes.`,
+        );
+      }
       return {
         allDay: false,
         date: converted.date,
@@ -168,6 +212,11 @@ function parseUtcDateTimePoint(
         timeZone: targetTz,
       };
     }
+  }
+  if (targetTz !== "UTC") {
+    warnings.push(
+      "Imported UTC time without a calendar time zone; calendar views display UTC clock times.",
+    );
   }
   return { allDay: false, date: isoDate, time: clockTime, timeZone: "UTC" };
 }
@@ -194,7 +243,7 @@ export function parseIcsDateOrDateTime(
   params: ReadonlyMap<string, string>,
   fallbackTimeZone: string,
   warnings: string[],
-  preserveUtc = false,
+  utcMode: IcsUtcConversionMode = "convert",
 ): ParsedIcsDatePoint | null {
   const value = rawValue.trim();
   const valueType = (params.get("VALUE") ?? "").toUpperCase();
@@ -221,16 +270,15 @@ export function parseIcsDateOrDateTime(
   }
 
   if (dtMatch[7] === "Z") {
-    if (preserveUtc) {
-      return { allDay: false, date: isoDate, time: clockTime, timeZone: "UTC" };
-    }
-    return parseUtcDateTimePoint(
-      dtMatch,
-      isoDate,
+    return parseUtcDateTimePoint({
       clockTime,
-      second,
       fallbackTimeZone,
-    );
+      isoDate,
+      match: dtMatch,
+      second,
+      utcMode,
+      warnings,
+    });
   }
   const timeZone = resolveNonUtcTimeZone(
     params.get("TZID")?.trim() ?? "",

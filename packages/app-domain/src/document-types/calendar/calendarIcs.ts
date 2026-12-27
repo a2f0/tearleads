@@ -6,6 +6,8 @@ import {
 import {
   applyIcsDuration,
   convertWallClockBetweenTimeZones,
+  detectLocalIanaTimeZone,
+  type IcsUtcConversionMode,
   normalizeIanaTimeZone,
   type ParsedIcsDatePoint,
   parseIcsDateOrDateTime,
@@ -28,6 +30,7 @@ import { addDaysIso } from "./calendarRecurrence";
 
 export {
   buildCalendarIcsFilename,
+  detectLocalIanaTimeZone,
   type SerializeCalendarToIcsInput,
   type SerializedIcsCalendar,
   serializeCalendarToIcs,
@@ -213,6 +216,7 @@ function convertRawVevent(
   raw: RawVevent,
   fallbackTimeZone: string,
   extraExdates: ReadonlyArray<string>,
+  preserveUtcForOverride: boolean,
   warnings: string[],
 ): CalendarEventDraft | null {
   const label = raw.summary || raw.uid || "Untitled";
@@ -220,12 +224,17 @@ function convertRawVevent(
     warnings.push(`Skipped event "${label}" with missing DTSTART.`);
     return null;
   }
+  const utcMode: IcsUtcConversionMode = preserveUtcForOverride
+    ? "preserve-utc"
+    : raw.rrule
+      ? "recurring"
+      : "convert";
   const start = parseIcsDateOrDateTime(
     raw.dtStart.value,
     raw.dtStart.params,
     fallbackTimeZone,
     warnings,
-    Boolean(raw.rrule),
+    utcMode,
   );
   if (!start) {
     warnings.push(`Skipped event "${label}" with invalid DTSTART.`);
@@ -267,27 +276,50 @@ function convertRawVevent(
 
 function collectMasterTimeZonesByUid(
   rawEvents: ReadonlyArray<RawVevent>,
-): Map<string, string> {
+  fallbackTimeZone: string,
+): {
+  readonly masterTzByUid: Map<string, string>;
+  readonly preservedUtcUids: Set<string>;
+} {
   const masterTzByUid = new Map<string, string>();
+  const preservedUtcUids = new Set<string>();
+  const scratchWarnings: string[] = [];
   for (const raw of rawEvents) {
     if (raw.recurrenceId || raw.uid.length === 0 || !raw.dtStart) continue;
-    const tz =
-      raw.rrule && raw.dtStart.value.trim().endsWith("Z")
-        ? "UTC"
-        : normalizeIanaTimeZone(raw.dtStart.params.get("TZID"));
-    if (tz.length > 0 && !masterTzByUid.has(raw.uid)) {
-      masterTzByUid.set(raw.uid, tz);
+    if (masterTzByUid.has(raw.uid)) continue;
+    const parsed = parseIcsDateOrDateTime(
+      raw.dtStart.value,
+      raw.dtStart.params,
+      fallbackTimeZone,
+      scratchWarnings,
+      raw.rrule ? "recurring" : "convert",
+    );
+    if (!parsed || parsed.allDay || parsed.timeZone.length === 0) continue;
+    masterTzByUid.set(raw.uid, parsed.timeZone);
+    if (
+      raw.rrule &&
+      raw.dtStart.value.trim().endsWith("Z") &&
+      parsed.timeZone === "UTC" &&
+      fallbackTimeZone !== "UTC"
+    ) {
+      preservedUtcUids.add(raw.uid);
     }
   }
-  return masterTzByUid;
+  return { masterTzByUid, preservedUtcUids };
 }
 
 function collectOverrideDatesByUid(
   rawEvents: ReadonlyArray<RawVevent>,
   fallbackTimeZone: string,
   warnings: string[],
-): Map<string, string[]> {
-  const masterTzByUid = collectMasterTimeZonesByUid(rawEvents);
+): {
+  readonly overrides: Map<string, string[]>;
+  readonly preservedUtcUids: Set<string>;
+} {
+  const { masterTzByUid, preservedUtcUids } = collectMasterTimeZonesByUid(
+    rawEvents,
+    fallbackTimeZone,
+  );
   const overrides = new Map<string, string[]>();
   for (const raw of rawEvents) {
     if (!raw.recurrenceId || raw.uid.length === 0) continue;
@@ -297,6 +329,7 @@ function collectOverrideDatesByUid(
       raw.recurrenceId.params,
       masterTz,
       warnings,
+      preservedUtcUids.has(raw.uid) ? "preserve-utc" : "convert",
     );
     if (!parsed) continue;
     const date = resolveDateInTargetZone(parsed, masterTz);
@@ -304,7 +337,7 @@ function collectOverrideDatesByUid(
     list.push(date);
     overrides.set(raw.uid, list);
   }
-  return overrides;
+  return { overrides, preservedUtcUids };
 }
 
 export function parseIcsCalendar(
@@ -318,7 +351,7 @@ export function parseIcsCalendar(
   }
   const fallbackTimeZone =
     extracted.timeZone || normalizeIanaTimeZone(options.defaultTimeZone);
-  const overrides = collectOverrideDatesByUid(
+  const { overrides, preservedUtcUids } = collectOverrideDatesByUid(
     extracted.rawEvents,
     fallbackTimeZone,
     warnings,
@@ -335,10 +368,13 @@ export function parseIcsCalendar(
       !raw.recurrenceId && raw.uid.length > 0
         ? (overrides.get(raw.uid) ?? [])
         : [];
+    const preserveUtcForOverride =
+      Boolean(raw.recurrenceId) && preservedUtcUids.has(raw.uid);
     const converted = convertRawVevent(
       raw,
       fallbackTimeZone,
       extraExdates,
+      preserveUtcForOverride,
       warnings,
     );
     if (converted) events.push(converted);
