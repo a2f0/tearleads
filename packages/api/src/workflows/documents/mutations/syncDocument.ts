@@ -9,6 +9,7 @@ import {
   type StoredDocumentContentKeyBundle,
 } from "../../../access/read/documentContentKeyStore";
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
+import { readDocumentCommittedVersionVector } from "../../../documents/documentPeerOwners";
 import { readProcessedThroughSequence } from "../../../documents/documentProcessedCursor";
 import { countDocumentUpdatesThrough } from "../../../documents/documentUpdateCount";
 import {
@@ -123,11 +124,23 @@ async function buildSyncDocumentTransactionResult(input: {
       }),
     upperBound,
   });
+  const committedVersionVector =
+    input.request.includeCommittedFrontier === true ||
+    pullPagePlan.processedCursorMissing === true
+      ? await readDocumentCommittedVersionVector(
+          input.executor,
+          input.documentId,
+        )
+      : undefined;
+  const planWithFrontier =
+    committedVersionVector === undefined
+      ? pullPagePlan
+      : { ...pullPagePlan, committedVersionVector };
   const { entries, page } = await listMissingSyncUpdatesForResponse({
     contentKeyBundle: input.contentKeyBundle,
     documentId: input.documentId,
     executor: input.executor,
-    pullPagePlan,
+    pullPagePlan: planWithFrontier,
     request: input.request,
   });
   // The client planned this sync against the bundle and targets the request's
@@ -149,7 +162,7 @@ async function buildSyncDocumentTransactionResult(input: {
         input.executor,
       ),
     page,
-    plan: pullPagePlan,
+    plan: planWithFrontier,
   });
   return {
     insertedUpdateIds: [...input.appendResult.insertedUpdateIds],

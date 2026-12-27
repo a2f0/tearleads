@@ -267,3 +267,48 @@ test("resolveSyncPullPagePlan rejects unpaginated requests with 400", async () =
     status: 400,
   });
 });
+
+test("first page flags processedCursorMissing only when processedThroughUpdateId is absent", async () => {
+  const missingPlan = await resolvePullPlan({
+    processedThroughSequence: 0,
+    request: createPullSyncRequest({
+      processedThroughUpdateId: PULL_AFTER_UPDATE_ID,
+    }),
+  });
+  expect(missingPlan.processedCursorMissing).toBe(true);
+  expect(
+    createSyncPullPageResponse({
+      cursorHmacKey: PULL_CURSOR_HMAC_KEY,
+      hasMore: false,
+      identity: PULL_IDENTITY,
+      lastUpdateId: PULL_UPPER_BOUND_UPDATE_ID,
+      plan: missingPlan,
+    }).processedCursorMissing,
+  ).toBe(true);
+
+  const presentPlan = await resolvePullPlan({
+    processedThroughSequence: 12,
+    request: createPullSyncRequest({
+      processedThroughUpdateId: PULL_AFTER_UPDATE_ID,
+    }),
+  });
+  expect(presentPlan.processedCursorMissing).toBeUndefined();
+  expect(
+    createSyncPullPageResponse({
+      cursorHmacKey: PULL_CURSOR_HMAC_KEY,
+      hasMore: false,
+      identity: PULL_IDENTITY,
+      lastUpdateId: PULL_UPPER_BOUND_UPDATE_ID,
+      plan: presentPlan,
+    }).processedCursorMissing,
+  ).toBeUndefined();
+  expect(
+    createSyncPullPageResponse({
+      cursorHmacKey: PULL_CURSOR_HMAC_KEY,
+      hasMore: false,
+      identity: PULL_IDENTITY,
+      lastUpdateId: PULL_UPPER_BOUND_UPDATE_ID,
+      plan: { ...presentPlan, committedVersionVector: "AA==" },
+    }).committedVersionVector,
+  ).toBe("AA==");
+});

@@ -7,11 +7,15 @@ use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     HistoryUpdateState, list_queued_history_updates, settle_queued_history_update,
 };
-use tearleads_client::repos::verdicts::record_committed_seed_progress;
+use tearleads_client::repos::verdicts::{
+    record_committed_seed_progress, record_document_own_peers,
+};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroizing;
 
-use crate::crdt::{decode_base64, get_import_blob_metadata, merge_version_vectors};
+use crate::crdt::{
+    decode_base64, empty_version_vector, get_import_blob_metadata, merge_version_vectors,
+};
 
 use super::SyncError;
 use super::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
@@ -19,6 +23,7 @@ use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_sync_wire::{DocumentOutgoingUpdateWire, MAX_DOCUMENT_SYNC_REQUEST_BYTES};
 use super::document_write::{WriteHeaderSignInput, sign_write_header};
 use super::mutations::ContainerMutationAuthor;
+use super::tail_settlement::extract_span_peer_ids;
 
 impl super::document_push::DocumentPushOutcome {
     /// Short variant label for diagnostics without formatting nested wire payloads.
@@ -235,6 +240,10 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
             frontier_vv,
             DOCUMENT_VERDICT_JUDGE,
         )?;
+        let seed_peers = extract_span_peer_ids(&empty_version_vector(), frontier_vv);
+        if !seed_peers.is_empty() {
+            record_document_own_peers(tx, app_kind, local_id, document_id, &seed_peers)?;
+        }
         let _ = settle_queued_history_update(tx, app_kind, local_id, seed_update_id)?;
         if let Some(mut doc_row) = get_document(tx, app_kind, local_id)? {
             if let Some(lsn) = commit_lsn {

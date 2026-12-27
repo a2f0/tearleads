@@ -2,6 +2,11 @@
 //! (`document_void_updates`, `document_sync_progress`, and
 //! `document_peer_preemptions`).
 
+use crate::ports::{SqlValue, StoragePort};
+use tearleads_core::canonical::StringSet;
+
+use super::{RepoError, exec_sql, opt_i64_bind, opt_text, opt_text_bind};
+
 /// Maximum process lifetimes that may fail an update with a Loro runtime
 /// trap/OOM before it becomes a final void (`MAX_LORO_RUNTIME_ATTEMPTS`).
 pub const MAX_LORO_RUNTIME_ATTEMPTS: i64 = 3;
@@ -124,6 +129,11 @@ pub struct DocumentSyncProgress {
     pub pull_judge: Option<String>,
     /// Cursor sent on the first page of an in-progress multi-page pull.
     pub pull_sent_cursor: Option<String>,
+    /// True while this device owes a raw-frontier check for restore-lost own ops.
+    pub reconcile_lost_ops: bool,
+    /// Canonical sorted decimal Loro `PeerID`s this device has authored under
+    /// for `document_id`, preserved across tail compaction and seed rotations.
+    pub own_peer_ids: Vec<String>,
 }
 
 /// Closed page-position state for one pulled sync page (`VoidUpdateProgress.tla`).
@@ -249,4 +259,167 @@ pub(super) fn compute_cursor_transition(
             }
         }
     }
+}
+
+pub(super) fn apply_advanced_transition<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    input: &DocumentSyncVerdictInput<'_>,
+    drops_other_judges: bool,
+    through: Option<(String, i64, String)>,
+) -> Result<(), RepoError> {
+    if drops_other_judges {
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "document_void_updates"
+               WHERE app_kind = ?1 AND local_id = ?2 AND judge <> ?3"#,
+            vec![
+                SqlValue::Text(input.app_kind.to_owned()),
+                SqlValue::Text(input.local_id.to_owned()),
+                SqlValue::Text(input.judge.to_owned()),
+            ],
+        )?;
+    }
+    let (uid, count, ver, judge_val) = match through {
+        Some((u, c, v)) => (Some(u), Some(c), Some(v), Some(input.judge)),
+        None => (None, None, None, None),
+    };
+    let _ = exec_sql(
+        tx,
+        r#"INSERT INTO "document_sync_progress" (
+             app_kind, local_id, document_id, through_update_id,
+             through_update_count, through_version, judge,
+             pull_judge, pull_sent_cursor
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL)
+           ON CONFLICT (app_kind, local_id) DO UPDATE SET
+             through_update_id = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN COALESCE(excluded.through_update_id, document_sync_progress.through_update_id) ELSE excluded.through_update_id END,
+             through_update_count = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN COALESCE(excluded.through_update_count, document_sync_progress.through_update_count) ELSE excluded.through_update_count END,
+             through_version = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN COALESCE(excluded.through_version, document_sync_progress.through_version) ELSE excluded.through_version END,
+             judge = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN COALESCE(excluded.judge, document_sync_progress.judge) ELSE excluded.judge END,
+             document_id = excluded.document_id,
+             pull_judge = NULL,
+             pull_sent_cursor = NULL,
+             reconcile_lost_ops = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.reconcile_lost_ops ELSE 0 END,
+             own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END"#,
+        vec![
+            SqlValue::Text(input.app_kind.to_owned()),
+            SqlValue::Text(input.local_id.to_owned()),
+            SqlValue::Text(input.document_id.to_owned()),
+            opt_text_bind(uid.as_deref()),
+            opt_i64_bind(count),
+            opt_text_bind(ver.as_deref()),
+            opt_text_bind(judge_val),
+        ],
+    )?;
+    Ok(())
+}
+
+pub(super) fn parse_own_peer_ids(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn upsert_progress_column<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    column: &str,
+    value: SqlValue,
+) -> Result<(), RepoError> {
+    let sql = format!(
+        r#"INSERT INTO "document_sync_progress" (app_kind, local_id, document_id, {column})
+           VALUES (?1, ?2, ?3, ?4)
+           ON CONFLICT (app_kind, local_id) DO UPDATE SET
+             {column} = CASE
+               WHEN document_sync_progress.document_id = excluded.document_id
+               THEN excluded.{column}
+               ELSE document_sync_progress.{column}
+             END"#
+    );
+    let _ = exec_sql(
+        storage,
+        &sql,
+        vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(document_id.to_owned()),
+            value,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Durably merges `peer_ids` into `document_sync_progress.own_peer_ids` for
+/// `(app_kind, local_id)` bound to `document_id`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn record_document_own_peers<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    peer_ids: &[String],
+) -> Result<(), RepoError> {
+    let mut merged = StringSet::new();
+    for id in peer_ids {
+        let trimmed = id.trim();
+        if !trimmed.is_empty() {
+            merged.insert(trimmed.to_owned());
+        }
+    }
+    if merged.is_empty() {
+        return Ok(());
+    }
+    let existing = exec_sql(
+        storage,
+        r#"SELECT own_peer_ids FROM "document_sync_progress"
+           WHERE app_kind = ?1 AND local_id = ?2 AND document_id = ?3"#,
+        vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(document_id.to_owned()),
+        ],
+    )?;
+    if let Some(row) = existing.rows.first()
+        && let Some(raw) = opt_text(row, "document_sync_progress", "own_peer_ids")?
+    {
+        for id in parse_own_peer_ids(&raw) {
+            merged.insert(id);
+        }
+    }
+    let encoded = merged.into_vec().join(",");
+    upsert_progress_column(
+        storage,
+        app_kind,
+        local_id,
+        document_id,
+        "own_peer_ids",
+        SqlValue::Text(encoded),
+    )
+}
+
+/// Durably sets or clears `document_sync_progress.reconcile_lost_ops` for
+/// `(app_kind, local_id)` when bound to `document_id`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn set_document_reconcile_lost_ops<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    owed: bool,
+) -> Result<(), RepoError> {
+    upsert_progress_column(
+        storage,
+        app_kind,
+        local_id,
+        document_id,
+        "reconcile_lost_ops",
+        SqlValue::Integer(i64::from(owed)),
+    )
 }

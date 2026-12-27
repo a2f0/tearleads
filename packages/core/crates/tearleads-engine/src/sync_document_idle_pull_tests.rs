@@ -257,10 +257,9 @@ fn page(
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),
         pull_page: DocumentSyncPullPageWire {
-            has_more: false,
-            next_cursor: None,
             through_update_count,
             through_update_id: Some(through_update_id.to_owned()),
+            ..DocumentSyncPullPageWire::default()
         },
         updates,
     }

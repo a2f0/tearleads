@@ -69,7 +69,7 @@ pub const OUTBOUND_DOCUMENT_REFUSALS: &[DocumentRefusalSpec] = &[
         key: "original-writer-offline",
         code: "peer_ownership_terminal",
         title: "Refusal: Original Writer Offline",
-        body: "Queued edit builds on another writer's change that a server restore lost. It syncs once that writer edits the document again, which sends the lost change.",
+        body: "Queued edit builds on another writer's change that a server restore lost. It syncs once that writer's device syncs again; if that device is gone, save a copy.",
         message: "Document peer is owned by another user (409 document_sync_peer_owned).",
     },
 ];

@@ -3,6 +3,7 @@
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
+use tearleads_client::repos::verdicts::get_document_sync_progress;
 use zeroize::Zeroizing;
 
 #[path = "step_doc_key_pin.rs"]
@@ -28,6 +29,7 @@ use super::held_people::HeldPeople;
 use super::projections::recover_document_dek_epochs;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_key_trust::verify_older_document_keys;
+use super::step_doc_pull::DrainPullPagesStep;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::vouched_users::VouchedUsers;
 use super::{SyncError, validate_path_segment};
@@ -409,13 +411,67 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     Ok(Some((page.base_frontier, next_frontier, next_page_count)))
 }
 
+/// Explicit committed-frontier capture state for [`DrainPullPagesStep`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) enum CommittedFrontierState {
+    /// Normal pull; records `pullPage.committedVersionVector` if the server returns it.
+    #[default]
+    Passive,
+    /// Explicitly asks for `includeCommittedFrontier: true` (skipping prefetch/batch caches).
+    Requested,
+    /// Server returned `pullPage.committedVersionVector` on a page of this pull.
+    Received(String),
+}
+
+impl DrainPullPagesStep {
+    #[must_use]
+    pub(super) fn fetch_committed_frontier(
+        app_kind: String,
+        local_id: String,
+        document_id: String,
+        doc_projection: Value,
+    ) -> Self {
+        let mut step = Self::pull_all(app_kind, local_id, document_id, doc_projection);
+        step.committed_frontier = CommittedFrontierState::Requested;
+        step
+    }
+
+    pub(super) fn take_server_committed_vv(&mut self) -> Option<String> {
+        match std::mem::take(&mut self.committed_frontier) {
+            CommittedFrontierState::Received(vv) => Some(vv),
+            CommittedFrontierState::Passive | CommittedFrontierState::Requested => None,
+        }
+    }
+
+    pub(super) fn wants_committed_frontier<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<bool, SyncError> {
+        if self.verify.is_some() {
+            return Ok(false);
+        }
+        if self.committed_frontier == CommittedFrontierState::Requested {
+            return Ok(true);
+        }
+        Ok(
+            get_document_sync_progress(deps.storage, &self.app_kind, &self.local_id)?.is_some_and(
+                |prog| prog.document_id == self.document_id && prog.reconcile_lost_ops,
+            ),
+        )
+    }
+}
+
 pub(super) fn build_pull_page_request<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     frontier: &DocumentPullFrontier,
+    include_committed_frontier: bool,
 ) -> Result<HttpRequest, SyncError> {
     validate_path_segment(&frontier.document_id, "documentId")?;
     let mut body = Map::new();
     frontier.write_fields_into(&mut body)?;
+    if include_committed_frontier {
+        body.insert("includeCommittedFrontier".to_owned(), Value::Bool(true));
+    }
     body.insert("outgoingUpdates".to_owned(), Value::Array(Vec::new()));
     let path = format!("/documents/{}/sync", frontier.document_id);
     let body_val = Value::Object(body);

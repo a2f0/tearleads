@@ -5,16 +5,20 @@ use loro::{LoroDoc, PeerID};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState,
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
     compact_document_history_cas, get_history_checkpoint, list_history_tail_updates,
+    list_queued_history_updates,
 };
+use tearleads_client::repos::verdicts::record_document_own_peers;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::StringSet;
 use zeroize::Zeroizing;
 
 use crate::crdt::{
     ImportBlobMode, create_document_with_peer_id, decode_base64, encode_base64,
     encode_version_vector, export_full_history_snapshot, get_import_blob_metadata,
-    import_decoded_updates, import_snapshot, merge_version_vectors, satisfies_version_vector,
+    import_decoded_updates, import_snapshot, list_version_vector_spans, merge_version_vectors,
+    satisfies_version_vector,
 };
 
 use super::SyncError;
@@ -40,6 +44,86 @@ impl std::fmt::Debug for ReconstructedDocumentHistory {
             .field("tail_row_count", &self.tail_rows.len())
             .finish()
     }
+}
+
+/// Extracts the canonical sorted decimal `PeerID`s whose counters advanced
+/// between `start_vv` and `end_vv`.
+#[must_use]
+pub(super) fn extract_span_peer_ids(start_vv: &str, end_vv: &str) -> Vec<String> {
+    let Ok(spans) = list_version_vector_spans(start_vv, end_vv) else {
+        return Vec::new();
+    };
+    let mut peers = StringSet::new();
+    for span in spans {
+        if span.end_counter > span.start_counter && span.peer_id.parse::<PeerID>().is_ok() {
+            peers.insert(span.peer_id);
+        }
+    }
+    peers.into_vec()
+}
+
+/// Extracts all canonical sorted decimal `PeerID`s whose counters advance in
+/// one base64-encoded Loro update blob.
+#[must_use]
+pub(super) fn extract_update_peer_ids(update_b64: &str) -> Vec<String> {
+    let Ok(bytes) = decode_base64(update_b64) else {
+        return Vec::new();
+    };
+    let Ok(meta) = get_import_blob_metadata(&bytes) else {
+        return Vec::new();
+    };
+    extract_span_peer_ids(
+        &meta.partial_start_version_vector,
+        &meta.partial_end_version_vector,
+    )
+}
+
+/// Records the `PeerID`s of every queued local/outbox update whose `update_id`
+/// appears in `accepted_ids` into `document_sync_progress.own_peer_ids`.
+pub(super) fn record_accepted_queued_own_peers<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    accepted_ids: &[String],
+) -> Result<(), RepoError> {
+    if accepted_ids.is_empty() {
+        return Ok(());
+    }
+    let mut own_peers = Vec::new();
+    for row in list_queued_history_updates(tx, app_kind, local_id)? {
+        let uid = match &row.state {
+            HistoryUpdateState::QueuedLocal { update_id, .. }
+            | HistoryUpdateState::Outbox { update_id, .. } => update_id,
+            HistoryUpdateState::SettledTail { .. } => continue,
+        };
+        if accepted_ids.iter().any(|id| id == uid) {
+            own_peers.extend(extract_update_peer_ids(&row.update_data));
+        }
+    }
+    record_document_own_peers(tx, app_kind, local_id, document_id, &own_peers)
+}
+
+/// Extracts all canonical sorted decimal `PeerID`s authored locally in
+/// `SettledTail { origin: Local }` history rows.
+#[must_use]
+pub(super) fn extract_local_tail_peer_ids(rows: &[DocumentHistoryUpdate]) -> Vec<String> {
+    let mut peers = StringSet::new();
+    for row in rows {
+        if !matches!(
+            row.state,
+            HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Local,
+                ..
+            }
+        ) {
+            continue;
+        }
+        for peer_id in extract_update_peer_ids(&row.update_data) {
+            peers.insert(peer_id);
+        }
+    }
+    peers.into_vec()
 }
 
 /// Loads `(app_kind, local_id)` from `document_history_checkpoints` and
@@ -125,12 +209,18 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
     };
     let expected_rev = checkpoint.as_ref().map(|c| c.revision.as_str());
     let settled_ids: Vec<&str> = settled_rows.iter().map(|r| r.id.as_str()).collect();
+    let local_tail_peers = extract_local_tail_peer_ids(&settled_rows);
 
     let committed = run_in_savepoint(storage, "compact_deferred_tail", |tx| {
         if !compact_document_history_cas(tx, &new_cp, expected_rev, &settled_ids)? {
             return Ok(false);
         }
         if let Some(mut doc_row) = get_document(tx, app_kind, local_id)? {
+            if let Some(ref doc_id) = doc_row.document_id
+                && !local_tail_peers.is_empty()
+            {
+                record_document_own_peers(tx, app_kind, local_id, doc_id, &local_tail_peers)?;
+            }
             // Preserve the persisted base64 encoding when it already covers
             // `end_vv` so compaction does not churn `snapshot_end_version`
             // across `loro::VersionVector`'s unsorted `FxHashMap` order.
