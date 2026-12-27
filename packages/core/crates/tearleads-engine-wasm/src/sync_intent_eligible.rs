@@ -349,10 +349,10 @@ fn parse_link_set_document_id(url: &str) -> Option<&str> {
     Some(doc_id)
 }
 
-/// Durably persists a pending self-authored content-key marker outside any
-/// rolled-back `run_in_remote_savepoint` before an HTTP `POST /documents/{id}/link`
-/// or `/unlink` with a newly signed rotating bundle leaves the device.
-pub(crate) fn record_link_set_pending_pin_if_posting_request<S: StoragePort + ?Sized>(
+/// Durably records `document.content_key_rewind` outside any rolled-back
+/// `run_in_remote_savepoint` before a rotating `POST /documents/{id}/link` or
+/// `/unlink` leaves the device.
+pub(crate) fn record_link_set_rewind_if_posting_request<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     app_kind: &str,
@@ -374,7 +374,7 @@ pub(crate) fn record_link_set_pending_pin_if_posting_request<S: StoragePort + ?S
     else {
         return Ok(());
     };
-    tearleads_engine::sync::step_projection_checkpoints::record_link_set_pending_pin_for_document(
+    tearleads_engine::sync::step_projection_checkpoints::record_link_set_rewind_for_document(
         storage,
         api_origin,
         app_kind,
@@ -416,41 +416,7 @@ pub(crate) fn record_pre_post_intent_markers<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     record_create_target_if_posting_document(storage, app_kind, work, req)?;
-    record_link_set_pending_pin_if_posting_request(storage, api_origin, app_kind, req, now_iso)
-}
-
-/// Persists keying incidents after a rolled-back `run_in_remote_savepoint`.
-/// Because savepoint rollback discards any incident written inside `tx`,
-/// [`SyncError::ContentKeyEpochPinConflict`] always writes its rich
-/// `document.content_key_epoch` row here instead of a generic operation.
-pub(crate) fn record_rolled_back_keying_incident<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    operation: &str,
-    object_kind: &str,
-    object_id: Option<&str>,
-    err: &SyncError,
-    now_iso: &str,
-) {
-    if let SyncError::ContentKeyEpochPinConflict(conflict) = err {
-        let _ = tearleads_engine::sync::step_projection_checkpoints::record_content_key_epoch_pin_conflict_incident(
-            storage,
-            Some(api_origin),
-            conflict,
-            now_iso,
-        );
-        return;
-    }
-    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        operation,
-        object_kind,
-        object_id,
-        None,
-        err,
-        now_iso,
-    );
+    record_link_set_rewind_if_posting_request(storage, api_origin, app_kind, req, now_iso)
 }
 
 pub(crate) fn record_intent_keying_incident<S: StoragePort + ?Sized>(
@@ -466,8 +432,15 @@ pub(crate) fn record_intent_keying_incident<S: StoragePort + ?Sized>(
         }
         _ => ("container.destination.verify", "container", None),
     };
-    record_rolled_back_keying_incident(
-        storage, api_origin, operation, obj_kind, obj_id, err, now_iso,
+    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        operation,
+        obj_kind,
+        obj_id,
+        None,
+        err,
+        now_iso,
     );
 }
 

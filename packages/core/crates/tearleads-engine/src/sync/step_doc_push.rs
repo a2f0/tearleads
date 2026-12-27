@@ -26,9 +26,7 @@ use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState};
-use super::step_doc_pull_dek::key_pin::{
-    assert_push_bundle_matches_pin, record_pending_self_authored_bundle,
-};
+use super::step_doc_pull_dek::unwrap_current_projection_dek;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 
 /// Explicit state for auditing server content-key epoch rewinds at most once
@@ -188,13 +186,7 @@ pub(super) fn build_stale_heal_push_request<P: StepPorts>(
         Some(healed),
         state.after_409_repair,
     )?;
-    if let Some(ref healed) = meta.healed {
-        record_pending_self_authored_bundle(
-            deps.storage,
-            app_kind,
-            local_id,
-            &healed.response_bundle,
-        )?;
+    if meta.healed.is_some() {
         deps.exec.remove_verified_doc_projection(document_id);
     }
     Ok((req, meta))
@@ -205,53 +197,19 @@ pub(super) struct CheckedCurrentDek {
     pub(super) dek: Zeroizing<[u8; 32]>,
 }
 
-/// Collects container KEKs (when `recollect` is set), verifies that the
-/// server's current content-key bundle does not conflict with any local pin,
-/// and attempts to unwrap the current document DEK.
+/// Collects container KEKs (when `recollect` is set) and attempts to unwrap
+/// the current document DEK.
 pub(super) fn unwrap_checked_current_dek<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
-    app_kind: &str,
-    local_id: &str,
     document_id: &str,
     proj: &Value,
     recollect: bool,
 ) -> Result<Option<CheckedCurrentDek>, SyncError> {
-    if recollect {
-        let collected = collect_document_container_keks(
-            deps.crypto,
-            proj,
-            deps.exec.caller_keys(),
-            deps.exec.known_container_keks(),
-        )?;
-        for (k, v) in collected {
-            let _ = deps.exec.known_container_keks_mut().insert(k, v);
-        }
-    }
-    let bundle = proj
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
-    if let Err(err) = assert_push_bundle_matches_pin(
-        deps.storage,
-        deps.env.api_origin,
-        app_kind,
-        local_id,
-        document_id,
-        proj,
-        deps.env.now_iso,
-    ) {
-        deps.exec.remove_verified_doc_projection(document_id);
-        return Err(err);
-    }
-    let epoch = read_bundle_epoch(proj)?;
-    let comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
-    let dek = unwrap_document_dek_from_targets(
-        document_id,
-        epoch,
-        comm,
-        bundle.get("targets").and_then(Value::as_array),
-        deps.exec.known_container_keks(),
-    )?;
-    Ok(dek.map(|dek| CheckedCurrentDek { epoch, dek }))
+    let current = unwrap_current_projection_dek(deps, document_id, proj, recollect)?;
+    Ok(current.dek.map(|dek| CheckedCurrentDek {
+        epoch: current.epoch,
+        dek,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -270,7 +228,7 @@ pub(super) fn build_current_dek_push_request<P: StepPorts>(
     recollect: bool,
 ) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
     let CheckedCurrentDek { epoch, dek } =
-        unwrap_checked_current_dek(deps, app_kind, local_id, document_id, proj, recollect)?
+        unwrap_checked_current_dek(deps, document_id, proj, recollect)?
             .ok_or_else(|| SyncError::crypto("unable to unwrap current document DEK"))?;
     encrypt_and_build_push_request(
         deps,

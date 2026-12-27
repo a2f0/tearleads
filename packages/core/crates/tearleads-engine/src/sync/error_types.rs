@@ -169,29 +169,3 @@ impl SyncError {
         Self::PeopleUnread(Box::new(people))
     }
 }
-
-/// Server served a different content-key commitment for an epoch this device
-/// already verified and pinned locally (`ContentKeyCommitment.tla`).
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error(
-    "server contentKeyBundle for document {document_id} epoch {epoch} conflicts with pinned key commitment"
-)]
-pub struct ContentKeyEpochPinConflictError {
-    /// Document identifier whose content-key epoch conflicted.
-    pub document_id: String,
-    /// Organization identifier from the verified document projection, if present.
-    pub organization_id: Option<String>,
-    /// Conflicting content-key epoch.
-    pub epoch: u32,
-    /// Hex commitment locally pinned for `epoch`.
-    pub pinned_commitment: String,
-    /// Conflicting hex commitment served by the server for `epoch`.
-    pub server_commitment: String,
-    /// Whether `assert_push_bundle_matches_pin` succeeded in writing the rich
-    /// `document.content_key_epoch` incident to the storage handle it received.
-    /// Callers running inside a savepoint that rolls back on `Err` must use
-    /// `record_rolled_back_keying_incident` (or
-    /// `record_content_key_epoch_pin_conflict_incident`) after rollback rather
-    /// than `record_keying_security_incident`.
-    pub incident_recorded: bool,
-}

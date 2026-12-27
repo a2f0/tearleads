@@ -6,28 +6,29 @@ use tearleads_client::ports::{
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::error::ContentKeyEpochPinConflictError;
 
-use super::{
-    parse_link_set_document_id, record_link_set_pending_pin_if_posting_request,
-    record_rolled_back_keying_incident,
-};
+use super::{parse_link_set_document_id, record_link_set_rewind_if_posting_request};
 use crate::host_bridge::HostStoragePort;
 use crate::remote_tape::{RemoteStepOutcome, run_in_remote_savepoint};
 use crate::tests_remote_auth_ops::setup_sync;
 
-fn seed_doc_with_pin<S: StoragePort>(db: &mut S, doc_id: &str, pin: &Value) {
-    let raw = serde_json::to_string(pin).unwrap();
+fn seed_default_epoch2_pin<S: StoragePort>(db: &mut S) -> Value {
+    let pin = json!({
+        "contentKeyEpoch": 2,
+        "contentKeyCommitment": "a".repeat(64),
+    });
+    let raw = serde_json::to_string(&pin).unwrap();
     let _ = db
         .exec(&SqlQuery {
             sql: r#"INSERT INTO "documents" (
                 app_kind, local_id, document_id, access_epoch, effective_access_level,
                 content_key_bundle, snapshot_end_version, restored_from_backup, updated_at
-            ) VALUES ('documents', 'loc-1', ?1, 1, 'admin', ?2, '', 0, '2026-04-01T00:00:00.000Z')"#
+            ) VALUES ('documents', 'loc-1', 'doc-1', 1, 'admin', ?1, '', 0, '2026-04-01T00:00:00.000Z')"#
                 .to_owned(),
-            bindings: vec![SqlValue::Text(doc_id.to_owned()), SqlValue::Text(raw)],
+            bindings: vec![SqlValue::Text(raw)],
         })
         .unwrap();
+    pin
 }
 
 fn read_pin<S: StoragePort>(db: &mut S) -> Option<Value> {
@@ -70,18 +71,29 @@ fn rotating_unlink_req(url: &str, comm_char: &str) -> HttpRequest {
     )
 }
 
-fn record_pin<S: StoragePort>(
+fn record_rewind<S: StoragePort>(
     db: &mut S,
     req: &HttpRequest,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    record_link_set_pending_pin_if_posting_request(
+    record_link_set_rewind_if_posting_request(
         db,
         "https://api.tearleads.test",
         "documents",
         req,
         now_iso,
     )
+}
+
+struct FailingIncidentStorage<S>(S);
+
+impl<S: StoragePort> StoragePort for FailingIncidentStorage<S> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        if query.sql.contains("INSERT INTO \"security_incidents\"") {
+            return Err(PortError::Io("simulated incident write failure".to_owned()));
+        }
+        self.0.exec(query)
+    }
 }
 
 #[test]
@@ -114,23 +126,15 @@ fn parse_link_set_document_id_handles_queries_and_rejects_non_document_paths() {
     );
 }
 
-fn seed_default_epoch2_pin<S: StoragePort>(db: &mut S) -> Value {
-    let pin = json!({
-        "contentKeyEpoch": 2,
-        "contentKeyCommitment": "a".repeat(64),
-    });
-    seed_doc_with_pin(db, "doc-1", &pin);
-    pin
-}
-
 #[test]
-fn carried_bundle_without_signed_bundle_is_ignored_while_rotating_yield_survives_rollback() {
+fn carried_bundle_is_ignored_while_rotating_yield_audits_rewind_past_savepoint_and_propagates_errors()
+ {
     let (host, _state) = setup_sync(true);
     let mut db = HostStoragePort::new(&host);
     let old_pin = seed_default_epoch2_pin(&mut db);
 
     // 1) A carried (non-rotating) link bundle without `signedBundle` must NOT
-    //    record a pending marker or rewind incident.
+    //    record a rewind incident here.
     let carried_req = post_req(
         "https://api.tearleads.test/documents/doc-1/link?x=1",
         &json!({
@@ -140,15 +144,13 @@ fn carried_bundle_without_signed_bundle_is_ignored_while_rotating_yield_survives
             }
         }),
     );
-    record_pin(&mut db, &carried_req, "2026-04-01T00:11:00.000Z").unwrap();
+    record_rewind(&mut db, &carried_req, "2026-04-01T00:11:00.000Z").unwrap();
     assert_eq!(read_pin(&mut db), Some(old_pin.clone()));
     assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 0);
 
-    // 2) Simulate a remote-workflow tape step (e.g. ContainerDeletePurge unlink)
-    //    yielding POST /documents/doc-1/unlink inside `run_in_remote_savepoint`:
-    //    savepoint rollback discards inner writes, then outside the savepoint
-    //    `record_link_set_pending_pin_if_posting_request` durably persists BOTH
-    //    the pending self-authored marker and the `document.content_key_rewind` incident.
+    // 2) Rotating yield inside `run_in_remote_savepoint` rolls back inner writes;
+    //    `record_link_set_rewind_if_posting_request` durably persists the rewind
+    //    evidence outside the rolled-back savepoint.
     let rotating_req = rotating_unlink_req(
         "https://api.tearleads.test/documents/doc-1/unlink?source=delete",
         "b",
@@ -162,14 +164,9 @@ fn carried_bundle_without_signed_bundle_is_ignored_while_rotating_yield_survives
         RemoteStepOutcome::Yield(rotating_req.clone())
     });
     assert!(matches!(outcome, RemoteStepOutcome::Yield(_)));
-    assert_eq!(read_pin(&mut db), Some(old_pin.clone()));
+    assert_eq!(read_pin(&mut db), Some(old_pin));
 
-    record_pin(&mut db, &rotating_req, "2026-04-01T00:12:00.000Z").unwrap();
-    let updated = read_pin(&mut db).unwrap();
-    let pending = updated["_pendingSelfAuthored"].as_array().unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0]["contentKeyEpoch"], 2);
-    assert_eq!(pending[0]["contentKeyCommitment"], "b".repeat(64));
+    record_rewind(&mut db, &rotating_req, "2026-04-01T00:12:00.000Z").unwrap();
     let incidents = list_security_incidents(&mut db, 10).unwrap();
     assert_eq!(incidents.len(), 1);
     assert_eq!(incidents[0].code, "rollback");
@@ -180,85 +177,15 @@ fn carried_bundle_without_signed_bundle_is_ignored_while_rotating_yield_survives
     assert_eq!(evidence["serverContentKeyEpoch"], "1");
     assert_eq!(evidence["serverContentKeyCommitment"], "1".repeat(64));
 
-    // 3) A retry yield for the same rewound epoch appends its commitment without
-    //    emitting a duplicate `document.content_key_rewind` incident.
+    // 3) Retry yield for the same rewound epoch deduplicates to 1 incident row.
     let retry_req = rotating_unlink_req("https://api.tearleads.test/documents/doc-1/unlink", "e");
-    record_pin(&mut db, &retry_req, "2026-04-01T00:12:30.000Z").unwrap();
-    let updated_retry = read_pin(&mut db).unwrap();
-    assert_eq!(
-        updated_retry["_pendingSelfAuthored"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 1);
-}
+    record_rewind(&mut db, &retry_req, "2026-04-01T00:12:30.000Z").unwrap();
+    let after_retry = list_security_incidents(&mut db, 10).unwrap();
+    assert_eq!(after_retry.len(), 1);
+    assert_eq!(after_retry[0].occurrence_count, 2);
 
-struct FailingSqlStorage<S> {
-    inner: S,
-    fail_substring: &'static str,
-}
-
-impl<S: StoragePort> StoragePort for FailingSqlStorage<S> {
-    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
-        if query.sql.contains(self.fail_substring) {
-            return Err(PortError::Io("simulated storage failure".to_owned()));
-        }
-        self.inner.exec(query)
-    }
-}
-
-#[test]
-fn pending_pin_write_failure_propagates_and_rolled_back_conflict_records_rich_incident() {
-    let (host, _state) = setup_sync(true);
-    let mut db = HostStoragePort::new(&host);
-    let old_pin = seed_default_epoch2_pin(&mut db);
-
-    let conflict_err =
-        SyncError::ContentKeyEpochPinConflict(Box::new(ContentKeyEpochPinConflictError {
-            document_id: "doc-1".to_owned(),
-            organization_id: Some("org-1".to_owned()),
-            epoch: 2,
-            pinned_commitment: "a".repeat(64),
-            server_commitment: "c".repeat(64),
-            incident_recorded: true,
-        }));
-    record_rolled_back_keying_incident(
-        &mut db,
-        "https://api.tearleads.test",
-        "container.delete",
-        "principal",
-        None,
-        &conflict_err,
-        "2026-04-01T00:13:00.000Z",
-    );
-    let incidents = list_security_incidents(&mut db, 10).unwrap();
-    assert_eq!(incidents.len(), 1);
-    assert_eq!(incidents[0].code, "key_epoch_reuse");
-    assert_eq!(incidents[0].operation, "document.content_key_epoch");
-    assert_eq!(incidents[0].object_id.as_deref(), Some("doc-1"));
-
-    let mut failing_incident = FailingSqlStorage {
-        inner: db,
-        fail_substring: "INSERT INTO \"security_incidents\"",
-    };
-    let rotating_req =
-        rotating_unlink_req("https://api.tearleads.test/documents/doc-1/unlink", "d");
-    let incident_err = record_pin(
-        &mut failing_incident,
-        &rotating_req,
-        "2026-04-01T00:13:30.000Z",
-    )
-    .unwrap_err();
-    assert!(matches!(incident_err, SyncError::Repo(_)));
-    // Savepoint rolled back the marker write when the incident append failed.
-    assert_eq!(read_pin(&mut failing_incident.inner), Some(old_pin));
-
-    let mut failing = FailingSqlStorage {
-        inner: failing_incident.inner,
-        fail_substring: "UPDATE \"documents\" SET content_key_bundle",
-    };
-    let err = record_pin(&mut failing, &rotating_req, "2026-04-01T00:14:00.000Z").unwrap_err();
-    assert!(matches!(err, SyncError::Port(_)));
+    // 4) Storage errors while persisting the rewind incident propagate cleanly.
+    let mut failing = FailingIncidentStorage(db);
+    let err = record_rewind(&mut failing, &retry_req, "2026-04-01T00:13:00.000Z").unwrap_err();
+    assert!(matches!(err, SyncError::Repo(_)));
 }

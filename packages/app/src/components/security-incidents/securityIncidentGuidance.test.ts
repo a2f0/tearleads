@@ -191,35 +191,16 @@ test("a repair of the server is not said to help against wrong keys", () => {
   expect(steps).toEqual([...steps].sort((left, right) => left - right));
 });
 
-test("content-key epoch conflicts ask to restore while content-key rewinds recover forward", () => {
-  const cases = [
-    {
-      incident: {
-        code: "key_epoch_reuse" as const,
-        objectKind: "document" as const,
-        operation: "document.content_key_epoch",
-      },
-      recovery: "restore" as const,
-      startsOver: true,
-      title: "Conflicting document key",
-    },
-    {
-      incident: {
-        code: "rollback" as const,
-        objectKind: "document" as const,
-        operation: "document.content_key_rewind",
-      },
-      recovery: "recovered" as const,
-      startsOver: false,
-      title: "Document key epoch rewound",
-    },
-  ];
-  for (const { incident, recovery, startsOver, title } of cases) {
-    const guidance = getSecurityIncidentGuidance(incident);
-    expect(guidance.title).toBe(title);
-    expect(guidance.recovery).toBe(recovery);
-    expect(securityIncidentsStartOver(recovery, [incident])).toBe(startsOver);
-  }
+test("content-key rewinds recover forward without asking to start over", () => {
+  const incident = {
+    code: "rollback" as const,
+    objectKind: "document" as const,
+    operation: "document.content_key_rewind",
+  };
+  const guidance = getSecurityIncidentGuidance(incident);
+  expect(guidance.title).toBe("Document key epoch rewound");
+  expect(guidance.recovery).toBe("recovered");
+  expect(securityIncidentsStartOver("recovered", [incident])).toBe(false);
   expect(getSecurityIncidentRecoveryGuidance("recovered").title).toBe(
     "Server key epoch went backwards",
   );
@@ -227,7 +208,7 @@ test("content-key epoch conflicts ask to restore while content-key rewinds recov
     getSecurityIncidentRecoveryGuidance("recovered").description,
   ).not.toContain("backup file");
   expect(
-    listSecurityIncidentRecoveries(cases.map((c) => c.incident).reverse()),
+    listSecurityIncidentRecoveries([incident, { code: "rollback", operation }]),
   ).toEqual(["restore", "recovered"]);
 });
 

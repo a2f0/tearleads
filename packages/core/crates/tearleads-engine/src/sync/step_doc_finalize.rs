@@ -23,8 +23,7 @@ use super::step_doc::{
 };
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_pull_dek::key_pin::{
-    audit_pinned_content_key_rewind, cached_projection_needs_live_pin_check,
-    reconcile_pending_self_authored_bundle, record_content_key_rewind_incident,
+    audit_pinned_content_key_rewind, cached_projection_lags_pin, record_content_key_rewind_incident,
 };
 use super::step_doc_purge::is_authoritative_doc_not_found;
 use super::step_doc_push::RewindAuditState;
@@ -46,12 +45,6 @@ impl DocumentSyncStepMachine {
             return Ok(());
         }
         let proj = self.current_projection()?;
-        let _ = reconcile_pending_self_authored_bundle(
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            proj,
-        )?;
         audit_pinned_content_key_rewind(
             deps.storage,
             deps.env.api_origin,
@@ -66,8 +59,8 @@ impl DocumentSyncStepMachine {
     }
 
     /// Returns `true` when a held projection must be discarded in favor of a
-    /// live fetch (place refresh needed, or cached projection lags/conflicts
-    /// with the persisted content-key pin).
+    /// live fetch (place refresh needed, or cached projection lags behind the
+    /// persisted content-key epoch).
     pub(super) fn should_drop_held_projection<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -86,12 +79,7 @@ impl DocumentSyncStepMachine {
             proj,
         )?;
         let pin_stale = !from_prefetch
-            && cached_projection_needs_live_pin_check(
-                deps.storage,
-                &self.app_kind,
-                &self.local_id,
-                proj,
-            )?;
+            && cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, proj)?;
         if place_stale || pin_stale {
             if !from_prefetch {
                 deps.exec.remove_verified_doc_projection(&self.document_id);
@@ -299,12 +287,7 @@ impl DocumentSyncStepMachine {
             &self.document_id,
             proj,
         )?;
-        if cached_projection_needs_live_pin_check(
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            proj,
-        )? {
+        if cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, proj)? {
             deps.exec.remove_verified_doc_projection(&self.document_id);
         } else {
             deps.exec

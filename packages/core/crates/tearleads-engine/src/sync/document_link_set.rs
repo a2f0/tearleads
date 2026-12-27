@@ -11,8 +11,7 @@ pub(in crate::sync) mod submit;
 
 use self::attachments::LinkedAttachments;
 use self::submit::{
-    check_link_set_pin_before_submit, post_and_commit_link_set, reconcile_link_set_pin,
-    sign_link_set_event,
+    check_link_set_pin_before_submit, post_and_commit_link_set, sign_link_set_event,
 };
 use super::SyncError;
 use super::document_link_set_authority::{Evidence, assert_link_set_author_access};
@@ -283,9 +282,6 @@ where
         )?;
         let parsed = parse_doc_link_state(&doc_proj)?;
         let app_kind = ports.exec.default_app_kind().to_owned();
-        if !doc_from_cache {
-            reconcile_link_set_pin(ports.storage, &app_kind, document_id, &doc_proj)?;
-        }
         if !change.is_wanted_for(ports.storage, ports.client.requests_sent(), &doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
         }
@@ -426,12 +422,7 @@ where
             Ok(None)
         }
         Err(err)
-            if matches!(
-                err,
-                SyncError::Crypto(_)
-                    | SyncError::Keying(_)
-                    | SyncError::ContentKeyEpochPinConflict(_)
-            ) && t.doc_from_cache =>
+            if matches!(err, SyncError::Crypto(_) | SyncError::Keying(_)) && t.doc_from_cache =>
         {
             attempts.read_again(ports.exec);
             Ok(None)

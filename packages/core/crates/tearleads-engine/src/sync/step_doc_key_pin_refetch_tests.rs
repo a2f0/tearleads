@@ -1,4 +1,7 @@
-use tearleads_client::ports::{HttpHeader, HttpResponse, PortError, SqlQuery, SqlQueryResult};
+use serde_json::{Value, json};
+use tearleads_client::ports::{
+    HttpHeader, HttpResponse, PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort,
+};
 use tearleads_client::repos::incidents::list_security_incidents;
 
 use crate::sync::SyncError;
@@ -22,6 +25,17 @@ const REF_ORG_ID: &str = "11111111-2222-4333-8444-555555555555";
 const REF_USER_ID: &str = "44444444-5555-4666-8777-888888888888";
 const REF_DEV_ID: &str = "55555555-6666-4777-8888-999999999999";
 const REF_DOC_ID: &str = "33333333-4444-4555-8666-777777777777";
+
+struct FailIncidentInsert<S>(S);
+
+impl<S: StoragePort> StoragePort for FailIncidentInsert<S> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        if query.sql.contains("INSERT INTO \"security_incidents\"") {
+            return Err(PortError::Io("simulated incident write failure".to_owned()));
+        }
+        self.0.exec(query)
+    }
+}
 
 fn json_ok_http(body: &Value) -> HttpResponse {
     HttpResponse {
@@ -69,17 +83,6 @@ fn signed_epoch1_doc_fixture() -> (crate::sync::executor::DefaultSyncLaneExecuto
     .unwrap();
     let cached_epoch2 = doc_projection_with_bundle(&bundle_json(2, "a"));
     (exec, cached_epoch2, seq.current_doc_batch)
-}
-
-struct FailIncidentInsert<S>(S);
-
-impl<S: StoragePort> StoragePort for FailIncidentInsert<S> {
-    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
-        if query.sql.contains("INSERT INTO \"security_incidents\"") {
-            return Err(PortError::Io("simulated incident write failure".to_owned()));
-        }
-        self.0.exec(query)
-    }
 }
 
 #[test]
@@ -222,67 +225,52 @@ fn cached_pass_audits_live_epoch1_refetch_in_stale_pull() {
 }
 
 #[test]
-fn predecessor_bridge_conflict_blocks_higher_epoch_and_incident_failure_keeps_pending_audit() {
-    let dir = TempTestDir::new("key-pin-bridge-and-err");
+fn after_409_repair_dedupes_with_link_set_rewind_and_write_error_preserves_pending() {
+    let dir = TempTestDir::new("key-pin-409-and-err");
     let mut db = open_chacha_db(&dir, "pin.db", 0x54);
-    let pinned2 = bundle_json(2, "a");
-    seed_doc_row(&mut db, "loc-1", Some(&pinned2));
+    seed_doc_row(&mut db, "loc-1", Some(&bundle_json(2, "a")));
 
-    // Epoch-3 bundle bridging from a DIFFERENT epoch-2 commitment (`b`) must be
-    // rejected as `key_epoch_reuse` and must not overwrite the local epoch-2 pin.
-    let forked_ep3 = json!({
-        "contentKeyEpoch": 3,
-        "contentKeyCommitment": "c".repeat(64),
-        "predecessorBridge": {
-            "predecessorEpoch": 2,
-            "predecessorCommitment": "b".repeat(64),
-        },
+    let mut exec = make_test_exec();
+    let mut machine = DocumentSyncStepMachine::new("documents", "loc-1", "doc-1");
+    machine.doc_projection = Some(doc_projection_with_bundle(&bundle_json(1, "1")));
+    machine.budget.rewind_audit.note_live_projection();
+    let _ = with_step_deps(&mut exec, &mut db, |deps| {
+        machine
+            .enter_push_or_pull_pass(deps, PassEntry::After409Repair)
+            .unwrap()
     });
-    assert!(
-        !persist_content_key_bundle_if_newer(&mut db, "documents", "loc-1", &forked_ep3).unwrap()
-    );
-    assert_eq!(
-        load_pinned_content_key_bundle(&mut db, "documents", "loc-1").unwrap(),
-        Some(pinned2)
-    );
-    let err = assert_push_bundle_matches_pin(
-        &mut db,
-        "https://api.tearleads.test",
-        "documents",
-        "loc-1",
-        "doc-1",
-        &doc_projection_with_bundle(&forked_ep3),
-        "2026-04-01T00:10:00.000Z",
-    )
-    .unwrap_err();
-    assert!(matches!(err, SyncError::ContentKeyEpochPinConflict(ref c) if c.epoch == 2));
+    assert!(matches!(machine.phase, DocSyncPhase::DrainPull { .. }));
+    assert_eq!(machine.budget.rewind_audit, RewindAuditState::Audited);
+    assert_single_rewind_incident(&mut db);
 
-    // Honest epoch-3 bundle bridging from pinned `(2, a)` succeeds and advances pin.
-    let honest_ep3 = json!({
-        "contentKeyEpoch": 3,
+    // Following up with a rotating link-set yield matches the exact evidence-hash
+    // incident ID and deduplicates to 1 row (`occurrence_count == 2`).
+    let rotating_bundle = json!({
+        "contentKeyEpoch": 2,
         "contentKeyCommitment": "d".repeat(64),
         "predecessorBridge": {
-            "predecessorEpoch": 2,
-            "predecessorCommitment": "a".repeat(64),
+            "predecessorEpoch": 1,
+            "predecessorCommitment": "1".repeat(64),
         },
+        "signedBundle": { "organizationId": "org-1" },
     });
-    assert_push_bundle_matches_pin(
+    crate::sync::document_link_set::submit::record_link_set_rewind_for_document(
         &mut db,
         "https://api.tearleads.test",
         "documents",
-        "loc-1",
         "doc-1",
-        &doc_projection_with_bundle(&honest_ep3),
-        "2026-04-01T00:10:01.000Z",
+        &rotating_bundle,
+        "2026-04-01T00:10:02.000Z",
     )
     .unwrap();
-    assert!(
-        persist_content_key_bundle_if_newer(&mut db, "documents", "loc-1", &honest_ep3).unwrap()
-    );
+    let deduped = list_security_incidents(&mut db, 10).unwrap();
+    assert_eq!(deduped.len(), 1);
+    assert_eq!(deduped[0].occurrence_count, 2);
+    let ev: Value = serde_json::from_str(&deduped[0].evidence_hashes_json).unwrap();
+    assert_eq!(ev["serverContentKeyCommitment"], "1".repeat(64));
 
     // Failed rewind-incident write propagates and leaves `PendingLiveAudit` intact.
     let mut failing_db = FailIncidentInsert(db);
-    let mut exec = make_test_exec();
     let mut held_citations = crate::sync::projections_citations::HeldProjectionCitations::default();
     let crypto = crate::blobs::PureRustBulkCrypto;
     let mut rng = TestRng(11);

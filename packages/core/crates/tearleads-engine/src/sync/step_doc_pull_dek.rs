@@ -10,11 +10,7 @@ pub(super) mod key_pin;
 
 use crate::materializer::DocumentMaterializationInput;
 
-use self::key_pin::{
-    persist_content_key_bundle_if_newer, read_bundle_epoch_u32,
-    reconcile_pending_self_authored_bundle, record_content_key_epoch_reuse_incident,
-    resolve_effective_pull_bundle,
-};
+use self::key_pin::persist_content_key_bundle_if_current_or_newer;
 
 use super::containers::container_roles::{names_another_document, require_signed_name};
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -26,6 +22,7 @@ use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use super::executor_authz::build_document_write_authorizations_for_updates;
 use super::executor_doc_adopt_move::folder_shown_after_read;
 use super::executor_doc_pull::draw_new_row_salt;
+use super::executor_doc_purge::read_bundle_epoch;
 use super::executor_keys::open_bundle_sealed_dek_keyring;
 use super::held_people::HeldPeople;
 use super::projections::recover_document_dek_epochs;
@@ -126,10 +123,54 @@ pub(super) fn ensure_verified_document_placeholder_projection<S: StoragePort + ?
     Ok(true)
 }
 
+pub(super) struct CurrentProjectionDek<'a> {
+    pub(super) bundle: &'a Value,
+    pub(super) epoch: u32,
+    pub(super) commitment: &'a str,
+    pub(super) dek: Option<Zeroizing<[u8; 32]>>,
+}
+
+/// Collects container KEKs (when `recollect` is set) and attempts to unwrap
+/// the current document DEK from a verified projection's `contentKeyBundle`.
+pub(super) fn unwrap_current_projection_dek<'a, P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    document_id: &str,
+    doc_projection: &'a Value,
+    recollect: bool,
+) -> Result<CurrentProjectionDek<'a>, SyncError> {
+    if recollect {
+        let collected = collect_document_container_keks(
+            deps.crypto,
+            doc_projection,
+            deps.exec.caller_keys(),
+            deps.exec.known_container_keks(),
+        )?;
+        for (k, v) in collected {
+            let _ = deps.exec.known_container_keks_mut().insert(k, v);
+        }
+    }
+    let bundle = doc_projection
+        .get("contentKeyBundle")
+        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
+    let epoch = read_bundle_epoch(doc_projection)?;
+    let commitment = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
+    let dek = unwrap_document_dek_from_targets(
+        document_id,
+        epoch,
+        commitment,
+        bundle.get("targets").and_then(Value::as_array),
+        deps.exec.known_container_keks(),
+    )?;
+    Ok(CurrentProjectionDek {
+        bundle,
+        epoch,
+        commitment,
+        dek,
+    })
+}
+
 pub(super) fn begin_dek_recovery<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
-    app_kind: &str,
-    local_id: &str,
     document_id: &str,
     doc_projection: &Value,
     page: PullPageContext,
@@ -142,86 +183,12 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
         &page.held,
         extra_held,
     )?;
-    let collected = collect_document_container_keks(
-        deps.crypto,
-        doc_projection,
-        deps.exec.caller_keys(),
-        deps.exec.known_container_keks(),
-    )?;
-    for (k, v) in collected {
-        let _ = deps.exec.known_container_keks_mut().insert(k, v);
-    }
-    let server_bundle = doc_projection
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
-    let current_epoch = u32::try_from(
-        server_bundle
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::protocol("bundle missing contentKeyEpoch"))?,
-    )
-    .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
-    let server_comm = req_field(server_bundle, "contentKeyCommitment", "contentKeyBundle")?;
-    // Keep read-only history verification (`extra_held.is_some()`) free of
-    // SQLite writes while promoting self-authored pending rotations on live sync.
-    if extra_held.is_none() {
-        let _ = reconcile_pending_self_authored_bundle(
-            deps.storage,
-            app_kind,
-            local_id,
-            doc_projection,
-        )?;
-    }
-    let (effective_bundle, current_comm, reuse_conflict) = resolve_effective_pull_bundle(
-        deps.storage,
-        app_kind,
-        local_id,
-        server_bundle,
-        current_epoch,
-        server_comm,
-    )?;
-    // Keep read-only history verification (`extra_held.is_some()`) free of
-    // SQLite writes while auditing conflicting epoch commitments on live sync.
-    if let Some(conflict) = reuse_conflict {
-        let incident_recorded = if extra_held.is_none() {
-            record_content_key_epoch_reuse_incident(
-                deps.storage,
-                deps.env.api_origin,
-                document_id,
-                doc_projection,
-                &conflict,
-                deps.env.now_iso,
-            )
-        } else {
-            false
-        };
-        if read_bundle_epoch_u32(&effective_bundle) != Some(current_epoch) {
-            deps.exec.remove_verified_doc_projection(document_id);
-            return Err(SyncError::ContentKeyEpochPinConflict(Box::new(
-                super::error::ContentKeyEpochPinConflictError {
-                    document_id: document_id.to_owned(),
-                    organization_id: extract_doc_org_id(doc_projection).ok(),
-                    epoch: read_bundle_epoch_u32(&effective_bundle).unwrap_or(current_epoch),
-                    pinned_commitment: conflict.pinned_commitment,
-                    server_commitment: conflict.server_commitment,
-                    incident_recorded,
-                },
-            )));
-        }
-    }
-    let current_dek = unwrap_document_dek_from_targets(
-        document_id,
-        current_epoch,
-        &current_comm,
-        effective_bundle.get("targets").and_then(Value::as_array),
-        deps.exec.known_container_keks(),
-    )?;
+    let current = unwrap_current_projection_dek(deps, document_id, doc_projection, true)?;
     let state = DekRecoveryState {
         page,
-        current_epoch,
-        current_comm,
-        current_dek,
+        current_epoch: current.epoch,
+        current_comm: current.commitment.to_owned(),
+        current_dek: current.dek,
         by_epoch: EpochSecretMap::new(),
         hydrated_kek_logs: false,
         kek_log_err: None,
@@ -229,13 +196,11 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     if state.current_dek.is_none() {
         return Ok(DekRecoveryNeed::NeedCurrentKekLogs(Box::new(state)));
     }
-    finish_inline_dek_check(deps, document_id, &effective_bundle, state)
+    finish_inline_dek_check(deps, document_id, current.bundle, state)
 }
 
 pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
-    app_kind: &str,
-    local_id: &str,
     document_id: &str,
     doc_projection: &Value,
     mut state: DekRecoveryState,
@@ -243,20 +208,11 @@ pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
     let server_bundle = doc_projection
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
-    let server_comm = req_field(server_bundle, "contentKeyCommitment", "contentKeyBundle")?;
-    let (effective_bundle, _, _) = resolve_effective_pull_bundle(
-        deps.storage,
-        app_kind,
-        local_id,
-        server_bundle,
-        state.current_epoch,
-        server_comm,
-    )?;
     state.current_dek = unwrap_document_dek_from_targets(
         document_id,
         state.current_epoch,
         &state.current_comm,
-        effective_bundle.get("targets").and_then(Value::as_array),
+        server_bundle.get("targets").and_then(Value::as_array),
         deps.exec.known_container_keks(),
     )?;
     if state.current_dek.is_none() {
@@ -268,7 +224,7 @@ pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
             state.current_epoch
         )));
     }
-    finish_inline_dek_check(deps, document_id, &effective_bundle, state)
+    finish_inline_dek_check(deps, document_id, server_bundle, state)
 }
 
 fn finish_inline_dek_check<P: StepPorts>(
@@ -426,12 +382,11 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     )?;
     drop(writer_public_keys);
     page.held.store_vouched(deps, &vouched)?;
-    if !applied.accepted_update_ids.is_empty()
-        && let Some(bundle) = doc_projection.get("contentKeyBundle")
-        && persist_content_key_bundle_if_newer(deps.storage, app_kind, local_id, bundle)?
+    if let Some(bundle) = doc_projection.get("contentKeyBundle")
+        && persist_content_key_bundle_if_current_or_newer(deps.storage, app_kind, local_id, bundle)?
     {
-        // Evict any lower-epoch cached projection so an interrupted multi-page
-        // pull never leaves an older cached epoch behind the persisted pin.
+        // Evict any stale cached projection so follow-up writes pick up the
+        // newly verified epoch or post-restore replacement key.
         deps.exec.remove_verified_doc_projection(document_id);
     }
     deps.exec.stats_mut().incr_pull_page();

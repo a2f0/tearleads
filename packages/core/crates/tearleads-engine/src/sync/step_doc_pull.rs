@@ -310,8 +310,6 @@ impl DrainPullPagesStep {
                     page.held.extend(warmup.take_held());
                     let need = begin_dek_recovery(
                         deps,
-                        &self.app_kind,
-                        &self.local_id,
                         &self.document_id,
                         &self.doc_projection,
                         *page,

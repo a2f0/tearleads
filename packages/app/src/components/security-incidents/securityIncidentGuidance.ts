@@ -143,10 +143,6 @@ const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
         "False deletion refused",
         "The server says that this folder was deleted, but its proof is not valid. This device did not accept it, so the change that it was making to a group was not made.",
       ),
-      "document.content_key_epoch": restoreRequired(
-        "Conflicting document key",
-        "The server presented a different content key for a key epoch this device had already verified, as happens if the server was restored after a key rotation or tampered with. This device keeps its verified copy and will not accept updates encrypted under the replacement key.",
-      ),
       "document.content_key_rewind": recoveredForward(
         "Document key epoch rewound",
         "The server served an older content-key epoch for this document than this device had seen, as happens after a database restore. Active writers re-encrypt the document under the current folder keys and keep syncing; confirm with whoever runs the server whether a restore happened, or report possible tampering.",

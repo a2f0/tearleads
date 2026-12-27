@@ -13,7 +13,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::containers::container_roles::confirm_signed_container;
-pub use super::document_link_set::submit::record_link_set_pending_pin_for_document;
+pub use super::document_link_set::submit::record_link_set_rewind_for_document;
 use super::document_stale_heal_support::req_field;
 use super::mutations::projection_signers::Signatures;
 use super::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
@@ -24,7 +24,6 @@ use super::served_organization::{
     hold_to_known_organization, hold_to_known_organization_for, incident_subject,
     settle_false_records,
 };
-pub use super::step_doc_pull_dek::key_pin::record_content_key_epoch_pin_conflict_incident;
 use super::step_projection::ProjectionTarget;
 use super::{SyncError, WriterKeyMap};
 use lineage::advance_checked_checkpoint;
@@ -412,9 +411,6 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
             KeyingRefusalKind::Verification(code) => Some(code.as_str()),
             _ => Some("invalid_shape"),
         },
-        SyncError::ContentKeyEpochPinConflict(_) => {
-            Some(KeyingVerificationCode::KeyEpochReuse.as_str())
-        }
         SyncError::Repo(RepoError::FalseGroupPolicy(_)) => {
             Some(KeyingVerificationCode::Unauthorized.as_str())
         }
@@ -435,17 +431,6 @@ pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     err: &SyncError,
     now_iso: &str,
 ) {
-    if let SyncError::ContentKeyEpochPinConflict(conflict) = err {
-        if !conflict.incident_recorded {
-            let _ = record_content_key_epoch_pin_conflict_incident(
-                storage,
-                trust_domain,
-                conflict,
-                now_iso,
-            );
-        }
-        return;
-    }
     let Some(code) = keying_incident_code(err) else {
         return;
     };

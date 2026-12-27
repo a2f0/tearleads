@@ -24,9 +24,7 @@ use super::step_doc::{
 };
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
-use super::step_doc_pull_dek::key_pin::{
-    assert_push_bundle_matches_pin, persist_healed_content_key_bundle,
-};
+use super::step_doc_pull_dek::key_pin::persist_healed_content_key_bundle;
 use super::step_doc_push::{
     PendingPushMeta, PushPassContext, build_stale_heal_push_request, init_stale_heal_state,
     settle_push_http_response, unwrap_checked_current_dek,
@@ -145,18 +143,6 @@ impl DocumentSyncStepMachine {
             queued,
             after_409_repair,
         };
-        if let Err(err) = assert_push_bundle_matches_pin(
-            deps.storage,
-            deps.env.api_origin,
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            &proj,
-            deps.env.now_iso,
-        ) {
-            deps.exec.remove_verified_doc_projection(&self.document_id);
-            return Err(err);
-        }
         if is_content_key_bundle_stale(&proj)? {
             self.enter_stale_heal_push(deps, proj, pass)
         } else {
@@ -170,14 +156,7 @@ impl DocumentSyncStepMachine {
         proj: Value,
         pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let dek = unwrap_checked_current_dek(
-            deps,
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            &proj,
-            true,
-        )?;
+        let dek = unwrap_checked_current_dek(deps, &self.document_id, &proj, true)?;
         if dek.is_none() {
             self.phase = DocSyncPhase::HydratePushKeks(Box::new(HydratePushKeksState {
                 base_frontier: pass.base_frontier,

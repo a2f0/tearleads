@@ -213,28 +213,22 @@ test("a restarted writer audits a restore-dropped DEK rotation and converges wit
 }, 120_000);
 
 // If a second device already pulled the restore-dropped epoch-2 edit before
-// the restore, its persisted state still pins the dropped epoch-2 content-key
-// commitment (`ContentKeyCommitment.tla`). Once the writer re-heals epoch 2
-// with a newly minted DEK, that peer refuses updates encrypted under the
-// replacement key AND records a typed `key_epoch_reuse`
-// (`document.content_key_epoch`) security incident so the user/operator sees
-// why the device is stranded instead of failing silently.
-test("a peer that already pulled a restore-dropped epoch-2 edit refuses re-minted epoch-2 updates and records key_epoch_reuse", async () => {
+// the restore, and the writer then re-heals epoch 2 with a new validly
+// writer-signed `SignedDocumentContentKeyBundle` (`#4140`), that peer verifies
+// the writer's authority on the replacement bundle, refreshes its local epoch-2
+// key, pulls the re-healed updates, and converges cleanly without quarantine or
+// false security incidents.
+test("a peer that already pulled a restore-dropped epoch-2 edit refreshes to the re-healed writer-signed key and converges", async () => {
   world = await World.create();
   const {
     alice,
     document,
     aliceDevice,
     peer: aliceSecond,
-    repairedEpoch2Backup,
-  } = await setupRestoredDekRotationWithPeer(world, {
-    snapshotAfterPeerPull: true,
-  });
-  if (!repairedEpoch2Backup) {
-    throw new Error("Expected epoch-2 snapshot");
-  }
+  } = await setupRestoredDekRotationWithPeer(world);
 
-  // Alice edits again, re-healing epoch 2 with a fresh DEK and relaying the lost edit.
+  // Alice edits again, re-healing epoch 2 with a fresh writer-signed DEK and
+  // relaying the lost edit while auditing the server epoch rewind.
   await world.editDocument(
     alice,
     document,
@@ -245,48 +239,31 @@ test("a peer that already pulled a restore-dropped epoch-2 edit refuses re-minte
   expect(await readText(freshAlice, world.documentRef(document))).toBe(
     "seed\nrekeyed lost\nafter restore\n",
   );
+  // The peer that held the dropped epoch-2 key accepts the writer-signed
+  // replacement bundle and converges with zero security incidents.
   expect(await readText(aliceSecond, world.documentRef(document))).toBe(
-    "seed\nrekeyed lost\n",
+    "seed\nrekeyed lost\nafter restore\n",
   );
-  expect(incidentCodes(aliceSecond)).toEqual([
-    "key_epoch_reuse document.content_key_epoch",
-  ]);
+  expect(incidentCodes(aliceSecond)).toEqual([]);
   expect(incidentCodes(aliceDevice)).toEqual([
     "rollback document.content_key_rewind",
   ]);
   expect(incidentCodes(freshAlice)).toEqual([]);
 
-  // Local edits on the quarantined peer stay local rather than encrypting and
-  // pushing under the conflicting replacement key, and MUST NOT append a
-  // duplicate generic `key_epoch_reuse document.sync` incident.
-  await expect(
-    world.editDocument(
-      alice,
-      document,
-      "seed\nrekeyed lost\npeer local edit\n",
-      aliceSecond,
-    ),
-  ).rejects.toThrow(/conflicts with pinned key commitment|key_epoch_reuse/i);
-  expect(await readText(freshAlice, world.documentRef(document))).toBe(
-    "seed\nrekeyed lost\nafter restore\n",
-  );
-  expect(incidentCodes(aliceSecond)).toEqual([
-    "key_epoch_reuse document.content_key_epoch",
-  ]);
-
-  // If the server is repaired back to the pinned epoch-2 state, the peer
-  // unblocks on its next edit without requiring a restart.
-  await restoreDatabase(repairedEpoch2Backup);
+  // Follow-up edits from the refreshed peer land cleanly and converge everywhere.
   await world.editDocument(
     alice,
     document,
-    "seed\nrekeyed lost\npeer repaired edit\n",
+    "seed\nrekeyed lost\nafter restore\nsecond device\n",
     aliceSecond,
   );
-  const repairedReader = await world.newDevice(alice);
-  expect(await readText(repairedReader, world.documentRef(document))).toBe(
-    "seed\nrekeyed lost\npeer repaired edit\n",
+  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nafter restore\nsecond device\n",
   );
+  expect(await readText(aliceDevice, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nafter restore\nsecond device\n",
+  );
+  expect(incidentCodes(aliceSecond)).toEqual([]);
 }, 120_000);
 
 // When a post-restore stale-heal push commits `1 -> 2'` on the server but the

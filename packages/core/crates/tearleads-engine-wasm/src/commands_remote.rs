@@ -373,15 +373,13 @@ impl WasmSyncRuntime {
     ) -> Option<Value> {
         let mut storage = HostStoragePort::new(host);
         let cfg = self.engine.config();
-        if let Err(err) =
-            crate::sync_intent_eligible::record_link_set_pending_pin_if_posting_request(
-                &mut storage,
-                &cfg.api_origin,
-                &cfg.app_kind,
-                &request,
-                &st.run.now_iso,
-            )
-        {
+        if let Err(err) = crate::sync_intent_eligible::record_link_set_rewind_if_posting_request(
+            &mut storage,
+            &cfg.api_origin,
+            &cfg.app_kind,
+            &request,
+            &st.run.now_iso,
+        ) {
             crate::commands_remote_rotation_marker::clean_up_unfinished_run(host, &st.run, effects);
             let may_have_committed =
                 self.clear_prefetched_doc_caches_if_committed(&st.run.completed);

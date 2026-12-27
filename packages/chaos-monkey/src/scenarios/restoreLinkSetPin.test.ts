@@ -88,17 +88,14 @@ test("a writer recovers without self-lockout when a post-restore unlink commits 
   expect(incidentCodes(freshAlice)).toEqual([]);
 }, 120_000);
 
-// A peer with a conflicting epoch-2 pin attempting an unlink through the
-// placement intent lane must refuse the unlink AND durably record exactly one
-// `key_epoch_reuse document.content_key_epoch` incident outside the rolled-back
-// savepoint.
-test("a peer with a conflicting epoch-2 pin refuses unlink and records exactly one key_epoch_reuse incident", async () => {
+// A peer that pulled a restore-dropped epoch-2 edit before restore can still
+// unlink a folder cleanly after the writer re-heals epoch 2 (`#4140`),
+// rotating epoch 2 -> 3 and converging with every other device.
+test("a peer that pulled a restore-dropped epoch-2 edit can unlink after writer re-heal and converge", async () => {
   world = await World.create();
   const { alice, folder, document, peer } =
     await setupRestoredDekRotationWithPeer(world, { extraFolder: true });
 
-  // Take `peer` offline before Alice re-heals so `peer` has zero incidents and
-  // triggers the conflict through the placement intent lane.
   peer.setOnline(false);
   await world.editDocument(
     alice,
@@ -107,30 +104,17 @@ test("a peer with a conflicting epoch-2 pin refuses unlink and records exactly o
   );
   expect(incidentCodes(peer)).toEqual([]);
 
-  const historyStart = peer.transport.history.length;
   await queueUnlinkDocument(peer, document, folder);
   peer.setOnline(true);
   await peer.idle();
 
-  // The conflicting pin refused the unlink (never succeeding with 200) and
-  // recorded exactly one `key_epoch_reuse document.content_key_epoch` incident
-  // outside the rolled-back placement savepoint.
-  const sent = peer.transport.history.slice(historyStart);
-  expect(
-    sent.filter(
-      (ex) =>
-        ex.path === `/documents/${document.documentId}/unlink` &&
-        ex.status === 200,
-    ),
-  ).toEqual([]);
-  expect(
-    sent.filter(
-      (ex) =>
-        ex.path === `/documents/${document.documentId}/sync` ||
-        ex.path === "/documents/pulls/query",
-    ),
-  ).toEqual([]);
-  expect(incidentCodes(peer)).toEqual([
-    "key_epoch_reuse document.content_key_epoch",
-  ]);
+  expect(await world.contentKeyEpoch(alice, document)).toBe(3);
+  expect(await readText(peer, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nafter restore\n",
+  );
+  const freshAlice = await world.newDevice(alice);
+  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nafter restore\n",
+  );
+  expect(incidentCodes(peer)).toEqual([]);
 }, 120_000);

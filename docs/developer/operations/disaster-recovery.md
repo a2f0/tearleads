@@ -44,13 +44,7 @@ incident with the operation `document.content_key_rewind` says that the server
 served an older content-key epoch for a document than this device had seen;
 active writers re-encrypt under current folder keys and keep syncing without
 starting over, while still recording the rewind so the user can confirm whether
-a restore occurred. An incident with the operation `document.content_key_epoch`
-(`key_epoch_reuse`) says that the server presented a different content key for
-an epoch this device already verified; the device keeps its verified copy and
-refuses both incoming updates and outgoing pushes under that conflicting
-epoch's replacement key (and any direct successor bridging from it) until the
-identity is restored from its recovery key (after confirming a restore) or the
-server is repaired. Other codes ask the user to report the incident, and say
+a restore occurred. Other codes ask the user to report the incident, and say
 what to do if the device
 [remembers wrong keys](#a-device-that-remembers-wrong-keys). The System Monitor
 support report includes the ledger's codes and object references but no
@@ -66,10 +60,7 @@ real incidents, and only purging the device's local database removes them.
 The Sync Refusals & Recovery Fixtures section seeds the refusal states a
 restore can trigger:
 
-- "Refusal: Incoming Update Quarantined" shows voided incoming updates (a
-  generic fixture, separate from the `key_epoch_reuse` incident a peer now
-  records when a restore drops a content-key rotation and the writer re-heals
-  the same epoch).
+- "Refusal: Incoming Update Quarantined" shows voided incoming updates.
 - "Refusal: Original Writer Offline" is an edit built on a lost edit. The
   server refuses it with `document_sync_peer_owned`, which Explorer shows as
   `peer_ownership_terminal`, until the original writer edits the document
@@ -156,7 +147,7 @@ key-value store, blob bucket, and realtime hub keep what they held.
 
 | Lost by the restore | Result | Scenario |
 | --- | --- | --- |
-| A committed edit | The writer's next edit is refused with `document_sync_dependency_uncommitted` and sends the lost operations again, so every device converges. When the dropped edit also rotated the document's content-key epoch (such as the first write after a revocation), the writer refreshes its rewound projection, audits the confirmed epoch rewind as a non-blocking `rollback` (`document.content_key_rewind`) incident (whether warm or after a restart via its persisted `content_key_bundle` pin), re-heals the epoch (`1 -> 2`), and relays the lost operations so the writer and devices that did not pull the dropped epoch's edit (including fresh installs) converge while container access-manifest checkpoints still prevent writing under any pre-revocation key. A peer device that already pulled the dropped epoch-2 edit before the restore keeps its pinned epoch-2 key commitment (`ContentKeyCommitment.tla`), refuses incoming updates encrypted under the re-minted epoch-2 key without voiding or advancing its cursor, and records a typed `key_epoch_reuse` (`document.content_key_epoch`) security incident surfacing the conflict and recovery guidance in Explorer and System Monitor. Until the writer edits again, fresh installs read the backup's text, a restart does not resend, and any other writer whose device read the lost edit is refused with `document_sync_peer_owned`. Those writers stay refused until the original writer edits again. | [`restoreLostWrite`](../../../packages/chaos-monkey/src/scenarios/restoreLostWrite.test.ts) |
+| A committed edit | The writer's next edit is refused with `document_sync_dependency_uncommitted` and sends the lost operations again, so every device converges. When the dropped edit also rotated the document's content-key epoch (such as the first write after a revocation), the writer refreshes its rewound projection, audits the confirmed epoch rewind as a non-blocking `rollback` (`document.content_key_rewind`) incident (whether warm or after a restart via its persisted `content_key_bundle`), re-heals the epoch (`1 -> 2`), and relays the lost operations while container access-manifest checkpoints still prevent writing under any pre-revocation key. Peers that already pulled the dropped epoch-2 edit before the restore verify the writer's authority on the newly signed replacement bundle (`SignedDocumentContentKeyBundle`), refresh to the re-healed epoch-2 key, and converge with zero quarantine or false incidents. Until the writer edits again, fresh installs read the backup's text, a restart does not resend, and any other writer whose device read the lost edit is refused with `document_sync_peer_owned`. Those writers stay refused until the original writer edits again. | [`restoreLostWrite`](../../../packages/chaos-monkey/src/scenarios/restoreLostWrite.test.ts) |
 | A revocation | The server grants the revoked reader again. The revoking device records `rollback` incidents and can neither write the folder nor revoke again. Every device that never saw the revocation, including any fresh install, writes to the restored grant, and the revoked reader reads it, with no incident anywhere. A fresh install can revoke again; the original device then records `equivocation` and stays stranded. | [`restoreRevocation`](../../../packages/chaos-monkey/src/scenarios/restoreRevocation.test.ts) |
 | A group member removal | As for a revocation, and the removing device can no longer load its organization's groups. A fresh install can re-apply the removal (rotating the group's folders and excluding the removed member again); the original removing device then records `equivocation` on group mutations and folder writes and stays stranded. | [`restoreRevocation`](../../../packages/chaos-monkey/src/scenarios/restoreRevocation.test.ts) |
 | Discovery positions | The publication counter rewinds. Without operator action, a reader that listed documents after the backup point never lists documents published at positions it already passed, even after a restart; a fresh install lists them. Rotating `drizzle.discovery_cursor_key` right after the restore invalidates stale cursors so existing readers replay discovery from the start and see newly created documents without a restart or fresh install. | [`restoreDiscovery`](../../../packages/chaos-monkey/src/scenarios/restoreDiscovery.test.ts), [`cursorHmacRotation`](../../../packages/chaos-monkey/src/scenarios/cursorHmacRotation.test.ts) |

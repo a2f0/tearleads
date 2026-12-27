@@ -466,7 +466,7 @@ fn refusal_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
     match (spec, err) {
         (
             RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_),
-            SyncError::Keying(_) | SyncError::ContentKeyEpochPinConflict(_),
+            SyncError::Keying(_),
         ) => vec!["containers"],
         (_, SyncError::OwnDevice(OwnDeviceFault::Removed { .. })) => vec!["runtime"],
         _ => Vec::new(),
@@ -481,11 +481,12 @@ pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
     err: &SyncError,
     now_iso: &str,
 ) {
-    crate::sync_intent_eligible::record_rolled_back_keying_incident(
+    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
         storage,
-        api_origin,
+        Some(api_origin),
         incident_operation(spec.operation_name()),
         "principal",
+        None,
         None,
         err,
         now_iso,

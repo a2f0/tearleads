@@ -78,15 +78,9 @@ export async function expectFreshCopyAndRewindOnly(
 
 export async function setupRestoredDekRotationWithPeer(
   currentWorld: World,
-  options: {
-    readonly extraFolder?: boolean;
-    readonly snapshotAfterPeerPull?: boolean;
-  } = {},
+  options: { readonly extraFolder?: boolean } = {},
 ) {
   const peerBox: { device: Device | null } = { device: null };
-  const snapBox: {
-    backup: Awaited<ReturnType<typeof snapshotDatabase>> | null;
-  } = { backup: null };
   const shared = await setupRestoredDekRotation(currentWorld, {
     ...(options.extraFolder ? { extraFolder: true } : {}),
     beforeSnapshot: async (s) => {
@@ -101,17 +95,10 @@ export async function setupRestoredDekRotationWithPeer(
       expect(
         await readText(peerBox.device, currentWorld.documentRef(s.document)),
       ).toBe("seed\nrekeyed lost\n");
-      if (options.snapshotAfterPeerPull) {
-        snapBox.backup = await snapshotDatabase();
-      }
     },
   });
   if (!peerBox.device) throw new Error("Expected peer device");
-  return {
-    ...shared,
-    peer: peerBox.device,
-    repairedEpoch2Backup: snapBox.backup,
-  };
+  return { ...shared, peer: peerBox.device };
 }
 
 export async function queueUnlinkDocument(
