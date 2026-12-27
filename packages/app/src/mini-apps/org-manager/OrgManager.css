@@ -134,6 +134,13 @@
 .org-manager-panel:has(
     > .org-manager-detail-tab-panel > .org-manager-fill-section
   )
+  > :is(.org-manager-detail-header, .mini-app-tabs) {
+  flex: 0 0 auto;
+}
+
+.org-manager-panel:has(
+    > .org-manager-detail-tab-panel > .org-manager-fill-section
+  )
   > .org-manager-detail-tab-panel {
   flex: 1 1 0;
   min-height: 0;

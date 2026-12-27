@@ -1,13 +1,14 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { settleAnimations } from "./searchPage";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
-import { switchToWindowedDesktop } from "./windowedDesktop";
+import { openSignedInWindowedDesktop } from "./windowedDesktop";
 
 /*
  * Org Manager's full-view lists (Roster and Groups) and single-list detail
- * tabs (Group Members) use the vertical space their pane has left instead of
- * stopping at the stacked-table cap (`min(28rem, 70vh)`), so a tall screen
- * scrolls through its whole height without adding a second scrollbar on
+ * tabs (Group Members, User Groups) use the vertical space their pane has left
+ * instead of stopping at the stacked-table cap (`min(28rem, 70vh)`), so a tall
+ * screen scrolls through its whole height without adding a second scrollbar on
  * `.org-manager-main`.
  */
 test.use({ baseURL: SIGNED_IN_APP_URL });
@@ -19,21 +20,6 @@ const VIEWPORT: Record<Host, { height: number; width: number }> = {
   tablet: { height: 1000, width: 1280 },
   window: { height: 1000, width: 1280 },
 };
-
-/** Lets a window's or a pane's entrance finish, so boxes are final. */
-async function settle(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.effect?.getComputedTiming().endTime !== Infinity,
-        )
-        .map((animation) => animation.finished.catch(() => undefined)),
-    ),
-  );
-}
 
 async function openOrgManagerTable(
   page: Page,
@@ -65,58 +51,72 @@ async function openOrgManagerTable(
       }
     }
   }
-  await settle(page);
+  await settleAnimations(page);
   return table;
 }
 
+interface BoxScrollMetrics {
+  readonly bottom: number;
+  readonly clientHeight: number;
+  readonly height: number;
+  readonly scrollHeight: number;
+}
+
 interface ScrollLayout {
-  readonly frameBottom: number;
-  readonly frameClientHeight: number;
-  readonly frameHeight: number;
-  readonly frameScrollHeight: number;
-  readonly mainBottom: number;
-  readonly mainClientHeight: number;
-  readonly mainHeight: number;
-  readonly mainScrollHeight: number;
+  readonly frame: BoxScrollMetrics;
+  readonly main: BoxScrollMetrics;
   readonly paneMainBottom: number | null;
 }
 
-async function measureTableScroll(
-  table: Locator,
+async function measureScrollFrame(
+  target: Locator,
   extraSpacerHeight: number,
 ): Promise<ScrollLayout> {
-  return table.evaluate((element, spacerHeight) => {
-    const frame = element.closest<HTMLElement>(".mini-app-table-frame");
+  return target.evaluate((element, spacerHeight) => {
+    const frame = element.closest<HTMLElement>(
+      ".mini-app-table-frame, .mini-app-virtual-list-frame",
+    );
     const main = element.closest<HTMLElement>(".org-manager-main");
-    const tbody = element.querySelector("tbody");
-    if (!frame || !main || !tbody) {
-      throw new Error("Expected a framed table inside .org-manager-main.");
+    if (!frame || !main) {
+      throw new Error("Expected a virtual scroll frame in .org-manager-main.");
     }
 
-    const existing = tbody.querySelector("tr[data-e2e-height-probe]");
-    existing?.remove();
+    const tbody = frame.querySelector("tbody");
+    const list = frame.querySelector<HTMLElement>(".mini-app-virtual-list");
+    frame.querySelector("[data-e2e-height-probe]")?.remove();
     if (spacerHeight > 0) {
-      const probe = document.createElement("tr");
-      probe.setAttribute("data-e2e-height-probe", "true");
-      probe.style.height = `${spacerHeight}px`;
-      const cell = document.createElement("td");
-      cell.colSpan = Math.max(1, element.querySelectorAll("thead th").length);
-      probe.append(cell);
-      tbody.append(probe);
+      if (tbody) {
+        const probe = document.createElement("tr");
+        probe.setAttribute("data-e2e-height-probe", "true");
+        probe.style.height = `${spacerHeight}px`;
+        const cell = document.createElement("td");
+        cell.colSpan = Math.max(1, frame.querySelectorAll("thead th").length);
+        probe.append(cell);
+        tbody.append(probe);
+      } else if (list) {
+        const probe = document.createElement("div");
+        probe.setAttribute("data-e2e-height-probe", "true");
+        probe.style.flex = "0 0 auto";
+        probe.style.height = `${spacerHeight}px`;
+        list.append(probe);
+      } else {
+        throw new Error("Expected a table body or virtual list to probe.");
+      }
     }
 
-    const frameRect = frame.getBoundingClientRect();
-    const mainRect = main.getBoundingClientRect();
-    const paneMain = element.closest<HTMLElement>(".routed-pane-main");
+    const readBox = (box: HTMLElement): BoxScrollMetrics => {
+      const rect = box.getBoundingClientRect();
+      return {
+        bottom: rect.bottom,
+        clientHeight: box.clientHeight,
+        height: rect.height,
+        scrollHeight: box.scrollHeight,
+      };
+    };
+    const paneMain = frame.closest<HTMLElement>(".routed-pane-main");
     return {
-      frameBottom: frameRect.bottom,
-      frameClientHeight: frame.clientHeight,
-      frameHeight: frameRect.height,
-      frameScrollHeight: frame.scrollHeight,
-      mainBottom: mainRect.bottom,
-      mainClientHeight: main.clientHeight,
-      mainHeight: mainRect.height,
-      mainScrollHeight: main.scrollHeight,
+      frame: readBox(frame),
+      main: readBox(main),
       paneMainBottom: paneMain ? paneMain.getBoundingClientRect().bottom : null,
     };
   }, extraSpacerHeight);
@@ -129,11 +129,7 @@ for (const host of ["tablet", "phone", "window"] as const) {
     test.setTimeout(180_000);
     await page.setViewportSize(VIEWPORT[host]);
     if (host === "window") {
-      await page.goto("/app/explorer");
-      await expect(
-        page.locator(".routed-pane-main tbody tr").first(),
-      ).toBeVisible({ timeout: 60_000 });
-      await switchToWindowedDesktop(page);
+      await openSignedInWindowedDesktop(page);
     }
 
     for (const { route, tableName } of [
@@ -144,23 +140,23 @@ for (const host of ["tablet", "phone", "window"] as const) {
       const label = `${route} (${host})`;
 
       // Overflow the table past the tall viewport so the scrollport is active.
-      const fit = await measureTableScroll(table, 2_000);
-      expect(fit.mainHeight, label).toBeGreaterThan(600);
-      expect(fit.frameHeight, label).toBeCloseTo(fit.mainHeight, 0);
-      expect(fit.frameScrollHeight, label).toBeGreaterThan(
-        fit.frameClientHeight,
+      const fit = await measureScrollFrame(table, 2_000);
+      expect(fit.main.height, label).toBeGreaterThan(600);
+      expect(fit.frame.height, label).toBeCloseTo(fit.main.height, 0);
+      expect(fit.frame.scrollHeight, label).toBeGreaterThan(
+        fit.frame.clientHeight,
       );
-      expect(fit.mainScrollHeight, label).toBeLessThanOrEqual(
-        fit.mainClientHeight,
+      expect(fit.main.scrollHeight, label).toBeLessThanOrEqual(
+        fit.main.clientHeight,
       );
       if (host === "phone" && fit.paneMainBottom !== null) {
-        expect(fit.frameBottom, label).toBeCloseTo(fit.paneMainBottom, 0);
+        expect(fit.frame.bottom, label).toBeCloseTo(fit.paneMainBottom, 0);
       }
     }
   });
 }
 
-test("group members stay compact when short, fill available space when tall, and keep a floor when cramped", async ({
+test("group members stay compact when short, fill available space when tall, and keep tabs and list uncrushed when cramped", async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -172,28 +168,69 @@ test("group members stay compact when short, fill available space when tall, and
   await expect(
     members.locator("tbody tr.org-manager-member-row").first(),
   ).toBeVisible({ timeout: 60_000 });
-  await settle(page);
+  await settleAnimations(page);
+
+  const tablist = page.getByRole("tablist");
+  const uncrampedTabHeight = (await tablist.boundingBox())?.height ?? 0;
+  expect(uncrampedTabHeight).toBeGreaterThanOrEqual(44);
 
   // With one member, the inset table wraps its row instead of drawing an empty
   // full-height box.
-  const compact = await measureTableScroll(members, 0);
-  expect(compact.frameHeight).toBeLessThan(160);
-  expect(compact.mainScrollHeight).toBeLessThanOrEqual(
-    compact.mainClientHeight,
+  const compact = await measureScrollFrame(members, 0);
+  expect(compact.frame.height).toBeLessThan(160);
+  expect(compact.main.scrollHeight).toBeLessThanOrEqual(
+    compact.main.clientHeight,
   );
 
   // When overflowing, it grows past the 28rem cap to the foot of the pane.
-  const tall = await measureTableScroll(members, 2_000);
-  expect(tall.frameHeight).toBeGreaterThan(550);
-  expect(tall.frameBottom).toBeCloseTo(tall.mainBottom, 0);
-  expect(tall.frameScrollHeight).toBeGreaterThan(tall.frameClientHeight);
-  expect(tall.mainScrollHeight).toBeLessThanOrEqual(tall.mainClientHeight);
+  const tall = await measureScrollFrame(members, 2_000);
+  expect(tall.frame.height).toBeGreaterThan(550);
+  expect(tall.frame.bottom).toBeCloseTo(tall.main.bottom, 0);
+  expect(tall.frame.scrollHeight).toBeGreaterThan(tall.frame.clientHeight);
+  expect(tall.main.scrollHeight).toBeLessThanOrEqual(tall.main.clientHeight);
 
   // On a cramped phone height where header, tabs, and toolbar exceed the pane,
-  // the table keeps a usable scroll height rather than collapsing.
-  await page.setViewportSize({ height: 420, width: 390 });
-  await settle(page);
-  const cramped = await measureTableScroll(members, 2_000);
-  expect(cramped.frameClientHeight).toBeGreaterThan(120);
-  expect(cramped.frameScrollHeight).toBeGreaterThan(cramped.frameClientHeight);
+  // neither the tab strip nor the table collapses.
+  await page.setViewportSize({ height: 280, width: 390 });
+  await settleAnimations(page);
+  const crampedTab = await tablist.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    height: element.getBoundingClientRect().height,
+    scrollHeight: element.scrollHeight,
+  }));
+  expect(crampedTab.height).toBeGreaterThanOrEqual(uncrampedTabHeight - 1);
+  expect(crampedTab.scrollHeight).toBeLessThanOrEqual(crampedTab.clientHeight);
+
+  const cramped = await measureScrollFrame(members, 2_000);
+  expect(cramped.frame.clientHeight).toBeGreaterThan(120);
+  expect(cramped.frame.scrollHeight).toBeGreaterThan(
+    cramped.frame.clientHeight,
+  );
+});
+
+test("a roster user's Groups tab fills available vertical space without a second scrollbar", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ height: 1000, width: 1280 });
+  const roster = await openOrgManagerTable(
+    page,
+    "tablet",
+    "directory",
+    "Roster",
+  );
+  await roster.locator("tbody tr.mini-app-table-row").first().click();
+
+  await page.getByRole("tab", { name: "Groups", exact: true }).click();
+  const listFrame = page.locator(
+    ".mini-app-virtual-list-frame.org-manager-virtual-list",
+  );
+  await expect(listFrame).toBeVisible({ timeout: 60_000 });
+  await settleAnimations(page);
+
+  const fit = await measureScrollFrame(listFrame, 2_000);
+  expect(fit.frame.height).toBeGreaterThan(550);
+  expect(fit.frame.bottom).toBeCloseTo(fit.main.bottom, 0);
+  expect(fit.frame.scrollHeight).toBeGreaterThan(fit.frame.clientHeight);
+  expect(fit.main.scrollHeight).toBeLessThanOrEqual(fit.main.clientHeight);
 });
