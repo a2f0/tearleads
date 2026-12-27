@@ -101,12 +101,43 @@ pub(super) fn assert_or_pin_page_state_hash(
     }
 }
 
+/// Closed resume mode for one [`super::policy_history_step::PolicyHistoryReadStep`] walk.
+pub(super) enum WalkResumeMode {
+    /// Walking from genesis (`after_version == 0`) without a local prefix candidate.
+    Fresh,
+    /// Resumed at a verified local prefix (`after_version == from_version`);
+    /// eligible for one-shot 400 cursor fallback on page 1.
+    ResumedDelta { from_version: u64 },
+    /// Unpinned newest read starting at page 1 (`after_version == 0`) with a
+    /// verified local prefix candidate that may skip verified overlapping entries.
+    UnpinnedOverlap(Box<ResumedVerifiedHistory>),
+}
+
+impl WalkResumeMode {
+    pub(super) const fn can_fallback_on_400(&self) -> bool {
+        matches!(self, Self::ResumedDelta { from_version } if *from_version > 0)
+    }
+}
+
 /// Initial walk configuration chosen before issuing the first HTTP request.
 pub(super) struct PlannedWalkStart {
     pub(super) state: HistoryWalkState,
     pub(super) after_version: u64,
-    pub(super) resumed_from_version: u64,
-    pub(super) unpinned_resume: Option<Box<ResumedVerifiedHistory>>,
+    pub(super) resume_mode: WalkResumeMode,
+}
+
+fn resume_truncated_to_previous(resumed: ResumedVerifiedHistory) -> Option<PlannedWalkStart> {
+    if resumed.head.version < 2 {
+        return None;
+    }
+    let target_len = usize::try_from(resumed.head.version - 1).ok()?;
+    let prev = resumed.truncate_to(target_len)?;
+    let ver = prev.head.version;
+    Some(PlannedWalkStart {
+        state: HistoryWalkState::resumed_from(prev),
+        after_version: ver,
+        resume_mode: WalkResumeMode::ResumedDelta { from_version: ver },
+    })
 }
 
 /// Plans whether a read can resume from a verified local format-v2 prefix,
@@ -134,8 +165,7 @@ pub(super) fn plan_walk_start<S: StoragePort + ?Sized>(
         PlannedWalkStart {
             state,
             after_version: 0,
-            resumed_from_version: 0,
-            unpinned_resume: None,
+            resume_mode: WalkResumeMode::Fresh,
         }
     };
     let ResumeHistoryOutcome::Valid(resumed) = outcome else {
@@ -147,19 +177,7 @@ pub(super) fn plan_walk_start<S: StoragePort + ?Sized>(
             ..
         } => {
             if resumed.head.state_hash == *pin {
-                if resumed.head.version >= 2 {
-                    let target_len = usize::try_from(resumed.head.version - 1).unwrap_or(0);
-                    if let Some(prev) = resumed.truncate_to(target_len) {
-                        let ver = prev.head.version;
-                        return Ok(PlannedWalkStart {
-                            state: HistoryWalkState::resumed_from(prev),
-                            after_version: ver,
-                            resumed_from_version: ver,
-                            unpinned_resume: None,
-                        });
-                    }
-                }
-                return Ok(fresh(false));
+                return Ok(resume_truncated_to_previous(*resumed).unwrap_or_else(|| fresh(false)));
             }
             if let Some(found_ver) = resumed.version_of_state_hash(pin) {
                 if let PrincipalPolicyPin::Pinned {
@@ -178,18 +196,14 @@ pub(super) fn plan_walk_start<S: StoragePort + ?Sized>(
             Ok(PlannedWalkStart {
                 state: HistoryWalkState::resumed_from(*resumed),
                 after_version: ver,
-                resumed_from_version: ver,
-                unpinned_resume: None,
+                resume_mode: WalkResumeMode::ResumedDelta { from_version: ver },
             })
         }
         PolicyHistorySource::Projection { .. } => {
-            let ver = resumed.head.version;
-            Ok(PlannedWalkStart {
-                state: HistoryWalkState::resumed_from(*resumed),
-                after_version: ver,
-                resumed_from_version: ver,
-                unpinned_resume: None,
-            })
+            // Projection grants do not expose their head hash before page 1;
+            // resuming from `head - 1` avoids a 400 + genesis replay in the
+            // common unchanged case while remaining O(delta).
+            Ok(resume_truncated_to_previous(*resumed).unwrap_or_else(|| fresh(false)))
         }
         PolicyHistorySource::Principal {
             pinned_state_hash: None,
@@ -197,8 +211,7 @@ pub(super) fn plan_walk_start<S: StoragePort + ?Sized>(
         } => Ok(PlannedWalkStart {
             state: HistoryWalkState::new(),
             after_version: 0,
-            resumed_from_version: 0,
-            unpinned_resume: Some(resumed),
+            resume_mode: WalkResumeMode::UnpinnedOverlap(resumed),
         }),
     }
 }
@@ -207,7 +220,7 @@ pub(super) fn plan_walk_start<S: StoragePort + ?Sized>(
 pub(super) enum PageOneResumeAction {
     /// Proceed with `SignerWarmup` and `walk_and_verify_page` on `page`.
     VerifyPage,
-    /// Head is unchanged and matches the verified prefix; finish immediately.
+    /// Head is unchanged and cryptographically matches the verified prefix; finish immediately.
     FinishUnchanged,
     /// Multi-page unpinned history matched through `after_version`; fetch next page.
     RequestNextPage,
@@ -218,77 +231,109 @@ pub(super) enum PageOneResumeAction {
 pub(super) fn apply_page_one_resume(
     state: &mut HistoryWalkState,
     after_version: &mut u64,
-    resumed_from_version: &mut u64,
-    unpinned_resume: &mut Option<Box<ResumedVerifiedHistory>>,
+    resume_mode: &mut WalkResumeMode,
     body: &Value,
     page: &mut VerifiedPageSlice,
 ) -> PageOneResumeAction {
-    if *after_version > 0
-        && state.pages_fetched == 0
-        && body.get("historyPage").is_none_or(Value::is_null)
-    {
-        let k = state.leaf_entries.len();
-        if page.entries.len() == k
-            && wire_prefix_matches_slice(&state.leaf_entries, &page.entries, k)
-        {
-            state.pages_fetched = 1;
-            return PageOneResumeAction::FinishUnchanged;
+    if state.pages_fetched > 0 {
+        return PageOneResumeAction::VerifyPage;
+    }
+    match std::mem::replace(resume_mode, WalkResumeMode::Fresh) {
+        WalkResumeMode::Fresh => PageOneResumeAction::VerifyPage,
+        WalkResumeMode::ResumedDelta { from_version } => {
+            if *after_version > 0 && body.get("historyPage").is_none_or(Value::is_null) {
+                let k = state.leaf_entries.len();
+                if page.entries.len() == k
+                    && wire_prefix_matches_slice(&state.leaf_entries, &page.entries, k)
+                {
+                    state.pages_fetched = 1;
+                    return PageOneResumeAction::FinishUnchanged;
+                }
+                if page.entries.len() > k
+                    && wire_prefix_matches_slice(&state.leaf_entries, &page.entries, k)
+                {
+                    page.entries = page.entries.split_off(k);
+                    *resume_mode = WalkResumeMode::ResumedDelta { from_version };
+                } else {
+                    let replaces = state.replaces_rejected_prefix;
+                    *state = HistoryWalkState::new();
+                    state.replaces_rejected_prefix = replaces;
+                    *after_version = 0;
+                }
+            } else {
+                *resume_mode = WalkResumeMode::ResumedDelta { from_version };
+            }
+            PageOneResumeAction::VerifyPage
         }
-        if page.entries.len() > k
-            && wire_prefix_matches_slice(&state.leaf_entries, &page.entries, k)
-        {
-            page.entries = page.entries.split_off(k);
-        } else {
-            let replaces = state.replaces_rejected_prefix;
-            *state = HistoryWalkState::new();
-            state.replaces_rejected_prefix = replaces;
-            *after_version = 0;
-            *resumed_from_version = 0;
+        WalkResumeMode::UnpinnedOverlap(resumed) => {
+            apply_unpinned_page_one_overlap(state, after_version, resume_mode, *resumed, page)
         }
     }
-    if *after_version == 0
-        && state.pages_fetched == 0
-        && let Some(resumed) = unpinned_resume.take()
+}
+
+fn apply_unpinned_page_one_overlap(
+    state: &mut HistoryWalkState,
+    after_version: &mut u64,
+    resume_mode: &mut WalkResumeMode,
+    resumed: ResumedVerifiedHistory,
+    page: &mut VerifiedPageSlice,
+) -> PageOneResumeAction {
+    let k = resumed.leaf_entries.len();
+    let k_u64 = resumed.head.version;
+    if page.next_after_version.is_none()
+        && page.entries.len() == k
+        && wire_prefix_matches_slice(&resumed.leaf_entries, &page.entries, k)
     {
-        let k = resumed.leaf_entries.len();
-        let k_u64 = resumed.head.version;
-        if page.next_after_version.is_none()
-            && page.entries.len() == k
-            && wire_prefix_matches_slice(&resumed.leaf_entries, &page.entries, k)
-        {
-            *state = HistoryWalkState::resumed_from(*resumed);
-            state.pages_fetched = 1;
-            return PageOneResumeAction::FinishUnchanged;
-        }
-        if page.next_after_version.is_none()
-            && page.entries.len() > k
-            && wire_prefix_matches_slice(&resumed.leaf_entries, &page.entries, k)
-        {
-            *state = HistoryWalkState::resumed_from(*resumed);
-            *after_version = k_u64;
-            page.entries = page.entries.split_off(k);
-        } else if let Some(next) = page.next_after_version
-            && next <= k_u64
-            && wire_prefix_matches_slice(&resumed.leaf_entries, &page.entries, page.entries.len())
-        {
-            let head_ver = page
-                .current_state
-                .get("version")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let head_hash = page.current_state.get("stateHash").and_then(Value::as_str);
-            if head_ver == k_u64 && head_hash == Some(resumed.head.state_hash.as_str()) {
-                *state = HistoryWalkState::resumed_from(*resumed);
+        *state = HistoryWalkState::resumed_from(resumed);
+        state.pages_fetched = 1;
+        return PageOneResumeAction::FinishUnchanged;
+    }
+    if page.next_after_version.is_none()
+        && page.entries.len() > k
+        && wire_prefix_matches_slice(&resumed.leaf_entries, &page.entries, k)
+    {
+        *state = HistoryWalkState::resumed_from(resumed);
+        *after_version = k_u64;
+        page.entries = page.entries.split_off(k);
+        return PageOneResumeAction::VerifyPage;
+    }
+    if let Some(next) = page.next_after_version
+        && next <= k_u64
+        && wire_prefix_matches_slice(&resumed.leaf_entries, &page.entries, page.entries.len())
+    {
+        let head_ver = page
+            .current_state
+            .get("version")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let head_hash = page.current_state.get("stateHash").and_then(Value::as_str);
+        if head_ver == k_u64 && head_hash == Some(resumed.head.state_hash.as_str()) {
+            let current_entry = crate::json_obj! {
+                "state": &page.current_state,
+                "projection": &page.current_projection,
+                "grants": &page.current_grants,
+            };
+            if resumed
+                .leaf_entries
+                .last()
+                .is_some_and(|(leaf_hex, stored)| {
+                    wire_entry_matches_stored(&current_entry, leaf_hex, stored)
+                })
+            {
+                *state = HistoryWalkState::resumed_from(resumed);
                 state.pages_fetched = 1;
                 return PageOneResumeAction::FinishUnchanged;
             }
-            if head_ver > k_u64 {
-                *state = HistoryWalkState::resumed_from(*resumed);
-                state.pages_fetched = 1;
-                *after_version = k_u64;
-                *resumed_from_version = k_u64;
-                return PageOneResumeAction::RequestNextPage;
-            }
+            return PageOneResumeAction::VerifyPage;
+        }
+        if head_ver > k_u64 {
+            *state = HistoryWalkState::resumed_from(resumed);
+            state.pages_fetched = 1;
+            *after_version = k_u64;
+            *resume_mode = WalkResumeMode::ResumedDelta {
+                from_version: k_u64,
+            };
+            return PageOneResumeAction::RequestNextPage;
         }
     }
     PageOneResumeAction::VerifyPage

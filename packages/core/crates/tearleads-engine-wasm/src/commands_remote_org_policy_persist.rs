@@ -8,7 +8,7 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
-    save_current_principal_policy_bundle,
+    prune_superseded_principal_policy_bundles, save_current_principal_policy_bundle,
 };
 use tearleads_engine::admin::granted_folders::record_folders_without_new_key;
 use tearleads_engine::admin::policy_history::{
@@ -194,6 +194,7 @@ fn persist_single_committed_policy<S: StoragePort + ?Sized>(
         updated_at: now_iso.to_owned(),
     };
     let _ = save_current_principal_policy_bundle(storage, &bundle, version, None, checkpoint, &[])?;
+    prune_superseded_principal_policy_bundles(storage, kind, pid)?;
     let mut all_entries = previous_states;
     all_entries.push(tearleads_engine::json_obj! {
         "state": &fields.current_state,

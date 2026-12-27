@@ -18,11 +18,11 @@ use super::policy_history_persist::{
     FinalizeHistoryContext, assert_no_checkpoint_rollback, compare_named_groups,
     finalize_verified_history, is_outdated, signed_directory,
 };
-use super::policy_history_resume::ResumedVerifiedHistory;
 use super::policy_history_signers::SignerWarmup;
 use super::policy_history_step_resume::{
-    PageOneResumeAction, PlannedWalkStart, apply_page_one_resume, assert_or_pin_page_state_hash,
-    build_history_page_path, plan_walk_start, validate_requested_head,
+    PageOneResumeAction, PlannedWalkStart, WalkResumeMode, apply_page_one_resume,
+    assert_or_pin_page_state_hash, build_history_page_path, plan_walk_start,
+    validate_requested_head,
 };
 use super::policy_history_walk::{
     HistoryWalkState, Restarts, VerifiedPageSlice, WalkPageContext,
@@ -84,10 +84,7 @@ struct Walk {
     checkpoint: PrincipalPolicyPin,
     state: HistoryWalkState,
     after_version: u64,
-    /// Non-zero when the first request resumed after a verified local prefix.
-    resumed_from_version: u64,
-    /// Verified local prefix available to skip overlapping entries on unpinned page 1.
-    unpinned_resume: Option<Box<ResumedVerifiedHistory>>,
+    resume_mode: WalkResumeMode,
     /// Head the caller asked for, or `None` for the current one.
     requested_head: Option<String>,
     active_pin: Option<String>,
@@ -171,15 +168,13 @@ impl PolicyHistoryReadStep {
         let PlannedWalkStart {
             state,
             after_version,
-            resumed_from_version,
-            unpinned_resume,
+            resume_mode,
         } = plan_walk_start(storage, &self.read, &checkpoint)?;
         Ok(self.request_page(Box::new(Walk {
             checkpoint,
             state,
             after_version,
-            resumed_from_version,
-            unpinned_resume,
+            resume_mode,
             active_pin: requested_head.clone(),
             requested_head,
             signers: self.read.signers.clone(),
@@ -208,8 +203,7 @@ impl PolicyHistoryReadStep {
         match apply_page_one_resume(
             &mut walk.state,
             &mut walk.after_version,
-            &mut walk.resumed_from_version,
-            &mut walk.unpinned_resume,
+            &mut walk.resume_mode,
             body,
             &mut page,
         ) {
@@ -436,7 +430,7 @@ impl VerifiedReadStep for PolicyHistoryReadStep {
         match std::mem::replace(&mut self.phase, Phase::Start) {
             Phase::Start => self.start(storage),
             Phase::AwaitPage(walk) => {
-                if walk.resumed_from_version > 0
+                if walk.resume_mode.can_fallback_on_400()
                     && walk.state.pages_fetched == 0
                     && matches!(
                         incoming.as_ref(),
@@ -449,8 +443,7 @@ impl VerifiedReadStep for PolicyHistoryReadStep {
                         checkpoint: walk.checkpoint,
                         state: fresh_state,
                         after_version: 0,
-                        resumed_from_version: 0,
-                        unpinned_resume: None,
+                        resume_mode: WalkResumeMode::Fresh,
                         active_pin: walk.requested_head.clone(),
                         requested_head: walk.requested_head,
                         signers: self.read.signers.clone(),

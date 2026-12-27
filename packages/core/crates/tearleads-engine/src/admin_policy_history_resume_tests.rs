@@ -32,7 +32,7 @@ use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 pub(crate) const NOW_EPOCH_MS: i64 = 1_765_000_000_000;
 
-fn count_rows<S: StoragePort + ?Sized>(db: &mut S, table: &str) -> i64 {
+pub(crate) fn count_rows<S: StoragePort + ?Sized>(db: &mut S, table: &str) -> i64 {
     let res = db
         .exec(&SqlQuery {
             sql: format!(r#"SELECT COUNT(*) AS n FROM "{table}""#),

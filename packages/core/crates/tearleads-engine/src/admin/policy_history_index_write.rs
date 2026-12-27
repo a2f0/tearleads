@@ -84,74 +84,43 @@ pub fn persist_verified_policy_history_index<S: StoragePort + ?Sized>(
     let prefix_current_json = encode_prefix_current_json(&head, input.current_bundle)?;
 
     let existing = get_principal_history_prefix(tx, &scope_id)?;
-    let (mut index, start_idx, replaces_rejected, already_at_head) = select_incremental_index_base(
+    match select_incremental_index_base(
         existing.as_ref(),
         input,
         &head_json,
         &prefix_current_json,
         head.version,
-    )?;
-
-    if !already_at_head {
-        let mut entry_rows = Vec::with_capacity(input.entries.len().saturating_sub(start_idx));
-        let mut last_leaf_hex = String::new();
-        for entry in input.entries.iter().skip(start_idx) {
-            let leaf = compute_entry_leaf(entry)?;
-            index.append(leaf);
-            last_leaf_hex = hex_lower(&leaf);
-            entry_rows.push(PrincipalHistoryEntry {
+    )? {
+        IndexWritePlan::SkipAll => {}
+        IndexWritePlan::UpdatePrefixMetadataOnly { root_hex, progress } => {
+            let prefix = PrincipalHistoryPrefix {
                 scope_id: scope_id.clone(),
                 organization_id: input.organization_id.to_owned(),
-                leaf_hash: last_leaf_hex.clone(),
+                version: version_i64,
                 identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
-                entry_json: serde_json::to_string(entry).map_err(|e| {
-                    SyncError::Protocol(format!("failed to serialize history entry: {e}"))
-                })?,
-            });
+                head_json,
+                current_json: prefix_current_json,
+                progress,
+                root_hash: Some(root_hex),
+            };
+            let _saved = save_principal_history_prefix(tx, &prefix, true)?;
         }
-        let root_digest = index
-            .root()
-            .ok_or_else(|| SyncError::protocol("verified policy history index has no root"))?;
-        let root_hex = hex_lower(&root_digest);
-        let node_rows: Vec<PrincipalHistoryProofNode> = index
-            .nodes()
-            .iter()
-            .map(|n| PrincipalHistoryProofNode {
-                hash: hex_lower(&n.hash),
-                left_hash: hex_lower(&n.left),
-                right_hash: hex_lower(&n.right),
-            })
-            .collect();
-        let latest_authority = input
-            .entries
-            .iter()
-            .rev()
-            .find_map(|entry| {
-                entry
-                    .pointer("/state/externalAuthority")
-                    .filter(|v| v.is_object())
-            })
-            .cloned();
-        let progress = encode_history_prefix_progress_v2(
+        IndexWritePlan::Append {
+            index,
+            start_idx,
+            replaces_rejected,
+        } => append_history_index_rows(
+            tx,
+            input,
+            &scope_id,
             &head,
-            &root_hex,
-            &last_leaf_hex,
-            index.frontier(),
-            latest_authority.as_ref(),
-        )?;
-        let prefix = PrincipalHistoryPrefix {
-            scope_id: scope_id.clone(),
-            organization_id: input.organization_id.to_owned(),
-            version: version_i64,
-            identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
+            version_i64,
             head_json,
-            current_json: prefix_current_json,
-            progress,
-            root_hash: Some(root_hex),
-        };
-        write_principal_history_entries(tx, &entry_rows)?;
-        write_principal_history_nodes(tx, &scope_id, input.organization_id, &node_rows, &[])?;
-        let _saved = save_principal_history_prefix(tx, &prefix, replaces_rejected)?;
+            prefix_current_json,
+            index,
+            start_idx,
+            replaces_rejected,
+        )?,
     }
 
     persist_organization_directory_if_applicable(
@@ -163,6 +132,81 @@ pub fn persist_verified_policy_history_index<S: StoragePort + ?Sized>(
         last_state,
         input.current_payload_ciphertext,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_history_index_rows<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    input: &PersistPolicyHistoryIndexInput<'_>,
+    scope_id: &str,
+    head: &super::policy_types::PrincipalHeadRef,
+    version_i64: i64,
+    head_json: String,
+    prefix_current_json: String,
+    mut index: HistoryIndex,
+    start_idx: usize,
+    replaces_rejected: bool,
+) -> Result<(), SyncError> {
+    let mut entry_rows = Vec::with_capacity(input.entries.len().saturating_sub(start_idx));
+    let mut last_leaf_hex = String::new();
+    for entry in input.entries.iter().skip(start_idx) {
+        let leaf = compute_entry_leaf(entry)?;
+        index.append(leaf);
+        last_leaf_hex = hex_lower(&leaf);
+        entry_rows.push(PrincipalHistoryEntry {
+            scope_id: scope_id.to_owned(),
+            organization_id: input.organization_id.to_owned(),
+            leaf_hash: last_leaf_hex.clone(),
+            identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
+            entry_json: serde_json::to_string(entry).map_err(|e| {
+                SyncError::Protocol(format!("failed to serialize history entry: {e}"))
+            })?,
+        });
+    }
+    let root_digest = index
+        .root()
+        .ok_or_else(|| SyncError::protocol("verified policy history index has no root"))?;
+    let root_hex = hex_lower(&root_digest);
+    let node_rows: Vec<PrincipalHistoryProofNode> = index
+        .nodes()
+        .iter()
+        .map(|n| PrincipalHistoryProofNode {
+            hash: hex_lower(&n.hash),
+            left_hash: hex_lower(&n.left),
+            right_hash: hex_lower(&n.right),
+        })
+        .collect();
+    let latest_authority = input
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| {
+            entry
+                .pointer("/state/externalAuthority")
+                .filter(|v| v.is_object())
+        })
+        .cloned();
+    let progress = encode_history_prefix_progress_v2(
+        head,
+        &root_hex,
+        &last_leaf_hex,
+        index.frontier(),
+        latest_authority.as_ref(),
+    )?;
+    let prefix = PrincipalHistoryPrefix {
+        scope_id: scope_id.to_owned(),
+        organization_id: input.organization_id.to_owned(),
+        version: version_i64,
+        identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
+        head_json,
+        current_json: prefix_current_json,
+        progress,
+        root_hash: Some(root_hex),
+    };
+    write_principal_history_entries(tx, &entry_rows)?;
+    write_principal_history_nodes(tx, scope_id, input.organization_id, &node_rows, &[])?;
+    let _saved = save_principal_history_prefix(tx, &prefix, replaces_rejected)?;
+    Ok(())
 }
 
 /// Writes the verified organization directory payload row into
@@ -229,44 +273,71 @@ pub(crate) fn encode_prefix_current_json(
     }
 }
 
+enum IndexWritePlan {
+    SkipAll,
+    UpdatePrefixMetadataOnly {
+        root_hex: String,
+        progress: String,
+    },
+    Append {
+        index: HistoryIndex,
+        start_idx: usize,
+        replaces_rejected: bool,
+    },
+}
+
 fn select_incremental_index_base(
     existing: Option<&tearleads_client::repos::principal_history::PrincipalHistoryPrefix>,
     input: &PersistPolicyHistoryIndexInput<'_>,
     head_json: &str,
     prefix_current_json: &str,
     target_version: u64,
-) -> Result<(HistoryIndex, usize, bool, bool), SyncError> {
+) -> Result<IndexWritePlan, SyncError> {
+    let full_rewrite = |replaces_rejected: bool| IndexWritePlan::Append {
+        index: HistoryIndex::default(),
+        start_idx: 0,
+        replaces_rejected,
+    };
     if input.force_full_rewrite {
-        return Ok((HistoryIndex::default(), 0, true, false));
+        return Ok(full_rewrite(true));
     }
     let Some(prev) = existing else {
-        return Ok((HistoryIndex::default(), 0, false, false));
+        return Ok(full_rewrite(false));
     };
     let Some(parsed) = parse_history_prefix_progress_v2(&prev.progress) else {
-        return Ok((HistoryIndex::default(), 0, true, false));
+        return Ok(full_rewrite(true));
     };
     if prev.organization_id != input.organization_id
         || prev.root_hash.as_deref() != Some(parsed.root_hash.as_str())
     {
-        return Ok((HistoryIndex::default(), 0, true, false));
+        return Ok(full_rewrite(true));
     }
     let Some(expected_root) = digest_from_hex(&parsed.root_hash) else {
-        return Ok((HistoryIndex::default(), 0, true, false));
+        return Ok(full_rewrite(true));
     };
     if HistoryIndex::of(parsed.frontier.clone()).root() != Some(expected_root) {
-        return Ok((HistoryIndex::default(), 0, true, false));
+        return Ok(full_rewrite(true));
     }
     if parsed.version == target_version {
         let same_payload = prev.head_json == head_json && prev.current_json == prefix_current_json;
         if same_payload {
-            return Ok((HistoryIndex::default(), input.entries.len(), false, true));
+            return Ok(IndexWritePlan::SkipAll);
         }
         // Same version with richer current_json (e.g., upgrading Projection -> Principal):
-        // update prefix row while reusing stored entries/nodes.
-        return Ok((HistoryIndex::default(), 0, true, false));
+        // update only the prefix row when the existing tail leaf matches.
+        if let Some(last_entry) = input.entries.last()
+            && let Ok(leaf) = compute_entry_leaf(last_entry)
+            && hex_lower(&leaf) == parsed.last_leaf_hash
+        {
+            return Ok(IndexWritePlan::UpdatePrefixMetadataOnly {
+                root_hex: parsed.root_hash,
+                progress: prev.progress.clone(),
+            });
+        }
+        return Ok(full_rewrite(true));
     }
     if parsed.version > target_version {
-        return Ok((HistoryIndex::default(), input.entries.len(), false, true));
+        return Ok(IndexWritePlan::SkipAll);
     }
     let prev_idx = usize::try_from(parsed.version)
         .map_err(|_| SyncError::protocol("previous prefix version exceeds usize"))?;
@@ -274,9 +345,13 @@ fn select_incremental_index_base(
         && let Ok(leaf) = compute_entry_leaf(prev_last_entry)
         && hex_lower(&leaf) == parsed.last_leaf_hash
     {
-        return Ok((HistoryIndex::of(parsed.frontier), prev_idx, false, false));
+        return Ok(IndexWritePlan::Append {
+            index: HistoryIndex::of(parsed.frontier),
+            start_idx: prev_idx,
+            replaces_rejected: false,
+        });
     }
-    Ok((HistoryIndex::default(), 0, true, false))
+    Ok(full_rewrite(true))
 }
 
 fn compute_entry_leaf(entry: &Value) -> Result<[u8; 32], SyncError> {

@@ -13,7 +13,7 @@ use tearleads_client::repos::principal_history::{
 };
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, delete_principal_policy_bundle, load_current_and_retained_bundles,
-    save_current_principal_policy_bundle,
+    prune_superseded_principal_policy_bundles, save_current_principal_policy_bundle,
 };
 use tearleads_client::repos::restored_checkpoints::{
     VerifiedState, compare_with_restored_checkpoints,
@@ -190,6 +190,7 @@ pub(crate) fn store_verified_policy<S: StoragePort + ?Sized>(
         let checkpoint = Some((version, hash.as_str()));
         let _ = save_current_principal_policy_bundle(tx, policy, version, None, checkpoint, &[])?;
     }
+    prune_superseded_principal_policy_bundles(tx, &policy.principal_type, &policy.principal_id)?;
     Ok(())
 }
 
