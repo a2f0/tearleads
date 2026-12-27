@@ -87,6 +87,7 @@ impl RepairDocumentAncestorsStep {
             }
             SyncStepProgress::Done(refreshed) => {
                 self.require_own_name(&refreshed)?;
+                self.did_refetch_document = true;
                 Ok(SyncStepProgress::Done(refreshed))
             }
         }

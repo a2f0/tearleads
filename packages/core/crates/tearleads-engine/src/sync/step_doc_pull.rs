@@ -1,7 +1,4 @@
-//! Resumable multi-page document pull sub-machine (`DrainPullPagesStep`) with
-//! `409 document_sync_state_stale` refresh, on-demand peer user chain warming,
-//! `/kek-log` + `/dek-log` historical key recovery, and transactional
-//! `judge_and_apply_pulled_document_page` materialization.
+//! Resumable multi-page document pull sub-machine (`DrainPullPagesStep`).
 
 use std::fmt;
 
@@ -84,6 +81,7 @@ pub(super) struct DrainPullPagesStep {
     recovery_start_vvs: Vec<String>,
     pub(super) verify: Option<Box<VerifyScratchState>>,
     pub(super) pulled_multiple_pages: bool,
+    pub(super) refetched_projection: bool,
     pub(super) phase: PullPhase,
 }
 
@@ -115,6 +113,7 @@ impl DrainPullPagesStep {
             recovery_start_vvs: Vec::new(),
             verify,
             pulled_multiple_pages: false,
+            refetched_projection: false,
             phase: PullPhase::StartFirstPull { stale_attempt: 0 },
         }
     }
@@ -207,6 +206,7 @@ impl DrainPullPagesStep {
             recovery_start_vvs: Vec::new(),
             verify: None,
             pulled_multiple_pages: false,
+            refetched_projection: false,
             phase: PullPhase::PreparePage(Box::new(PullPageContext {
                 base_frontier,
                 sent_cursor,
@@ -272,6 +272,7 @@ impl DrainPullPagesStep {
                     }
                     SyncStepProgress::Done(refreshed) => {
                         self.doc_projection = refreshed;
+                        self.refetched_projection = true;
                         self.phase = PullPhase::StartFirstPull {
                             stale_attempt: next_stale_attempt,
                         };
@@ -309,8 +310,6 @@ impl DrainPullPagesStep {
                     page.held.extend(warmup.take_held());
                     let need = begin_dek_recovery(
                         deps,
-                        &self.app_kind,
-                        &self.local_id,
                         &self.document_id,
                         &self.doc_projection,
                         *page,

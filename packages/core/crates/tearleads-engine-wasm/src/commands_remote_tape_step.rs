@@ -26,9 +26,8 @@ use crate::remote_operations::incident_operation;
 use crate::remote_secrets::{RemoteResultMeta, apply_held_citations_delta};
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
-    RemoteWorkflowOpState, TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload,
-    http_request_digest, is_mutating_http_request, outlives_the_run, push_invalidation_effect,
-    run_in_remote_savepoint,
+    TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload, http_request_digest,
+    is_mutating_http_request, outlives_the_run, push_invalidation_effect, run_in_remote_savepoint,
 };
 use crate::sync_effects::{StepHttpPort, TapePhase};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -105,12 +104,7 @@ impl WasmSyncRuntime {
                 st.request_id = self.driver.alloc_request_id();
                 st.pending_request_digest = http_request_digest(&next_request);
                 st.pending_request_mutating = is_mutating_http_request(&next_request);
-                self.schedule_remote_http(
-                    RemoteWorkflowOpState::Tape(Box::new(st)),
-                    next_request,
-                    effects,
-                );
-                None
+                self.schedule_tape_http(host, Box::new(st), next_request, effects)
             }
             RemoteStepOutcome::Diverged {
                 message,
@@ -296,6 +290,21 @@ impl WasmSyncRuntime {
         Some(executor)
     }
 
+    /// Clears prefetched doc caches when any prior HTTP step may have committed,
+    /// returning whether any step may have committed.
+    pub(crate) fn clear_prefetched_doc_caches_if_committed(
+        &mut self,
+        completed: &[RecordedHttpStep],
+    ) -> bool {
+        let wrote = completed
+            .iter()
+            .any(RecordedHttpStep::server_may_have_committed);
+        if wrote && let Some(exec) = self.executor.as_mut() {
+            exec.clear_prefetched_doc_caches();
+        }
+        wrote
+    }
+
     /// Drops the held folders if the workflow failed after it may have written. The server has
     /// newer ones then. This device verified them and forgot them again, so an older copy
     /// would pass for the newest.
@@ -304,17 +313,11 @@ impl WasmSyncRuntime {
         step_result: &RemoteStepOutcome,
         completed: &[RecordedHttpStep],
     ) {
-        let is_undone = matches!(
+        if matches!(
             step_result,
             RemoteStepOutcome::Finished { ok: false, .. } | RemoteStepOutcome::Diverged { .. }
-        );
-        let wrote = || {
-            completed
-                .iter()
-                .any(RecordedHttpStep::server_may_have_committed)
-        };
-        if let Some(exec) = self.executor.as_mut().filter(|_| is_undone && wrote()) {
-            exec.clear_prefetched_doc_caches();
+        ) {
+            let _ = self.clear_prefetched_doc_caches_if_committed(completed);
         }
     }
 

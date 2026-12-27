@@ -26,29 +26,16 @@ use super::executor_workflows::DocumentSyncPassOutcome;
 use super::false_deletions::DoubtfulDeletionState;
 use super::held_placements::cached_head_for_sync;
 use super::peer_rebase::PeerRefusalKind;
-use super::signed_places::cached_doc_place_needs_refresh;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_found};
 use super::step_doc_push::{
-    PendingPushMeta, StaleHealDekFetchState, build_stale_heal_push_request,
+    PendingPushMeta, PushLoopBudget, StaleHealDekFetchState, build_stale_heal_push_request,
 };
 use super::step_doc_refused::WriteAccessCheck;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
-
-#[derive(Default, Debug)]
-pub(super) struct PushLoopBudget {
-    pub(super) rekey_passes: u32,
-    pub(super) stale_retries: u32,
-    pub(super) epoch_ahead_retried: bool,
-    pub(super) rebase_retries: u32,
-    pub(super) conflict_retries: u32,
-    pub(super) write_access_checked: bool,
-    pub(super) pushed_edit: bool,
-    pub(super) name_reads: u32,
-}
 
 #[derive(Debug)]
 pub(super) enum PullFinishAction {
@@ -67,10 +54,17 @@ pub(super) enum PullFinishAction {
     ReplaceDamagedName(Box<SyncError>),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(super) enum ProjectionRefreshKind {
     StateStale,
-    EpochAhead { old_epoch: u32 },
+    EpochAhead {
+        old_epoch: u32,
+    },
+    CommitmentMismatch {
+        old_epoch: u32,
+        old_commitment: String,
+        original_error: Box<SyncError>,
+    },
     ConflictThenPull,
     After409DescendantRepair,
 }
@@ -180,6 +174,12 @@ impl DocumentSyncStepMachine {
         }
     }
 
+    /// Returns `true` when this pass recorded a `document.content_key_rewind` incident.
+    #[must_use]
+    pub const fn recorded_content_key_rewind(&self) -> bool {
+        self.budget.rewind_audit.has_recorded_rewind()
+    }
+
     /// Returns `true` when this pass completed a pull drain (even if it ended
     /// by returning a deferred refusal/error after pulling newer remote text).
     #[must_use]
@@ -262,6 +262,7 @@ impl DocumentSyncStepMachine {
                         }
                         Ok(SyncStepProgress::Done(proj)) => {
                             self.doc_projection = Some(proj);
+                            self.budget.rewind_audit.note_live_projection();
                             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         }
                         Err(err) if is_authoritative_doc_not_found(&err) => {
@@ -366,6 +367,7 @@ impl DocumentSyncStepMachine {
         let mut held = deps
             .exec
             .take_prefetched_doc_projection(deps.storage, &self.document_id)?;
+        let from_prefetch = held.is_some();
         if held.is_none() && has_queued_local {
             held = cached_head_for_sync(deps.exec, deps.storage, &self.document_id)?;
         }
@@ -379,21 +381,15 @@ impl DocumentSyncStepMachine {
             )?;
         }
         if let Some(ref proj) = held
-            && cached_doc_place_needs_refresh(
-                self.outgoing,
-                has_queued_local,
-                deps.exec,
-                deps.storage,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                proj,
-            )?
+            && self.should_drop_held_projection(deps, has_queued_local, from_prefetch, proj)?
         {
             held = None;
         }
         if let Some(proj) = held {
             self.doc_projection = Some(proj);
+            if from_prefetch {
+                self.budget.rewind_audit.note_live_projection();
+            }
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
         } else {
             let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {

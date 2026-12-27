@@ -50,6 +50,8 @@ export interface ChaosRunState {
   readonly documents: SharedDocument[];
   readonly directGrants: Set<string>;
   readonly groupGrants: Set<string>;
+  /** `${deviceLabel}:${documentId}` pairs where a restore fault dropped a DEK rotation. */
+  readonly expectedRewinds: Set<string>;
   readonly cleanups: Array<() => void | Promise<void>>;
   readonly transcript: string[];
   stepIndex: number;

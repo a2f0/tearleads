@@ -9,7 +9,16 @@ import {
 } from "@tearleads/bob-and-alice/harness/expectations";
 import { World } from "@tearleads/bob-and-alice/harness/world";
 import { restoreDatabase, snapshotDatabase } from "../harness/databaseSnapshot";
-import { refusalCodes, sharedFolder } from "../harness/sharedFolder";
+import {
+  expectFreshCopyAndRewindOnly,
+  setupRestoredDekRotation,
+  setupRestoredDekRotationWithPeer,
+} from "../harness/restoreRotation";
+import {
+  incidentCodes,
+  refusalCodes,
+  sharedFolder,
+} from "../harness/sharedFolder";
 
 let world: World | null = null;
 afterEach(() => {
@@ -82,20 +91,14 @@ test("gap (#3625): a restore-lost edit blocks other writers until its writer edi
 
 // When the edit lost to a database restore also rotated the document's
 // content-key epoch (the first write after a revocation), the writer's next
-// edit refreshes its rewound projection, re-heals the stale bundle (`epoch
-// 1 -> 2`), relays the lost operations on `document_sync_dependency_uncommitted`,
-// and converges every device with zero security incidents.
-test("a restore that drops a content-key-rotating edit recovers cleanly on the writer's next edit", async () => {
+// edit refreshes its rewound projection, audits the confirmed epoch rewind as
+// a non-blocking `rollback` (`document.content_key_rewind`) incident, re-heals
+// the stale bundle (`epoch 1 -> 2`), relays the lost operations on
+// `document_sync_dependency_uncommitted`, and converges every device.
+test("a restore that drops a content-key-rotating edit recovers cleanly and audits the rewind on the writer", async () => {
   world = await World.create();
-  const { alice, bob, folder, document, aliceDevice } =
-    await sharedFolder(world);
-  await world.revoke(alice, folder, bob);
-  const backup = await snapshotDatabase();
-
-  // First write after revocation rotates the document DEK to epoch 2.
-  await world.editDocument(alice, document, "seed\nrekeyed lost\n");
-  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
-  await restoreDatabase(backup);
+  const { alice, document, aliceDevice, bobDevice } =
+    await setupRestoredDekRotation(world);
 
   await world.editDocument(
     alice,
@@ -118,17 +121,21 @@ test("a restore that drops a content-key-rotating edit recovers cleanly on the w
     "seed\nrekeyed lost\nafter restore\n",
   );
   await expectAccess(world, document);
-  expectNoSecurityIncidents(world);
+  expect(incidentCodes(aliceDevice)).toEqual([
+    "rollback document.content_key_rewind",
+  ]);
+  expect(incidentCodes(freshAlice)).toEqual([]);
+  expect(incidentCodes(bobDevice)).toEqual([]);
 }, 120_000);
 
 // Even when the writer already holds an open document store (cached epoch-2
 // writer projection in memory) and edits directly after a restore without a
 // preceding read-only pull, the cached non-opening carry `400` triggers a
-// single fresh-projection check, heals epoch 1 -> 2, relays the lost edit, and
-// converges every device with zero security incidents.
-test("an already-open document store recovers from a restore-dropped DEK rotation without a read-only pull", async () => {
+// single fresh-projection check, records the non-blocking rewind audit
+// incident, heals epoch 1 -> 2, relays the lost edit, and converges.
+test("an already-open document store recovers from a restore-dropped DEK rotation and audits the rewind", async () => {
   world = await World.create();
-  const { alice, bob, folder, document, aliceDevice } =
+  const { alice, bob, folder, document, aliceDevice, bobDevice } =
     await sharedFolder(world);
   await world.revoke(alice, folder, bob);
   const backup = await snapshotDatabase();
@@ -155,34 +162,73 @@ test("an already-open document store recovers from a restore-dropped DEK rotatio
   expect(refusalCodes(aliceDevice)).toContain(
     "document_sync_dependency_uncommitted",
   );
-  expectNoSecurityIncidents(world);
+  expect(incidentCodes(aliceDevice)).toEqual([
+    "rollback document.content_key_rewind",
+  ]);
+  expect(incidentCodes(freshAlice)).toEqual([]);
+  expect(incidentCodes(bobDevice)).toEqual([]);
 }, 120_000);
 
-// Gap (#3625): if a second device already pulled the restore-dropped epoch-2
-// edit before the restore, its persisted state still expects the dropped
-// epoch-2 content-key commitment. Once the writer re-heals epoch 2 with a
-// newly minted DEK, that peer quarantines the newly encrypted epoch-2 updates
-// (with no security incident) and stays at the pre-restore text, while the
-// writer and devices that did not pull the dropped epoch-2 edit converge.
-test("gap (#3625): a peer that already pulled a restore-dropped epoch-2 edit quarantines re-minted epoch-2 updates", async () => {
+// A writer restarted after committing epoch 2 still audits the rewind from its
+// persisted `content_key_bundle` pin when the DB restores to epoch 1, re-heals
+// epoch 1 -> 2 cleanly, updates its pin to its newly committed epoch-2 bundle,
+// and converges without tripping a false `key_epoch_reuse` on subsequent pulls.
+test("a restarted writer audits a restore-dropped DEK rotation and converges without self-quarantine", async () => {
   world = await World.create();
-  const { alice, bob, folder, document } = await sharedFolder(world);
-  const aliceSecond = await world.newDevice(alice);
-  expect(await readText(aliceSecond, world.documentRef(document))).toBe(
-    "seed\n",
+  const { alice, document } = await setupRestoredDekRotation(world, {
+    persistentAlice: true,
+  });
+
+  const restarted = await world.restartDevice(alice);
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\nafter restart\n",
+    restarted,
   );
+  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
 
-  await world.revoke(alice, folder, bob);
-  const backup = await snapshotDatabase();
-
-  // Alice rotates DEK to epoch 2, and aliceSecond pulls that epoch-2 edit before restore.
-  await world.editDocument(alice, document, "seed\nrekeyed lost\n");
-  expect(await readText(aliceSecond, world.documentRef(document))).toBe(
-    "seed\nrekeyed lost\n",
+  const freshAlice = await expectFreshCopyAndRewindOnly(
+    world,
+    alice,
+    document,
+    restarted,
+    "seed\nrekeyed lost\nafter restart\n",
   );
-  await restoreDatabase(backup);
+  // A follow-up edit from freshAlice under the new epoch-2 key must sync back
+  // to the restarted writer cleanly (no self-quarantine against its own heal).
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\nafter restart\npeer edit\n",
+    freshAlice,
+  );
+  expect(await readText(restarted, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nafter restart\npeer edit\n",
+  );
+  expect(incidentCodes(restarted)).toEqual([
+    "rollback document.content_key_rewind",
+  ]);
+  expect(incidentCodes(freshAlice)).toEqual([]);
+}, 120_000);
 
-  // Alice edits again, re-healing epoch 2 with a fresh DEK and relaying the lost edit.
+// If a second device already pulled the restore-dropped epoch-2 edit before
+// the restore, and the writer then re-heals epoch 2 with a new validly
+// writer-signed `SignedDocumentContentKeyBundle` (`#4140`), that peer verifies
+// the writer's authority on the replacement bundle, refreshes its local epoch-2
+// key, pulls the re-healed updates, and converges cleanly without quarantine or
+// false security incidents.
+test("a peer that already pulled a restore-dropped epoch-2 edit refreshes to the re-healed writer-signed key and converges", async () => {
+  world = await World.create();
+  const {
+    alice,
+    document,
+    aliceDevice,
+    peer: aliceSecond,
+  } = await setupRestoredDekRotationWithPeer(world);
+
+  // Alice edits again, re-healing epoch 2 with a fresh writer-signed DEK and
+  // relaying the lost edit while auditing the server epoch rewind.
   await world.editDocument(
     alice,
     document,
@@ -193,8 +239,163 @@ test("gap (#3625): a peer that already pulled a restore-dropped epoch-2 edit qua
   expect(await readText(freshAlice, world.documentRef(document))).toBe(
     "seed\nrekeyed lost\nafter restore\n",
   );
+  // The peer that held the dropped epoch-2 key accepts the writer-signed
+  // replacement bundle and converges with zero security incidents.
   expect(await readText(aliceSecond, world.documentRef(document))).toBe(
-    "seed\nrekeyed lost\n",
+    "seed\nrekeyed lost\nafter restore\n",
   );
-  expectNoSecurityIncidents(world);
+  expect(incidentCodes(aliceSecond)).toEqual([]);
+  expect(incidentCodes(aliceDevice)).toEqual([
+    "rollback document.content_key_rewind",
+  ]);
+  expect(incidentCodes(freshAlice)).toEqual([]);
+
+  // Follow-up edits from the refreshed peer land cleanly and converge everywhere.
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\nafter restore\nsecond device\n",
+    aliceSecond,
+  );
+  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nafter restore\nsecond device\n",
+  );
+  expect(await readText(aliceDevice, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nafter restore\nsecond device\n",
+  );
+  expect(incidentCodes(aliceSecond)).toEqual([]);
+}, 120_000);
+
+// An offline peer that already cached the restore-dropped epoch-2 projection
+// and queues a text edit before any pull hits a 400 commitment mismatch once
+// it reconnects after the writer re-healed `1 -> 2'`. Evicting its cached
+// projection, verifying the fresh writer-signed `2'` bundle, and retrying once
+// lets the offline edit land and converge with zero incidents on the peer.
+test("an offline peer with a cached dropped epoch-2 projection recovers a queued edit after writer re-heal", async () => {
+  const currentWorld = await World.create();
+  world = currentWorld;
+  const peerState: {
+    device: Awaited<ReturnType<typeof currentWorld.newDevice>> | null;
+    store: Awaited<ReturnType<typeof readDocument>>;
+  } = { device: null, store: null };
+  const { alice, document, aliceDevice } = await setupRestoredDekRotation(
+    currentWorld,
+    {
+      beforeSnapshot: async (s) => {
+        const peer = await currentWorld.newDevice(s.alice);
+        expect(await readText(peer, currentWorld.documentRef(s.document))).toBe(
+          "seed\n",
+        );
+        peerState.device = peer;
+      },
+      beforeRestore: async (s) => {
+        if (!peerState.device) throw new Error("Expected peer device");
+        const store = await readDocument(
+          peerState.device,
+          currentWorld.documentRef(s.document),
+        );
+        if (!store) throw peerState.device.failure("cannot open peer document");
+        expect(store.getSnapshot().text).toBe("seed\nrekeyed lost\n");
+        peerState.store = store;
+        // Go offline BEFORE restore & re-heal so the peer keeps its cached
+        // dropped epoch-2 projection and misses all realtime invalidations.
+        peerState.device.setOnline(false);
+      },
+    },
+  );
+  if (!peerState.device || !peerState.store) {
+    throw new Error("Expected offline peer store");
+  }
+  const aliceSecond = peerState.device;
+  const peerStore = peerState.store;
+
+  // Writer re-heals epoch 1 -> 2' with a fresh random DEK while peer is offline.
+  await currentWorld.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\nafter restore\n",
+  );
+
+  // Offline peer edits directly against its cached epoch-2 projection before
+  // any pull, then reconnects.
+  await peerStore.setText("seed\nrekeyed lost\noffline peer edit\n");
+  aliceSecond.setOnline(true);
+  await aliceSecond.idle();
+  await aliceDevice.idle();
+
+  const freshAlice = await currentWorld.newDevice(alice);
+  const merged = await readText(freshAlice, currentWorld.documentRef(document));
+  expect(merged).toContain("rekeyed lost");
+  expect(merged).toContain("after restore");
+  expect(merged).toContain("offline peer edit");
+  expect(await readText(aliceDevice, currentWorld.documentRef(document))).toBe(
+    merged,
+  );
+  expect(await readText(aliceSecond, currentWorld.documentRef(document))).toBe(
+    merged,
+  );
+  expect(incidentCodes(aliceSecond)).toEqual([]);
+  expect(incidentCodes(aliceDevice)).toEqual([
+    "rollback document.content_key_rewind",
+  ]);
+  expect(incidentCodes(freshAlice)).toEqual([]);
+}, 120_000);
+
+// When a post-restore stale-heal push commits `1 -> 2'` on the server but the
+// HTTP response is lost before local settlement, the restarted writer accepts
+// its writer-signed epoch-2 replacement bundle on retry and converges cleanly.
+test("a writer recovers without self-lockout when a post-restore heal commits on the server but the response is lost", async () => {
+  world = await World.create();
+  const { alice, document, aliceDevice } = await setupRestoredDekRotation(
+    world,
+    { persistentAlice: true },
+  );
+
+  const isHealSync = (req: { method: string; path: string; body: unknown }) =>
+    req.method === "POST" &&
+    req.path === `/documents/${document.documentId}/sync` &&
+    typeof req.body === "object" &&
+    req.body !== null &&
+    "contentKeyBundle" in req.body;
+
+  // Open the document first, then gate the stale-heal pushes so the 409 relay
+  // passes through and the committing 200 response is dropped before local ack.
+  const store = await readDocument(aliceDevice, world.documentRef(document));
+  if (!store) throw aliceDevice.failure("cannot open document");
+  const firstHeal = aliceDevice.transport.hold("after-response", isHealSync);
+  const secondHeal = aliceDevice.transport.hold("after-response", isHealSync);
+
+  await store.setText("seed\nrekeyed lost\nlost ack\n");
+
+  const ex1 = await firstHeal.wait();
+  if (ex1.status === 200) {
+    firstHeal.drop();
+    secondHeal.release();
+  } else {
+    firstHeal.release();
+    const ex2 = await secondHeal.wait();
+    expect(ex2.status).toBe(200);
+    secondHeal.drop();
+  }
+
+  // Confirm the server committed epoch 2 even though the client lost the 200.
+  const freshAlice = await world.newDevice(alice);
+  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
+
+  // Restart the writer before any local settlement of the dropped 200; retry
+  // and follow-up edits must converge without self-quarantining.
+  const restarted = await world.restartDevice(alice);
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\nlost ack\nrecovered\n",
+    restarted,
+  );
+  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nlost ack\nrecovered\n",
+  );
+  expect(incidentCodes(restarted)).toEqual([
+    "rollback document.content_key_rewind",
+  ]);
+  expect(incidentCodes(freshAlice)).toEqual([]);
 }, 120_000);

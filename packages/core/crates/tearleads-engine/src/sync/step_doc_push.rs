@@ -26,10 +26,67 @@ use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState};
+use super::step_doc_pull_dek::key_pin::read_bundle_commitment;
+use super::step_doc_pull_dek::unwrap_current_projection_dek;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
+
+/// Explicit state for auditing server content-key epoch rewinds against live
+/// server projections while skipping cached projections and deduplicating a
+/// rewind pair already recorded in this sync pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RewindAuditState {
+    /// Current projection is cached or already checked; no live check pending.
+    Idle { recorded: Option<(u32, u32)> },
+    /// Current projection arrived live from the server and awaits a rewind check.
+    PendingLiveAudit { recorded: Option<(u32, u32)> },
+}
+
+impl Default for RewindAuditState {
+    fn default() -> Self {
+        Self::Idle { recorded: None }
+    }
+}
+
+impl RewindAuditState {
+    pub(super) fn note_live_projection(&mut self) {
+        let recorded = match *self {
+            Self::Idle { recorded } | Self::PendingLiveAudit { recorded } => recorded,
+        };
+        *self = Self::PendingLiveAudit { recorded };
+    }
+
+    pub(super) fn note_recorded_rewind(&mut self, pinned_epoch: u32, server_epoch: u32) {
+        *self = Self::Idle {
+            recorded: Some((pinned_epoch, server_epoch)),
+        };
+    }
+
+    pub(super) const fn has_recorded_rewind(&self) -> bool {
+        matches!(
+            *self,
+            Self::Idle { recorded: Some(_) } | Self::PendingLiveAudit { recorded: Some(_) }
+        )
+    }
+}
+
+#[derive(Default, Debug)]
+pub(super) struct PushLoopBudget {
+    pub(super) rekey_passes: u32,
+    pub(super) stale_retries: u32,
+    pub(super) epoch_ahead_retried: bool,
+    pub(super) commitment_refresh_retries: u32,
+    pub(super) rewind_audit: RewindAuditState,
+    pub(super) rebase_retries: u32,
+    pub(super) conflict_retries: u32,
+    pub(super) write_access_checked: bool,
+    pub(super) pushed_edit: bool,
+    pub(super) name_reads: u32,
+}
 
 pub(super) struct PendingPushMeta {
     pub(super) push_frontier: DocumentPullFrontier,
+    pub(super) base_projection_epoch: u32,
+    pub(super) base_projection_commitment: String,
     pub(super) sent_cursor: Option<String>,
     pub(super) sent_meta: Vec<SentUpdateMeta>,
     pub(super) sent_start_vvs: Vec<String>,
@@ -136,7 +193,7 @@ pub(super) fn build_stale_heal_push_request<P: StepPorts>(
     )?;
     let dek = healed.new_dek.clone();
     let epoch = healed.content_key_epoch;
-    encrypt_and_build_push_request(
+    let (req, meta) = encrypt_and_build_push_request(
         deps,
         app_kind,
         local_id,
@@ -149,7 +206,11 @@ pub(super) fn build_stale_heal_push_request<P: StepPorts>(
         epoch,
         Some(healed),
         state.after_409_repair,
-    )
+    )?;
+    if meta.healed.is_some() {
+        deps.exec.remove_verified_doc_projection(document_id);
+    }
+    Ok((req, meta))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -167,30 +228,10 @@ pub(super) fn build_current_dek_push_request<P: StepPorts>(
     after_409_repair: bool,
     recollect: bool,
 ) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
-    if recollect {
-        let collected = collect_document_container_keks(
-            deps.crypto,
-            proj,
-            deps.exec.caller_keys(),
-            deps.exec.known_container_keks(),
-        )?;
-        for (k, v) in collected {
-            let _ = deps.exec.known_container_keks_mut().insert(k, v);
-        }
-    }
-    let bundle = proj
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
-    let epoch = read_bundle_epoch(proj)?;
-    let comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
-    let dek = unwrap_document_dek_from_targets(
-        document_id,
-        epoch,
-        comm,
-        bundle.get("targets").and_then(Value::as_array),
-        deps.exec.known_container_keks(),
-    )?
-    .ok_or_else(|| SyncError::crypto("unable to unwrap current document DEK"))?;
+    let current = unwrap_current_projection_dek(deps, document_id, proj, recollect)?;
+    let dek = current
+        .dek
+        .ok_or_else(|| SyncError::crypto("unable to unwrap current document DEK"))?;
     encrypt_and_build_push_request(
         deps,
         app_kind,
@@ -201,7 +242,7 @@ pub(super) fn build_current_dek_push_request<P: StepPorts>(
         sent_cursor,
         queued,
         dek,
-        epoch,
+        current.epoch,
         None,
         after_409_repair,
     )
@@ -224,6 +265,12 @@ fn encrypt_and_build_push_request<P: StepPorts>(
 ) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
     let stale = StaleDocumentFolders::of(deps.storage, proj, deps.exec.group_policies())?;
     assert_linked_folder_keys_current(proj, stale)?;
+    let base_projection_epoch = read_bundle_epoch(proj)?;
+    let base_projection_commitment = proj
+        .get("contentKeyBundle")
+        .and_then(read_bundle_commitment)
+        .unwrap_or("")
+        .to_owned();
     let doc_org_id = extract_doc_org_id(proj)?;
     let auth_refs = build_authorizing_path_refs(proj)?;
     let dep_hashes = collect_authorizing_manifest_hashes(proj)?;
@@ -273,6 +320,8 @@ fn encrypt_and_build_push_request<P: StepPorts>(
         .collect();
     let meta = PendingPushMeta {
         push_frontier,
+        base_projection_epoch,
+        base_projection_commitment,
         sent_cursor,
         sent_meta,
         sent_start_vvs,

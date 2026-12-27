@@ -6,8 +6,13 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 
 #[path = "document_link_set_attachments.rs"]
 pub(super) mod attachments;
+#[path = "document_link_set_submit.rs"]
+pub(in crate::sync) mod submit;
 
 use self::attachments::LinkedAttachments;
+use self::submit::{
+    check_link_set_pin_before_submit, post_and_commit_link_set, sign_link_set_event,
+};
 use super::SyncError;
 use super::document_link_set_authority::{Evidence, assert_link_set_author_access};
 use super::document_link_set_bundle::{
@@ -25,15 +30,9 @@ use super::document_link_set_load::{
     load_target_container_projection, read_link_target_role, resolve_next_link_targets,
     unchanged_link_set,
 };
-use super::document_stale_heal_support::VerifiedDocWrapTarget;
-use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::folder_key_currency::assert_linked_folder_keys_current;
-use super::held_placements::store_own_link_set;
 use super::http::SyncHttpClient;
-use super::mutations::author::{
-    AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
-};
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::projections_citations::HeldProjectionCitations;
 use super::recipient_checkpoints::Recipient;
@@ -65,88 +64,13 @@ pub struct DocumentLinkSetOutcome {
     pub mutated: bool,
 }
 
-struct PreparedLinkSetSubmission {
-    req_body: Value,
-    next_linked_ids: Vec<String>,
-    next_manifest_hash: String,
-    final_ck_epoch: u32,
-    primed_projection: Value,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn sign_link_set_event<R: RngPort + ?Sized>(
-    exec: &DefaultSyncLaneExecutor,
-    rng: &mut R,
-    document_id: &str,
-    op: DocumentLinkSetOp,
-    parsed: &ParsedDocLinkState<'_>,
-    target_wrap: &VerifiedDocWrapTarget,
-    target_path_refs: &[Value],
-    auth_hashes: &[String],
-    blob_rewraps: &[Value],
-    next_linked_ids: &[String],
-    now_iso: &str,
-) -> Result<(Value, Value, String, Value), SyncError> {
-    let event_type = match op {
-        DocumentLinkSetOp::Link => "document.link",
-        DocumentLinkSetOp::Unlink => "document.unlink",
-    };
-    let mut dep_hashes =
-        tearleads_core::canonical::StringSet::from_iter(auth_hashes.iter().cloned());
-    for r in target_path_refs {
-        if let Some(mh) = r.get("manifestHash").and_then(Value::as_str) {
-            dep_hashes.insert(mh.to_owned());
-        }
-    }
-    let dep_hash_vec: Vec<String> = dep_hashes.into_iter().collect();
-    let body = crate::json_obj! {
-        "blobRewraps": blob_rewraps,
-        "eventType": event_type,
-        "containerId": &target_wrap.id,
-        "containerManifestHash": &target_wrap.manifest_hash,
-    };
-    let event_id = random_uuid_v4(rng)?;
-    let signed = sign_access_event(
-        rng,
-        &AccessEventSignInput {
-            object_kind: "document",
-            object_id: document_id,
-            organization_id: &parsed.org_id,
-            event_type,
-            previous_manifest_hash: Some(parsed.prev_manifest_hash),
-            dependency_manifest_hashes: &dep_hash_vec,
-            body: &body,
-            event_id: &event_id,
-            signed_at: now_iso,
-        },
-        exec.author(),
-    )?;
-    let next_manifest_state = crate::json_obj! {
-        "version": 1,
-        "documentId": document_id,
-        "organizationId": &parsed.org_id,
-        "epoch": parsed.prev_epoch_u64.saturating_add(1),
-        "previousManifestHash": parsed.prev_manifest_hash,
-        "eventHash": &signed.event_hash,
-        "linkedContainerIds": next_linked_ids,
-    };
-    let derived = derive_document_link_set_manifest_from_state(&next_manifest_state)?;
-    let next_manifest_bundle = crate::json_obj! {
-        "event": crate::json_obj! {
-            "body": &body,
-            "event": &signed.event,
-            "eventHash": &signed.event_hash,
-        },
-        "manifest": derived.manifest,
-        "manifestHash": &derived.manifest_hash,
-        "state": derived.state,
-    };
-    Ok((
-        body,
-        signed.event,
-        derived.manifest_hash,
-        next_manifest_bundle,
-    ))
+pub(super) struct PreparedLinkSetSubmission {
+    pub(super) req_body: Value,
+    pub(super) next_linked_ids: Vec<String>,
+    pub(super) next_manifest_hash: String,
+    pub(super) final_ck_epoch: u32,
+    pub(super) rotated: bool,
+    pub(super) primed_projection: Value,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -270,44 +194,8 @@ where
         next_linked_ids,
         next_manifest_hash,
         final_ck_epoch,
+        rotated: final_ck_epoch > parsed.current_ck_epoch,
         primed_projection,
-    })
-}
-
-fn post_and_commit_link_set<S, H, K, C, R>(
-    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
-    path: &str,
-    document_id: &str,
-    sub: PreparedLinkSetSubmission,
-    now_iso: &str,
-) -> Result<DocumentLinkSetOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let _ = ports.client.post_json(path, Some(&sub.req_body), true)?;
-    store_own_link_set(
-        ports.storage,
-        "documents",
-        document_id,
-        &sub.next_linked_ids,
-        &sub.primed_projection,
-        now_iso,
-    )?;
-    // A read that is on its way can bring the head from before, which is no rollback.
-    ports.exec.note_trust_commit();
-    ports
-        .exec
-        .prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection);
-    Ok(DocumentLinkSetOutcome {
-        document_id: document_id.to_owned(),
-        linked_container_ids: sub.next_linked_ids,
-        manifest_hash: sub.next_manifest_hash,
-        content_key_epoch: sub.final_ck_epoch,
-        mutated: true,
     })
 }
 
@@ -379,6 +267,7 @@ where
     let path = format!("/documents/{document_id}/{}", op.route());
     let mut attempts = LinkSetAttempts::of(document_id, target_container_id);
     let mut attachments = LinkedAttachments::default();
+    let mut rewind_audited = false;
     let chosen_role = read_link_target_role(ports.storage, op, target_container_id)?;
     loop {
         let evidence = attempts.evidence;
@@ -392,6 +281,7 @@ where
             chosen_role.as_deref(),
         )?;
         let parsed = parse_doc_link_state(&doc_proj)?;
+        let app_kind = ports.exec.default_app_kind().to_owned();
         if !change.is_wanted_for(ports.storage, ports.client.requests_sent(), &doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
         }
@@ -405,63 +295,40 @@ where
         )? {
             return Ok(idempotent);
         }
-        let (target_proj, target_from_cache) = load_target_container_projection(
-            ports,
-            target_container_id,
-            op,
-            chosen_role.as_deref(),
-            may_use_cache,
+        match check_link_set_pin_before_submit(
+            ports.storage,
+            ports.client.api_origin(),
+            &app_kind,
+            document_id,
+            &doc_proj,
+            doc_from_cache,
+            &mut rewind_audited,
             now_iso,
-        )?;
-        // The target's path also shows the folders above it, and the document can be in those.
-        match assert_folders_not_overtaken(ports.storage, &doc_proj) {
-            Err(behind @ SyncError::RecipientBehind(_)) => {
-                attempts.start_over(ports.exec, behind)?;
-                continue;
-            }
-            compared => compared?,
-        }
-        match assert_link_set_author_access(ports.exec, op, &doc_proj, &target_proj, &parsed) {
-            Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
-                let folders = [&doc_proj, &target_proj];
-                let next = checked.next(ports, folders, &parsed.org_id, now_iso)?;
-                attempts.evidence = next.ok_or(denied)?;
+        ) {
+            Ok(true) => {
                 attempts.read_again(ports.exec);
                 continue;
             }
-            access => access?,
+            Ok(false) => {}
+            Err(err) => {
+                ports.exec.remove_verified_doc_projection(document_id);
+                return Err(err);
+            }
         }
-        if target_from_cache
-            && op != DocumentLinkSetOp::Unlink
-            && ports.would_wait_for_moved_note(document_id, &target_proj)?
-        {
-            attempts.read_again(ports.exec);
-            continue;
-        }
-        let sub = match prepare_link_set_submission(
-            ports,
+        let target = LinkSetAttemptTarget {
             document_id,
             target_container_id,
             op,
-            &doc_proj,
-            target_proj,
-            &parsed,
-            &mut attachments,
-            !may_use_cache,
+            chosen_role: chosen_role.as_deref(),
+            doc_proj: &doc_proj,
+            doc_from_cache,
+            parsed: &parsed,
+            checked,
             now_iso,
-        ) {
-            Ok(sub) => sub,
-            Err(behind @ SyncError::RecipientBehind(Recipient::Folder(_))) => {
-                attempts.start_over(ports.exec, behind)?;
-                continue;
-            }
-            Err(err)
-                if matches!(err, SyncError::Crypto(_) | SyncError::Keying(_)) && doc_from_cache =>
-            {
-                attempts.read_again(ports.exec);
-                continue;
-            }
-            Err(err) => return Err(err),
+        };
+        let Some(sub) = build_link_set_attempt(ports, &target, &mut attempts, &mut attachments)?
+        else {
+            continue;
         };
         // Signing took reads, and the user goes on working meanwhile.
         if !change.is_wanted_for(ports.storage, ports.client.requests_sent(), &doc_proj)? {
@@ -471,8 +338,99 @@ where
             Err(conflict) if conflict.is_http_status(409) => {
                 attempts.start_over(ports.exec, conflict)?;
             }
+            Err(bad_req) if doc_from_cache && bad_req.is_http_status(400) => {
+                attempts.read_again(ports.exec);
+            }
             done => return done,
         }
+    }
+}
+
+struct LinkSetAttemptTarget<'a> {
+    document_id: &'a str,
+    target_container_id: &'a str,
+    op: DocumentLinkSetOp,
+    chosen_role: Option<&'a str>,
+    doc_proj: &'a Value,
+    doc_from_cache: bool,
+    parsed: &'a ParsedDocLinkState<'a>,
+    checked: Evidence,
+    now_iso: &'a str,
+}
+
+fn build_link_set_attempt<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    t: &LinkSetAttemptTarget<'_>,
+    attempts: &mut LinkSetAttempts<'_>,
+    attachments: &mut LinkedAttachments,
+) -> Result<Option<PreparedLinkSetSubmission>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let may_use_cache = attempts.evidence == Evidence::Cached;
+    let (target_proj, target_from_cache) = load_target_container_projection(
+        ports,
+        t.target_container_id,
+        t.op,
+        t.chosen_role,
+        may_use_cache,
+        t.now_iso,
+    )?;
+    // The target's path also shows the folders above it, and the document can be in those.
+    match assert_folders_not_overtaken(ports.storage, t.doc_proj) {
+        Err(behind @ SyncError::RecipientBehind(_)) => {
+            attempts.start_over(ports.exec, behind)?;
+            return Ok(None);
+        }
+        compared => compared?,
+    }
+    match assert_link_set_author_access(ports.exec, t.op, t.doc_proj, &target_proj, t.parsed) {
+        Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
+            let folders = [t.doc_proj, &target_proj];
+            let next = t
+                .checked
+                .next(ports, folders, &t.parsed.org_id, t.now_iso)?;
+            attempts.evidence = next.ok_or(denied)?;
+            attempts.read_again(ports.exec);
+            return Ok(None);
+        }
+        access => access?,
+    }
+    if target_from_cache
+        && t.op != DocumentLinkSetOp::Unlink
+        && ports.would_wait_for_moved_note(t.document_id, &target_proj)?
+    {
+        attempts.read_again(ports.exec);
+        return Ok(None);
+    }
+    match prepare_link_set_submission(
+        ports,
+        t.document_id,
+        t.target_container_id,
+        t.op,
+        t.doc_proj,
+        target_proj,
+        t.parsed,
+        attachments,
+        !may_use_cache,
+        t.now_iso,
+    ) {
+        Ok(sub) => Ok(Some(sub)),
+        Err(behind @ SyncError::RecipientBehind(Recipient::Folder(_))) => {
+            attempts.start_over(ports.exec, behind)?;
+            Ok(None)
+        }
+        Err(err)
+            if matches!(err, SyncError::Crypto(_) | SyncError::Keying(_)) && t.doc_from_cache =>
+        {
+            attempts.read_again(ports.exec);
+            Ok(None)
+        }
+        Err(err) => Err(err),
     }
 }
 

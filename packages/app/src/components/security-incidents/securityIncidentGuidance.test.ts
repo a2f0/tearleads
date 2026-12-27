@@ -178,6 +178,8 @@ test("a repair of the server is not said to help against wrong keys", () => {
   );
   // In this order: without the recovery key, the second step locks the user out.
   const steps = [
+    "identity link",
+    "verifying their link replaces them without deleting local data",
     "Have your recovery key at hand",
     "copy changes that have not been sent",
     "“Destroy Key Pair”",
@@ -187,6 +189,27 @@ test("a repair of the server is not said to help against wrong keys", () => {
   ].map((step) => WRONG_KEYS_GUIDANCE.description.indexOf(step));
   expect(steps).not.toContain(-1);
   expect(steps).toEqual([...steps].sort((left, right) => left - right));
+});
+
+test("content-key rewinds recover forward without asking to start over", () => {
+  const incident = {
+    code: "rollback" as const,
+    objectKind: "document" as const,
+    operation: "document.content_key_rewind",
+  };
+  const guidance = getSecurityIncidentGuidance(incident);
+  expect(guidance.title).toBe("Document key epoch rewound");
+  expect(guidance.recovery).toBe("recovered");
+  expect(securityIncidentsStartOver("recovered", [incident])).toBe(false);
+  expect(getSecurityIncidentRecoveryGuidance("recovered").title).toBe(
+    "Server key epoch went backwards",
+  );
+  expect(
+    getSecurityIncidentRecoveryGuidance("recovered").description,
+  ).not.toContain("backup file");
+  expect(
+    listSecurityIncidentRecoveries([incident, { code: "rollback", operation }]),
+  ).toEqual(["restore", "recovered"]);
 });
 
 test("recoveries are listed once each, most urgent first", () => {

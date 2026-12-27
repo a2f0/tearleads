@@ -13,6 +13,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::containers::container_roles::confirm_signed_container;
+pub use super::document_link_set::submit::record_link_set_rewind_for_document;
 use super::document_stale_heal_support::req_field;
 use super::mutations::projection_signers::Signatures;
 use super::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};

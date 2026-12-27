@@ -1,6 +1,7 @@
 //! Stale-heal DEK log settlement, projection refresh transitions, and final
 //! post-sync tail compaction for [`super::step_doc::DocumentSyncStepMachine`].
 
+use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
@@ -14,12 +15,19 @@ use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use super::held_placements::settle_document_by_verified_head;
 use super::listing_reads::settle_listed_document_read;
 use super::peer_rebase::PeerRefusalKind;
-use super::signed_places::{outgoing_after_moves, outgoing_for_place};
+use super::signed_places::{
+    cached_doc_place_needs_refresh, outgoing_after_moves, outgoing_for_place,
+};
 use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
 };
 use super::step_doc_pull::DrainPullPagesStep;
+use super::step_doc_pull_dek::key_pin::{
+    audit_pinned_content_key_rewind, cached_projection_lags_pin, read_bundle_commitment,
+    record_content_key_rewind_incident,
+};
 use super::step_doc_purge::is_authoritative_doc_not_found;
+use super::step_doc_push::RewindAuditState;
 use super::step_doc_push::{StaleHealDekFetchState, build_stale_heal_push_request};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::KeyLogFetchStep;
@@ -27,6 +35,64 @@ use super::step_projection::FetchVerifiedProjectionStep;
 use super::tail_settlement::compact_deferred_tail_cas;
 
 impl DocumentSyncStepMachine {
+    /// Audits each newly arrived live server projection against any persisted
+    /// content-key pin, skipping cached projections and deduplicating a rewind
+    /// pair already recorded in this sync pass.
+    pub(super) fn audit_pending_live_rewind<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<(), SyncError> {
+        let RewindAuditState::PendingLiveAudit { recorded } = self.budget.rewind_audit else {
+            return Ok(());
+        };
+        let proj = self.current_projection()?;
+        let audited = audit_pinned_content_key_rewind(
+            deps.storage,
+            deps.env.api_origin,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            proj,
+            recorded,
+            deps.env.now_iso,
+        )?;
+        self.budget.rewind_audit = RewindAuditState::Idle {
+            recorded: audited.or(recorded),
+        };
+        Ok(())
+    }
+
+    /// Returns `true` when a held projection must be discarded in favor of a
+    /// live fetch (place refresh needed, or cached projection lags behind the
+    /// persisted content-key epoch).
+    pub(super) fn should_drop_held_projection<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        has_queued_local: bool,
+        from_prefetch: bool,
+        proj: &Value,
+    ) -> Result<bool, SyncError> {
+        let place_stale = cached_doc_place_needs_refresh(
+            self.outgoing,
+            has_queued_local,
+            deps.exec,
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            proj,
+        )?;
+        let pin_stale = !from_prefetch
+            && cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, proj)?;
+        if place_stale || pin_stale {
+            if !from_prefetch {
+                deps.exec.remove_verified_doc_projection(&self.document_id);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Whether queued edits have to wait: for a move of the note or of a folder above it, or
     /// until the user agrees with the signed place that they would go to.
     pub(super) fn edits_wait<P: StepPorts>(
@@ -109,19 +175,50 @@ impl DocumentSyncStepMachine {
             }
             Ok(SyncStepProgress::Done(refreshed)) => {
                 self.require_own_name(&refreshed)?;
+                self.budget.rewind_audit.note_live_projection();
                 match kind {
                     ProjectionRefreshKind::StateStale => {
                         self.doc_projection = Some(refreshed);
                         self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                     }
                     ProjectionRefreshKind::EpochAhead { old_epoch } => {
-                        if read_bundle_epoch(&refreshed)? < old_epoch {
+                        let fresh_epoch = read_bundle_epoch(&refreshed)?;
+                        if fresh_epoch < old_epoch {
+                            record_content_key_rewind_incident(
+                                deps.storage,
+                                deps.env.api_origin,
+                                &self.document_id,
+                                &refreshed,
+                                old_epoch,
+                                fresh_epoch,
+                                deps.env.now_iso,
+                            )?;
+                            self.budget
+                                .rewind_audit
+                                .note_recorded_rewind(old_epoch, fresh_epoch);
                             self.doc_projection = Some(refreshed);
                             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         } else {
                             return Err(SyncError::Protocol(format!(
                                 "server refused contentKeyEpoch {old_epoch} as ahead without reporting an older epoch"
                             )));
+                        }
+                    }
+                    ProjectionRefreshKind::CommitmentMismatch {
+                        old_epoch,
+                        old_commitment,
+                        original_error,
+                    } => {
+                        let fresh_epoch = read_bundle_epoch(&refreshed)?;
+                        let fresh_comm = refreshed
+                            .get("contentKeyBundle")
+                            .and_then(read_bundle_commitment)
+                            .unwrap_or("");
+                        if fresh_epoch != old_epoch || fresh_comm != old_commitment {
+                            self.doc_projection = Some(refreshed);
+                            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+                        } else {
+                            return Err(*original_error);
                         }
                     }
                     ProjectionRefreshKind::ConflictThenPull => {
@@ -213,8 +310,12 @@ impl DocumentSyncStepMachine {
             &self.document_id,
             proj,
         )?;
-        deps.exec
-            .insert_verified_doc_projection(self.document_id.clone(), proj.clone());
+        if cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, proj)? {
+            deps.exec.remove_verified_doc_projection(&self.document_id);
+        } else {
+            deps.exec
+                .insert_verified_doc_projection(self.document_id.clone(), proj.clone());
+        }
         deps.exec.stats_mut().incr_document_sync();
         Ok(())
     }
@@ -286,7 +387,11 @@ impl DocumentSyncStepMachine {
                 if sub.pulled_multiple_pages {
                     self.pulled_multiple_pages = true;
                 }
+                if sub.refetched_projection {
+                    self.budget.rewind_audit.note_live_projection();
+                }
                 self.doc_projection = Some(updated_proj);
+                self.audit_pending_live_rewind(deps)?;
                 match after {
                     PullFinishAction::ContinuePass => {
                         self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
@@ -341,7 +446,11 @@ impl DocumentSyncStepMachine {
                 Ok(None)
             }
             Err(err) => {
+                if sub.refetched_projection {
+                    self.budget.rewind_audit.note_live_projection();
+                }
                 self.doc_projection = Some(sub.doc_projection);
+                let _ = self.audit_pending_live_rewind(deps);
                 Err(err)
             }
         }

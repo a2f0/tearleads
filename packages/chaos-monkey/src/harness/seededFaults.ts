@@ -2,10 +2,7 @@ import { expect } from "bun:test";
 import { startApiServer } from "@tearleads/bob-and-alice/harness/apiServer";
 import { Device } from "@tearleads/bob-and-alice/harness/device";
 import { readText } from "@tearleads/bob-and-alice/harness/documentReads";
-import {
-  expectAccess,
-  expectNoSecurityIncidents,
-} from "@tearleads/bob-and-alice/harness/expectations";
+import { expectAccess } from "@tearleads/bob-and-alice/harness/expectations";
 import { until } from "@tearleads/bob-and-alice/harness/until";
 import type { World } from "@tearleads/bob-and-alice/harness/world";
 import { restoreDatabase, snapshotDatabase } from "./databaseSnapshot";
@@ -124,9 +121,17 @@ async function runSnapshotRestoreLostEditFault(
   state: ChaosRunState,
 ): Promise<string> {
   const doc = state.rng.pick(state.documents);
+  const epochBefore = await state.world.contentKeyEpoch(state.alice, doc);
   const backup = await snapshotDatabase();
   const lostText = nextEditText(state, state.alice, "lost-before-restore");
   await state.world.editDocument(state.alice, doc, lostText);
+  const epochAfter = await state.world.contentKeyEpoch(state.alice, doc);
+  if (epochAfter > epochBefore) {
+    const activeAliceDevice = state.alice.devices[0];
+    if (activeAliceDevice) {
+      state.expectedRewinds.add(`${activeAliceDevice.label}:${doc.documentId}`);
+    }
+  }
   await restoreDatabase(backup);
   const recoveredText = nextEditText(
     state,
@@ -177,11 +182,38 @@ function pickWeighted(
   return fallback;
 }
 
+function isExpectedRestoreRewind(
+  state: ChaosRunState,
+  deviceLabel: string,
+  incident: unknown,
+): boolean {
+  if (typeof incident !== "object" || incident === null) return false;
+  const code = Reflect.get(incident, "code");
+  const operation = Reflect.get(incident, "operation");
+  const objectId = Reflect.get(incident, "objectId");
+  return (
+    code === "rollback" &&
+    operation === "document.content_key_rewind" &&
+    typeof objectId === "string" &&
+    state.expectedRewinds.has(`${deviceLabel}:${objectId}`)
+  );
+}
+
 async function verifyWorldState(state: ChaosRunState): Promise<void> {
   for (const doc of state.documents) {
     await expectAccess(state.world, doc);
   }
-  expectNoSecurityIncidents(state.world);
+  for (const user of state.world.allUsers) {
+    for (const device of user.devices) {
+      const unexpected = device.incidents.filter(
+        (incident) => !isExpectedRestoreRewind(state, device.label, incident),
+      );
+      expect({ device: device.label, incidents: unexpected }).toEqual({
+        device: device.label,
+        incidents: [],
+      });
+    }
+  }
 }
 
 export interface SeededChaosRunResult {
@@ -236,6 +268,7 @@ export async function runSeededChaosSequence(
     documents: [initialDoc],
     directGrants: new Set([grantKey(shared.id, bob.userId)]),
     groupGrants: new Set(),
+    expectedRewinds: new Set(),
     cleanups,
     transcript: [
       `setup: org(alice,bob,carol), folders(Shared,Aux), doc#${initialDoc.documentId.slice(0, 8)}, share(Shared->bob)`,

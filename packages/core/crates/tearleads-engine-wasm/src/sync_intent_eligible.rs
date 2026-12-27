@@ -337,6 +337,53 @@ pub(crate) fn apply_placement_doc_projection_snapshot(
     }
 }
 
+fn parse_link_set_document_id(url: &str) -> Option<&str> {
+    let path = url.split(['?', '#']).next()?;
+    let trimmed = path
+        .strip_suffix("/link")
+        .or_else(|| path.strip_suffix("/unlink"))?;
+    let (prefix, doc_id) = trimmed.rsplit_once('/')?;
+    if !prefix.ends_with("/documents") || doc_id.is_empty() {
+        return None;
+    }
+    Some(doc_id)
+}
+
+/// Durably records `document.content_key_rewind` outside any rolled-back
+/// `run_in_remote_savepoint` before a rotating `POST /documents/{id}/link` or
+/// `/unlink` leaves the device.
+pub(crate) fn record_link_set_rewind_if_posting_request<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    app_kind: &str,
+    req: &HttpRequest,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    if !matches!(req.method, HttpMethod::Post) || req.body.is_empty() {
+        return Ok(());
+    }
+    let Some(document_id) = parse_link_set_document_id(&req.url) else {
+        return Ok(());
+    };
+    let Ok(body) = serde_json::from_slice::<Value>(&req.body) else {
+        return Ok(());
+    };
+    let Some(bundle) = body
+        .get("contentKeyBundle")
+        .filter(|b| b.get("signedBundle").is_some())
+    else {
+        return Ok(());
+    };
+    tearleads_engine::sync::step_projection_checkpoints::record_link_set_rewind_for_document(
+        storage,
+        api_origin,
+        app_kind,
+        document_id,
+        bundle,
+        now_iso,
+    )
+}
+
 pub(crate) fn record_create_target_if_posting_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -358,6 +405,18 @@ pub(crate) fn record_create_target_if_posting_document<S: StoragePort + ?Sized>(
         return record_document_create_target(storage, app_kind, local_id, container_id);
     }
     Ok(())
+}
+
+pub(crate) fn record_pre_post_intent_markers<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    app_kind: &str,
+    work: &ReplayWorkItem,
+    req: &HttpRequest,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    record_create_target_if_posting_document(storage, app_kind, work, req)?;
+    record_link_set_rewind_if_posting_request(storage, api_origin, app_kind, req, now_iso)
 }
 
 pub(crate) fn record_intent_keying_incident<S: StoragePort + ?Sized>(
@@ -384,3 +443,7 @@ pub(crate) fn record_intent_keying_incident<S: StoragePort + ?Sized>(
         now_iso,
     );
 }
+
+#[cfg(test)]
+#[path = "sync_intent_pin_tests.rs"]
+mod pin_tests;
