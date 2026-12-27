@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import {
+  deleteAccountOperation,
   destroySessionOperation,
+  getAccountDeletionStatusOperation,
   listSessionsOperation,
   logoutOperation,
   operationRoutePath,
@@ -10,6 +12,7 @@ import {
 import type { MiddlewareHandler } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { createAccountDeletionRoute } from "./accountDeletion";
 import { createLogoutRoute } from "./logout";
 import { createSessionsRoute } from "./sessions";
 import { createUserIdentityRoute } from "./userIdentity";
@@ -28,6 +31,14 @@ function hasOperationRoute(
 }
 
 test("auth session and identity routes derive registration from operations", () => {
+  const accountDeletionRoute = createAccountDeletionRoute({
+    requireAuth: allowAuth,
+    runtime: {} as ApiServiceRuntime,
+    sessions: {
+      destroyUserSession: async () => false,
+      listUserSessions: async () => [],
+    },
+  });
   const logoutRoute = createLogoutRoute({
     destroySession: async () => undefined,
     requireAuth: allowAuth,
@@ -46,6 +57,12 @@ test("auth session and identity routes derive registration from operations", () 
     requireAuth: allowAuth,
   });
 
+  expect(
+    hasOperationRoute(accountDeletionRoute, getAccountDeletionStatusOperation),
+  ).toBe(true);
+  expect(hasOperationRoute(accountDeletionRoute, deleteAccountOperation)).toBe(
+    true,
+  );
   expect(hasOperationRoute(logoutRoute, logoutOperation)).toBe(true);
   expect(hasOperationRoute(sessionsRoute, listSessionsOperation)).toBe(true);
   expect(hasOperationRoute(sessionsRoute, destroySessionOperation)).toBe(true);

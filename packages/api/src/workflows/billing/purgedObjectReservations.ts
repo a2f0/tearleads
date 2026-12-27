@@ -4,7 +4,7 @@ import {
   purgedObjectReservations,
   users,
 } from "@tearleads/api-shared/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { organizationPurgeBatches } from "./organizationPurgeBatches";
 
 /** The refusal a create of a document id reserved for another user gets. */
@@ -25,7 +25,12 @@ async function findPersonalOrganizationOwnerId(
   const owners = await executor
     .select({ id: users.id })
     .from(users)
-    .where(eq(users.defaultOrganizationId, organizationId))
+    .where(
+      and(
+        eq(users.defaultOrganizationId, organizationId),
+        isNull(users.deletedAt),
+      ),
+    )
     .limit(2);
   if (owners.length > 1) {
     throw new Error("Personal organization has more than one owner");

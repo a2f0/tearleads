@@ -1,15 +1,24 @@
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   challengeOperation,
+  deleteAccountOperation,
   destroySessionOperation,
+  getAccountDeletionStatusOperation,
   getHealthOperation,
   listSessionsOperation,
   logoutOperation,
   registerOperation,
   webSocketTicketOperation,
 } from "@tearleads/validators/operation";
-import type { RegistrationRequest } from "@tearleads/validators/request";
-import type { ChallengeResponse } from "@tearleads/validators/response";
+import type {
+  DeleteAccountRequest,
+  RegistrationRequest,
+} from "@tearleads/validators/request";
+import type {
+  AccountDeletionStatusResponse,
+  ChallengeResponse,
+  DeleteAccountResponse,
+} from "@tearleads/validators/response";
 import type { ApiNetworkError } from "../networkFailure";
 import { bindPrototypeMethods } from "../requestInternals";
 import {
@@ -185,5 +194,38 @@ export class SessionArea {
           : {}),
       },
     );
+  }
+
+  getAccountDeletionStatusResult(): Promise<
+    RequestResult<AccountDeletionStatusResponse>
+  > {
+    return this.context.transport.requestResult(
+      getAccountDeletionStatusOperation,
+      { params: {} },
+    );
+  }
+
+  getAccountDeletionStatus(): Promise<AccountDeletionStatusResponse | null> {
+    return this.context.transport.request(getAccountDeletionStatusOperation, {
+      params: {},
+    });
+  }
+
+  deleteAccountResult(
+    input: DeleteAccountRequest = {},
+  ): Promise<RequestResult<DeleteAccountResponse>> {
+    return this.context.transport.requestResult(deleteAccountOperation, {
+      body: input,
+      params: {},
+    });
+  }
+
+  deleteAccount(
+    input: DeleteAccountRequest = {},
+  ): Promise<DeleteAccountResponse | null> {
+    return this.context.transport.request(deleteAccountOperation, {
+      body: input,
+      params: {},
+    });
   }
 }

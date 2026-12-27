@@ -33,6 +33,11 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "errorCode": "payment_required",
             "organizationId": &pay.organization_id,
         },
+        SyncError::AccountDeleted(message) => json_obj! {
+            "error": message,
+            "status": 403,
+            "errorCode": "account_deleted",
+        },
         SyncError::AccountSuspended(message) => json_obj! {
             "error": message,
             "status": 403,

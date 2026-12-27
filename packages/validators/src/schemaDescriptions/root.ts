@@ -31,6 +31,7 @@ describeSchema(
   "An operator's view of one registered identity.",
   {
     defaultOrganizationId: "The identity's personal organization.",
+    deletedAt: "When the user permanently deleted the account, or null.",
     isRoot: "True for a platform operator.",
     registrationSourceIpAddress:
       "IP address the identity registered from, when recorded.",

@@ -5,6 +5,7 @@ import { holdsRootSql } from "./operatorOrganization";
 export interface RootIdentitySummary {
   readonly createdAt: string;
   readonly defaultOrganizationId: string;
+  readonly deletedAt: string | null;
   /** Whether the identity administers the operator organization. */
   readonly isRoot: boolean;
   readonly lastActiveAt: string | null;
@@ -17,6 +18,7 @@ export interface RootIdentitySummary {
 export const rootIdentitySelection = {
   createdAt: users.createdAt,
   defaultOrganizationId: users.defaultOrganizationId,
+  deletedAt: users.deletedAt,
   isRoot: holdsRootSql(users.id),
   lastActiveAt: users.lastActiveAt,
   registrationSourceIpAddress: users.registrationSourceIpAddress,
@@ -28,6 +30,7 @@ export const rootIdentitySelection = {
 interface RootIdentityRow {
   readonly createdAt: Date;
   readonly defaultOrganizationId: string;
+  readonly deletedAt: Date | null;
   readonly isRoot: boolean;
   readonly lastActiveAt: Date | null;
   readonly registrationSourceIpAddress: string | null;
@@ -42,6 +45,7 @@ export function toRootIdentitySummary(
   return {
     createdAt: row.createdAt.toISOString(),
     defaultOrganizationId: row.defaultOrganizationId,
+    deletedAt: row.deletedAt?.toISOString() ?? null,
     isRoot: row.isRoot,
     lastActiveAt: row.lastActiveAt?.toISOString() ?? null,
     registrationSourceIpAddress: row.registrationSourceIpAddress,

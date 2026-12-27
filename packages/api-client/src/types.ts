@@ -102,6 +102,12 @@ export interface RequestFailure {
    */
   readonly requiredContainerIds?: readonly string[] | undefined;
   /**
+   * With `sole_admin_shared_organization`: the shared organizations where the
+   * caller is the sole remaining administrator while other members or active
+   * billing remain.
+   */
+  readonly blockingOrganizationIds?: readonly string[] | undefined;
+  /**
    * An uncoded container-create 409: the organization already holds the
    * create's system slot, so the same create never succeeds.
    */
@@ -117,6 +123,7 @@ export type RequestResult<T> = RequestFailure | RequestSuccess<T>;
 
 export type RequestFailureHints = Pick<
   RequestFailure,
+  | "blockingOrganizationIds"
   | "peerFrontiers"
   | "requiredContainerIds"
   | "stalePrincipalHeads"

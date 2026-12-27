@@ -10,16 +10,20 @@ import { holdsRootSql } from "./operatorOrganization";
 
 type RootSuspensionResult =
   | { readonly identity: RootIdentitySummary; readonly kind: "suspended" }
+  | { readonly kind: "deleted" }
   | { readonly kind: "missing" }
   | { readonly kind: "root" };
 
+type RootLiftSuspensionResult =
+  | { readonly identity: RootIdentitySummary; readonly kind: "lifted" }
+  | { readonly kind: "deleted" }
+  | { readonly kind: "missing" };
+
 /**
- * Marks a non-root identity suspended: one that is not an administrator of
- * the operator organization. The root check rides in the update's own
- * predicate, so an identity whose root grant committed before the update began
- * is never suspended. A grant committing while it runs, or after, can still
- * name a suspended identity an administrator; that identity cannot sign in,
- * so the root it holds stays unusable until its suspension is lifted. An
+ * Marks a non-root, non-deleted identity suspended: one that is not an
+ * administrator of the operator organization. The root and deletion checks
+ * ride in the update's own predicate, so an identity whose root grant or
+ * account deletion committed before the update began is never suspended. An
  * identity that is already suspended keeps its original timestamp.
  */
 export async function suspendRootIdentity(
@@ -34,6 +38,7 @@ export async function suspendRootIdentity(
         eq(users.id, input.userId),
         not(holdsRootSql(users.id)),
         isNull(users.suspendedAt),
+        isNull(users.deletedAt),
       ),
     )
     .returning(rootIdentitySelection);
@@ -49,6 +54,9 @@ export async function suspendRootIdentity(
   if (!row) {
     return { kind: "missing" };
   }
+  if (row.deletedAt !== null) {
+    return { kind: "deleted" };
+  }
   return row.isRoot
     ? { kind: "root" }
     : { identity: toRootIdentitySummary(row), kind: "suspended" };
@@ -57,11 +65,23 @@ export async function suspendRootIdentity(
 export async function liftRootIdentitySuspension(
   executor: DatabaseSession,
   userId: string,
-): Promise<RootIdentitySummary | null> {
+): Promise<RootLiftSuspensionResult> {
   const [row] = await executor
     .update(users)
     .set({ suspendedAt: null })
-    .where(eq(users.id, userId))
+    .where(and(eq(users.id, userId), isNull(users.deletedAt)))
     .returning(rootIdentitySelection);
-  return row ? toRootIdentitySummary(row) : null;
+  if (row) {
+    return { identity: toRootIdentitySummary(row), kind: "lifted" };
+  }
+
+  const [existing] = await executor
+    .select({ deletedAt: users.deletedAt })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!existing) {
+    return { kind: "missing" };
+  }
+  return { kind: "deleted" };
 }

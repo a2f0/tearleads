@@ -186,8 +186,16 @@ async function commitInTransaction(
   bundle: UserDeviceStateBundle,
 ): Promise<UserDeviceStateCommit> {
   await lockUserDeviceChain(tx, userId);
-  const identity = await loadUserRootIdentity(tx, userId);
-  if (!identity) throw new UserDeviceStateNotFoundError("User not found");
+  const loaded = await loadUserRootIdentity(tx, userId);
+  if (!loaded) throw new UserDeviceStateNotFoundError("User not found");
+  if (loaded.deletedAt !== null) {
+    throw new UserDeviceStateRequestError(
+      "user_device_state_unauthorized",
+      "Account deleted",
+      403,
+    );
+  }
+  const { identity } = loaded;
   const progress = await loadUserDeviceChainProgress(tx, userId);
   if (progress && (await isStoredHead(tx, progress, bundle))) {
     // A retry sweeps again: the first attempt may have stored the state and

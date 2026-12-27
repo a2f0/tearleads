@@ -32,7 +32,8 @@
     "0027_drop_document_rotation_baselines",
     "0028_operator_organization",
     "0029_widen_blob_byte_length",
-    "0030_blob_bytes_missing_at"
+    "0030_blob_bytes_missing_at",
+    "0031_complex_ronan"
   ],
   "tables": [
     {
@@ -8131,6 +8132,16 @@
           "unique": false,
           "enumValues": null,
           "description": "When a platform operator suspended the account; null while\nit is in good standing. A suspended identity's challenge signatures are\nrefused at `POST /auth/verify`, so its devices cannot sign back in, and the\nsuspension sweeps every live session. Set and cleared only through the\n`/root/identities/{userId}/suspension` routes, which refuse root targets\n(administrators of the operator organization; see\n`operatorOrganization`)."
+        },
+        {
+          "name": "deleted_at",
+          "type": "timestamp",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "When the user permanently deleted their account; null while\nthe account exists. The user row is tombstoned rather than hard-deleted so\n`user_devices.signingPublicKey` stays intact for historical shared-org\nsignature verification and `fingerprint` can never be re-registered. A\ndeleted identity's valid challenge signatures are refused at\n`POST /auth/verify` with `account_deleted`, all live sessions are swept,\nand root suspension routes refuse to modify it."
         },
         {
           "name": "last_active_at",

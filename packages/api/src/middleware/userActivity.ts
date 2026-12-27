@@ -30,6 +30,7 @@ export type UserActivityRecorder = (input: UserActivityInput) => Promise<void>;
 
 /** What a stored session must be checked against after it is issued. */
 export interface UserStanding {
+  readonly deleted: boolean;
   readonly suspended: boolean;
   /** Two-factor is on, so only a session that passed it may stand. */
   readonly twoFactorEnabled: boolean;
@@ -108,6 +109,7 @@ export function sessionStandingRefusal(
   },
   standing: UserStanding,
 ): string | null {
+  if (standing.deleted) return "Account deleted";
   if (standing.suspended) return "Account suspended";
   // A device's session stands only while the chain holds the device. The
   // removal's own sweep ends it sooner; this is what holds if that sweep
@@ -150,6 +152,7 @@ export function createRecordActivityUnlessSuspended(
     const seenAt = new Date(lastActiveAt);
     const advances = and(
       isNull(users.suspendedAt),
+      isNull(users.deletedAt),
       or(isNull(users.lastActiveAt), lt(users.lastActiveAt, seenAt)),
     );
     const [row] = await db
@@ -159,6 +162,7 @@ export function createRecordActivityUnlessSuspended(
       })
       .where(eq(users.id, userId))
       .returning({
+        deletedAt: users.deletedAt,
         suspendedAt: users.suspendedAt,
         twoFactorEnabled: twoFactorEnabledSql,
         twoFactorRequiredOrganizationIds: twoFactorRequiredOrganizationIdsSql,
@@ -166,6 +170,7 @@ export function createRecordActivityUnlessSuspended(
       });
     return {
       activeDeviceIds: row?.activeDeviceIds ?? [],
+      deleted: Boolean(row?.deletedAt),
       suspended: Boolean(row?.suspendedAt),
       twoFactorEnabled: Boolean(row?.twoFactorEnabled),
       twoFactorRequiredOrganizationIds:

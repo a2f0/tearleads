@@ -301,6 +301,7 @@ const fn is_fatal_check_error(err: &SyncError) -> bool {
                     | PortError::InvalidInput(_)
                     | PortError::CryptoFailed(_)
             ) | SyncError::Repo(RepoError::Storage(_) | RepoError::Schema(_))
+                | SyncError::AccountDeleted(_)
                 | SyncError::AccountSuspended(_)
                 | SyncError::TwoFactorRequired(_)
                 | SyncError::SessionActorChanged(_)

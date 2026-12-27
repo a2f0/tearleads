@@ -3,6 +3,7 @@ import {
   groups,
   organizationRosterEntries,
   principalMembershipProjection,
+  users,
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { listUsersReachableFromCurrentPrincipal } from "../organizations/principalReachability";
@@ -98,9 +99,11 @@ export async function assertOrganizationGroupsRosterMembership(input: {
         eq(roster.userId, member.userId),
       ),
     )
+    .leftJoin(users, eq(users.id, member.userId))
     .where(
       and(
         eq(groups.organizationId, input.organizationId),
+        isNull(users.deletedAt),
         or(isNull(roster.status), ne(roster.status, "active")),
       ),
     )

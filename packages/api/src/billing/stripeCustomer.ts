@@ -12,13 +12,9 @@ import {
 
 /**
  * Finds the Stripe customer previously created for this buyer AND
- * organization, or creates one. Customers are deliberately scoped per
- * (user, org): the Billing Portal exposes everything on a customer, so a
- * buyer purchasing for several organizations must not have their
- * subscriptions pooled on one customer — org A's portal would expose (and
- * allow cancelling) org B's billing.
+ * organization without creating a new customer when none exists.
  */
-export async function findOrCreateCustomer(
+export async function findCustomer(
   input: { userId: string; organizationId: string },
   deps: StripeApiDeps = {},
 ): Promise<string | null> {
@@ -38,8 +34,28 @@ export async function findOrCreateCustomer(
     operation: "customer search",
   });
   const match = readProviderField(customerSearchSchema, found);
-  if (match) {
-    return match.data[0].id;
+  return match ? match.data[0].id : null;
+}
+
+/**
+ * Finds the Stripe customer previously created for this buyer AND
+ * organization, or creates one. Customers are deliberately scoped per
+ * (user, org): the Billing Portal exposes everything on a customer, so a
+ * buyer purchasing for several organizations must not have their
+ * subscriptions pooled on one customer — org A's portal would expose (and
+ * allow cancelling) org B's billing.
+ */
+export async function findOrCreateCustomer(
+  input: { userId: string; organizationId: string },
+  deps: StripeApiDeps = {},
+): Promise<string | null> {
+  const { fetchImpl, secretKey } = resolveDeps(deps);
+  if (!secretKey) {
+    return null;
+  }
+  const existing = await findCustomer(input, deps);
+  if (existing) {
+    return existing;
   }
 
   const form = new URLSearchParams();

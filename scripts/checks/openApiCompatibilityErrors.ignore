@@ -1,0 +1,8 @@
+# Issue #4528: `POST /auth/verify` refuses deleted identities with 403 and
+# code `account_deleted`, extending the closed `VerifyErrorCode` enum shared by
+# its failure responses.
+# Remove these exact diagnostics as soon as main contains the new contract.
+POST /auth/verify added the new `account_deleted` enum value to the `code` response property for the response status `401`
+POST /auth/verify added the new `account_deleted` enum value to the `code` response property for the response status `403`
+POST /auth/verify added the new `account_deleted` enum value to the `code` response property for the response status `404`
+POST /auth/verify added the new `account_deleted` enum value to the `code` response property for the response status `429`

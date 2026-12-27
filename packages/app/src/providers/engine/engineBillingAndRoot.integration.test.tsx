@@ -288,6 +288,7 @@ test("createEngineRootAdmin enforces fail-closed root & session-change guards an
             identity: {
               createdAt: "2026-01-01T00:00:00Z",
               defaultOrganizationId: "org-9",
+              deletedAt: null,
               isRoot: false,
               lastActiveAt: null,
               registrationSourceIpAddress: null,

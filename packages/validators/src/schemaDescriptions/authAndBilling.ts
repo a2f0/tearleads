@@ -95,7 +95,7 @@ describeSchema(
 );
 
 describeSchema(VerifyFailureResponseSchema, "A refused sign-in.", {
-  code: "`account_suspended` when the signature was valid but an operator suspended the account; treat it as terminal. `two_factor_required`, `two_factor_invalid`, or `two_factor_locked` when the identity has two-factor on: ask the person for a code.",
+  code: "`account_deleted` when the signature was valid but the account was permanently deleted, or `account_suspended` when an operator suspended it; treat both as terminal. `two_factor_required`, `two_factor_invalid`, or `two_factor_locked` when the identity has two-factor on: ask the person for a code.",
 });
 
 describeSchema(

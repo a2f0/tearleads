@@ -40,6 +40,9 @@ pub enum SyncError {
     /// Authentication requires a two-factor code or is rate-limited (`401`/`429`).
     #[error(transparent)]
     TwoFactorRequired(Box<TwoFactorRequiredError>),
+    /// HTTP `403` `account_deleted` (terminal for this account/session).
+    #[error("account deleted: {0}")]
+    AccountDeleted(String),
     /// HTTP `403` `account_suspended` (terminal for this account/session).
     #[error("account suspended: {0}")]
     AccountSuspended(String),
@@ -230,6 +233,7 @@ impl SyncError {
                 Self::Port(_)
                     | Self::Repo(_)
                     | Self::TwoFactorRequired(_)
+                    | Self::AccountDeleted(_)
                     | Self::AccountSuspended(_)
                     | Self::SessionActorChanged(_)
             )
@@ -394,6 +398,9 @@ pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
             .and_then(Value::as_str)
             .map(str::to_owned);
         return SyncError::payment_required(organization_id, message);
+    }
+    if resp.status == 403 && code.as_deref() == Some("account_deleted") {
+        return SyncError::AccountDeleted(message);
     }
     if resp.status == 403 && code.as_deref() == Some("account_suspended") {
         return SyncError::AccountSuspended(message);

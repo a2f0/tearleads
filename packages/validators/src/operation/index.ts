@@ -17,10 +17,15 @@ export {
 } from "./attachments";
 export {
   challengeOperation,
+  deleteAccountOperation,
   destroySessionOperation,
+  getAccountDeletionStatusOperation,
   isChallengeOperationRequest,
   isChallengeOperationResponse,
+  isDeleteAccountOperationRequest,
+  isDeleteAccountOperationResponse,
   isDestroySessionOperationResponse,
+  isGetAccountDeletionStatusOperationResponse,
   isListSessionsOperationResponse,
   isLogoutOperationResponse,
   isRegistrationOperationRequest,

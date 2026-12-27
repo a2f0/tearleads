@@ -7,6 +7,7 @@ export const ROOT_TEST_IDENTITIES: RootIdentitiesResponse["identities"] = [
   {
     createdAt: "2026-08-01T00:00:00.000Z",
     defaultOrganizationId: "33333333-3333-4333-8333-333333333333",
+    deletedAt: null,
     isRoot: true,
     lastActiveAt: "2026-09-06T10:00:00.000Z",
     registrationSourceIpAddress: "203.0.113.7",
@@ -17,6 +18,7 @@ export const ROOT_TEST_IDENTITIES: RootIdentitiesResponse["identities"] = [
   {
     createdAt: "2026-08-02T00:00:00.000Z",
     defaultOrganizationId: "44444444-4444-4444-8444-444444444444",
+    deletedAt: null,
     isRoot: false,
     lastActiveAt: null,
     registrationSourceIpAddress: null,

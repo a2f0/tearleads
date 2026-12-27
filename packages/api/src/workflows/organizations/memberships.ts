@@ -244,6 +244,10 @@ export async function runRequestOrganizationLeaveWorkflow(
         409,
       );
     }
+    // Lock the organization read-model head before the shared user device chain
+    // lock to match the global `organization_read_model_heads ->
+    // lockUserDeviceChain(s)` order used by policy writes and account deletion.
+    await lockOrganizationHead(tx, input.organizationId);
     await lockUserDeviceChainsShared(tx, [input.userId]);
     const signingPublicKey = await loadArtifactSignerPublicKey(tx, {
       artifact: { deviceName: input.request.signerDeviceId },
@@ -257,7 +261,6 @@ export async function runRequestOrganizationLeaveWorkflow(
       signingPublicKey,
       userId: input.userId,
     });
-    await lockOrganizationHead(tx, input.organizationId);
     await assertAnotherAdministrator(tx, input.organizationId, input.userId);
     await assertLeaveRequestMembershipCurrent(tx, {
       membersHead: input.request.membersHead,
