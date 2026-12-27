@@ -1,9 +1,11 @@
 //! Whom this device has asked for their newest key before it wrote something, and how long
 //! that counts.
 //!
-//! A user who removes a device gets a new key. The server announces that to those who are
-//! connected, and only for the one organization that they declared. So whoever writes asks the
-//! people whom the folder names, once for each connection.
+//! A user who removes a device gets a new key. The server announces that over the
+//! active organization's read-model stream and via audience-scoped
+//! `user_key_epoch_changed` realtime hints across organizations and direct-grant
+//! containers. Whoever writes still asks the people whom the folder names once for
+//! each connection so missed or withheld hints are bounded.
 
 use tearleads_core::canonical::StringMap;
 

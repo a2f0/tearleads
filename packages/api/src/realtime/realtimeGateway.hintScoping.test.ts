@@ -123,6 +123,47 @@ test("a grant on a hot root does not evict its descendants' subscribers", async 
   f.gateway.stop();
 });
 
+test("user_key_epoch_changed follows a recently moved direct-grant container to its destination watcher only", async () => {
+  const f = fixture({ authorize: async (_user, ids) => ids });
+  const destinationWatcher = recordingSocket("dest-owner", "dest-session");
+  const unrelatedWatcher = recordingSocket("unrelated", "unrelated-session");
+  f.gateway.websocket.open(f.socket);
+  f.gateway.websocket.open(destinationWatcher.socket);
+  f.gateway.websocket.open(unrelatedWatcher.socket);
+  await f.declare("known_containers", [OTHER]);
+  await f.declare("known_containers", [DESTINATION], destinationWatcher.socket);
+
+  // Move CONTAINER from OTHER -> DESTINATION so hub memory tracks the new path.
+  f.publish({
+    ancestorIds: [DESTINATION],
+    containerId: CONTAINER,
+    eventType: "container.move",
+    parentId: DESTINATION,
+    previousAncestorIds: [OTHER],
+    previousParentId: OTHER,
+    type: "container_mutation_created",
+    updatedAt: UPDATED_AT,
+  });
+  const oldBefore = f.sent.length;
+  const destBefore = destinationWatcher.sent.length;
+
+  // Publish a stale-path key-epoch hint citing the pre-move ancestor OTHER.
+  f.publish({
+    containerIds: [CONTAINER],
+    containerPaths: { [CONTAINER]: [OTHER, CONTAINER] },
+    keyEpoch: 3,
+    type: "user_key_epoch_changed",
+    userId: "guest-bob",
+  });
+
+  expect(f.sent.slice(oldBefore)).toEqual([]);
+  expect(destinationWatcher.sent.slice(destBefore)).toEqual([
+    { keyEpoch: 3, type: "user_key_epoch_changed", userId: "guest-bob" },
+  ]);
+  expect(unrelatedWatcher.sent).toEqual([]);
+  f.gateway.stop();
+});
+
 test("a revoked socket is evicted before the revoke hint is routed", async () => {
   const f = fixture({ authorize: async (_user, ids) => ids });
   f.gateway.websocket.open(f.socket);

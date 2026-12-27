@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use serde_json::Value;
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, PinnedProjections};
@@ -33,6 +34,7 @@ pub(crate) struct TapeStepInput<'a> {
     pub(crate) now_iso: &'a str,
     pub(crate) initial_held: Option<&'a HeldProjectionCitations>,
     pub(crate) pinned: Option<&'a PinnedProjections>,
+    pub(crate) hinted_user_key_epochs: Option<&'a StringMap<u32>>,
     /// What this device refused in a step that went on all the same.
     pub(crate) refused: Cell<Option<SyncError>>,
     /// Whether an auth workflow step has already signed in before yielding.

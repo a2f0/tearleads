@@ -139,6 +139,32 @@ function scopeContainerDeletedEvent(
     : null;
 }
 
+function scopeUserKeyEpochEvent(
+  event: Record<string, unknown>,
+  interest: ReadonlySet<string>,
+  recipientUserId?: string,
+): Record<string, unknown> | null {
+  const userId = readString(Reflect.get(event, "userId"));
+  const keyEpoch = Reflect.get(event, "keyEpoch");
+  if (!userId || typeof keyEpoch !== "number") return null;
+  const recipientUserIds = readStringArray(
+    Reflect.get(event, "recipientUserIds"),
+  );
+  const byUser =
+    recipientUserId !== undefined &&
+    (recipientUserIds?.includes(recipientUserId) ?? false);
+  const containerIds = readStringArray(Reflect.get(event, "containerIds"));
+  const containerPaths = readContainerPaths(
+    Reflect.get(event, "containerPaths"),
+  );
+  const byContainer =
+    containerIds?.some((id) =>
+      coversContainerId(id, containerPaths?.[id], interest),
+    ) ?? false;
+  if (!byUser && !byContainer) return null;
+  return { keyEpoch, type: "user_key_epoch_changed", userId };
+}
+
 /**
  * Mirror production `hintScoping.scopeHintToInterest` for MSW's test router:
  * route by subtree-root coverage (`containerPaths` / `ancestorIds` /
@@ -151,6 +177,7 @@ function scopeContainerDeletedEvent(
 export function scopeMswSubtreeHint(
   event: Record<string, unknown>,
   interest: ReadonlySet<string>,
+  recipientUserId?: string,
 ): Record<string, unknown> | null | undefined {
   switch (Reflect.get(event, "type")) {
     case "document_mutation_created":
@@ -160,6 +187,8 @@ export function scopeMswSubtreeHint(
       return scopeContainerMutationEvent(event, interest);
     case "container_deleted":
       return scopeContainerDeletedEvent(event, interest);
+    case "user_key_epoch_changed":
+      return scopeUserKeyEpochEvent(event, interest, recipientUserId);
     default:
       return undefined;
   }
@@ -171,7 +200,8 @@ export function isMswSubtreeHintEvent(event: Record<string, unknown>): boolean {
     type === "document_mutation_created" ||
     type === "document_update_created" ||
     type === "container_mutation_created" ||
-    type === "container_deleted"
+    type === "container_deleted" ||
+    type === "user_key_epoch_changed"
   );
 }
 

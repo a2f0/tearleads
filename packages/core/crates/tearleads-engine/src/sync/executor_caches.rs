@@ -429,6 +429,9 @@ impl DefaultSyncLaneExecutor {
         }
         self.projection_cache_state.trust_commit_epoch = prev.trust_commit_epoch() + 1;
         self.asked_people.clone_from(&prev.asked_people);
+        for (user_id, &epoch) in &prev.hinted_user_key_epochs {
+            self.note_hinted_user_key_epoch(user_id, epoch);
+        }
         super::executor_chains::carry_over_user_trust_maps(
             &mut self.trusted_chain_histories,
             &mut self.trusted_user_chains,

@@ -31,6 +31,34 @@ function coversContainerId(
   return interest.has(containerId) || hasAny(path, interest);
 }
 
+function resolveContainerPathMap(
+  containerIds: readonly string[],
+  containerPaths: Readonly<Record<string, readonly string[]>> | undefined,
+  movedContainers: MovedContainerMemory,
+  now: number,
+): {
+  readonly containerIds: string[];
+  readonly containerPaths?: Record<string, string[]> | undefined;
+} {
+  if (!containerPaths) return { containerIds: [...containerIds] };
+  const resolvedPaths: Record<string, string[]> = {};
+  const droppedContainerIds = new Set<string>();
+  for (const [containerId, path] of Object.entries(containerPaths)) {
+    const resolved = movedContainers.resolvePath(path, now);
+    if (resolved === null) {
+      // Cycle or path overflow: fail closed by dropping this container target.
+      droppedContainerIds.add(containerId);
+      continue;
+    }
+    resolvedPaths[containerId] = resolved ? [...resolved] : [...path];
+  }
+  const remainingIds =
+    droppedContainerIds.size === 0
+      ? [...containerIds]
+      : containerIds.filter((id) => !droppedContainerIds.has(id));
+  return { containerIds: remainingIds, containerPaths: resolvedPaths };
+}
+
 function resolveDocumentHintPaths<
   T extends Extract<
     PublishedHintEvent,
@@ -38,26 +66,33 @@ function resolveDocumentHintPaths<
   >,
 >(event: T, movedContainers: MovedContainerMemory, now: number): T | null {
   if (!event.containerPaths) return event;
-  const containerPaths: Record<string, string[]> = {};
-  const droppedContainerIds = new Set<string>();
-  for (const [containerId, path] of Object.entries(event.containerPaths)) {
-    const resolved = movedContainers.resolvePath(path, now);
-    if (resolved === null) {
-      // Cycle or path overflow: fail closed by dropping this container target.
-      droppedContainerIds.add(containerId);
-      continue;
-    }
-    containerPaths[containerId] = resolved ? [...resolved] : [...path];
-  }
-  if (droppedContainerIds.size === 0) {
-    return { ...event, containerPaths };
-  }
-  const containerIds = event.containerIds.filter(
-    (id) => !droppedContainerIds.has(id),
+  const resolved = resolveContainerPathMap(
+    event.containerIds,
+    event.containerPaths,
+    movedContainers,
+    now,
   );
-  return containerIds.length === 0
-    ? null
-    : { ...event, containerIds, containerPaths };
+  return resolved.containerIds.length === 0 ? null : { ...event, ...resolved };
+}
+
+function resolveUserKeyEpochPaths(
+  event: Extract<PublishedHintEvent, { type: "user_key_epoch_changed" }>,
+  movedContainers: MovedContainerMemory,
+  now: number,
+): PublishedHintEvent | null {
+  const hasUsers = (event.recipientUserIds?.length ?? 0) > 0;
+  const rawIds = event.containerIds ?? [];
+  if (rawIds.length === 0) return hasUsers ? event : null;
+  const resolved = resolveContainerPathMap(
+    rawIds,
+    event.containerPaths,
+    movedContainers,
+    now,
+  );
+  if (resolved.containerIds.length === 0 && !hasUsers) return null;
+  const { containerIds: _ids, containerPaths: _paths, ...rest } = event;
+  if (resolved.containerIds.length === 0) return rest;
+  return { ...rest, ...resolved };
 }
 
 function resolvePreviousMoveAncestors(
@@ -205,11 +240,28 @@ export function resolveHintPaths(
       return resolveContainerMutationPaths(event, movedContainers, now);
     case "container_deleted":
       return resolveContainerDeletedPaths(event, movedContainers, now);
+    case "user_key_epoch_changed":
+      return resolveUserKeyEpochPaths(event, movedContainers, now);
     case "organization_memberships_changed":
     case "shared_with_you":
     case "user_registered":
       return event;
   }
+}
+
+function collectContainerAndPathIds(
+  containerIds: readonly string[],
+  containerPaths: Readonly<Record<string, readonly string[]>> | undefined,
+): string[] {
+  const ids = new Set<string>(containerIds);
+  if (containerPaths) {
+    for (const containerId of containerIds) {
+      for (const ancestorId of containerPaths[containerId] ?? []) {
+        ids.add(ancestorId);
+      }
+    }
+  }
+  return [...ids];
 }
 
 /**
@@ -220,17 +272,16 @@ export function resolveHintPaths(
 export function hintContainerIds(event: PublishedHintEvent): string[] {
   switch (event.type) {
     case "document_mutation_created":
-    case "document_update_created": {
-      const ids = new Set<string>(event.containerIds);
-      if (event.containerPaths) {
-        for (const containerId of event.containerIds) {
-          for (const ancestorId of event.containerPaths[containerId] ?? []) {
-            ids.add(ancestorId);
-          }
-        }
-      }
-      return [...ids];
-    }
+    case "document_update_created":
+      return collectContainerAndPathIds(
+        event.containerIds,
+        event.containerPaths,
+      );
+    case "user_key_epoch_changed":
+      return collectContainerAndPathIds(
+        event.containerIds ?? [],
+        event.containerPaths,
+      );
     case "container_mutation_created":
       return [
         ...new Set(
@@ -250,6 +301,42 @@ export function hintContainerIds(event: PublishedHintEvent): string[] {
     case "user_registered":
       return [];
   }
+}
+
+/** User ids routed to this hint independent of container interest. */
+export function hintRecipientUserIds(
+  event: PublishedHintEvent,
+): readonly string[] {
+  if (event.type === "user_key_epoch_changed") {
+    return event.recipientUserIds ?? [];
+  }
+  if (
+    event.type === "organization_memberships_changed" ||
+    event.type === "shared_with_you" ||
+    event.type === "user_registered"
+  ) {
+    return [event.userId];
+  }
+  return [];
+}
+
+function isUserKeyEpochRecipient(
+  event: Extract<PublishedHintEvent, { type: "user_key_epoch_changed" }>,
+  interest: ReadonlySet<string>,
+  uid?: string,
+  uidSet?: ReadonlySet<string>,
+): boolean {
+  if (
+    uid !== undefined &&
+    (uidSet?.has(uid) ?? event.recipientUserIds?.includes(uid))
+  ) {
+    return true;
+  }
+  return (
+    event.containerIds?.some((id) =>
+      coversContainerId(id, event.containerPaths?.[id], interest),
+    ) ?? false
+  );
 }
 
 function parentIsCovered(
@@ -272,6 +359,8 @@ function parentIsCovered(
 export function hintCoverageKey(
   event: PublishedHintEvent,
   interest: ReadonlySet<string>,
+  recipientUserId?: string,
+  recipientUserIdSet?: ReadonlySet<string>,
 ): string {
   switch (event.type) {
     case "document_mutation_created":
@@ -301,6 +390,15 @@ export function hintCoverageKey(
       return Number(
         interest.has(event.parentId) || hasAny(event.ancestorIds, interest),
       ).toString();
+    case "user_key_epoch_changed": {
+      const ok = isUserKeyEpochRecipient(
+        event,
+        interest,
+        recipientUserId,
+        recipientUserIdSet,
+      );
+      return Number(ok).toString();
+    }
     case "organization_memberships_changed":
     case "shared_with_you":
     case "user_registered":
@@ -357,6 +455,8 @@ function scopeContainerMutationHint(
 export function scopeHintToInterest(
   event: PublishedHintEvent,
   interest: ReadonlySet<string>,
+  recipientUserId?: string,
+  recipientUserIdSet?: ReadonlySet<string>,
 ): WsInvalidationHint | null {
   switch (event.type) {
     case "document_mutation_created":
@@ -373,6 +473,21 @@ export function scopeHintToInterest(
       return coversContainerId(event.parentId, event.ancestorIds, interest)
         ? { type: "container_children_changed", containerIds: [event.parentId] }
         : null;
+    case "user_key_epoch_changed": {
+      const ok = isUserKeyEpochRecipient(
+        event,
+        interest,
+        recipientUserId,
+        recipientUserIdSet,
+      );
+      return ok
+        ? {
+            keyEpoch: event.keyEpoch,
+            type: "user_key_epoch_changed",
+            userId: event.userId,
+          }
+        : null;
+    }
     case "organization_memberships_changed":
     case "shared_with_you":
     case "user_registered": {

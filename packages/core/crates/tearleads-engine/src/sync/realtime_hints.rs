@@ -110,6 +110,29 @@ impl RealtimeController {
     }
 }
 
+fn apply_container_mutation_hint(
+    container_id: String,
+    event_type: &str,
+    parent_id: Option<String>,
+    previous_parent_id: Option<String>,
+    effects: &mut RealtimeEffects,
+) {
+    if event_type != "container.create" {
+        effects
+            .evict_writer_projection_container_ids
+            .insert(container_id.clone());
+    }
+    effects.reconcile_container_ids.insert(container_id);
+    if let Some(pid) = parent_id {
+        effects.reconcile_container_ids.insert(pid);
+    } else {
+        effects.crawl_root_lane = true;
+    }
+    if let Some(prev) = previous_parent_id {
+        effects.reconcile_container_ids.insert(prev);
+    }
+}
+
 pub(super) fn apply_server_hint_message(msg: WsServerMessage, effects: &mut RealtimeEffects) {
     match msg {
         WsServerMessage::KnownContainersAck { .. }
@@ -173,22 +196,13 @@ pub(super) fn apply_server_hint_message(msg: WsServerMessage, effects: &mut Real
             parent_id,
             previous_parent_id,
             ..
-        } => {
-            if event_type != "container.create" {
-                effects
-                    .evict_writer_projection_container_ids
-                    .insert(container_id.clone());
-            }
-            effects.reconcile_container_ids.insert(container_id);
-            if let Some(pid) = parent_id {
-                effects.reconcile_container_ids.insert(pid);
-            } else {
-                effects.crawl_root_lane = true;
-            }
-            if let Some(prev) = previous_parent_id {
-                effects.reconcile_container_ids.insert(prev);
-            }
-        }
+        } => apply_container_mutation_hint(
+            container_id,
+            &event_type,
+            parent_id,
+            previous_parent_id,
+            effects,
+        ),
         WsServerMessage::ContainerChildrenChanged { container_ids } => {
             effects.reconcile_container_ids.extend(container_ids);
         }
@@ -203,5 +217,18 @@ pub(super) fn apply_server_hint_message(msg: WsServerMessage, effects: &mut Real
         WsServerMessage::OrganizationMembershipsChanged { .. } => {
             effects.refresh_organization_memberships = true;
         }
+        WsServerMessage::UserKeyEpochChanged { user_id, key_epoch } => {
+            let next = effects
+                .user_key_epochs
+                .get(&user_id)
+                .copied()
+                .unwrap_or(0)
+                .max(key_epoch);
+            let _ = effects.user_key_epochs.insert(user_id, next);
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "ws_codec_key_epoch_tests.rs"]
+mod key_epoch_tests;

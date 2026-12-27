@@ -20,13 +20,15 @@ use crate::sync_state::DriverEvent;
 mod tests;
 
 impl WasmSyncRuntime {
-    /// Tells the executor whether the server announces changes now. Only something that is
-    /// about to write starts with this: it may repeat its steps, and has to ask the same people
-    /// each time.
+    /// Tells the executor whether the server announces changes now and snapshots
+    /// live key-epoch hints. Only something that is about to write starts with
+    /// this: it may repeat its steps, and has to ask the same people each time.
     pub(crate) fn follow_announcements(&mut self) {
         let now = self.engine.realtime().announced_organization().cloned();
+        let hinted = self.hinted_user_key_epochs.clone();
         if let Some(executor) = self.executor.as_mut() {
             executor.follow_announcements(now);
+            executor.replace_hinted_user_key_epochs(hinted);
         }
     }
 

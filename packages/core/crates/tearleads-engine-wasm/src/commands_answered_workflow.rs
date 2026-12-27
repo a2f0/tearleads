@@ -373,6 +373,7 @@ fn evaluate<H: EngineHostCallbacks>(
             now_iso: &st.now_iso,
             initial_held: None,
             pinned: None,
+            hinted_user_key_epochs: None,
             refused: Cell::default(),
             signed_in: Cell::new(false),
             removal_committed: Cell::new(false),

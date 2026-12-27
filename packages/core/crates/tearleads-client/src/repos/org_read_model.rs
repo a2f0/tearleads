@@ -15,7 +15,9 @@ pub use super::org_read_model_apply::{
 pub use super::org_read_model_denials::{
     clear_org_presentation_denial, has_org_presentation_denial, record_org_presentation_denials,
 };
-pub use super::org_read_model_lanes::load_directory_key_epochs;
+pub use super::org_read_model_lanes::{
+    list_organizations_with_directory_user, load_directory_key_epochs,
+};
 pub use super::org_read_model_types::{
     ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgContainerGrantRow,
     OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole,

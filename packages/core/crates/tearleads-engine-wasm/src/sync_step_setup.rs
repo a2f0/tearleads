@@ -68,6 +68,9 @@ impl WasmSyncRuntime {
         if let Some(prev) = self.executor.as_ref() {
             executor.carry_over_caches_from(prev);
         }
+        for (uid, &epoch) in &self.hinted_user_key_epochs {
+            executor.note_hinted_user_key_epoch(uid, epoch);
+        }
         if let Some((uid, primed)) = self.primed_bootstrap.take()
             && uid == executor.author().signer_user_id
         {
