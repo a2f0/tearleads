@@ -366,8 +366,9 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
         request: CloseDocumentSessionRequest,
     ) -> Result<CloseDocumentSessionResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?;
-        let out = close_document_session_core(self.state, local_id, request.discard_unsaved)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let out =
+            close_document_session_core(self.host, self.state, local_id, request.discard_unsaved)
+                .map_err(EngineProtoError::from_cmd_err)?;
         Ok(CloseDocumentSessionResponse {
             local_id: local_id.to_owned(),
             closed: out.closed,

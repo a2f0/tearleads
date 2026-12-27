@@ -132,26 +132,32 @@ async function exerciseSessionAndCredentialsRoundtrip(
   expect(history.result.foundingUpdate?.seedTag).toBe("sdk-seed-1");
   expect(history.result.view?.text.length).toBeGreaterThan(0);
 
-  const backfill = await client.dispatch({
+  // Session edits defer FTS5 until closeDocumentSession flushes it.
+  const readOnly = {
     batchLimit: 10,
     method: "runIndexBackfillBatch",
     readOnly: true,
+  } as const;
+  expect(await client.dispatch(readOnly)).toMatchObject({
+    kind: "indexBackfillBatch",
+    result: { done: false, remainingDocuments: 1 },
   });
-  expect(backfill.kind).toBe("indexBackfillBatch");
-  if (backfill.kind !== "indexBackfillBatch") return;
-  expect(backfill.result.done).toBe(true);
-
-  const closed = await client.dispatch({
-    localId: "doc-sess-1",
-    method: "closeDocumentSession",
-  });
-  expect(closed).toEqual({
+  expect(
+    await client.dispatch({
+      localId: "doc-sess-1",
+      method: "closeDocumentSession",
+    }),
+  ).toEqual({
     kind: "documentSessionClosed",
     result: {
       closed: true,
       discardedUnsavedEdits: false,
       localId: "doc-sess-1",
     },
+  });
+  expect(await client.dispatch(readOnly)).toMatchObject({
+    kind: "indexBackfillBatch",
+    result: { done: true },
   });
 
   const started = await client.dispatch({

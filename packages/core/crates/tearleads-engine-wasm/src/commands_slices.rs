@@ -180,7 +180,7 @@ fn build_explorer_slice<H: EngineHostCallbacks>(
             let limit = opt_limit(slice_params, "limit", 50, 500)?;
             let q_params = json!({ "query": query, "limit": limit });
             (
-                take_field(cmd_search_documents(host, &q_params)?, "localIds"),
+                take_field(cmd_search_documents(host, state, &q_params)?, "localIds"),
                 take_field(cmd_search_containers(host, &q_params)?, "containerIds"),
             )
         } else {

@@ -53,6 +53,7 @@ pub mod session_ops;
 mod session_ops_validate;
 mod session_persist;
 mod session_refresh;
+mod session_search_flush;
 /// Explicit lifecycle state machine for open interactive document sessions.
 pub mod session_state;
 /// Session options, edit operations, snapshot shapes, and icon/access helpers.
@@ -131,7 +132,8 @@ pub use session_manager::ApplySessionEditRequest;
 pub use session_ops::replace_document_attachment;
 pub use session_refresh::persist_attachment_projections_in_tx;
 pub use session_state::{
-    DocumentSessionLifecycle, DocumentSessionStateEvent, transition_session_lifecycle,
+    DocumentSessionLifecycle, DocumentSessionStateEvent, SessionSearchIndexEvent,
+    SessionSearchIndexState, transition_session_lifecycle, transition_session_search_index,
 };
 pub use session_types::{
     CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, DocumentSessionCommitMode,
