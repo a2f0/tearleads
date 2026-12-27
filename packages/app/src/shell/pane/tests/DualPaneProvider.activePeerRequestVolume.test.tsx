@@ -17,7 +17,6 @@ import {
   getPaneRoot,
   getPaneUserId,
   interact,
-  POST_SHARE_NETWORK_IDLE_QUIET_MS,
   POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
   renderDualPane,
   waitForDualPaneProvisioning,
@@ -131,6 +130,43 @@ function hasPeerPulledDocument(
   );
 }
 
+async function waitForPeerGetRequest(input: {
+  readonly failureMessage: string;
+  readonly path: string;
+  readonly peerAuthorization: string;
+  readonly requireOkStatus?: boolean;
+  readonly startIndex: number;
+}): Promise<void> {
+  await waitForCondition(
+    () =>
+      listProxiedApiRequests()
+        .slice(input.startIndex)
+        .some(
+          (request) =>
+            request.authorization === input.peerAuthorization &&
+            request.method === "GET" &&
+            (!input.requireOkStatus || request.status === 200) &&
+            requestPath(request.url) === input.path,
+        ),
+    input.failureMessage,
+    POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
+  );
+}
+
+async function waitForNetworkQuietWindow(): Promise<void> {
+  let settled = false;
+  await act(async () => {
+    settled = await waitForAppTestRuntimeToSettle({
+      // Switching the active organization or reconciling a peer group commit
+      // can schedule trailing pulls. Require a quiet window spanning two
+      // ticks so bootstrap or fanout traffic cannot escape the slice.
+      apiQuietMs: PRE_MUTATION_NETWORK_QUIET_MS,
+      timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
+    });
+  });
+  expect(settled).toBe(true);
+}
+
 async function switchMountedOrgManagerToForeignOrganization(input: {
   founderOrganizationId: string;
   trees: Map<PaneSide, ContainerContentsStore>;
@@ -162,19 +198,13 @@ async function switchMountedOrgManagerToForeignOrganization(input: {
   await interact(() => {
     fireEvent.click(foreignOrganizationOption);
   });
-  await waitForCondition(
-    () =>
-      listProxiedApiRequests()
-        .slice(switchRequestStartIndex)
-        .some(
-          (request) =>
-            request.authorization === input.peerAuthorization &&
-            request.method === "GET" &&
-            requestPath(request.url) ===
-              `/organizations/${input.founderOrganizationId}/read-model`,
-        ),
-    "Peer Org Manager did not load the founder organization read model.",
-  );
+  await waitForPeerGetRequest({
+    failureMessage:
+      "Peer Org Manager did not load the founder organization read model.",
+    path: `/organizations/${input.founderOrganizationId}/read-model`,
+    peerAuthorization: input.peerAuthorization,
+    startIndex: switchRequestStartIndex,
+  });
   // Network silence alone can precede a bootstrap poll. Observe the signed
   // foreign Trash in the actual provider tree before measuring the mutation.
   await waitForCondition(
@@ -216,17 +246,7 @@ async function switchMountedOrgManagerToForeignOrganization(input: {
     "Peer did not pull the founder organization's roster profiles.",
     POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
   );
-  let settled = false;
-  await act(async () => {
-    settled = await waitForAppTestRuntimeToSettle({
-      // Switching the active organization can start the 250ms provisioned
-      // system-container pull. Require a quiet window spanning two ticks so
-      // that bootstrap traffic cannot leak into the mutation budget.
-      apiQuietMs: PRE_MUTATION_NETWORK_QUIET_MS,
-      timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-    });
-  });
-  expect(settled).toBe(true);
+  await waitForNetworkQuietWindow();
 }
 
 async function addPeerToSelectedGroup(
@@ -270,12 +290,6 @@ async function addPeerToSelectedGroup(
     },
     { timeout: GROUP_MUTATION_TIMEOUT_MS },
   );
-  await act(async () => {
-    await waitForAppTestRuntimeToSettle({
-      apiQuietMs: POST_SHARE_NETWORK_IDLE_QUIET_MS,
-      timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-    });
-  });
 }
 
 afterEach(async () => {
@@ -327,9 +341,6 @@ test(
       mutationRequestStartIndex = listProxiedApiRequests().length;
     });
 
-    const peerMutationRequests = listProxiedApiRequests()
-      .slice(mutationRequestStartIndex)
-      .filter((request) => request.authorization === peerSession.authorization);
     const committedGroupPath = listProxiedApiRequests()
       .slice(mutationRequestStartIndex)
       .find(
@@ -340,6 +351,22 @@ test(
     const groupId =
       committedGroupPath && requestPath(committedGroupPath.url).split("/")[4];
     invariant(groupId, "Expected the committed custom group id.");
+    // Wait for the active peer to reconcile the committed group before
+    // enforcing the quiet window; checking a short network-idle window first
+    // can return before realtime delivery starts the peer's read-model fetch.
+    await waitForPeerGetRequest({
+      failureMessage:
+        "Peer Org Manager did not reconcile the committed custom group policy.",
+      path: `/principals/group/${groupId}/policy`,
+      peerAuthorization: peerSession.authorization,
+      requireOkStatus: true,
+      startIndex: mutationRequestStartIndex,
+    });
+    await waitForNetworkQuietWindow();
+
+    const peerMutationRequests = listProxiedApiRequests()
+      .slice(mutationRequestStartIndex)
+      .filter((request) => request.authorization === peerSession.authorization);
     const commit: unknown = JSON.parse(committedGroupPath.requestBody ?? "");
     invariant(
       isCommitOrganizationGroupPolicyRequest(commit),

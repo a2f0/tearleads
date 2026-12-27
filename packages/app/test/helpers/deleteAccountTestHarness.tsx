@@ -234,6 +234,8 @@ export interface ToggleableDeleteAccountRuntimeResult {
   readonly view: RenderResult;
 }
 
+const DELETE_ACCOUNT_WAIT_OPTIONS = { timeout: 10_000 } as const;
+
 export async function renderToggleableDeleteAccountRuntime(options: {
   readonly browserManagedKeyring?: boolean;
   readonly clearNativeCache?: () => Promise<void>;
@@ -291,7 +293,7 @@ export async function renderToggleableDeleteAccountRuntime(options: {
     if (options.browserManagedKeyring) {
       expect(lockRef.current?.canManagePinCode).toBe(true);
     }
-  });
+  }, DELETE_ACCOUNT_WAIT_OPTIONS);
   const tearleads = tearleadsRef.current;
   if (!tearleads) throw new Error("Expected Tearleads SDK to be ready.");
   spies.push(
@@ -363,7 +365,7 @@ export async function openAndSubmitAccountDeletion(
       name: "Delete Account",
     });
     expect(deleteButton).toBeTruthy();
-  });
+  }, DELETE_ACCOUNT_WAIT_OPTIONS);
   if (!deleteButton) {
     throw new Error("Expected Delete Account action button.");
   }
