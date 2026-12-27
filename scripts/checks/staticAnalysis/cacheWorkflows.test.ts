@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test";
-import { resolve } from "node:path";
-import { isTurboDryRunAllHit } from "../../testing/isTurboCacheHit";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  isTurboDryRunAllHit,
+  runTurboCacheProbe,
+} from "../../testing/isTurboCacheHit";
 
 interface Workflow {
   env?: { TURBO_FORCE?: string };
@@ -174,25 +186,45 @@ test("isTurboDryRunAllHit ignores placeholder tasks and respects TURBO_FORCE", (
   expect(isTurboDryRunAllHit({ tasks: [] })).toBe(false);
   expect(isTurboDryRunAllHit(null)).toBe(false);
 
-  const root = resolve(import.meta.dir, "../../..");
-  for (const force of ["true", "1"]) {
-    const result = Bun.spawnSync(
-      [
-        process.execPath,
-        "scripts/testing/isTurboCacheHit.ts",
-        "e2e",
-        "--filter=app-web",
-        "--",
-        "--shard=1/4",
-      ],
-      {
-        cwd: root,
-        env: { ...process.env, TURBO_FORCE: force },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
+  const dir = mkdtempSync(join(tmpdir(), "tearleads-turbo-probe-"));
+  try {
+    const argvFile = join(dir, "argv.json");
+    const stub = join(dir, "turbo-stub.sh");
+    writeFileSync(
+      stub,
+      `#!/bin/sh
+bun -e 'await Bun.write(process.argv[1], JSON.stringify(process.argv.slice(2)))' "${argvFile}" "$@"
+printf '%s\n' '{"tasks":[{"command":"<NONEXISTENT>","cache":{"status":"MISS"}},{"command":"playwright test","cache":{"status":"HIT"}}]}'
+`,
     );
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toBe("false");
+    chmodSync(stub, 0o755);
+    const args = ["e2e", "--filter=app-web", "--", "--shard=1/4"];
+    const baseEnv = { ...process.env, TURBO_FORCE: undefined };
+
+    for (const force of ["true", "1"]) {
+      expect(
+        runTurboCacheProbe({
+          args,
+          cwd: dir,
+          env: { ...baseEnv, TURBO_FORCE: force },
+          turbo: stub,
+        }),
+      ).toBe(false);
+    }
+    expect(existsSync(argvFile)).toBe(false);
+
+    expect(
+      runTurboCacheProbe({ args, cwd: dir, env: baseEnv, turbo: stub }),
+    ).toBe(true);
+    expect(JSON.parse(readFileSync(argvFile, "utf8"))).toEqual([
+      "run",
+      "e2e",
+      "--filter=app-web",
+      "--dry=json",
+      "--",
+      "--shard=1/4",
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

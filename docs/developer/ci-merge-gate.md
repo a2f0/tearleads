@@ -111,8 +111,14 @@ themed control tests in Firefox and WebKit, split into Playwright shards
 deals whole spec files to shards by test count, not time, and the first
 quarter of the tests holds many quick ones, so it takes four shards for the
 slowest to hold about a third of the suite's time. Each shard keeps
-Playwright's default two workers beside its three app servers and the API, and
-installs only the browsers its listing uses
+Playwright's default two workers beside its three app servers and the API.
+Before downloading the `@tearleads/core` WASM artifact or installing browsers,
+`Check Turbo cache`
+([`isTurboCacheHit.ts`](../../scripts/testing/isTurboCacheHit.ts)) probes that
+shard's task graph and skips both setup steps when every executable task
+already hits cache (failing loudly on the missing browser for a clean re-run if
+an entry is evicted mid-job); on a miss or forced run, it installs only the
+browsers its listing uses
 ([`e2eShardBrowsers.ts`](../../packages/app-web/scripts/e2eShardBrowsers.ts)).
 [`ciPolicy.test.ts`](../../scripts/checks/staticAnalysis/ciPolicy.test.ts)
 checks that every shard runs, and each shard's log ends with its spec files'

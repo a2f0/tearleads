@@ -27,29 +27,35 @@ export function isTurboDryRunAllHit(value: unknown): boolean {
   );
 }
 
-if (import.meta.main) {
-  const { TURBO_FORCE: force } = process.env;
-  const args = process.argv.slice(2);
-  const separator = args.indexOf("--");
-  const turboArgs = separator < 0 ? args : args.slice(0, separator);
-  const passThrough = separator < 0 ? [] : args.slice(separator);
-  if (force === "true" || force === "1" || turboArgs.length === 0) {
-    process.stdout.write("false");
-  } else {
-    const root = resolve(import.meta.dir, "../..");
-    const turbo = resolve(root, "node_modules/.bin/turbo");
-    const result = Bun.spawnSync(
-      [turbo, "run", ...turboArgs, "--dry=json", ...passThrough],
-      { cwd: root, env: process.env, stdout: "pipe", stderr: "inherit" },
-    );
-    let hit = false;
-    if (result.exitCode === 0) {
-      try {
-        hit = isTurboDryRunAllHit(JSON.parse(result.stdout.toString()));
-      } catch {
-        hit = false;
-      }
-    }
-    process.stdout.write(hit ? "true" : "false");
+export function runTurboCacheProbe(input: {
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly turbo?: string;
+}): boolean {
+  const { TURBO_FORCE: force } = input.env;
+  const separator = input.args.indexOf("--");
+  const turboArgs = separator < 0 ? input.args : input.args.slice(0, separator);
+  const passThrough = separator < 0 ? [] : input.args.slice(separator);
+  if (force === "true" || force === "1" || turboArgs.length === 0) return false;
+  const turbo = input.turbo ?? resolve(input.cwd, "node_modules/.bin/turbo");
+  const result = Bun.spawnSync(
+    [turbo, "run", ...turboArgs, "--dry=json", ...passThrough],
+    { cwd: input.cwd, env: input.env, stdout: "pipe", stderr: "inherit" },
+  );
+  if (result.exitCode !== 0) return false;
+  try {
+    return isTurboDryRunAllHit(JSON.parse(result.stdout.toString()));
+  } catch {
+    return false;
   }
+}
+
+if (import.meta.main) {
+  const hit = runTurboCacheProbe({
+    args: process.argv.slice(2),
+    cwd: resolve(import.meta.dir, "../.."),
+    env: process.env,
+  });
+  process.stdout.write(hit ? "true" : "false");
 }
