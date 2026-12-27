@@ -21,6 +21,7 @@ use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_sync_wire::DocumentPullFrontier;
 use super::executor_authz::build_document_write_authorizations_for_updates;
 use super::executor_doc_purge::{pull_frontier_expectations, read_bundle_epoch};
+use super::held_people::HeldPeople;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_pull_dek::{MAX_PULL_PAGES_PER_SYNC, PullPageContext};
@@ -40,6 +41,8 @@ pub(super) struct VerifyScratchState {
     page_cursor: Option<String>,
     /// The updates that are judged, of pages of which others were put off.
     judged_ids: StringSet,
+    /// Vouched newcomers carried across pages of this read-only verification pass.
+    pub(super) held: HeldPeople,
     credited: Vec<CreditedHistoryUpdate>,
     served_update_count: usize,
     void_update_count: usize,
@@ -87,14 +90,13 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     state: &mut VerifyScratchState,
 ) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
     let organization_id = extract_doc_org_id(doc_projection)?;
-    if !page.held.is_empty() {
-        let _ = VouchedUsers::compared_for_document(
-            doc_projection,
-            &organization_id,
-            &page.held,
-            deps.exec.group_policies(),
-        )?;
-    }
+    let _ = VouchedUsers::compared_for_document(
+        doc_projection,
+        &organization_id,
+        &page.held,
+        deps.exec.group_policies(),
+    )?;
+    state.held.extend(page.held);
     page.response
         .updates
         .retain(|update| !state.judged_ids.contains(&update.id));
@@ -106,7 +108,7 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     )?;
     let base_snapshot = export_full_history_snapshot(&state.signed)?;
     let empty_voids = tearleads_core::canonical::StringMap::new();
-    let writer_public_keys = page
+    let writer_public_keys = state
         .held
         .effective_signers_for_org(deps.exec, Some(&organization_id));
     let judged = judge_pulled_updates_on_scratch(

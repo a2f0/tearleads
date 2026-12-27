@@ -150,8 +150,12 @@ fn http_port_blocks_plaintext_remote_redirects_and_oversized_bodies()
         format!("http://localhost:{loopback_port}/blob"),
         format!("http://[::1]:{loopback_port}/blob"),
         format!("https://127.0.0.1:{loopback_port}/blob"),
+        format!("https://127.0.0.2:{loopback_port}/blob"),
         format!("https://localhost:{loopback_port}/blob"),
+        format!("https://localhost.:{loopback_port}/blob"),
+        format!("https://sub.localhost:{loopback_port}/blob"),
         format!("https://[::1]:{loopback_port}/blob"),
+        format!("https://[::ffff:127.0.0.1]:{loopback_port}/blob"),
     ] {
         assert!(
             matches!(

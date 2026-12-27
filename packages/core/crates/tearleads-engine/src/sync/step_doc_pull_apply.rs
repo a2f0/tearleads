@@ -118,18 +118,22 @@ impl DrainPullPagesStep {
             )));
         }
         let org_id = projection_org_id(&self.doc_projection);
-        let mut missing = collect_missing_update_signer_users(
-            &page.response.updates,
-            &page.response.content_key_bundles,
-            &deps.exec.signers_for_org(org_id),
-        );
-        if !missing.is_empty() {
-            warm_pinned_root_signers_from_storage(deps, org_id, &missing)?;
-            missing = collect_missing_update_signer_users(
+        let verify_held = self.verify.as_deref().map(|v| &v.held);
+        let missing_for = |exec: &super::executor::DefaultSyncLaneExecutor| {
+            let signers = match verify_held {
+                Some(held) => held.effective_signers_for_org(exec, org_id),
+                None => exec.signers_for_org(org_id),
+            };
+            collect_missing_update_signer_users(
                 &page.response.updates,
                 &page.response.content_key_bundles,
-                &deps.exec.signers_for_org(org_id),
-            );
+                &signers,
+            )
+        };
+        let mut missing = missing_for(deps.exec);
+        if !missing.is_empty() {
+            warm_pinned_root_signers_from_storage(deps, org_id, &missing)?;
+            missing = missing_for(deps.exec);
         }
         let warmup = PeerChainWarmupStep::new_in(org_id, missing, warmed_users).holding();
         if !warmup.is_empty() {
@@ -143,6 +147,7 @@ impl DrainPullPagesStep {
             &self.document_id,
             &self.doc_projection,
             *page,
+            verify_held,
         )?;
         self.dispatch_dek_need(deps, need)
     }

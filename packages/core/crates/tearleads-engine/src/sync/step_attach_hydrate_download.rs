@@ -392,16 +392,12 @@ pub(super) fn verify_attachment_binding_and_request_download<P: StepPorts>(
     binding: &BlobAttachmentSummaryWire,
     mut held: HeldPeople,
 ) -> Result<HttpRequest, SyncError> {
-    let vouched = if held.is_empty() {
-        None
-    } else {
-        Some(VouchedUsers::compared_for_document(
-            doc_projection,
-            organization_id,
-            &held,
-            deps.exec.group_policies(),
-        )?)
-    };
+    let vouched = VouchedUsers::compared_for_document(
+        doc_projection,
+        organization_id,
+        &held,
+        deps.exec.group_policies(),
+    )?;
     let binding_doc_auth = super::executor_authz::build_attachment_document_authorization(
         doc_projection,
         &binding.document_manifest_hash,
@@ -416,9 +412,7 @@ pub(super) fn verify_attachment_binding_and_request_download<P: StepPorts>(
         &signers,
     )?;
     drop(signers);
-    if let Some(vouched) = vouched {
-        held.store_vouched(deps, &vouched)?;
-    }
+    held.store_vouched(deps, &vouched)?;
     super::validate_path_segment(&binding.blob_id, "blobId")?;
     deps.env.build_json_request(
         HttpMethod::Get,

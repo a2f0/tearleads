@@ -22,6 +22,7 @@ pub(super) fn verify_older_document_keys<P: StepPorts>(
     doc_projection: &Value,
     older: &[Value],
     held: &HeldPeople,
+    extra_held: Option<&HeldPeople>,
 ) -> Result<(), SyncError> {
     if older.is_empty() {
         return Ok(());
@@ -30,6 +31,10 @@ pub(super) fn verify_older_document_keys<P: StepPorts>(
     let organization_id = extract_doc_org_id(doc_projection)?;
     let evidence = KeyBundleEvidence::of_verified_projection(doc_projection, &organization_id)?;
     let signers = held.effective_signers_for_org(deps.exec, Some(&organization_id));
+    let signers = match extra_held {
+        Some(extra) if !extra.is_empty() => extra.signers_for_org(Some(&organization_id), &signers),
+        _ => signers,
+    };
     let verdict = older.iter().try_for_each(|bundle| {
         verify_content_key_bundle(
             bundle,

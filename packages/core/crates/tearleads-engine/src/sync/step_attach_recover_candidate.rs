@@ -50,16 +50,12 @@ fn verify_candidate_and_build_desc_request<P: StepPorts>(
     candidate: &BlobAttachmentSummaryWire,
     mut held: HeldPeople,
 ) -> Result<VerifiedCandidateDownload, SyncError> {
-    let vouched = if held.is_empty() {
-        None
-    } else {
-        Some(VouchedUsers::compared_for_document(
-            doc_projection,
-            organization_id,
-            &held,
-            deps.exec.group_policies(),
-        )?)
-    };
+    let vouched = VouchedUsers::compared_for_document(
+        doc_projection,
+        organization_id,
+        &held,
+        deps.exec.group_policies(),
+    )?;
     let doc_auth = build_attachment_document_authorization(
         doc_projection,
         &candidate.document_manifest_hash,
@@ -74,9 +70,7 @@ fn verify_candidate_and_build_desc_request<P: StepPorts>(
         &signers,
     )?;
     drop(signers);
-    if let Some(vouched) = vouched {
-        held.store_vouched(deps, &vouched)?;
-    }
+    held.store_vouched(deps, &vouched)?;
     let desc_path = build_recoverable_blob_path(document_id, &candidate.blob_id, "download")?;
     let max_encrypted = expected_max_encrypted_bytes(target.byte_length)?;
     let slot_intent = DocumentAttachmentSlotIntent {

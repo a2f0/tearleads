@@ -283,6 +283,19 @@ fn document_pull_refuses_unvouched_update_signer_without_pinning() {
 }
 
 #[test]
+fn document_pull_pins_vouched_collaborator_after_verification() {
+    let [dana, _] = two_danas(ORG);
+    let (mut db, res) = run_pull_with_dana(&dana, true, false, 0x45);
+    let _ = res.unwrap();
+    assert!(
+        get_effective_user_identity_pin(&mut db, SEC_ENV.api_origin, Some(ORG), dana.id())
+            .unwrap()
+            .is_some(),
+        "vouched collaborator verified during document pull must be pinned"
+    );
+}
+
+#[test]
 fn verify_document_history_keeps_vouched_pulled_signer_unpinned_and_refuses_stranger() {
     let [dana, _] = two_danas(ORG);
     let (mut vouched_db, vouched_res) = run_pull_with_dana(&dana, true, true, 0x42);

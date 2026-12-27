@@ -196,12 +196,14 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     document_id: &str,
     doc_projection: &Value,
     page: PullPageContext,
+    extra_held: Option<&HeldPeople>,
 ) -> Result<DekRecoveryNeed, SyncError> {
     verify_older_document_keys(
         deps,
         doc_projection,
         &page.response.content_key_bundles,
         &page.held,
+        extra_held,
     )?;
     let collected = collect_document_container_keks(
         deps.crypto,
@@ -387,16 +389,12 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     recovered_deks: &RecoveredDocumentDeks,
 ) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
     let organization_id = extract_doc_org_id(doc_projection)?;
-    let vouched = if page.held.is_empty() {
-        None
-    } else {
-        Some(VouchedUsers::compared_for_document(
-            doc_projection,
-            &organization_id,
-            &page.held,
-            deps.exec.group_policies(),
-        )?)
-    };
+    let vouched = VouchedUsers::compared_for_document(
+        doc_projection,
+        &organization_id,
+        &page.held,
+        deps.exec.group_policies(),
+    )?;
     let signed_folders: Vec<&str> = doc_projection
         .pointer("/documentManifest/state/linkedContainerIds")
         .and_then(Value::as_array)
@@ -451,9 +449,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
         },
     )?;
     drop(writer_public_keys);
-    if let Some(vouched) = vouched {
-        page.held.store_vouched(deps, &vouched)?;
-    }
+    page.held.store_vouched(deps, &vouched)?;
     if !applied.accepted_update_ids.is_empty()
         && let Some(bundle) = doc_projection.get("contentKeyBundle")
     {

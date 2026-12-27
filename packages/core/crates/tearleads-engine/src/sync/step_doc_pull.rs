@@ -314,6 +314,7 @@ impl DrainPullPagesStep {
                         &self.document_id,
                         &self.doc_projection,
                         *page,
+                        self.verify.as_deref().map(|v| &v.held),
                     )?;
                     self.dispatch_dek_need(deps, need)
                 }
