@@ -418,11 +418,61 @@ DTSTART;VALUE=DATE:20260501
 RRULE:FREQ=MONTHLY;BYMONTHDAY=1,15
 SUMMARY:Payday
 END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260704
+RRULE:FREQ=YEARLY;BYMONTHDAY=4
+SUMMARY:Fourth Of Every Month
+END:VEVENT
 END:VCALENDAR`.replace(/\n/gu, "\r\n");
+    const parsedMulti = parseIcsCalendar(multiMonthDay);
+    expect(parsedMulti.warnings.some((w) => w.includes("BYMONTHDAY"))).toBe(
+      true,
+    );
     expect(
-      parseIcsCalendar(multiMonthDay).warnings.some((w) =>
-        w.includes("BYMONTHDAY"),
-      ),
+      parseIcsCalendar(
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20260704\r\nRRULE:FREQ=YEARLY;BYMONTHDAY=4\r\nSUMMARY:Yearly Without ByMonth\r\nEND:VEVENT\r\nEND:VCALENDAR",
+      ).warnings.some((w) => w.includes("BYMONTHDAY")),
     ).toBe(true);
+
+    // 5) Converted recurring UTC series crossing DST keeps inclusive UNTIL and
+    //    matches EXDATE/RECURRENCE-ID across midnight offset shifts.
+    const dstCrossUtc = `BEGIN:VCALENDAR
+VERSION:2.0
+X-WR-TIMEZONE:America/New_York
+BEGIN:VEVENT
+UID:dst-until@example.com
+DTSTART:20260706T150000Z
+DTEND:20260706T160000Z
+RRULE:FREQ=WEEKLY;UNTIL=20261207T150000Z
+SUMMARY:Summer To Winter Weekly
+END:VEVENT
+BEGIN:VEVENT
+UID:midnight-cross@example.com
+DTSTART:20260706T043000Z
+DTEND:20260706T053000Z
+RRULE:FREQ=WEEKLY
+EXDATE:20261207T043000Z
+SUMMARY:Early Morning NY Weekly
+END:VEVENT
+BEGIN:VEVENT
+UID:midnight-cross@example.com
+RECURRENCE-ID:20261214T043000Z
+DTSTART:20261214T150000Z
+DTEND:20261214T160000Z
+SUMMARY:Early Morning NY Moved
+END:VEVENT
+END:VCALENDAR`.replace(/\n/gu, "\r\n");
+    const parsedDstCross = parseIcsCalendar(dstCrossUtc);
+    expect(parsedDstCross.events[0]).toMatchObject({
+      repeatUntil: "2026-12-07",
+      startTime: "11:00",
+      timeZone: "America/New_York",
+    });
+    expect(parsedDstCross.events[1]).toMatchObject({
+      exdates: ["2026-12-07", "2026-12-14"],
+      startDate: "2026-07-06",
+      startTime: "00:30",
+      timeZone: "America/New_York",
+    });
   });
 });

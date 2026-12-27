@@ -78,25 +78,48 @@ function resolveDateInTargetZone(
   return parsed.date;
 }
 
+function parseExdateToken(
+  token: string,
+  params: ReadonlyMap<string, string>,
+  targetTz: string,
+  utcMode: IcsUtcConversionMode,
+  warnings: string[],
+): string | null {
+  const trimmed = token.trim();
+  if (trimmed.length === 0) return null;
+  const parsed = parseIcsDateOrDateTime(
+    trimmed,
+    params,
+    targetTz,
+    warnings,
+    utcMode,
+  );
+  if (!parsed) return null;
+  const date = resolveDateInTargetZone(parsed, targetTz);
+  return isValidIsoCalendarDate(date) ? date : null;
+}
+
 function parseExdateLines(
   exdateLines: ReadonlyArray<IcsContentLine>,
   eventTimeZone: string,
+  useUtcDates: boolean,
   warnings: string[],
 ): string[] {
+  const targetTz = useUtcDates ? "UTC" : eventTimeZone;
+  const utcMode: IcsUtcConversionMode = useUtcDates
+    ? "preserve-utc"
+    : "convert";
   const dates = new Set<string>();
   for (const line of exdateLines) {
     for (const token of line.value.split(",")) {
-      const trimmed = token.trim();
-      if (trimmed.length === 0) continue;
-      const parsed = parseIcsDateOrDateTime(
-        trimmed,
+      const date = parseExdateToken(
+        token,
         line.params,
-        eventTimeZone,
+        targetTz,
+        utcMode,
         warnings,
       );
-      if (!parsed) continue;
-      const date = resolveDateInTargetZone(parsed, eventTimeZone);
-      if (isValidIsoCalendarDate(date)) dates.add(date);
+      if (date) dates.add(date);
     }
   }
   return Array.from(dates).sort();
@@ -183,6 +206,7 @@ function resolveEventRecurrence(
     );
   }
   const tz = start.timeZone || fallbackTimeZone;
+  const startWasUtc = start.originalUtcTime !== undefined;
   const rrule = raw.rrule
     ? parseIcsRrule({
         eventTimeZone: tz,
@@ -190,6 +214,7 @@ function resolveEventRecurrence(
         startAllDay: start.allDay,
         startDate: start.date,
         startTime: start.time,
+        startUtcTime: start.originalUtcTime,
         tearleadsWeekdayInterval: raw.tearleadsWeekdayInterval,
       })
     : null;
@@ -200,7 +225,7 @@ function resolveEventRecurrence(
       ? []
       : Array.from(
           new Set([
-            ...parseExdateLines(raw.exdates, tz, warnings),
+            ...parseExdateLines(raw.exdates, tz, startWasUtc, warnings),
             ...extraExdates,
           ]),
         ).sort();
@@ -274,38 +299,45 @@ function convertRawVevent(
   return draft;
 }
 
+function inspectMasterEventTimeZone(
+  raw: RawVevent,
+  fallbackTimeZone: string,
+): ParsedIcsDatePoint | null {
+  if (raw.recurrenceId || raw.uid.length === 0 || !raw.dtStart) return null;
+  const parsed = parseIcsDateOrDateTime(
+    raw.dtStart.value,
+    raw.dtStart.params,
+    fallbackTimeZone,
+    [],
+    raw.rrule ? "recurring" : "convert",
+  );
+  return parsed && !parsed.allDay && parsed.timeZone.length > 0 ? parsed : null;
+}
+
 function collectMasterTimeZonesByUid(
   rawEvents: ReadonlyArray<RawVevent>,
   fallbackTimeZone: string,
 ): {
   readonly masterTzByUid: Map<string, string>;
   readonly preservedUtcUids: Set<string>;
+  readonly utcRecurringUids: Set<string>;
 } {
   const masterTzByUid = new Map<string, string>();
   const preservedUtcUids = new Set<string>();
-  const scratchWarnings: string[] = [];
+  const utcRecurringUids = new Set<string>();
   for (const raw of rawEvents) {
-    if (raw.recurrenceId || raw.uid.length === 0 || !raw.dtStart) continue;
     if (masterTzByUid.has(raw.uid)) continue;
-    const parsed = parseIcsDateOrDateTime(
-      raw.dtStart.value,
-      raw.dtStart.params,
-      fallbackTimeZone,
-      scratchWarnings,
-      raw.rrule ? "recurring" : "convert",
-    );
-    if (!parsed || parsed.allDay || parsed.timeZone.length === 0) continue;
+    const parsed = inspectMasterEventTimeZone(raw, fallbackTimeZone);
+    if (!parsed) continue;
     masterTzByUid.set(raw.uid, parsed.timeZone);
-    if (
-      raw.rrule &&
-      raw.dtStart.value.trim().endsWith("Z") &&
-      parsed.timeZone === "UTC" &&
-      fallbackTimeZone !== "UTC"
-    ) {
-      preservedUtcUids.add(raw.uid);
+    if (raw.rrule && parsed.originalUtcTime !== undefined) {
+      utcRecurringUids.add(raw.uid);
+      if (parsed.timeZone === "UTC" && fallbackTimeZone !== "UTC") {
+        preservedUtcUids.add(raw.uid);
+      }
     }
   }
-  return { masterTzByUid, preservedUtcUids };
+  return { masterTzByUid, preservedUtcUids, utcRecurringUids };
 }
 
 function collectOverrideDatesByUid(
@@ -316,23 +348,24 @@ function collectOverrideDatesByUid(
   readonly overrides: Map<string, string[]>;
   readonly preservedUtcUids: Set<string>;
 } {
-  const { masterTzByUid, preservedUtcUids } = collectMasterTimeZonesByUid(
-    rawEvents,
-    fallbackTimeZone,
-  );
+  const { masterTzByUid, preservedUtcUids, utcRecurringUids } =
+    collectMasterTimeZonesByUid(rawEvents, fallbackTimeZone);
   const overrides = new Map<string, string[]>();
   for (const raw of rawEvents) {
     if (!raw.recurrenceId || raw.uid.length === 0) continue;
-    const masterTz = masterTzByUid.get(raw.uid) ?? fallbackTimeZone;
+    const useUtcDates = utcRecurringUids.has(raw.uid);
+    const targetTz = useUtcDates
+      ? "UTC"
+      : (masterTzByUid.get(raw.uid) ?? fallbackTimeZone);
     const parsed = parseIcsDateOrDateTime(
       raw.recurrenceId.value,
       raw.recurrenceId.params,
-      masterTz,
+      targetTz,
       warnings,
-      preservedUtcUids.has(raw.uid) ? "preserve-utc" : "convert",
+      useUtcDates ? "preserve-utc" : "convert",
     );
     if (!parsed) continue;
-    const date = resolveDateInTargetZone(parsed, masterTz);
+    const date = resolveDateInTargetZone(parsed, targetTz);
     const list = overrides.get(raw.uid) ?? [];
     list.push(date);
     overrides.set(raw.uid, list);

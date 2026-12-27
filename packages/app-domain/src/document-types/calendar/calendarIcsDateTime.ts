@@ -13,6 +13,7 @@ import {
 export interface ParsedIcsDatePoint {
   readonly allDay: boolean;
   readonly date: string;
+  readonly originalUtcTime?: string | undefined;
   readonly time: string;
   readonly timeZone: string;
 }
@@ -170,7 +171,13 @@ function parseUtcDateTimePoint(params: {
 }): ParsedIcsDatePoint {
   const { clockTime, isoDate, match, second, utcMode, warnings } = params;
   if (utcMode === "preserve-utc") {
-    return { allDay: false, date: isoDate, time: clockTime, timeZone: "UTC" };
+    return {
+      allDay: false,
+      date: isoDate,
+      originalUtcTime: clockTime,
+      time: clockTime,
+      timeZone: "UTC",
+    };
   }
   const targetTz = normalizeIanaTimeZone(params.fallbackTimeZone);
   if (targetTz.length > 0 && targetTz !== "UTC") {
@@ -193,6 +200,7 @@ function parseUtcDateTimePoint(params: {
         return {
           allDay: false,
           date: isoDate,
+          originalUtcTime: clockTime,
           time: clockTime,
           timeZone: "UTC",
         };
@@ -208,6 +216,7 @@ function parseUtcDateTimePoint(params: {
       return {
         allDay: false,
         date: converted.date,
+        originalUtcTime: clockTime,
         time: converted.time,
         timeZone: targetTz,
       };
@@ -218,7 +227,13 @@ function parseUtcDateTimePoint(params: {
       "Imported UTC time without a calendar time zone; calendar views display UTC clock times.",
     );
   }
-  return { allDay: false, date: isoDate, time: clockTime, timeZone: "UTC" };
+  return {
+    allDay: false,
+    date: isoDate,
+    originalUtcTime: clockTime,
+    time: clockTime,
+    timeZone: "UTC",
+  };
 }
 
 function resolveNonUtcTimeZone(

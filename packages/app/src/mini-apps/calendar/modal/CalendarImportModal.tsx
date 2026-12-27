@@ -132,6 +132,7 @@ export function CalendarImportModal(params: CalendarImportModalProps) {
                 id={fileInputId}
                 onChange={(event) => {
                   const file = event.target.files?.[0];
+                  event.target.value = "";
                   if (file) void state.pickFile(file);
                 }}
                 type="file"

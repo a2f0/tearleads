@@ -197,15 +197,21 @@ function resolveExplicitUntilDate(params: {
   readonly startAllDay: boolean;
   readonly startDate: string;
   readonly startTime: string;
+  readonly startUtcTime: string | undefined;
   readonly warnings: string[];
 }): string {
-  const untilTz = params.startAllDay ? "UTC" : params.eventTimeZone;
+  const compareInUtc =
+    !params.startAllDay &&
+    params.startUtcTime !== undefined &&
+    params.rawUntil.trim().endsWith("Z");
+  const untilTz =
+    params.startAllDay || compareInUtc ? "UTC" : params.eventTimeZone;
   const parsedUntil = parseIcsDateOrDateTime(
     params.rawUntil,
     new Map(),
     untilTz,
     params.warnings,
-    untilTz.length === 0 ? "preserve-utc" : "convert",
+    compareInUtc || untilTz.length === 0 ? "preserve-utc" : "convert",
   );
   if (!parsedUntil) {
     params.warnings.push(
@@ -214,11 +220,14 @@ function resolveExplicitUntilDate(params: {
     return params.startDate;
   }
   let effectiveDate = parsedUntil.date;
+  const referenceStartTime = compareInUtc
+    ? (params.startUtcTime ?? "")
+    : params.startTime;
   if (
     !params.startAllDay &&
     !parsedUntil.allDay &&
-    params.startTime.length > 0 &&
-    parsedUntil.time < params.startTime
+    referenceStartTime.length > 0 &&
+    parsedUntil.time < referenceStartTime
   ) {
     effectiveDate = addDaysIso(effectiveDate, -1);
   }
@@ -239,6 +248,7 @@ function resolveRruleUntil(params: {
   readonly startAllDay: boolean;
   readonly startDate: string;
   readonly startTime: string;
+  readonly startUtcTime: string | undefined;
   readonly warnings: string[];
   readonly weeklyByDayCount: number;
 }): string {
@@ -250,6 +260,7 @@ function resolveRruleUntil(params: {
       startAllDay: params.startAllDay,
       startDate: params.startDate,
       startTime: params.startTime,
+      startUtcTime: params.startUtcTime,
       warnings: params.warnings,
     });
   }
@@ -267,17 +278,28 @@ function resolveRruleUntil(params: {
 
 function isRedundantRrulePart(
   part: (typeof UNSUPPORTED_RRULE_PARTS)[number],
-  value: string,
+  parts: ReadonlyMap<string, string>,
   repeat: DocumentCalendarRecurrence,
   startDate: string,
 ): boolean {
-  if (!/^\d+$/u.test(value)) return false;
+  const value = parts.get(part);
+  if (!value || !/^\d+$/u.test(value)) return false;
   const num = Number(value);
-  if (part === "BYMONTHDAY" && (repeat === "monthly" || repeat === "yearly")) {
-    return num === Number(startDate.slice(8, 10));
-  }
   if (part === "BYMONTH" && repeat === "yearly") {
     return num === Number(startDate.slice(5, 7));
+  }
+  if (part === "BYMONTHDAY") {
+    const startDay = Number(startDate.slice(8, 10));
+    if (repeat === "monthly") return num === startDay;
+    if (repeat === "yearly") {
+      const byMonth = parts.get("BYMONTH");
+      return (
+        num === startDay &&
+        byMonth !== undefined &&
+        /^\d+$/u.test(byMonth) &&
+        Number(byMonth) === Number(startDate.slice(5, 7))
+      );
+    }
   }
   return false;
 }
@@ -288,6 +310,7 @@ export function parseIcsRrule(params: {
   readonly startAllDay: boolean;
   readonly startDate: string;
   readonly startTime?: string | undefined;
+  readonly startUtcTime?: string | undefined;
   readonly tearleadsWeekdayInterval?: number | null | undefined;
 }): ParsedIcsRrule {
   const warnings: string[] = [];
@@ -314,10 +337,9 @@ export function parseIcsRrule(params: {
     }
   }
   for (const unsupported of UNSUPPORTED_RRULE_PARTS) {
-    const val = parts.get(unsupported);
     if (
-      val !== undefined &&
-      !isRedundantRrulePart(unsupported, val, mapped.repeat, params.startDate)
+      parts.has(unsupported) &&
+      !isRedundantRrulePart(unsupported, parts, mapped.repeat, params.startDate)
     ) {
       warnings.push(
         `Simplified recurrence rule with ${unsupported} to ${mapped.repeat}.`,
@@ -332,6 +354,7 @@ export function parseIcsRrule(params: {
     startAllDay: params.startAllDay,
     startDate: params.startDate,
     startTime: params.startTime ?? "",
+    startUtcTime: params.startUtcTime,
     warnings,
     weeklyByDayCount: mapped.weeklyByDayCount,
   });
