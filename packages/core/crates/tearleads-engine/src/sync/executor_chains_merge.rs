@@ -150,15 +150,5 @@ pub(super) fn rebuild_user_signers_from_history(
                 );
             }
         }
-        if dev.removed_version.is_none() {
-            let _ = signers.insert(
-                WriterKeyIdentity::new(
-                    &history.user_id,
-                    &dev.device_id,
-                    &dev.signing_key_fingerprint,
-                ),
-                dev.signing_public_key.clone(),
-            );
-        }
     }
 }

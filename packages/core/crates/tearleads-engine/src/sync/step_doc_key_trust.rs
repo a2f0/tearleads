@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::SyncError;
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::req_field;
+use super::held_people::HeldPeople;
 use super::mutations::projection_verify_doc::verify_content_key_bundle;
 use super::mutations::projection_verify_doc_key::KeyBundleEvidence;
 use super::step_http::{StepPorts, StepRuntimeDeps};
@@ -20,6 +21,7 @@ pub(super) fn verify_older_document_keys<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     doc_projection: &Value,
     older: &[Value],
+    held: &HeldPeople,
 ) -> Result<(), SyncError> {
     if older.is_empty() {
         return Ok(());
@@ -27,7 +29,7 @@ pub(super) fn verify_older_document_keys<P: StepPorts>(
     let document_id = req_field(doc_projection, "documentId", "document projection")?;
     let organization_id = extract_doc_org_id(doc_projection)?;
     let evidence = KeyBundleEvidence::of_verified_projection(doc_projection, &organization_id)?;
-    let signers = deps.exec.signers_for_org(Some(&organization_id));
+    let signers = held.effective_signers_for_org(deps.exec, Some(&organization_id));
     let verdict = older.iter().try_for_each(|bundle| {
         verify_content_key_bundle(
             bundle,

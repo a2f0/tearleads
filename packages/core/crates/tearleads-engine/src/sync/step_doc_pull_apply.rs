@@ -16,6 +16,7 @@ use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
 use super::executor_peer_collect::collect_missing_update_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
+use super::held_people::HeldPeople;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_pull::{DrainPullPagesStep, PullPhase};
 use super::step_doc_pull_dek::{
@@ -58,6 +59,7 @@ impl DrainPullPagesStep {
             response,
             is_first_page: false,
             page_count,
+            held: HeldPeople::default(),
         }));
         Ok(())
     }
@@ -82,6 +84,7 @@ impl DrainPullPagesStep {
                     response,
                     is_first_page: true,
                     page_count: 0,
+                    held: HeldPeople::default(),
                 }));
                 Ok(())
             }
@@ -128,7 +131,7 @@ impl DrainPullPagesStep {
                 &deps.exec.signers_for_org(org_id),
             );
         }
-        let warmup = PeerChainWarmupStep::new_in(org_id, missing, warmed_users);
+        let warmup = PeerChainWarmupStep::new_in(org_id, missing, warmed_users).holding();
         if !warmup.is_empty() {
             self.phase = PullPhase::WarmPagePeers { page, warmup };
             return Ok(None);
@@ -434,4 +437,23 @@ pub(super) fn build_batch_pull_http_request<P: StepPorts>(
         true,
     )?;
     Ok(Some((req, expected_extras)))
+}
+
+pub(super) fn apply_recovery_frontier_override(
+    frontier: &mut DocumentPullFrontier,
+    sent_cursor: &mut Option<String>,
+    recovery_start_vvs: &[String],
+) -> Result<(), SyncError> {
+    if let Some(ref local_vv) = frontier.local_version_vector {
+        let mut all_vvs: Vec<&str> = Vec::with_capacity(1 + recovery_start_vvs.len());
+        all_vvs.push(local_vv.as_str());
+        for vv in recovery_start_vvs {
+            all_vvs.push(vv.as_str());
+        }
+        let lowered = crate::crdt::minimum_version_vectors(&all_vvs)?;
+        frontier.local_version_vector = Some(lowered);
+    }
+    frontier.processed_through_update_id = None;
+    *sent_cursor = None;
+    Ok(())
 }

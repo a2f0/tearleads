@@ -27,6 +27,7 @@ use super::step_doc_pull_dek::{MAX_PULL_PAGES_PER_SYNC, PullPageContext};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::tail_settlement::reconstruct_document_from_storage;
+use super::vouched_users::VouchedUsers;
 
 #[derive(Default)]
 pub(super) struct VerifyScratchState {
@@ -86,6 +87,14 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     state: &mut VerifyScratchState,
 ) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
     let organization_id = extract_doc_org_id(doc_projection)?;
+    if !page.held.is_empty() {
+        let _ = VouchedUsers::compared_for_document(
+            doc_projection,
+            &organization_id,
+            &page.held,
+            deps.exec.group_policies(),
+        )?;
+    }
     page.response
         .updates
         .retain(|update| !state.judged_ids.contains(&update.id));
@@ -97,7 +106,9 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     )?;
     let base_snapshot = export_full_history_snapshot(&state.signed)?;
     let empty_voids = tearleads_core::canonical::StringMap::new();
-    let writer_public_keys = deps.exec.signers_for_org(Some(&organization_id));
+    let writer_public_keys = page
+        .held
+        .effective_signers_for_org(deps.exec, Some(&organization_id));
     let judged = judge_pulled_updates_on_scratch(
         deps.crypto,
         &page.response.updates,

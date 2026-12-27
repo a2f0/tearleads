@@ -51,6 +51,7 @@ impl NativeHttpConfig {
 pub struct NativeHttpPort {
     api_origin: String,
     api_origin_lower: String,
+    api_is_loopback: bool,
     max_response_bytes: usize,
     agent: ureq::Agent,
 }
@@ -84,6 +85,8 @@ impl NativeHttpPort {
     /// `config.max_response_bytes == 0`.
     pub fn new(config: NativeHttpConfig) -> Result<Self, HostError> {
         let normalized = validate_api_origin(&config.api_origin)?;
+        let (_, api_host) = extract_url_origin(&normalized)?;
+        let api_is_loopback = is_loopback_host(&api_host);
         if config.max_response_bytes == 0 {
             return Err(HostError::InvalidInput(
                 "max_response_bytes must be >= 1".to_owned(),
@@ -105,6 +108,7 @@ impl NativeHttpPort {
         Ok(Self {
             api_origin_lower: normalized.to_ascii_lowercase(),
             api_origin: normalized,
+            api_is_loopback,
             max_response_bytes: config.max_response_bytes,
             agent,
         })
@@ -133,7 +137,19 @@ impl NativeHttpPort {
                 "HTTP transport only allows https:// or loopback http:// URLs".to_owned(),
             ));
         }
-        if is_http && !is_loopback_host(&host) {
+        let target_is_loopback = is_loopback_host(&host);
+        if !self.api_is_loopback {
+            if is_http {
+                return Err(PortError::InvalidInput(format!(
+                    "refusing plaintext http:// request to '{host}' when API origin is non-loopback"
+                )));
+            }
+            if target_is_loopback {
+                return Err(PortError::InvalidInput(format!(
+                    "refusing loopback request to '{host}' when API origin is non-loopback"
+                )));
+            }
+        } else if is_http && !target_is_loopback {
             return Err(PortError::InvalidInput(format!(
                 "refusing plaintext http:// request to non-loopback host '{host}'"
             )));

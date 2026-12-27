@@ -14,8 +14,8 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin_group_commit_fixtures::{ORG, Organization, SIGNED_AT};
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
@@ -195,17 +195,28 @@ fn an_identity_is_not_stored_without_its_devices() {
     let dana = build_device_chain_fixture();
     let head = json!({ "userId": dana.user_id, "version": 1, "stateHash": dana.hash2 });
     let answers = [
-        ("no answer", 503, json!({ "error": "try later" })),
-        ("not allowed", 403, json!({ "error": "not now" })),
-        ("no devices", 404, json!({ "error": "User not found" })),
-        ("an empty list", 200, json!({ "head": null, "links": [] })),
+        ("no answer", 503, json!({ "error": "try later" }), false),
+        ("not allowed", 403, json!({ "error": "not now" }), false),
+        (
+            "no devices",
+            404,
+            json!({ "error": "User not found" }),
+            true,
+        ),
+        (
+            "an empty list",
+            200,
+            json!({ "head": null, "links": [] }),
+            true,
+        ),
         (
             "another head",
             200,
             json!({ "head": head, "links": [dana.link1] }),
+            false,
         ),
     ];
-    for (case, status, body) in answers {
+    for (case, status, body, expects_incident) in answers {
         let mut here = Here::new();
         let folder = shared_with(&dana, &here.alice).needs_key;
         let cut_short = |request: &HttpRequest| {
@@ -221,9 +232,28 @@ fn an_identity_is_not_stored_without_its_devices() {
             "{case}"
         );
         let error = stopped.result.unwrap_err();
-        assert!(!matches!(error, SyncError::Keying(_)), "{case}: {error:?}");
+        if expects_incident {
+            assert!(
+                matches!(
+                    error,
+                    SyncError::Keying(ref refusal)
+                        if refusal.kind
+                            == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
+                            && refusal.devices_of.as_deref().map(String::as_str)
+                                == Some(dana.user_id)
+                ),
+                "{case}: {error:?}"
+            );
+            assert_eq!(
+                here.incidents(),
+                vec![("hash_mismatch".to_owned(), Some(dana.user_id.to_owned()), 1)],
+                "{case}"
+            );
+        } else {
+            assert!(!matches!(error, SyncError::Keying(_)), "{case}: {error:?}");
+            assert_eq!(here.incidents(), [], "{case}");
+        }
         here.assert_knows_nothing_of(dana.user_id, case);
-        assert_eq!(here.incidents(), [], "{case}");
 
         let next = here.repair(&folder, |request| introduce(&dana, request), stop);
         assert_eq!((next.reads.len(), next.writes.len()), (2, 1), "{case}");

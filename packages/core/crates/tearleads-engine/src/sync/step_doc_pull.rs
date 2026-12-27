@@ -15,12 +15,13 @@ use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
 use super::executor_peer_warmup::PeerChainWarmupStep;
+use super::held_people::HeldPeople;
 use super::step_doc_pull_apply::{
-    PrimaryBatchOutcome, build_batch_pull_http_request, decode_batch_pull_results,
+    PrimaryBatchOutcome, apply_recovery_frontier_override, build_batch_pull_http_request,
+    decode_batch_pull_results,
 };
 use super::step_doc_pull_dek::{
-    DekRecoveryState, PullPageContext, apply_recovery_frontier_override, begin_dek_recovery,
-    build_pull_page_request,
+    DekRecoveryState, PullPageContext, begin_dek_recovery, build_pull_page_request,
 };
 use super::step_doc_verify::{VerifyScratchState, build_raw_pull_frontier};
 use super::step_http::{
@@ -212,6 +213,7 @@ impl DrainPullPagesStep {
                 response: initial_response,
                 is_first_page: true,
                 page_count: 0,
+                held: HeldPeople::default(),
             })),
         }
     }
@@ -295,25 +297,27 @@ impl DrainPullPagesStep {
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         match phase {
             PullPhase::PreparePage(page) => self.prepare_page(deps, page, warmed_users),
-            PullPhase::WarmPagePeers { page, mut warmup } => {
-                match warmup.step(deps, incoming, warmed_users)? {
-                    SyncStepProgress::NeedHttp(req) => {
-                        self.phase = PullPhase::WarmPagePeers { page, warmup };
-                        Ok(Some(SyncStepProgress::NeedHttp(req)))
-                    }
-                    SyncStepProgress::Done(()) => {
-                        let need = begin_dek_recovery(
-                            deps,
-                            &self.app_kind,
-                            &self.local_id,
-                            &self.document_id,
-                            &self.doc_projection,
-                            *page,
-                        )?;
-                        self.dispatch_dek_need(deps, need)
-                    }
+            PullPhase::WarmPagePeers {
+                mut page,
+                mut warmup,
+            } => match warmup.step(deps, incoming, warmed_users)? {
+                SyncStepProgress::NeedHttp(req) => {
+                    self.phase = PullPhase::WarmPagePeers { page, warmup };
+                    Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
-            }
+                SyncStepProgress::Done(()) => {
+                    page.held.extend(warmup.take_held());
+                    let need = begin_dek_recovery(
+                        deps,
+                        &self.app_kind,
+                        &self.local_id,
+                        &self.document_id,
+                        &self.doc_projection,
+                        *page,
+                    )?;
+                    self.dispatch_dek_need(deps, need)
+                }
+            },
             PullPhase::HydrateKeksForCurrentDek { state, sub } => {
                 self.step_hydrate_current_keks(deps, state, sub, incoming)
             }
@@ -410,6 +414,7 @@ impl DrainPullPagesStep {
                     response: cached,
                     is_first_page: true,
                     page_count: 0,
+                    held: HeldPeople::default(),
                 }));
                 return Ok(None);
             }
@@ -463,6 +468,7 @@ impl DrainPullPagesStep {
                     response,
                     is_first_page: true,
                     page_count: 0,
+                    held: HeldPeople::default(),
                 }));
                 Ok(())
             }

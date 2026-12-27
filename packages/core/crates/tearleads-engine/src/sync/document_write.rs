@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::verdicts::record_committed_seed_progress;
+use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::document::header::{
@@ -380,23 +381,9 @@ pub(super) fn verify_update_write_header(
     >,
 ) -> Result<(), SyncError> {
     assert_write_header_binds_update_record(update)?;
-    let writer_user_id = update
-        .write_header
-        .get("writerUserId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("writeHeader missing writerUserId"))?;
-    let writer_device_id = update
-        .write_header
-        .get("writerDeviceId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("writeHeader missing writerDeviceId"))?;
-    let fp = update
-        .write_header
-        .get("writerKeyFingerprint")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("writeHeader missing writerKeyFingerprint"))?;
+    let writer_user_id = req_str(&update.write_header, "writerUserId", "writeHeader")?;
+    let writer_device_id = req_str(&update.write_header, "writerDeviceId", "writeHeader")?;
+    let fp = req_str(&update.write_header, "writerKeyFingerprint", "writeHeader")?;
     if update.author_fingerprint != fp {
         return Err(SyncError::Crypto(
             "server authorFingerprint disagrees with signed writeHeader.writerKeyFingerprint"
@@ -404,21 +391,21 @@ pub(super) fn verify_update_write_header(
         ));
     }
     let key_id = WriterKeyIdentity::new(writer_user_id, writer_device_id, fp);
-    let pk = writer_public_keys.get(&key_id).ok_or_else(|| {
-        SyncError::Crypto(format!(
-            "missing verified writer public key for user {writer_user_id} device {writer_device_id} fingerprint {fp}"
-        ))
-    })?;
-    let manifest_hash = update
-        .write_header
-        .get("accessManifestHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("writeHeader missing accessManifestHash"))?;
-    let target_hash = update
-        .write_header
-        .get("targetHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("writeHeader missing targetHash"))?;
+    let pk = writer_public_keys
+        .get(&key_id)
+        .or_else(|| match parse_artifact_signer(writer_device_id) {
+            ArtifactSigner::Root => {
+                writer_public_keys.get(&WriterKeyIdentity::new(writer_user_id, "root", fp))
+            }
+            ArtifactSigner::Device { .. } => None,
+        })
+        .ok_or_else(|| {
+            SyncError::Crypto(format!(
+                "missing verified writer public key for user {writer_user_id} device {writer_device_id} fingerprint {fp}"
+            ))
+        })?;
+    let manifest_hash = req_str(&update.write_header, "accessManifestHash", "writeHeader")?;
+    let target_hash = req_str(&update.write_header, "targetHash", "writeHeader")?;
     let doc_auth = document_authorizations
         .get(&format!("{manifest_hash}\0{target_hash}"))
         .ok_or_else(|| {

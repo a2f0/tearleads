@@ -8,12 +8,14 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::attachments::{
-    BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, DocumentAttachmentSlotIntent, HeldSlots,
-    list_held_slots, parse_document_attachments_list, parse_download_descriptor, slots_to_hydrate,
+    BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, BlobDownloadSourceWire,
+    DocumentAttachmentSlotIntent, HeldSlots, list_held_slots, parse_document_attachments_list,
+    parse_download_descriptor, slots_to_hydrate,
 };
 use super::executor::projection_org_id;
 use super::executor_peer_collect::collect_missing_attachment_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
+use super::held_people::HeldPeople;
 use super::step_attach_hydrate_download::{
     BlobDownloadMode, BlobDownloadStep, HydrateDownloadLimits, HydrateSlotTarget,
     HydratedAttachmentDownload, advance_blob_download, persist_hydrated_attachment_slot,
@@ -204,7 +206,8 @@ impl HydrateAttachmentsStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     SyncStepProgress::Done(()) => {
-                        let req = self.request_download(deps, &state, &slot, &binding)?;
+                        let held = warmup.take_held();
+                        let req = self.request_download(deps, &state, &slot, &binding, held)?;
                         self.phase = HydratePhase::AwaitDownloadDescriptor {
                             state,
                             slot,
@@ -267,13 +270,10 @@ impl HydrateAttachmentsStep {
             Ok(resp) => resp,
             Err(err)
                 if matches!(err, SyncError::HttpStatus(_) | SyncError::Port(_))
-                    && matches!(
-                        desc.source,
-                        super::attachments::BlobDownloadSourceWire::SignedUrl { .. }
-                    ) =>
+                    && matches!(desc.source, BlobDownloadSourceWire::SignedUrl { .. }) =>
             {
                 let mut fallback_desc = desc;
-                fallback_desc.source = super::attachments::BlobDownloadSourceWire::Api;
+                fallback_desc.source = BlobDownloadSourceWire::Api;
                 return self.start_slot_download(
                     deps,
                     fallback_desc,
@@ -366,7 +366,7 @@ impl HydrateAttachmentsStep {
             missing =
                 collect_missing_attachment_signer_users(&binding, &deps.exec.signers_for_org(org));
         }
-        let warmup = PeerChainWarmupStep::new_in(org, missing, warmed_users);
+        let warmup = PeerChainWarmupStep::new_in(org, missing, warmed_users).holding();
         if !warmup.is_empty() {
             self.phase = HydratePhase::WarmSlotPeers {
                 state,
@@ -376,7 +376,7 @@ impl HydrateAttachmentsStep {
             };
             return Ok(None);
         }
-        let req = self.request_download(deps, &state, &slot, &binding)?;
+        let req = self.request_download(deps, &state, &slot, &binding, HeldPeople::default())?;
         self.phase = HydratePhase::AwaitDownloadDescriptor {
             state,
             slot,
@@ -480,10 +480,11 @@ impl HydrateAttachmentsStep {
 
     fn request_download<P: StepPorts>(
         &self,
-        deps: &StepRuntimeDeps<'_, P>,
+        deps: &mut StepRuntimeDeps<'_, P>,
         state: &HydrateWorkState,
         slot: &DocumentAttachmentSlotIntent,
         binding: &BlobAttachmentSummaryWire,
+        held: HeldPeople,
     ) -> Result<HttpRequest, SyncError> {
         verify_attachment_binding_and_request_download(
             deps,
@@ -492,6 +493,7 @@ impl HydrateAttachmentsStep {
             &state.organization_id,
             slot,
             binding,
+            held,
         )
     }
 }
