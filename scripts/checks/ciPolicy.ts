@@ -55,22 +55,62 @@ export function lockfileChangeIsCommon({ base, head }: CiLockfiles) {
   }
 }
 
+type CiScopeKey = "bindings" | "core" | "native" | "proofs" | "terraform";
+
+// Known workflow files that do not orchestrate every conditional lane.
+// `.github/workflows/ci.yml`, `.github/actions/**`, and any unlisted workflow
+// file fall through to `common = true` (fail-closed across all five scopes).
+const WORKFLOW_SCOPES: Readonly<Record<string, readonly CiScopeKey[]>> = {
+  // Always-on reusable workflows (validated directly by their own CI jobs).
+  ".github/workflows/lint-static.yml": [],
+  ".github/workflows/protocol-models.yml": [],
+  // Always-on `core-wasm` also supplies `tearleads-core-wasm` to these two
+  // conditional lanes (`core` and `windows-native` build Rust from source).
+  ".github/workflows/core-wasm.yml": ["bindings", "native"],
+  // Conditional reusable workflows and Windows DLL handoff consumers.
+  ".github/workflows/core.yml": ["core"],
+  ".github/workflows/windows-native.yml": ["core"],
+  ".github/workflows/electrobun-windows.yml": ["core"],
+  ".github/workflows/core-bindings.yml": ["bindings"],
+  ".github/workflows/native-purchase-bridges.yml": ["native"],
+  ".github/workflows/terraform.yml": ["terraform"],
+  // Standalone cron, Kani/fuzz, release, and npm publish workflows.
+  ".github/workflows/uncached-tests.yml": [],
+  ".github/workflows/kani-and-fuzz.yml": [],
+  ".github/workflows/cli-release.yml": [],
+  ".github/workflows/client-sdk-publish.yml": [],
+  ".github/workflows/windowing-publish.yml": [],
+};
+
+function workflowScopes(path: string): readonly CiScopeKey[] | undefined {
+  return Object.hasOwn(WORKFLOW_SCOPES, path)
+    ? WORKFLOW_SCOPES[path]
+    : undefined;
+}
+
+function isCommonPath(path: string, lockfiles: CiLockfiles): boolean {
+  if (path === "bun.lock") return lockfileChangeIsCommon(lockfiles);
+  if (path.startsWith(".github/workflows/")) {
+    return workflowScopes(path) === undefined;
+  }
+  return /^(\.github\/actions\/|scripts\/checks\/ci|\.mise\.toml$|\.nvmrc$|mise\.lock$|package\.json$)/.test(
+    path,
+  );
+}
+
 export function ciScopes(
   paths: readonly string[],
   lockfiles: CiLockfiles = {},
 ) {
-  const common = paths.some((path) =>
-    path === "bun.lock"
-      ? lockfileChangeIsCommon(lockfiles)
-      : /^(\.github\/(actions|workflows)\/|scripts\/checks\/ci|\.mise\.toml$|\.nvmrc$|mise\.lock$|package\.json$)/.test(
-          path,
-        ),
-  );
+  const common = paths.some((path) => isCommonPath(path, lockfiles));
+  const hasWorkflowScope = (scope: CiScopeKey) =>
+    paths.some((path) => workflowScopes(path)?.includes(scope) ?? false);
   return {
     // The Rust crates' tests replay the Lean vector fixtures and compare the
     // local schema with its generated reference.
     core:
       common ||
+      hasWorkflowScope("core") ||
       paths.some(
         (path) =>
           /^(packages\/core\/|formal\/lean\/vectors\/)/.test(path) ||
@@ -81,6 +121,7 @@ export function ciScopes(
     // @tearleads/client-sdk.
     bindings:
       common ||
+      hasWorkflowScope("bindings") ||
       paths.some(
         (path) =>
           /^packages\/(core|api|api-shared|api-client|client-sdk|sqlite-instance|sqlite-worker|crypto|validators|encoding|diagnostics|loro|test-utils)\//.test(
@@ -92,6 +133,7 @@ export function ciScopes(
       ),
     native:
       common ||
+      hasWorkflowScope("native") ||
       paths.some(
         (path) =>
           /^(packages\/app-capacitor\/|assets\/brand\/)/.test(path) ||
@@ -104,6 +146,7 @@ export function ciScopes(
       ),
     proofs:
       common ||
+      hasWorkflowScope("proofs") ||
       paths.includes("scripts/lib/checkRoot.ts") ||
       paths.some((path) =>
         /^(formal\/lean\/|scripts\/protocol\/(generateProtocolProofVectors|leanTools)\.ts$)/.test(
@@ -112,6 +155,7 @@ export function ciScopes(
       ),
     terraform:
       common ||
+      hasWorkflowScope("terraform") ||
       paths.some((path) =>
         /^(terraform\/|\.tflint\.hcl$|scripts\/|packages\/[^/]+\/scripts\/|packages\/[^/]+\/wrangler[^/]*\.jsonc$)/.test(
           path,
