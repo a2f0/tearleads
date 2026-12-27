@@ -413,49 +413,6 @@ fn corrupt_file_pending_upload_and_already_replaced_binding_skip_repair_upload()
 }
 
 #[test]
-fn attachment_document_changed_requeues_repair_and_completes_after_doc_sync() {
-    let (mut note, _wf, proj, mut blobs) = writable_repair_note();
-
-    let mut bind_attempts = 0usize;
-    let mut doc_syncs = 0usize;
-    let run = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
-        if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
-            return Some(broken_listing());
-        }
-        if req.url.ends_with(&format!("/documents/{DOC}/sync")) {
-            doc_syncs += 1;
-            return Some(status_resp(
-                200,
-                &json!({
-                    "documentId": DOC,
-                    "commitLsn": "0/0", "commitLsnMode": "untracked",
-                    "acceptedOutgoingUpdateIds": [], "contentKeyBundles": [], "updates": [],
-                    "pullPage": { "hasMore": false, "nextCursor": Value::Null, "throughUpdateCount": 0, "throughUpdateId": Value::Null },
-                }),
-            ));
-        }
-        if req.method == HttpMethod::Post && req.url.ends_with("/attachment-bindings") {
-            bind_attempts += 1;
-            if bind_attempts == 1 {
-                return Some(status_resp(
-                    409,
-                    &json!({
-                        "code": "attachment_document_changed",
-                        "error": "Document changed before bind"
-                    }),
-                ));
-            }
-        }
-        None
-    });
-    run.result.unwrap();
-    assert_eq!(doc_syncs, 1);
-    assert_eq!(bind_attempts, 2);
-    assert_eq!(run.stage_posts, 2);
-    assert_eq!(run.bind_posts, 1);
-}
-
-#[test]
 fn repair_pass_clears_stale_write_access_denied_when_entering_repair() {
     let (mut note, _wf, proj, mut blobs) = writable_repair_note();
     let _ = set_document_sync_failure(

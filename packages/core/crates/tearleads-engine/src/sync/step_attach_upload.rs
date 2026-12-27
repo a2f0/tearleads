@@ -134,6 +134,7 @@ pub(super) struct UploadPendingAttachmentsStep {
     pub(super) existing_bindings: StringMap<String>,
     pub(super) existing_binding_missing: StringMap<bool>,
     pub(super) work: UploadWork,
+    pub(super) retry_after_sync_repairs: Vec<RepairAttachmentTask>,
     pub(super) active_repair_task: Option<RepairAttachmentTask>,
     pub(super) deferred_slot_error: Option<SyncError>,
     pub(super) settled_with_slot_error: bool,
@@ -303,8 +304,9 @@ impl UploadPendingAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
-        let pending_rows = match &self.work {
+        let pending_rows = match &mut self.work {
             UploadWork::Repair(queue) => {
+                queue.extend(self.retry_after_sync_repairs.drain(..));
                 if queue.is_empty() {
                     return Ok(Some(self.finished(OutgoingWrites::Send)));
                 }

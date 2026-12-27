@@ -25,6 +25,8 @@ use crate::sync_container_test_helpers::{
 };
 use crate::sync_realtime_tests::MockWs;
 
+use super::super::SyncError;
+use super::super::attachments::MAX_DOCUMENT_VERSION_REFRESHES;
 use super::super::content_key_signer_fixture::{
     BundleSpec, DOC, SIGNED_AT, content_key_bundle, document_projection, link_document,
 };
@@ -43,7 +45,7 @@ use super::super::step_recipient_refresh_fixtures::{Folder, group_of, policy_ans
 use super::super::step_repair_stale_tests::lane_of;
 use super::repair_tests::{
     BROKEN_BINDING, BROKEN_BLOB, PAYLOAD, bind_ack_resp, broken_listing, dummy_summary,
-    multipart_stage_resp, writable_repair_note,
+    multipart_stage_resp, run_repair_pass, writable_repair_note,
 };
 use super::{CLOCK, replace_loro_slots};
 
@@ -367,5 +369,107 @@ fn ws_attachment_repair_hint_wakes_known_doc_and_crawls_unknown_doc() {
     assert!(
         format!("{:?}", engine.scheduler()).contains("ctr-unknown"),
         "unknown repair hint must enqueue container document lane crawl"
+    );
+}
+
+fn doc_changed_409_resp() -> HttpResponse {
+    status_resp(
+        409,
+        &json!({
+            "code": "attachment_document_changed",
+            "error": "Document changed before bind"
+        }),
+    )
+}
+
+fn empty_doc_sync_ok_resp() -> HttpResponse {
+    status_resp(
+        200,
+        &json!({
+            "documentId": DOC,
+            "commitLsn": "0/0", "commitLsnMode": "untracked",
+            "acceptedOutgoingUpdateIds": [], "contentKeyBundles": [], "updates": [],
+            "pullPage": { "hasMore": false, "nextCursor": Value::Null, "throughUpdateCount": 0, "throughUpdateId": Value::Null },
+        }),
+    )
+}
+
+#[test]
+fn attachment_document_changed_requeues_repair_and_completes_after_doc_sync() {
+    let (mut note, _wf, proj, mut blobs) = writable_repair_note();
+    let mut events: Vec<&'static str> = Vec::new();
+    let mut doc_syncs = 0usize;
+    let run = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
+        if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
+            return Some(broken_listing());
+        }
+        if req.url.ends_with("/blobs/stages/multipart") {
+            events.push("stage");
+            return None;
+        }
+        if req.url.ends_with(&format!("/documents/{DOC}/sync")) {
+            doc_syncs += 1;
+            events.push("doc_sync");
+            return Some(empty_doc_sync_ok_resp());
+        }
+        if req.method == HttpMethod::Post && req.url.ends_with("/attachment-bindings") {
+            if doc_syncs == 0 {
+                events.push("bind_409");
+                return Some(doc_changed_409_resp());
+            }
+            events.push("bind_ok");
+        }
+        None
+    });
+    run.result.unwrap();
+    assert_eq!(
+        events,
+        vec!["stage", "bind_409", "doc_sync", "stage", "bind_ok"]
+    );
+    assert_eq!(run.stage_posts, 2);
+    assert_eq!(run.bind_posts, 1);
+}
+
+#[test]
+fn persistent_attachment_document_changed_stops_at_refresh_limit_and_preserves_retry() {
+    let (mut note, _wf, proj, mut blobs) = writable_repair_note();
+    mark_document_attachment_repair_requested(
+        &mut note.device.storage,
+        "documents",
+        note.device.local_id,
+        SIGNED_AT,
+    )
+    .unwrap();
+    let mut doc_syncs = 0usize;
+    let run = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
+        if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
+            return Some(broken_listing());
+        }
+        if req.url.ends_with(&format!("/documents/{DOC}/sync")) {
+            doc_syncs += 1;
+            return Some(empty_doc_sync_ok_resp());
+        }
+        if req.method == HttpMethod::Post && req.url.ends_with("/attachment-bindings") {
+            return Some(doc_changed_409_resp());
+        }
+        None
+    });
+    assert!(matches!(
+        run.result,
+        Err(SyncError::HttpStatus(ref h))
+            if h.status == 409 && h.code.as_deref() == Some("attachment_document_changed")
+    ));
+    let cap = usize::try_from(MAX_DOCUMENT_VERSION_REFRESHES).unwrap();
+    assert_eq!(doc_syncs, cap);
+    assert_eq!(run.stage_posts, cap + 1);
+    assert!(
+        run.needs_retry,
+        "refresh exhaustion under edit contention must stay retryable"
+    );
+    assert_eq!(
+        list_document_attachment_repairs_requested(&mut note.device.storage, "documents", 10)
+            .unwrap()
+            .len(),
+        1
     );
 }

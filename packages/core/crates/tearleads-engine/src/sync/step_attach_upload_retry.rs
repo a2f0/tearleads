@@ -51,6 +51,7 @@ impl UploadPendingAttachmentsStep {
             existing_bindings: StringMap::new(),
             existing_binding_missing: StringMap::new(),
             work,
+            retry_after_sync_repairs: Vec::new(),
             active_repair_task: None,
             deferred_slot_error: None,
             settled_with_slot_error: false,
@@ -86,6 +87,7 @@ impl UploadPendingAttachmentsStep {
         if let UploadWork::Repair(ref mut queue) = self.work {
             tasks.extend(queue.drain(..));
         }
+        tasks.append(&mut self.retry_after_sync_repairs);
         tasks
     }
 
@@ -124,10 +126,20 @@ impl UploadPendingAttachmentsStep {
             return Ok(Some(self.finished(OutgoingWrites::Send)));
         }
         if self.version_round >= MAX_DOCUMENT_VERSION_REFRESHES {
-            return Err(SyncError::Protocol(format!(
+            let msg = format!(
                 "attachment upload exhausted {MAX_DOCUMENT_VERSION_REFRESHES} document version refreshes for {}",
                 self.document_id
-            )));
+            );
+            if self.is_repair_mode() {
+                return Err(SyncError::http_status(
+                    409,
+                    Some("attachment_document_changed".to_owned()),
+                    msg,
+                    None,
+                    None,
+                ));
+            }
+            return Err(SyncError::Protocol(msg));
         }
         self.version_round = self.version_round.saturating_add(1);
         let app_kind = deps.exec.default_app_kind().to_owned();
@@ -146,10 +158,8 @@ impl UploadPendingAttachmentsStep {
     ) {
         deps.exec.remove_verified_doc_projection(&self.document_id);
         self.active_repair_task = None;
-        if let (UploadKind::Repair(broken_binding_id), UploadWork::Repair(queue)) =
-            (active.kind, &mut self.work)
-        {
-            queue.push_back(RepairAttachmentTask {
+        if let UploadKind::Repair(broken_binding_id) = active.kind {
+            self.retry_after_sync_repairs.push(RepairAttachmentTask {
                 slot_id: active.pending.slot_id,
                 broken_binding_id,
                 storage_key: active.pending.storage_key,
