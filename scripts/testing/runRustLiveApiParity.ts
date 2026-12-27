@@ -9,6 +9,11 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import {
+  buildUnifiedCargoBuildArgs,
+  type RustLiveApiSuite,
+  resolveRustLiveApiExecutables,
+} from "./rustLiveApiSuites";
 
 const STARTUP_TIMEOUT_MS = 30_000;
 const SHUTDOWN_GRACE_MS = 3_000;
@@ -165,34 +170,46 @@ async function stopServerProcess(
   }
 }
 
-function spawnCargoLiveApiTests(
-  pkg: string,
-  targetFlag: "--test" | "--bin",
-  testTarget: string,
+async function buildRustLiveApiSuites(
+  onSpawn: (proc: Bun.Subprocess<"ignore", "pipe", "inherit">) => void,
+): Promise<
+  { readonly suite: RustLiveApiSuite; readonly executable: string }[]
+> {
+  const proc = Bun.spawn(buildUnifiedCargoBuildArgs(), {
+    cwd: REPO_ROOT,
+    env: process.env,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  onSpawn(proc);
+  const [stdout, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    proc.exited,
+  ]);
+  if (exitCode !== 0 || proc.signalCode !== null) {
+    throw new Error(
+      `build Rust live-API test suites failed (exit ${exitCode})`,
+    );
+  }
+  return resolveRustLiveApiExecutables(stdout);
+}
+
+function spawnCompiledRustSuite(
+  suite: RustLiveApiSuite,
+  executable: string,
   apiOrigin: string,
   provisionFile: string,
   extraArgs: string[],
 ): Bun.Subprocess<"ignore", "inherit", "inherit"> {
+  const crateDir = join(REPO_ROOT, "packages", "core", "crates", suite.pkg);
   return Bun.spawn(
-    [
-      "cargo",
-      "test",
-      "--manifest-path",
-      "packages/core/Cargo.toml",
-      "-p",
-      pkg,
-      targetFlag,
-      testTarget,
-      "--",
-      "--ignored",
-      "--nocapture",
-      "--test-threads=1",
-      ...extraArgs,
-    ],
+    [executable, "--ignored", "--nocapture", "--test-threads=1", ...extraArgs],
     {
-      cwd: REPO_ROOT,
+      cwd: crateDir,
       env: {
         ...process.env,
+        CARGO_MANIFEST_DIR: crateDir,
         TEARLEADS_LIVE_API_ORIGIN: apiOrigin,
         TEARLEADS_LIVE_API_PROVISION_FILE: provisionFile,
       },
@@ -261,23 +278,23 @@ async function awaitSuiteProcess(
 async function runLiveApiSuites(
   apiOrigin: string,
   provisionFile: string,
-  rawArgs: string[],
+  options: LiveApiRunnerOptions,
+  builtSuites: readonly {
+    readonly suite: RustLiveApiSuite;
+    readonly executable: string;
+  }[],
   onSpawn: (proc: Bun.Subprocess<"ignore", "inherit", "inherit">) => void,
 ): Promise<number> {
-  const { cargoArgs, skipTs, tsOnly } = parseRunnerOptions(rawArgs);
-  const suites: readonly [string, "--test" | "--bin", string][] = [
-    ["tearleads-native", "--test", "conformance_live_api"],
-    ["tearleads-host", "--test", "live_api_parity"],
-    ["tearleads-cli", "--test", "live_api_cli"],
-    ["tearleads-cli", "--bin", "tearleads"],
-  ];
+  const { cargoArgs, skipTs, tsOnly } = options;
   if (!tsOnly) {
-    for (const [pkg, targetFlag, testTarget] of suites) {
+    for (const { suite, executable } of builtSuites) {
+      console.log(
+        `Running ${suite.pkg} (${suite.targetFlag} ${suite.targetName})...`,
+      );
       const code = await awaitSuiteProcess(
-        spawnCargoLiveApiTests(
-          pkg,
-          targetFlag,
-          testTarget,
+        spawnCompiledRustSuite(
+          suite,
+          executable,
           apiOrigin,
           provisionFile,
           cargoArgs,
@@ -303,47 +320,58 @@ async function runLiveApiSuites(
 }
 
 async function main(): Promise<void> {
-  await prepareWorkspaceDependencies();
-  const tempRoot = mkdtempSync(join(tmpdir(), "tearleads-rust-live-api-"));
-  const provisionFile = join(tempRoot, "provision.json");
-  const serverScript = join(
-    REPO_ROOT,
-    "packages",
-    "api",
-    "test",
-    "helpers",
-    "rustLiveApiParityServer.ts",
-  );
-  const serverProc = Bun.spawn(
-    ["bun", serverScript, "--provision-file", provisionFile],
-    {
-      cwd: REPO_ROOT,
-      env: {
-        ...process.env,
-        API_DATABASE: "memory",
-        BLOB_OBJECT_STORE: "memory",
-      },
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "inherit",
-    },
-  );
-
-  let cargoProc: Bun.Subprocess<"ignore", "inherit", "inherit"> | undefined;
+  const options = parseRunnerOptions(process.argv.slice(2));
+  let activeProc:
+    | Bun.Subprocess<"ignore", "inherit" | "pipe", "inherit">
+    | undefined;
+  let serverProc: Bun.Subprocess<"ignore", "pipe", "inherit"> | undefined;
   const forwardSignal = (signal: NodeJS.Signals) => {
-    if (cargoProc && cargoProc.exitCode === null) {
-      cargoProc.kill(signal);
+    if (activeProc && activeProc.exitCode === null) {
+      activeProc.kill(signal);
     }
-    if (serverProc.exitCode === null) {
+    if (serverProc && serverProc.exitCode === null) {
       serverProc.kill("SIGTERM");
     }
   };
   process.on("SIGINT", forwardSignal);
   process.on("SIGTERM", forwardSignal);
 
-  const stdoutReader = serverProc.stdout.getReader();
+  const tempRoot = mkdtempSync(join(tmpdir(), "tearleads-rust-live-api-"));
+  let stdoutReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let drainPromise: Promise<void> | undefined;
   try {
+    await prepareWorkspaceDependencies();
+    const builtSuites = options.tsOnly
+      ? []
+      : await buildRustLiveApiSuites((proc) => {
+          activeProc = proc;
+        });
+
+    const provisionFile = join(tempRoot, "provision.json");
+    const serverScript = join(
+      REPO_ROOT,
+      "packages",
+      "api",
+      "test",
+      "helpers",
+      "rustLiveApiParityServer.ts",
+    );
+    serverProc = Bun.spawn(
+      ["bun", serverScript, "--provision-file", provisionFile],
+      {
+        cwd: REPO_ROOT,
+        env: {
+          ...process.env,
+          API_DATABASE: "memory",
+          BLOB_OBJECT_STORE: "memory",
+        },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "inherit",
+      },
+    );
+
+    stdoutReader = serverProc.stdout.getReader();
     const apiOrigin = await waitForReadyOrigin(
       stdoutReader,
       STARTUP_TIMEOUT_MS,
@@ -354,18 +382,21 @@ async function main(): Promise<void> {
     process.exitCode = await runLiveApiSuites(
       apiOrigin,
       provisionFile,
-      process.argv.slice(2),
+      options,
+      builtSuites,
       (proc) => {
-        cargoProc = proc;
+        activeProc = proc;
       },
     );
   } finally {
     process.off("SIGINT", forwardSignal);
     process.off("SIGTERM", forwardSignal);
-    await stopServerProcess(serverProc);
+    if (serverProc) {
+      await stopServerProcess(serverProc);
+    }
     if (drainPromise) {
       await drainPromise;
-    } else {
+    } else if (stdoutReader) {
       await stdoutReader.cancel().catch(() => undefined);
       stdoutReader.releaseLock();
     }
