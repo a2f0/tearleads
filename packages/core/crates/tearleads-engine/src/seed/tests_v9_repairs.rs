@@ -42,7 +42,7 @@ pub(super) fn minimal_owner_and_todo_source() -> MemoryAssetSource {
 
 pub(super) fn minimal_owner_and_todo_source_with_email(email: &str) -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "organizationName": "Reyes-Okafor Household",
         "owner": {
@@ -81,7 +81,7 @@ pub(super) fn minimal_owner_and_todo_source_with_email(email: &str) -> MemoryAss
     .to_string();
     let maya = vec![0x89, b'P', b'N', b'G', 1, 2, 3, 4];
     let extra = vec![0xFF, 0xD8, 0xFF, 0xE0, 5, 6, 7, 8];
-    let expectations = r#"{"schemaVersion":9}"#.to_owned();
+    let expectations = r#"{"schemaVersion":10}"#.to_owned();
     let manifest = json!({
         "files": [
             { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": seed_digest_str(&seed_json) },

@@ -269,10 +269,13 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
     );
     assert_ok(&seed1, "seed --roster (first)");
     assert!(
-        seed1.stdout.contains("Synced 5 Continuity documents")
-            && seed1.stdout.contains("Seeded 1 roster members in 1 group.")
+        seed1.stdout.contains("Synced 7 Continuity documents")
+            && seed1
+                .stdout
+                .contains("Seeded 3 roster members in 1 group (1 member promoted to admin).")
             && seed1.stdout.contains("2 new group grants")
-            && seed1.stdout.contains("2 new member lines")
+            && seed1.stdout.contains("2 new user grants")
+            && seed1.stdout.contains("3 new member lines")
             && seed1.stdout.contains(
                 "Applied v9 enhancements: 1 document link, 1 primary document, 1 new external shared folder (1 new grant)."
             ),
@@ -297,7 +300,9 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
     );
     assert_ok(&seed2, "seed --roster (idempotent)");
     assert!(
-        seed2.stdout.contains("0 new group grants")
+        seed2.stdout.contains("Seeded 3 roster members in 1 group.")
+            && seed2.stdout.contains("0 new group grants")
+            && seed2.stdout.contains("0 new user grants")
             && seed2.stdout.contains("0 new member lines")
             && !seed2.stdout.contains("Applied v9 enhancements:"),
         "expected idempotent rerun with 0 new grants/lines and no v9 changes, got:\n{}",
@@ -353,8 +358,8 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
     );
     assert_ok(&verify, "verify-seed");
     let expected_verify = format!(
-        "Verified 5 documents, 2 attachments and {} plaintext bytes.",
-        TINY_PNG.len() * 2
+        "Verified 7 documents, 4 attachments and {} plaintext bytes.",
+        TINY_PNG.len() * 4
     );
     assert!(
         verify.stdout.contains(&expected_verify),

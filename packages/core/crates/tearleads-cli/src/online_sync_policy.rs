@@ -5,9 +5,14 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_engine::admin::policy_types::{
-    CurrentPrincipalPolicySnapshot, PrincipalGrantEntry, PrincipalHeadRef, PrincipalMemberEnvelope,
-    PrincipalProjectionEntry,
+    CurrentPrincipalPolicySnapshot, OrganizationAuthorityDescriptor, PrincipalGrantEntry,
+    PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalProjectionEntry,
+    parse_organization_authority_descriptor,
 };
+use tearleads_engine::sync::OrganizationAdmins;
+
+use crate::error::CliError;
+use crate::online_sync_keys::CliSyncSession;
 
 pub(crate) fn extract_member_envelopes_array(val: Option<&Value>) -> Option<&Vec<Value>> {
     val.and_then(|v| {
@@ -149,4 +154,93 @@ pub(crate) fn collect_policy_bundle_signer_refs(bundle: &Value) -> BTreeSet<(Str
         }
     }
     signer_refs
+}
+
+/// Orders an organization descriptor's group heads so its reserved `Admins`
+/// group is always verified first before any group that may cite `Admins` as
+/// `externalAuthority`.
+#[must_use]
+pub(crate) fn ordered_org_group_ids(desc: &OrganizationAuthorityDescriptor) -> Vec<String> {
+    let mut ids = Vec::with_capacity(desc.group_heads.len());
+    if desc
+        .group_heads
+        .iter()
+        .any(|h| h.principal_id == desc.admin_group_id)
+    {
+        ids.push(desc.admin_group_id.clone());
+    }
+    for head in &desc.group_heads {
+        if head.principal_id != desc.admin_group_id {
+            ids.push(head.principal_id.clone());
+        }
+    }
+    ids
+}
+
+/// Builds verified [`OrganizationAdmins`] authority for verifying a non-admin
+/// group policy bundle inside `organization_id` when the session has already
+/// verified both the organization policy and its `Admins` group policy.
+pub(crate) fn verified_org_admins_for_group(
+    session: &CliSyncSession,
+    organization_id: &str,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<Option<OrganizationAdmins>, CliError> {
+    if principal_type != "group" {
+        return Ok(None);
+    }
+    let Some(org_bundle) = session
+        .verified_policy_bundles
+        .get(&("organization".to_owned(), organization_id.to_owned()))
+    else {
+        return Ok(None);
+    };
+    let Some(payload_ct) = org_bundle
+        .pointer("/currentPayload/ciphertext")
+        .and_then(Value::as_str)
+    else {
+        return Ok(None);
+    };
+    let Ok(descriptor) = parse_organization_authority_descriptor(payload_ct) else {
+        return Ok(None);
+    };
+    if principal_id == descriptor.admin_group_id {
+        return Ok(None);
+    }
+    let Some(admins_bundle) = session
+        .verified_policy_bundles
+        .get(&("group".to_owned(), descriptor.admin_group_id))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(OrganizationAdmins::from_verified_bundles(
+        organization_id,
+        org_bundle,
+        admins_bundle,
+    )?))
+}
+
+/// Rebuilds a verified wire-shaped policy bundle JSON object from a cached
+/// [`tearleads_client::repos::principal_policy::PrincipalPolicyBundle`] row.
+#[must_use]
+pub(crate) fn cached_bundle_to_json(
+    cached: &tearleads_client::repos::principal_policy::PrincipalPolicyBundle,
+) -> Option<Value> {
+    let mut state_val = serde_json::from_str::<Value>(&cached.current_state_json).ok()?;
+    if let Some(obj) = state_val.as_object_mut()
+        && !obj.contains_key("stateHash")
+    {
+        let _ = obj.insert(
+            "stateHash".to_owned(),
+            Value::String(cached.state_hash.clone()),
+        );
+    }
+    Some(json!({
+        "currentState": state_val,
+        "currentPayload": serde_json::from_str::<Value>(&cached.current_payload_json).unwrap_or(Value::Null),
+        "currentProjection": serde_json::from_str::<Value>(&cached.current_projection_json).unwrap_or_else(|_| json!([])),
+        "currentGrants": serde_json::from_str::<Value>(&cached.current_grants_json).unwrap_or_else(|_| json!([])),
+        "currentMemberEnvelopes": serde_json::from_str::<Value>(&cached.current_member_envelopes_json).unwrap_or_else(|_| json!([])),
+        "previousStates": serde_json::from_str::<Value>(&cached.previous_states_json).unwrap_or_else(|_| json!([])),
+    }))
 }

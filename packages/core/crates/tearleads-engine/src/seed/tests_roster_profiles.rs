@@ -23,8 +23,8 @@ use crate::sync_container_test_helpers::{
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::deterministic::derive_stable_document_id;
-use super::documents::continuity_groups;
 use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterSeedReport};
+use super::roster_admins::collect_roster_members;
 use super::roster_profiles::seed_roster_profiles_online;
 use super::runner::SeedContinuityOnlineInput;
 use super::spec::{MemoryAssetSource, load_continuity_assets};
@@ -38,7 +38,7 @@ const SAM_LOCAL: &str = "org-profile:org-1:user-member-2";
 
 pub(super) fn build_multi_member_multi_grant_source() -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "contacts": [
             { "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } },
@@ -237,7 +237,7 @@ impl ProfilesFixture {
             &mut source,
             &mut HeldProjectionCitations::default(),
             &assets,
-            &continuity_groups(&assets.spec).unwrap(),
+            &collect_roster_members(&assets.spec).unwrap(),
             &ctx,
             &mut input,
             NOW_ISO,

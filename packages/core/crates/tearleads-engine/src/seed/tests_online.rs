@@ -64,14 +64,15 @@ pub(super) fn make_roster_ctx<'a>(
         owner_proj,
         owner_enc_target,
     );
-    let admin_head = PrincipalHeadRef {
-        principal_type: "group".to_owned(),
-        principal_id: "grp-admins".to_owned(),
-        version: 1,
-        key_epoch: 1,
-        state_hash: hex_lower(&sha256_bytes(b"admins-v1")),
-        key_fingerprint: hex_lower(&sha256_bytes(b"admins-key")),
-    };
+    let admin_snap = make_policy_snapshot(
+        rng,
+        "group",
+        "grp-admins",
+        "{\"name\":\"Admins\"}",
+        owner_proj,
+        owner_enc_target,
+    );
+    let admin_head = admin_snap.head.clone();
     // Include an unlisted pre-existing group head to verify directory successor preserves it.
     let unlisted_head = PrincipalHeadRef {
         principal_type: "group".to_owned(),
@@ -128,6 +129,7 @@ pub(super) fn make_roster_ctx<'a>(
         },
         admin_group_id: "grp-admins",
         admin_group_head: admin_head,
+        admin_group_policy: admin_snap,
         member_group_id: "grp-members",
         organization_policy: org_policy,
         member_group_policy: member_snap,
@@ -141,10 +143,10 @@ pub(super) fn make_roster_ctx<'a>(
     }
 }
 
-struct StrictOnlineServer {
-    projections: BTreeMap<String, Value>,
-    share_count: usize,
-    shared_doc_cites_latest_manifest: bool,
+pub(super) struct StrictOnlineServer {
+    pub(super) projections: BTreeMap<String, Value>,
+    pub(super) share_count: usize,
+    pub(super) shared_doc_cites_latest_manifest: bool,
 }
 
 fn assert_online_roster_and_manifest_invariants(
@@ -372,7 +374,7 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
     );
 }
 
-fn handle_admin_policy_http(
+pub(super) fn handle_admin_policy_http(
     req: &HttpRequest,
     srv: &RefCell<StrictOnlineServer>,
     admin_policies: &RefCell<BTreeMap<String, Vec<Value>>>,
@@ -406,7 +408,10 @@ fn handle_admin_policy_http(
     }
 }
 
-fn handle_online_seed_http(req: &HttpRequest, srv: &mut StrictOnlineServer) -> HttpResponse {
+pub(super) fn handle_online_seed_http(
+    req: &HttpRequest,
+    srv: &mut StrictOnlineServer,
+) -> HttpResponse {
     if req.url.ends_with("/containers/writer-projections/query") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let cid = body["containerIds"][0].as_str().unwrap();

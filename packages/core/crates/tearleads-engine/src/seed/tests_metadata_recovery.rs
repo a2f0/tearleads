@@ -49,7 +49,7 @@ use super::tests_refusals::seed_owner_trash_container;
 
 fn folder_only_source(folder_name: &str) -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "folders": [{ "name": folder_name }]
     })
@@ -238,7 +238,7 @@ fn online_409_rejects_tampered_remote_doc_and_rolls_back_history() {
     let signing_key = [63_u8; 32];
 
     let seed_json = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "files": [{
             "kind": "pdf",

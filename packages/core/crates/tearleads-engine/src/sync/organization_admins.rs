@@ -212,7 +212,7 @@ impl OrganizationDirectory {
 ///
 /// Nothing else can vouch for a signer from outside a group.
 #[derive(Debug)]
-pub(super) struct OrganizationAdmins {
+pub struct OrganizationAdmins {
     directory: OrganizationDirectory,
     history: Value,
 }
@@ -228,6 +228,122 @@ impl OrganizationAdmins {
         directory.check_founder(&admins.principal_id, bundle)?;
         let history = build_external_authority_json(bundle, &admins.principal_id)?;
         Ok(Self { directory, history })
+    }
+
+    /// Reconstructs [`OrganizationAdmins`] from an already-verified organization
+    /// policy bundle and its already-verified `Admins` group policy bundle,
+    /// re-checking organization ownership, founder continuity, and that the
+    /// `Admins` bundle holds the exact head recorded in the organization's
+    /// authority descriptor.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if either bundle is malformed, mismatched, or fails
+    /// founder or directory-head binding checks.
+    pub fn from_verified_bundles(
+        organization_id: &str,
+        org_bundle: &Value,
+        admins_bundle: &Value,
+    ) -> Result<Self, SyncError> {
+        let cur = org_bundle
+            .get("currentState")
+            .ok_or_else(|| SyncError::protocol("organization bundle missing currentState"))?;
+        let of_another = || {
+            unauthorized(format!(
+                "the policy served for organization {organization_id} is of another principal"
+            ))
+        };
+        if cur.get("principalType").and_then(Value::as_str) != Some("organization")
+            || cur.get("principalId").and_then(Value::as_str) != Some(organization_id)
+        {
+            return Err(of_another());
+        }
+        let head = VerifiedPrincipalPolicyHead {
+            principal_type: "organization".to_owned(),
+            principal_id: organization_id.to_owned(),
+            version: cur
+                .get("version")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| SyncError::protocol("organization policy missing version"))?,
+            key_epoch: cur
+                .get("keyEpoch")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| SyncError::protocol("organization policy missing keyEpoch"))?,
+            key_fingerprint: cur
+                .get("keyFingerprint")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| SyncError::protocol("organization policy missing keyFingerprint"))?
+                .to_owned(),
+            state_hash: cur
+                .get("stateHash")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| SyncError::protocol("organization policy missing stateHash"))?
+                .to_owned(),
+        };
+        let payload = org_bundle
+            .pointer("/currentPayload/ciphertext")
+            .and_then(Value::as_str)
+            .ok_or_else(|| SyncError::protocol("organization policy missing its directory"))?;
+        let descriptor = parse_organization_authority_descriptor(payload)?;
+        if descriptor.organization_id != organization_id {
+            return Err(of_another());
+        }
+        let admins_ref = descriptor
+            .group_heads
+            .into_iter()
+            .find(|h| h.principal_id == descriptor.admin_group_id)
+            .ok_or_else(|| SyncError::protocol("organization policy names no Admins head"))?;
+        let admins_head = expected(admins_ref);
+        let founder_user_id = first_signer(org_bundle)
+            .ok_or_else(|| SyncError::protocol("organization policy names no founder"))?
+            .to_owned();
+        let admins_cur = admins_bundle
+            .get("currentState")
+            .ok_or_else(|| SyncError::protocol("Admins bundle missing currentState"))?;
+        if admins_cur.get("principalType").and_then(Value::as_str) != Some("group")
+            || admins_cur.get("principalId").and_then(Value::as_str)
+                != Some(admins_head.principal_id.as_str())
+        {
+            return Err(unauthorized(format!(
+                "Admins bundle is not for group {}",
+                admins_head.principal_id
+            )));
+        }
+        let holds_head = states(admins_bundle).any(|st| {
+            st.get("version").and_then(Value::as_u64) == Some(admins_head.version)
+                && st.get("keyEpoch").and_then(Value::as_u64) == Some(admins_head.key_epoch)
+                && st.get("stateHash").and_then(Value::as_str)
+                    == Some(admins_head.state_hash.as_str())
+                && st.get("keyFingerprint").and_then(Value::as_str)
+                    == Some(admins_head.key_fingerprint.as_str())
+        });
+        if !holds_head {
+            return Err(unauthorized(format!(
+                "Admins bundle {} does not hold directory head version {}",
+                admins_head.principal_id, admins_head.version
+            )));
+        }
+        let directory = OrganizationDirectory {
+            head,
+            founder_user_id,
+            admins: admins_head,
+        };
+        Self::of_verified(directory, admins_bundle)
+    }
+
+    /// Checks any `externalAuthority` citations in `bundle` for `group_id`
+    /// against this verified organization directory.
+    pub(super) fn check_group_bundle_citation(
+        &self,
+        group_id: &str,
+        bundle: &Value,
+    ) -> Result<(), SyncError> {
+        if let Some(cited) = CitedAuthority::of(group_id, bundle)? {
+            self.directory.check_citation(group_id, &cited, bundle)?;
+            self.directory.check_current(group_id, &cited)?;
+        }
+        Ok(())
     }
 
     /// The directory that names the group.

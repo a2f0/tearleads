@@ -4,18 +4,16 @@ use std::path::Path;
 use std::time::Duration;
 
 use tearleads_client::ports::ClockPort;
+use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::admin::http::AdminHttpClient;
-use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::calendar_resolve::format_utc_iso_date;
 use tearleads_engine::seed::documents::{
     ContinuityFolder, SELF_CONTACT_LOCAL_ID_PREFIX, continuity_folders,
 };
-use tearleads_engine::seed::runner::{
-    SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
-};
+use tearleads_engine::seed::runner::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use tearleads_engine::seed::spec::{LoadedContinuityAssets, load_continuity_assets};
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::keychain::KeychainBackend;
@@ -24,28 +22,24 @@ use crate::args::GlobalOptions;
 use crate::cmd_seed_additions::{
     MemberAdditionsReport, MemberAdditionsScope, apply_online_member_additions,
 };
+use crate::cmd_seed_delegated_grants::maybe_apply_delegated_admin_grants;
 use crate::cmd_seed_report::{SeedRunSummary, report_seed_summary};
-use crate::cmd_seed_roster::{load_roster_recipient_checkpoints, prepare_roster_state};
+use crate::cmd_seed_roster::{invoke_seed_online_engine, prepare_roster_state};
 use crate::cmd_seed_v9::{SeedV9Params, apply_online_v9_enhancements};
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_api_origin, resolve_credential,
 };
+use crate::online_sync_orgs::sync_principal_and_unwrap;
 use crate::seed_assets::FsSeedAssetSource;
-use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
+use crate::seed_registrar::with_factory_session;
 use crate::sync_transfer::resolve_personal_account;
 use crate::trace::{Tracer, TracingHttpPort};
 
 /// `tearleads seed [--roster] [--accept-terms] [--dataset-dir <dir>]`.
 ///
-/// Imports the pinned Continuity dataset into the signed-in personal root,
-/// creating Contacts, documents, attachments, and folders idempotently. With
-/// `--roster`, also provisions derived member accounts, groups, folder group
-/// grants, and collaborative member edits.
-///
-/// # Errors
-/// Returns [`CliError`] on missing dataset, invalid credentials, non-personal
-/// `--org`, declined legal terms, or sync/API failure.
+/// Imports Continuity into the signed-in personal root, optionally provisioning
+/// roster members, groups, co-admins, grants, and collaborative member edits.
 pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
@@ -141,6 +135,13 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     report_seed_summary(global, &summary, io)
 }
 
+pub(crate) struct OnlineSeedOutput {
+    pub(crate) report: SeedContinuityOnlineReport,
+    pub(crate) pre_existing_grants: Vec<OrgContainerGrantRow>,
+    pub(crate) org_metadata_container_id: Option<String>,
+    pub(crate) roster_profile_container_id: Option<String>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_seed_session_steps<F: HttpPortFactory, I: CliIo>(
     store: &mut tearleads_host::account_store::NativeAccountStore,
@@ -159,7 +160,7 @@ fn run_seed_session_steps<F: HttpPortFactory, I: CliIo>(
     tracer: &Tracer,
     inner_io: &mut I,
 ) -> Result<SeedRunSummary, CliError> {
-    let report = execute_online_seed(
+    let mut online = execute_online_seed(
         store,
         client,
         rng,
@@ -171,57 +172,87 @@ fn run_seed_session_steps<F: HttpPortFactory, I: CliIo>(
         tracer,
         inner_io,
     )?;
+    if params.roster {
+        let org_id = account.author.organization_id.clone();
+        sync_principal_and_unwrap(
+            &mut account.sync,
+            store.db_mut(),
+            client,
+            &org_id,
+            "organization",
+            &org_id,
+            params.now_iso,
+        )?;
+    }
     let v9 = apply_online_v9_enhancements(
         store,
         client,
         rng,
         account,
-        &report,
+        &online.report,
         http_factory,
-        &SeedV9Params {
-            target: params.target,
-            api_origin: params.api_origin,
-            derived: params.derived,
-            roster: params.roster,
-            accept_terms: params.accept_terms,
-            now_iso: params.now_iso,
-            reference_date: params.reference_date,
-            assets: params.assets,
-            folders_spec: params.folders_spec,
-        },
+        &params.as_v9(),
         asset_source,
         tracer,
         inner_io,
     )?;
+    if params.roster {
+        maybe_apply_delegated_admin_grants(
+            store,
+            client,
+            account,
+            &mut online,
+            http_factory,
+            params,
+            tracer,
+            inner_io,
+        )?;
+    }
     let additions = maybe_apply_member_additions(
         store,
         client,
         rng,
         account,
-        &report,
+        &online.report,
         http_factory,
         params,
         tracer,
         inner_io,
     )?;
     Ok(SeedRunSummary {
-        report,
+        report: online.report,
         v9,
         additions,
         root_docs_total,
     })
 }
 
-struct SeedSessionParams<'a> {
-    target: tearleads_host::targets::TargetName,
-    api_origin: &'a str,
-    derived: &'a crate::io_ctx::DerivedIdentity,
-    roster: bool,
-    accept_terms: bool,
-    now_iso: &'a str,
-    reference_date: &'a str,
-    assets: &'a LoadedContinuityAssets,
-    folders_spec: &'a [ContinuityFolder],
+pub(crate) struct SeedSessionParams<'a> {
+    pub(crate) target: tearleads_host::targets::TargetName,
+    pub(crate) api_origin: &'a str,
+    pub(crate) derived: &'a crate::io_ctx::DerivedIdentity,
+    pub(crate) roster: bool,
+    pub(crate) accept_terms: bool,
+    pub(crate) now_iso: &'a str,
+    pub(crate) reference_date: &'a str,
+    pub(crate) assets: &'a LoadedContinuityAssets,
+    pub(crate) folders_spec: &'a [ContinuityFolder],
+}
+
+impl<'a> SeedSessionParams<'a> {
+    fn as_v9(&self) -> SeedV9Params<'a> {
+        SeedV9Params {
+            target: self.target,
+            api_origin: self.api_origin,
+            derived: self.derived,
+            roster: self.roster,
+            accept_terms: self.accept_terms,
+            now_iso: self.now_iso,
+            reference_date: self.reference_date,
+            assets: self.assets,
+            folders_spec: self.folders_spec,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -240,39 +271,18 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
     asset_source: &mut FsSeedAssetSource,
     tracer: &Tracer,
     inner_io: &mut I,
-) -> Result<SeedContinuityOnlineReport, CliError> {
-    let root_projection = account
-        .container_projections
-        .get(&account.root_id)
-        .cloned()
-        .ok_or_else(|| {
-            CliError::Runtime("Missing verified personal root projection.".to_owned())
-        })?;
-
+) -> Result<OnlineSeedOutput, CliError> {
+    let (root_projection, epoch1_user_encryption_secret_key) = require_online_seed_keys(account)?;
     let admin_clock = NativeClock;
     let raw_admin_http = http_factory.create(params.api_origin)?;
     let mut admin_http = TracingHttpPort::new(raw_admin_http, params.api_origin, tracer.clone());
-    let mut admin_client = AdminHttpClient::new(params.api_origin, &mut admin_http, &admin_clock)?;
-    let wait_tracer = tracer.clone();
-    admin_client.set_preparation_wait_hook(move |delay_ms| {
-        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
-        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
-    });
-    admin_client.set_session(auth_session.clone())?;
-
-    // Defense in depth: CliSyncSession::bootstrap already requires a valid
-    // device chain and complete key epochs, and this fails fast before any
-    // `--roster` mutations if epoch 1 is ever missing.
-    let epoch1_user_encryption_secret_key = account
-        .sync
-        .own_epoch1_encryption_secret_key
-        .clone()
-        .ok_or_else(|| {
-            CliError::Seed(SeedError::InvalidSpec(
-                "online seeding requires the enrolled epoch-1 ML-KEM-1024 user encryption secret key for Contacts"
-                    .to_owned(),
-            ))
-        })?;
+    let mut admin_client = new_seed_admin_client(
+        params.api_origin,
+        &mut admin_http,
+        &admin_clock,
+        auth_session,
+        tracer,
+    )?;
 
     let prepared_roster = if params.roster {
         Some(prepare_roster_state(
@@ -290,10 +300,17 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
     };
 
     let known_keks = account.sync.executor.known_container_keks().clone();
-    let existing_grants = prepared_roster
-        .as_ref()
-        .map(|r| r.existing_grants.clone())
-        .unwrap_or_default();
+    let (pre_existing_grants, org_metadata_container_id, roster_profile_container_id) =
+        prepared_roster.as_ref().map_or_else(
+            || (Vec::new(), None, None),
+            |r| {
+                (
+                    r.existing_grants.clone(),
+                    Some(r.group_meta_container_id.clone()),
+                    Some(r.roster_profile_container_id.clone()),
+                )
+            },
+        );
 
     let mut held_citations = std::mem::take(&mut account.sync.held_citations);
     let trust_scope = account
@@ -318,7 +335,7 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         ),
         container_projections: account.container_projections.clone(),
         known_keks,
-        existing_grants,
+        existing_grants: pre_existing_grants.clone(),
         reference_date: Some(params.reference_date),
         owner_self_contact_local_id: Some(&owner_self_local_id),
         owner_encapsulation_public_key_b64: Some(&owner_enc_pub_b64),
@@ -342,93 +359,53 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
     );
     drop(trust_scope);
     account.sync.held_citations = held_citations;
-    seed_res
+    let report = seed_res?;
+    Ok(OnlineSeedOutput {
+        report,
+        pre_existing_grants,
+        org_metadata_container_id,
+        roster_profile_container_id,
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
-    store: &mut tearleads_host::account_store::NativeAccountStore,
-    client: &mut tearleads_engine::sync::http::SyncHttpClient<
-        '_,
-        TracingHttpPort<F::Port>,
-        NativeClock,
-    >,
-    admin_client: &mut AdminHttpClient<'_, TracingHttpPort<F::Port>, NativeClock>,
-    admin_clock: NativeClock,
-    rng: &mut tearleads_host::clock_rng::NativeRng,
-    asset_source: &mut FsSeedAssetSource,
-    held_citations: &mut tearleads_engine::sync::projections_wire::HeldProjectionCitations,
-    online_input: SeedContinuityOnlineInput<'_>,
-    prepared_roster: Option<&crate::cmd_seed_roster::PreparedRosterState>,
+fn require_online_seed_keys(
     account: &crate::sync_transfer::PersonalAccountContext,
-    params: &SeedSessionParams<'_>,
-    http_factory: &F,
+) -> Result<(serde_json::Value, zeroize::Zeroizing<Vec<u8>>), CliError> {
+    let root_projection = account
+        .container_projections
+        .get(&account.root_id)
+        .cloned()
+        .ok_or_else(|| {
+            CliError::Runtime("Missing verified personal root projection.".to_owned())
+        })?;
+    let epoch1 = account
+        .sync
+        .own_epoch1_encryption_secret_key
+        .clone()
+        .ok_or_else(|| {
+            CliError::Seed(SeedError::InvalidSpec(
+                "online seeding requires the enrolled epoch-1 ML-KEM-1024 user encryption secret key for Contacts"
+                    .to_owned(),
+            ))
+        })?;
+    Ok((root_projection, epoch1))
+}
+
+pub(crate) fn new_seed_admin_client<'a, H: tearleads_client::ports::HttpPort + ?Sized>(
+    api_origin: &'a str,
+    admin_http: &'a mut H,
+    admin_clock: &'a NativeClock,
+    auth_session: &tearleads_engine::sync::http::SessionContext,
     tracer: &Tracer,
-    inner_io: &mut I,
-) -> Result<SeedContinuityOnlineReport, CliError> {
-    let crypto = PureRustBulkCrypto;
-    let mut registrar = CliMemberRegistrar::new(
-        http_factory,
-        params.target,
-        params.api_origin,
-        params.accept_terms,
-        tracer,
-        inner_io,
-    );
-    let seed_result = tracer.span("seed Continuity dataset", || {
-        let (db, blobs) = store.split_mut();
-        let mut on_progress = |message: &str| tracer.event(message);
-        if let Some(prepared) = prepared_roster {
-            let mut roster_ctx = prepared.as_context(
-                &account.author.organization_id,
-                params.api_origin,
-                account,
-                params.derived,
-                load_roster_recipient_checkpoints(db, &account.author.organization_id)?,
-                params.now_iso,
-            );
-            seed_continuity_online_with_progress(
-                db,
-                blobs,
-                client,
-                &crypto,
-                rng,
-                &admin_clock,
-                asset_source,
-                held_citations,
-                online_input,
-                Some((admin_client, &mut registrar, &mut roster_ctx)),
-                &mut on_progress,
-            )
-        } else {
-            seed_continuity_online_with_progress(
-                db,
-                blobs,
-                client,
-                &crypto,
-                rng,
-                &admin_clock,
-                asset_source,
-                held_citations,
-                online_input,
-                None::<(
-                    &mut AdminHttpClient<'_, TracingHttpPort<F::Port>, NativeClock>,
-                    &mut CliMemberRegistrar<'_, F, I>,
-                    &mut tearleads_engine::seed::roster::RosterProvisioningContext<'_>,
-                )>,
-                &mut on_progress,
-            )
-        }
+) -> Result<AdminHttpClient<'a, H, NativeClock>, CliError> {
+    let mut admin_client = AdminHttpClient::new(api_origin, admin_http, admin_clock)?;
+    let wait_tracer = tracer.clone();
+    admin_client.set_preparation_wait_hook(move |delay_ms| {
+        wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
+        std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
     });
-    match seed_result {
-        Ok(r) => Ok(r),
-        Err(err) => {
-            if let Some(deferred) = registrar.take_deferred_error() {
-                return Err(deferred);
-            }
-            Err(CliError::from(err))
-        }
-    }
+    admin_client.set_session(auth_session.clone())?;
+    Ok(admin_client)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -461,7 +438,14 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
             )
         })
         .unwrap_or_default();
-    let additions_scope = MemberAdditionsScope {
+    let admin_user_ids: Vec<String> = params
+        .assets
+        .spec
+        .admins
+        .iter()
+        .filter_map(|cid| member_user_ids_by_contact_id.get(cid).cloned())
+        .collect();
+    let scope = MemberAdditionsScope {
         target: params.target,
         api_origin: params.api_origin,
         owner_user_id: &account.author.signer_user_id,
@@ -473,6 +457,7 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
         reference_date: params.reference_date,
         owner_contact_id: params.assets.spec.owner.as_ref().map(|o| o.id.as_str()),
         member_user_ids_by_contact_id: &member_user_ids_by_contact_id,
+        admin_user_ids: &admin_user_ids,
     };
     tracer.span("apply member additions", || {
         apply_online_member_additions(
@@ -482,7 +467,7 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
             &mut account.sync,
             account.own_peer_id,
             http_factory,
-            &additions_scope,
+            &scope,
             params.folders_spec,
             params.now_iso,
             tracer,

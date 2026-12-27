@@ -22,9 +22,9 @@ pub mod refusals;
 pub mod roster;
 /// Local/demo and online API Continuity seeding orchestrators and founding-seed check.
 pub mod runner;
-/// Continuity schema-v9 dataset model, manifest verification, and [`spec::SeedAssetSource`].
+/// Continuity schema-v10 dataset model, manifest verification, and [`spec::SeedAssetSource`].
 pub mod spec;
-/// Strict Continuity schema-v9 specification validator.
+/// Strict Continuity schema-v10 specification validator.
 pub mod validate;
 /// `verify-seed` local and online content, placement, binding, and byte-level verifier.
 pub mod verify;
@@ -46,6 +46,7 @@ mod refusals_local;
 mod refusals_recovery;
 mod refusals_remote;
 mod refusals_remote_helpers;
+mod roster_admins;
 mod roster_commit;
 mod roster_grants;
 mod roster_profiles;
@@ -103,6 +104,8 @@ mod tests_refusals;
 mod tests_roster_profiles;
 #[cfg(test)]
 mod tests_spec;
+#[cfg(test)]
+mod tests_v10;
 #[cfg(test)]
 mod tests_v9;
 #[cfg(test)]

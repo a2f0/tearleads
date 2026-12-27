@@ -28,7 +28,13 @@ use crate::sync::validate_path_segment;
 use super::SeedError;
 use super::deterministic::derive_member_recovery_key;
 use super::documents::ContinuityGroup;
-pub use super::roster_commit::admit_member_to_roster_online;
+pub use super::roster_admins::{
+    folder_user_grant_already_held, grant_folder_user_online,
+    member_target_to_user_encryption_target, projection_already_grants_user,
+};
+pub use super::roster_commit::{
+    admit_member_to_roster_online, grant_folder_group_with_policy_commit_online,
+};
 use super::roster_grants::{
     collect_projection_targets, ensure_custom_group_with_members, extract_encapsulation_public_key,
     extract_member_envelopes,
@@ -117,6 +123,16 @@ impl RegisteredSeedMember {
         PrincipalProjectionEntry {
             user_id: self.user_id.clone(),
             role: "member".to_owned(),
+            identity_bundle_fingerprint: self.identity_bundle_fingerprint(identity_trust_domain),
+        }
+    }
+
+    /// Converts this registered member into an `"admin"` [`PrincipalProjectionEntry`].
+    #[must_use]
+    pub fn to_admin_projection(&self, identity_trust_domain: &str) -> PrincipalProjectionEntry {
+        PrincipalProjectionEntry {
+            user_id: self.user_id.clone(),
+            role: "admin".to_owned(),
             identity_bundle_fingerprint: self.identity_bundle_fingerprint(identity_trust_domain),
         }
     }
@@ -213,6 +229,8 @@ pub struct RosterProvisioningContext<'a> {
     /// in organization authority descriptors and used as `externalAuthority` when
     /// the signer acts as an org admin rather than a direct group admin.
     pub admin_group_head: PrincipalHeadRef,
+    /// Current verified reserved Admins group policy snapshot.
+    pub admin_group_policy: CurrentPrincipalPolicySnapshot,
     /// Reserved Members group ID.
     pub member_group_id: &'a str,
     /// Current verified organization policy snapshot (updated as custom groups are added).
@@ -262,6 +280,8 @@ pub struct RosterSeedReport {
     pub member_group_additions: usize,
     /// Number of members newly added to custom groups.
     pub custom_group_additions: usize,
+    /// Number of members newly promoted to the reserved Admins group.
+    pub admins_promoted: usize,
     /// Number of roster profile documents bound via `PUT /organizations/{id}/roster/{uid}`.
     pub roster_profiles_bound: usize,
     /// Resolved `contact_id -> RegisteredSeedMember`.
@@ -443,6 +463,7 @@ where
             prev_key_epoch,
             &next_ref,
             &grants,
+            None,
             &mut signed,
             ctx,
         )?;

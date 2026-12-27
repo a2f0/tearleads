@@ -8,7 +8,7 @@ use tearleads_client::repos::containers::get_container;
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::GroupPrincipalPolicyRef;
+use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
@@ -20,11 +20,14 @@ use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local
 use super::documents::{ContinuityFolder, resolve_seed_document_for_account};
 use super::held_containers::current_container_projection;
 use super::roster::RosterProvisioningContext;
+use super::roster_admins::{grant_folder_user_online, member_target_to_user_encryption_target};
 use super::roster_commit::grant_folder_groups_with_policy_commit;
-use super::roster_rematerialize::RosterRematContext;
+use super::roster_rematerialize::{RosterRematContext, merge_group_policies_with_named};
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use super::runner_online_docs::seed_one_document_online;
-use super::spec::{LoadedContinuityAssets, SeedAssetSource};
+use super::spec::{
+    LoadedContinuityAssets, SeedAssetSource, SeedFolderGrant, SeedFolderGrantSubject,
+};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn seed_folders_online<S, B, H, HA, C, R, K, A>(
@@ -76,6 +79,7 @@ where
             held_citations,
             folder,
             parent_id,
+            group_policies_by_name,
             input,
             report,
         )?
@@ -86,8 +90,7 @@ where
             .seeded_folder_ids_by_path
             .insert(path_key.clone(), folder_id.clone());
 
-        if !group_policies_by_name.is_empty()
-            && !folder.grants.is_empty()
+        if !folder.grants.is_empty()
             && let Some((admin_client, roster_ctx)) = roster_opt.as_deref_mut()
         {
             apply_online_folder_grants(
@@ -259,36 +262,100 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let owner_group_grants: Vec<SeedFolderGrant> = folder
+        .grants
+        .iter()
+        .filter(|g| g.granted_by.is_none() && matches!(g.subject, SeedFolderGrantSubject::Group(_)))
+        .cloned()
+        .collect();
+    let owner_user_grants: Vec<(&str, super::spec::SeedFolderAccess)> = folder
+        .grants
+        .iter()
+        .filter(|g| g.granted_by.is_none())
+        .filter_map(|g| match &g.subject {
+            SeedFolderGrantSubject::User(cid) => Some((cid.as_str(), g.access)),
+            SeedFolderGrantSubject::Group(_) => None,
+        })
+        .collect();
+    if owner_group_grants.is_empty() && owner_user_grants.is_empty() {
+        return Ok(());
+    }
     on_progress(&format!(
-        "seed folder \"{}\": ensuring {} group grant(s)",
+        "seed folder \"{}\": ensuring {} owner grant(s)",
         folder.name,
-        folder.grants.len()
+        owner_group_grants.len() + owner_user_grants.len()
     ));
-    let mut remat = RosterRematContext {
-        storage,
-        sync_client,
-        held: held_citations,
-        mutation_ctx: &input.mutation_ctx,
-        container_projections: &mut input.container_projections,
-        known_keks: &mut input.known_keks,
-    };
-    let added = grant_folder_groups_with_policy_commit(
-        admin_client,
-        &mut remat,
-        crypto,
-        rng,
-        folder_id,
-        folder_projection,
-        &folder.grants,
-        group_policies_by_name,
-        &input.existing_grants,
-        roster_ctx,
-    )?;
-    report.grants_created += added;
-    if added > 0 {
-        let _ = input
-            .container_projections
-            .insert(folder_id.to_owned(), folder_projection.clone());
+    if !owner_group_grants.is_empty() {
+        let mut remat_policies = merge_group_policies_with_named(
+            input.mutation_ctx.group_policies,
+            group_policies_by_name,
+        );
+        let mut remat = RosterRematContext {
+            storage,
+            sync_client,
+            held: held_citations,
+            mutation_ctx: &input.mutation_ctx,
+            group_policies: &mut remat_policies,
+            container_projections: &mut input.container_projections,
+            known_keks: &mut input.known_keks,
+        };
+        let added = grant_folder_groups_with_policy_commit(
+            admin_client,
+            &mut remat,
+            crypto,
+            rng,
+            folder_id,
+            folder_projection,
+            &owner_group_grants,
+            group_policies_by_name,
+            &input.existing_grants,
+            roster_ctx,
+        )?;
+        report.grants_created += added;
+        if added > 0 {
+            let _ = input
+                .container_projections
+                .insert(folder_id.to_owned(), folder_projection.clone());
+        }
+    }
+    for (contact_id, access) in owner_user_grants {
+        let member = report
+            .roster
+            .as_ref()
+            .and_then(|r| r.registered_members.get(contact_id))
+            .ok_or_else(|| {
+                SeedError::InvalidSpec(format!(
+                    "Direct grant recipient {contact_id} was not provisioned."
+                ))
+            })?;
+        let recipient = member_target_to_user_encryption_target(&member.to_encryption_target())?;
+        let merged_policies = merge_group_policies_with_named(
+            input.mutation_ctx.group_policies,
+            group_policies_by_name,
+        );
+        let user_grant_ctx = ContainerMutationContext {
+            group_policies: &merged_policies,
+            ..input.mutation_ctx
+        };
+        let added = grant_folder_user_online(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            held_citations,
+            folder_id,
+            folder_projection,
+            &recipient,
+            access,
+            &input.existing_grants,
+            &user_grant_ctx,
+            roster_ctx,
+            &mut input.container_projections,
+            &mut input.known_keks,
+        )?;
+        if added {
+            report.user_grants_created += 1;
+        }
     }
     Ok(())
 }
@@ -302,6 +369,7 @@ fn ensure_online_folder<S, H, K, C, R>(
     held_citations: &mut HeldProjectionCitations,
     folder: &ContinuityFolder,
     parent_id: &str,
+    group_policies_by_name: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     input: &mut SeedContinuityOnlineInput<'_>,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<Option<(String, Value)>, SeedError>
@@ -312,6 +380,12 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let merged_policies =
+        merge_group_policies_with_named(input.mutation_ctx.group_policies, group_policies_by_name);
+    let effective_ctx = ContainerMutationContext {
+        group_policies: &merged_policies,
+        ..input.mutation_ctx
+    };
     let folder_id = seed_folder_id(input.signing_private_key, parent_id, &folder.name)?;
     if let Some(existing) = get_container(storage, &folder_id)? {
         if existing.metadata_document_id.is_none() {
@@ -331,7 +405,7 @@ where
             held_citations,
             &mut input.container_projections,
             &folder_id,
-            &input.mutation_ctx,
+            &effective_ctx,
         )?;
         let display_name = if let Some(name) = existing.display_name.as_deref() {
             name.to_owned()
@@ -348,7 +422,7 @@ where
             &proj,
             &display_name,
             folder.icon.as_deref(),
-            &input.mutation_ctx,
+            &effective_ctx,
             &mut input.known_keks,
         )?;
         return Ok(Some((folder_id, proj)));
@@ -374,7 +448,7 @@ where
         None,
         &display_name,
         folder.icon.as_deref(),
-        &input.mutation_ctx,
+        &effective_ctx,
         &mut input.known_keks,
     )? {
         NamedContainerOutcome::Created(p) => {

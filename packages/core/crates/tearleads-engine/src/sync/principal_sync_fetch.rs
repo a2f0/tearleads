@@ -11,6 +11,7 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::restored_checkpoints::VerifiedState;
 
 use super::http::SyncHttpClient;
+use super::organization_admins::OrganizationAdmins;
 use super::principal_sync::{
     ExpectedPrincipalHead, PrincipalPolicySignerKey, PrincipalPolicySyncOutcome,
     verify_principal_policy_bundle_json,
@@ -52,6 +53,36 @@ pub fn sync_principal_policy_with_resolver<S, H, K, E, F>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     req: &PrincipalPolicyResolveSyncRequest<'_>,
+    resolve_signers: F,
+) -> Result<PrincipalPolicySyncOutcome, E>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    E: From<SyncError>,
+    F: FnMut(
+        &mut S,
+        &mut SyncHttpClient<'_, H, K>,
+        &Value,
+    ) -> Result<Vec<PrincipalPolicySignerKey>, E>,
+{
+    sync_principal_policy_with_authority_and_resolver(storage, client, req, None, resolve_signers)
+}
+
+/// Variant of [`sync_principal_policy_with_resolver`] that also accepts a
+/// verified [`OrganizationAdmins`] authority so custom and reserved non-admin
+/// groups updated via `externalAuthority` (for example by an organization
+/// co-admin) verify against the organization's verified `Admins` history.
+///
+/// # Errors
+/// Returns [`SyncError`] (or the caller error `E` via `From<SyncError>`) on HTTP
+/// failure, citation/authority mismatch, signer resolution/binding refusal,
+/// keying/signature refusal, ownership conflict, rollback, or equivocation.
+pub fn sync_principal_policy_with_authority_and_resolver<S, H, K, E, F>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    req: &PrincipalPolicyResolveSyncRequest<'_>,
+    external_authority: Option<&OrganizationAdmins>,
     mut resolve_signers: F,
 ) -> Result<PrincipalPolicySyncOutcome, E>
 where
@@ -97,11 +128,18 @@ where
             checkpoint: existing_cp,
         });
     }
+    let effective_admins = external_authority.filter(|admins| {
+        req.principal_type == "group"
+            && req.principal_id != admins.directory().admins_head().principal_id
+    });
+    if let Some(admins) = effective_admins {
+        admins.check_group_bundle_citation(req.principal_id, &bundle)?;
+    }
     let signers = resolve_signers(storage, client, &bundle)?;
     let head = verify_principal_policy_bundle_json(
         &bundle,
         &signers,
-        None,
+        effective_admins,
         req.expected_reference,
         &existing_cp,
     )?;

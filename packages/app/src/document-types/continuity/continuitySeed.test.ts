@@ -318,7 +318,13 @@ test("pinned Continuity folders hold notes, files, calendars, and nested subfold
     name: folder.name,
     ...(folder.icon ? { icon: folder.icon } : {}),
     ...(folder.favorite ? { favorite: true } : {}),
-    grants: folder.grants,
+    grants: folder.grants.map((grant) => ({
+      ...("user" in grant
+        ? { user: authors.get(grant.user) }
+        : { group: grant.group }),
+      access: grant.access,
+      ...(grant.grantedBy ? { grantedBy: authors.get(grant.grantedBy) } : {}),
+    })),
     notes: folder.notes.map(({ document, additions }) => ({
       title: project(document).title,
       text: additions.reduce(
@@ -388,9 +394,21 @@ test("pinned Continuity folders hold notes, files, calendars, and nested subfold
         }
       : {}),
   });
+  const mappedFolders = continuityFolders(spec, {
+    referenceDate: "2026-12-01",
+  }).map((folder, index) => mapFolder(folder, spec.folders?.[index]));
+  expect(mappedFolders).toEqual(expected.folders);
+
+  expect((spec.admins ?? []).map((id) => authors.get(id))).toEqual(
+    expected.admins,
+  );
+  const allGrants = flattenFolders(
+    continuityFolders(spec, { referenceDate: "2026-12-01" }),
+  ).flatMap((folder) => folder.grants);
   expect(
-    continuityFolders(spec, { referenceDate: "2026-12-01" }).map(
-      (folder, index) => mapFolder(folder, spec.folders?.[index]),
-    ),
-  ).toEqual(expected.folders);
+    allGrants.filter((grant) => "user" in grant).length,
+  ).toBeGreaterThanOrEqual(2);
+  expect(
+    allGrants.filter((grant) => Boolean(grant.grantedBy)).length,
+  ).toBeGreaterThanOrEqual(2);
 });

@@ -113,14 +113,34 @@ export async function assertOrgManagerCaptureReady(
       await expect(groups).toBeVisible({ timeout: 60_000 });
       break;
     }
-    case "grants":
+    case "grants": {
       await expect(
         scope.getByRole("table", {
           name: "Folders shared with groups",
           exact: true,
         }),
       ).toBeVisible({ timeout: 60_000 });
+      const userGrantsTable = scope.getByRole("table", {
+        name: "Folders shared with individual users",
+        exact: true,
+      });
+      await expect(userGrantsTable).toBeVisible({ timeout: 60_000 });
+      const collectUserRecipients = (
+        folders: typeof seedExpectations.folders,
+      ): string[] =>
+        folders.flatMap((folder) => [
+          ...folder.grants.flatMap((grant) =>
+            "user" in grant ? [grant.user] : [],
+          ),
+          ...collectUserRecipients(folder.folders ?? []),
+        ]);
+      for (const userName of collectUserRecipients(seedExpectations.folders)) {
+        await expect(userGrantsTable).toContainText(userName, {
+          timeout: 60_000,
+        });
+      }
       break;
+    }
     case "organization":
       await expect(
         scope.getByRole("tab", { name: "Profile", exact: true }),

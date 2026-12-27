@@ -275,7 +275,7 @@ fn validate_rejects_todo_assignee_inside_external_shares() {
     use super::spec::parse_seed_spec_json;
 
     let invalid = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "contacts": [
             { "id": "rosa-reyes", "fields": { "firstName": "Rosa", "lastName": "Reyes" } }
