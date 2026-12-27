@@ -45,4 +45,12 @@ export const DIRECT_GRANT_KEY_CURRENCY_NEGATIVE_CONTROLS: readonly NegativeContr
       expect: { kind: "invariant", name: "HonestReadsAvailable" },
       why: "An honest server serves the outdated wrap after every removal, and a reader cannot replace it.",
     },
+    {
+      id: "direct-grant-missing-devices-suppresses-incident",
+      module: MODULE,
+      config: CONFIG,
+      constants: { RefuseMissingCitedDevices: "FALSE" },
+      expect: { kind: "invariant", name: "MissingCitedDevicesRecordIncident" },
+      why: "HTTP 404 or an empty device chain for a cited userDeviceStateHash must record a security incident and refuse unvouched pinning (#4527).",
+    },
   ];

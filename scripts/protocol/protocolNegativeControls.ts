@@ -306,6 +306,14 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     why: "A later server answer must not demote a linked or self pin to observed (#2695).",
   },
   {
+    id: "unverified-warmup-pins-org-identity",
+    module: "formal/tla/local-trust/DurableIdentityBinding.tla",
+    config: "formal/tla/local-trust/DurableIdentityBinding.cfg",
+    constants: { HoldBeforeVerify: "FALSE" },
+    expect: { kind: "invariant", name: "OrgObservedPinsAreVerified" },
+    why: "Warmup must hold fetched identities until verified before pinning (#4527).",
+  },
+  {
     id: "login-finishes-under-switched-identity",
     module: "formal/tla/local-trust/UnacknowledgedInput.tla",
     config: "formal/tla/local-trust/UnacknowledgedInput.cfg",

@@ -24,7 +24,7 @@ EXTENDS Naturals
 (* Fairness follows NoBrickedDevice: a device's progress may depend on its *)
 (* own steps only. Signatures, ciphertext and policies are abstracted.     *)
 CONSTANTS MaxUserEpoch, RekeyBeforeWrite, LookAtDirectGrants, WaitForRekey,
-          HoldWriteAfterRefusal, RefuseStaleReads
+          HoldWriteAfterRefusal, RefuseStaleReads, RefuseMissingCitedDevices
 
 ASSUME /\ MaxUserEpoch \in Nat \ {0, 1}
        /\ RekeyBeforeWrite \in BOOLEAN
@@ -32,6 +32,7 @@ ASSUME /\ MaxUserEpoch \in Nat \ {0, 1}
        /\ WaitForRekey \in BOOLEAN
        /\ HoldWriteAfterRefusal \in BOOLEAN
        /\ RefuseStaleReads \in BOOLEAN
+       /\ RefuseMissingCitedDevices \in BOOLEAN
 
 Epochs == 1..MaxUserEpoch
 Writers == {"capable", "limited"}
@@ -45,10 +46,14 @@ VARIABLES userEpoch,  \* the user's current key; removed devices hold the earlie
           refusedAt,  \* device -> user key at which its attempt was refused (0 = never)
           canRekey,   \* whether `capable` can complete a new key for `top`
           wants,      \* whether `capable` has anything to write
-          avoidableExposure \* a device wrote for a removed device though it could tell and act
+          avoidableExposure, \* a device wrote for a removed device though it could tell and act
+          missingCitedFetch, \* a cited user's device chain returned 404 or empty
+          incidentRecorded,  \* refusal of missing cited devices recorded a security incident
+          unvouchedPinned    \* an unvouched identity was pinned despite missing cited devices
 
 vars == <<userEpoch, topEpoch, topWrap, leafEpoch, leafPin, known, refusedAt,
-          canRekey, wants, avoidableExposure>>
+          canRekey, wants, avoidableExposure, missingCitedFetch,
+          incidentRecorded, unvouchedPinned>>
 
 TypeOK ==
   /\ userEpoch \in Epochs
@@ -61,6 +66,9 @@ TypeOK ==
   /\ canRekey \in BOOLEAN
   /\ wants \in BOOLEAN
   /\ avoidableExposure \in BOOLEAN
+  /\ missingCitedFetch \in BOOLEAN
+  /\ incidentRecorded \in BOOLEAN
+  /\ unvouchedPinned \in BOOLEAN
 
 (* `canRekey` is FALSE where an honest server and an honest user still     *)
 (* leave the device unable to finish: it cannot vouch for the user's       *)
@@ -76,6 +84,9 @@ Init ==
   /\ canRekey \in BOOLEAN
   /\ wants \in BOOLEAN
   /\ avoidableExposure = FALSE
+  /\ missingCitedFetch = FALSE
+  /\ incidentRecorded = FALSE
+  /\ unvouchedPinned = FALSE
 
 LeafCurrent == leafPin[leafEpoch] = topEpoch
 
@@ -91,7 +102,8 @@ RemoveDevice ==
   /\ userEpoch < MaxUserEpoch
   /\ userEpoch' = userEpoch + 1
   /\ UNCHANGED <<topEpoch, topWrap, leafEpoch, leafPin, known, refusedAt,
-                 canRekey, wants, avoidableExposure>>
+                 canRekey, wants, avoidableExposure, missingCitedFetch,
+                 incidentRecorded, unvouchedPinned>>
 
 (* A device reads the newest state of the user's devices. It may be late,  *)
 (* and a server may keep the news from it, so safety never assumes this.   *)
@@ -99,7 +111,8 @@ Hear(w) ==
   /\ known[w] < userEpoch
   /\ known' = [known EXCEPT ![w] = userEpoch]
   /\ UNCHANGED <<userEpoch, topEpoch, topWrap, leafEpoch, leafPin, refusedAt,
-                 canRekey, wants, avoidableExposure>>
+                 canRekey, wants, avoidableExposure, missingCitedFetch,
+                 incidentRecorded, unvouchedPinned>>
 
 KnowsOfStaleWrap(w) == known[w] > topWrap[topEpoch]
 
@@ -116,7 +129,8 @@ RekeyTop ==
   /\ topEpoch' = topEpoch + 1
   /\ topWrap' = [topWrap EXCEPT ![topEpoch + 1] = userEpoch]
   /\ UNCHANGED <<userEpoch, leafEpoch, leafPin, known, refusedAt, canRekey,
-                 wants, avoidableExposure>>
+                 wants, avoidableExposure, missingCitedFetch,
+                 incidentRecorded, unvouchedPinned>>
 
 RekeyRefused ==
   /\ HasReasonToRekey
@@ -125,7 +139,8 @@ RekeyRefused ==
   /\ refusedAt["capable"] < known["capable"]
   /\ refusedAt' = [refusedAt EXCEPT !["capable"] = known["capable"]]
   /\ UNCHANGED <<userEpoch, topEpoch, topWrap, leafEpoch, leafPin, known,
-                 canRekey, wants, avoidableExposure>>
+                 canRekey, wants, avoidableExposure, missingCitedFetch,
+                 incidentRecorded, unvouchedPinned>>
 
 (* Public parent wrapping: the leaf's writer needs only the public key of  *)
 (* `top`, which InaccessibleIntermediateRepair covers.                     *)
@@ -134,7 +149,8 @@ RepairLeaf(w) ==
   /\ leafEpoch' = leafEpoch + 1
   /\ leafPin' = [leafPin EXCEPT ![leafEpoch + 1] = topEpoch]
   /\ UNCHANGED <<userEpoch, topEpoch, topWrap, known, refusedAt, canRekey,
-                 wants, avoidableExposure>>
+                 wants, avoidableExposure, missingCitedFetch,
+                 incidentRecorded, unvouchedPinned>>
 
 OwesRekey(w) ==
   /\ RekeyBeforeWrite
@@ -158,13 +174,27 @@ Write(w) ==
   /\ avoidableExposure' =
        (avoidableExposure \/ (leafEpoch \in RemovedReachesLeaf /\ CouldHaveAvoided(w)))
   /\ UNCHANGED <<userEpoch, topEpoch, topWrap, leafEpoch, leafPin, known,
-                 refusedAt, canRekey, wants>>
+                 refusedAt, canRekey, wants, missingCitedFetch,
+                 incidentRecorded, unvouchedPinned>>
+
+(* The server returns HTTP 404 or an empty device chain for a user whose   *)
+(* device state hash a verified folder cites. Refusing records a security  *)
+(* incident and never pins the unvouched identity; without the refusal the *)
+(* incident is suppressed and an unvouched pin can land.                   *)
+FetchCitedDevicesMissing ==
+  /\ ~missingCitedFetch
+  /\ missingCitedFetch' = TRUE
+  /\ incidentRecorded' = (incidentRecorded \/ RefuseMissingCitedDevices)
+  /\ unvouchedPinned' = (unvouchedPinned \/ ~RefuseMissingCitedDevices)
+  /\ UNCHANGED <<userEpoch, topEpoch, topWrap, leafEpoch, leafPin, known,
+                 refusedAt, canRekey, wants, avoidableExposure>>
 
 Next ==
   \/ RemoveDevice
   \/ \E w \in Writers : Hear(w) \/ RepairLeaf(w) \/ Write(w)
   \/ RekeyTop
   \/ RekeyRefused
+  \/ FetchCitedDevicesMissing
   \/ UNCHANGED vars
 
 Spec == Init /\ [][Next]_vars
@@ -177,6 +207,12 @@ NoAvoidableExposure == ~avoidableExposure
 (* the earlier keys too, so an outdated wrap still opens for them.         *)
 HonestReadsAvailable ==
   RefuseStaleReads => topWrap[topEpoch] = userEpoch
+
+(* HTTP 404 or an empty device chain for a cited userDeviceStateHash must  *)
+(* record a security incident and refuse unvouched pinning.                *)
+MissingCitedDevicesRecordIncident == missingCitedFetch => incidentRecorded
+
+NoUnvouchedPinOnMissingDevices == ~unvouchedPinned
 
 (* No-brick for writes. Each device gets here by its own steps, whatever   *)
 (* the other one does or never does again.                                 *)

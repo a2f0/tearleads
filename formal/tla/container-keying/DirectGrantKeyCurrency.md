@@ -31,6 +31,7 @@ only `leaf`.
 | `RekeyRefused` | [`DirectFolder`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs), such as for a reader whom nothing signed vouches for. The folder keeps its key, and a later look tries again. Before a write it is [`go_on_after`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_people.rs), which goes on with the write and remembers for which key of the person it failed |
 | `RepairLeaf` / `LeafCurrent` | [`for_wrapping`](../../../packages/core/crates/tearleads-engine/src/sync/folder_key_currency.rs) and [`assertContainerKekParentEdgesCurrent`](../../../packages/api/src/access/shared/internal/containerKekTargets.ts), as in [InaccessibleIntermediateRepair](./InaccessibleIntermediateRepair.md) |
 | `HonestReadsAvailable` | [`loadUserRecipientKeysForContainerKek`](../../../packages/api/src/workflows/containers/writerProjection/kek.ts) accepts a wrap for a key that the user had earlier |
+| `FetchCitedDevicesMissing` / `RefuseMissingCitedDevices` / `MissingCitedDevicesRecordIncident` / `NoUnvouchedPinOnMissingDevices` | [`PeerChainWarmupStep`](../../../packages/core/crates/tearleads-engine/src/sync/executor_peer_warmup.rs), [`check_named_devices`](../../../packages/core/crates/tearleads-engine/src/sync/vouched_users.rs), and [`record_refusal`](../../../packages/core/crates/tearleads-engine/src/sync/executor_peer_warmup_pins.rs) refuse HTTP 404 or empty device chains for cited device state hashes, recording a security incident instead of calling [`HeldPeople.store_vouched`](../../../packages/core/crates/tearleads-engine/src/sync/held_people.rs) |
 
 ## The rule for groups does not carry over
 
@@ -85,10 +86,13 @@ the folder a new key. If a device had not heard, its question failed, or it had
 asked before the removal and counted on that. `KeyLookEndsExposure` depends on
 another device, the administrator's. It bounds how long the exposure lasts, and
 nobody waits for it. It does not hold for a user whom no administrator's device
-can vouch for.
+can vouch for. `MissingCitedDevicesRecordIncident` and
+`NoUnvouchedPinOnMissingDevices` check that HTTP 404 or an empty device chain
+for a cited `userDeviceStateHash` records a security incident and never persists
+an unvouched pin (#4527).
 
 The [configuration](./DirectGrantKeyCurrency.cfg) allows three removals and
-explores 2,364 generated and 546 distinct states.
+explores 5,270 generated and 1,092 distinct states.
 
 ## Negative controls
 
@@ -102,6 +106,8 @@ The first two are the state from before
 - `WaitForRekey = TRUE` violates `LimitedNeverStuck`.
 - `HoldWriteAfterRefusal = TRUE` violates `CapableNeverStuck`.
 - `RefuseStaleReads = TRUE` violates `HonestReadsAvailable`.
+- `RefuseMissingCitedDevices = FALSE` violates
+  `MissingCitedDevicesRecordIncident`.
 
 ## Boundary
 
