@@ -3,7 +3,6 @@ import {
   type OrganizationBillingStatus,
   organizationBilling,
   organizationBillingStripeSeats,
-  organizationRosterEntries,
   organizations,
   users,
   userTwoFactor,
@@ -14,7 +13,7 @@ import {
   type AccountDeletionBlockingOrganizationResponse,
   type AccountDeletionPersonalBillingResponse,
 } from "@tearleads/validators/response";
-import { and, asc, eq, isNull, ne } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { organizationCanSync } from "../../../billing/organizationBilling";
 import type { StripeApiDeps } from "../../../billing/stripeApi";
 import { resolveOrganizationSubscriptionOwnershipInTransaction } from "../../billing/organizationSubscriptionSource";
@@ -22,156 +21,15 @@ import { hasStripeBindingIdentity } from "../../billing/stripeBindingPolicy";
 import { listUsersReachableFromCurrentGroup } from "../../organizations/principalReachability";
 import { holdsRootSql } from "../../root/operatorOrganization";
 import {
+  inspectSharedOrganizations,
+  isUnexpiredCheckoutAttempt,
+  listActiveNonDeletedRosterUserIds,
+} from "./sharedOrganizations";
+import {
   AccountDeletionError,
   type AccountDeletionPreflightState,
   type AccountDeletionStripeSnapshot,
 } from "./types";
-
-async function listActiveNonDeletedRosterUserIds(
-  executor: DatabaseSession,
-  organizationId: string,
-): Promise<string[]> {
-  const rows = await executor
-    .select({ userId: organizationRosterEntries.userId })
-    .from(organizationRosterEntries)
-    .innerJoin(users, eq(users.id, organizationRosterEntries.userId))
-    .where(
-      and(
-        eq(organizationRosterEntries.organizationId, organizationId),
-        eq(organizationRosterEntries.status, "active"),
-        isNull(users.deletedAt),
-      ),
-    );
-  return rows.map((row) => row.userId);
-}
-
-interface SharedOrganizationRow {
-  readonly adminGroupId: string;
-  readonly billingStatus: OrganizationBillingStatus | null;
-  readonly currentPeriodEndsAt: Date | null;
-  readonly organizationId: string;
-  readonly trialEndsAt: Date | null;
-}
-
-async function classifySharedOrganization(
-  executor: DatabaseSession,
-  org: SharedOrganizationRow,
-  userId: string,
-  now: Date,
-): Promise<
-  | {
-      readonly kind: "blocking";
-      readonly organization: AccountDeletionBlockingOrganizationResponse;
-    }
-  | { readonly kind: "leaving"; readonly organizationId: string }
-> {
-  const isPurged = org.billingStatus === "purged";
-  const activeRosterUserIds = await listActiveNonDeletedRosterUserIds(
-    executor,
-    org.organizationId,
-  );
-  const activeRosterSet = new Set(activeRosterUserIds);
-  const adminUserIds = isPurged
-    ? []
-    : await listUsersReachableFromCurrentGroup({
-        executor,
-        groupId: org.adminGroupId,
-      });
-  const callerIsAdmin = adminUserIds.includes(userId);
-  const hasOtherActiveAdmin = adminUserIds.some(
-    (adminUserId) => adminUserId !== userId && activeRosterSet.has(adminUserId),
-  );
-  const otherActiveMemberCount = activeRosterUserIds.filter(
-    (memberId) => memberId !== userId,
-  ).length;
-  const hasActiveBilling =
-    !isPurged &&
-    org.billingStatus !== null &&
-    organizationCanSync(
-      {
-        currentPeriodEndsAt: org.currentPeriodEndsAt,
-        status: org.billingStatus,
-        trialEndsAt: org.trialEndsAt,
-      },
-      now,
-    );
-
-  if (
-    !isPurged &&
-    callerIsAdmin &&
-    !hasOtherActiveAdmin &&
-    (otherActiveMemberCount > 0 || hasActiveBilling)
-  ) {
-    return {
-      kind: "blocking",
-      organization: {
-        hasActiveBilling,
-        memberCount: activeRosterUserIds.length,
-        organizationId: org.organizationId,
-      },
-    };
-  }
-  return { kind: "leaving", organizationId: org.organizationId };
-}
-
-async function inspectSharedOrganizations(
-  executor: DatabaseSession,
-  input: {
-    readonly defaultOrganizationId: string;
-    readonly now: Date;
-    readonly userId: string;
-  },
-): Promise<{
-  readonly blockingSharedOrganizations: AccountDeletionBlockingOrganizationResponse[];
-  readonly leavingSharedOrganizationIds: string[];
-}> {
-  const sharedOrgs = await executor
-    .select({
-      adminGroupId: organizations.adminGroupId,
-      billingStatus: organizationBilling.status,
-      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
-      organizationId: organizations.id,
-      trialEndsAt: organizationBilling.trialEndsAt,
-    })
-    .from(organizationRosterEntries)
-    .innerJoin(
-      organizations,
-      eq(organizations.id, organizationRosterEntries.organizationId),
-    )
-    .leftJoin(
-      organizationBilling,
-      eq(organizationBilling.organizationId, organizations.id),
-    )
-    .where(
-      and(
-        eq(organizationRosterEntries.userId, input.userId),
-        eq(organizationRosterEntries.status, "active"),
-        ne(
-          organizationRosterEntries.organizationId,
-          input.defaultOrganizationId,
-        ),
-      ),
-    )
-    .orderBy(asc(organizations.id));
-
-  const blockingSharedOrganizations: AccountDeletionBlockingOrganizationResponse[] =
-    [];
-  const leavingSharedOrganizationIds: string[] = [];
-  for (const org of sharedOrgs) {
-    const result = await classifySharedOrganization(
-      executor,
-      org,
-      input.userId,
-      input.now,
-    );
-    if (result.kind === "blocking") {
-      blockingSharedOrganizations.push(result.organization);
-    } else {
-      leavingSharedOrganizationIds.push(result.organizationId);
-    }
-  }
-  return { blockingSharedOrganizations, leavingSharedOrganizationIds };
-}
 
 async function inspectPersonalOrganizationBlocker(
   executor: DatabaseSession,
@@ -250,14 +108,16 @@ async function inspectPersonalBilling(
     readonly stripe?: StripeApiDeps | undefined;
   },
 ): Promise<{
-  readonly hasPendingStripeCheckout: boolean;
+  readonly hasRecordedStripeCheckout: boolean;
   readonly hasStripeSeatBinding: boolean;
+  readonly hasUnexpiredStripeCheckout: boolean;
   readonly personalBilling: AccountDeletionPersonalBillingResponse;
   readonly personalBillingStatus: OrganizationBillingStatus | null;
   readonly stripeSnapshot: AccountDeletionStripeSnapshot;
 }> {
   const [row] = await executor
     .select({
+      checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
       checkoutAttemptId: organizationBilling.checkoutAttemptId,
       currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
       provider: organizationBilling.provider,
@@ -303,11 +163,18 @@ async function inspectPersonalBilling(
       : null);
   const stripeSubscriptionId = stripeSeatRow?.subscriptionId ?? null;
   const checkoutAttemptId = row?.checkoutAttemptId ?? null;
+  const checkoutAttemptExpiresAt = row?.checkoutAttemptExpiresAt ?? null;
+  const hasUnexpiredStripeCheckout = isUnexpiredCheckoutAttempt(
+    checkoutAttemptId,
+    checkoutAttemptExpiresAt,
+    input.now,
+  );
 
   return {
-    hasPendingStripeCheckout: checkoutAttemptId !== null,
+    hasRecordedStripeCheckout: checkoutAttemptId !== null,
     hasStripeSeatBinding:
       hasStripeBindingIdentity(stripeSeatRow) || stripeCustomerId !== null,
+    hasUnexpiredStripeCheckout,
     personalBilling: {
       canCancelDirectly: ownership.canCancelDirectly,
       currentPeriodEndsAt: row?.currentPeriodEndsAt?.toISOString() ?? null,
@@ -419,8 +286,9 @@ export async function evaluateAccountDeletionPreflight(
 
   return {
     deletedAt: user.deletedAt,
-    hasPendingStripeCheckout: personalBillingInfo.hasPendingStripeCheckout,
+    hasRecordedStripeCheckout: personalBillingInfo.hasRecordedStripeCheckout,
     hasStripeSeatBinding: personalBillingInfo.hasStripeSeatBinding,
+    hasUnexpiredStripeCheckout: personalBillingInfo.hasUnexpiredStripeCheckout,
     personalBillingStatus: personalBillingInfo.personalBillingStatus,
     status: {
       blockingSharedOrganizations,

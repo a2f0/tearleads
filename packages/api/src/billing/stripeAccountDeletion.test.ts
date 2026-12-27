@@ -268,3 +268,39 @@ test("cancelDirectStoredSubscription handles live cancellation, already-canceled
     verifiedTerminal: false,
   });
 });
+
+test("fails closed with 502 when a live subscription on the customer has missing or empty orgId metadata", async () => {
+  await expect(
+    runRetire({
+      "GET /v1/checkout/sessions": { body: { data: [], has_more: false } },
+      "GET /v1/subscriptions": {
+        body: {
+          data: [
+            {
+              id: "sub_missing_org_id",
+              metadata: {},
+              status: "active",
+            },
+          ],
+          has_more: false,
+        },
+      },
+    }),
+  ).rejects.toThrow(StripeApiError);
+
+  await expect(
+    cancelDirectStoredSubscription(
+      { organizationId: ORG_ID, subscriptionId: "sub_empty_org_id" },
+      stripeDeps({
+        "GET /v1/subscriptions/sub_empty_org_id": {
+          body: {
+            customer: CUSTOMER_ID,
+            id: "sub_empty_org_id",
+            metadata: { orgId: "" },
+            status: "active",
+          },
+        },
+      }),
+    ),
+  ).rejects.toThrow(StripeApiError);
+});

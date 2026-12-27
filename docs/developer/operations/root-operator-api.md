@@ -11,8 +11,8 @@ the client.
 
 | Capability | Route |
 | --- | --- |
-| List platform identities (newest first, cursor paged; optional filters: `fingerprint`, the first 8–64 lowercase hex characters of a signing key fingerprint, exact `userId`, and `rootOnly`) | `GET /root/identities` |
-| Get one identity with its last activity, live sessions, and device chain size (states, compact JSON bytes, active and removed devices, key epoch) | `GET /root/identities/:userId` |
+| List platform identities (newest first, cursor paged; optional filters: `fingerprint`, the first 8–64 lowercase hex characters of a signing key fingerprint, exact `userId`, and `rootOnly`; each summary includes `suspendedAt` and `deletedAt`) | `GET /root/identities` |
+| Get one identity with its last activity, `suspendedAt`, `deletedAt`, live sessions, and device chain size (states, compact JSON bytes, active and removed devices, key epoch) | `GET /root/identities/:userId` |
 | List an identity's organizations with roster status, sync pause, seat holding, and billing standing | `GET /root/identities/:userId/organizations` |
 | Page platform organizations newest first, optionally narrowed to one exact organization ID (names are encrypted, so there is no name search) | `GET /root/organizations` |
 | Read an organization's group bindings, roster and open-seat counts, persisted billing (including purge progress), Stripe binding and latest 50 billing events | `GET /root/organizations/:organizationId` |
@@ -27,8 +27,8 @@ the client.
 | Read one run with each step's status, duration, counts, and error, and the console output its steps wrote | `GET /root/jobs/:jobId/runs/:runId` |
 | Page pending blob deletion lifecycle metadata across organizations, ordered by blob ID (optional filters: `cursor`, `limit` default 50 / max 100, and exact `organizationId`) | `GET /root/blobs/pending-deletion` |
 | Page recorded operator actions newest first, optionally only those involving one identity or organization (`subjectId`); each page also names the designated operator organization (`operatorOrganizationId`) | `GET /root/audit-events` |
-| Suspend a non-root identity: refuse its sign-in and revoke every live session (409 for an administrator of the operator organization) | `PUT /root/identities/:userId/suspension` |
-| Lift a suspension so the identity's devices can sign in again | `DELETE /root/identities/:userId/suspension` |
+| Suspend a non-root, non-deleted identity: refuse its sign-in and revoke every live session (409 for an administrator of the operator organization or a deleted identity) | `PUT /root/identities/:userId/suspension` |
+| Lift a suspension so the identity's devices can sign in again (409 for a deleted identity) | `DELETE /root/identities/:userId/suspension` |
 
 ## Scheduled jobs
 
@@ -138,6 +138,11 @@ administrators of the replaced one, and the reverse), with no actor. Group
 commits and designations both lock the organization's read-model head before
 reading its Admins, so neither misses the other's changes.
 
+Self-service account deletion (`DELETE /auth/account`) also appends an
+`auth.account.delete` row to `root_audit_events` inside the tombstoning
+transaction, recording the deleted user as both actor and target, their
+personal organization as `targetOrganizationId`, and the request IP.
+
 ## Account suspension
 
 Suspension sets `users.suspended_at`, then revokes the identity's live
@@ -153,3 +158,13 @@ session the sweep missed is refused within one activity interval. A failed
 check fails the request rather than admitting it. Websocket ticket upgrades
 and session liveness rechecks read the same flag, so a missed session's
 sockets close on their next check.
+
+## Account deletion
+
+Self-service account deletion permanently tombstones the user by setting
+`users.deleted_at` (surfaced as `deletedAt` on `RootIdentitySummary`), revoking
+every live session, and scheduling immediate purge of the personal organization.
+Both `PUT /root/identities/:userId/suspension` and
+`DELETE /root/identities/:userId/suspension` refuse deleted identities with
+`409`, and `POST /auth/verify` refuses a deleted identity's valid signature
+with `403` and code `account_deleted`, which clients treat as terminal.

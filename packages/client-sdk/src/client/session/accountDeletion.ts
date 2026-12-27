@@ -124,7 +124,13 @@ export function getAccountDeletionStatus(
   return tearleads.session.getAccountDeletionStatus();
 }
 
-/** Permanently deletes the signed-in user's account and clears local auth. */
+/**
+ * Permanently deletes the signed-in user's account and clears local auth.
+ *
+ * Engine-backed hosts should use `deleteAccount` from
+ * `@tearleads/client-sdk/engine-workflows` with `options.client` so the Rust
+ * engine sync session is also stopped cleanly.
+ */
 export function deleteAccount(
   tearleads: AccountDeletionSessionFacade,
   input?: DeleteAccountInput,

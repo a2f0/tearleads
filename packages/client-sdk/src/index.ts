@@ -18,6 +18,7 @@ export {
 } from "@tearleads/validators/legalTerms";
 export {
   AccountDeletionRequestError,
+  type AccountDeletionStatus,
   type ApproveDevicePairingOutcome,
   type AttachmentThumbnail,
   type BlobInfo,
@@ -71,6 +72,8 @@ export {
   type DatabaseSnapshot,
   type DatabaseStatus,
   DEFAULT_DOCUMENT_ID,
+  type DeleteAccountInput,
+  type DeleteAccountResult,
   type DeviceFirst,
   type DeviceFirstContainerContents,
   type DevicePairingCandidate,

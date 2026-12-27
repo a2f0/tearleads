@@ -26,6 +26,10 @@ import type {
   ImmutableStripeStoreOrgResolution,
   LockedBillingIdentity,
 } from "./revenuecatStripeResolution";
+import {
+  DELETED_PERSONAL_ORGANIZATION_BILLING_REASON,
+  isDeletedPersonalOrganizationOwner,
+} from "./revenuecatWebhookApplication";
 
 export const SUPERSEDED_STRIPE_EVENT_REASON =
   "Stripe event does not own the current native entitlement";
@@ -295,6 +299,14 @@ export async function resolveRevenueCatIgnoredReason(input: {
     input.transition.kind === "grant" ||
     input.transition.kind === "schedule"
   ) {
+    if (
+      await isDeletedPersonalOrganizationOwner(
+        input.executor,
+        input.organizationId,
+      )
+    ) {
+      return DELETED_PERSONAL_ORGANIZATION_BILLING_REASON;
+    }
     const buyerIgnoredReason = await resolveRevenueCatBuyerIgnoredReason({
       currentProviderCustomerId: input.billing.providerCustomerId,
       currentProviderProductId: input.billing.providerProductId,

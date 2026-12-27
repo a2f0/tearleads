@@ -39,14 +39,14 @@ function throwStripeCancellationFailed(error: unknown): never {
 async function resolveStripeCustomerId(input: {
   readonly customerId: string | null;
   readonly organizationId: string;
-  readonly requiresStripeCheck: boolean;
+  readonly searchForCustomer: boolean;
   readonly stripe: StripeApiDeps;
   readonly userId: string;
 }): Promise<string | null> {
   if (input.customerId) {
     return input.customerId;
   }
-  if (!input.requiresStripeCheck) {
+  if (!input.searchForCustomer) {
     return null;
   }
   return findCustomer(
@@ -57,12 +57,12 @@ async function resolveStripeCustomerId(input: {
 
 function assertStripeCleanupVerified(input: {
   readonly cancelled: boolean;
-  readonly hasPendingStripeCheckout: boolean;
+  readonly hasUnexpiredStripeCheckout: boolean;
   readonly requiresStripeCheck: boolean;
   readonly retiredCustomerObjects: boolean;
   readonly verifiedDirectTerminal: boolean;
 }): void {
-  if (input.hasPendingStripeCheckout && !input.retiredCustomerObjects) {
+  if (input.hasUnexpiredStripeCheckout && !input.retiredCustomerObjects) {
     throw new Error(
       "Pending Stripe checkout could not be resolved on Stripe for retirement",
     );
@@ -81,7 +81,7 @@ function assertStripeCleanupVerified(input: {
 
 async function cancelViaSearchFallback(input: {
   readonly alreadyCancelledSubscriptionIds: Set<string>;
-  readonly hasPendingStripeCheckout: boolean;
+  readonly hasRecordedStripeCheckout: boolean;
   readonly now: Date;
   readonly organizationId: string;
   readonly retiredCustomerObjects: boolean;
@@ -103,7 +103,7 @@ async function cancelViaSearchFallback(input: {
   await cancelSubscriptionAtPeriodEnd(live.subscriptionId, input.stripe);
   input.alreadyCancelledSubscriptionIds.add(live.subscriptionId);
   let retiredCustomerObjects = input.retiredCustomerObjects;
-  if (!retiredCustomerObjects && input.hasPendingStripeCheckout) {
+  if (!retiredCustomerObjects && input.hasRecordedStripeCheckout) {
     await retireCustomerCheckoutsAndCancelOrgSubscriptions(
       {
         alreadyCancelledSubscriptionIds: input.alreadyCancelledSubscriptionIds,
@@ -119,7 +119,8 @@ async function cancelViaSearchFallback(input: {
 }
 
 async function runLiveStripeAccountCleanup(input: {
-  readonly hasPendingStripeCheckout: boolean;
+  readonly hasRecordedStripeCheckout: boolean;
+  readonly hasUnexpiredStripeCheckout: boolean;
   readonly now: Date;
   readonly organizationId: string;
   readonly requiresStripeCheck: boolean;
@@ -156,7 +157,8 @@ async function runLiveStripeAccountCleanup(input: {
   customerId = await resolveStripeCustomerId({
     customerId,
     organizationId: input.organizationId,
-    requiresStripeCheck: input.requiresStripeCheck,
+    searchForCustomer:
+      input.requiresStripeCheck || input.hasRecordedStripeCheckout,
     stripe: input.stripe,
     userId: input.userId,
   });
@@ -179,7 +181,7 @@ async function runLiveStripeAccountCleanup(input: {
   if (!cancelled) {
     const fallback = await cancelViaSearchFallback({
       alreadyCancelledSubscriptionIds,
-      hasPendingStripeCheckout: input.hasPendingStripeCheckout,
+      hasRecordedStripeCheckout: input.hasRecordedStripeCheckout,
       now: input.now,
       organizationId: input.organizationId,
       retiredCustomerObjects,
@@ -189,11 +191,12 @@ async function runLiveStripeAccountCleanup(input: {
     retiredCustomerObjects = fallback.retiredCustomerObjects;
   }
 
-  // 4. Fail closed when local DB expects Stripe checkout/billing state that
-  // neither direct lookup nor eventually-consistent Search could verify.
+  // 4. Fail closed when local DB expects active Stripe checkout/billing state
+  // that neither direct lookup nor Search could verify. An already-expired
+  // checkout with no stored customer/subscription and empty Search resolves.
   assertStripeCleanupVerified({
     cancelled,
-    hasPendingStripeCheckout: input.hasPendingStripeCheckout,
+    hasUnexpiredStripeCheckout: input.hasUnexpiredStripeCheckout,
     requiresStripeCheck: input.requiresStripeCheck,
     retiredCustomerObjects,
     verifiedDirectTerminal,
@@ -206,13 +209,14 @@ async function runLiveStripeAccountCleanup(input: {
  * Retires open Stripe checkouts and cancels any live Stripe subscription on the
  * user's personal organization BEFORE opening the tombstoning transaction.
  * Fails closed with `502 stripe_cancellation_failed` on any Stripe outage,
- * unresolvable pending checkout/binding, or missing configuration when Stripe
+ * unresolvable unexpired checkout/binding, or missing configuration when Stripe
  * billing/checkout state may exist.
  */
 export async function cancelPersonalStripeBeforeTombstone(input: {
   readonly deps: PersonalStripeCleanupDeps;
-  readonly hasPendingStripeCheckout: boolean;
+  readonly hasRecordedStripeCheckout: boolean;
   readonly hasStripeSeatBinding: boolean;
+  readonly hasUnexpiredStripeCheckout: boolean;
   readonly now: Date;
   readonly organizationId: string;
   readonly runtime: ApiServiceRuntime;
@@ -222,7 +226,7 @@ export async function cancelPersonalStripeBeforeTombstone(input: {
   const stripe = input.deps.stripe ?? {};
   const requiresStripeCheck =
     input.stripeSnapshot.canCancelDirectly ||
-    input.hasPendingStripeCheckout ||
+    input.hasUnexpiredStripeCheckout ||
     input.hasStripeSeatBinding;
 
   if (input.deps.cancelStripeSubscription) {
@@ -255,7 +259,8 @@ export async function cancelPersonalStripeBeforeTombstone(input: {
 
   try {
     const cancelled = await runLiveStripeAccountCleanup({
-      hasPendingStripeCheckout: input.hasPendingStripeCheckout,
+      hasRecordedStripeCheckout: input.hasRecordedStripeCheckout,
+      hasUnexpiredStripeCheckout: input.hasUnexpiredStripeCheckout,
       now: input.now,
       organizationId: input.organizationId,
       requiresStripeCheck,

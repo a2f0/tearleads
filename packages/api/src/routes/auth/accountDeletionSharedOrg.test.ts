@@ -5,17 +5,24 @@ import {
   organizationBilling,
   organizationBillingSeatAssignments,
   organizationBillingSeatEvents,
+  organizationBillingStripeSeats,
   organizationReadModelHeads,
   organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
-import type { DeleteAccountResponse } from "@tearleads/validators/response";
+import {
+  ACCOUNT_DELETE_ERROR_CODES,
+  type DeleteAccountResponse,
+} from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import {
   countOpenBillingSeats,
   createSharedOrganizationForAccountDeletion,
+  fetchDeletionStatus,
+  readUserDeletedAt,
   seedMultipartBlobStage,
+  seedPendingStripeCheckoutAttempt,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
 import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
@@ -172,4 +179,73 @@ test("non-blocking shared org member deletion disables roster, advances director
 
   expect(await countOpenBillingSeats(sharedOrgId, member.userId)).toBe(0);
   expect(await countOpenBillingSeats(sharedOrgId, secondMember.userId)).toBe(1);
+});
+
+async function expectSoleAdminSharedOrgBlocked(
+  user: ReturnType<typeof createTestUser>,
+  organizationId: string,
+): Promise<void> {
+  const status = await fetchDeletionStatus(user.token);
+  expect(status.canDelete).toBe(false);
+  expect(status.blockingSharedOrganizations).toEqual([
+    {
+      hasActiveBilling: true,
+      memberCount: 1,
+      organizationId,
+    },
+  ]);
+  const refused = await submitDeleteAccount(user.token, {});
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({
+    code: ACCOUNT_DELETE_ERROR_CODES.soleAdminSharedOrganization,
+    organizationIds: [organizationId],
+  });
+  expect(await readUserDeletedAt(user.userId)).toBeNull();
+}
+
+test("blocks sole-member shared org with an unexpired Stripe checkout or live Stripe seat binding", async () => {
+  // (a) status = "local" with an unexpired checkoutAttemptId -> blocked 409.
+  const checkoutAdmin = createTestUser();
+  await registerAndAuthenticateWithOrganization(checkoutAdmin);
+  const checkoutSharedOrgId =
+    await createSharedOrganizationForAccountDeletion(checkoutAdmin);
+  await seedPendingStripeCheckoutAttempt({
+    attemptId: "att_shared_unsettled",
+    organizationId: checkoutSharedOrgId,
+    userId: checkoutAdmin.userId,
+  });
+  await db
+    .update(organizationBilling)
+    .set({ status: "local" })
+    .where(eq(organizationBilling.organizationId, checkoutSharedOrgId));
+  await expectSoleAdminSharedOrgBlocked(checkoutAdmin, checkoutSharedOrgId);
+
+  // (b) status = "disabled" with a live Stripe seat binding -> blocked 409.
+  const bindingAdmin = createTestUser();
+  await registerAndAuthenticateWithOrganization(bindingAdmin);
+  const bindingSharedOrgId =
+    await createSharedOrganizationForAccountDeletion(bindingAdmin);
+  await db
+    .update(organizationBilling)
+    .set({ status: "disabled" })
+    .where(eq(organizationBilling.organizationId, bindingSharedOrgId));
+  await db
+    .insert(organizationBillingStripeSeats)
+    .values({
+      customerId: "cus_shared_live",
+      organizationId: bindingSharedOrgId,
+      priceId: "price_team_5",
+      subscriptionId: "sub_shared_live",
+      subscriptionItemId: "si_shared_live",
+    })
+    .onConflictDoUpdate({
+      set: {
+        customerId: "cus_shared_live",
+        priceId: "price_team_5",
+        subscriptionId: "sub_shared_live",
+        subscriptionItemId: "si_shared_live",
+      },
+      target: organizationBillingStripeSeats.organizationId,
+    });
+  await expectSoleAdminSharedOrgBlocked(bindingAdmin, bindingSharedOrgId);
 });

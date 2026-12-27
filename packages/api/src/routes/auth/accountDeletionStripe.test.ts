@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import { organizationBilling } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
+import { eq } from "drizzle-orm";
 import {
   createStripeAccountDeletionRoute,
   expectStripeOutageFailsClosed,
@@ -14,6 +17,8 @@ import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/r
 import { destroyUserSession, listUserSessions } from "../../middleware/session";
 import { deleteAccount } from "../../services/auth/accountDeletion";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
+import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecatWebhook";
+import { DELETED_PERSONAL_ORGANIZATION_BILLING_REASON } from "../../workflows/billing/revenuecatWebhookApplication";
 
 test("retires open Stripe checkout and cancels pre-webhook live subscription before tombstoning, failing closed on Stripe outage or unconfigured Stripe", async () => {
   const user = createTestUser();
@@ -276,6 +281,90 @@ test("uses direct subscription/customer lookups when Stripe Search returns empty
     code: ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
   });
   expect(await readUserDeletedAt(unresolvedUser.userId)).toBeNull();
+
+  // (c) Expired checkoutAttemptId with no persisted customer/subscription and
+  // empty Stripe Search resolves cleanly (200) instead of bricking deletion.
+  const expiredCheckoutUser = createTestUser();
+  const expiredCheckoutOrgId =
+    await registerAndAuthenticateWithOrganization(expiredCheckoutUser);
+  const past = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  await seedPendingStripeCheckoutAttempt({
+    attemptId: "att_long_expired",
+    now: past,
+    organizationId: expiredCheckoutOrgId,
+    userId: expiredCheckoutUser.userId,
+  });
+  const expiredRes = await submitDeleteAccount(
+    expiredCheckoutUser.token,
+    {},
+    emptySearchApp,
+  );
+  expect(expiredRes.status).toBe(200);
+  expect(await expiredRes.json()).toMatchObject({
+    deleted: true,
+    stripeSubscriptionCancelled: false,
+  });
+  expect(await readUserDeletedAt(expiredCheckoutUser.userId)).not.toBeNull();
+});
+
+test("ignores RevenueCat renewal webhooks for a deleted personal owner between tombstone commit and purge", async () => {
+  const user = createTestUser();
+  const personalOrgId = await registerAndAuthenticateWithOrganization(user);
+  const now = new Date();
+
+  await deleteAccount(
+    getDefaultApiServiceRuntime(),
+    { destroyUserSession, listUserSessions },
+    { sourceIpAddress: null, userId: user.userId },
+    {},
+    {
+      now: () => now,
+      // Hold purge so personal org sits in disabled + purgeAfter=now.
+      runOrganizationPurgeMaintenance: async () => ({
+        claimed: 0,
+        failed: 0,
+        purged: 0,
+        scanned: 0,
+        skipped: 1,
+      }),
+    },
+  );
+
+  const outcome = await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: user.userId,
+      entitlement_ids: ["sync"],
+      environment: "PRODUCTION",
+      event_timestamp_ms: now.getTime() + 1_000,
+      expiration_at_ms: now.getTime() + 30 * 24 * 60 * 60 * 1000,
+      id: `evt_rc_deleted_${crypto.randomUUID()}`,
+      original_transaction_id: `tx_${crypto.randomUUID()}`,
+      product_id: "sync_solo_monthly",
+      purchased_at_ms: now.getTime() + 1_000,
+      store: "APP_STORE",
+      subscriber_attributes: {
+        orgId: { value: personalOrgId },
+      },
+      transaction_id: `tx_${crypto.randomUUID()}`,
+      type: "RENEWAL",
+    },
+    new Date(now.getTime() + 2_000),
+  );
+
+  expect(outcome).toEqual({
+    reason: DELETED_PERSONAL_ORGANIZATION_BILLING_REASON,
+    status: "ignored",
+  });
+  const [billing] = await db
+    .select({
+      purgeAfter: organizationBilling.purgeAfter,
+      status: organizationBilling.status,
+    })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, personalOrgId));
+  expect(billing?.status).toBe("disabled");
+  expect(billing?.purgeAfter).not.toBeNull();
 });
 
 test("sweeps all user sessions immediately after tombstone commit before running personal org purge", async () => {

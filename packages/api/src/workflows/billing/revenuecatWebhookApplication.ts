@@ -4,6 +4,7 @@ import {
   organizationBillingSeatAssignments,
   organizationBillingSeatEvents,
   organizationBillingStripeSeats,
+  users,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { and, eq, inArray, isNull } from "drizzle-orm";
@@ -107,6 +108,21 @@ async function releaseRevokedOrganizationSeats(input: {
   }
 }
 
+export const DELETED_PERSONAL_ORGANIZATION_BILLING_REASON =
+  "Personal organization owner account was deleted";
+
+export async function isDeletedPersonalOrganizationOwner(
+  executor: DatabaseSession,
+  organizationId: string,
+): Promise<boolean> {
+  const [owner] = await executor
+    .select({ deletedAt: users.deletedAt })
+    .from(users)
+    .where(eq(users.defaultOrganizationId, organizationId))
+    .limit(1);
+  return owner?.deletedAt !== null && owner?.deletedAt !== undefined;
+}
+
 export async function applyRevenueCatTransition(input: {
   readonly event: RevenueCatWebhookEvent;
   readonly executor: DatabaseSession;
@@ -117,6 +133,19 @@ export async function applyRevenueCatTransition(input: {
   readonly skipStripeSeatSync: boolean;
   readonly transition: AppliedRevenueCatTransition;
 }): Promise<RevenueCatWebhookOutcome> {
+  if (
+    (input.transition.kind === "grant" ||
+      input.transition.kind === "schedule") &&
+    (await isDeletedPersonalOrganizationOwner(
+      input.executor,
+      input.organizationId,
+    ))
+  ) {
+    return {
+      status: "ignored",
+      reason: DELETED_PERSONAL_ORGANIZATION_BILLING_REASON,
+    };
+  }
   // PRODUCT_CHANGE is an accepted pending-state marker, not an effective
   // entitlement mutation. Its durable audit row drives the billing read model;
   // only the later effective store event may alter capacity or paid dates.

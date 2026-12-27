@@ -238,6 +238,9 @@ export type {
 } from "./securityIncidents";
 export {
   AccountDeletionRequestError,
+  type AccountDeletionStatus,
+  type DeleteAccountInput,
+  type DeleteAccountResult,
   deleteAccount,
   getAccountDeletionStatus,
 } from "./session/accountDeletion";

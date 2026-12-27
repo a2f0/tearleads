@@ -26,8 +26,9 @@ export interface AccountDeletionStripeSnapshot {
 
 export interface AccountDeletionPreflightState {
   readonly deletedAt: Date | null;
-  readonly hasPendingStripeCheckout: boolean;
+  readonly hasRecordedStripeCheckout: boolean;
   readonly hasStripeSeatBinding: boolean;
+  readonly hasUnexpiredStripeCheckout: boolean;
   readonly personalBillingStatus: OrganizationBillingStatus | null;
   readonly status: AccountDeletionStatusResponse;
   readonly stripeSnapshot: AccountDeletionStripeSnapshot;

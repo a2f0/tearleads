@@ -53,7 +53,7 @@ function assertStripeSnapshotMatchesBeforeCommit(input: {
   const uncheckedStripePresent =
     !input.stripeCheckedBeforeCommit &&
     (input.preflight.status.personalBilling.canCancelDirectly ||
-      input.preflight.hasPendingStripeCheckout ||
+      input.preflight.hasUnexpiredStripeCheckout ||
       input.preflight.hasStripeSeatBinding);
   if (changed || uncheckedStripePresent) {
     throw new AccountDeletionError(

@@ -184,10 +184,13 @@ async function cancelIfLiveForOrganization(input: {
   readonly organizationId: string;
   readonly subscription: ParsedSubscriptionItem;
 }): Promise<boolean> {
-  if (
-    input.subscription.metadata?.orgId !== input.organizationId ||
-    !LIVE_SUBSCRIPTION_STATUSES.has(input.subscription.status)
-  ) {
+  if (!LIVE_SUBSCRIPTION_STATUSES.has(input.subscription.status)) {
+    return false;
+  }
+  if (!input.subscription.metadata?.orgId) {
+    throw new StripeApiError("live subscription missing orgId metadata", 502);
+  }
+  if (input.subscription.metadata.orgId !== input.organizationId) {
     return false;
   }
   if (!input.cancelledSubscriptionIds.has(input.subscription.id)) {
