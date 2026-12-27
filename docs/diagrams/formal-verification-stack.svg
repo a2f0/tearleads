@@ -41,7 +41,7 @@
   <text x="28" y="66" class="name">1 · Bounded protocol state machines — TLA+ / TLC (formal/tla/)</text>
   <text x="28" y="85" class="meta">Exhaustive finite-bound safety &amp; liveness: sync, keying, trust, attachments, realtime</text>
   <text x="28" y="103" class="meta">Single-rule negative controls, lint:formal-maps, RestartProbeConvergence &amp; NoBrickedDevice</text>
-  <text x="28" y="125" class="klabel">CI: Protocol models (3 TLC shards + negative controls) &amp; Lint (projections, maps, harness)</text>
+  <text x="28" y="125" class="klabel">CI: Protocol models (3 TLC + neg) · Lint (projections) · lint-static (maps, harness)</text>
 
   <path d="M370 144 V160" class="edge" marker-end="url(#formal-verification-stack-arrow)"/>
 
