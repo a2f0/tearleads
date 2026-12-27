@@ -69,9 +69,10 @@ cryptographic verification, database constraints, or integration tests.
 
 TLA+ models, negative controls, projections, and harness fixtures use the
 mise-pinned Java 25 LTS and TLA+ tools; CI runs the pure TLC passes in
-`Protocol models (...)` (setting `CI_DEFER_PROTOCOL_MODELS=1` on `Lint`) and
-runs projections, `lint:formal-maps`, `test:protocol-models`, and
-`test:protocol-conformance` (which needs no Java or TLC) in `Lint`:
+`Protocol models (...)` (setting `CI_DEFER_PROTOCOL_MODELS=1` on `Lint` and
+`lint-static`), runs `lint:formal-maps` and `test:protocol-models` in
+`lint-static`, and runs projections and `test:protocol-conformance` (which
+needs no Java or TLC) in `Lint`:
 
 ```sh
 mise install java github:tlaplus/tlaplus

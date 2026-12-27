@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # The check list behind check:fast, which CI splits across Lint (workspace) and
-# Lint (static suites). The caller sources stepTimings.sh and starts its timer
+# lint-static (static). The caller sources stepTimings.sh and starts its timer
 # so each check keeps its own row in the timing summary. The push gate runs a
 # static subset, declared in agent-tool.json's pushGate section.
 

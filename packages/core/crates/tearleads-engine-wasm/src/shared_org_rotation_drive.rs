@@ -20,10 +20,11 @@ use crate::commands_remote_auth_parse::OwnedDeviceActor;
 use crate::commands_remote_org_admission::FlushPersonalOrgRotationSpec;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::enrollment_retry::EnrollmentRetry;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
-use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
 use crate::session_renewal::started_workflow_id;
 use crate::session_state::InstalledBlobEncryption;
+use crate::sync_http_slots::BusySlot;
 use crate::sync_runtime::WasmSyncRuntime;
 
 fn parse_refusals(organization_id: &str, data: &Value) -> Vec<GroupKeyRefusalRecord> {
@@ -114,6 +115,7 @@ impl WasmSyncRuntime {
     /// Whether sync has nothing queued or in flight that a shared-org look would hold up.
     pub(crate) fn is_shared_rotation_quiet(&self, now_ms: u64) -> bool {
         self.admits_background(BackgroundPass::Other, None, now_ms)
+            && !self.driver.is_http_in_flight()
             && self.collect_pending_sync_pairs(false).is_empty()
             && self.collect_pending_sync_pairs(true).is_empty()
             && !self.root_listing_refresh.is_refresh_in_progress()
@@ -258,11 +260,17 @@ impl WasmSyncRuntime {
             else {
                 return;
             };
+            let on_busy = if quiet {
+                BusySlot::Defer
+            } else {
+                BusySlot::Drain
+            };
             if !self.start_shared_org_rotation_for_org(
                 host,
                 &user_id,
                 organization_id,
                 now_ms,
+                on_busy,
                 effects,
             ) {
                 return;
@@ -278,6 +286,7 @@ impl WasmSyncRuntime {
         user_id: &str,
         organization_id: String,
         now_ms: u64,
+        on_busy: BusySlot,
         effects: &mut Vec<HostEffect>,
     ) -> bool {
         let (root_signing_public_key, root_recovery_public_key) =
@@ -310,19 +319,15 @@ impl WasmSyncRuntime {
                 include_all_members: true,
             }));
         let policy = spec.operation().policy();
-        if self.admit_foreground(policy, None, false, now_ms).is_err() {
-            return false;
-        }
-        let (start_effects, finished) = self.start_remote_tape(
+        let Some((start_effects, finished)) = self.start_background_exclusive_tape(
             host,
-            RemoteWorkflowStart {
-                spec: RemoteTapeSpec::OrgWorkflow(Box::new(spec)),
-                now_ms,
-                now_iso: format_epoch_ms_iso(now_ms),
-                claim_token_digest: None,
-            },
-            TapeSlot::Exclusive,
-        );
+            RemoteTapeSpec::OrgWorkflow(Box::new(spec)),
+            policy,
+            now_ms,
+            on_busy,
+        ) else {
+            return false;
+        };
         let started = started_workflow_id(&start_effects).filter(|_| finished.is_none());
         effects.extend(start_effects);
         if let Some(workflow_id) = started {

@@ -313,10 +313,10 @@ pass and together grow a directory, such as one under the threshold that both
 add to. Replaying each consecutive pair of the 40 pull requests described
 below as if they were concurrent found no such case. If one reaches `main`,
 record the merged counts with `--apply` in a pull request that names the two
-merges. Until it lands, every pull request's next `Lint` run fails, since CI
-checks the merge with `main`, and so does the push gate of every branch that
-contains the break; a pull request blocked meanwhile records the same counts
-and names the same merges.
+merges. Until it lands, every pull request's next `lint-static` run fails,
+since CI checks the merge with `main`, and so does the push gate of every branch
+that contains the break; a pull request blocked meanwhile records the same
+counts and names the same merges.
 
 A recorded drop is exposed to the same race: if one pull request lowers an
 entry while a concurrent one adds copies within the room its base still had,

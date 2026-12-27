@@ -6,9 +6,10 @@ device's cache or write, and the keying verifiers refuse forged, rolled-back, or
 spliced state while accepting its honest twin. The TLA+ checks, projections,
 formal-map checks, and `test:protocol-conformance` suites run in
 `bun run check:fast` and in [CI](../docs/developer/ci-merge-gate.md), where
-`Lint` sets `CI_DEFER_PROTOCOL_MODELS=1` so the pure TLC passes run in
-`Protocol models (...)` while `Lint` runs projections, maps, and conformance
-tests. `bun run check:protocol-proofs` is excluded from `check:fast` because of
+`Lint` and `lint-static` set `CI_DEFER_PROTOCOL_MODELS=1` so the pure TLC
+passes run in `Protocol models (...)`, `lint-static` runs `lint:formal-maps`
+and `test:protocol-models`, and `Lint` runs projections and conformance tests.
+`bun run check:protocol-proofs` is excluded from `check:fast` because of
 the ~2.8 GB Lean toolchain and runs in CI's conditional `Lean proofs` job when
 [`formal/lean/`](./lean/README.md) or its tooling changes (while the committed
 vector fixtures replay in `Lint` for TypeScript and in `Rust and WASM core`
