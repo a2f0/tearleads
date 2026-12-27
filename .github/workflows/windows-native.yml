@@ -1,0 +1,91 @@
+name: Windows native core
+
+on:
+  workflow_call:
+    inputs:
+      force:
+        description: Execute checks without reading Turbo cache entries
+        type: boolean
+        default: false
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TURBO_FORCE: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
+
+concurrency:
+  group: windows-native-${{ github.run_id }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build Windows native core
+    runs-on: windows-2025
+    timeout-minutes: 25
+
+    steps:
+      - name: Preserve shell script line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+
+      - name: Set up Rust
+        shell: bash
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --no-self-update
+          rustup default 1.99.1
+          echo "RUSTUP_TOOLCHAIN=1.99.1" >> "$GITHUB_ENV"
+          rustc --version
+          cargo --version
+
+      - name: Key the Turbo cache to this runtime
+        shell: bash
+        run: echo "CI_TOOLCHAIN=bun-$(bun --version)-rust-$(rustc --version | awk '{print $2}')-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"
+
+      - name: Serve the Turbo remote cache from the Actions cache
+        uses: rharkor/caching-for-turbo@74fd4fd6e8e7771af315fea79708a924fa9107f5 # v2.5.4
+        with:
+          server-port: 0
+
+      - name: Install dependencies
+        shell: bash
+        run: sh scripts/lib/installDependencies.sh
+
+      - name: Check Turbo build cache
+        id: turbo-cache
+        shell: bash
+        run: |
+          hit="$(env -u TEARLEADS_CORE_USE_PREBUILT_WASM bun scripts/testing/isTurboCacheHit.ts build:native --filter=@tearleads/core)"
+          hit="${hit%$'\r'}"
+          echo "hit=${hit:-false}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Cargo artifacts
+        if: steps.turbo-cache.outputs.hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "packages/core -> target"
+          shared-key: electrobun-windows-native
+          cache-bin: false
+          cache-on-failure: true
+
+      - name: Build native @tearleads/core library
+        shell: bash
+        run: |
+          env -u TEARLEADS_CORE_USE_PREBUILT_WASM bunx --no-install turbo run build:native --filter=@tearleads/core
+          test -s packages/core/pkg/native/tearleads_native.dll
+
+      - name: Upload Windows native @tearleads/core artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tearleads-core-native-windows
+          path: packages/core/pkg/native/tearleads_native.dll
+          if-no-files-found: error
+          retention-days: 1

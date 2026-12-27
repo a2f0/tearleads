@@ -14,7 +14,10 @@ disjoint `pkg/` slices in parallel and fan out through
 [`.github/actions/use-core-wasm`](../../.github/actions/use-core-wasm/) with
 `TEARLEADS_CORE_USE_PREBUILT_WASM=1`), lint, the protocol models, workspace
 builds, TypeScript, package tests, the web build, the web E2E suite, Postgres
-concurrency, and Windows CEF persistence to pass. It also waits for native
+concurrency, and Windows CEF persistence to pass (when `core` changes,
+[`windows-native.yml`](../../.github/workflows/windows-native.yml) builds
+`tearleads_native.dll` on Windows in parallel with `core-wasm` so Windows CEF
+persistence does not compile Rust after `core-wasm`). It also waits for native
 purchase bridge compiles, Lean proofs, Rust/WASM core checks, the core's binding
 and live-API tests, and Terraform checks when their paths change.
 

@@ -28,6 +28,27 @@ function assertCiSuccess(needs: unknown) {
   }
 }
 
+const requiredJobs = [
+  "core-wasm",
+  "lint",
+  "lint-static",
+  "models",
+  "build",
+  "test",
+  "e2e",
+  "postgres-concurrency",
+  "windows",
+] as const;
+
+const conditionalJobOutputs = {
+  "windows-native": "core",
+  core: "core",
+  "core-bindings": "bindings",
+  native: "native",
+  proofs: "proofs",
+  terraform: "terraform",
+} as const;
+
 const successful = () => ({
   changes: {
     result: "success",
@@ -39,43 +60,32 @@ const successful = () => ({
       terraform: "false",
     },
   },
-  "core-wasm": { result: "success" },
-  lint: { result: "success" },
-  "lint-static": { result: "success" },
-  models: { result: "success" },
-  build: { result: "success" },
-  test: { result: "success" },
-  e2e: { result: "success" },
-  "postgres-concurrency": { result: "success" },
-  windows: { result: "success" },
-  core: { result: "skipped" },
-  "core-bindings": { result: "skipped" },
-  native: { result: "skipped" },
-  proofs: { result: "skipped" },
-  terraform: { result: "skipped" },
+  ...Object.fromEntries(
+    requiredJobs.map((job) => [job, { result: "success" }]),
+  ),
+  ...Object.fromEntries(
+    Object.keys(conditionalJobOutputs).map((job) => [
+      job,
+      { result: "skipped" },
+    ]),
+  ),
 });
 
 test("required core, native, Lean proof, and Terraform jobs must succeed, never skip", () => {
-  for (const [job, output = job] of [
-    ["core"],
-    ["core-bindings", "bindings"],
-    ["native"],
-    ["proofs"],
-    ["terraform"],
-  ] as const) {
+  const entries = Object.entries(conditionalJobOutputs);
+  for (const [job, output] of entries) {
     const needs = successful();
     needs.changes.outputs = { ...needs.changes.outputs, [output]: "true" };
-    expect(() => assertCiSuccess(needs)).toThrow(
-      new RegExp(`^${job}: expected (?:success|skipped)[.,]`, "m"),
-    );
+    const passing: Record<string, unknown> = { ...needs };
+    for (const [name, group] of entries) {
+      if (group === output) passing[name] = { result: "success" };
+    }
     expect(() =>
-      assertCiSuccess({
-        ...needs,
-        [job]: { result: "success" },
-      }),
-    ).not.toThrow();
+      assertCiSuccess({ ...passing, [job]: { result: "skipped" } }),
+    ).toThrow(new RegExp(`^${job}: expected (?:success|skipped)[.,]`, "m"));
+    expect(() => assertCiSuccess(passing)).not.toThrow();
     for (const result of ["failure", "cancelled", "pending"]) {
-      expect(() => assertCiSuccess({ ...needs, [job]: { result } })).toThrow(
+      expect(() => assertCiSuccess({ ...passing, [job]: { result } })).toThrow(
         job,
       );
     }
@@ -359,17 +369,16 @@ test("the required gate always evaluates all jobs and platform workflows are cal
   expect(suites?.if).toBeUndefined();
   // The push gate runs no tests, so the browser suite runs only here.
   expect(e2e?.if).toBeUndefined();
-  expect(windows?.if).toBeUndefined();
-  for (const job of [
-    "core-wasm",
-    "core",
-    "core-bindings",
-    "lint-static",
-    "windows",
-    "native",
-    "models",
-    "terraform",
-  ]) {
+  // Windows always runs whenever core-wasm succeeds, whether the parallel
+  // windows-native prebuild ran or was skipped on non-core changes.
+  expect(windows?.if).toBe(
+    "!cancelled() && needs.core-wasm.result == 'success' && (needs.windows-native.result == 'success' || needs.windows-native.result == 'skipped')",
+  );
+  const platformWorkflows =
+    "core-wasm core core-bindings lint-static windows-native windows native models terraform".split(
+      " ",
+    );
+  for (const job of platformWorkflows) {
     const path = ci.jobs[job]?.uses;
     expect(path).toBeDefined();
     const platform = Bun.YAML.parse(
