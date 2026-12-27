@@ -14,6 +14,7 @@ import {
   setupRestoredDekRotation,
   setupRestoredDekRotationWithPeer,
 } from "../harness/restoreRotation";
+import { rotateDiscoveryCursorKey } from "../harness/serverFaults";
 import {
   incidentCodes,
   refusalCodes,
@@ -21,54 +22,133 @@ import {
 } from "../harness/sharedFolder";
 
 let world: World | null = null;
-afterEach(() => {
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    await cleanups.pop()?.();
+  }
   world?.dispose();
   world = null;
 });
 
-// A restore drops an edit the API had committed. The API refuses the writer's
-// next edit for depending on operations it no longer holds, and the writer
-// sends them again with it, so every device converges on both edits.
+// A restore drops an edit. Editing an already-open store without pulling
+// hits `document_sync_dependency_uncommitted`, relays the lost ops, and converges.
 test("a writer sends a restore-lost edit again with its next edit", async () => {
   world = await World.create();
   const { alice, bob, document, aliceDevice } = await sharedFolder(world);
   const backup = await snapshotDatabase();
-  await world.editDocument(alice, document, "seed\nlost\n");
+  const store = await readDocument(aliceDevice, world.documentRef(document));
+  if (!store) throw aliceDevice.failure("cannot open document");
+  await store.setText("seed\nlost\n");
+  await aliceDevice.idle();
   await restoreDatabase(backup);
 
   const fresh = await world.newDevice(bob);
   expect(await readText(fresh, world.documentRef(document))).toBe("seed\n");
 
-  await world.editDocument(alice, document, "seed\nlost\nafter\n");
+  await store.setText("seed\nlost\nafter\n");
+  await aliceDevice.idle();
   expect(refusalCodes(aliceDevice)).toContain(
     "document_sync_dependency_uncommitted",
   );
-  await world.newDevice(alice);
-  await expectAccess(world, document);
+  const freshAlice = await world.newDevice(alice);
+  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+    "seed\nlost\nafter\n",
+  );
+  expect(await readText(fresh, world.documentRef(document))).toBe(
+    "seed\nlost\nafter\n",
+  );
   expectNoSecurityIncidents(world);
 }, 120_000);
 
-// Gap (#3625): a restore-lost edit is the writer's alone to send again. A
-// restart does not send it, and another writer whose device read it cannot
-// write until the original writer edits: the API refuses to let Bob extend
-// Alice's operations. If Alice's device is gone, Bob never writes again.
-test("gap (#3625): a restore-lost edit blocks other writers until its writer edits again", async () => {
-  world = await World.create();
-  const { alice, bob, document, bobDevice } = await sharedFolder(world, {
-    persistentAlice: true,
-  });
+async function setupRestoredLostEdit(
+  currentWorld: World,
+  options: {
+    readonly bobReadsBeforeRestore?: boolean;
+    readonly aliceOfflineBeforeRestore?: boolean;
+  } = {},
+) {
+  const shared = await sharedFolder(currentWorld, { persistentAlice: true });
   const backup = await snapshotDatabase();
-  await world.editDocument(alice, document, "seed\nlost\n");
-  expect(await readText(bobDevice, world.documentRef(document))).toBe(
+  await currentWorld.editDocument(
+    shared.alice,
+    shared.document,
     "seed\nlost\n",
   );
+  if (options.bobReadsBeforeRestore) {
+    expect(
+      await readText(
+        shared.bobDevice,
+        currentWorld.documentRef(shared.document),
+      ),
+    ).toBe("seed\nlost\n");
+  }
+  if (options.aliceOfflineBeforeRestore) {
+    shared.aliceDevice.setOnline(false);
+  }
   await restoreDatabase(backup);
+  return shared;
+}
 
+// Syncing on a restarted writer detects the update-log regression, inspects
+// the server frontier, and auto-relays missing own-peer ops without editing.
+test("a restarted writer automatically relays restore-lost edits on sync and unblocks collaborators", async () => {
+  world = await World.create();
+  const { alice, bob, document, bobDevice } = await setupRestoredLostEdit(
+    world,
+    { bobReadsBeforeRestore: true },
+  );
+
+  // Syncing the document after restart automatically relays Alice's lost edit
+  // without any manual edit, so fresh installs and collaborators converge.
   const restarted = await world.restartDevice(alice);
   expect(await readText(restarted, world.documentRef(document))).toBe(
     "seed\nlost\n",
   );
   await restarted.idle();
+  const fresh = await world.newDevice(bob);
+  expect(await readText(fresh, world.documentRef(document))).toBe(
+    "seed\nlost\n",
+  );
+
+  // Bob's follow-up edit succeeds on the first try with zero peer-ownership refusals.
+  await world.editDocument(bob, document, "seed\nlost\nbob\n", bobDevice);
+  expect(refusalCodes(bobDevice)).not.toContain("document_sync_peer_owned");
+  expect(await readText(fresh, world.documentRef(document))).toBe(
+    "seed\nlost\nbob\n",
+  );
+  expect(await readText(restarted, world.documentRef(document))).toBe(
+    "seed\nlost\nbob\n",
+  );
+  expectNoSecurityIncidents(world);
+}, 120_000);
+
+// Rotating `drizzle.discovery_cursor_key` lets background startup discovery
+// detect the regressed update count and relay lost edits without opening the note.
+test("discovery cursor rotation lets a restarted writer relay lost edits during background sync", async () => {
+  world = await World.create();
+  const { alice, bob, document } = await setupRestoredLostEdit(world);
+  cleanups.push(await rotateDiscoveryCursorKey());
+
+  const restarted = await world.restartDevice(alice);
+  await restarted.idle();
+  const fresh = await world.newDevice(bob);
+  expect(await readText(fresh, world.documentRef(document))).toBe(
+    "seed\nlost\n",
+  );
+  expectNoSecurityIncidents(world);
+}, 120_000);
+
+// While the writer is offline, collaborators hit `document_sync_peer_owned`
+// (`PeerOwnership.tla`), can save a copy safely, and unblock once the writer syncs.
+test("while the original writer is offline, collaborators hit document_sync_peer_owned and can save a copy until the writer syncs", async () => {
+  world = await World.create();
+  const { alice, bob, folder, document, bobDevice } =
+    await setupRestoredLostEdit(world, {
+      aliceOfflineBeforeRestore: true,
+      bobReadsBeforeRestore: true,
+    });
+
   const fresh = await world.newDevice(bob);
   expect(await readText(fresh, world.documentRef(document))).toBe("seed\n");
 
@@ -76,25 +156,30 @@ test("gap (#3625): a restore-lost edit blocks other writers until its writer edi
     world.editDocument(bob, document, "seed\nlost\nbob\n", bobDevice),
   ).rejects.toThrow("Document peer is owned by another user");
   expect(refusalCodes(bobDevice)).toContain("document_sync_peer_owned");
-  expect(await readText(fresh, world.documentRef(document))).toBe("seed\n");
 
-  // Once Alice edits, her lost edit lands and so does Bob's.
-  await world.editDocument(alice, document, "alice\nseed\nlost\n", restarted);
-  await bobDevice.idle();
+  // Safe explicit recovery if Alice's device is permanently gone: save a copy
+  // into a fresh document, which owns a fresh peer and syncs immediately.
+  const copy = await world.createDocument(bob, folder, "seed\nlost\nbob\n");
+  expect(await readText(fresh, world.documentRef(copy))).toBe(
+    "seed\nlost\nbob\n",
+  );
+
+  // If Alice's device instead returns later and syncs (no manual edit needed),
+  // her lost edit relays automatically and Bob's queued edit lands on the original.
+  const restarted = await world.restartDevice(alice);
+  expect(await readText(restarted, world.documentRef(document))).toBe(
+    "seed\nlost\n",
+  );
+  await restarted.idle();
   await readText(bobDevice, world.documentRef(document));
   await bobDevice.idle();
-  const merged = await readText(fresh, world.documentRef(document));
-  expect(merged).toContain("lost");
-  expect(merged).toContain("alice");
-  expect(merged).toContain("bob");
+  expect(await readText(fresh, world.documentRef(document))).toBe(
+    "seed\nlost\nbob\n",
+  );
 }, 120_000);
 
-// When the edit lost to a database restore also rotated the document's
-// content-key epoch (the first write after a revocation), the writer's next
-// edit refreshes its rewound projection, audits the confirmed epoch rewind as
-// a non-blocking `rollback` (`document.content_key_rewind`) incident, re-heals
-// the stale bundle (`epoch 1 -> 2`), relays the lost operations on
-// `document_sync_dependency_uncommitted`, and converges every device.
+// Opening + editing after a restore-dropped DEK rotation audits the rewind,
+// auto-relays lost ops, re-heals epoch 1 -> 2 with zero 400/409s, and converges.
 test("a restore that drops a content-key-rotating edit recovers cleanly and audits the rewind on the writer", async () => {
   world = await World.create();
   const { alice, document, aliceDevice, bobDevice } =
@@ -106,9 +191,7 @@ test("a restore that drops a content-key-rotating edit recovers cleanly and audi
     "seed\nrekeyed lost\nafter restore\n",
   );
   expect(await world.contentKeyEpoch(alice, document)).toBe(2);
-  expect(refusalCodes(aliceDevice)).toContain(
-    "document_sync_dependency_uncommitted",
-  );
+  expect(refusalCodes(aliceDevice)).toEqual([]);
   const sync400s = aliceDevice.transport.history.filter(
     (exchange) =>
       exchange.path === `/documents/${document.documentId}/sync` &&
@@ -345,11 +428,26 @@ test("an offline peer with a cached dropped epoch-2 projection recovers a queued
 // HTTP response is lost before local settlement, the restarted writer accepts
 // its writer-signed epoch-2 replacement bundle on retry and converges cleanly.
 test("a writer recovers without self-lockout when a post-restore heal commits on the server but the response is lost", async () => {
-  world = await World.create();
+  const currentWorld = await World.create();
+  world = currentWorld;
+  const openState: { store: Awaited<ReturnType<typeof readDocument>> } = {
+    store: null,
+  };
   const { alice, document, aliceDevice } = await setupRestoredDekRotation(
-    world,
-    { persistentAlice: true },
+    currentWorld,
+    {
+      beforeRestore: async (s) => {
+        // Open the store BEFORE restore so the subsequent post-restore edit
+        // directly triggers the `1 -> 2'` stale-heal push under our network gate.
+        openState.store = await readDocument(
+          s.aliceDevice,
+          currentWorld.documentRef(s.document),
+        );
+      },
+      persistentAlice: true,
+    },
   );
+  if (!openState.store) throw aliceDevice.failure("cannot open document");
 
   const isHealSync = (req: { method: string; path: string; body: unknown }) =>
     req.method === "POST" &&
@@ -358,14 +456,10 @@ test("a writer recovers without self-lockout when a post-restore heal commits on
     req.body !== null &&
     "contentKeyBundle" in req.body;
 
-  // Open the document first, then gate the stale-heal pushes so the 409 relay
-  // passes through and the committing 200 response is dropped before local ack.
-  const store = await readDocument(aliceDevice, world.documentRef(document));
-  if (!store) throw aliceDevice.failure("cannot open document");
   const firstHeal = aliceDevice.transport.hold("after-response", isHealSync);
   const secondHeal = aliceDevice.transport.hold("after-response", isHealSync);
 
-  await store.setText("seed\nrekeyed lost\nlost ack\n");
+  await openState.store.setText("seed\nrekeyed lost\nlost ack\n");
 
   const ex1 = await firstHeal.wait();
   if (ex1.status === 200) {

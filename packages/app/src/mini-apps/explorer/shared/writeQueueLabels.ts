@@ -132,9 +132,11 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
     "Waiting for its parent folder to sync first.",
   // Covers `document_sync_peer_owned` and `document_sync_dependency_uncommitted`.
   // The advice targets the case users meet: a restore lost another writer's
-  // edit, which only that writer's next edit sends again.
+  // edit, which that writer's device automatically relays on its next sync.
+  // If that device is permanently gone, PeerOwnership.tla forbids extending
+  // another user's peer, so saving a copy into a new document is the safe path.
   writeQueueRefusalPeerOwnershipTerminal:
-    "The server refused this edit because it builds on another writer's changes. It syncs once that writer edits the document again; you can also retry or save a copy.",
+    "The server refused this edit because it builds on another writer's changes. It syncs once that writer's device syncs again; if that device is gone, save a copy.",
   writeQueueRefusalRekeyAttemptsExhausted:
     "Sync could not complete key rotation.",
   writeQueueRefusalRemoteNotFoundUncoded:

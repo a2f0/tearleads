@@ -75,6 +75,7 @@ pub(super) struct PushLoopBudget {
     pub(super) stale_retries: u32,
     pub(super) epoch_ahead_retried: bool,
     pub(super) commitment_refresh_retries: u32,
+    pub(super) lost_ops_reconcile_attempts: u32,
     pub(super) rewind_audit: RewindAuditState,
     pub(super) rebase_retries: u32,
     pub(super) conflict_retries: u32,

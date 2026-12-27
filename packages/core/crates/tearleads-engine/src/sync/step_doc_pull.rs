@@ -13,6 +13,7 @@ use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::held_people::HeldPeople;
+use super::step_doc_finalize::lost_ops::PullRegressionState;
 use super::step_doc_pull_apply::{
     PrimaryBatchOutcome, apply_recovery_frontier_override, build_batch_pull_http_request,
     decode_batch_pull_results,
@@ -82,6 +83,7 @@ pub(super) struct DrainPullPagesStep {
     pub(super) verify: Option<Box<VerifyScratchState>>,
     pub(super) pulled_multiple_pages: bool,
     pub(super) refetched_projection: bool,
+    pub(super) regression: PullRegressionState,
     pub(super) phase: PullPhase,
 }
 
@@ -114,6 +116,7 @@ impl DrainPullPagesStep {
             verify,
             pulled_multiple_pages: false,
             refetched_projection: false,
+            regression: PullRegressionState::default(),
             phase: PullPhase::StartFirstPull { stale_attempt: 0 },
         }
     }
@@ -197,25 +200,16 @@ impl DrainPullPagesStep {
         sent_cursor: Option<String>,
         initial_response: DocumentSyncResponseWire,
     ) -> Self {
-        Self {
-            app_kind,
-            local_id,
-            document_id,
-            doc_projection,
-            extra_pull_targets: Vec::new(),
-            recovery_start_vvs: Vec::new(),
-            verify: None,
-            pulled_multiple_pages: false,
-            refetched_projection: false,
-            phase: PullPhase::PreparePage(Box::new(PullPageContext {
-                base_frontier,
-                sent_cursor,
-                response: initial_response,
-                is_first_page: true,
-                page_count: 0,
-                held: HeldPeople::default(),
-            })),
-        }
+        let mut step = Self::pull_all(app_kind, local_id, document_id, doc_projection);
+        step.phase = PullPhase::PreparePage(Box::new(PullPageContext {
+            base_frontier,
+            sent_cursor,
+            response: initial_response,
+            is_first_page: true,
+            page_count: 0,
+            held: HeldPeople::default(),
+        }));
+        step
     }
 
     #[inline(never)]

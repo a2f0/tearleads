@@ -245,7 +245,7 @@ pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
 
 #[cfg(test)]
 #[path = "step_doc_key_pin_tests.rs"]
-mod tests;
+pub(in crate::sync) mod tests;
 
 #[cfg(test)]
 #[path = "step_doc_key_pin_refetch_tests.rs"]

@@ -91,8 +91,9 @@ describe("resolveDocumentAttentionBanner", () => {
       },
     );
 
-    // The edit lands on its own once the other writer edits again; Retry and
-    // Save a copy stay available meanwhile.
+    // The edit lands on its own once the other writer's device syncs again;
+    // Retry and Save a copy stay available meanwhile (and Save a copy recovers
+    // safely if the original writer's device is permanently gone).
     expect(banner).toMatchObject({
       description: EXPLORER_LABELS.writeQueueRefusalPeerOwnershipTerminal,
       title: "Sync problem",
@@ -102,7 +103,7 @@ describe("resolveDocumentAttentionBanner", () => {
       expect.arrayContaining(["retry-sync", "save-copy"]),
     );
     expect(banner?.description).toContain(
-      "It syncs once that writer edits the document again",
+      "It syncs once that writer's device syncs again",
     );
   });
 

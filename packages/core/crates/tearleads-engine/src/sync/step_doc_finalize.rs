@@ -34,6 +34,9 @@ use super::step_key_logs::KeyLogFetchStep;
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::tail_settlement::compact_deferred_tail_cas;
 
+#[path = "step_doc_lost_ops.rs"]
+pub(super) mod lost_ops;
+
 impl DocumentSyncStepMachine {
     /// Audits each newly arrived live server projection against any persisted
     /// content-key pin, skipping cached projections and deduplicating a rewind
@@ -398,8 +401,16 @@ impl DocumentSyncStepMachine {
                         Ok(None)
                     }
                     PullFinishAction::FinalizeSync => {
+                        if self
+                            .try_start_lost_own_ops_reconcile(deps, sub.regression.is_regressed())?
+                        {
+                            return Ok(None);
+                        }
                         self.finalize_sync(deps)?;
                         Ok(Some(SyncStepProgress::Done(())))
+                    }
+                    PullFinishAction::ReconcileLostOwnOps => {
+                        self.finish_lost_own_ops_reconcile(deps, sub)
                     }
                     PullFinishAction::RecordPeerRefusalAndFail(kind) => {
                         let msg = match kind {
