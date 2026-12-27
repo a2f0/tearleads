@@ -11,8 +11,8 @@ pub(super) mod key_pin;
 use crate::materializer::DocumentMaterializationInput;
 
 use self::key_pin::{
-    persist_content_key_bundle_if_newer, record_content_key_epoch_reuse_incident,
-    resolve_effective_pull_bundle,
+    persist_content_key_bundle_if_newer, reconcile_pending_self_authored_bundle,
+    record_content_key_epoch_reuse_incident, resolve_effective_pull_bundle,
 };
 
 use super::containers::container_roles::{names_another_document, require_signed_name};
@@ -162,6 +162,16 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     )
     .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
     let server_comm = req_field(server_bundle, "contentKeyCommitment", "contentKeyBundle")?;
+    // Keep read-only history verification (`extra_held.is_some()`) free of
+    // SQLite writes while promoting self-authored pending rotations on live sync.
+    if extra_held.is_none() {
+        let _ = reconcile_pending_self_authored_bundle(
+            deps.storage,
+            app_kind,
+            local_id,
+            doc_projection,
+        )?;
+    }
     let (effective_bundle, current_comm, reuse_conflict) = resolve_effective_pull_bundle(
         deps.storage,
         app_kind,
@@ -169,7 +179,7 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
         server_bundle,
         current_epoch,
         server_comm,
-    );
+    )?;
     // Keep read-only history verification (`extra_held.is_some()`) free of
     // SQLite writes while auditing conflicting epoch commitments on live sync.
     if extra_held.is_none()
@@ -225,7 +235,7 @@ pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
         server_bundle,
         state.current_epoch,
         server_comm,
-    );
+    )?;
     state.current_dek = unwrap_document_dek_from_targets(
         document_id,
         state.current_epoch,
@@ -402,7 +412,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     page.held.store_vouched(deps, &vouched)?;
     if !applied.accepted_update_ids.is_empty()
         && let Some(bundle) = doc_projection.get("contentKeyBundle")
-        && persist_content_key_bundle_if_newer(deps.storage, app_kind, local_id, bundle)
+        && persist_content_key_bundle_if_newer(deps.storage, app_kind, local_id, bundle)?
     {
         // Evict any lower-epoch cached projection so an interrupted multi-page
         // pull never leaves an older cached epoch behind the persisted pin.

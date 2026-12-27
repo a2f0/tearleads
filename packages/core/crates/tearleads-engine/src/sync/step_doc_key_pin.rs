@@ -1,7 +1,7 @@
 //! Local content-key bundle pinning and restore/equivocation incident helpers
 //! for document sync (`ContentKeyCommitment.tla` and `#3675` Gap 3).
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_core::canonical::StringMap;
@@ -17,6 +17,12 @@ pub(crate) const DOCUMENT_CONTENT_KEY_EPOCH_OP: &str = "document.content_key_epo
 /// Security-incident operation recorded when the server rewinds a document's
 /// content-key epoch behind an epoch this device already wrote or verified.
 pub(crate) const DOCUMENT_CONTENT_KEY_REWIND_OP: &str = "document.content_key_rewind";
+
+/// Local-only JSON key embedded inside `documents.content_key_bundle` while a
+/// self-authored rotation is in flight at or below the current pinned epoch.
+/// Stripped before any decryption or committed pin overwrite.
+const PENDING_SELF_AUTHORED_FIELD: &str = "_pendingSelfAuthored";
+const MAX_PENDING_SELF_AUTHORED: usize = 4;
 
 /// Conflict detected between a locally pinned content-key bundle and the
 /// server's currently served bundle at the same epoch.
@@ -41,25 +47,64 @@ fn read_bundle_commitment(bundle: &Value) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
-pub(super) fn load_pinned_content_key_bundle<S: StoragePort + ?Sized>(
+fn extract_projection_bundle(doc_projection: &Value) -> Option<(&Value, u32, &str)> {
+    let bundle = doc_projection.get("contentKeyBundle")?;
+    let epoch = read_bundle_epoch_u32(bundle)?;
+    let comm = read_bundle_commitment(bundle)?;
+    Some((bundle, epoch, comm))
+}
+
+fn strip_pending_metadata(mut bundle: Value) -> Value {
+    if let Some(obj) = bundle.as_object_mut() {
+        let _ = obj.remove(PENDING_SELF_AUTHORED_FIELD);
+    }
+    bundle
+}
+
+fn read_pending_self_authored(stored: &Value) -> Vec<(u32, String)> {
+    let Some(items) = stored
+        .get(PENDING_SELF_AUTHORED_FIELD)
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|entry| {
+            let epoch = read_bundle_epoch_u32(entry)?;
+            let comm = read_bundle_commitment(entry)?.to_owned();
+            Some((epoch, comm))
+        })
+        .collect()
+}
+
+fn matches_pending_self_authored(stored: &Value, epoch: u32, commitment: &str) -> bool {
+    read_pending_self_authored(stored)
+        .iter()
+        .any(|(ep, comm)| *ep == epoch && comm == commitment)
+}
+
+pub(in crate::sync) fn load_pinned_content_key_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
-) -> Option<Value> {
-    let res = storage
-        .exec(&SqlQuery {
-            sql: r#"SELECT content_key_bundle FROM "documents" WHERE app_kind = ?1 AND local_id = ?2"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-            ],
-        })
-        .ok()?;
-    let SqlValue::Text(raw) = res.rows.first()?.columns.get("content_key_bundle")? else {
-        return None;
+) -> Result<Option<Value>, SyncError> {
+    let res = storage.exec(&SqlQuery {
+        sql: r#"SELECT content_key_bundle FROM "documents" WHERE app_kind = ?1 AND local_id = ?2"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+        ],
+    })?;
+    let Some(SqlValue::Text(raw)) = res
+        .rows
+        .first()
+        .and_then(|r| r.columns.get("content_key_bundle"))
+    else {
+        return Ok(None);
     };
-    serde_json::from_str::<Value>(raw).ok()
+    Ok(serde_json::from_str::<Value>(raw).ok())
 }
 
 fn write_pinned_content_key_bundle<S: StoragePort + ?Sized>(
@@ -67,58 +112,157 @@ fn write_pinned_content_key_bundle<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
     bundle: &Value,
-) {
-    if let Ok(raw) = serde_json::to_string(bundle) {
-        let _ = storage.exec(&SqlQuery {
-            sql: r#"UPDATE "documents" SET content_key_bundle = ?3 WHERE app_kind = ?1 AND local_id = ?2"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(raw),
-            ],
-        });
-    }
+) -> Result<(), SyncError> {
+    let raw = serde_json::to_string(bundle)
+        .map_err(|err| SyncError::Protocol(format!("serialize content_key_bundle: {err}")))?;
+    let _ = storage.exec(&SqlQuery {
+        sql: r#"UPDATE "documents" SET content_key_bundle = ?3 WHERE app_kind = ?1 AND local_id = ?2"#
+            .to_owned(),
+        bindings: vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(raw),
+        ],
+    })?;
+    Ok(())
 }
 
 /// Persists `bundle` on an accepted remote pull only when it advances strictly
 /// past any locally pinned epoch, never replacing an already-pinned epoch's
 /// commitment. Returns `true` when the local pin advanced.
-pub(super) fn persist_content_key_bundle_if_newer<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn persist_content_key_bundle_if_newer<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
     bundle: &Value,
-) -> bool {
+) -> Result<bool, SyncError> {
     let Some(new_epoch) = read_bundle_epoch_u32(bundle) else {
-        return false;
+        return Ok(false);
     };
-    if let Some(existing) = load_pinned_content_key_bundle(storage, app_kind, local_id)
+    if let Some(existing) = load_pinned_content_key_bundle(storage, app_kind, local_id)?
         && read_bundle_epoch_u32(&existing).is_some_and(|e| e >= new_epoch)
     {
-        return false;
+        return Ok(false);
     }
-    write_pinned_content_key_bundle(storage, app_kind, local_id, bundle);
-    true
+    let clean = strip_pending_metadata(bundle.clone());
+    write_pinned_content_key_bundle(storage, app_kind, local_id, &clean)?;
+    Ok(true)
 }
 
-/// Persists a freshly writer-signed stale-heal bundle once the server commits
+/// Persists a freshly writer-signed rotating bundle once the server commits
 /// it. Unconditionally replaces any prior local pin (even if a restore dropped
-/// two or more rotations, e.g. pin `3` -> healed `2`) because this writer just
-/// authored and committed `bundle` under current container KEKs.
+/// two or more rotations, e.g. pin `3` -> healed `2`) and clears any in-flight
+/// self-authored pending markers.
 pub(in crate::sync) fn persist_healed_content_key_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
     bundle: &Value,
-) {
+) -> Result<(), SyncError> {
     if read_bundle_epoch_u32(bundle).is_none() {
-        return;
+        return Ok(());
     }
-    write_pinned_content_key_bundle(storage, app_kind, local_id, bundle);
+    let clean = strip_pending_metadata(bundle.clone());
+    write_pinned_content_key_bundle(storage, app_kind, local_id, &clean)
 }
 
-/// Refuses to encrypt/push edits under a server bundle whose commitment
+/// Durably records a self-authored rotating bundle's `(epoch, commitment)`
+/// before its HTTP POST leaves the device whenever the rotation is at or below
+/// an existing local pin (for example after a DB restore). If the server
+/// commits the rotation but the response is lost or the process exits before
+/// settlement, retry recognizes the commitment as self-authored instead of
+/// locking out the writer with a false `key_epoch_reuse`.
+pub(in crate::sync) fn record_pending_self_authored_bundle<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    bundle: &Value,
+) -> Result<(), SyncError> {
+    let (Some(pending_epoch), Some(pending_comm)) = (
+        read_bundle_epoch_u32(bundle),
+        read_bundle_commitment(bundle),
+    ) else {
+        return Ok(());
+    };
+    let Some(mut stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)? else {
+        return Ok(());
+    };
+    if read_bundle_epoch_u32(&stored).is_none_or(|pinned_epoch| pinned_epoch < pending_epoch) {
+        return Ok(());
+    }
+    let mut entries = read_pending_self_authored(&stored);
+    entries.retain(|(ep, comm)| !(*ep == pending_epoch && comm == pending_comm));
+    entries.push((pending_epoch, pending_comm.to_owned()));
+    if entries.len() > MAX_PENDING_SELF_AUTHORED {
+        let drop_count = entries.len() - MAX_PENDING_SELF_AUTHORED;
+        entries.drain(0..drop_count);
+    }
+    if let Some(obj) = stored.as_object_mut() {
+        let encoded: Vec<Value> = entries
+            .into_iter()
+            .map(|(epoch, commitment)| {
+                json!({
+                    "contentKeyEpoch": epoch,
+                    "contentKeyCommitment": commitment,
+                })
+            })
+            .collect();
+        obj.insert(
+            PENDING_SELF_AUTHORED_FIELD.to_owned(),
+            Value::Array(encoded),
+        );
+    }
+    write_pinned_content_key_bundle(storage, app_kind, local_id, &stored)
+}
+
+/// Promotes a verified server bundle to the clean committed pin when its
+/// `(epoch, commitment)` matches an in-flight self-authored rotation recorded
+/// before a lost response or crash. Returns `true` when promoted.
+pub(in crate::sync) fn reconcile_pending_self_authored_bundle<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    doc_projection: &Value,
+) -> Result<bool, SyncError> {
+    let Some((server_bundle, server_epoch, server_comm)) =
+        extract_projection_bundle(doc_projection)
+    else {
+        return Ok(false);
+    };
+    let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)? else {
+        return Ok(false);
+    };
+    if !matches_pending_self_authored(&stored, server_epoch, server_comm) {
+        return Ok(false);
+    }
+    persist_healed_content_key_bundle(storage, app_kind, local_id, server_bundle)?;
+    Ok(true)
+}
+
+/// Read-only check reporting whether a cached projection either conflicts with
+/// the locally pinned commitment or falls behind the pinned epoch and therefore
+/// must be re-fetched live from the server before mutating or recording incidents.
+pub(in crate::sync) fn cached_projection_needs_live_pin_check<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    doc_projection: &Value,
+) -> Result<bool, SyncError> {
+    let Some((bundle, epoch, comm)) = extract_projection_bundle(doc_projection) else {
+        return Ok(false);
+    };
+    if let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)?
+        && !matches_pending_self_authored(&stored, epoch, comm)
+        && read_bundle_epoch_u32(&stored).is_some_and(|pinned_epoch| pinned_epoch > epoch)
+    {
+        return Ok(true);
+    }
+    let (_, _, conflict) =
+        resolve_effective_pull_bundle(storage, app_kind, local_id, bundle, epoch, comm)?;
+    Ok(conflict.is_some())
+}
+
+/// Refuses to encrypt, rotate, or push under a server bundle whose commitment
 /// conflicts with a locally pinned key for the same epoch, recording
 /// [`DOCUMENT_CONTENT_KEY_EPOCH_OP`] so edits stay local (`ContentKeyCommitment.tla`).
 pub(in crate::sync) fn assert_push_bundle_matches_pin<S: StoragePort + ?Sized>(
@@ -130,13 +274,11 @@ pub(in crate::sync) fn assert_push_bundle_matches_pin<S: StoragePort + ?Sized>(
     doc_projection: &Value,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let Some(server_bundle) = doc_projection.get("contentKeyBundle") else {
+    if reconcile_pending_self_authored_bundle(storage, app_kind, local_id, doc_projection)? {
         return Ok(());
-    };
-    let (Some(epoch), Some(server_comm)) = (
-        read_bundle_epoch_u32(server_bundle),
-        read_bundle_commitment(server_bundle),
-    ) else {
+    }
+    let Some((server_bundle, epoch, server_comm)) = extract_projection_bundle(doc_projection)
+    else {
         return Ok(());
     };
     let (_, _, conflict) = resolve_effective_pull_bundle(
@@ -146,7 +288,7 @@ pub(in crate::sync) fn assert_push_bundle_matches_pin<S: StoragePort + ?Sized>(
         server_bundle,
         epoch,
         server_comm,
-    );
+    )?;
     if let Some(conflict) = conflict {
         record_content_key_epoch_reuse_incident(
             storage,
@@ -168,7 +310,8 @@ pub(in crate::sync) fn assert_push_bundle_matches_pin<S: StoragePort + ?Sized>(
 
 /// Resolves the pull bundle to decrypt under while preserving any pinned
 /// commitment at `current_epoch` (`ContentKeyCommitment.tla`), returning the
-/// conflict when the server serves a different commitment at the same epoch.
+/// conflict when the server serves a different commitment at the same epoch
+/// that is not a pending self-authored rotation.
 pub(super) fn resolve_effective_pull_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -176,19 +319,23 @@ pub(super) fn resolve_effective_pull_bundle<S: StoragePort + ?Sized>(
     server_bundle: &Value,
     current_epoch: u32,
     server_comm: &str,
-) -> (Value, String, Option<ContentKeyEpochReuseConflict>) {
-    if let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)
-        && read_bundle_epoch_u32(&stored) == Some(current_epoch)
-        && let Some(stored_comm) = read_bundle_commitment(&stored).map(str::to_owned)
-        && stored_comm != server_comm
-    {
-        let conflict = ContentKeyEpochReuseConflict {
-            pinned_commitment: stored_comm.clone(),
-            server_commitment: server_comm.to_owned(),
-        };
-        return (stored, stored_comm, Some(conflict));
+) -> Result<(Value, String, Option<ContentKeyEpochReuseConflict>), SyncError> {
+    if let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)? {
+        if matches_pending_self_authored(&stored, current_epoch, server_comm) {
+            return Ok((server_bundle.clone(), server_comm.to_owned(), None));
+        }
+        if read_bundle_epoch_u32(&stored) == Some(current_epoch)
+            && let Some(stored_comm) = read_bundle_commitment(&stored).map(str::to_owned)
+            && stored_comm != server_comm
+        {
+            let conflict = ContentKeyEpochReuseConflict {
+                pinned_commitment: stored_comm.clone(),
+                server_commitment: server_comm.to_owned(),
+            };
+            return Ok((strip_pending_metadata(stored), stored_comm, Some(conflict)));
+        }
     }
-    (server_bundle.clone(), server_comm.to_owned(), None)
+    Ok((server_bundle.clone(), server_comm.to_owned(), None))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -296,18 +443,18 @@ pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
     document_id: &str,
     doc_projection: &Value,
     now_iso: &str,
-) {
+) -> Result<(), SyncError> {
     let Some(server_epoch) = doc_projection
         .get("contentKeyBundle")
         .and_then(read_bundle_epoch_u32)
     else {
-        return;
+        return Ok(());
     };
-    let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id) else {
-        return;
+    let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)? else {
+        return Ok(());
     };
     let Some(pinned_epoch) = read_bundle_epoch_u32(&stored) else {
-        return;
+        return Ok(());
     };
     if pinned_epoch > server_epoch {
         record_content_key_rewind_incident(
@@ -320,6 +467,7 @@ pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
             now_iso,
         );
     }
+    Ok(())
 }
 
 #[cfg(test)]

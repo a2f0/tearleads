@@ -25,7 +25,8 @@ use super::step_doc::{
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use super::step_doc_pull_dek::key_pin::{
-    audit_pinned_content_key_rewind, persist_healed_content_key_bundle,
+    assert_push_bundle_matches_pin, audit_pinned_content_key_rewind,
+    persist_healed_content_key_bundle, reconcile_pending_self_authored_bundle,
 };
 use super::step_doc_push::{
     PendingPushMeta, PushPassContext, RewindAuditState, build_stale_heal_push_request,
@@ -64,6 +65,12 @@ impl DocumentSyncStepMachine {
             return Ok(false);
         }
         if should_audit_rewind {
+            let _ = reconcile_pending_self_authored_bundle(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                proj,
+            )?;
             audit_pinned_content_key_rewind(
                 deps.storage,
                 deps.env.api_origin,
@@ -72,7 +79,7 @@ impl DocumentSyncStepMachine {
                 &self.document_id,
                 proj,
                 deps.env.now_iso,
-            );
+            )?;
         }
         let ready = ensure_verified_document_placeholder_projection(
             deps.storage,
@@ -158,6 +165,15 @@ impl DocumentSyncStepMachine {
             queued,
             after_409_repair,
         };
+        assert_push_bundle_matches_pin(
+            deps.storage,
+            deps.env.api_origin,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            &proj,
+            deps.env.now_iso,
+        )?;
         if is_content_key_bundle_stale(&proj)? {
             self.enter_stale_heal_push(deps, proj, pass)
         } else {
@@ -281,7 +297,7 @@ impl DocumentSyncStepMachine {
                 &self.app_kind,
                 &self.local_id,
                 &healed.response_bundle,
-            );
+            )?;
             deps.exec.remove_verified_doc_projection(&self.document_id);
             if let Some(proj) = self.doc_projection.as_mut()
                 && let Some(obj) = proj.as_object_mut()

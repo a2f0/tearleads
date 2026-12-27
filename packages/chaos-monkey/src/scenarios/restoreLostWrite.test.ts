@@ -21,6 +21,65 @@ afterEach(() => {
   world = null;
 });
 
+async function setupRestoredDekRotation(
+  currentWorld: World,
+  options: {
+    persistentAlice?: boolean;
+    extraFolder?: boolean;
+    afterEdit?: () => Promise<void>;
+  } = {},
+) {
+  const shared = await sharedFolder(
+    currentWorld,
+    options.persistentAlice !== undefined
+      ? { persistentAlice: options.persistentAlice }
+      : undefined,
+  );
+  const aux = options.extraFolder
+    ? await currentWorld.createFolder(
+        shared.alice,
+        currentWorld.root(shared.alice),
+        "Aux",
+      )
+    : null;
+  if (aux) {
+    await currentWorld.linkDocument(shared.alice, shared.document, aux);
+  }
+  await currentWorld.revoke(shared.alice, shared.folder, shared.bob);
+  const backup = await snapshotDatabase();
+  await currentWorld.editDocument(
+    shared.alice,
+    shared.document,
+    "seed\nrekeyed lost\n",
+  );
+  expect(
+    await currentWorld.contentKeyEpoch(shared.alice, shared.document),
+  ).toBe(2);
+  if (options.afterEdit) {
+    await options.afterEdit();
+  }
+  await restoreDatabase(backup);
+  return shared;
+}
+
+async function expectFreshCopyAndRewindOnly(
+  currentWorld: World,
+  alice: Awaited<ReturnType<typeof sharedFolder>>["alice"],
+  document: Awaited<ReturnType<typeof sharedFolder>>["document"],
+  writer: Awaited<ReturnType<typeof sharedFolder>>["aliceDevice"],
+  expectedText: string,
+) {
+  const freshAlice = await currentWorld.newDevice(alice);
+  expect(await readText(freshAlice, currentWorld.documentRef(document))).toBe(
+    expectedText,
+  );
+  expect(incidentCodes(writer)).toEqual([
+    "rollback document.content_key_rewind",
+  ]);
+  expect(incidentCodes(freshAlice)).toEqual([]);
+  return freshAlice;
+}
+
 // A restore drops an edit the API had committed. The API refuses the writer's
 // next edit for depending on operations it no longer holds, and the writer
 // sends them again with it, so every device converges on both edits.
@@ -92,15 +151,8 @@ test("gap (#3625): a restore-lost edit blocks other writers until its writer edi
 // `document_sync_dependency_uncommitted`, and converges every device.
 test("a restore that drops a content-key-rotating edit recovers cleanly and audits the rewind on the writer", async () => {
   world = await World.create();
-  const { alice, bob, folder, document, aliceDevice, bobDevice } =
-    await sharedFolder(world);
-  await world.revoke(alice, folder, bob);
-  const backup = await snapshotDatabase();
-
-  // First write after revocation rotates the document DEK to epoch 2.
-  await world.editDocument(alice, document, "seed\nrekeyed lost\n");
-  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
-  await restoreDatabase(backup);
+  const { alice, document, aliceDevice, bobDevice } =
+    await setupRestoredDekRotation(world);
 
   await world.editDocument(
     alice,
@@ -177,15 +229,9 @@ test("an already-open document store recovers from a restore-dropped DEK rotatio
 // and converges without tripping a false `key_epoch_reuse` on subsequent pulls.
 test("a restarted writer audits a restore-dropped DEK rotation and converges without self-quarantine", async () => {
   world = await World.create();
-  const { alice, bob, folder, document } = await sharedFolder(world, {
+  const { alice, document } = await setupRestoredDekRotation(world, {
     persistentAlice: true,
   });
-  await world.revoke(alice, folder, bob);
-  const backup = await snapshotDatabase();
-
-  await world.editDocument(alice, document, "seed\nrekeyed lost\n");
-  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
-  await restoreDatabase(backup);
 
   const restarted = await world.restartDevice(alice);
   await world.editDocument(
@@ -196,8 +242,11 @@ test("a restarted writer audits a restore-dropped DEK rotation and converges wit
   );
   expect(await world.contentKeyEpoch(alice, document)).toBe(2);
 
-  const freshAlice = await world.newDevice(alice);
-  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+  const freshAlice = await expectFreshCopyAndRewindOnly(
+    world,
+    alice,
+    document,
+    restarted,
     "seed\nrekeyed lost\nafter restart\n",
   );
   // A follow-up edit from freshAlice under the new epoch-2 key must sync back
@@ -278,4 +327,96 @@ test("a peer that already pulled a restore-dropped epoch-2 edit refuses re-minte
   expect(await readText(freshAlice, world.documentRef(document))).toBe(
     "seed\nrekeyed lost\nafter restore\n",
   );
+}, 120_000);
+
+// If a restore drops a writer's epoch-2 rotation and the writer's next action
+// is an unlink (which rotates `1 -> 2'` via link-set mutation), persisting
+// the newly committed bundle updates the local pin so subsequent edits do not
+// self-quarantine with a false `key_epoch_reuse`.
+test("a restore-dropped DEK rotation followed by an unlink updates the pin and lets subsequent edits converge", async () => {
+  world = await World.create();
+  const { alice, folder, document } = await setupRestoredDekRotation(world, {
+    persistentAlice: true,
+    extraFolder: true,
+  });
+
+  // Restart so the device fetches live epoch 1, then unlink `folder` (`1 -> 2'`).
+  const restarted = await world.restartDevice(alice);
+  await world.unlinkDocument(alice, document, folder);
+  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
+
+  // Follow-up edit under the writer's own unlink-rotated epoch-2 key must land.
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\nafter unlink\n",
+    restarted,
+  );
+  await expectFreshCopyAndRewindOnly(
+    world,
+    alice,
+    document,
+    restarted,
+    "seed\nrekeyed lost\nafter unlink\n",
+  );
+}, 120_000);
+
+// When a post-restore stale-heal push commits `1 -> 2'` on the server but the
+// HTTP response is lost before local settlement, the pre-POST pending
+// self-authored commitment marker lets the restarted writer recognize its own
+// committed `2'` on retry instead of tripping a false `key_epoch_reuse`.
+test("a writer recovers without self-lockout when a post-restore heal commits on the server but the response is lost", async () => {
+  world = await World.create();
+  const { alice, document, aliceDevice } = await setupRestoredDekRotation(
+    world,
+    { persistentAlice: true },
+  );
+
+  const isHealSync = (req: { method: string; path: string; body: unknown }) =>
+    req.method === "POST" &&
+    req.path === `/documents/${document.documentId}/sync` &&
+    typeof req.body === "object" &&
+    req.body !== null &&
+    "contentKeyBundle" in req.body;
+
+  // Open the document first, then gate the stale-heal pushes so the 409 relay
+  // passes through and the committing 200 response is dropped before local ack.
+  const store = await readDocument(aliceDevice, world.documentRef(document));
+  if (!store) throw aliceDevice.failure("cannot open document");
+  const firstHeal = aliceDevice.transport.hold("after-response", isHealSync);
+  const secondHeal = aliceDevice.transport.hold("after-response", isHealSync);
+
+  await store.setText("seed\nrekeyed lost\nlost ack\n");
+
+  const ex1 = await firstHeal.wait();
+  if (ex1.status === 200) {
+    firstHeal.drop();
+    secondHeal.release();
+  } else {
+    firstHeal.release();
+    const ex2 = await secondHeal.wait();
+    expect(ex2.status).toBe(200);
+    secondHeal.drop();
+  }
+
+  // Confirm the server committed epoch 2 even though the client lost the 200.
+  const freshAlice = await world.newDevice(alice);
+  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
+
+  // Restart the writer before any local settlement of the dropped 200; retry
+  // and follow-up edits must converge without self-quarantining.
+  const restarted = await world.restartDevice(alice);
+  await world.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\nlost ack\nrecovered\n",
+    restarted,
+  );
+  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nlost ack\nrecovered\n",
+  );
+  expect(incidentCodes(restarted)).toEqual([
+    "rollback document.content_key_rewind",
+  ]);
+  expect(incidentCodes(freshAlice)).toEqual([]);
 }, 120_000);

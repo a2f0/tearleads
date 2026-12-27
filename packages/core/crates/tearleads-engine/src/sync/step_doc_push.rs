@@ -26,7 +26,9 @@ use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState};
-use super::step_doc_pull_dek::key_pin::assert_push_bundle_matches_pin;
+use super::step_doc_pull_dek::key_pin::{
+    assert_push_bundle_matches_pin, record_pending_self_authored_bundle,
+};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 
 /// Explicit state for auditing server content-key epoch rewinds at most once
@@ -172,7 +174,7 @@ pub(super) fn build_stale_heal_push_request<P: StepPorts>(
     )?;
     let dek = healed.new_dek.clone();
     let epoch = healed.content_key_epoch;
-    encrypt_and_build_push_request(
+    let (req, meta) = encrypt_and_build_push_request(
         deps,
         app_kind,
         local_id,
@@ -185,7 +187,16 @@ pub(super) fn build_stale_heal_push_request<P: StepPorts>(
         epoch,
         Some(healed),
         state.after_409_repair,
-    )
+    )?;
+    if let Some(ref healed) = meta.healed {
+        record_pending_self_authored_bundle(
+            deps.storage,
+            app_kind,
+            local_id,
+            &healed.response_bundle,
+        )?;
+    }
+    Ok((req, meta))
 }
 
 pub(super) struct CheckedCurrentDek {
