@@ -28,6 +28,7 @@ export function cacheFixture() {
       [
         join(root, "node_modules/.bin/turbo"),
         "run",
+        "build:native",
         "test",
         "test:postgres-concurrency",
         "test:windows-ci",

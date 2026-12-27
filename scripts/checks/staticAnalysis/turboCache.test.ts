@@ -12,6 +12,7 @@ const models = "//#check:protocol-models";
 const negative = "//#check:protocol-negative-controls";
 const postgres = "//#test:postgres-concurrency";
 const windows = "//#test:windows-ci";
+const coreNative = "@tearleads/core#build:native";
 const native = [
   "//#test:native-android-ci",
   "app-capacitor#test:native-ios-ci",
@@ -83,7 +84,7 @@ test.each([
   [
     "packages/ui/src/frame.tsx",
     ["app#test", "website#test", windows, android],
-    [postgres, models, ios],
+    [postgres, models, ios, coreNative],
   ],
   [
     "packages/api/src/route.ts",
@@ -93,13 +94,29 @@ test.each([
       "@tearleads/chaos-monkey#test",
       postgres,
     ],
-    [windows, models],
+    [windows, models, coreNative],
   ],
   [
     "packages/client-sdk/src/client.ts",
     ["@tearleads/client-sdk#test", postgres, windows, android],
-    [models, ios],
+    [models, ios, coreNative],
   ],
+  [
+    "packages/core/crates/tearleads-native/src/lib.rs",
+    [coreNative, windows],
+    [models, ios, "website#test"],
+  ],
+  [
+    "packages/core/scripts/buildNative.sh",
+    [coreNative, windows],
+    [models, ios, "website#test"],
+  ],
+  [
+    "packages/core/src/native.test.ts",
+    [windows],
+    [coreNative, "@tearleads/core#build", models, ios, "website#test"],
+  ],
+  ["packages/app/src/index.tsx", [windows], [coreNative, models, postgres]],
   // chaos-monkey runs bob-and-alice's harness from source. bob-and-alice has
   // no build script either, so its harness reaches chaos-monkey through
   // ^build, and its own scenarios do not.
@@ -124,7 +141,13 @@ test.each([
   ].map((path): [string, string[], string[]] => [
     path,
     ["@tearleads/bob-and-alice#test", "@tearleads/chaos-monkey#test"],
-    ["@tearleads/core#build", "@tearleads/api#test", postgres, models],
+    [
+      "@tearleads/core#build",
+      coreNative,
+      "@tearleads/api#test",
+      postgres,
+      models,
+    ],
   ]),
   // Tests are no build or runtime input: dependents keep their passes, while
   // lanes that run the package's own test files still miss.
@@ -189,7 +212,7 @@ test.each([
   ["test/preload.ts", [windows], [models, negative]],
   [
     "mise.lock",
-    [models, negative, android, postgres, "@tearleads/core#build"],
+    [models, negative, android, postgres, "@tearleads/core#build", coreNative],
     [windows, ios],
   ],
   [
@@ -231,7 +254,9 @@ test.each([
 
 test.each([
   ["CI_POSTGRES_IMAGE", [postgres]],
-  ["ImageVersion", [windows, ...native]],
+  ["ImageVersion", [windows, ...native, coreNative]],
+  ["RUSTFLAGS", [coreNative]],
+  ["TEARLEADS_CORE_USE_PREBUILT_WASM", [coreNative]],
   ["DEVELOPER_DIR", [ios]],
   ["TLC_JAVA_RUNTIME", [models, negative]],
   // Shards share every input but the shard, so without it a passing shard's

@@ -39,6 +39,13 @@ test("Linux Docker and Windows Electrobun lanes match the .mise.toml Rust pin an
   );
   expect(dockerfile).toMatch(/^ENV TEARLEADS_CORE_REQUIRE_NATIVE=1$/m);
 
+  const coreManifest = (await Bun.file(
+    `${root}/packages/core/package.json`,
+  ).json()) as { scripts?: Record<string, string> };
+  expect(coreManifest.scripts?.["build:native"]).toBe(
+    "bash ./scripts/buildNative.sh",
+  );
+
   const workflow = Bun.YAML.parse(
     await Bun.file(`${root}/.github/workflows/electrobun-windows.yml`).text(),
   ) as Workflow;
@@ -51,12 +58,26 @@ test("Linux Docker and Windows Electrobun lanes match the .mise.toml Rust pin an
     expect(rustSetup, `${jobName} exports RUSTUP_TOOLCHAIN`).toContain(
       `RUSTUP_TOOLCHAIN=${rustVersion}`,
     );
-    const nativeBuild = steps.find(({ run }) =>
-      run?.includes("packages/core/scripts/buildNative.sh"),
+    const nativeCommand =
+      jobName === "persistence"
+        ? "turbo run build:native --filter=@tearleads/core"
+        : "packages/core/scripts/buildNative.sh";
+    const nativeBuild = steps.find(
+      ({ run }) => run?.includes(nativeCommand) && !run.includes("--dry=json"),
     )?.run;
     expect(nativeBuild, `${jobName} builds tearleads_native.dll`).toBeDefined();
+    expect(
+      nativeBuild,
+      `${jobName} unsets TEARLEADS_CORE_USE_PREBUILT_WASM`,
+    ).toContain("env -u TEARLEADS_CORE_USE_PREBUILT_WASM");
     expect(nativeBuild, `${jobName} requires native library`).toContain(
       "TEARLEADS_CORE_REQUIRE_NATIVE=1",
     );
+    if (jobName === "persistence") {
+      expect(
+        nativeBuild,
+        `${jobName} verifies cached or freshly built tearleads_native.dll`,
+      ).toContain("test -s packages/core/pkg/native/tearleads_native.dll");
+    }
   }
 });

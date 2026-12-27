@@ -23,6 +23,45 @@
         "TEARLEADS_CORE_REQUIRE_NATIVE",
         "TEARLEADS_CORE_USE_PREBUILT_WASM"
       ]
+    },
+    "build:native": {
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!test-timings.json",
+        "$TURBO_ROOT$/.mise.toml",
+        "$TURBO_ROOT$/mise.lock"
+      ],
+      "env": [
+        "ImageOS",
+        "ImageVersion",
+        "RUNNER_ARCH",
+        "RUNNER_OS",
+        "RUSTFLAGS",
+        "TEARLEADS_CORE_OSS",
+        "TEARLEADS_CORE_USE_PREBUILT_WASM"
+      ],
+      "passThroughEnv": [
+        "CARGO_HOME",
+        "CARGO_TARGET_DIR",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+        "VCToolsInstallDir",
+        "VCINSTALLDIR",
+        "VSINSTALLDIR",
+        "VisualStudioVersion",
+        "WindowsSdkDir",
+        "WindowsSDKVersion",
+        "INCLUDE",
+        "LIB",
+        "LIBPATH"
+      ],
+      "outputs": ["pkg/native/**"]
     }
   }
 }

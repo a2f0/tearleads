@@ -68,14 +68,6 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "packages/core -> target"
-          shared-key: electrobun-windows-native
-          cache-bin: false
-          cache-on-failure: true
-
       - name: Key the Turbo cache to this runtime
         shell: bash
         run: echo "CI_TOOLCHAIN=bun-$(bun --version)-rust-$(rustc --version | awk '{print $2}')-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"
@@ -90,17 +82,64 @@ jobs:
         shell: bash
         run: sh scripts/lib/installDependencies.sh
 
+      # Only restore and save the Cargo cache when Turbo will actually compile
+      # Rust; skipping it on a Turbo hit avoids downloading target/ on every
+      # non-Rust PR and prevents saving an empty target/ entry on a cold hit.
+      # When test:windows-ci itself hits, skip restoring the WASM artifact and
+      # building the native library as well.
+      - name: Check Turbo cache
+        id: turbo-cache
+        shell: bash
+        run: |
+          windows_hit="false"
+          native_hit="false"
+          if [ "${TURBO_FORCE:-false}" != "true" ] && [ "${TURBO_FORCE:-false}" != "1" ]; then
+            tmp_json="$(mktemp)"
+            trap 'rm -f "$tmp_json"' EXIT
+            check_hit='
+              const d = JSON.parse(await Bun.stdin.text());
+              const tasks = (Array.isArray(d.tasks) ? d.tasks : [])
+                .filter((t) => t?.command && t.command !== "<NONEXISTENT>");
+              const allHit = tasks.length > 0 && tasks.every((t) => t?.cache?.status === "HIT");
+              process.stdout.write(allHit ? "true" : "false");
+            '
+            if bunx --no-install turbo run test:windows-ci --dry=json > "$tmp_json"; then
+              windows_hit="$(bun -e "$check_hit" < "$tmp_json" || echo "false")"
+              windows_hit="${windows_hit%$'\r'}"
+            fi
+            if [ "$windows_hit" != "true" ]; then
+              if env -u TEARLEADS_CORE_USE_PREBUILT_WASM bunx --no-install turbo run build:native --filter=@tearleads/core --dry=json > "$tmp_json"; then
+                native_hit="$(bun -e "$check_hit" < "$tmp_json" || echo "false")"
+                native_hit="${native_hit%$'\r'}"
+              fi
+            fi
+          fi
+          echo "windows_hit=${windows_hit:-false}" >> "$GITHUB_OUTPUT"
+          echo "native_hit=${native_hit:-false}" >> "$GITHUB_OUTPUT"
+
       - name: Restore @tearleads/core WASM
+        if: steps.turbo-cache.outputs.windows_hit != 'true'
         uses: ./.github/actions/use-core-wasm
         with:
           artifact: ${{ inputs.core_wasm_artifact || 'tearleads-core-wasm' }}
 
+      - name: Cache Cargo artifacts
+        if: steps.turbo-cache.outputs.windows_hit != 'true' && steps.turbo-cache.outputs.native_hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "packages/core -> target"
+          shared-key: electrobun-windows-native
+          cache-bin: false
+          cache-on-failure: true
+
       - name: Build native @tearleads/core library
+        if: steps.turbo-cache.outputs.windows_hit != 'true'
         shell: bash
         run: |
           # Remove the Ubuntu shared library bundled inside tearleads-core-wasm.
           rm -f packages/core/pkg/native/libtearleads_native.so
-          env -u TEARLEADS_CORE_USE_PREBUILT_WASM bash packages/core/scripts/buildNative.sh
+          env -u TEARLEADS_CORE_USE_PREBUILT_WASM bunx --no-install turbo run build:native --filter=@tearleads/core
+          test -s packages/core/pkg/native/tearleads_native.dll
           echo "TEARLEADS_CORE_REQUIRE_NATIVE=1" >> "$GITHUB_ENV"
 
       - name: Build and reopen CEF with a port conflict
