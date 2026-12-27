@@ -63,11 +63,6 @@ impl HeldWrites {
             .then(|| Self::new(HeldKind::Attachments, &op.local_id, &op.document_id))
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_attachments_test(local_id: &str, document_id: &str) -> Self {
-        Self::new(HeldKind::Attachments, local_id, document_id)
-    }
-
     fn new(kind: HeldKind, local_id: &str, document_id: &str) -> Self {
         Self {
             kind,
@@ -255,6 +250,13 @@ impl WasmSyncRuntime {
         None
     }
 
+    pub(crate) fn rearm_attachment_repair_if_needed(&mut self, op: &AttachmentSyncOpState) {
+        if op.machine.needs_repair_retry() {
+            self.engine
+                .mark_attachment_repair_check(op.document_id.clone());
+        }
+    }
+
     fn requeue_interrupted_attachment(&mut self, op: AttachmentSyncOpState) {
         if op.cancelled {
             self.engine.settle_lane(&op.admitted_key, op.admitted_token);
@@ -262,10 +264,7 @@ impl WasmSyncRuntime {
             self.engine
                 .scheduler_mut()
                 .settle_interrupted(&op.admitted_key, op.admitted_token);
-            if op.machine.needs_repair_retry() {
-                self.engine
-                    .mark_attachment_repair_check(op.document_id.clone());
-            }
+            self.rearm_attachment_repair_if_needed(&op);
             self.engine
                 .request_attachment_sync(op.local_id, op.document_id);
         }

@@ -281,6 +281,7 @@ impl WasmSyncRuntime {
                         self.finish_completed_document_sync(host, doc_op, effects);
                     }
                     LiveSyncOp::Attachment(ref mut att_op) => {
+                        self.rearm_attachment_repair_if_needed(att_op);
                         self.note_held_writes(HeldWrites::of_attachments(att_op));
                         let _ = self.record_live_attachment_downloads(host, att_op);
                     }

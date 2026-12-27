@@ -68,10 +68,7 @@ impl WasmSyncRuntime {
                 }
             }
             LiveSyncOp::Attachment(att_op) => {
-                if att_op.machine.needs_repair_retry() {
-                    self.engine
-                        .mark_attachment_repair_check(att_op.document_id.clone());
-                }
+                self.rearm_attachment_repair_if_needed(att_op);
                 if self.record_live_attachment_downloads(host, att_op) {
                     effects.push(live_sync_invalidation_effect());
                 }
