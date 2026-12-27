@@ -5019,6 +5019,10 @@
             "minLength": 1,
             "description": "Expected document KEK target hash."
           },
+          "includeCommittedFrontier": {
+            "type": "boolean",
+            "description": "When true, includes `pullPage.committedVersionVector` aggregated from committed update spans."
+          },
           "localVersionVector": {
             "anyOf": [
               {
@@ -5353,6 +5357,11 @@
       "DocumentSyncPullPageResponse": {
         "type": "object",
         "properties": {
+          "committedVersionVector": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Encoded Loro version vector aggregated from the document's committed update spans on the server; present when requested via `includeCommittedFrontier` or when `processedCursorMissing` is true, omitted otherwise."
+          },
           "hasMore": {
             "type": "boolean",
             "description": "True exactly when `nextCursor` is set."
@@ -5370,11 +5379,15 @@
             ],
             "description": "Opaque cursor for the next page, or null on the last page; it grants nothing, and each page is reauthorized."
           },
+          "processedCursorMissing": {
+            "type": "boolean",
+            "description": "True on the first page when the request named `processedThroughUpdateId` but the server does not hold that update (for example after a point-in-time database restore); omitted otherwise."
+          },
           "throughUpdateCount": {
             "maximum": 1.7976931348623157e+308,
             "minimum": 0,
             "type": "integer",
-            "description": "How many updates the document held through `throughUpdateId`, counting it, the same on every page: 0 exactly when `throughUpdateId` is null. Updates are deleted only with their document, so a later pull never counts fewer; a container listing's `metadataUpdateCount` at or below it was read no later than this pull's bound."
+            "description": "How many updates the document held through `throughUpdateId`, counting it, the same on every page: 0 exactly when `throughUpdateId` is null. Updates are deleted only with their document, so in normal operation a later pull never counts fewer (a decrease indicates a point-in-time database restore); a container listing's `metadataUpdateCount` at or below it was read no later than this pull's bound."
           },
           "throughUpdateId": {
             "anyOf": [
@@ -5573,6 +5586,10 @@
             "type": "string",
             "minLength": 1,
             "description": "The key target hash the client planned against."
+          },
+          "includeCommittedFrontier": {
+            "type": "boolean",
+            "description": "When true, asks the server to include `pullPage.committedVersionVector` (aggregated from committed update spans) so a writer reconciling restore-lost operations can compare its local frontier in one round trip."
           },
           "inlineRekeyCommitId": {
             "maxLength": 64,

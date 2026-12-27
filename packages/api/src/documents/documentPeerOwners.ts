@@ -4,7 +4,11 @@ import {
   documentUpdateSpans,
 } from "@tearleads/api-shared/schema";
 import { compareCanonicalStrings } from "@tearleads/crypto";
-import { decodeVersionVector, listVersionVectorSpans } from "@tearleads/loro";
+import {
+  decodeVersionVector,
+  encodeVersionVectorCounters,
+  listVersionVectorSpans,
+} from "@tearleads/loro";
 import {
   type CommittedDocumentPeer,
   type DocumentPeerDependency,
@@ -89,6 +93,32 @@ async function readCommittedDocumentPeers(
     });
   }
   return peers;
+}
+
+/**
+ * Aggregates the server's committed per-peer frontier for `documentId` from
+ * `document_update_spans` in one O(peers) query and encodes it as a canonical
+ * base64 Loro version vector.
+ */
+export async function readDocumentCommittedVersionVector(
+  executor: DatabaseSession,
+  documentId: string,
+): Promise<string> {
+  const rows = await executor
+    .select({
+      committedEndCounter: max(documentUpdateSpans.endCounter),
+      peerId: documentUpdateSpans.peerId,
+    })
+    .from(documentUpdateSpans)
+    .where(eq(documentUpdateSpans.documentId, documentId))
+    .groupBy(documentUpdateSpans.peerId);
+  const counters: Record<string, number> = {};
+  for (const row of rows) {
+    if (row.committedEndCounter !== null && row.committedEndCounter > 0) {
+      counters[row.peerId] = row.committedEndCounter;
+    }
+  }
+  return encodeVersionVectorCounters(counters);
 }
 
 /**

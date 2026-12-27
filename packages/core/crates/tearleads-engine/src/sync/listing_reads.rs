@@ -51,6 +51,27 @@ fn has_read_updates<S: StoragePort + ?Sized>(
     }))
 }
 
+/// Whether a listing advertised fewer updates than `record` previously synced
+/// (for example after a point-in-time database restore dropped recent updates).
+fn has_regressed_update_count<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    record: &DocumentRecord,
+    document_id: &str,
+    update_count: i64,
+) -> Result<bool, RepoError> {
+    if record.restored_from_backup {
+        return Ok(false);
+    }
+    let progress = get_document_sync_progress(storage, app_kind, &record.local_id)?;
+    let writable = matches!(record.effective_access_level.as_str(), "write" | "admin");
+    Ok(progress.is_some_and(|prog| {
+        prog.document_id == document_id
+            && ((writable && prog.reconcile_lost_ops)
+                || prog.through_update_count.is_some_and(|c| c > update_count))
+    }))
+}
+
 /// Reports whether a listed document has to sync, and calls `owe` to store the
 /// debt if the listing shows updates or an access state that `record` has not read.
 ///
@@ -67,7 +88,10 @@ fn owe_read_if_behind<S: StoragePort + ?Sized>(
     if record.snapshot_end_version.is_empty() {
         return Ok(true);
     }
-    if !state_changed && has_read_updates(tx, app_kind, record, document_id, update_count)? {
+    if !state_changed
+        && !has_regressed_update_count(tx, app_kind, record, document_id, update_count)?
+        && has_read_updates(tx, app_kind, record, document_id, update_count)?
+    {
         return Ok(update_count != 0 && has_queued_history_updates(tx, app_kind, &record.local_id)?);
     }
     owe(tx)?;

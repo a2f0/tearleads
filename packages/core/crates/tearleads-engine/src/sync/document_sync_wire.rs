@@ -235,9 +235,20 @@ fn parse_pull_page(val: &Value) -> Result<DocumentSyncPullPageWire, SyncError> {
             "pullPage throughUpdateCount disagrees with throughUpdateId",
         ));
     }
+    let committed_version_vector = val
+        .get("committedVersionVector")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let processed_cursor_missing = val
+        .get("processedCursorMissing")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Ok(DocumentSyncPullPageWire {
+        committed_version_vector,
         has_more,
         next_cursor,
+        processed_cursor_missing,
         through_update_count,
         through_update_id,
     })

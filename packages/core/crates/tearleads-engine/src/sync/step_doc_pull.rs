@@ -18,7 +18,8 @@ use super::step_doc_pull_apply::{
     decode_batch_pull_results,
 };
 use super::step_doc_pull_dek::{
-    DekRecoveryState, PullPageContext, begin_dek_recovery, build_pull_page_request,
+    CommittedFrontierState, DekRecoveryState, PullPageContext, begin_dek_recovery,
+    build_pull_page_request,
 };
 use super::step_doc_verify::{VerifyScratchState, build_raw_pull_frontier};
 use super::step_http::{
@@ -80,6 +81,7 @@ pub(super) struct DrainPullPagesStep {
     extra_pull_targets: Vec<(String, String, String)>,
     recovery_start_vvs: Vec<String>,
     pub(super) verify: Option<Box<VerifyScratchState>>,
+    pub(super) committed_frontier: CommittedFrontierState,
     pub(super) pulled_multiple_pages: bool,
     pub(super) refetched_projection: bool,
     pub(super) phase: PullPhase,
@@ -96,22 +98,21 @@ impl fmt::Debug for DrainPullPagesStep {
 
 impl DrainPullPagesStep {
     #[must_use]
-    fn with_verify(
+    pub(super) fn pull_all(
         app_kind: String,
         local_id: String,
         document_id: String,
         doc_projection: Value,
-        extra_pull_targets: Vec<(String, String, String)>,
-        verify: Option<Box<VerifyScratchState>>,
     ) -> Self {
         Self {
             app_kind,
             local_id,
             document_id,
             doc_projection,
-            extra_pull_targets,
+            extra_pull_targets: Vec::new(),
             recovery_start_vvs: Vec::new(),
-            verify,
+            verify: None,
+            committed_frontier: CommittedFrontierState::Passive,
             pulled_multiple_pages: false,
             refetched_projection: false,
             phase: PullPhase::StartFirstPull { stale_attempt: 0 },
@@ -132,23 +133,6 @@ impl DrainPullPagesStep {
     }
 
     #[must_use]
-    pub(super) fn pull_all(
-        app_kind: String,
-        local_id: String,
-        document_id: String,
-        doc_projection: Value,
-    ) -> Self {
-        Self::with_verify(
-            app_kind,
-            local_id,
-            document_id,
-            doc_projection,
-            Vec::new(),
-            None,
-        )
-    }
-
-    #[must_use]
     pub(super) fn pull_all_with_batch(
         app_kind: String,
         local_id: String,
@@ -156,14 +140,9 @@ impl DrainPullPagesStep {
         doc_projection: Value,
         extra_pull_targets: Vec<(String, String, String)>,
     ) -> Self {
-        Self::with_verify(
-            app_kind,
-            local_id,
-            document_id,
-            doc_projection,
-            extra_pull_targets,
-            None,
-        )
+        let mut step = Self::pull_all(app_kind, local_id, document_id, doc_projection);
+        step.extra_pull_targets = extra_pull_targets;
+        step
     }
 
     #[must_use]
@@ -173,14 +152,9 @@ impl DrainPullPagesStep {
         document_id: String,
         doc_projection: Value,
     ) -> Self {
-        Self::with_verify(
-            app_kind,
-            local_id,
-            document_id,
-            doc_projection,
-            Vec::new(),
-            Some(Box::default()),
-        )
+        let mut step = Self::pull_all(app_kind, local_id, document_id, doc_projection);
+        step.verify = Some(Box::default());
+        step
     }
 
     pub(super) fn take_verify_scratch(&mut self) -> Option<Box<VerifyScratchState>> {
@@ -205,6 +179,7 @@ impl DrainPullPagesStep {
             extra_pull_targets: Vec::new(),
             recovery_start_vvs: Vec::new(),
             verify: None,
+            committed_frontier: CommittedFrontierState::Passive,
             pulled_multiple_pages: false,
             refetched_projection: false,
             phase: PullPhase::PreparePage(Box::new(PullPageContext {
@@ -402,7 +377,12 @@ impl DrainPullPagesStep {
                 &self.recovery_start_vvs,
             )?;
         }
-        if stale_attempt == 0 && self.verify.is_none() && self.recovery_start_vvs.is_empty() {
+        let want_cf = self.wants_committed_frontier(deps)?;
+        if stale_attempt == 0
+            && !want_cf
+            && self.verify.is_none()
+            && self.recovery_start_vvs.is_empty()
+        {
             if let Some(cached) = deps.exec.take_prefetched_doc_pull(
                 &self.document_id,
                 sent_cursor.as_deref(),
@@ -431,7 +411,7 @@ impl DrainPullPagesStep {
                 return Ok(Some(req));
             }
         }
-        let req = build_pull_page_request(deps, &frontier)?;
+        let req = build_pull_page_request(deps, &frontier, want_cf)?;
         self.phase = PullPhase::AwaitFirstPull {
             stale_attempt,
             frontier,
@@ -465,7 +445,7 @@ impl DrainPullPagesStep {
                 self.phase = PullPhase::PreparePage(Box::new(PullPageContext {
                     base_frontier: frontier,
                     sent_cursor,
-                    response,
+                    response: *response,
                     is_first_page: true,
                     page_count: 0,
                     held: HeldPeople::default(),

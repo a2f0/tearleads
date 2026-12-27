@@ -1,9 +1,6 @@
-//! Wire types for document sync (`POST /documents/pulls/query`,
-//! `POST /documents/{id}/sync`, `POST /documents`, and `409` conflicts).
-
-use serde_json::{Map, Value};
-
+//! Wire types for document sync (`POST /documents/pulls/query`, `POST /documents/{id}/sync`, `POST /documents`, and `409` conflicts).
 use super::SyncError;
+use serde_json::{Map, Value};
 
 /// Maximum items in one `POST /documents/pulls/query` batch.
 pub const MAX_DOCUMENT_PULL_BATCH_ITEMS: usize = 32;
@@ -161,17 +158,12 @@ pub struct DocumentSyncUpdateWire {
     pub encrypted_data: String,
     /// Signed `WriteHeader` JSON object.
     pub write_header: Value,
-    /// Optional server-provided `authorizationTargets` array (present when the
-    /// update's signed `targetHash` differs from the planned bundle's targets).
+    /// Optional `authorizationTargets` when the update's `targetHash` differs.
     pub authorization_targets: Option<Vec<Value>>,
 }
 
 impl DocumentSyncUpdateWire {
-    /// Content-key (DEK) epoch declared by the signed `writeHeader`, falling
-    /// back to `access_epoch` only when `writeHeader.contentKeyEpoch` is absent.
-    /// Full cryptographic verification (`assert_write_header_binds_update_record`
-    /// and `decrypt_document_loro_update_typed`) binds this epoch to the signed
-    /// header, encrypted envelope, nonce domain, commitment, and AES-GCM AAD.
+    /// Content-key (DEK) epoch from `writeHeader`, falling back to `access_epoch`.
     #[must_use]
     pub fn content_key_epoch(&self) -> u32 {
         self.write_header
@@ -184,15 +176,19 @@ impl DocumentSyncUpdateWire {
 }
 
 /// Pagination upper bound of a `DocumentSyncResponse`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentSyncPullPageWire {
-    /// True when more pages remain.
+    /// Aggregated server committed Loro VV when requested or on missing cursor.
+    pub committed_version_vector: Option<String>,
+    /// True when more pull pages remain.
     pub has_more: bool,
-    /// Continuation cursor (present iff `has_more`).
+    /// Opaque continuation cursor when `has_more` is true.
     pub next_cursor: Option<String>,
-    /// Update count through `through_update_id` (`0` iff `through_update_id.is_none()`).
+    /// True when the supplied `processedThroughUpdateId` is absent on the server.
+    pub processed_cursor_missing: bool,
+    /// Server committed update count through this pull's bound.
     pub through_update_count: i64,
-    /// Upper-bound update `UUIDv4`.
+    /// Server committed update ID at this pull's bound.
     pub through_update_id: Option<String>,
 }
 

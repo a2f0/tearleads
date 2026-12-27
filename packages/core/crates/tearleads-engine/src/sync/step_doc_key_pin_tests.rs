@@ -67,7 +67,7 @@ pub(super) fn test_env() -> StepHttpEnv<'static> {
     }
 }
 
-pub(super) fn make_test_exec() -> DefaultSyncLaneExecutor {
+pub(in crate::sync) fn make_test_exec() -> DefaultSyncLaneExecutor {
     let (pk, sk) = ml_dsa87_keygen(&[0x55; 32]).unwrap();
     let author = ContainerMutationAuthor {
         organization_id: "org-1".to_owned(),
@@ -83,7 +83,7 @@ pub(super) fn make_test_exec() -> DefaultSyncLaneExecutor {
     DefaultSyncLaneExecutor::new(author, caller_keys, "documents", 1)
 }
 
-pub(super) fn with_step_deps<S: StoragePort, R>(
+pub(in crate::sync) fn with_step_deps<S: StoragePort, R>(
     exec: &mut DefaultSyncLaneExecutor,
     db: &mut S,
     f: impl FnOnce(&mut StepRuntimeDeps<'_, ConcreteStepPorts<S, PureRustBulkCrypto, TestRng>>) -> R,

@@ -323,12 +323,7 @@ fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnect
         commit_lsn: Some("0/1".to_owned()),
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            has_more: false,
-            next_cursor: None,
-            through_update_count: 0,
-            through_update_id: None,
-        },
+        pull_page: DocumentSyncPullPageWire::default(),
         updates: Vec::new(),
     };
     let empty_deks = RecoveredDocumentDeks {

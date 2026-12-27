@@ -41,6 +41,7 @@ pub use super::document_sync_wire::{DocumentPullItemFailure, WriterKeyIdentity, 
 use super::executor_doc_adopt_move::is_superseded_doc_row;
 use super::http::SyncHttpClient;
 use super::projections_logs::RecoveredDocumentDeks;
+use super::step_doc_finalize::lost_ops::maybe_mark_reconcile_lost_ops;
 use super::tail_settlement::reconstruct_document_from_storage;
 use super::{SyncError, validate_path_segment};
 
@@ -422,6 +423,8 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
                 response.document_id
             )));
         }
+        let prev_progress = get_document_sync_progress(tx, input.app_kind, input.local_id)?;
+        let restored = existing.as_ref().is_some_and(|d| d.restored_from_backup);
         append_remote_history_updates_idempotent(tx, &tail_rows)?;
         settle_matching_queued_updates_by_content(tx, input, judged)?;
         let doc_row = build_updated_document_row(
@@ -460,6 +463,14 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
                 preemptions: &judged.preemptions,
                 pull_page: Some(&pull_pos),
             },
+        )?;
+        maybe_mark_reconcile_lost_ops(
+            tx,
+            input,
+            response,
+            prev_progress.as_ref(),
+            restored,
+            judged.deferred_ids.is_empty(),
         )?;
         if let Some(proj_meta) = input.projection_metadata {
             let _ = materialize_pulled_document_projections(tx, &judged.scratch, proj_meta)?;
