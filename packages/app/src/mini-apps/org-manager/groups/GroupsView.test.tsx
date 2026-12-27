@@ -123,26 +123,31 @@ function renderGroupsView(input: {
       canCreateGroup={input.canCreateGroup ?? false}
       canDeleteGroup={input.canDeleteGroup ?? ((group) => !group.isBuiltin)}
       canMutateSelectedGroup={false}
+      canRevokeGrants={false}
       closeCreateGroupDialog={input.closeCreateGroupDialog ?? (() => undefined)}
       createGroup={input.createGroup ?? (() => undefined)}
       deleteGroup={input.deleteGroup ?? (() => undefined)}
       directory={input.directory ?? null}
-      groupContainers={null}
+      grants={null}
+      grantsPending={false}
       groupNameDraft={input.groupNameDraft ?? ""}
       groupPolicyHistory={input.groupPolicyHistory ?? null}
       groups={input.groups ?? [group]}
       error={input.error ?? null}
       isCreateGroupDialogOpen={input.isCreateGroupDialogOpen ?? false}
+      memberGroupId={null}
       members={input.members ?? null}
       memberUserIds={new Set<string>()}
       mutating={false}
       pending={false}
       openCreateGroupDialog={input.openCreateGroupDialog ?? (() => undefined)}
+      openGrantRoute={() => undefined}
       openRosterUser={input.openRosterUser ?? (() => undefined)}
       profileDisplayNamesByUserId={
         input.profileDisplayNamesByUserId ?? new Map()
       }
       removeMember={() => undefined}
+      revokeGrant={() => undefined}
       selectedGroup={input.selectedGroup}
       selectedGroupId={input.selectedGroupId}
       selectGroup={input.selectGroup ?? (() => undefined)}

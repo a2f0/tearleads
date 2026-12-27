@@ -42,12 +42,12 @@ import type { RosterTwoFactorRequirement } from "./RosterTwoFactorRow";
 const USER_DETAIL_DONE_ICON = <CheckIcon aria-hidden size={18} />;
 const USER_DETAIL_EDIT_ICON = <PencilSimpleIcon aria-hidden size={18} />;
 
-type UserDetailTabId = "profile" | "groups" | "links";
+type UserDetailTabId = "profile" | "groups" | "grants";
 
 const USER_DETAIL_TABS: ReadonlyArray<MiniAppTabDescriptor<UserDetailTabId>> = [
   { id: "profile", label: ORG_MANAGER_LABELS.profile },
   { id: "groups", label: ORG_MANAGER_LABELS.groups },
-  { id: "links", label: ORG_MANAGER_LABELS.groupLinksTab },
+  { id: "grants", label: ORG_MANAGER_LABELS.grants },
 ];
 
 function UserDetailTabContent({
@@ -104,7 +104,7 @@ function UserDetailTabContent({
           <UserGroups groups={detail.groups} openGroupRoute={openGroupRoute} />
         </MiniAppSection>
       ) : null}
-      {activeTab === "links" ? (
+      {activeTab === "grants" ? (
         <GrantSections
           canRevokeGrants={canRevokeGrants}
           memberGroupId={memberGroupId}

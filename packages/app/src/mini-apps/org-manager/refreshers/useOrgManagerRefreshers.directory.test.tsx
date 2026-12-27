@@ -59,7 +59,7 @@ function createRefresherHarness(input: {
     orgManagerActions: {
       loadDirectoryAndGroups: input.loadDirectoryAndGroups,
       loadDirectoryAndGroupsAfterMutation: input.loadDirectoryAndGroups,
-      loadGroupContainers: async () => ({}),
+      loadGrants: async () => ({ grants: [], organizationId: ORGANIZATION_ID }),
       loadGroupPresentationDetails: async (groupId: string) => {
         detailReads.push(groupId);
         await input.loadGroupDetails?.(groupId);
@@ -81,7 +81,6 @@ function createRefresherHarness(input: {
       errors.push(value);
     },
     setGrants: noop,
-    setGroupContainers: noop,
     setGroupPolicyHistory: noop,
     setGroups: noop,
     markDataUsageSettled: noop,

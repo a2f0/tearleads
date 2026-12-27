@@ -103,3 +103,27 @@ test("hides organization metadata system grants but not root Admins by default",
   expect(view.getAllByText("Org Root").length).toBeGreaterThan(0);
   expect(view.getAllByText("Admins").length).toBeGreaterThan(0);
 });
+
+test("hides Admins metadata system grant using referenceGrants when Members grant is outside the section", () => {
+  const adminsGrants = grants.filter(
+    (grant) => grant.subjectId === "group-admins",
+  );
+  const view = render(
+    <AppFeatureFlagsProvider>
+      <GrantSections
+        canRevokeGrants={false}
+        memberGroupId={MEMBERS}
+        mutating={false}
+        openGrantRoute={() => undefined}
+        referenceGrants={grants}
+        revokeGrant={() => undefined}
+        sections={[
+          { emptyLabel: "None", grants: adminsGrants, label: "Shared folders" },
+        ]}
+      />
+    </AppFeatureFlagsProvider>,
+  );
+
+  expect(view.queryByText("Org Metadata")).toBeNull();
+  expect(view.getAllByText("Org Root").length).toBeGreaterThan(0);
+});

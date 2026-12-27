@@ -13,6 +13,7 @@ import {
   within,
 } from "@testing-library/react";
 import { useState } from "react";
+import type { NamedGrants } from "../grants/namedGrants";
 import {
   groupDisplayName,
   groupSignedName,
@@ -62,14 +63,17 @@ const memberControlProps = {
   addUserId: "",
   addableUsers: [],
   canMutateSelectedGroup: true,
+  canRevokeGrants: false,
   directory: {
     organizationId: group.organizationId,
     currentUser: { isOrgAdmin: true },
     profileDocumentId: null,
     users: [owner],
   },
-  groupContainers: null,
+  grants: null,
+  grantsPending: false,
   groupPolicyHistory: null,
+  memberGroupId: null,
   members: {
     groupId: group.groupId,
     organizationId: group.organizationId,
@@ -81,9 +85,11 @@ const memberControlProps = {
   memberUserIds: new Set(["owner", "peer"]),
   mutating: false,
   pending: false,
+  openGrantRoute: () => undefined,
   openGroupContextMenu: () => undefined,
   openRosterUser: () => undefined,
   removeMember: () => undefined,
+  revokeGrant: () => undefined,
   selectedGroup: group,
   setAddUserId: () => undefined,
   userId: "peer",
@@ -361,16 +367,21 @@ test("a group whose signed name does not open shows a placeholder", () => {
       addUserId=""
       addableUsers={[]}
       canMutateSelectedGroup={false}
+      canRevokeGrants={false}
       directory={null}
-      groupContainers={null}
+      grants={null}
+      grantsPending={false}
       groupPolicyHistory={null}
+      memberGroupId={null}
       members={null}
       memberUserIds={new Set()}
       mutating={false}
+      openGrantRoute={() => undefined}
       openGroupContextMenu={() => undefined}
       openRosterUser={() => undefined}
       pending={false}
       removeMember={() => undefined}
+      revokeGrant={() => undefined}
       selectedGroup={{ ...group, name: "", nameUnreadable: true }}
       setAddUserId={() => undefined}
       userId="user-1"
@@ -395,23 +406,32 @@ test("only a readable signed name can select a group by name", () => {
   );
 });
 
-test("group detail separates members, policy history, and links into tabs", () => {
+test("group detail separates members, policy history, and grants into tabs", () => {
+  const emptyGrants: NamedGrants = {
+    grants: [],
+    organizationId: group.organizationId,
+  };
   const view = render(
     <GroupDetailSection
       addUser={() => undefined}
       addUserId=""
       addableUsers={[]}
       canMutateSelectedGroup={false}
+      canRevokeGrants={false}
       directory={null}
-      groupContainers={null}
+      grants={emptyGrants}
+      grantsPending={false}
       groupPolicyHistory={null}
+      memberGroupId={null}
       members={null}
       memberUserIds={new Set()}
       mutating={false}
+      openGrantRoute={() => undefined}
       openGroupContextMenu={() => undefined}
       openRosterUser={() => undefined}
       pending={false}
       removeMember={() => undefined}
+      revokeGrant={() => undefined}
       selectedGroup={group}
       setAddUserId={() => undefined}
       userId="user-1"
@@ -423,8 +443,8 @@ test("group detail separates members, policy history, and links into tabs", () =
   const policyHistoryTab = view.getByRole("tab", {
     name: ORG_MANAGER_LABELS.policyHistory,
   });
-  const linksTab = view.getByRole("tab", {
-    name: ORG_MANAGER_LABELS.groupLinksTab,
+  const grantsTab = view.getByRole("tab", {
+    name: ORG_MANAGER_LABELS.grants,
   });
 
   expect(
@@ -435,7 +455,7 @@ test("group detail separates members, policy history, and links into tabs", () =
   expect(view.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
     ORG_MANAGER_LABELS.members,
     ORG_MANAGER_LABELS.policyHistory,
-    ORG_MANAGER_LABELS.groupLinksTab,
+    ORG_MANAGER_LABELS.grants,
   ]);
   expect(membersTab.getAttribute("aria-selected")).toBe("true");
   expect(
@@ -461,10 +481,13 @@ test("group detail separates members, policy history, and links into tabs", () =
   ).toBeNull();
   expect(view.queryByLabelText(ORG_MANAGER_LABELS.rosterIdentity)).toBeNull();
 
-  fireEvent.click(linksTab);
+  fireEvent.click(grantsTab);
 
-  expect(linksTab.getAttribute("aria-selected")).toBe("true");
+  expect(grantsTab.getAttribute("aria-selected")).toBe("true");
   expect(view.getByText(ORG_MANAGER_LABELS.directContainerLinks)).toBeTruthy();
+  expect(
+    view.getByText(ORG_MANAGER_LABELS.noDirectContainerLinks),
+  ).toBeTruthy();
   expect(
     within(view.getByRole("tabpanel")).queryByText(ORG_MANAGER_LABELS.members),
   ).toBeNull();

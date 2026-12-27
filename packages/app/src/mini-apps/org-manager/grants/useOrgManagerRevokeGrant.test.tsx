@@ -3,7 +3,6 @@ import {
   createDomainScope,
   type OrganizationContainerGrant,
   type OrganizationContainerGrants,
-  type OrganizationGroupContainers,
   type OrganizationGroupSummary,
   type OrganizationUserDetail,
   PendingPrincipalMutationError,
@@ -87,12 +86,6 @@ function createHarness(options: {
     grants: [bobGrant, editorsGrant],
     organizationId: "org-1",
   });
-  const groupContainersState =
-    createStateBox<OrganizationGroupContainers | null>({
-      containers: [editorsGrant],
-      groupId: "group-editors",
-      organizationId: "org-1",
-    });
   const userDetailState = createStateBox<OrganizationUserDetail | null>({
     grants: { directGrants: [bobGrant], groupGrants: [editorsGrant] },
     groups: [],
@@ -117,7 +110,6 @@ function createHarness(options: {
           options.profileDisplayNamesByUserId ?? new Map([["user-bob", "Bob"]]),
         setError: errorState.set,
         setGrants: grantsState.set,
-        setGroupContainers: groupContainersState.set,
         setMutating: mutatingState.set,
         setUserDetail: userDetailState.set,
       }),
@@ -131,9 +123,6 @@ function createHarness(options: {
     },
     get grants() {
       return grantsState.value;
-    },
-    get groupContainers() {
-      return groupContainersState.value;
     },
     get mutating() {
       return mutatingState.value;
@@ -206,7 +195,7 @@ test("failed group grant revocation warns that the group still has access", asyn
   expect(namedGroup.error).toBe(
     "Editors still has access to this folder. Try again.",
   );
-  expect(namedGroup.groupContainers?.containers).toHaveLength(1);
+  expect(namedGroup.grants?.grants).toHaveLength(2);
 
   const unnamedGroup = createHarness({
     revokeGrant: async () => {
@@ -309,7 +298,6 @@ test("failed grant revocation ignores stale scopes and clears after a successful
   });
   expect(retryable.error).toBeNull();
   expect(retryable.grants?.grants).toEqual([bobGrant]);
-  expect(retryable.groupContainers?.containers).toEqual([]);
   expect(retryable.userDetail?.grants.groupGrants).toEqual([]);
 });
 
@@ -341,7 +329,6 @@ test("useOrgManagerMutations forwards profile names to revokeGrant failure copy"
         sendDialogEvent: noop,
         setError: errorState.set,
         setGrants: noop,
-        setGroupContainers: noop,
         setMutating: noop,
         setUserDetail: noop,
       } as unknown as MutationParams),
@@ -373,9 +360,6 @@ test("confirming revoke closes the dialog and surfaces the still-has-access bann
       grants: [bobGrant],
       organizationId: "org-1",
     });
-    const [, setGroupContainers] = useState<OrganizationGroupContainers | null>(
-      null,
-    );
     const [, setUserDetail] = useState<OrganizationUserDetail | null>(null);
     const revokeGrant = useOrgManagerRevokeGrant({
       currentUserId: "user-alice",
@@ -391,7 +375,6 @@ test("confirming revoke closes the dialog and surfaces the still-has-access bann
       profileDisplayNamesByUserId: new Map([["user-bob", "Bob"]]),
       setError,
       setGrants,
-      setGroupContainers,
       setMutating,
       setUserDetail,
     });

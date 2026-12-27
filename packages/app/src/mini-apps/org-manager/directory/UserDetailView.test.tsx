@@ -182,6 +182,15 @@ test("roster detail tabs show only the selected section", async () => {
 
   expect(
     within(tabs)
+      .getAllByRole("tab")
+      .map((tab) => tab.textContent),
+  ).toEqual([
+    ORG_MANAGER_LABELS.profile,
+    ORG_MANAGER_LABELS.groups,
+    ORG_MANAGER_LABELS.grants,
+  ]);
+  expect(
+    within(tabs)
       .getByRole("tab", { name: ORG_MANAGER_LABELS.profile })
       .getAttribute("aria-selected"),
   ).toBe("true");
@@ -207,7 +216,7 @@ test("roster detail tabs show only the selected section", async () => {
   });
 
   fireEvent.click(
-    within(tabs).getByRole("tab", { name: ORG_MANAGER_LABELS.groupLinksTab }),
+    within(tabs).getByRole("tab", { name: ORG_MANAGER_LABELS.grants }),
   );
   expect(view.getByRole("tabpanel").textContent).toContain(
     ORG_MANAGER_LABELS.noUserContainerLinks,

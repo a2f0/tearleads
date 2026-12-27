@@ -4,6 +4,7 @@ import { StrictMode } from "react";
 import type {
   GroupDetailsEffectKey,
   GroupDetailsRefreshOptions,
+  RefreshBehaviorOptions,
 } from "../refresh";
 import type { OrgManagerView } from "../routes";
 import {
@@ -16,9 +17,7 @@ afterEach(() => cleanup());
 interface DetailRefreshProbeProps {
   readonly directory?: LeaveRequestDirectory | null;
   readonly readModelCursor: string | null;
-  readonly refreshSelectedGroupContainers: (
-    groupId: string | null,
-  ) => Promise<void>;
+  readonly refreshGrants: (options?: RefreshBehaviorOptions) => Promise<void>;
   readonly refreshSelectedGroupDetails: (
     groupId: string | null,
   ) => Promise<void>;
@@ -47,7 +46,7 @@ test("retained selections load details only in their visible view", () => {
   const skippedGroupDetailsEffectRef = { current: null };
   const stableProps = {
     readModelCursor: "cursor-1",
-    refreshSelectedGroupContainers: async () => {},
+    refreshGrants: async () => {},
     refreshSelectedGroupDetails: async (groupId: string | null) => {
       groupLoads.push(groupId);
     },
@@ -114,7 +113,7 @@ test("a manual group refresh skip is consumed only when groups are visible", () 
   } = { current: { groupId: "group-a", stateHash: "state-a" } };
   const stableProps = {
     readModelCursor: "cursor-1",
-    refreshSelectedGroupContainers: async () => {},
+    refreshGrants: async () => {},
     refreshSelectedGroupDetails: async (groupId: string | null) => {
       groupLoads.push(groupId);
     },
@@ -161,7 +160,7 @@ test("a cold group deep link loads once its group arrives in the snapshot", () =
   };
   const stableProps = {
     readModelCursor: "cursor-1",
-    refreshSelectedGroupContainers: async () => {},
+    refreshGrants: async () => {},
     refreshSelectedGroupDetails,
     refreshSelectedUserDetail: async () => {},
     selectedGroupId: "group-a",
@@ -188,7 +187,7 @@ test("a reconciled membership state reloads a retained group", () => {
   const groupLoads: Array<string | null> = [];
   const stableProps = {
     readModelCursor: "cursor-1",
-    refreshSelectedGroupContainers: async () => {},
+    refreshGrants: async () => {},
     refreshSelectedGroupDetails: async (groupId: string | null) => {
       groupLoads.push(groupId);
     },
@@ -229,7 +228,7 @@ test("a skip for an older state does not hide reconciled members", () => {
   render(
     <DetailRefreshProbe
       readModelCursor="cursor-1"
-      refreshSelectedGroupContainers={async () => {}}
+      refreshGrants={async () => {}}
       refreshSelectedGroupDetails={async (groupId) => {
         groupLoads.push(groupId);
       }}
@@ -249,11 +248,11 @@ test("a skip for an older state does not hide reconciled members", () => {
 
 test("cursor advancement repaints local details without reloading group policy", () => {
   const groupLoads: Array<string | null> = [];
-  const containerLoads: Array<string | null> = [];
+  const grantLoads: Array<RefreshBehaviorOptions | undefined> = [];
   const userLoads: Array<string | null> = [];
   const stableProps = {
-    refreshSelectedGroupContainers: async (groupId: string | null) => {
-      containerLoads.push(groupId);
+    refreshGrants: async (options?: RefreshBehaviorOptions) => {
+      grantLoads.push(options);
     },
     refreshSelectedGroupDetails: async (groupId: string | null) => {
       groupLoads.push(groupId);
@@ -276,7 +275,7 @@ test("cursor advancement repaints local details without reloading group policy",
   );
 
   expect(groupLoads).toEqual(["group-a"]);
-  expect(containerLoads).toEqual(["group-a"]);
+  expect(grantLoads).toEqual([{ clearError: false, manageLoading: false }]);
 
   act(() => {
     view.rerender(
@@ -288,7 +287,22 @@ test("cursor advancement repaints local details without reloading group policy",
     );
   });
   expect(groupLoads).toEqual(["group-a"]);
-  expect(containerLoads).toEqual(["group-a", "group-a"]);
+  expect(grantLoads).toEqual([
+    { clearError: false, manageLoading: false },
+    { clearError: false, manageLoading: false },
+  ]);
+
+  act(() => {
+    view.rerender(
+      <DetailRefreshProbe
+        {...stableProps}
+        readModelCursor="cursor-2"
+        selectedGroupId={null}
+        view="groups"
+      />,
+    );
+  });
+  expect(grantLoads).toHaveLength(2);
 
   act(() => {
     view.rerender(
@@ -319,7 +333,7 @@ test("cursor updates on directory refresh selected user quietly and skip when no
     userId: string | null;
   }> = [];
   const stableProps = {
-    refreshSelectedGroupContainers: async () => {},
+    refreshGrants: async () => {},
     refreshSelectedGroupDetails: async () => {},
     refreshSelectedUserDetail: async (
       userId: string | null,
@@ -390,7 +404,7 @@ test("an open member shows a leave request that was checked after the directory 
   const quiet: boolean[] = [];
   const stableProps = {
     readModelCursor: "cursor-1",
-    refreshSelectedGroupContainers: async () => {},
+    refreshGrants: async () => {},
     refreshSelectedGroupDetails: async () => {},
     refreshSelectedUserDetail: async (
       _userId: string | null,
@@ -431,7 +445,7 @@ test("StrictMode double-effect mount keeps the initial directory load foreground
       <DetailRefreshProbe
         directory={{ users: [{ leaveRequest: null, userId: "user-a" }] }}
         readModelCursor="cursor-1"
-        refreshSelectedGroupContainers={async () => {}}
+        refreshGrants={async () => {}}
         refreshSelectedGroupDetails={async () => {}}
         refreshSelectedUserDetail={async (_userId, options) => {
           optionsSeen.push(options);

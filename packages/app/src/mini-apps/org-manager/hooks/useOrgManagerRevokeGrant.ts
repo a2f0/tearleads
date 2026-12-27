@@ -2,7 +2,6 @@ import type {
   OrganizationContainerGrant,
   OrganizationContainerGrants,
   OrganizationDirectory,
-  OrganizationGroupContainers,
   OrganizationGroupSummary,
   OrganizationUserDetail,
 } from "@tearleads/client-sdk";
@@ -12,7 +11,6 @@ import { useLog } from "../../../providers/logging/LogProvider";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
 import {
   removeRevokedGrantFromGrantState,
-  removeRevokedGrantFromGroupContainers,
   removeRevokedGrantFromUserDetail,
 } from "../grants/grantState";
 import { formatRevokeGrantError } from "../grants/revokeGrantErrorMessage";
@@ -28,9 +26,6 @@ export function useOrgManagerRevokeGrant(input: {
   profileDisplayNamesByUserId: ReadonlyMap<string, string>;
   setError: Dispatch<SetStateAction<string | null>>;
   setGrants: Dispatch<SetStateAction<OrganizationContainerGrants | null>>;
-  setGroupContainers: Dispatch<
-    SetStateAction<OrganizationGroupContainers | null>
-  >;
   setMutating: Dispatch<SetStateAction<boolean>>;
   setUserDetail: Dispatch<SetStateAction<OrganizationUserDetail | null>>;
 }) {
@@ -44,7 +39,6 @@ export function useOrgManagerRevokeGrant(input: {
     profileDisplayNamesByUserId,
     setError,
     setGrants,
-    setGroupContainers,
     setMutating,
     setUserDetail,
   } = input;
@@ -79,9 +73,6 @@ export function useOrgManagerRevokeGrant(input: {
           setGrants((current) =>
             removeRevokedGrantFromGrantState(current, grant),
           );
-          setGroupContainers((current) =>
-            removeRevokedGrantFromGroupContainers(current, grant),
-          );
           setUserDetail((current) =>
             removeRevokedGrantFromUserDetail(current, grant),
           );
@@ -101,7 +92,6 @@ export function useOrgManagerRevokeGrant(input: {
       profileDisplayNamesByUserId,
       setError,
       setGrants,
-      setGroupContainers,
       setMutating,
       setUserDetail,
     ],

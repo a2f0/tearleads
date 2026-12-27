@@ -1,7 +1,6 @@
 import type {
   OrganizationContainerGrants,
   OrganizationDirectory,
-  OrganizationGroupContainers,
   OrganizationGroupMembers,
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
@@ -48,9 +47,6 @@ export interface OrgManagerMutationsParams {
   setAddUserId: Dispatch<SetStateAction<string>>;
   setError: Dispatch<SetStateAction<string | null>>;
   setGrants: Dispatch<SetStateAction<OrganizationContainerGrants | null>>;
-  setGroupContainers: Dispatch<
-    SetStateAction<OrganizationGroupContainers | null>
-  >;
   setGroupPolicyHistory: Dispatch<
     SetStateAction<OrganizationGroupPolicyHistory | null>
   >;

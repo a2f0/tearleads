@@ -56,6 +56,16 @@ test("finds the metadata container across sections", () => {
   ).toEqual([[rootAdmins], []]);
 });
 
+test("uses reference grants when the visible section omits the Members grant", () => {
+  expect(
+    withoutOrganizationMetadataSystemGrants(
+      [[rootAdmins, metadataAdmins, customGrant]],
+      MEMBERS,
+      [rootAdmins, metadataAdmins, metadataMembers, customGrant],
+    ),
+  ).toEqual([[rootAdmins, customGrant]]);
+});
+
 test("keeps every grant when the metadata container cannot be identified", () => {
   const sections = [[rootAdmins, metadataAdmins]];
 
