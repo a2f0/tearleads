@@ -109,7 +109,8 @@ test("the soft-reset tests that Lint leaves out run in the required build job", 
   const fast = lint?.steps?.find(({ run }) => run === "bun run check:fast");
   expect(fast?.env?.CI_DEFER_SOFT_RESET_TESTS).toBe("1");
   const step = build?.steps?.find(
-    ({ run }) => run === "bun run test:soft-reset",
+    ({ run }) =>
+      run === "bun scripts/testing/runVerifiedTurbo.ts test:soft-reset",
   );
   expect(step).toBeDefined();
   expect(step?.if).toBeUndefined();

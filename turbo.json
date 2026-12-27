@@ -91,6 +91,31 @@
       "passThroughEnv": ["DATABASE_URL"],
       "outputs": []
     },
+    "//#test:soft-reset": {
+      "dependsOn": [
+        "@tearleads/diagnostics#runtime-sources",
+        "@tearleads/validators#runtime-sources"
+      ],
+      "inputs": [
+        "scripts/deploy/softReset/**",
+        "packages/api-shared/drizzle/**",
+        "packages/core/crates/tearleads-client/src/persistence/migrations.rs",
+        "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
+        "packages/core/crates/tearleads-client/src/schema/tables/**",
+        "packages/core/crates/tearleads-client/src/backup/header.rs",
+        "packages/core/crates/tearleads-engine/src/backup/decoder_chunks.rs",
+        "packages/client-sdk/src/data/backup/backupConstants.ts",
+        "packages/client-sdk/src/data/backup/backupFileHeader.ts",
+        "packages/api/scripts/sentryBuild.sh",
+        "packages/api/scripts/diagnosticsBuild.ts",
+        "terraform/scripts/**",
+        "bunfig.toml",
+        "test/preload.ts",
+        ".mise.toml",
+        "mise.lock"
+      ],
+      "outputs": []
+    },
     "//#test:windows-ci": {
       "dependsOn": ["app-electrobun#sources"],
       "inputs": [
