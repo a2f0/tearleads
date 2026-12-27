@@ -64,9 +64,10 @@ fn has_regressed_update_count<S: StoragePort + ?Sized>(
         return Ok(false);
     }
     let progress = get_document_sync_progress(storage, app_kind, &record.local_id)?;
+    let writable = matches!(record.effective_access_level.as_str(), "write" | "admin");
     Ok(progress.is_some_and(|prog| {
         prog.document_id == document_id
-            && (prog.reconcile_lost_ops
+            && ((writable && prog.reconcile_lost_ops)
                 || prog.through_update_count.is_some_and(|c| c > update_count))
     }))
 }

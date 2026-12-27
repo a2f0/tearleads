@@ -78,6 +78,9 @@ const DOCUMENT_PEER_PREEMPTIONS: TableDefinition = TableDefinition {
 /// - `reconcile_lost_ops`: `1` while this device owes a raw-frontier check to
 ///   relay any restore-lost own-peer operations (set atomically when a pull
 ///   observes a missing cursor or rewound update count; cleared once verified).
+/// - `own_peer_ids`: Canonical sorted comma-separated Loro `PeerID`s this device
+///   has authored under for this document, retained across tail compaction and
+///   seed/salt rotations so lost-ops reconciliation never drops prior local peers.
 const DOCUMENT_SYNC_PROGRESS: TableDefinition = TableDefinition {
     name: "document_sync_progress",
     kind: TableKind::Table,
@@ -93,10 +96,11 @@ const DOCUMENT_SYNC_PROGRESS: TableDefinition = TableDefinition {
   "pull_judge" TEXT,
   "pull_sent_cursor" TEXT,
   "reconcile_lost_ops" INTEGER NOT NULL DEFAULT 0,
+  "own_peer_ids" TEXT NOT NULL DEFAULT '',
   PRIMARY KEY ("app_kind", "local_id")
 )"#,
     indexes: &[],
-    required_columns: &["through_update_count", "reconcile_lost_ops"],
+    required_columns: &["through_update_count", "reconcile_lost_ops", "own_peer_ids"],
 };
 
 /// Served updates this device will never apply: their payload is not the

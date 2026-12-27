@@ -29,7 +29,7 @@ use crate::sync_step_lanes::{LiveSyncOp, live_sync_invalidation_effect};
 const RECOVERY_SCAN_LIMIT: i64 = 256;
 
 /// Whether the last sync read the document, also if it could not send anything.
-pub(crate) fn may_be_read(failure: &DocumentSyncFailure) -> bool {
+fn may_be_read(failure: &DocumentSyncFailure) -> bool {
     matches!(failure, DocumentSyncFailure::None)
         || failure.is_write_access_denied()
         || failure.is_blob_bytes_missing()
@@ -174,7 +174,7 @@ impl WasmSyncRuntime {
             .flatten()
             .is_some()
             || asks_when_opened(storage, document_id).unwrap_or(true)
-            || Self::owes_lost_ops_reconcile(storage, app_kind, local_id, document_id)
+            || Self::owes_lost_ops_reconcile(storage, &doc, document_id)
         {
             return false;
         }

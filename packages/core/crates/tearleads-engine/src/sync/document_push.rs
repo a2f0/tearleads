@@ -33,7 +33,7 @@ pub use super::document_write::{
     random_uuid_v4, sign_write_header,
 };
 use super::http::SyncHttpClient;
-use super::tail_settlement::PeerRefusalKind;
+use super::tail_settlement::{PeerRefusalKind, record_accepted_queued_own_peers};
 use super::{SyncError, validate_path_segment};
 
 /// Maximum per-row rekey attempts before treating an update ID conflict as exhausted.
@@ -334,6 +334,13 @@ pub(super) fn settle_push_success<S: StoragePort + ?Sized>(
         }
     }
     let settled_count = run_in_savepoint(storage, "settle_push_success", |tx| {
+        record_accepted_queued_own_peers(
+            tx,
+            req.app_kind,
+            req.local_id,
+            &req.frontier.document_id,
+            &response.accepted_outgoing_update_ids,
+        )?;
         let mut count = 0_u32;
         let mut committed_vvs: Vec<&str> = Vec::new();
         for acc_id in &response.accepted_outgoing_update_ids {

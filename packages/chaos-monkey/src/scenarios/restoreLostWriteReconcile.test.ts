@@ -217,3 +217,61 @@ test("interleaved two-writer restore converges in topological order regardless o
   await assertDocText(world, fresh, document, "seed\na2\nb3\na4\n");
   expectNoSecurityIncidents(world);
 }, 120_000);
+
+// A read-only collaborator that saw a restore-dropped update clears
+// `reconcile_lost_ops = 0` on its first post-restore sync (since it holds zero
+// own-peer ops) instead of re-syncing the document on every subsequent open.
+test("a read-only collaborator clears reconcile_lost_ops after a restore without re-syncing on later opens", async () => {
+  world = await World.create();
+  const { alice, folder, document, aliceDevice } = await sharedFolder(world, {
+    persistentAlice: true,
+  });
+  const reader = await world.register("reader", { persistent: true });
+  await world.addToOrganization(alice, reader);
+  await (await aliceDevice.tree()).shareWithUser(
+    folder.id,
+    reader.userId,
+    "read",
+  );
+  const [readerDevice] = reader.devices;
+  if (!readerDevice) throw new Error("reader has no device");
+  await assertDocText(world, readerDevice, document, "seed\n");
+
+  const backup = await snapshotDatabase();
+  await world.editDocument(alice, document, "seed\nalice-edit\n", aliceDevice);
+  await assertDocText(world, readerDevice, document, "seed\nalice-edit\n");
+  aliceDevice.setOnline(false);
+  await restoreDatabase(backup);
+
+  // Reader syncs after restore: sees `throughUpdateCount` drop 2 -> 1, marks
+  // and immediately clears `reconcile_lost_ops = 0` before the write-access check.
+  const restartedReader = await world.restartDevice(reader);
+  await readText(restartedReader, world.documentRef(document));
+  await restartedReader.idle();
+  const countDocSyncs = (device: Device) =>
+    device.transport.history.filter(
+      (entry) =>
+        entry.method === "POST" &&
+        entry.path === `/documents/${document.documentId}/sync`,
+    ).length;
+  const syncsAfterFirstRestart = countDocSyncs(restartedReader);
+  expect(syncsAfterFirstRestart).toBeGreaterThanOrEqual(1);
+
+  // Restarting and passively opening the document (`remoteSyncMode: "startup"`)
+  // issues zero additional document sync requests (marker cleared on disk).
+  const secondReaderRestart = await world.restartDevice(reader);
+  await secondReaderRestart.idle();
+  const localId =
+    await secondReaderRestart.sdk.documents.findLocalIdByDocumentId(
+      document.documentId,
+    );
+  if (!localId) throw new Error("reader lost local document row");
+  const store = secondReaderRestart.sdk.documents.open(
+    { containerId: folder.id, documentId: document.documentId, localId },
+    { remoteSyncMode: "startup" },
+  );
+  await store.ensureInitialized();
+  await secondReaderRestart.idle();
+  expect(countDocSyncs(secondReaderRestart)).toBe(syncsAfterFirstRestart);
+  expectNoSecurityIncidents(world);
+}, 120_000);

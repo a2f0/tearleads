@@ -17,10 +17,7 @@
 
 use loro::{ID, LoroDoc, PeerID, VersionVector};
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::documents::DocumentRecord;
-use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, list_queued_history_updates,
-};
+use tearleads_client::repos::history::{DocumentHistoryUpdate, list_queued_history_updates};
 use tearleads_client::repos::verdicts::{
     DocumentSyncProgress, get_document_sync_progress, set_document_reconcile_lost_ops,
 };
@@ -28,7 +25,7 @@ use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::{
-    decode_base64, encode_encoded_version_vector, export_updates_since, get_import_blob_metadata,
+    encode_encoded_version_vector, export_updates_since, get_import_blob_metadata,
     list_version_vector_spans, satisfies_version_vector,
 };
 
@@ -42,7 +39,9 @@ use super::super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, PassEntry, P
 use super::super::step_doc_pull::DrainPullPagesStep;
 use super::super::step_doc_refused::may_write_with_complete_links;
 use super::super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
-use super::super::tail_settlement::reconstruct_document_from_storage;
+use super::super::tail_settlement::{
+    extract_local_tail_peer_ids, reconstruct_document_from_storage,
+};
 
 /// Outcome of comparing this device's own-peer operations against the server's
 /// verified raw history.
@@ -83,7 +82,7 @@ pub(in crate::sync) fn is_update_log_regressed(
 #[allow(clippy::fn_params_excessive_bools)]
 #[must_use]
 pub(in crate::sync) fn should_mark_reconcile_lost_ops(
-    existing_doc: Option<&DocumentRecord>,
+    restored_from_backup: bool,
     prev_progress: Option<&DocumentSyncProgress>,
     document_id: &str,
     pull_page: &DocumentSyncPullPageWire,
@@ -91,7 +90,7 @@ pub(in crate::sync) fn should_mark_reconcile_lost_ops(
     sent_processed_cursor: bool,
     deferred_empty: bool,
 ) -> bool {
-    if existing_doc.is_some_and(|doc| doc.restored_from_backup) {
+    if restored_from_backup {
         return false;
     }
     if is_first_page && sent_processed_cursor && pull_page.processed_cursor_missing {
@@ -123,11 +122,8 @@ pub(in crate::sync) fn maybe_mark_reconcile_lost_ops<S: StoragePort + ?Sized>(
     restored_from_backup: bool,
     deferred_empty: bool,
 ) -> Result<(), RepoError> {
-    if restored_from_backup {
-        return Ok(());
-    }
     let mark = should_mark_reconcile_lost_ops(
-        None,
+        restored_from_backup,
         prev_progress,
         &response.document_id,
         &response.pull_page,
@@ -147,37 +143,21 @@ pub(in crate::sync) fn maybe_mark_reconcile_lost_ops<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn collect_own_peers(doc_peer_id: PeerID, tail_rows: &[DocumentHistoryUpdate]) -> Vec<PeerID> {
+fn collect_own_peers(
+    doc_peer_id: PeerID,
+    persisted_own_peers: &[String],
+    tail_rows: &[DocumentHistoryUpdate],
+) -> Vec<PeerID> {
     let mut peers = vec![doc_peer_id];
-    for row in tail_rows {
-        if !matches!(
-            row.state,
-            HistoryUpdateState::SettledTail {
-                origin: SettledTailOrigin::Local,
-                ..
-            }
-        ) {
-            continue;
-        }
-        let Ok(bytes) = decode_base64(&row.update_data) else {
-            continue;
-        };
-        let Ok(meta) = get_import_blob_metadata(&bytes) else {
-            continue;
-        };
-        let Ok(spans) = list_version_vector_spans(
-            &meta.partial_start_version_vector,
-            &meta.partial_end_version_vector,
-        ) else {
-            continue;
-        };
-        for span in spans {
-            if span.end_counter > span.start_counter
-                && let Ok(peer_id) = span.peer_id.parse::<PeerID>()
-                && !peers.contains(&peer_id)
-            {
-                peers.push(peer_id);
-            }
+    for raw in persisted_own_peers
+        .iter()
+        .cloned()
+        .chain(extract_local_tail_peer_ids(tail_rows))
+    {
+        if let Ok(peer_id) = raw.parse::<PeerID>()
+            && !peers.contains(&peer_id)
+        {
+            peers.push(peer_id);
         }
     }
     peers
@@ -326,15 +306,20 @@ fn load_unblocked_local_own_ops<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     app_kind: &str,
     local_id: &str,
+    document_id: &str,
 ) -> Result<Option<(LoroDoc, Vec<PeerID>)>, SyncError> {
     if !list_queued_history_updates(deps.storage, app_kind, local_id)?.is_empty() {
         return Ok(None);
     }
+    let persisted = get_document_sync_progress(deps.storage, app_kind, local_id)?
+        .filter(|prog| prog.document_id == document_id)
+        .map(|prog| prog.own_peer_ids)
+        .unwrap_or_default();
     let doc_peer_id = deps
         .exec
         .peer_id_for_document(deps.storage, app_kind, local_id)?;
     let recon = reconstruct_document_from_storage(deps.storage, app_kind, local_id, doc_peer_id)?;
-    let own_peers = collect_own_peers(doc_peer_id, &recon.tail_rows);
+    let own_peers = collect_own_peers(doc_peer_id, &persisted, &recon.tail_rows);
     Ok(Some((recon.doc, own_peers)))
 }
 
@@ -345,7 +330,9 @@ fn apply_lost_own_ops_plan<P: StepPorts>(
     document_id: &str,
     server_signed: &LoroDoc,
 ) -> Result<bool, SyncError> {
-    let Some((doc, own_peers)) = load_unblocked_local_own_ops(deps, app_kind, local_id)? else {
+    let Some((doc, own_peers)) =
+        load_unblocked_local_own_ops(deps, app_kind, local_id, document_id)?
+    else {
         return Ok(false);
     };
     match plan_lost_own_ops_relay(&doc, server_signed, &own_peers)? {
@@ -383,6 +370,10 @@ impl DocumentSyncStepMachine {
     /// Starts a single read-only raw pull to inspect the server's committed
     /// frontier when `document_sync_progress.reconcile_lost_ops` is durably set
     /// on a writable device holding own-peer operations.
+    ///
+    /// Pure readers (devices holding zero own-peer ops in the document) clear
+    /// `reconcile_lost_ops` immediately before checking write access so they do
+    /// not re-sync the document on every subsequent discovery or open.
     pub(super) fn try_start_lost_own_ops_reconcile<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -391,18 +382,11 @@ impl DocumentSyncStepMachine {
             get_document_sync_progress(deps.storage, &self.app_kind, &self.local_id)?.is_some_and(
                 |prog| prog.document_id == self.document_id && prog.reconcile_lost_ops,
             );
-        if !reconcile_owed
-            || self.outgoing != OutgoingWrites::Send
-            || self.budget.lost_ops_reconcile_attempts > 0
-        {
-            return Ok(false);
-        }
-        let proj = self.current_projection()?;
-        if !may_write_with_complete_links(deps.exec, proj)? {
+        if !reconcile_owed || self.budget.lost_ops_reconcile_attempts > 0 {
             return Ok(false);
         }
         let Some((doc, own_peers)) =
-            load_unblocked_local_own_ops(deps, &self.app_kind, &self.local_id)?
+            load_unblocked_local_own_ops(deps, &self.app_kind, &self.local_id, &self.document_id)?
         else {
             return Ok(false);
         };
@@ -418,6 +402,13 @@ impl DocumentSyncStepMachine {
                 &self.document_id,
                 false,
             )?;
+            return Ok(false);
+        }
+        if self.outgoing != OutgoingWrites::Send {
+            return Ok(false);
+        }
+        let proj = self.current_projection()?;
+        if !may_write_with_complete_links(deps.exec, proj)? {
             return Ok(false);
         }
         self.budget.lost_ops_reconcile_attempts = 1;

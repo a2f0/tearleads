@@ -1,9 +1,11 @@
 use loro::{ExportMode, LoroDoc};
+use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
+use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
-    list_queued_history_updates, save_history_checkpoint_cas,
+    append_history_updates, list_history_tail_updates, list_queued_history_updates,
+    save_history_checkpoint_cas,
 };
 use tearleads_client::repos::verdicts::{
     get_document_sync_progress, record_committed_seed_progress, set_document_reconcile_lost_ops,
@@ -11,9 +13,10 @@ use tearleads_client::repos::verdicts::{
 
 use crate::crdt::{
     decode_base64, encode_base64, encode_version_vector, export_full_history_snapshot,
-    get_import_blob_metadata, list_version_vector_spans,
+    export_updates_since, get_import_blob_metadata, list_version_vector_spans,
 };
 use crate::sync::step_doc_pull_dek::key_pin::tests::{make_test_exec, with_step_deps};
+use crate::sync::tail_settlement::{TailCompactionOutcome, compact_deferred_tail_cas};
 use crate::test_support::{TempTestDir, open_chacha_db, seed_document_stub};
 
 use super::*;
@@ -31,6 +34,32 @@ fn append_text(doc: &LoroDoc, peer: u64, suffix: &str) {
     let t = doc.get_text("text");
     t.insert(t.len_unicode(), suffix).unwrap();
     doc.commit();
+}
+
+fn save_doc_checkpoint<S: StoragePort + ?Sized>(
+    db: &mut S,
+    doc: &LoroDoc,
+    revision: &str,
+    now: &str,
+) -> String {
+    let vv = encode_version_vector(doc);
+    let snap = encode_base64(&export_full_history_snapshot(doc).unwrap());
+    assert!(
+        save_history_checkpoint_cas(
+            db,
+            &DocumentHistoryCheckpoint {
+                app_kind: "documents".into(),
+                local_id: "loc-1".into(),
+                snapshot: snap,
+                end_version_vector: vv.clone(),
+                revision: revision.into(),
+                updated_at: now.into(),
+            },
+            None,
+        )
+        .unwrap()
+    );
+    vv
 }
 
 fn pull_page(
@@ -62,16 +91,13 @@ fn should_mark_reconcile_catches_missing_cursor_and_rewind_without_false_positiv
             bindings: Vec::new(),
         })
         .unwrap();
-    let doc = get_document(&mut db, "documents", "loc-1")
-        .unwrap()
-        .unwrap();
     let prev = get_document_sync_progress(&mut db, "documents", "loc-1")
         .unwrap()
         .unwrap();
 
     // Missing processed cursor triggers even when later commits pushed count above 2 (e.g. 2 -> 1 -> 4).
     assert!(should_mark_reconcile_lost_ops(
-        Some(&doc),
+        false,
         Some(&prev),
         "doc-1",
         &pull_page(4, Some("u4"), false, true),
@@ -81,7 +107,7 @@ fn should_mark_reconcile_catches_missing_cursor_and_rewind_without_false_positiv
     ));
     // Rewound count or diverged ID at same count triggers on final complete page.
     assert!(should_mark_reconcile_lost_ops(
-        Some(&doc),
+        false,
         Some(&prev),
         "doc-1",
         &pull_page(1, Some("u1"), false, false),
@@ -90,7 +116,7 @@ fn should_mark_reconcile_catches_missing_cursor_and_rewind_without_false_positiv
         true,
     ));
     assert!(should_mark_reconcile_lost_ops(
-        Some(&doc),
+        false,
         Some(&prev),
         "doc-1",
         &pull_page(2, Some("u2-other"), false, false),
@@ -100,7 +126,7 @@ fn should_mark_reconcile_catches_missing_cursor_and_rewind_without_false_positiv
     ));
     // Intermediate `has_more` page without missing cursor does not false-trigger.
     assert!(!should_mark_reconcile_lost_ops(
-        Some(&doc),
+        false,
         Some(&prev),
         "doc-1",
         &pull_page(1, Some("u1"), true, false),
@@ -110,7 +136,7 @@ fn should_mark_reconcile_catches_missing_cursor_and_rewind_without_false_positiv
     ));
     // Normal monotonic advance does not trigger.
     assert!(!should_mark_reconcile_lost_ops(
-        Some(&doc),
+        false,
         Some(&prev),
         "doc-1",
         &pull_page(3, Some("u3"), false, false),
@@ -119,10 +145,8 @@ fn should_mark_reconcile_catches_missing_cursor_and_rewind_without_false_positiv
         true,
     ));
     // `.tbu` backup-restored doc follows server (`backup.checkpoint`).
-    let mut backup_doc: DocumentRecord = doc;
-    backup_doc.restored_from_backup = true;
     assert!(!should_mark_reconcile_lost_ops(
-        Some(&backup_doc),
+        true,
         Some(&prev),
         "doc-1",
         &pull_page(1, Some("u1"), false, true),
@@ -258,24 +282,8 @@ fn durable_reconcile_marker_persists_across_incomplete_wait_and_partial_relay() 
     append_text(&live, 999, "b3\n");
     append_text(&live, peer, "a4\n");
 
-    let full_vv = encode_version_vector(&live);
-    let snap_b64 = encode_base64(&export_full_history_snapshot(&live).unwrap());
     let now = "2026-04-01T00:00:00.000Z";
-    assert!(
-        save_history_checkpoint_cas(
-            &mut db,
-            &DocumentHistoryCheckpoint {
-                app_kind: "documents".into(),
-                local_id: "loc-1".into(),
-                snapshot: snap_b64,
-                end_version_vector: full_vv.clone(),
-                revision: "rev-1".into(),
-                updated_at: now.into(),
-            },
-            None,
-        )
-        .unwrap()
-    );
+    let full_vv = save_doc_checkpoint(&mut db, &live, "rev-1", now);
     let _ = db
         .exec(&SqlQuery {
             sql: r#"UPDATE "documents" SET committed_version = ?1, snapshot_end_version = ?1 WHERE local_id = 'loc-1'"#
@@ -342,47 +350,114 @@ fn durable_reconcile_marker_persists_across_incomplete_wait_and_partial_relay() 
 }
 
 #[test]
-fn collect_own_peers_includes_local_settled_tail_and_backup_flag_roundtrips() {
-    let dir = TempTestDir::new("lost-ops-own-peers");
-    let mut db = open_chacha_db(&dir, "queue.db", 0x63);
+fn persisted_own_peers_survive_compaction_and_peer_salt_rotation_for_relay() {
+    let dir = TempTestDir::new("lost-ops-peer-rotation");
+    let mut db = open_chacha_db(&dir, "rotate.db", 0x63);
     seed_document_stub(&mut db, "documents", "loc-1", "doc-1");
-    let exec = make_test_exec();
-    let peer = exec
+    record_committed_seed_progress(&mut db, "documents", "loc-1", "doc-1", "u1", "v1", "judge")
+        .unwrap();
+    let mut exec = make_test_exec();
+    let peer_a = exec
         .peer_id_for_document(&mut db, "documents", "loc-1")
         .unwrap();
     let now = "2026-04-01T00:00:00.000Z";
 
-    // Local settled tail from a prior peer is also included by `collect_own_peers`.
-    let old_b64 = encode_base64(
-        &new_doc(999, "from-prior-peer\n")
-            .export(ExportMode::all_updates())
-            .unwrap(),
-    );
-    let settled_local = HistoryUpdateState::SettledTail {
-        origin: SettledTailOrigin::Local,
-        rekey_count: 0,
-    };
-    let tail = [DocumentHistoryUpdate {
-        id: "local-old-1".into(),
-        app_kind: "documents".into(),
-        local_id: "loc-1".into(),
-        update_data: old_b64,
-        created_at: now.into(),
-        state: settled_local,
-    }];
-    let own = collect_own_peers(peer, &tail);
-    assert!(own.contains(&peer) && own.contains(&999));
+    // Seed remote baseline + local edit authored under `peer_a` as SettledTail { Local }.
+    let server = new_doc(777, "seed\n");
+    let live = LoroDoc::new();
+    live.import(&server.export(ExportMode::Snapshot).unwrap())
+        .unwrap();
+    let seed_vv = save_doc_checkpoint(&mut db, &server, "rev-0", now);
+    append_text(&live, peer_a, "from-seed-a\n");
+    let edit_a_bytes = export_updates_since(&live, Some(&seed_vv)).unwrap();
+    append_history_updates(
+        &mut db,
+        &[DocumentHistoryUpdate {
+            id: "local-a-1".into(),
+            app_kind: "documents".into(),
+            local_id: "loc-1".into(),
+            update_data: encode_base64(&edit_a_bytes),
+            created_at: now.into(),
+            state: HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Local,
+                rekey_count: 0,
+            },
+        }],
+    )
+    .unwrap();
 
-    // Backup-restored row roundtrips `restored_from_backup = true`.
-    let mut doc = get_document(&mut db, "documents", "loc-1")
+    // Compaction deletes `SettledTail { Local }` rows while persisting `peer_a`
+    // in `document_sync_progress.own_peer_ids`.
+    assert!(matches!(
+        compact_deferred_tail_cas(&mut db, "documents", "loc-1", peer_a, "rev-1", now).unwrap(),
+        TailCompactionOutcome::Compacted { .. }
+    ));
+    assert_eq!(
+        list_history_tail_updates(&mut db, "documents", "loc-1")
+            .unwrap()
+            .len(),
+        0
+    );
+    let prog = get_document_sync_progress(&mut db, "documents", "loc-1")
         .unwrap()
         .unwrap();
-    doc.restored_from_backup = true;
-    let _ = upsert_document(&mut db, &doc).unwrap();
+    assert_eq!(prog.own_peer_ids, vec![peer_a.to_string()]);
+
+    // Rotate `peer_salt` (simulating rebase or second tab/seed B): current peer changes!
+    let mut doc_row = get_document(&mut db, "documents", "loc-1")
+        .unwrap()
+        .unwrap();
+    doc_row.peer_salt = Some("rotated-salt-b".into());
+    let _ = upsert_document(&mut db, &doc_row).unwrap();
+    let peer_b = exec
+        .peer_id_for_document(&mut db, "documents", "loc-1")
+        .unwrap();
+    assert_ne!(peer_a, peer_b);
+
+    set_document_reconcile_lost_ops(&mut db, "documents", "loc-1", "doc-1", true).unwrap();
+    let queued = with_step_deps(&mut exec, &mut db, |deps| {
+        apply_lost_own_ops_plan(deps, "documents", "loc-1", "doc-1", &server).unwrap()
+    });
+    assert!(queued);
     assert!(
-        get_document(&mut db, "documents", "loc-1")
+        !get_document_sync_progress(&mut db, "documents", "loc-1")
             .unwrap()
             .unwrap()
-            .restored_from_backup
+            .reconcile_lost_ops
+    );
+    let rows = list_queued_history_updates(&mut db, "documents", "loc-1").unwrap();
+    assert_eq!(rows.len(), 1);
+    server
+        .import(&decode_base64(&rows[0].update_data).unwrap())
+        .unwrap();
+    assert_eq!(server.get_text("text").to_string(), "seed\nfrom-seed-a\n");
+}
+
+#[test]
+fn read_only_device_with_no_own_ops_clears_reconcile_marker() {
+    let dir = TempTestDir::new("lost-ops-readonly");
+    let mut db = open_chacha_db(&dir, "readonly.db", 0x64);
+    seed_document_stub(&mut db, "documents", "loc-1", "doc-1");
+    record_committed_seed_progress(&mut db, "documents", "loc-1", "doc-1", "u1", "v1", "judge")
+        .unwrap();
+    set_document_reconcile_lost_ops(&mut db, "documents", "loc-1", "doc-1", true).unwrap();
+
+    // Document holds only remote peer 777's ops; this reader has zero own-peer ops.
+    let remote = new_doc(777, "remote-only\n");
+    let _ = save_doc_checkpoint(&mut db, &remote, "rev-0", "2026-04-01T00:00:00.000Z");
+
+    let mut exec = make_test_exec();
+    let mut machine = DocumentSyncStepMachine::new("documents", "loc-1", "doc-1");
+    machine.doc_projection = Some(json!({ "effectiveAccessLevel": "read" }));
+    machine.outgoing = OutgoingWrites::ReadOnly;
+    let started = with_step_deps(&mut exec, &mut db, |deps| {
+        machine.try_start_lost_own_ops_reconcile(deps).unwrap()
+    });
+    assert!(!started);
+    assert!(
+        !get_document_sync_progress(&mut db, "documents", "loc-1")
+            .unwrap()
+            .unwrap()
+            .reconcile_lost_ops
     );
 }

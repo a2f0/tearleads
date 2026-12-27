@@ -10,11 +10,13 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::verdicts_types::{
     CursorTransition, PullPremise, apply_advanced_transition, compute_cursor_transition,
+    parse_own_peer_ids,
 };
 pub use super::verdicts_types::{
     DocumentPeerPreemption, DocumentSyncProgress, DocumentSyncVerdictInput,
     DocumentSyncVerdictOutcome, DocumentVoidStage, DocumentVoidVerdict, MAX_LORO_RUNTIME_ATTEMPTS,
-    PullPageKind, PullPagePosition, RecordedDocumentVoid, set_document_reconcile_lost_ops,
+    PullPageKind, PullPagePosition, RecordedDocumentVoid, record_document_own_peers,
+    set_document_reconcile_lost_ops,
 };
 use super::{
     RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, req_text, run_in_savepoint,
@@ -32,7 +34,8 @@ pub fn get_document_sync_progress<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"SELECT app_kind, local_id, document_id, through_update_id, through_update_count,
-                  through_version, judge, pull_judge, pull_sent_cursor, reconcile_lost_ops
+                  through_version, judge, pull_judge, pull_sent_cursor, reconcile_lost_ops,
+                  own_peer_ids
            FROM "document_sync_progress"
            WHERE app_kind = ?1 AND local_id = ?2"#,
         vec![
@@ -44,6 +47,7 @@ pub fn get_document_sync_progress<S: StoragePort + ?Sized>(
         return Ok(None);
     };
     let mut r = super::RowReader::new(row, "document_sync_progress");
+    let raw_peers = r.opt_text("own_peer_ids").unwrap_or_default();
     let rec = DocumentSyncProgress {
         app_kind: r.req_text("app_kind"),
         local_id: r.req_text("local_id"),
@@ -55,6 +59,7 @@ pub fn get_document_sync_progress<S: StoragePort + ?Sized>(
         pull_judge: r.opt_text("pull_judge"),
         pull_sent_cursor: r.opt_text("pull_sent_cursor"),
         reconcile_lost_ops: r.req_bool("reconcile_lost_ops"),
+        own_peer_ids: parse_own_peer_ids(&raw_peers),
     };
     r.finish(rec).map(Some)
 }
@@ -178,7 +183,8 @@ pub fn record_committed_seed_progress<S: StoragePort + ?Sized>(
                  judge = excluded.judge,
                  pull_judge = NULL,
                  pull_sent_cursor = NULL,
-                 reconcile_lost_ops = 0"#,
+                 reconcile_lost_ops = 0,
+                 own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END"#,
             vec![
                 SqlValue::Text(app_kind.to_owned()),
                 SqlValue::Text(local_id.to_owned()),
@@ -394,7 +400,8 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                      document_id = excluded.document_id,
                      pull_judge = excluded.pull_judge,
                      pull_sent_cursor = excluded.pull_sent_cursor,
-                     reconcile_lost_ops = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.reconcile_lost_ops ELSE 0 END"#,
+                     reconcile_lost_ops = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.reconcile_lost_ops ELSE 0 END,
+                     own_peer_ids = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.own_peer_ids ELSE '' END"#,
                 vec![
                     SqlValue::Text(input.app_kind.to_owned()),
                     SqlValue::Text(input.local_id.to_owned()),
@@ -416,7 +423,8 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                        document_id = ?3,
                        pull_judge = NULL,
                        pull_sent_cursor = NULL,
-                       reconcile_lost_ops = CASE WHEN document_id = ?3 THEN reconcile_lost_ops ELSE 0 END
+                       reconcile_lost_ops = CASE WHEN document_id = ?3 THEN reconcile_lost_ops ELSE 0 END,
+                       own_peer_ids = CASE WHEN document_id = ?3 THEN own_peer_ids ELSE '' END
                    WHERE app_kind = ?1 AND local_id = ?2"#,
                 vec![
                     SqlValue::Text(input.app_kind.to_owned()),
