@@ -23,6 +23,7 @@ not change persistent provenance.
 | `AdmittedUsersAreLinked` | direct identity admission uses `resolveEngineVerifiedIdentity`; new roster enrollment retains this self/link gate |
 | `WarmupFetch` / `HoldBeforeVerify` / `held` | [`PeerChainWarmupStep`](../../../packages/core/crates/tearleads-engine/src/sync/executor_peer_warmup.rs) (`holding`) stages newly fetched identities in [`HeldPeople`](../../../packages/core/crates/tearleads-engine/src/sync/held_people.rs) instead of persisting them directly to `organization_observed_identity_pins` |
 | `VerifyHeld` / `orgObservedPins` / `verifiedOrgUsers` / `OrgObservedPinsAreVerified` | [`HeldPeople.store_vouched`](../../../packages/core/crates/tearleads-engine/src/sync/held_people.rs) persists only identities vouched by [`VouchedUsers`](../../../packages/core/crates/tearleads-engine/src/sync/vouched_users.rs) via [`upsert_org_observed_identity_pin`](../../../packages/core/crates/tearleads-client/src/repos/org_identity_pins.rs) |
+| `OrgObservedFingerprintsHaveOneUser` | [`get_bound_user_id_for_org_signing_key`](../../../packages/core/crates/tearleads-client/src/repos/org_identity_pins.rs) enforces that each signing key binds at most one user in `organization_observed_identity_pins` |
 | `RejectHeld` | [`HeldPeople.store_in`](../../../packages/core/crates/tearleads-engine/src/sync/held_people.rs) and [`VouchedUsers.reject_disproved`](../../../packages/core/crates/tearleads-engine/src/sync/vouched_users.rs) discard unvouched or disproved candidates without persisting them |
 
 `Login` models the savepoint transaction in `upsert_trusted_user_identity_pin`
@@ -43,37 +44,45 @@ verified identity link) without publishing anything. Matching keys keep the
 stored row and raise its provenance when the candidate ranks higher
 (`observed` < `link` < `self`). Verified (`link`/`self`) keys never change and
 may supersede or evict an unverified `observed` row for the same user or signing
-key; conflicting `observed` pins are refused. `WarmupFetch`, `VerifyHeld`, and
-`RejectHeld` model pre-verification holding for peer warmup (#4527): with
-`HoldBeforeVerify = TRUE`, fetched identities stay in volatile `held` state
-until signed state vouches for them and `VerifyHeld` promotes them into
-`orgObservedPins`, while `RejectHeld` discards unvouched or disproved entries
-without persisting them. `Admit` models direct identity admission and new roster
-enrollment: it reads the pin and requires `link` or `self` provenance. It does
-not model the separate existing-member chain fallback, which reads these pins
-without promoting them.
+key, and clear any superseded `orgObservedPins` rows (whereas a global
+`observed` pin leaves `orgObservedPins` intact); conflicting `observed` pins are
+refused. `WarmupFetch`, `VerifyHeld`, and `RejectHeld` model pre-verification
+holding for peer warmup (#4527): with `HoldBeforeVerify = TRUE`, fetched
+identities stay in volatile `held` state until signed state vouches for them and
+`VerifyHeld` promotes them into `orgObservedPins`, while `RejectHeld` discards
+unvouched or disproved entries without persisting them. `Admit` models direct
+identity admission and new roster enrollment: it reads the pin and requires
+`link` or `self` provenance. It does not model the separate existing-member
+chain fallback, which reads these pins without promoting them.
 
-The bounded configuration explores two domains, users, and fingerprints. It
-checks immutable verified pins (and no `observed` overwrite by another
-`observed` pin), an injective fingerprint mapping within each domain, that
-published sessions match durable pins, that provenance only rises on retained
-and verified rows (`ProvenanceOnlyRises`), that every admitted user is pinned by
-a link or the device's own keys (`AdmittedUsersAreLinked`), and that every
-persisted organization-observed pin passed verification before storage
-(`OrgObservedPinsAreVerified`). Disabling the reverse check reproduces a login,
-reboot, and second login that assigns one fingerprint to two users. Disabling
-the compare (`CheckPinCompare = FALSE`) lets a login presenting another key
-replace a user's verified pin, violating `PinsNeverChange`, so that property no
-longer holds by construction. Admitting on any pin
-(`CheckAdmissionProvenance = FALSE`, control `admission-accepts-observed-pin`)
-admits a user the device only observed from the server, violating
-`AdmittedUsersAreLinked`. Writing the candidate's provenance over the stored one
-(`RaiseProvenanceOnly = FALSE`, control `observed-lowers-linked-pin`) lets a
-later server answer demote a linked pin, violating `ProvenanceOnlyRises`.
-Bypassing pre-verification holding (`HoldBeforeVerify = FALSE`, control
-`unverified-warmup-pins-org-identity`) lets peer warmup persist an unverified
-identity directly into `orgObservedPins`, violating
-`OrgObservedPinsAreVerified`.
+The bounded configuration explores two domains, users, and fingerprints
+(1,927,906 generated and 93,025 distinct states). It checks immutable verified
+pins (and no `observed` overwrite by another `observed` pin), an injective
+fingerprint mapping within each domain for both global pins
+(`SigningFingerprintsHaveOneUser`) and organization-observed pins
+(`OrgObservedFingerprintsHaveOneUser`), that published sessions match durable
+pins, that provenance only rises on retained and verified rows
+(`ProvenanceOnlyRises`), that every admitted user is pinned by a link or the
+device's own keys (`AdmittedUsersAreLinked`), and that every persisted
+organization-observed pin passed verification before storage
+(`OrgObservedPinsAreVerified`). Disabling the reverse check
+(`CheckReverseBinding = FALSE`) reproduces a login, reboot, and second login
+that assigns one fingerprint to two users (control
+`reboot-rebinds-durable-signing-identity`) and likewise lets two users share one
+fingerprint in `orgObservedPins` (control
+`org-observed-rebinds-signing-fingerprint`, violating
+`OrgObservedFingerprintsHaveOneUser`). Disabling the compare
+(`CheckPinCompare = FALSE`) lets a login presenting another key replace a user's
+verified pin, violating `PinsNeverChange`, so that property no longer holds by
+construction. Admitting on any pin (`CheckAdmissionProvenance = FALSE`, control
+`admission-accepts-observed-pin`) admits a user the device only observed from
+the server, violating `AdmittedUsersAreLinked`. Writing the candidate's
+provenance over the stored one (`RaiseProvenanceOnly = FALSE`, control
+`observed-lowers-linked-pin`) lets a later server answer demote a linked pin,
+violating `ProvenanceOnlyRises`. Bypassing pre-verification holding
+(`HoldBeforeVerify = FALSE`, control `unverified-warmup-pins-org-identity`) lets
+peer warmup persist an unverified identity directly into `orgObservedPins`,
+violating `OrgObservedPinsAreVerified`.
 [`repo_security_tests.rs`](../../../packages/core/crates/tearleads-sqlite/src/repo_security_tests.rs)
 covers the same rules in the Rust repository layer. Different trust domains
 remain independent.
@@ -91,9 +100,11 @@ authenticity, or disk integrity. Runtime tests cover concurrent adapters,
 session recreation, incident reporting, and rejection before authentication
 publication.
 
-`Login`, `Resolve`, `WarmupFetch`, and `VerifyHeld` are the only actions that
-write pins. Registration and backup restore also write them and are not modeled;
-each is held to the same rule in code instead. Registration pins only after the
-server confirms the new user, so it behaves like a confirmed login, and restore
-refuses a backup that binds a pinned key to another user. Their tests cover
-both.
+With `HoldBeforeVerify = TRUE`, `Login`, `Resolve`, and `VerifyHeld` are the
+only actions that write durable pins (`WarmupFetch` stages candidates in
+volatile `held` state and writes `orgObservedPins` only when `HoldBeforeVerify`
+is disabled in its negative control). Registration and backup restore also write
+pins and are not modeled; each is held to the same rule in code instead.
+Registration pins only after the server confirms the new user, so it behaves
+like a confirmed login, and restore refuses a backup that binds a pinned key to
+another user. Their tests cover both.

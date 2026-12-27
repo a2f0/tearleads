@@ -48,8 +48,12 @@ PinCompare(d, u, f, p) ==
   /\ LET evict(other) ==
            CheckReverseBinding /\ other # u /\ pins[d][other] = f
              /\ provenance[d][other] = "observed" /\ p \in AdmittingProvenances
+         nextProv ==
+           IF RaiseProvenanceOnly /\ pins[d][u] = f /\ Rank(p) <= Rank(provenance[d][u])
+             THEN provenance[d][u] ELSE p
          clearOrg(other) ==
-           other = u \/ (CheckReverseBinding /\ orgObservedPins[d][other] = f)
+           nextProv \in AdmittingProvenances
+             /\ (other = u \/ (CheckReverseBinding /\ orgObservedPins[d][other] = f))
      IN
      /\ pins' = [pins EXCEPT ![d] =
           [x \in Users |->
@@ -58,9 +62,7 @@ PinCompare(d, u, f, p) ==
             ELSE pins[d][x]]]
      /\ provenance' = [provenance EXCEPT ![d] =
           [x \in Users |->
-            IF x = u THEN
-              IF RaiseProvenanceOnly /\ pins[d][u] = f /\ Rank(p) <= Rank(provenance[d][u])
-                THEN provenance[d][u] ELSE p
+            IF x = u THEN nextProv
             ELSE IF evict(x) THEN None
             ELSE provenance[d][x]]]
      /\ held' = [held EXCEPT ![d][u] = None]
@@ -168,6 +170,12 @@ TypeOK ==
 SigningFingerprintsHaveOneUser ==
   \A d \in Domains, u \in Users, other \in Users :
     (pins[d][u] # None /\ pins[d][u] = pins[d][other]) => u = other
+
+(* Organization-scoped observed pins also bind each signing fingerprint to *)
+(* at most one user within a trust domain.                                 *)
+OrgObservedFingerprintsHaveOneUser ==
+  \A d \in Domains, u \in Users, other \in Users :
+    (orgObservedPins[d][u] # None /\ orgObservedPins[d][u] = orgObservedPins[d][other]) => u = other
 
 PublishedSessionsMatchPins ==
   \A d \in Domains, f \in Fingerprints :

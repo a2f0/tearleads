@@ -18,6 +18,7 @@
 23 formal/tla/container-keying/PrincipalRecoveryReuse.tla|formal/tla/container-keying/PrincipalRecoveryReuse.cfg
 20 formal/tla/document-sync/SharedDatabaseListing.tla|formal/tla/document-sync/SharedDatabaseListing.cfg
 18 formal/tla/backup-restore/TerminalAnchors.tla|formal/tla/backup-restore/TerminalAnchors.cfg
+17 formal/tla/local-trust/DurableIdentityBinding.tla|formal/tla/local-trust/DurableIdentityBinding.cfg
 16 formal/tla/document-sync/SyncLaneConcurrency.tla|formal/tla/document-sync/SyncLaneConcurrency.cfg
 15 formal/tla/document-sync/MetadataListingConvergence.tla|formal/tla/document-sync/MetadataListingConvergence.cfg
 7 formal/tla/document-sync/SyncHttpSlotConcurrency.tla|formal/tla/document-sync/SyncHttpSlotConcurrency.cfg
@@ -26,7 +27,6 @@
 3 formal/tla/local-trust/UserDeviceChain.tla|formal/tla/local-trust/UserDeviceChain.cfg
 2 formal/tla/document-sync/RestartProbeConvergence.tla|formal/tla/document-sync/RestartProbeConvergence.cfg
 2 formal/tla/document-sync/VoidUpdateProgress.tla|formal/tla/document-sync/VoidUpdateProgressTraps.cfg
-2 formal/tla/local-trust/DurableIdentityBinding.tla|formal/tla/local-trust/DurableIdentityBinding.cfg
 2 formal/tla/realtime/OrganizationReadModelStamps.tla|formal/tla/realtime/OrganizationReadModelStamps.cfg
 1 formal/tla/blob-attachments/AttachmentBindDocumentVersion.tla|formal/tla/blob-attachments/AttachmentBindDocumentVersion.cfg
 1 formal/tla/blob-attachments/AttachmentReaddReconcile.tla|formal/tla/blob-attachments/AttachmentReaddReconcile.cfg
