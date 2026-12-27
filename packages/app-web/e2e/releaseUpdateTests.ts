@@ -71,12 +71,12 @@ async function openTabWithEngine(
 
 /**
  * Waits for the last request that a new identity makes here: this server refuses its
- * first sign-in. Chromium leaves the old service worker in charge, for longer than a
+ * registration. Chromium leaves the old service worker in charge, for longer than a
  * test may take, if a page sends a request through it just as the next one is ready.
  */
 async function waitUntilQuiet(page: Page): Promise<void> {
   const answer = await page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/auth/challenge",
+    (response) => new URL(response.url()).pathname === "/auth/register",
   );
   await answer.finished();
 }

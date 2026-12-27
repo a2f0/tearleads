@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { apiResponse } from "./signedInGetInfo";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
 import { switchToWindowedDesktop } from "./windowedDesktop";
 
@@ -134,10 +135,15 @@ for (const host of ["tablet", "phone", "window"] as const) {
       await switchToWindowedDesktop(page);
     }
 
+    const signedIn =
+      host === "window" ? null : apiResponse(page, "POST", /^\/auth\/verify$/u);
     const explorer = await measureHeading(
       await openList(page, host, "Explorer"),
       host,
     );
+    if (signedIn) {
+      await (await signedIn).finished();
+    }
     const shared = await measureHeading(
       await openList(page, host, "Shared with Me"),
       host,

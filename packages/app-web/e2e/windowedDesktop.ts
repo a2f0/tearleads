@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { apiResponse } from "./signedInGetInfo";
 
 export async function switchToWindowedDesktop(page: Page): Promise<void> {
   await page
@@ -33,10 +34,14 @@ export async function openWindowedDesktop(page: Page): Promise<void> {
 export async function openSignedInWindowedDesktop(page: Page): Promise<void> {
   // Name the account while one surface asks for it. In windows every open
   // window shows the prompt, and the handler's click on the first one can
-  // land behind the window a deep link brought to the front.
+  // land behind the window a deep link brought to the front. Wait until
+  // registration and its first sign-in finish before returning so the next
+  // navigation cannot abort POST /auth/register after the server commits.
+  const signedIn = apiResponse(page, "POST", /^\/auth\/verify$/u);
   await page.goto("/app/explorer");
   await expect(page.locator(".routed-pane-main tbody tr").first()).toBeVisible({
     timeout: 60_000,
   });
+  await (await signedIn).finished();
   await switchToWindowedDesktop(page);
 }
