@@ -13,12 +13,14 @@ layout, or particular CI job names.
 ## Select reviewer
 
 Choose only among enabled reviewers. The user turns reviewers off for every
-repository on the machine with `review.disabled` in agent-tool's user config,
-for example while a subscription lapses. `agent-tool doctor` reports the file as
+repository on the machine with `review.disabled` (and optionally orders them
+with `review.order`) in agent-tool's user config, for example while a
+subscription lapses. `agent-tool doctor` reports the file as
 `reviewers.userConfig` (by default `~/.config/agent-tool/config.json`) and lists
-`reviewers.enabled`; `agent-tool review` refuses a disabled reviewer. Never try
-or fall back to a disabled reviewer, and change that file only when the user
-asks. When the user requests a disabled reviewer, say so and name the file.
+`reviewers.enabled`, `reviewers.order`, and active `reviewers.cooldowns`;
+`agent-tool review` refuses a disabled reviewer. Never try or fall back to a
+disabled reviewer, and change that file only when the user asks. When the user
+requests a disabled reviewer, say so and name the file.
 
 Select an independent reviewer on a different model/provider from the author
 when possible, not merely a different CLI: Hermes, OpenCode, and `agy` can share
@@ -34,9 +36,12 @@ a requested reviewer, model, or effort (`low`, `medium`, `high`, `xhigh`, or
 compatibility is uncertain.
 
 If a CLI is unavailable, out of credits, or returns an unusable review, fall
-back to another enabled independent provider and disclose the fallback. Never
-silently convert a failed review into `CLEAN` or call an in-session review
-independent.
+back to another enabled independent provider and disclose the fallback. Use
+`agent-tool review auto` (or `agent-tool review <primary> --fallback`) so
+quota, auth, availability, and service failures automatically fall back on the
+same pinned snapshot while skipping cooling-down and self reviewers, or pass
+`--fallback <r1,r2>` for an explicit fallback chain. Never silently convert a
+failed review into `CLEAN` or call an in-session review independent.
 
 ## Prepare and run review
 
@@ -52,16 +57,32 @@ Pin the fetched base from that JSON output and invoke the reviewer directly:
 ```sh
 AGENT_TOOL_REVIEW_BASE_REF=<baseBranch> \
 AGENT_TOOL_REVIEW_BASE_OID=<fetchedBaseOid> \
-  agent-tool review <agy|claude|codex|opencode> [effort] [--model <id>]
+  agent-tool review <agy|claude|codex|opencode> [effort] [--model <id>] [--context-file <file>] [--since-review <prev-head>]
+
+# Or with automatic selection / single-snapshot fallback (incompatible with --model):
+AGENT_TOOL_REVIEW_BASE_REF=<baseBranch> \
+AGENT_TOOL_REVIEW_BASE_OID=<fetchedBaseOid> \
+  agent-tool review auto [effort] [--exclude <r1,r2>] [--ignore-cooldown] [--context-file <file>] [--since-review <prev-head>]
+AGENT_TOOL_REVIEW_BASE_REF=<baseBranch> \
+AGENT_TOOL_REVIEW_BASE_OID=<fetchedBaseOid> \
+  agent-tool review <agy|claude|codex|opencode> [effort] --fallback [r1,r2] [--exclude <r1,r2>] [--ignore-cooldown] [--context-file <file>] [--since-review <prev-head>]
 ```
 
 `AGENT_TOOL_REVIEW_BASE_REF` is the branch name such as `main`, never a
 remote-tracking ref like `origin/main`. For a local or non-GitHub repository,
-omit those env vars and pass `--base <commit-or-ref>` instead.
+omit those env vars and pass `--base <commit-or-ref>` instead. For follow-up
+repair rounds, pass `--since-review <prev-head>` (a strict ancestor of `HEAD`)
+to highlight changes since the last review alongside the full PR diff, and
+optionally `--context-file <file>` (a regular, non-gitignored, non-secret UTF-8
+file inside the repository, with no symlinks along its path, up to 64 KiB; use
+an existing tracked file, or create a temporary non-ignored file just before the
+review and remove it before `pr preflight`/`pr merge`) to attach bounded
+untrusted review context.
 
 Keep `agent-tool review` direct (never wrap it in `agent-tool run`): it saves
-reviewer stderr in a private log, emits one compact JSON `review-receipt` on
-stderr, and prints the complete review to stdout. Never hide, truncate, or
+reviewer stderr in a private log, emits one compact JSON `review-receipt` line
+on stderr per attempted reviewer (read the last receipt when fallback ran), and
+prints the complete review to stdout. Never hide, truncate, or
 substitute a receipt for findings and the final verdict. A zero exit means a
 complete review was returned, not that it is non-blocking. Read the findings and
 final `VERDICT: BLOCKER|MAJOR|MINOR|SUGGESTION|CLEAN` (`[P0]`/`[P1]` map to

@@ -122,8 +122,10 @@ fn register_trusted_signer_rejects_mismatched_fingerprint_and_accepts_chain() {
             .contains_key(&WriterKeyIdentity::new("u2", &canonical_dev, &dev_fp))
     );
     assert!(
-        exec.signer_public_keys()
-            .contains_key(&WriterKeyIdentity::new("u2", device_uuid, &dev_fp))
+        !exec
+            .signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new("u2", device_uuid, &dev_fp)),
+        "active device must bind to device:<id>:<state_hash>, never bare device_id"
     );
     let canonical_revoked = device_signer_name(revoked_uuid, &head_hash).unwrap();
     assert!(

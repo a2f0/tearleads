@@ -129,12 +129,15 @@ command, so they can be found and stopped.
    separately from a successful merge; follow project policy for repairs. A
    release that fails because another merge published the same version needs
    a follow-up version bump through this workflow.
-8. Run `agent-tool repo base-health` again until it is no longer `pending` and
-   the merge commit, or a newer tip, has runs (`tip.hasRuns`). When no run
-   starts within about ten minutes, as with path filters or PR-only CI, or the
-   status is `no-ci`, report that and stop waiting. A failure there belongs to
-   this session: fix it forward through this workflow before reporting the
-   work done.
+8. Run `agent-tool repo base-health --wait --expect-tip <merge-oid>` (adding
+   `--branch <base-branch>` for another base) so it polls until the merge
+   commit, or a newer tip, settles (`green` with `tip.hasRuns`, `red`, or
+   `no-ci`) or the ten-minute default `--timeout` expires. When it times out
+   while runs are still in progress (`status: "pending"` or `inProgress`), run
+   it again or pass a larger `--timeout`. When it times out with no runs
+   started, as with path filters or PR-only CI, or the status is `no-ci`,
+   report that and stop waiting. A failure there belongs to this session: fix
+   it forward through this workflow before reporting the work done.
 
 When the change stops being needed at any step, such as when another session
 already shipped or opened the same fix or the user withdraws it, do not leave

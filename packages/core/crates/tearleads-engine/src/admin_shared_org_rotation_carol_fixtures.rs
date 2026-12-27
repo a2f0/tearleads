@@ -4,6 +4,7 @@
 use serde_json::json;
 use tearleads_client::repos::device_enrollments::get_user_device_enrollment;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::state::UserDeviceState;
@@ -38,8 +39,8 @@ pub(crate) fn add_a_tablet(
     let (device_id, public_key, secret_key, _) = CarolWithTwoDevices::keys_of(&mut tablet);
     let mut on_the_tablet = actor(carol);
     let author = &mut on_the_tablet.author;
-    let own_id = carol.device_id.as_str();
-    author.signer_device_id = author.signer_device_id.replace(own_id, &device_id);
+    let state_hash = chain.head.as_ref().unwrap()["stateHash"].as_str().unwrap();
+    author.signer_device_id = device_signer_name(&device_id, state_hash).unwrap();
     author.signer_public_key = public_key;
     author.signer_secret_key = Zeroizing::new(secret_key);
     ([before, chain.clone()], on_the_tablet)

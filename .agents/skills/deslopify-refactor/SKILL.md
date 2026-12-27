@@ -49,8 +49,10 @@ Start with `agent-tool deslop` (ranking is read-only):
   (`agent-tool deslop --baseline <file>`), its baseline lists every directory
   over the threshold with its duplicated lines; lowering those counts is the
   campaign's measurable result.
-- If the repository's pinned agent-tool lacks the command or flags, run
-  `bunx --bun @a2f0/agent-tool@latest deslop`.
+- If the repository's pinned agent-tool lacks the command or flags, run the
+  workspace's pinned `agent-tool` or update the repository's
+  `@a2f0/agent-tool` pin first rather than running an unpinned `@latest`
+  package.
 
 The scanner finds leads, not verdicts. Pair it with the repository's existing
 static tools before reading by hand:

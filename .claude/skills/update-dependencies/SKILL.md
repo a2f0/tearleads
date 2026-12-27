@@ -39,7 +39,12 @@ After a fetch, branch integration, or dependency pin change, check that the loca
 `agent-tool --version` matches the repository's declared pin before trusting its
 commands or generated skills. A stale CLI can reject newer configuration keys.
 After screening install scripts and hooks as below, run the documented frozen
-install with the repository's pinned runtime. For Bun projects, an already working
+install with the repository's pinned runtime. When the host's default runtime
+differs from `.mise.toml` or another version pin, prepend the pinned tool's
+`bin` directory to `PATH` and print the active version (such as `bun --version`)
+inside install and test commands; count a check only when it ran on the pinned
+runtime, since an older default can silently rewrite lockfiles or pass against
+the wrong binary. For Bun projects, an already working
 CLI can run `agent-tool bun install`; if it is missing or cannot parse the new
 config, run the documented package-manager install directly. A known working
 executable may capture it with `agent-tool --repo <checkout> run --label setup --
@@ -189,6 +194,40 @@ Sources: [Wrangler command documentation](https://developers.cloudflare.com/work
 [migration table initialization](https://github.com/cloudflare/workers-sdk/blob/e3d186776fcc2e4b5cc4cfd7155591778a375957/packages/wrangler/src/d1/migrations/helpers.ts),
 and [Wrangler custom builds](https://developers.cloudflare.com/workers/wrangler/custom-builds/).
 
+### Web deployment caching safety
+
+Whenever an upgrade deploys a site or Worker, verify before merging or deploying
+to production (against a local preview such as `wrangler dev` or a
+non-production tier), and repeat against the live site after deployment, that
+missing files under long-lived asset paths (`/assets/`, `/_astro/`,
+`/_next/static/`) return `404` without `immutable` or a long `max-age` across
+all three request forms:
+
+- plain `GET` for a nonexistent path under each prefix;
+- navigation requests (`Sec-Fetch-Mode: navigate`): on Cloudflare Workers with
+  `not_found_handling` set to `single-page-application` or `404-page` and
+  compatibility date `2025-04-01` or later (or
+  `assets_navigation_prefers_asset_serving`), unmatched navigations bypass the
+  Worker script unless routed through it via the
+  `assets_navigation_has_no_effect` compatibility flag (which still lets hits
+  serve directly from static assets) or path-scoped `assets.run_worker_first`
+  (such as `["/assets/*"]`, remembering that `_headers` does not apply to
+  Worker-generated responses unless the Worker sets or forwards them); and
+- conditional requests sending `If-None-Match` with the `ETag` returned by the
+  missing path itself (or by its fallback document, such as `404.html` or the
+  SPA `index.html`), expecting `404` without a long cache rule rather than a
+  `304` that renews one.
+
+Also confirm that an existing asset under each prefix still returns its expected
+`Cache-Control` and security headers, and preserve genuine non-asset app routes
+under those prefixes with short or revalidated caching rather than breaking them
+with overly broad 404 rules. If a pre-deploy check fails because of the upgrade,
+fix or hold the affected deployment group; report a pre-existing failure clearly
+or fix it separately, and repair any live-site regression before considering the
+deployment complete.
+
+Source: [Cloudflare Workers static assets routing](https://developers.cloudflare.com/workers/static-assets/routing/).
+
 ### Ansible
 
 Check controller Python, ansible-core, collections/roles, and target Python support
@@ -234,7 +273,39 @@ framework first or keep its compatible toolchain pinned; do not force peer
 resolution, drop compatibility checks, or add blanket overrides to make installs
 pass. Preserve source pin policy (exact version, digest, full Git SHA) and resolve
 immutable pins from verified upstream releases. Preserve intentional runtime
-minimums unless migration requires changing the support contract.
+minimums unless migration requires changing the support contract. Action runtime
+upgrades can require newer self-hosted runners; preserve workflow permissions,
+action inputs/outputs, caching, artifact semantics, and job names.
+
+### Runtimes, compilers, and JS/TS tooling
+
+Check developer tools' own dependencies too: a compiler release without its old
+programmatic API may break test/lint runners that import it even when `tsc` passes.
+Verify whether each version-bound caveat below still applies to the target
+release before keeping or dropping a workaround.
+
+- **Bun 1.5+**: check behavioral shifts observed from Bun 1.5.0: `Bun.serve()`
+  and `Bun.build` default to production mode and newer CSS targets (compare
+  built output before and after, check `cssTarget`, and confirm emitted CSS
+  source maps do not break packaging steps expecting one map); `spyOn` copies
+  the original function's own properties (which can fool property-based wrapper
+  guards); `.rejects` and `.resolves` require `await`; re-mocking an
+  already-loaded module with `mock.module()` can misbehave (see
+  [oven-sh/bun#51349](https://github.com/oven-sh/bun/issues/51349));
+  `Bun.spawnSync(...).exitCode` can be `null` (handle `null` instead of casting
+  it away); and client `WebSocket` `close` fires on connection drop rather than
+  on receiving a close frame (watch local Workers runtime tests, which can stall
+  waiting for disconnect).
+- **TypeScript 7.1+**: check programmatic compiler-API consumers before bumping
+  (observed on TypeScript 7.1.2): `typescript/sync` crashes under Bun (see
+  [oven-sh/bun#39747](https://github.com/oven-sh/bun/issues/39747); use
+  `typescript/async` or run compiler-API tooling such as `dependency-cruiser`
+  under Node); Astro projects typecheck with `@astrojs/ts-content-mapper` and
+  `tsc --runExternalCode` rather than `@astrojs/check`; and verify
+  schema/codegen tools (such as `openapi-typescript`) support TypeScript 6 or 7
+  before upgrading a workspace package.
+
+### Mobile and native toolchains
 
 For React Native, use its version-specific upgrade guide/template diffs and
 repository upgrade skills. Couple React and its renderer, native modules,
@@ -248,10 +319,36 @@ check the framework's actual supported versions and native implementation.
 An unavailable native toolchain is a reported validation limit; do not claim the
 group verified. See [React Native upgrading](https://reactnative.dev/docs/upgrading).
 
-Check developer tools' own dependencies too: a compiler release without its old
-programmatic API may break test/lint runners that import it even when `tsc` passes.
-Action runtime upgrades can require newer self-hosted runners; preserve workflow
-permissions, action inputs/outputs, caching, artifact semantics, and job names.
+For Capacitor 9+ upgrades, pass `CAP_TELEMETRY_DISABLED=1` on `cap` commands
+without changing machine-wide settings. Gitignore `ios/App/CapApp-SPM/symlinks`
+and exclude it from formatters, linters, and review: `cap sync` creates symlinks
+into `node_modules` that fail review and allow fixers to edit installed packages.
+Rerun `cap sync` after dependency installs that change plugins. Verify Android
+edge-to-edge bar icon contrast across all four `(app light/dark) x (system
+light/dark)` pairs and across live theme changes—avoiding calls such as
+`EdgeToEdge.enable` that overwrite app-chosen bar icon styles on configuration
+change—and check iOS SwiftUI safe-area keyboard behavior. On disposable
+`-read-only` Android emulators started for the test run, disable
+`com.android.vending` (`adb -s <serial> shell pm disable-user --user 0
+com.android.vending`) beforehand to prevent mid-test WebView auto-update kills.
+
+### Ruby gems and Python/uv
+
+For Ruby/Bundler upgrades, prefer targeted named gem updates
+(`bundle update --conservative <gem>`) over unscoped `bundle update` so shared
+dependencies stay unchanged unless required. Verify plist and XML serialization
+compatibility when upgrading XML parsers (for example, `rexml` 3.4.5+ breaking
+`CFPropertyList` 3.0.8 plist writes; recheck when updating either gem). Check
+native-tooling security floors alongside test-stub coverage: from `fastlane`
+2.242.0, keychain helpers call the `security` gem directly, so tests must stub
+`Security::Command.run` (not only shell helpers) and must never touch the
+machine's real keychain or signing identities.
+
+For Python/`uv` lockfiles, run `uv audit --locked` across every supported target
+platform and check controller and linter Python version ceilings (such as
+`ansible-lint`) before bumping `.python-version`.
+
+### Advisories and lockfile audits
 
 Check current advisories with read-only ecosystem audits against the baseline and
 proposed lockfiles, using the repository's configured registry/advisory sources.
@@ -271,6 +368,15 @@ blind audit fixes or use blanket overrides to bypass compatibility constraints.
 Report unresolved advisories and unavailable audit coverage accurately; current
 direct pins or a partial clean audit do not
 establish that the whole dependency graph is safe.
+
+JavaScript audits (such as `bun audit`) do not inspect `Gemfile.lock` or
+`uv.lock`, and lockfile audits alone miss Ruby's built-in default gems
+(`Gem.default_specifications_dir`): upgrading a gem (such as `rdoc`) can drop a
+dependency (such as `psych`) from `Gemfile.lock`, causing Ruby to silently load
+an unpatched built-in copy. Audit both `Gemfile.lock` and unlocked built-in
+default gems against `ruby-advisory-db` using the repository's pinned Ruby, and
+pin affected built-in gems in `Gemfile` with a documented removal condition once
+the pinned Ruby bundles the fixed version.
 
 ## Migrate and validate
 

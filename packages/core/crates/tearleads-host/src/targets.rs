@@ -2,6 +2,7 @@
 //! fingerprint validation.
 
 use std::fmt;
+use std::net::IpAddr;
 
 use crate::error::HostError;
 
@@ -151,13 +152,26 @@ fn validate_port(port: &str) -> Result<(), HostError> {
     Ok(())
 }
 
-/// Returns `true` iff `host` is a loopback address (`localhost`, `127.0.0.1`, `[::1]`).
+/// Returns `true` iff `host` is a loopback address (`localhost`, `*.localhost`,
+/// `127.0.0.0/8`, `[::1]`, or IPv4-mapped loopback `[::ffff:127.0.0.0/8]`).
 #[must_use]
 pub fn is_loopback_host(host: &str) -> bool {
-    matches!(
-        host.to_ascii_lowercase().as_str(),
-        "localhost" | "127.0.0.1" | "[::1]"
-    )
+    let lower = host.to_ascii_lowercase();
+    let trimmed = lower
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(&lower)
+        .trim_end_matches('.');
+    if trimmed == "localhost" || trimmed.ends_with(".localhost") {
+        return true;
+    }
+    match trimmed.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => v4.is_loopback(),
+        Ok(IpAddr::V6(v6)) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+        Err(_) => false,
+    }
 }
 
 /// Extracts `scheme://host[:port]` from an arbitrary `http(s)` or `ws(s)` URL.

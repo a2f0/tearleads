@@ -34,6 +34,8 @@ pub(crate) use self::upload_stage::{
     create_fresh_upload_identity, ensure_persisted_upload_identity, is_part_grant_fresh,
     persist_stage_id,
 };
+#[cfg(test)]
+pub(in crate::sync) use self::verify::resolve_identity_pk;
 pub(crate) use self::verify_anchor::verify_self_authored_adopted_binding;
 pub(crate) use self::wire_http::{
     parse_blob_attachment_bind_ack, parse_document_attachments_list,

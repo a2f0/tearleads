@@ -264,9 +264,12 @@ impl RecoverDetachedAttachmentsStepMachine {
                     };
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
-                Ok(SyncStepProgress::Done(())) => Ok(self
-                    .verify_and_request_candidate(deps, state, *candidate)?
-                    .map(SyncStepProgress::NeedHttp)),
+                Ok(SyncStepProgress::Done(())) => {
+                    let held = warmup.take_held();
+                    Ok(self
+                        .verify_and_request_candidate(deps, state, *candidate, held)?
+                        .map(SyncStepProgress::NeedHttp))
+                }
                 Err(err) => self.skip_candidate_on_error(deps, state, &candidate.blob_id, err),
             },
             RecoverPhase::AwaitDownloadDescriptor {

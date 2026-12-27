@@ -446,7 +446,7 @@ pub(crate) fn missing_projection_signer(err: &SyncError) -> Option<&str> {
     signer.split('/').next()
 }
 
-pub(super) fn resolve_signer_pk<'a>(
+pub(in crate::sync) fn resolve_signer_pk<'a>(
     signed_obj: &Value,
     signer_public_keys: &'a super::super::WriterKeyMap,
 ) -> Result<&'a [u8], SyncError> {
@@ -456,9 +456,7 @@ pub(super) fn resolve_signer_pk<'a>(
     let pk = signer_public_keys
         .get(&WriterKeyIdentity::new(uid, did, fp))
         .or_else(|| match parse_artifact_signer(did) {
-            ArtifactSigner::Device { device_id, .. } => {
-                signer_public_keys.get(&WriterKeyIdentity::new(uid, device_id, fp))
-            }
+            ArtifactSigner::Device { .. } => None,
             ArtifactSigner::Root => {
                 signer_public_keys.get(&WriterKeyIdentity::new(uid, "root", fp))
             }

@@ -26,7 +26,7 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::hex_lower;
 use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_rule_tests::forget_removed_folders;
-use super::served_organization_tests::fixtures::NOW;
+use super::served_organization_tests::fixtures::{NOW, STRANGER};
 use super::served_organization_tests::{DOCUMENT, FOLDER, FOREIGN, HOME, World, document_in};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::ContainerCreatePlan;
@@ -117,7 +117,10 @@ impl Link {
         let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
             if let Some(resp) = self.introduce.as_ref().and_then(|f| f(req)) {
                 resp
-            } else if req.url.ends_with("/auth/user-identity/stranger") {
+            } else if req
+                .url
+                .ends_with(&format!("/auth/user-identity/{STRANGER}"))
+            {
                 json_resp(200, &identity)
             } else if req.url.contains("/auth/device-states/") {
                 status_resp(404, &json!({ "error": "no devices" }))
