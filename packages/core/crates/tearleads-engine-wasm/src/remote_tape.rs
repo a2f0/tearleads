@@ -9,6 +9,7 @@ use tearleads_client::ports::{
     HttpMethod, HttpRequest, HttpResponse, PortError, SqlQuery, StoragePort,
 };
 use tearleads_client::sync::http_slots::HttpSlotClass;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::org_read_model::OrgReadModelReconciler;
 use tearleads_engine::sync::SyncError;
@@ -243,6 +244,9 @@ pub(crate) struct TapeRun {
     pub(crate) rng_tape: Zeroizing<Vec<u8>>,
     pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
     pub(crate) pinned_projections: Option<Box<PinnedProjections>>,
+    /// Key-epoch hints snapshotted when the workflow started so mid-flight WS
+    /// frames or disconnects cannot make replay diverge or swallow a newer hint.
+    pub(crate) hinted_user_key_epochs: StringMap<u32>,
     pub(crate) precommit_replay: TapePrecommitReplay,
     /// Whether an incident was recorded for a step that went on all the same.
     pub(crate) has_recorded_refusal: bool,

@@ -317,37 +317,15 @@ impl WasmSyncRuntime {
     }
 
     pub(crate) fn record_hinted_user_key_epoch(&mut self, user_id: &str, key_epoch: u32) -> bool {
-        if key_epoch == 0 || user_id.is_empty() {
-            return false;
-        }
-        let advanced = if let Some(existing) = self.hinted_user_key_epochs.get_mut(user_id) {
-            if key_epoch > *existing {
-                *existing = key_epoch;
-                true
-            } else {
-                false
-            }
-        } else if self.hinted_user_key_epochs.len()
-            < tearleads_engine::sync::executor::MAX_HINTED_USER_KEY_EPOCHS
-        {
-            let _ = self
-                .hinted_user_key_epochs
-                .insert(user_id.to_owned(), key_epoch);
-            true
-        } else {
-            false
-        };
-        if let Some(exec) = self.executor.as_mut() {
-            exec.note_hinted_user_key_epoch(user_id, key_epoch);
-        }
-        advanced
+        tearleads_engine::sync::executor::insert_hinted_user_key_epoch(
+            &mut self.hinted_user_key_epochs,
+            user_id,
+            key_epoch,
+        )
     }
 
     pub(crate) fn clear_hinted_user_key_epochs(&mut self) {
         self.hinted_user_key_epochs.clear();
-        if let Some(exec) = self.executor.as_mut() {
-            exec.clear_hinted_user_key_epochs();
-        }
     }
 
     pub(crate) fn take_primary_doc_cache_dirty(&mut self) -> bool {

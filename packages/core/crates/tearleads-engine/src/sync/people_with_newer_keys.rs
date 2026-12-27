@@ -174,23 +174,46 @@ pub(super) fn check_named_key(
 /// Maximum distinct users tracked in-memory for untrusted realtime key-epoch hints.
 pub const MAX_HINTED_USER_KEY_EPOCHS: usize = 2_048;
 
+/// Monotonically records an untrusted key-epoch hint into `map`, evicting one
+/// entry when at [`MAX_HINTED_USER_KEY_EPOCHS`]. Returns `true` only when the
+/// recorded epoch for `user_id` strictly advances.
+pub fn insert_hinted_user_key_epoch(
+    map: &mut StringMap<u32>,
+    user_id: &str,
+    key_epoch: u32,
+) -> bool {
+    if key_epoch == 0 || user_id.is_empty() {
+        return false;
+    }
+    if let Some(existing) = map.get_mut(user_id) {
+        if key_epoch > *existing {
+            *existing = key_epoch;
+            return true;
+        }
+        return false;
+    }
+    if map.len() >= MAX_HINTED_USER_KEY_EPOCHS {
+        let evict = map.keys().next().cloned();
+        if let Some(evict) = evict {
+            let _ = map.remove(&evict);
+        }
+    }
+    let _ = map.insert(user_id.to_owned(), key_epoch);
+    true
+}
+
 impl DefaultSyncLaneExecutor {
     /// Records an untrusted realtime wake-up hint that `user_id` opened
     /// `key_epoch`, monotonically keeping the highest epoch per user within
     /// [`MAX_HINTED_USER_KEY_EPOCHS`]. Never trusted without chain verification.
     pub fn note_hinted_user_key_epoch(&mut self, user_id: &str, key_epoch: u32) {
-        if key_epoch == 0 || user_id.is_empty() {
-            return;
-        }
-        if let Some(existing) = self.hinted_user_key_epochs.get_mut(user_id) {
-            *existing = (*existing).max(key_epoch);
-            return;
-        }
-        if self.hinted_user_key_epochs.len() < MAX_HINTED_USER_KEY_EPOCHS {
-            let _ = self
-                .hinted_user_key_epochs
-                .insert(user_id.to_owned(), key_epoch);
-        }
+        let _ = insert_hinted_user_key_epoch(&mut self.hinted_user_key_epochs, user_id, key_epoch);
+    }
+
+    /// Replaces this executor's in-memory key-epoch hint snapshot (used to pin
+    /// hints for deterministic tape replay and re-sync live hints on commit).
+    pub fn replace_hinted_user_key_epochs(&mut self, epochs: StringMap<u32>) {
+        self.hinted_user_key_epochs = epochs;
     }
 
     /// Clears all untrusted realtime key-epoch hints (for example on disconnect).

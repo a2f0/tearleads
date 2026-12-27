@@ -36,8 +36,8 @@ use super::mutations::author::{
 };
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
-pub use super::people_with_newer_keys::MAX_HINTED_USER_KEY_EPOCHS;
 use super::people_with_newer_keys::{AskedPeople, KeptFolderKeys};
+pub use super::people_with_newer_keys::{MAX_HINTED_USER_KEY_EPOCHS, insert_hinted_user_key_epoch};
 use crate::admin::member_key_look::UnfinishedKeyLook;
 
 /// Production [`SyncLaneExecutor`] implementing cryptographically verified

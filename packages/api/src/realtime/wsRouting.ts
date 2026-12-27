@@ -332,7 +332,9 @@ export class WsEventRouter {
     const recipients = this.recipientsForHint(resolved);
     if (recipients.size === 0) return;
     // Skip only the authoring (userId, sessionId) session so other devices of
-    // the same user still receive the event; scope each frame to recipient coverage.
+    // the same user still receive the event. Scope each frame to recipient
+    // coverage so a move destination watcher never learns the source and a
+    // single-container document subscriber never learns other links.
     const origin = resolved.origin ?? null;
     const recipientIds =
       resolved.type === "user_key_epoch_changed" && resolved.recipientUserIds
