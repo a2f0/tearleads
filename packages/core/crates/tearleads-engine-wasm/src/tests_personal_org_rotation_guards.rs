@@ -9,6 +9,7 @@ use tearleads_client::repos::device_enrollments::{
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 
+use super::super::MAX_QUIET_WAIT_MS;
 use super::runtime_tests::{
     ORIGIN, PERSONAL_ORG, advance_to_next_put, advance_to_principal_policy_get,
     deliver_memberships, held_epochs, marker_of, reopen_with_org, set_online, start_removal_to_put,
@@ -236,6 +237,30 @@ fn quiet_personal_org_waiting_check_does_not_drain_foreground_read() {
         check_req.url.contains("/auth/device-states/"),
         "{}",
         check_req.url
+    );
+
+    // Overdue path (`BusySlot::Drain`): advancing past `MAX_QUIET_WAIT_MS` while a
+    // foreground read stays open MUST take a drain lease and run once the read ends.
+    laptop.state = reopen_with_org(&laptop.host, &device_id);
+    let mem_overdue =
+        pending(&acknowledge_ws(&laptop.host, &mut laptop.state)).expect("second memberships");
+    let crawl_overdue =
+        pending(&deliver_memberships(&mut laptop, mem_overdue.id)).expect("second root crawl");
+    let fg_overdue_id = laptop.start_read_model_sync("org-other");
+    let _ = laptop.deliver_empty_root_crawl(crawl_overdue.id);
+    laptop.host.advance_ms(MAX_QUIET_WAIT_MS);
+    let draining = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    assert_eq!(
+        draining["canStartForegroundConcurrent"], false,
+        "overdue personal-org check must take an exclusive drain lease: {draining}"
+    );
+    let after_overdue = laptop.deliver_transient_error(fg_overdue_id);
+    let overdue_req =
+        pending(&after_overdue).expect("overdue personal-org check must claim slot after read");
+    assert!(
+        overdue_req.url.contains("/auth/device-states/"),
+        "{}",
+        overdue_req.url
     );
 }
 

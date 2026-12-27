@@ -24,6 +24,7 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
 use crate::session_renewal::started_workflow_id;
 use crate::session_state::InstalledBlobEncryption;
+use crate::sync_http_slots::BusySlot;
 use crate::sync_runtime::WasmSyncRuntime;
 
 fn parse_refusals(organization_id: &str, data: &Value) -> Vec<GroupKeyRefusalRecord> {
@@ -259,12 +260,17 @@ impl WasmSyncRuntime {
             else {
                 return;
             };
+            let on_busy = if quiet {
+                BusySlot::Defer
+            } else {
+                BusySlot::Drain
+            };
             if !self.start_shared_org_rotation_for_org(
                 host,
                 &user_id,
                 organization_id,
                 now_ms,
-                !quiet,
+                on_busy,
                 effects,
             ) {
                 return;
@@ -274,17 +280,13 @@ impl WasmSyncRuntime {
 
     /// Runs one due shared-org look. Returns `true` when it settled synchronously
     /// so the caller may advance to the next due organization in the same pump.
-    ///
-    /// Opportunistic quiet runs (`allow_drain == false`) defer when another
-    /// request is in flight instead of taking an exclusive drain lease that
-    /// blocks `start_background_pass` from re-entering until the lease expires.
     fn start_shared_org_rotation_for_org<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         user_id: &str,
         organization_id: String,
         now_ms: u64,
-        allow_drain: bool,
+        on_busy: BusySlot,
         effects: &mut Vec<HostEffect>,
     ) -> bool {
         let (root_signing_public_key, root_recovery_public_key) =
@@ -322,7 +324,7 @@ impl WasmSyncRuntime {
             RemoteTapeSpec::OrgWorkflow(Box::new(spec)),
             policy,
             now_ms,
-            allow_drain,
+            on_busy,
         ) else {
             return false;
         };

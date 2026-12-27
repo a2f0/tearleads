@@ -25,6 +25,7 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
 use crate::session_renewal::{RenewalFailure, started_workflow_id};
 use crate::session_state::InstalledBlobEncryption;
+use crate::sync_http_slots::BusySlot;
 use crate::sync_runtime::WasmSyncRuntime;
 
 fn read_enrolled_epoch_count<H: EngineHostCallbacks>(
@@ -206,7 +207,13 @@ impl WasmSyncRuntime {
                     return;
                 }
                 let target = target.clone();
-                self.start_personal_org_rotation_workflow(host, target, now_ms, true, effects);
+                self.start_personal_org_rotation_workflow(
+                    host,
+                    target,
+                    now_ms,
+                    BusySlot::Drain,
+                    effects,
+                );
             }
             RotationPhase::Idle { local_check } if self.is_realtime_acknowledged() => {
                 match *local_check {
@@ -214,7 +221,11 @@ impl WasmSyncRuntime {
                         match self.resolve_local_rotation_target(host, &session_user_id) {
                             Ok(Some((target, true))) => {
                                 if !self.start_personal_org_rotation_workflow(
-                                    host, target, now_ms, false, effects,
+                                    host,
+                                    target,
+                                    now_ms,
+                                    BusySlot::Defer,
+                                    effects,
                                 ) {
                                     self.personal_org_rotation.apply(
                                         PersonalOrgRotationEvent::StampLocalCheck { now_ms },
@@ -236,7 +247,10 @@ impl WasmSyncRuntime {
                         if now_ms >= due_since.saturating_add(MAX_QUIET_WAIT_MS) =>
                     {
                         self.try_start_local_personal_org_rotation_inner(
-                            host, now_ms, true, effects,
+                            host,
+                            now_ms,
+                            BusySlot::Drain,
+                            effects,
                         );
                     }
                     _ => {}
@@ -253,14 +267,14 @@ impl WasmSyncRuntime {
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
-        self.try_start_local_personal_org_rotation_inner(host, now_ms, false, effects);
+        self.try_start_local_personal_org_rotation_inner(host, now_ms, BusySlot::Defer, effects);
     }
 
     fn try_start_local_personal_org_rotation_inner<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         now_ms: u64,
-        allow_drain: bool,
+        on_busy: BusySlot,
         effects: &mut Vec<HostEffect>,
     ) {
         if !self.is_realtime_acknowledged()
@@ -285,8 +299,7 @@ impl WasmSyncRuntime {
             }
             Err(()) => return,
         };
-        let _ =
-            self.start_personal_org_rotation_workflow(host, target, now_ms, allow_drain, effects);
+        let _ = self.start_personal_org_rotation_workflow(host, target, now_ms, on_busy, effects);
     }
 
     fn start_personal_org_rotation_workflow<H: EngineHostCallbacks>(
@@ -294,7 +307,7 @@ impl WasmSyncRuntime {
         host: &H,
         target: Box<OpenPersonalOrgRotation>,
         now_ms: u64,
-        allow_drain: bool,
+        on_busy: BusySlot,
         effects: &mut Vec<HostEffect>,
     ) -> bool {
         let spec =
@@ -313,7 +326,7 @@ impl WasmSyncRuntime {
             RemoteTapeSpec::OrgWorkflow(Box::new(spec)),
             policy,
             now_ms,
-            allow_drain,
+            on_busy,
         ) else {
             return false;
         };

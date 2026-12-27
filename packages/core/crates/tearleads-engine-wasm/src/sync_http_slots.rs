@@ -21,6 +21,17 @@ use crate::sync_memberships::load_org_pauses_from_storage;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
+/// How a background exclusive tape behaves when another HTTP request is in flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BusySlot {
+    /// Defer without taking a drain lease; for opportunistic quiet passes gated by
+    /// `start_background_pass`, which a drain lease would block from re-entering.
+    Defer,
+    /// Take the exclusive drain lease so in-flight work finishes and gives this
+    /// overdue or continuing pass the next turn from `pump_effects`.
+    Drain,
+}
+
 /// Read-model key of the caller's membership list, which like an organization's
 /// read model must not be read twice at once: the older answer could land last.
 pub(crate) const MEMBERSHIPS_READ_MODEL: &str = "organization-memberships";
@@ -275,20 +286,16 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    /// Admits and starts a background exclusive remote tape.
-    ///
-    /// Opportunistic quiet callers (`allow_drain == false`) defer when another
-    /// request is in flight instead of taking an exclusive drain lease that
-    /// blocks `start_background_pass` from re-entering until the lease expires.
+    /// Admits and starts a background exclusive remote tape according to `on_busy`.
     pub(crate) fn start_background_exclusive_tape<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         spec: RemoteTapeSpec,
         policy: WorkflowExecutionPolicy,
         now_ms: u64,
-        allow_drain: bool,
+        on_busy: BusySlot,
     ) -> Option<(Vec<HostEffect>, Option<serde_json::Value>)> {
-        if !allow_drain && !self.admits(EXCLUSIVE_WORKFLOW, now_ms) {
+        if on_busy == BusySlot::Defer && !self.admits(EXCLUSIVE_WORKFLOW, now_ms) {
             return None;
         }
         if self.admit_foreground(policy, None, false, now_ms).is_err() {

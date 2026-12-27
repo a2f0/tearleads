@@ -351,4 +351,30 @@ fn quiet_shared_org_look_does_not_drain_while_foreground_read_is_in_flight() {
         "{}",
         look_req.url
     );
+
+    // Overdue path (`BusySlot::Drain`): advancing past `max_quiet_wait` (500 ms) while
+    // a foreground read stays open MUST take a drain lease so steady reads cannot starve it.
+    reopen_fresh_sync(&mut laptop);
+    connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
+    let overdue_read_id = laptop.start_read_model_sync(CLUB_ORG);
+    laptop.host.advance_ms(550);
+    let draining = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    assert_eq!(
+        draining["canStartForegroundConcurrent"], false,
+        "overdue shared-org look must take an exclusive drain lease: {draining}"
+    );
+    let _ = call_ok(
+        &laptop.host,
+        &mut laptop.state,
+        "syncRequestCrawl",
+        &json!({}),
+    );
+    let after_overdue_read = laptop.deliver_transient_error(overdue_read_id);
+    let overdue_look = pending(&after_overdue_read)
+        .expect("overdue shared-org look must claim the slot ahead of queued crawl");
+    assert!(
+        overdue_look.url.contains("/auth/device-states/"),
+        "{}",
+        overdue_look.url
+    );
 }
