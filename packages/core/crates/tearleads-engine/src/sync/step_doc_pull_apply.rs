@@ -291,19 +291,7 @@ impl DrainPullPagesStep {
                 verify,
             )?
         } else {
-            self.regression.capture_before_page(
-                deps.storage,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-            )?;
-            let final_pull_page = (!page.response.pull_page.has_more).then(|| {
-                (
-                    page.response.pull_page.through_update_count,
-                    page.response.pull_page.through_update_id.clone(),
-                )
-            });
-            let next = apply_pulled_page_and_next_frontier(
+            apply_pulled_page_and_next_frontier(
                 deps,
                 &self.app_kind,
                 &self.local_id,
@@ -311,14 +299,7 @@ impl DrainPullPagesStep {
                 &self.doc_projection,
                 page,
                 recovered_deks,
-            )?;
-            if next.is_none()
-                && let Some((server_count, server_id)) = final_pull_page
-            {
-                self.regression
-                    .observe_final_page(server_count, server_id.as_deref());
-            }
-            next
+            )?
         };
         if let Some((base_frontier, next_frontier, page_count)) = next {
             self.pulled_multiple_pages = true;

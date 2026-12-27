@@ -1,9 +1,6 @@
-//! Wire types for document sync (`POST /documents/pulls/query`,
-//! `POST /documents/{id}/sync`, `POST /documents`, and `409` conflicts).
-
-use serde_json::{Map, Value};
-
+//! Wire types for document sync (`POST /documents/pulls/query`, `POST /documents/{id}/sync`, `POST /documents`, and `409` conflicts).
 use super::SyncError;
+use serde_json::{Map, Value};
 
 /// Maximum items in one `POST /documents/pulls/query` batch.
 pub const MAX_DOCUMENT_PULL_BATCH_ITEMS: usize = 32;
@@ -184,12 +181,14 @@ impl DocumentSyncUpdateWire {
 }
 
 /// Pagination upper bound of a `DocumentSyncResponse`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentSyncPullPageWire {
     /// True when more pages remain.
     pub has_more: bool,
     /// Continuation cursor (present iff `has_more`).
     pub next_cursor: Option<String>,
+    /// True on page 1 when `processedThroughUpdateId` was missing on the server.
+    pub processed_cursor_missing: bool,
     /// Update count through `through_update_id` (`0` iff `through_update_id.is_none()`).
     pub through_update_count: i64,
     /// Upper-bound update `UUIDv4`.

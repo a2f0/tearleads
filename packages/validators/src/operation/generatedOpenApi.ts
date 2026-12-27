@@ -3770,6 +3770,8 @@ export type components = {
             hasMore: boolean;
             /** @description Opaque cursor for the next page, or null on the last page; it grants nothing, and each page is reauthorized. */
             nextCursor: string | null;
+            /** @description True on the first page when the request named `processedThroughUpdateId` but the server does not hold that update (for example after a point-in-time database restore); omitted otherwise. */
+            processedCursorMissing?: boolean;
             /** @description How many updates the document held through `throughUpdateId`, counting it, the same on every page: 0 exactly when `throughUpdateId` is null. Updates are deleted only with their document, so a later pull never counts fewer; a container listing's `metadataUpdateCount` at or below it was read no later than this pull's bound. */
             throughUpdateCount: number;
             /** @description The last update committed when the pull began, the same on every page, or null when the document had none. Once the last page is processed, the client sends it back as `processedThroughUpdateId`. */

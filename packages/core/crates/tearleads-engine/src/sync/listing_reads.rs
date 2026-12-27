@@ -66,7 +66,8 @@ fn has_regressed_update_count<S: StoragePort + ?Sized>(
     let progress = get_document_sync_progress(storage, app_kind, &record.local_id)?;
     Ok(progress.is_some_and(|prog| {
         prog.document_id == document_id
-            && prog.through_update_count.is_some_and(|c| c > update_count)
+            && (prog.reconcile_lost_ops
+                || prog.through_update_count.is_some_and(|c| c > update_count))
     }))
 }
 

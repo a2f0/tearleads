@@ -100,6 +100,12 @@ pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
             "attachment_repair_requested_at",
             "TEXT",
         ),
+        33 => add_column_if_missing(
+            storage,
+            "document_sync_progress",
+            "reconcile_lost_ops",
+            "INTEGER NOT NULL DEFAULT 0",
+        ),
         other => Err(SchemaError::UnknownMigrationVersion(other)),
     }
 }

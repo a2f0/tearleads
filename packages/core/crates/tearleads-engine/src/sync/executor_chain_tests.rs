@@ -274,6 +274,7 @@ fn make_single_update_page(update: DocumentSyncUpdateWire) -> DocumentSyncRespon
         pull_page: DocumentSyncPullPageWire {
             has_more: false,
             next_cursor: None,
+            processed_cursor_missing: false,
             through_update_count: 1,
             through_update_id: Some(uid),
         },

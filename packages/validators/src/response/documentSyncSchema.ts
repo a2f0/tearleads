@@ -164,6 +164,7 @@ export const DocumentSyncPullPageResponseSchema = loosePlainObject({
   nextCursor: boundedNonEmptyStringSchema(
     MAX_DOCUMENT_SYNC_PULL_CURSOR_LENGTH,
   ).nullable(),
+  processedCursorMissing: z.boolean().optional(),
   throughUpdateCount: nonNegativeIntegerSchema,
   throughUpdateId: registerJsonSchemaFragment(
     z.string().refine(isUuidV4String),

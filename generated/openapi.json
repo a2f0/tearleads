@@ -5366,6 +5366,10 @@
             ],
             "description": "Opaque cursor for the next page, or null on the last page; it grants nothing, and each page is reauthorized."
           },
+          "processedCursorMissing": {
+            "type": "boolean",
+            "description": "True on the first page when the request named `processedThroughUpdateId` but the server does not hold that update (for example after a point-in-time database restore); omitted otherwise."
+          },
           "throughUpdateCount": {
             "maximum": 1.7976931348623157e+308,
             "minimum": 0,

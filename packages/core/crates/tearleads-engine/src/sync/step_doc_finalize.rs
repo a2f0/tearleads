@@ -401,9 +401,7 @@ impl DocumentSyncStepMachine {
                         Ok(None)
                     }
                     PullFinishAction::FinalizeSync => {
-                        if self
-                            .try_start_lost_own_ops_reconcile(deps, sub.regression.is_regressed())?
-                        {
+                        if self.try_start_lost_own_ops_reconcile(deps)? {
                             return Ok(None);
                         }
                         self.finalize_sync(deps)?;

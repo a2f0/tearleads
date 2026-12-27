@@ -33,7 +33,8 @@
     "add_directory_user_key_epoch",
     "add_blob_thumbnail_retry_budget",
     "add_leave_request_check_root_keys",
-    "add_document_attachment_repair_requested_at"
+    "add_document_attachment_repair_requested_at",
+    "add_document_sync_reconcile_lost_ops"
   ],
   "tables": [
     {
@@ -3534,6 +3535,16 @@
           "unique": false,
           "enumValues": null,
           "description": "The judge and the cursor of the first page\nof the pull in progress (`pullJudge` is null when none is). A pull\nadvances the cursor only if every later page ran under the same two."
+        },
+        {
+          "name": "reconcile_lost_ops",
+          "type": "integer",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "`1` while this device owes a raw-frontier check to\nrelay any restore-lost own-peer operations (set atomically when a pull\nobserves a missing cursor or rewound update count; cleared once verified)."
         }
       ],
       "primaryKeys": [
@@ -3551,7 +3562,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"document_sync_progress\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"document_id\" TEXT NOT NULL,\n  \"through_update_id\" TEXT,\n  \"through_update_count\" INTEGER,\n  \"through_version\" TEXT,\n  \"judge\" TEXT,\n  \"pull_judge\" TEXT,\n  \"pull_sent_cursor\" TEXT,\n  PRIMARY KEY (\"app_kind\", \"local_id\")\n)"
+        "CREATE TABLE IF NOT EXISTS \"document_sync_progress\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"document_id\" TEXT NOT NULL,\n  \"through_update_id\" TEXT,\n  \"through_update_count\" INTEGER,\n  \"through_version\" TEXT,\n  \"judge\" TEXT,\n  \"pull_judge\" TEXT,\n  \"pull_sent_cursor\" TEXT,\n  \"reconcile_lost_ops\" INTEGER NOT NULL DEFAULT 0,\n  PRIMARY KEY (\"app_kind\", \"local_id\")\n)"
       ]
     },
     {

@@ -75,6 +75,9 @@ const DOCUMENT_PEER_PREEMPTIONS: TableDefinition = TableDefinition {
 /// - `pull_judge` / `pull_sent_cursor`: The judge and the cursor of the first page
 ///   of the pull in progress (`pullJudge` is null when none is). A pull
 ///   advances the cursor only if every later page ran under the same two.
+/// - `reconcile_lost_ops`: `1` while this device owes a raw-frontier check to
+///   relay any restore-lost own-peer operations (set atomically when a pull
+///   observes a missing cursor or rewound update count; cleared once verified).
 const DOCUMENT_SYNC_PROGRESS: TableDefinition = TableDefinition {
     name: "document_sync_progress",
     kind: TableKind::Table,
@@ -89,10 +92,11 @@ const DOCUMENT_SYNC_PROGRESS: TableDefinition = TableDefinition {
   "judge" TEXT,
   "pull_judge" TEXT,
   "pull_sent_cursor" TEXT,
+  "reconcile_lost_ops" INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY ("app_kind", "local_id")
 )"#,
     indexes: &[],
-    required_columns: &["through_update_count"],
+    required_columns: &["through_update_count", "reconcile_lost_ops"],
 };
 
 /// Served updates this device will never apply: their payload is not the

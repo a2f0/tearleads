@@ -1,0 +1,219 @@
+import { afterEach, expect, test } from "bun:test";
+import type { Device } from "@tearleads/bob-and-alice/harness/device";
+import { readText } from "@tearleads/bob-and-alice/harness/documentReads";
+import { expectNoSecurityIncidents } from "@tearleads/bob-and-alice/harness/expectations";
+import {
+  type SharedDocument,
+  World,
+} from "@tearleads/bob-and-alice/harness/world";
+import { restoreDatabase, snapshotDatabase } from "../harness/databaseSnapshot";
+import { sharedFolder } from "../harness/sharedFolder";
+
+let world: World | null = null;
+afterEach(() => {
+  world?.dispose();
+  world = null;
+});
+
+async function assertDocText(
+  w: World,
+  device: Device,
+  document: SharedDocument,
+  expected: string,
+): Promise<void> {
+  expect(await readText(device, w.documentRef(document))).toBe(expected);
+}
+
+function isRawDocumentPull(
+  documentId: string,
+  req: {
+    readonly method: string;
+    readonly path: string;
+    readonly body: unknown;
+  },
+): boolean {
+  if (req.method !== "POST" || req.path !== `/documents/${documentId}/sync`) {
+    return false;
+  }
+  if (typeof req.body !== "object" || req.body === null) return false;
+  const outgoing: unknown = Reflect.get(req.body, "outgoingUpdates");
+  const processed: unknown = Reflect.get(req.body, "processedThroughUpdateId");
+  const cursor: unknown = Reflect.get(req.body, "pullCursor");
+  const localVv: unknown = Reflect.get(req.body, "localVersionVector");
+  return (
+    Array.isArray(outgoing) &&
+    outgoing.length === 0 &&
+    processed === undefined &&
+    cursor === undefined &&
+    (localVv === undefined || localVv === null)
+  );
+}
+
+// Even when other devices commit multiple new edits after a restore (pushing
+// `throughUpdateCount` above the writer's pre-restore count), the API flags
+// `pullPage.processedCursorMissing: true` so the restarted writer still
+// detects the missing edit, relays it cleanly, and converges with all devices.
+test("a restarted writer relays its lost edit even when post-restore commits raise updateCount above its baseline", async () => {
+  world = await World.create();
+  const { alice, bob, folder, document, aliceDevice } = await sharedFolder(
+    world,
+    { persistentAlice: true },
+  );
+  const carol = await world.register("carol");
+  await world.addToOrganization(alice, carol);
+  await world.shareWithUser(alice, folder, carol);
+  const [carolDevice] = carol.devices;
+  if (!carolDevice) throw new Error("carol has no device");
+  await assertDocText(world, carolDevice, document, "seed\n");
+
+  const backup = await snapshotDatabase();
+  // Alice commits u2 (`updateCount = 2`), then goes offline before restore.
+  await world.editDocument(alice, document, "seed\nalice lost\n", aliceDevice);
+  aliceDevice.setOnline(false);
+  await restoreDatabase(backup);
+
+  // Carol commits TWO new updates (`updateCount = 3 > 2`) before Alice returns.
+  await world.editDocument(carol, document, "seed\ncarol1\n", carolDevice);
+  await world.editDocument(
+    carol,
+    document,
+    "seed\ncarol1\ncarol2\n",
+    carolDevice,
+  );
+
+  const restarted = await world.restartDevice(alice);
+  const aliceMerged = await readText(restarted, world.documentRef(document));
+  await restarted.idle();
+  const freshMerged = await readText(
+    await world.newDevice(bob),
+    world.documentRef(document),
+  );
+  for (const merged of [aliceMerged, freshMerged]) {
+    expect(merged).toContain("alice lost");
+    expect(merged).toContain("carol1");
+    expect(merged).toContain("carol2");
+  }
+  expectNoSecurityIncidents(world);
+}, 120_000);
+
+// Because `document_sync_progress.reconcile_lost_ops` is set atomically inside
+// the same SQLite savepoint that lowers `through_update_count`, a network
+// error during the raw frontier check (even followed by a restart) does not
+// drop the reconcile obligation: the next sync retries and relays the lost op.
+test("durable reconcile_lost_ops survives a failed raw pull and restart before relaying", async () => {
+  world = await World.create();
+  const { alice, bob, document, aliceDevice } = await sharedFolder(world, {
+    persistentAlice: true,
+  });
+  const backup = await snapshotDatabase();
+  await world.editDocument(alice, document, "seed\nlost\n", aliceDevice);
+  aliceDevice.setOnline(false);
+  await restoreDatabase(backup);
+
+  // First restart: start offline, attach 503 ONLY to raw frontier pulls so
+  // page 1 succeeds, lowers `through_update_count` to 1, and durably persists
+  // `reconcile_lost_ops = 1` before `verify_raw` fails with 503.
+  const firstRestart = await world.restartDevice(alice, aliceDevice, false);
+  let failRawPulls = true;
+  let failedRawPulls = 0;
+  firstRestart.transport.overrideResponses(
+    (req) => failRawPulls && isRawDocumentPull(document.documentId, req),
+    () => {
+      failedRawPulls += 1;
+      return Response.json(
+        { error: "Simulated raw pull outage" },
+        { status: 503 },
+      );
+    },
+  );
+  firstRestart.setOnline(true);
+  await readText(firstRestart, world.documentRef(document));
+  await firstRestart.idle();
+  const firstDocSyncs = firstRestart.transport.history.filter(
+    (entry) =>
+      entry.method === "POST" &&
+      entry.path === `/documents/${document.documentId}/sync`,
+  );
+  expect(
+    firstDocSyncs.map((e) => ({
+      status: e.status,
+      raw: isRawDocumentPull(document.documentId, e),
+    })),
+  ).toEqual(
+    expect.arrayContaining([
+      { status: 200, raw: false },
+      { status: 503, raw: true },
+    ]),
+  );
+  expect(failedRawPulls).toBeGreaterThanOrEqual(1);
+  await assertDocText(world, await world.newDevice(bob), document, "seed\n");
+
+  // Second restart (with the outage cleared): `through_update_count` is already
+  // 1 on disk, so ONLY durable `reconcile_lost_ops = 1` triggers the retry.
+  failRawPulls = false;
+  const secondRestart = await world.restartDevice(alice);
+  await assertDocText(world, secondRestart, document, "seed\nlost\n");
+  await secondRestart.idle();
+  await assertDocText(
+    world,
+    await world.newDevice(bob),
+    document,
+    "seed\nlost\n",
+  );
+  expectNoSecurityIncidents(world);
+}, 120_000);
+
+// Interleaved multi-writer restore (`a2 -> b3 -> a4`): even when Bob syncs
+// FIRST (nothing relayable yet because `b3` depends on `a2`) and Alice only
+// partially relays `a2` (leaving `a4` blocked behind `b3`), durable
+// `reconcile_lost_ops = 1` stays armed on both devices until every own-peer
+// operation converges automatically with zero manual edits.
+test("interleaved two-writer restore converges in topological order regardless of sync order", async () => {
+  world = await World.create();
+  const { alice, bob, document, aliceDevice, bobDevice } = await sharedFolder(
+    world,
+    { persistentAlice: true, persistentBob: true },
+  );
+  const backup = await snapshotDatabase();
+
+  // Causal chain dropped by restore: Alice a2 -> Bob b3 -> Alice a4.
+  await world.editDocument(alice, document, "seed\na2\n", aliceDevice);
+  await assertDocText(world, bobDevice, document, "seed\na2\n");
+  await world.editDocument(bob, document, "seed\na2\nb3\n", bobDevice);
+  await assertDocText(world, aliceDevice, document, "seed\na2\nb3\n");
+  await world.editDocument(alice, document, "seed\na2\nb3\na4\n", aliceDevice);
+  await assertDocText(world, bobDevice, document, "seed\na2\nb3\na4\n");
+
+  await restoreDatabase(backup);
+
+  // 1) Bob syncs FIRST: `b3` depends on missing `a2`, so server stays at seed
+  //    while Bob keeps `reconcile_lost_ops = 1` durably armed on disk.
+  await readText(bobDevice, world.documentRef(document));
+  await bobDevice.idle();
+  const fresh = await world.newDevice(bob);
+  await assertDocText(world, fresh, document, "seed\n");
+
+  // 2) Keep Bob offline while Alice restarts and syncs: Alice relays `a2`
+  //    while keeping `reconcile_lost_ops = 1` because `a4` still awaits `b3`.
+  bobDevice.setOnline(false);
+  const restartedAlice = await world.restartDevice(alice);
+  await readText(restartedAlice, world.documentRef(document));
+  await restartedAlice.idle();
+  await assertDocText(world, fresh, document, "seed\na2\n");
+
+  // 3) Restart Bob (proving `reconcile_lost_ops = 1` survived Bob's restart
+  //    while waiting on `a2`) and keep Alice offline to verify Bob relays `b3`.
+  restartedAlice.setOnline(false);
+  const restartedBob = await world.restartDevice(bob);
+  await readText(restartedBob, world.documentRef(document));
+  await restartedBob.idle();
+  await assertDocText(world, fresh, document, "seed\na2\nb3\n");
+
+  // 4) Bring Alice back online and sync: `b3` is now on the server, so Alice
+  //    relays `a4` and all devices converge automatically with zero edits.
+  restartedAlice.setOnline(true);
+  await readText(restartedAlice, world.documentRef(document));
+  await restartedAlice.idle();
+  await assertDocText(world, fresh, document, "seed\na2\nb3\na4\n");
+  expectNoSecurityIncidents(world);
+}, 120_000);

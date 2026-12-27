@@ -62,6 +62,8 @@ const BASE64URL_SHA256_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
 export interface SyncPullPagePlan {
   readonly afterSequence: number;
+  /** True on the first page when `processedThroughUpdateId` was not found on the server. */
+  readonly processedCursorMissing?: boolean | undefined;
   /** How many updates the document held through the upper bound. */
   readonly upperBoundUpdateCount: number;
   readonly upperBoundUpdateId: string | null;
@@ -232,6 +234,31 @@ async function resolveInitialUpperBoundUpdateCount(
   return countUpdatesThrough(upperBound.sequence);
 }
 
+async function planInitialPullPage(input: {
+  readonly countUpdatesThrough: (upperBoundSequence: number) => Promise<number>;
+  readonly processedThroughSequence?: number | undefined;
+  readonly request: DocumentSyncRequest;
+  readonly upperBound: DocumentUpdateCursorPosition | null;
+}): Promise<SyncPullPagePlan> {
+  const processedThroughSequence = input.processedThroughSequence ?? 0;
+  const processedCursorMissing =
+    input.request.processedThroughUpdateId !== undefined &&
+    processedThroughSequence === 0;
+  return afterProcessedCursor(
+    {
+      afterSequence: 0,
+      ...(processedCursorMissing ? { processedCursorMissing: true } : {}),
+      upperBoundSequence: input.upperBound?.sequence ?? 0,
+      upperBoundUpdateCount: await resolveInitialUpperBoundUpdateCount(
+        input.upperBound,
+        input.countUpdatesThrough,
+      ),
+      upperBoundUpdateId: input.upperBound?.id ?? null,
+    },
+    processedThroughSequence,
+  );
+}
+
 export async function resolveSyncPullPagePlan(input: {
   readonly countUpdatesThrough: (upperBoundSequence: number) => Promise<number>;
   readonly cursorHmacKey: string | null;
@@ -255,19 +282,7 @@ export async function resolveSyncPullPagePlan(input: {
     );
   }
   if (input.request.pullCursor === undefined) {
-    const upperBoundSequence = input.upperBound?.sequence ?? 0;
-    return afterProcessedCursor(
-      {
-        afterSequence: 0,
-        upperBoundSequence,
-        upperBoundUpdateCount: await resolveInitialUpperBoundUpdateCount(
-          input.upperBound,
-          input.countUpdatesThrough,
-        ),
-        upperBoundUpdateId: input.upperBound?.id ?? null,
-      },
-      input.processedThroughSequence ?? 0,
-    );
+    return planInitialPullPage(input);
   }
 
   const cursor = decodeCursor(
@@ -343,6 +358,9 @@ export function createSyncPullPageResponse(input: {
   return {
     hasMore: input.hasMore,
     nextCursor,
+    ...(input.plan.processedCursorMissing
+      ? { processedCursorMissing: true }
+      : {}),
     throughUpdateCount: input.plan.upperBoundUpdateCount,
     throughUpdateId: input.plan.upperBoundUpdateId,
   };

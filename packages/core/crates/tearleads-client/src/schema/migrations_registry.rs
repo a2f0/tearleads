@@ -141,10 +141,14 @@ pub const CANONICAL_LOCAL_SCHEMA_MIGRATIONS: &[LocalMigrationSpec] = &[
         version: 32,
         name: "add_document_attachment_repair_requested_at",
     },
+    LocalMigrationSpec {
+        version: 33,
+        name: "add_document_sync_reconcile_lost_ops",
+    },
 ];
 
-/// Highest local SQLite schema version supported by this build (`32`).
-pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 32;
+/// Highest local SQLite schema version supported by this build (`33`).
+pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 33;
 
 pub(super) fn exec_plain<S: StoragePort + ?Sized>(
     storage: &mut S,

@@ -58,6 +58,7 @@ impl Name {
                 pull_page: DocumentSyncPullPageWire {
                     has_more: next.is_some(),
                     next_cursor: next.map(str::to_owned),
+                    processed_cursor_missing: false,
                     through_update_count: 0,
                     through_update_id: None,
                 },

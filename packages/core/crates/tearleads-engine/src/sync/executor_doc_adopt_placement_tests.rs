@@ -391,6 +391,7 @@ fn superseded_discovery_shell_is_not_resurrected_by_pull_or_placeholder() {
         pull_page: DocumentSyncPullPageWire {
             has_more: false,
             next_cursor: None,
+            processed_cursor_missing: false,
             through_update_count: 0,
             through_update_id: None,
         },
