@@ -358,6 +358,22 @@ impl DefaultSyncLaneExecutor {
         })
     }
 
+    /// Device-chain snapshot strictly within `scope_org`, only if its history is held there too.
+    #[must_use]
+    pub fn trusted_user_chain_in_exact_scope(
+        &self,
+        scope_org: Option<&str>,
+        user_id: &str,
+    ) -> Option<&UserDeviceChain> {
+        let (h, c) = if scope_org.is_some_and(|id| !id.is_empty()) {
+            let s = self.org_scope(scope_org)?;
+            (&s.trusted_chain_histories, &s.trusted_user_chains)
+        } else {
+            (&self.trusted_chain_histories, &self.trusted_user_chains)
+        };
+        c.get(user_id).filter(|_| h.contains_key(user_id))
+    }
+
     /// Effective verified device-chain snapshots for `organization_id`.
     #[must_use]
     pub fn trusted_user_chains_for_org(

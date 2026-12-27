@@ -270,6 +270,7 @@ pub struct GroupHistoryReadStep {
     /// How often sync has overtaken the read.
     restarts: u8,
     phase: Phase,
+    unpinned_signers_only: bool,
 }
 
 impl std::fmt::Debug for GroupHistoryReadStep {
@@ -289,7 +290,12 @@ impl GroupHistoryReadStep {
             directory: None,
             restarts: 0,
             phase: Phase::Start,
+            unpinned_signers_only: false,
         }
+    }
+
+    pub(super) const fn unpinned_signers_only(&self) -> bool {
+        self.unpinned_signers_only
     }
 
     /// The state that the caller knows, if any.
@@ -414,21 +420,29 @@ impl GroupHistoryReadStep {
             self.phase = match std::mem::replace(&mut self.phase, Phase::Start) {
                 Phase::Start => self.start(storage)?,
                 Phase::Organization(mut step) => {
-                    match step.step(storage, api_origin, now_iso, incoming.take())? {
-                        Get(path) => {
+                    match step.step(storage, api_origin, now_iso, incoming.take()) {
+                        Ok(Get(path)) => {
                             self.phase = Phase::Organization(step);
                             return Ok(Get(path));
                         }
-                        Done(organization) => self.on_organization(storage, &organization)?,
+                        Ok(Done(organization)) => self.on_organization(storage, &organization)?,
+                        Err(err) => {
+                            self.unpinned_signers_only = step.unpinned_signers_only;
+                            return Err(err);
+                        }
                     }
                 }
                 Phase::Admins(named, mut step) => {
-                    match step.step(storage, api_origin, now_iso, incoming.take())? {
-                        Get(path) => {
+                    match step.step(storage, api_origin, now_iso, incoming.take()) {
+                        Ok(Get(path)) => {
                             self.phase = Phase::Admins(named, step);
                             return Ok(Get(path));
                         }
-                        Done(admins) => self.group(&named, Some(&admins)),
+                        Ok(Done(admins)) => self.group(&named, Some(&admins)),
+                        Err(err) => {
+                            self.unpinned_signers_only = step.unpinned_signers_only();
+                            return Err(err);
+                        }
                     }
                 }
                 Phase::Group(role, mut step) => {
@@ -445,7 +459,10 @@ impl GroupHistoryReadStep {
                             self.restarts += 1;
                             Phase::Start
                         }
-                        Err(err) => return Err(err),
+                        Err(err) => {
+                            self.unpinned_signers_only = step.unpinned_signers_only();
+                            return Err(err);
+                        }
                     }
                 }
             };

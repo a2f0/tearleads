@@ -145,7 +145,7 @@ test(
 );
 
 test(
-  "container info catches up once and keeps warm remounts local",
+  "container info uses the primed active org read model with zero read-model requests",
   async () => {
     useTestApiAppHandlers();
     const view = renderSinglePane();
@@ -162,9 +162,9 @@ test(
 
     const coldRequests = listProxiedApiRequests().slice(coldRequestStartIndex);
     expectContainerInfoRequestBoundary(
-      "Cold container-info mount",
+      "Initial container-info mount",
       coldRequests,
-      1,
+      0,
     );
 
     await selectContainerAndWaitForItemTable(pane, "/");

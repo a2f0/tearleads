@@ -462,6 +462,13 @@ impl WasmSyncRuntime {
                 warm: Some(PolicyWarmOutcome::Retry),
                 ..CheckReport::default()
             }),
+            Err(_) if step.is_unpinned_signers_only() => Ok(CheckReport {
+                warm: Some(PolicyWarmOutcome::Settled {
+                    org_state_hash: Some(state.organization_state_hash),
+                    want_group_names: false,
+                }),
+                ..CheckReport::default()
+            }),
             Err(err) => {
                 let mut refusals = Vec::new();
                 if keying_incident_code(&err).is_some() || matches!(err, SyncError::Crypto(_)) {

@@ -226,6 +226,17 @@ impl DeviceChainSyncStep {
         }
     }
 
+    fn lacks_scope_history(
+        &self,
+        exec: &super::executor::DefaultSyncLaneExecutor,
+        scope: &PinScope,
+    ) -> bool {
+        self.target.starting_chain.is_some()
+            && exec
+                .trusted_user_chain_in_exact_scope(scope.as_org(), &self.target.user_id)
+                .is_none()
+    }
+
     pub(super) const fn target(&self) -> &DeviceChainTarget {
         &self.target
     }
@@ -308,7 +319,7 @@ impl DeviceChainSyncStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<ChainSyncProgress, SyncError> {
-        let incoming = incoming.map(decode_step_json_response);
+        let mut incoming = incoming.map(decode_step_json_response);
         if self.has_no_chain(incoming.as_ref())? {
             let sig_fp = hex_lower(&sha256_bytes(&self.target.root_signing_public_key));
             let rec_fp = hex_lower(&sha256_bytes(&self.target.root_recovery_public_key));
@@ -322,14 +333,30 @@ impl DeviceChainSyncStep {
             )?;
             return Ok(ChainSyncProgress::NoChain(pin_scope));
         }
-        let (prep, pages) = match self.fetch(deps.storage, deps.env.api_origin, incoming)? {
-            VerifiedReadProgress::Get(path) => {
-                return deps
-                    .env
-                    .build_json_request(HttpMethod::Get, &path, None, true)
-                    .map(ChainSyncProgress::NeedHttp);
+        let (prep, pages) = loop {
+            if self.pages.is_none()
+                && self.target.starting_chain.is_some()
+                && let Ok(prep) = self.prepare(deps.storage, deps.env.api_origin)
+                && self.lacks_scope_history(deps.exec, &prep.pin_scope)
+            {
+                self.target.starting_chain = None;
             }
-            VerifiedReadProgress::Done(fetched) => fetched,
+            let (prep, pages) =
+                match self.fetch(deps.storage, deps.env.api_origin, incoming.take())? {
+                    VerifiedReadProgress::Get(path) => {
+                        return deps
+                            .env
+                            .build_json_request(HttpMethod::Get, &path, None, true)
+                            .map(ChainSyncProgress::NeedHttp);
+                    }
+                    VerifiedReadProgress::Done(fetched) => fetched,
+                };
+            if self.lacks_scope_history(deps.exec, &prep.pin_scope) {
+                self.target.starting_chain = None;
+                self.pages = None;
+                continue;
+            }
+            break (prep, pages);
         };
         if pages.links.is_empty() && self.target.starting_chain.is_none() {
             refuse_no_chain(&prep)?;
