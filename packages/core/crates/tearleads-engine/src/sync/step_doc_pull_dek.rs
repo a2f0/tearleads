@@ -11,8 +11,9 @@ pub(super) mod key_pin;
 use crate::materializer::DocumentMaterializationInput;
 
 use self::key_pin::{
-    persist_content_key_bundle_if_newer, reconcile_pending_self_authored_bundle,
-    record_content_key_epoch_reuse_incident, resolve_effective_pull_bundle,
+    persist_content_key_bundle_if_newer, read_bundle_epoch_u32,
+    reconcile_pending_self_authored_bundle, record_content_key_epoch_reuse_incident,
+    resolve_effective_pull_bundle,
 };
 
 use super::containers::container_roles::{names_another_document, require_signed_name};
@@ -182,17 +183,32 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     )?;
     // Keep read-only history verification (`extra_held.is_some()`) free of
     // SQLite writes while auditing conflicting epoch commitments on live sync.
-    if extra_held.is_none()
-        && let Some(ref conflict) = reuse_conflict
-    {
-        record_content_key_epoch_reuse_incident(
-            deps.storage,
-            deps.env.api_origin,
-            document_id,
-            doc_projection,
-            conflict,
-            deps.env.now_iso,
-        );
+    if let Some(conflict) = reuse_conflict {
+        let incident_recorded = if extra_held.is_none() {
+            record_content_key_epoch_reuse_incident(
+                deps.storage,
+                deps.env.api_origin,
+                document_id,
+                doc_projection,
+                &conflict,
+                deps.env.now_iso,
+            )
+        } else {
+            false
+        };
+        if read_bundle_epoch_u32(&effective_bundle) != Some(current_epoch) {
+            deps.exec.remove_verified_doc_projection(document_id);
+            return Err(SyncError::ContentKeyEpochPinConflict(Box::new(
+                super::error::ContentKeyEpochPinConflictError {
+                    document_id: document_id.to_owned(),
+                    organization_id: extract_doc_org_id(doc_projection).ok(),
+                    epoch: read_bundle_epoch_u32(&effective_bundle).unwrap_or(current_epoch),
+                    pinned_commitment: conflict.pinned_commitment,
+                    server_commitment: conflict.server_commitment,
+                    incident_recorded,
+                },
+            )));
+        }
     }
     let current_dek = unwrap_document_dek_from_targets(
         document_id,

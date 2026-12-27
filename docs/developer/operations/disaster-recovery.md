@@ -47,10 +47,11 @@ starting over, while still recording the rewind so the user can confirm whether
 a restore occurred. An incident with the operation `document.content_key_epoch`
 (`key_epoch_reuse`) says that the server presented a different content key for
 an epoch this device already verified; the device keeps its verified copy and
-refuses both incoming updates and outgoing pushes under the replacement key
-until the identity is restored from its recovery key (after confirming a
-restore) or the server is repaired. Other codes ask the user to report the
-incident, and say what to do if the device
+refuses both incoming updates and outgoing pushes under that conflicting
+epoch's replacement key (and any direct successor bridging from it) until the
+identity is restored from its recovery key (after confirming a restore) or the
+server is repaired. Other codes ask the user to report the incident, and say
+what to do if the device
 [remembers wrong keys](#a-device-that-remembers-wrong-keys). The System Monitor
 support report includes the ledger's codes and object references but no
 evidence hashes. A restore can also strand a device without recording an

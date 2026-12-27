@@ -237,6 +237,7 @@ impl RepairDocumentAncestorsStep {
                     );
                 }
                 self.result = Some(projection);
+                self.did_refetch_document = true;
                 self.phase = RepairPhase::FindTargets { refetched: true };
                 Ok(None)
             }

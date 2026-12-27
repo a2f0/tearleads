@@ -150,11 +150,11 @@ pub(in crate::sync) fn record_content_key_rewind_incident<S: StoragePort + ?Size
     expected_epoch: u32,
     server_epoch: u32,
     now_iso: &str,
-) {
+) -> Result<(), RepoError> {
     let comm = doc_projection
         .get("contentKeyBundle")
         .and_then(read_bundle_commitment);
-    let _ = record_rewind_evidence(
+    record_rewind_evidence(
         storage,
         api_origin,
         document_id,
@@ -163,5 +163,5 @@ pub(in crate::sync) fn record_content_key_rewind_incident<S: StoragePort + ?Size
         server_epoch,
         comm,
         now_iso,
-    );
+    )
 }

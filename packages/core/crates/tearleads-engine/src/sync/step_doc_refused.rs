@@ -38,6 +38,18 @@ pub(super) struct WriteAccessCheck {
     evidence: EvidenceRead,
 }
 
+#[cfg(test)]
+impl WriteAccessCheck {
+    pub(super) fn document_for_test(document_id: &str) -> Self {
+        Self {
+            refusal: None,
+            evidence: EvidenceRead::Document(Box::new(FetchVerifiedProjectionStep::document(
+                document_id,
+            ))),
+        }
+    }
+}
+
 /// What is being read again, as access may have been given since.
 enum EvidenceRead {
     Document(Box<FetchVerifiedProjectionStep>),
@@ -257,6 +269,9 @@ impl DocumentSyncStepMachine {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(refreshed) => {
+                if sub.did_refetch_document() {
+                    self.budget.rewind_audit.note_live_projection();
+                }
                 self.doc_projection = Some(refreshed);
                 self.phase = DocSyncPhase::StartPass(if after_409_repair {
                     PassEntry::After409Repair
@@ -300,6 +315,7 @@ impl DocumentSyncStepMachine {
                         }
                         Ok(SyncStepProgress::Done(doc_proj)) => {
                             self.require_own_name(&doc_proj)?;
+                            self.budget.rewind_audit.note_live_projection();
                             // Read-only projections intentionally omit `linkedContainerPublicPaths`
                             // for unshared co-linked folders (`writerProjection.ts`), so write
                             // access is decided from all served verified paths and their groups.

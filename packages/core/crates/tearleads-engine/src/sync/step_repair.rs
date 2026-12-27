@@ -175,6 +175,8 @@ pub(super) struct RepairDocumentAncestorsStep {
     /// Why the last of these folders could not be given one, or what this device refused when
     /// it asked for somebody's devices.
     pub(super) refusal: Option<SyncError>,
+    /// Whether this repair pass fetched a fresh document projection from the server.
+    pub(super) did_refetch_document: bool,
     pub(super) phase: RepairPhase,
 }
 
@@ -226,8 +228,13 @@ impl RepairDocumentAncestorsStep {
             spent: SpentOnKeys::default(),
             keys_can_wait: false,
             refusal: None,
+            did_refetch_document: false,
             phase,
         }
+    }
+
+    pub(super) const fn did_refetch_document(&self) -> bool {
+        self.did_refetch_document
     }
 
     pub(super) fn step<P: StepPorts>(

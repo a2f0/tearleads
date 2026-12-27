@@ -192,7 +192,6 @@ impl DocumentSyncStepMachine {
                     ProjectionRefreshKind::EpochAhead { old_epoch } => {
                         let fresh_epoch = read_bundle_epoch(&refreshed)?;
                         if fresh_epoch < old_epoch {
-                            self.budget.rewind_audit = RewindAuditState::Audited;
                             record_content_key_rewind_incident(
                                 deps.storage,
                                 deps.env.api_origin,
@@ -201,7 +200,8 @@ impl DocumentSyncStepMachine {
                                 old_epoch,
                                 fresh_epoch,
                                 deps.env.now_iso,
-                            );
+                            )?;
+                            self.budget.rewind_audit = RewindAuditState::Audited;
                             self.doc_projection = Some(refreshed);
                             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         } else {
@@ -381,7 +381,11 @@ impl DocumentSyncStepMachine {
                 if sub.pulled_multiple_pages {
                     self.pulled_multiple_pages = true;
                 }
+                if sub.refetched_projection {
+                    self.budget.rewind_audit.note_live_projection();
+                }
                 self.doc_projection = Some(updated_proj);
+                self.audit_pending_live_rewind(deps)?;
                 match after {
                     PullFinishAction::ContinuePass => {
                         self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
@@ -436,7 +440,11 @@ impl DocumentSyncStepMachine {
                 Ok(None)
             }
             Err(err) => {
+                if sub.refetched_projection {
+                    self.budget.rewind_audit.note_live_projection();
+                }
                 self.doc_projection = Some(sub.doc_projection);
+                let _ = self.audit_pending_live_rewind(deps);
                 Err(err)
             }
         }

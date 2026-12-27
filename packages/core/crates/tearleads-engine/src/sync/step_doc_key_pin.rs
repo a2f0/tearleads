@@ -122,6 +122,34 @@ fn write_pinned_content_key_bundle<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn predecessor_bridge_conflict(
+    stored: &Value,
+    server_bundle: &Value,
+    current_epoch: u32,
+) -> Option<ContentKeyEpochReuseConflict> {
+    let pinned_epoch = read_bundle_epoch_u32(stored).filter(|&e| e < current_epoch)?;
+    let stored_comm = read_bundle_commitment(stored)?;
+    let bridge = server_bundle.get("predecessorBridge")?;
+    let pred_epoch = bridge
+        .get("predecessorEpoch")
+        .and_then(Value::as_u64)
+        .and_then(|e| u32::try_from(e).ok())?;
+    let pred_comm = bridge
+        .get("predecessorCommitment")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    if pred_epoch == pinned_epoch
+        && pred_comm != stored_comm
+        && !matches_pending_self_authored(stored, pinned_epoch, pred_comm)
+    {
+        return Some(ContentKeyEpochReuseConflict {
+            pinned_commitment: stored_comm.to_owned(),
+            server_commitment: pred_comm.to_owned(),
+        });
+    }
+    None
+}
+
 /// Persists `bundle` on an accepted remote pull only when strictly newer.
 pub(in crate::sync) fn persist_content_key_bundle_if_newer<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -133,7 +161,8 @@ pub(in crate::sync) fn persist_content_key_bundle_if_newer<S: StoragePort + ?Siz
         return Ok(false);
     };
     if let Some(existing) = load_pinned_content_key_bundle(storage, app_kind, local_id)?
-        && read_bundle_epoch_u32(&existing).is_some_and(|e| e >= new_epoch)
+        && (read_bundle_epoch_u32(&existing).is_some_and(|e| e >= new_epoch)
+            || predecessor_bridge_conflict(&existing, bundle, new_epoch).is_some())
     {
         return Ok(false);
     }
@@ -278,7 +307,7 @@ pub(in crate::sync) fn assert_push_bundle_matches_pin<S: StoragePort + ?Sized>(
     else {
         return Ok(());
     };
-    let (_, _, conflict) = resolve_effective_pull_bundle(
+    let (effective_bundle, _, conflict) = resolve_effective_pull_bundle(
         storage,
         app_kind,
         local_id,
@@ -299,7 +328,7 @@ pub(in crate::sync) fn assert_push_bundle_matches_pin<S: StoragePort + ?Sized>(
             ContentKeyEpochPinConflictError {
                 document_id: document_id.to_owned(),
                 organization_id: extract_doc_org_id(doc_projection).ok(),
-                epoch,
+                epoch: read_bundle_epoch_u32(&effective_bundle).unwrap_or(epoch),
                 pinned_commitment: conflict.pinned_commitment,
                 server_commitment: conflict.server_commitment,
                 incident_recorded,
@@ -330,6 +359,10 @@ pub(super) fn resolve_effective_pull_bundle<S: StoragePort + ?Sized>(
                 pinned_commitment: stored_comm.clone(),
                 server_commitment: server_comm.to_owned(),
             };
+            return Ok((strip_pending_metadata(stored), stored_comm, Some(conflict)));
+        }
+        if let Some(conflict) = predecessor_bridge_conflict(&stored, server_bundle, current_epoch) {
+            let stored_comm = conflict.pinned_commitment.clone();
             return Ok((strip_pending_metadata(stored), stored_comm, Some(conflict)));
         }
     }
@@ -364,7 +397,7 @@ pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
             pinned_epoch,
             server_epoch,
             now_iso,
-        );
+        )?;
     }
     Ok(())
 }
@@ -376,3 +409,7 @@ mod tests;
 #[cfg(test)]
 #[path = "step_doc_key_pin_recovery_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+#[path = "step_doc_key_pin_refetch_tests.rs"]
+mod refetch_tests;
