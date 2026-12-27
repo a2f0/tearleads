@@ -290,8 +290,8 @@ impl Server {
         .unwrap();
     }
 
-    /// The history of the principal that has `state_hash`, up to it.
-    fn history_up_to(&self, state_hash: &str) -> Result<Value, SyncError> {
+    /// The history of the principal that has `state_hash`, up to it, after `after_version`.
+    fn history_up_to(&self, state_hash: &str, after_version: usize) -> Result<Value, SyncError> {
         let Some((entries, end)) = self.histories.values().find_map(|entries| {
             let at = entries
                 .iter()
@@ -306,13 +306,23 @@ impl Server {
                 None,
             ));
         };
+        let head_version = end + 1;
+        if after_version >= head_version {
+            return Err(SyncError::http_status(
+                400,
+                None,
+                "Invalid principal history cursor".to_owned(),
+                None,
+                None,
+            ));
+        }
         let current = &entries[end];
         let mut answer = json!({
             "currentState": current["state"],
             "currentProjection": current["projection"],
             "currentGrants": current["grants"],
-            "previousStates": entries[..end],
-            "historyPage": { "afterVersion": 0, "nextAfterVersion": null },
+            "previousStates": entries[after_version..end],
+            "historyPage": { "afterVersion": after_version, "nextAfterVersion": null },
         });
         for (name, part) in self.groups.get(state_hash).into_iter().flatten() {
             answer[name] = part.clone();
@@ -383,16 +393,21 @@ impl Server {
         {
             return Err(access_denied(self.denied_status, self.denied_code.clone()));
         }
+        let after_version = path
+            .split(['?', '&'])
+            .find_map(|pair| pair.strip_prefix("afterVersion="))
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0);
         if path.starts_with("/organizations/") {
             Ok(self.directory_page(path))
         } else if path.starts_with("/principals/history") {
-            self.history_up_to(query(path, "grant"))
+            self.history_up_to(query(path, "grant"), after_version)
         } else if path.contains("?stateHash=") {
-            self.history_up_to(query(path, "stateHash"))
+            self.history_up_to(query(path, "stateHash"), after_version)
         } else {
             // Only the organization's newest policy is asked for without a hash.
             assert_eq!(path, format!("/principals/organization/{ORG}/policy"));
-            let mut answer = self.history_up_to(&self.newest_hash(ORG))?;
+            let mut answer = self.history_up_to(&self.newest_hash(ORG), 0)?;
             for (name, part) in &self.organization {
                 answer[name] = part.clone();
             }

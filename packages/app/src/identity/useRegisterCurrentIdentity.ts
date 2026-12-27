@@ -134,15 +134,15 @@ async function registerWithAgreement(
 }
 
 /**
- * Both a lost registration response and a known binding recover through
- * proof of key ownership. Neither permits publishing a replaced identity. A
- * declined key that cannot sign back in says why.
+ * A registration declined as an existing identity (local binding or duplicate
+ * signing key) recovers through proof of key ownership. Neither permits
+ * publishing a replaced identity. A declined key that cannot sign back in says
+ * why.
  */
 async function signBackIn(
   tearleads: Tearleads,
   login: () => Promise<boolean>,
   identitySnapshot: Tearleads["identity"]["snapshot"],
-  declined: boolean,
 ): Promise<boolean> {
   if (
     tearleads.identity.snapshot === identitySnapshot &&
@@ -155,7 +155,7 @@ async function signBackIn(
   if (tearleads.session.isAuthenticated) return true;
   // The page shows why this install was refused, and what to do about it.
   const refused = tearleads.session.snapshot.signInRefusal !== null;
-  if (declined && !recovered && !refused) {
+  if (!recovered && !refused) {
     throw new RegistrationRecoveryError(tearleads.network.online);
   }
   return recovered;
@@ -216,13 +216,12 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
         { apiBaseUrl: hostConfig.apiBaseUrl, client: engineClient },
       );
       if (tearleads.identity.snapshot !== identitySnapshot) return false;
-      if (response === "awaiting-agreement") return false;
-      if (!response || "status" in response) {
+      if (!response || response === "awaiting-agreement") return false;
+      if ("status" in response) {
         return signBackIn(
           tearleads,
-          login,
+          () => login({ addDevice: recovered }),
           identitySnapshot,
-          response !== null,
         );
       }
 
@@ -238,6 +237,7 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
       login,
       loginWithChallenge,
       peerLabel,
+      recovered,
       tearleads,
     ],
   );

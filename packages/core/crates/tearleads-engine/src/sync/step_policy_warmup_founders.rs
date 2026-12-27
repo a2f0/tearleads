@@ -35,11 +35,6 @@ impl FounderReads {
         }
         self.asking.clone()
     }
-
-    /// Whether the founder of `organization_id` is still to be noted.
-    pub(super) fn need(&self, organization_id: &str) -> bool {
-        self.asking.as_deref() == Some(organization_id) || self.waiting.contains(organization_id)
-    }
 }
 
 impl GroupPolicyWarmupStep {

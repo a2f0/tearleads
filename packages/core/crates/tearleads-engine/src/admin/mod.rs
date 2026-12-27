@@ -71,6 +71,7 @@ pub(crate) mod policy_history_bundle;
 mod policy_history_catch_up;
 /// A group's history, read by what its organization's policy says of it.
 pub mod policy_history_directory;
+pub(crate) mod policy_history_index_write;
 /// Organization display policy history, directory payload hash verification, and diffs.
 pub mod policy_history_org;
 mod policy_history_page;
@@ -78,12 +79,15 @@ mod policy_history_page_held;
 /// Resumable read of one page of policy history for display.
 pub mod policy_history_page_step;
 pub(crate) mod policy_history_persist;
+pub(crate) mod policy_history_progress;
 /// Merkle inclusion-proof resolution and entry verification against persisted history.
 pub mod policy_history_proof;
+pub(crate) mod policy_history_resume;
 mod policy_history_signers;
 #[cfg(test)]
 mod policy_history_signers_tests;
 mod policy_history_step;
+mod policy_history_step_resume;
 mod policy_history_walk;
 /// Durable write-ahead journal for principal policy mutations with fail-closed recovery.
 pub mod policy_journal;

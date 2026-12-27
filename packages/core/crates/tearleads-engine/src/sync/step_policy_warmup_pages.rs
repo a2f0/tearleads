@@ -1,9 +1,8 @@
 //! Reads whole policies for [`super::step_policy_warmup::GroupPolicyWarmupStep`].
 //!
 //! The server cuts a long history into pages, and the verifier needs all of it.
-//! States that this device has verified and stored before are not read again.
-//! They are joined with the new ones, and the verifier checks the result like a
-//! history that came in one answer.
+//! States that this device has verified and stored in its Merkle-indexed
+//! `principal_history_*` store are not read or signature-checked again.
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
@@ -12,9 +11,21 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
 };
 
+use crate::admin::policy_history::principal_history_scope_id;
 use crate::admin::policy_history_bundle::whole_history_of;
+use crate::admin::policy_history_resume::{
+    ResumeHistoryOutcome, ResumeHistoryRequest, ResumedVerifiedHistory, try_resume_verified_history,
+};
 
 use super::executor_principal_signers::ReferencedGroupTarget;
+use super::executor_principals::{
+    StagedPolicyHistory, parse_verified_group_policy_ref, unwrap_current_group_kem_key,
+};
+use super::mutations::author::GroupPrincipalPolicyRef;
+use super::mutations::wraps::CallerUnwrapKeys;
+use super::organization_admins::OrganizationAdmins;
+use super::principal_sync::{ExpectedPrincipalHead, PrincipalPolicySignerKey};
+use super::principal_sync_resume::verify_principal_policy_bundle_with_resume;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_policy_warmup::{BundleTargetKind, GroupPolicyWarmupStep, PolicyWarmupSubPhase};
 use super::verified_read::MAX_VERIFIED_READ_RESTARTS;
@@ -23,9 +34,31 @@ use super::{SyncError, is_sha256_hex};
 /// The organization page reads no more pages of one history either.
 const MAX_POLICY_PAGES: usize = 512;
 
-/// A history that takes more answers than this is stored, so that the next read
-/// goes on from it. A shorter one is not, as each version is stored in full.
-const MAX_ANSWERS_WITHOUT_STORING: usize = 2;
+/// Closed local-prefix state carried from [`PolicyRead`] into bundle
+/// verification and history-index persistence.
+#[derive(Default)]
+pub(super) enum LocalPrefix {
+    /// No reusable local format-v2 prefix was found.
+    #[default]
+    Absent,
+    /// An existing damaged or legacy v1 prefix row was rejected and must be overwritten.
+    Rejected,
+    /// A cryptographically verified local prefix matching page 1's overlapping entries.
+    Valid(Box<ResumedVerifiedHistory>),
+}
+
+impl LocalPrefix {
+    pub(super) fn resumed(&self) -> Option<&ResumedVerifiedHistory> {
+        match self {
+            Self::Valid(resumed) => Some(resumed),
+            Self::Absent | Self::Rejected => None,
+        }
+    }
+
+    pub(super) const fn is_rejected(&self) -> bool {
+        matches!(self, Self::Rejected)
+    }
+}
 
 /// A policy that the server was asked for, and what came of it. None of it is
 /// verified.
@@ -37,6 +70,8 @@ pub(super) struct PolicyRead {
     states: Vec<Value>,
     /// The current state that all pages belong to, once there is more than one.
     head: Option<String>,
+    /// Closed local-prefix state discovered on page 1.
+    pub(super) local_prefix: LocalPrefix,
     answers: usize,
     restarts: u8,
 }
@@ -59,9 +94,61 @@ impl PolicyRead {
             path,
             states: Vec::new(),
             head: None,
+            local_prefix: LocalPrefix::Absent,
             answers: 0,
             restarts: 0,
         }
+    }
+
+    fn inspect_resumed_prefix<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        page: &Value,
+        has_more: bool,
+    ) -> Result<(), SyncError> {
+        let outcome = try_resume_verified_history(
+            storage,
+            &ResumeHistoryRequest {
+                organization_id: &self.existing_cp.organization_id,
+                principal_type: &self.existing_cp.principal_type,
+                principal_id: &self.existing_cp.principal_id,
+                checkpoint: &self.existing_cp.pin,
+                external_authority: None,
+                check_external_authority: false,
+                expected_references: &[],
+            },
+        )?;
+        match outcome {
+            ResumeHistoryOutcome::None | ResumeHistoryOutcome::Ineligible => {}
+            ResumeHistoryOutcome::Rejected => {
+                self.local_prefix = LocalPrefix::Rejected;
+            }
+            ResumeHistoryOutcome::Valid(resumed) => {
+                let mut page_entries = page
+                    .get("previousStates")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if !has_more
+                    && let (Some(st), Some(proj), Some(gr)) = (
+                        page.get("currentState"),
+                        page.get("currentProjection"),
+                        page.get("currentGrants"),
+                    )
+                {
+                    page_entries.push(crate::json_obj! {
+                        "state": st,
+                        "projection": proj,
+                        "grants": gr,
+                    });
+                }
+                let overlap = page_entries.len().min(resumed.leaf_entries.len());
+                if overlap > 0 && resumed.wire_prefix_matches(&page_entries, overlap) {
+                    self.local_prefix = LocalPrefix::Valid(resumed);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Adds the next answer.
@@ -74,6 +161,9 @@ impl PolicyRead {
         let next = page
             .pointer("/historyPage/nextAfterVersion")
             .and_then(Value::as_u64);
+        if self.head.is_none() {
+            self.inspect_resumed_prefix(storage, &page, next.is_some())?;
+        }
         if next.is_none() && self.head.is_none() {
             return Ok(PolicyPage::Whole(self, page));
         }
@@ -100,10 +190,26 @@ impl PolicyRead {
             ));
         }
         if self.head.is_none() {
-            let mut stored = stored_states(storage, &self.existing_cp)?;
-            stored.truncate(usize::try_from(version - 1).unwrap_or(usize::MAX));
-            if next < count(&stored) {
-                self.states = stored;
+            let max_prev = usize::try_from(version - 1).unwrap_or(usize::MAX);
+            match &self.local_prefix {
+                LocalPrefix::Valid(resumed) => {
+                    if next < resumed.head.version {
+                        self.states = resumed
+                            .leaf_entries
+                            .iter()
+                            .take(max_prev)
+                            .map(|(_, entry)| entry.clone())
+                            .collect();
+                    }
+                }
+                LocalPrefix::Absent => {
+                    let mut stored = stored_states(storage, &self.existing_cp)?;
+                    stored.truncate(max_prev);
+                    if next < count(&stored) {
+                        self.states = stored;
+                    }
+                }
+                LocalPrefix::Rejected => {}
             }
             if count(&self.states) + 1 == version {
                 return Ok(self.whole(page));
@@ -135,6 +241,7 @@ impl PolicyRead {
         self.restarts += 1;
         self.states.clear();
         self.head = None;
+        self.local_prefix = LocalPrefix::Absent;
         let path = self.path.clone();
         Ok(PolicyPage::More(self, path))
     }
@@ -212,14 +319,38 @@ impl GroupPolicyWarmupStep {
         Ok(request)
     }
 
-    /// Notes how long the read was that `read` has finished.
-    pub(super) fn note_length(&mut self, read: &PolicyRead) {
-        let id = &read.existing_cp.principal_id;
-        if read.answers > MAX_ANSWERS_WITHOUT_STORING {
-            let _ = self.long_reads.insert(id.clone());
-        } else {
-            let _ = self.long_reads.remove(id);
+    /// Records verified local resume context captured by `read` for downstream
+    /// incremental verification and persistence.
+    pub(super) fn note_resumed(&mut self, read: &mut PolicyRead) {
+        let scope = principal_history_scope_id(
+            &read.existing_cp.principal_type,
+            &read.existing_cp.principal_id,
+        );
+        let _ = self
+            .resumed_contexts
+            .insert(scope, std::mem::take(&mut read.local_prefix));
+    }
+
+    /// Reads the current policy of each group of `outdated` (forcing a refresh
+    /// even if cached), plus any group in `referenced` that the executor does
+    /// not yet satisfy (including missing `member_identities` for held signers).
+    pub(super) fn for_outdated<P: StepPorts>(
+        deps: &StepRuntimeDeps<'_, P>,
+        outdated: Vec<ReferencedGroupTarget>,
+        referenced: Vec<ReferencedGroupTarget>,
+    ) -> Self {
+        let force_ids: Vec<String> = outdated
+            .iter()
+            .map(|target| target.head.principal_id.clone())
+            .collect();
+        let mut targets = outdated;
+        targets.extend(referenced);
+        let mut step = Self::for_targets(deps, targets);
+        step.force_refresh_ids = force_ids.iter().cloned().collect();
+        for id in force_ids {
+            let _ = step.working_policies.remove(&id);
         }
+        step
     }
 
     /// Reads the current policy of each group, and stores it with the identities of
@@ -228,24 +359,61 @@ impl GroupPolicyWarmupStep {
         deps: &StepRuntimeDeps<'_, P>,
         groups: Vec<ReferencedGroupTarget>,
     ) -> Self {
-        let mut step = Self::for_outdated(deps, groups, Vec::new());
-        step.stores_all = true;
-        step
+        Self::for_outdated(deps, groups, Vec::new())
     }
 
-    /// Notes `policy`, which is verified, as the newest that the server has. Stages it if it
-    /// took long to read, all are stored, or it tells who founded an organization, so that
-    /// none is asked for again.
+    /// Notes `policy`, which is verified, as the newest that the server has and stages
+    /// it for unified SQLite persistence (`principal_policy_bundles`, `principal_history_*`,
+    /// and `organization_policy_directories`) so subsequent syncs and Policy History views
+    /// hit warm caches instead of re-downloading and re-verifying from genesis.
     pub(super) fn keep_served(&mut self, policy: &Value, now_iso: &str) {
         self.staged.note_newest(policy);
-        if let Some(row) = row_of(policy, now_iso).filter(|row| {
-            let id = &row.principal_id;
-            let names_founder = row.principal_type == "organization";
-            self.long_reads.remove(id)
-                || self.stores_all
-                || (names_founder && self.founder_reads.need(id))
-        }) {
-            self.staged.histories.push(row);
+        if let Some(row) = row_of(policy, now_iso) {
+            let scope = principal_history_scope_id(&row.principal_type, &row.principal_id);
+            let force_full_rewrite = self
+                .resumed_contexts
+                .remove(&scope)
+                .is_some_and(|prefix| prefix.is_rejected());
+            self.staged.histories.push(StagedPolicyHistory {
+                bundle: row,
+                force_full_rewrite,
+            });
         }
     }
+}
+
+pub(super) fn resumed_in<'a>(
+    contexts: &'a tearleads_core::canonical::StringMap<LocalPrefix>,
+    principal_type: &str,
+    principal_id: &str,
+) -> Option<&'a ResumedVerifiedHistory> {
+    let scope = principal_history_scope_id(principal_type, principal_id);
+    contexts.get(&scope).and_then(LocalPrefix::resumed)
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn verify_group_bundle_core(
+    bundle: &Value,
+    signers: &[PrincipalPolicySignerKey],
+    admins: Option<&OrganizationAdmins>,
+    expected_head: Option<&ExpectedPrincipalHead>,
+    existing_cp: &PrincipalPolicyCheckpoint,
+    resumed: Option<&ResumedVerifiedHistory>,
+    author_uid: &str,
+    working_caller: &mut CallerUnwrapKeys,
+) -> Result<(i64, String, GroupPrincipalPolicyRef), SyncError> {
+    let head = verify_principal_policy_bundle_with_resume(
+        bundle,
+        signers,
+        admins,
+        expected_head,
+        existing_cp,
+        resumed,
+    )?;
+    let ver_i64 = i64::try_from(head.version)
+        .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
+    let policy_ref = parse_verified_group_policy_ref(bundle, &head.principal_id)?;
+    unwrap_current_group_kem_key(bundle, &policy_ref, author_uid, working_caller)?;
+    Ok((ver_i64, head.state_hash, policy_ref))
 }

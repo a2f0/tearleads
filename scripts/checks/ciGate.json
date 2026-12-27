@@ -23,6 +23,11 @@
       "output": "core"
     },
     {
+      "job": "windows-native",
+      "source": "changes",
+      "output": "core"
+    },
+    {
       "job": "native",
       "source": "changes",
       "output": "native"

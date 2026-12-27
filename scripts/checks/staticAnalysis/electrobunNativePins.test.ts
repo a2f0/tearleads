@@ -86,20 +86,69 @@ test("Linux Docker and Windows Electrobun lanes match the .mise.toml Rust pin an
       );
       const probe = byName.get("Check Turbo cache");
       const restore = byName.get("Restore @tearleads/core WASM");
+      const restoreNative = byName.get(
+        "Restore Windows native @tearleads/core artifact",
+      );
+      const requireNative = byName.get(
+        "Require restored Windows native @tearleads/core library",
+      );
       const cargoCache = byName.get("Cache Cargo artifacts");
       const buildStep = byName.get("Build native @tearleads/core library");
-      expect(probe?.step.id, "persistence checks Turbo cache").toBe(
-        "turbo-cache",
-      );
-      expect(restore?.index).toBeGreaterThan(probe?.index ?? -1);
-      expect(cargoCache?.index).toBeGreaterThan(probe?.index ?? -1);
-      expect(buildStep?.index).toBeGreaterThan(cargoCache?.index ?? -1);
       const onWindowsMiss = "steps.turbo-cache.outputs.windows_hit != 'true'";
-      expect(restore?.step.if).toBe(onWindowsMiss);
-      expect(buildStep?.step.if).toBe(onWindowsMiss);
-      expect(cargoCache?.step.if).toBe(
-        `${onWindowsMiss} && steps.turbo-cache.outputs.native_hit != 'true'`,
+      expect({
+        buildIf: buildStep?.step.if,
+        cargoIf: cargoCache?.step.if,
+        probeId: probe?.step.id,
+        requireIf: requireNative?.step.if,
+        restoreIf: restore?.step.if,
+        restoreNativeIf: restoreNative?.step.if,
+      }).toEqual({
+        buildIf: `${onWindowsMiss} && inputs.core_native_artifact == ''`,
+        cargoIf: `${onWindowsMiss} && inputs.core_native_artifact == '' && steps.turbo-cache.outputs.native_hit != 'true'`,
+        probeId: "turbo-cache",
+        requireIf: `${onWindowsMiss} && inputs.core_native_artifact != ''`,
+        restoreIf: onWindowsMiss,
+        restoreNativeIf: `${onWindowsMiss} && inputs.core_native_artifact != ''`,
+      });
+      expect(
+        (probe?.index ?? -1) < (restore?.index ?? -1) &&
+          (restore?.index ?? -1) < (restoreNative?.index ?? -1) &&
+          (restoreNative?.index ?? -1) < (requireNative?.index ?? -1) &&
+          (probe?.index ?? -1) < (cargoCache?.index ?? -1) &&
+          (cargoCache?.index ?? -1) < (buildStep?.index ?? -1),
+      ).toBe(true);
+      expect(requireNative?.step.run).toMatch(
+        /test -s packages\/core\/pkg\/native\/tearleads_native\.dll[\s\S]*TEARLEADS_CORE_REQUIRE_NATIVE=1/,
       );
     }
   }
+
+  const winNative = Bun.YAML.parse(
+    await Bun.file(`${root}/.github/workflows/windows-native.yml`).text(),
+  ) as Workflow;
+  const { build: winNativeJob } = winNative.jobs;
+  const winNativeSteps = winNativeJob?.steps ?? [];
+  const winStep = (name: string) =>
+    winNativeSteps.find((step) => step.name === name);
+  const winIndex = (name: string) =>
+    winNativeSteps.findIndex((step) => step.name === name);
+  expect(winStep("Set up Rust")?.run).toMatch(
+    new RegExp(
+      `rustup toolchain install ${rustVersion.replaceAll(".", "\\.")} [\\s\\S]*RUSTUP_TOOLCHAIN=${rustVersion.replaceAll(".", "\\.")}`,
+    ),
+  );
+  expect(winStep("Build native @tearleads/core library")?.run).toMatch(
+    /env -u TEARLEADS_CORE_USE_PREBUILT_WASM bunx --no-install turbo run build:native --filter=@tearleads\/core[\s\S]*test -s packages\/core\/pkg\/native\/tearleads_native\.dll/,
+  );
+  expect({
+    cargoIf: winStep("Cache Cargo artifacts")?.if,
+    probeId: winStep("Check Turbo build cache")?.id,
+    uploadAfterBuild:
+      winIndex("Upload Windows native @tearleads/core artifact") >
+      winIndex("Build native @tearleads/core library"),
+  }).toEqual({
+    cargoIf: "steps.turbo-cache.outputs.hit != 'true'",
+    probeId: "turbo-cache",
+    uploadAfterBuild: true,
+  });
 });

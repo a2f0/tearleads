@@ -328,11 +328,13 @@ Web E2E shards
 ([`packages/app-web/e2e-timings.json`](../../../packages/app-web/e2e-timings.json))
 use the same `{ version: 1, files }` millisecond schema through
 [`e2eShards.ts`](../../../packages/app-web/scripts/e2eShards.ts) and
-[`runE2e.ts`](../../../packages/app-web/scripts/runE2e.ts), seeded from CI run
-52105425792. Unlike Bun's contiguous cut, `partitionE2eShards` pins
-cross-browser specs (Firefox and WebKit) to the final shard with a 50 s
-install-overhead weight and packs the remaining Chromium-only specs greedily
-longest-first, costing unrecorded specs at 15 s and ignoring deleted entries.
+[`runE2e.ts`](../../../packages/app-web/scripts/runE2e.ts), refreshed from CI
+runs 52129555372 and 52135271000 (the three specs split from
+`account-contacts-convergence.spec.ts`). Unlike Bun's contiguous cut,
+`partitionE2eShards` pins cross-browser specs (Firefox and WebKit) to the final
+shard with a 90 s install-overhead weight and packs the remaining Chromium-only
+specs greedily longest-first, costing unrecorded specs at 15 s and ignoring
+deleted entries.
 To refresh
 [`packages/app-web/e2e-timings.json`](../../../packages/app-web/e2e-timings.json),
 read the `Spec durations in shard ...` tables from CI `Web E2E` logs that ran

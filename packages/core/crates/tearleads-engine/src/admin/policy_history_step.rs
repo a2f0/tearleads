@@ -15,26 +15,29 @@ use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
 use super::policy_history_directory::false_group_held;
 use super::policy_history_persist::{
-    FinalizeHistoryContext, compare_named_groups, finalize_verified_history, is_outdated,
-    signed_directory,
+    FinalizeHistoryContext, assert_no_checkpoint_rollback, compare_named_groups,
+    finalize_verified_history, is_outdated, signed_directory,
 };
 use super::policy_history_signers::SignerWarmup;
+use super::policy_history_step_resume::{
+    PageOneResumeAction, PlannedWalkStart, WalkResumeMode, apply_page_one_resume,
+    assert_or_pin_page_state_hash, build_history_page_path, plan_walk_start,
+    validate_requested_head,
+};
 use super::policy_history_walk::{
     HistoryWalkState, Restarts, VerifiedPageSlice, WalkPageContext,
-    check_missing_signer_against_checkpoint, checkpoint_to_json, extract_state_hash,
-    parse_policy_page, validate_principal_kind, walk_and_verify_page,
+    check_missing_signer_against_checkpoint, checkpoint_to_json, walk_and_verify_page,
 };
 use super::policy_signer_identities::{
     check_held_signer_identities, lacks_only_unpinned_signers, retain_used_held_signers,
 };
 use super::policy_types::PrincipalHeadRef;
-use super::wire::push_query_param;
+use crate::sync::SyncError;
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::verified_read::{
     MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, take_read_response,
 };
-use crate::sync::{SyncError, is_sha256_hex, validate_path_segment};
 
 const MAX_HISTORY_PAGES: usize = 512;
 
@@ -76,11 +79,12 @@ pub struct PolicyHistoryRead {
     pub now_epoch_ms: i64,
 }
 
-/// Progress of one walk from the first page.
+/// Progress of one walk from the first page (or resumed verified prefix).
 struct Walk {
     checkpoint: PrincipalPolicyPin,
     state: HistoryWalkState,
     after_version: u64,
+    resume_mode: WalkResumeMode,
     /// Head the caller asked for, or `None` for the current one.
     requested_head: Option<String>,
     active_pin: Option<String>,
@@ -127,33 +131,6 @@ impl PolicyHistoryReadStep {
         }
     }
 
-    /// Validates the request and returns the head hash it already names.
-    fn requested_head(&self) -> Result<Option<String>, SyncError> {
-        validate_principal_kind(&self.read.principal_type)?;
-        validate_path_segment(&self.read.principal_id, "principalId")?;
-        match &self.read.source {
-            PolicyHistorySource::Principal {
-                pinned_state_hash, ..
-            } => {
-                if pinned_state_hash
-                    .as_deref()
-                    .is_some_and(|hash| !is_sha256_hex(hash))
-                {
-                    return Err(SyncError::protocol("pinned stateHash must be 64-hex"));
-                }
-                Ok(pinned_state_hash.clone())
-            }
-            PolicyHistorySource::Projection { grant } => {
-                if grant.is_empty() || grant.len() > 4096 {
-                    return Err(SyncError::protocol(
-                        "projection history grant must be 1..=4096 bytes",
-                    ));
-                }
-                Ok(None)
-            }
-        }
-    }
-
     /// Loads the local checkpoint, refusing a principal pinned to another
     /// organization. The owner is pinned only once the history is verified.
     fn load_checkpoint<S: StoragePort + ?Sized>(
@@ -171,7 +148,7 @@ impl PolicyHistoryReadStep {
     }
 
     fn start<S: StoragePort + ?Sized>(&mut self, storage: &mut S) -> Result<Progress, SyncError> {
-        let requested_head = self.requested_head()?;
+        let requested_head = validate_requested_head(&self.read)?;
         let checkpoint = self.load_checkpoint(storage)?;
         if let PolicyHistorySource::Principal {
             pinned_state_hash: Some(pin),
@@ -184,13 +161,20 @@ impl PolicyHistoryReadStep {
                 &self.read.principal_id,
                 pin,
             )?
+            && assert_no_checkpoint_rollback(&cached.head, &checkpoint).is_ok()
         {
             return Ok(VerifiedReadProgress::Done(cached));
         }
+        let PlannedWalkStart {
+            state,
+            after_version,
+            resume_mode,
+        } = plan_walk_start(storage, &self.read, &checkpoint)?;
         Ok(self.request_page(Box::new(Walk {
             checkpoint,
-            state: HistoryWalkState::new(),
-            after_version: 0,
+            state,
+            after_version,
+            resume_mode,
             active_pin: requested_head.clone(),
             requested_head,
             signers: self.read.signers.clone(),
@@ -200,26 +184,8 @@ impl PolicyHistoryReadStep {
     }
 
     fn request_page(&mut self, walk: Box<Walk>) -> Progress {
-        let after_version = walk.after_version.to_string();
-        let path = match &self.read.source {
-            PolicyHistorySource::Principal { .. } => {
-                let mut path = format!(
-                    "/principals/{}/{}/policy",
-                    self.read.principal_type, self.read.principal_id
-                );
-                if let Some(pin) = walk.active_pin.as_deref() {
-                    push_query_param(&mut path, "stateHash", pin);
-                    push_query_param(&mut path, "afterVersion", &after_version);
-                }
-                path
-            }
-            PolicyHistorySource::Projection { grant } => {
-                let mut path = "/principals/history".to_owned();
-                push_query_param(&mut path, "grant", grant);
-                push_query_param(&mut path, "afterVersion", &after_version);
-                path
-            }
-        };
+        let path =
+            build_history_page_path(&self.read, walk.active_pin.as_deref(), walk.after_version);
         self.phase = Phase::AwaitPage(walk);
         VerifiedReadProgress::Get(path)
     }
@@ -232,8 +198,21 @@ impl PolicyHistoryReadStep {
         mut walk: Box<Walk>,
         body: &Value,
     ) -> Result<Progress, SyncError> {
-        let page = parse_policy_page(body, walk.after_version)?;
+        let mut page = super::policy_history_walk::parse_policy_page(body, walk.after_version)?;
         assert_or_pin_page_state_hash(&mut walk.active_pin, &page.current_state)?;
+        match apply_page_one_resume(
+            &mut walk.state,
+            &mut walk.after_version,
+            &mut walk.resume_mode,
+            body,
+            &mut page,
+        ) {
+            PageOneResumeAction::VerifyPage => {}
+            PageOneResumeAction::FinishUnchanged => {
+                return self.finish(storage, now_iso, *walk, &page);
+            }
+            PageOneResumeAction::RequestNextPage => return Ok(self.request_page(walk)),
+        }
         let warmup = Box::new(SignerWarmup::begin(
             storage,
             api_origin,
@@ -451,34 +430,34 @@ impl VerifiedReadStep for PolicyHistoryReadStep {
         match std::mem::replace(&mut self.phase, Phase::Start) {
             Phase::Start => self.start(storage),
             Phase::AwaitPage(walk) => {
+                if walk.resume_mode.can_fallback_on_400()
+                    && walk.state.pages_fetched == 0
+                    && matches!(
+                        incoming.as_ref(),
+                        Some(Err(SyncError::HttpStatus(http))) if http.status == 400
+                    )
+                {
+                    let fresh_state =
+                        HistoryWalkState::with_base(walk.state.prefix_base.reset_to_genesis());
+                    let fresh = Box::new(Walk {
+                        checkpoint: walk.checkpoint,
+                        state: fresh_state,
+                        after_version: 0,
+                        resume_mode: WalkResumeMode::Fresh,
+                        active_pin: walk.requested_head.clone(),
+                        requested_head: walk.requested_head,
+                        signers: self.read.signers.clone(),
+                        held: Vec::new(),
+                        warmed_users: StringSet::new(),
+                    });
+                    return Ok(self.request_page(fresh));
+                }
                 let body = take_read_response(incoming)?;
                 self.receive_page(storage, api_origin, now_iso, walk, &body)
             }
             Phase::AwaitSigners(walk, warmup) => {
                 self.warm_signers(storage, api_origin, now_iso, walk, warmup, incoming)
             }
-        }
-    }
-}
-
-fn assert_or_pin_page_state_hash(
-    active_pin: &mut Option<String>,
-    current_state: &Value,
-) -> Result<(), SyncError> {
-    let page_hash = extract_state_hash(current_state)?;
-    match active_pin.as_deref() {
-        Some(expected) if expected != page_hash => {
-            Err(SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::HashMismatch,
-                format!(
-                    "principal history currentState.stateHash mismatch: expected {expected}, got {page_hash}"
-                ),
-            )))
-        }
-        Some(_) => Ok(()),
-        None => {
-            *active_pin = Some(page_hash);
-            Ok(())
         }
     }
 }

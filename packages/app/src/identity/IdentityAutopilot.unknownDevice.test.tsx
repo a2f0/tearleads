@@ -46,10 +46,11 @@ afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 const EARLIER_NOTE = "Sent before the data was deleted";
 const SIGNED_OUT_NOTE = "Written before the click";
 
-/** Closes the install and deletes its database, which nothing in the app does. */
+/** Closes the install and deletes its database (and optionally its session). */
 async function loseDatabase(
   install: Install,
   config: ReturnType<typeof installConfig>,
+  options?: { readonly andSession?: boolean | undefined },
 ): Promise<void> {
   const fingerprint = install.sdk().identity.signingFingerprint;
   if (!fingerprint) throw new Error("Expected an identity.");
@@ -59,6 +60,12 @@ async function loseDatabase(
     persistence: "opfs-sahpool",
     scopeKey: "",
   });
+  if (options?.andSession && config.localIdentityNamespace) {
+    const prefix = `tearleads.local-session:${config.localIdentityNamespace}`;
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(prefix)) localStorage.removeItem(key);
+    }
+  }
 }
 
 /** Without a connection, the page says so and the button does what it did. */
@@ -111,7 +118,11 @@ async function logOutDeletingData(install: Install): Promise<void> {
   expect(sawLogin).toBe(false);
 }
 
-for (const lost of ["at the log out", "with its database"] as const) {
+for (const lost of [
+  "at the log out",
+  "with its database",
+  "with its database and session",
+] as const) {
   test(
     `a removed install that lost its device keys ${lost} is added again by one click and not by itself`,
     async () => {
@@ -128,12 +139,17 @@ for (const lost of ["at the log out", "with its database"] as const) {
       await writeNote(install, EARLIER_NOTE);
       await expectNotes(other, [EARLIER_NOTE]);
       await waitForLifecycleSettled();
-      if (lost === "at the log out") await logOutDeletingData(install);
-      else await loseDatabase(install, config);
+      if (lost === "at the log out") {
+        await logOutDeletingData(install);
+      } else {
+        await loseDatabase(install, config, {
+          andSession: lost === "with its database and session",
+        });
+      }
       await removeOtherDevice(other);
 
       const startedAt = listProxiedApiRequests().length;
-      if (lost === "with its database") {
+      if (lost !== "at the log out") {
         install = renderLifecyclePane(config);
         await waitForLifecycleQuiet();
       }

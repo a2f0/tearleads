@@ -205,13 +205,15 @@ record. Restoring a backup does not touch the record. It is lost with the local
 database: if the user logs out without keeping the local data, destroys the key
 pair or resets the device.
 
-An install that knows its account, from its session or its database, and has no
-record does not add itself. That includes one whose first enrollment was
-refused, once its session has ended. A sign-in sends nothing, and the page says
-that this device has no keys for the account. It becomes a new device when
-somebody chooses "Add This Device" or enters the recovery phrase. A note that
-was written there meanwhile waits until its author confirms the account's own
-folder. An install that lost its session too counts as a new one.
+An install that holds the root key and has no stored device record does not add
+itself — whether it still remembers its account from its session or database, or
+lost both its session and its database. That also includes one whose first
+enrollment was refused, once its session has ended, and one whose initial
+registration response was lost in flight (a retry sees the server's duplicate
+key refusal). A sign-in sends nothing, and the page says that this device has no
+keys for the account. It becomes a new device only when somebody chooses "Add
+This Device" or enters the recovery phrase. A note that was written there
+meanwhile waits until its author confirms the account's own folder.
 
 This is a rule for the client. The API accepts a device list that the root key
 signed from anyone who holds that key.

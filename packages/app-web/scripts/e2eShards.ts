@@ -30,7 +30,7 @@ interface ShardBucket {
   estimatedMs: number;
 }
 
-const DEFAULT_MULTI_BROWSER_PENALTY_MS = 50_000;
+const DEFAULT_MULTI_BROWSER_PENALTY_MS = 90_000;
 const DEFAULT_UNKNOWN_WEIGHT_MS = 15_000;
 
 function compareStrings(left: string, right: string): number {

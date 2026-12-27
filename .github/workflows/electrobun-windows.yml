@@ -11,6 +11,10 @@ on:
         description: Optional prebuilt @tearleads/core WASM artifact uploaded by caller CI
         type: string
         default: ""
+      core_native_artifact:
+        description: Optional prebuilt Windows tearleads_native.dll artifact uploaded by caller CI
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       tier:
@@ -92,6 +96,8 @@ jobs:
       - name: Check Turbo cache
         id: turbo-cache
         shell: bash
+        env:
+          CORE_NATIVE_ARTIFACT: ${{ inputs.core_native_artifact }}
         run: |
           windows_hit="false"
           native_hit="false"
@@ -109,7 +115,7 @@ jobs:
               windows_hit="$(bun -e "$check_hit" < "$tmp_json" || echo "false")"
               windows_hit="${windows_hit%$'\r'}"
             fi
-            if [ "$windows_hit" != "true" ]; then
+            if [ "$windows_hit" != "true" ] && [ -z "$CORE_NATIVE_ARTIFACT" ]; then
               if env -u TEARLEADS_CORE_USE_PREBUILT_WASM bunx --no-install turbo run build:native --filter=@tearleads/core --dry=json > "$tmp_json"; then
                 native_hit="$(bun -e "$check_hit" < "$tmp_json" || echo "false")"
                 native_hit="${native_hit%$'\r'}"
@@ -125,8 +131,23 @@ jobs:
         with:
           artifact: ${{ inputs.core_wasm_artifact || 'tearleads-core-wasm' }}
 
+      - name: Restore Windows native @tearleads/core artifact
+        if: steps.turbo-cache.outputs.windows_hit != 'true' && inputs.core_native_artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.core_native_artifact }}
+          path: packages/core/pkg/native
+
+      - name: Require restored Windows native @tearleads/core library
+        if: steps.turbo-cache.outputs.windows_hit != 'true' && inputs.core_native_artifact != ''
+        shell: bash
+        run: |
+          rm -f packages/core/pkg/native/libtearleads_native.so
+          test -s packages/core/pkg/native/tearleads_native.dll
+          echo "TEARLEADS_CORE_REQUIRE_NATIVE=1" >> "$GITHUB_ENV"
+
       - name: Cache Cargo artifacts
-        if: steps.turbo-cache.outputs.windows_hit != 'true' && steps.turbo-cache.outputs.native_hit != 'true'
+        if: steps.turbo-cache.outputs.windows_hit != 'true' && inputs.core_native_artifact == '' && steps.turbo-cache.outputs.native_hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "packages/core -> target"
@@ -135,7 +156,7 @@ jobs:
           cache-on-failure: true
 
       - name: Build native @tearleads/core library
-        if: steps.turbo-cache.outputs.windows_hit != 'true'
+        if: steps.turbo-cache.outputs.windows_hit != 'true' && inputs.core_native_artifact == ''
         shell: bash
         run: |
           # Remove the Ubuntu shared library bundled inside tearleads-core-wasm.

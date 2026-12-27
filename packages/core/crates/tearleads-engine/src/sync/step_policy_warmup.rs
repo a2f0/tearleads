@@ -18,21 +18,17 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principal_signers::{ReferencedGroupTarget, collect_projection_group_refs};
 use super::executor_principals::{
-    StagedGroupPolicyWarmup, extract_projection_user_ids, group_epoch_id,
-    parse_verified_group_policy_ref, policy_satisfies_target, unwrap_current_group_kem_key,
+    StagedGroupPolicyWarmup, extract_projection_user_ids, group_epoch_id, policy_satisfies_target,
 };
 use super::group_owners::{GroupClaims, GroupOwner, owner_of};
 use super::held_people::HeldPeople;
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::wraps::CallerUnwrapKeys;
-use super::organization_admins::{OrganizationAdmins, OrganizationDirectory};
-use super::principal_sync::{
-    ExpectedPrincipalHead, PrincipalPolicySignerKey, verify_principal_policy_bundle_json,
-};
+use super::organization_admins::OrganizationDirectory;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_policy_warmup_authority::OrganizationAuthority;
 use super::step_policy_warmup_founders::FounderReads;
-use super::step_policy_warmup_pages::PolicyRead;
+use super::step_policy_warmup_pages::{LocalPrefix, PolicyRead, verify_group_bundle_core};
 use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, validate_path_segment};
 
@@ -107,9 +103,8 @@ pub(super) struct GroupPolicyWarmupStep {
     pub(super) pending_child: Option<Box<PendingChildPolicy>>,
     /// People who were read for the folder that cites the policies, and are not stored.
     pub(super) held: HeldPeople,
-    /// The policies that took many answers to read and are not verified yet.
-    pub(super) long_reads: StringSet,
-    pub(super) stores_all: bool,
+    /// Verified local resume context keyed by `"{principal_type}:{principal_id}"`.
+    pub(super) resumed_contexts: StringMap<LocalPrefix>,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
     /// Group IDs whose policies must be fetched from the server even if a stored bundle exists.
@@ -123,25 +118,6 @@ impl fmt::Debug for GroupPolicyWarmupStep {
             .field("remaining_targets", &self.targets.len())
             .finish_non_exhaustive()
     }
-}
-
-#[inline(never)]
-pub(super) fn verify_group_bundle_core(
-    bundle: &Value,
-    signers: &[PrincipalPolicySignerKey],
-    admins: Option<&OrganizationAdmins>,
-    expected_head: Option<&ExpectedPrincipalHead>,
-    existing_cp: &PrincipalPolicyCheckpoint,
-    author_uid: &str,
-    working_caller: &mut CallerUnwrapKeys,
-) -> Result<(i64, String, GroupPrincipalPolicyRef), SyncError> {
-    let head =
-        verify_principal_policy_bundle_json(bundle, signers, admins, expected_head, existing_cp)?;
-    let ver_i64 = i64::try_from(head.version)
-        .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
-    let policy_ref = parse_verified_group_policy_ref(bundle, &head.principal_id)?;
-    unwrap_current_group_kem_key(bundle, &policy_ref, author_uid, working_caller)?;
-    Ok((ver_i64, head.state_hash, policy_ref))
 }
 
 impl GroupPolicyWarmupStep {
@@ -181,8 +157,7 @@ impl GroupPolicyWarmupStep {
             checking: None,
             pending_child: None,
             held: HeldPeople::default(),
-            long_reads: StringSet::new(),
-            stores_all: false,
+            resumed_contexts: StringMap::new(),
             staged: StagedGroupPolicyWarmup::default(),
             refreshed_self_keys: false,
             force_refresh_ids: StringSet::new(),
@@ -441,6 +416,7 @@ impl GroupPolicyWarmupStep {
                     None,
                     Some(&target.head),
                     &existing_cp,
+                    None,
                     author_uid,
                     &mut self.working_caller,
                 )

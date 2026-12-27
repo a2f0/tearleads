@@ -67,7 +67,7 @@ pub struct LocalSchemaCatalogRead {
     pub has_user_tables: bool,
 }
 
-/// Returns the full canonical 33-step list (`baseline` at v1 plus v2..=v33).
+/// Returns the full canonical 34-step list (`baseline` at v1 plus v2..=v34).
 #[must_use]
 pub fn canonical_local_schema_steps() -> Vec<LocalSchemaStep> {
     let mut steps = Vec::with_capacity(CANONICAL_LOCAL_SCHEMA_MIGRATIONS.len() + 1);

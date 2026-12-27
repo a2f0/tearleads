@@ -14,18 +14,21 @@ disjoint `pkg/` slices in parallel and fan out through
 [`.github/actions/use-core-wasm`](../../.github/actions/use-core-wasm/) with
 `TEARLEADS_CORE_USE_PREBUILT_WASM=1`), lint, the protocol models, workspace
 builds, TypeScript, package tests, the web build, the web E2E suite, Postgres
-concurrency, and Windows CEF persistence to pass. It also waits for native
+concurrency, and Windows CEF persistence to pass (when `core` changes,
+[`windows-native.yml`](../../.github/workflows/windows-native.yml) builds
+`tearleads_native.dll` on Windows in parallel with `core-wasm` so Windows CEF
+persistence does not compile Rust after `core-wasm`). It also waits for native
 purchase bridge compiles, Lean proofs, Rust/WASM core checks, the core's binding
 and live-API tests, and Terraform checks when their paths change.
 
-![Tearleads CI workflow structure: Build core (3 parallel slices in core-wasm.yml) fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional binding tests and native builds; Detect required checks gates conditional Rust and WASM core, core bindings and live API, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
+![Tearleads CI workflow structure: Build core (3 parallel slices in core-wasm.yml) fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 6 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional binding tests and native builds; Static lint (lint-static.yml) and Protocol models run in parallel from the start; Detect required checks gates conditional Rust and WASM core, core bindings and live API, Windows native core (feeding Windows CEF persistence), Lean proofs, native, and Terraform jobs; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
 
-The Rust/WASM core checks are ten jobs from one matrix in
+The Rust/WASM core checks are twelve jobs from one matrix in
 [`core.yml`](../../.github/workflows/core.yml), because one job for all of them
-took 36 minutes: lint, the engine's tests, the `engine-wasm` tests, and the
-other crates' tests, then the tests in three parts and the WASM, native, and
-CLI builds once more without the billing feature. They run only when the core,
-or a file outside it that its Rust code reads, has changed.
+took 36 minutes: lint, the engine's tests, the `engine-wasm` tests, the CLI's
+tests, and the other crates' tests, then the tests in four parts and the WASM,
+native, and CLI builds once more without the billing feature. They run only
+when the core, or a file outside it that its Rust code reads, has changed.
 
 `Test core bindings and live API`
 ([`core-bindings.yml`](../../.github/workflows/core-bindings.yml)) also runs when
@@ -111,15 +114,15 @@ documentation checks run in
 still execute TLC.
 
 The `Web E2E (...)` jobs run the app-web Playwright suite in Chromium and the
-`@themed-control` and `@cross-browser` tests in Firefox and WebKit across four
-duration-balanced shards (`--shard=1/4` through `4/4`) passed to the app-web
+`@themed-control` and `@cross-browser` tests in Firefox and WebKit across six
+duration-balanced shards (`--shard=1/6` through `6/6`) passed to the app-web
 `e2e` Turbo task.
 [`runE2e.ts`](../../packages/app-web/scripts/runE2e.ts) and
 [`e2eShards.ts`](../../packages/app-web/scripts/e2eShards.ts) partition the
 suite from
 [`packages/app-web/e2e-timings.json`](../../packages/app-web/e2e-timings.json)
 using longest-processing-time bin packing, pinning Firefox and WebKit specs to
-the final shard (`4/4`) so shards `1/4` through `3/4` install only Chromium;
+the final shard (`6/6`) so shards `1/6` through `5/6` install only Chromium;
 see [Web E2E shards](audits/test-optimization.md#web-e2e-shards). Each shard
 keeps Playwright's default two workers beside its three app servers and the
 API.

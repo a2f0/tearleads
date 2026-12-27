@@ -17,9 +17,8 @@ use super::mutations::projection_signers::Named;
 use super::organization_admins::{CitedAuthority, OrganizationAdmins, OrganizationDirectory};
 use super::principal_sync::PrincipalPolicySignerKey;
 use super::step_http::{StepPorts, StepRuntimeDeps};
-use super::step_policy_warmup::{
-    BundleTargetKind, GroupPolicyWarmupStep, PendingChildPolicy, verify_group_bundle_core,
-};
+use super::step_policy_warmup::{BundleTargetKind, GroupPolicyWarmupStep, PendingChildPolicy};
+use super::step_policy_warmup_pages::{resumed_in, verify_group_bundle_core};
 use super::step_projection_checkpoints::record_keying_security_incident;
 use super::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
 
@@ -312,7 +311,14 @@ impl GroupPolicyWarmupStep {
     ) -> Result<Option<HttpRequest>, SyncError> {
         self.checking = Some((organization_id.clone(), organization_id.clone()));
         let signers = self.resolve_policy_signers(deps.exec, &organization_id, bundle)?;
-        match OrganizationDirectory::verify(bundle, &organization_id, &signers, existing_cp) {
+        let resumed = resumed_in(&self.resumed_contexts, "organization", &organization_id);
+        match OrganizationDirectory::verify(
+            bundle,
+            &organization_id,
+            &signers,
+            existing_cp,
+            resumed,
+        ) {
             Ok(directory) => {
                 self.check_policy_signer_identities(&organization_id, bundle, None)?;
                 self.record_policy_signers(
@@ -355,12 +361,14 @@ impl GroupPolicyWarmupStep {
         let admins_id = directory.admins_head().principal_id.clone();
         self.checking = Some((organization_id.clone(), admins_id.clone()));
         let signers = self.resolve_policy_signers(deps.exec, &organization_id, bundle)?;
+        let resumed = resumed_in(&self.resumed_contexts, "group", &admins_id);
         let verified = verify_group_bundle_core(
             bundle,
             &signers,
             None,
             Some(directory.admins_head()),
             existing_cp,
+            resumed,
             author_uid,
             &mut self.working_caller,
         );

@@ -27,6 +27,9 @@ use super::device_enrollment::{
 use super::register_containers::BuiltContainerPlan;
 use super::register_documents::BuiltSeededDocument;
 use super::register_policies::BuiltPrincipalPolicy;
+use crate::admin::policy_history::{
+    PersistPolicyHistoryIndexInput, persist_verified_policy_history_index,
+};
 use crate::crdt::create_document;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
@@ -204,6 +207,34 @@ fn persist_principal_policies<S: StoragePort + ?Sized>(
             None,
             Some((1, policy.state_hash.as_str())),
             &[],
+        )?;
+        let entry = crate::json_obj! {
+            "state": &policy.state_json,
+            "projection": &policy.projection_json,
+            "grants": &policy.grants_json,
+        };
+        let current_bundle = crate::json_obj! {
+            "currentState": &policy.state_json,
+            "currentProjection": &policy.projection_json,
+            "currentGrants": &policy.grants_json,
+            "currentPayload": &policy.payload_json,
+            "currentMemberEnvelopes": &policy.member_envelopes_json,
+        };
+        let payload_ciphertext = policy
+            .payload_json
+            .get("ciphertext")
+            .and_then(serde_json::Value::as_str);
+        persist_verified_policy_history_index(
+            tx,
+            &PersistPolicyHistoryIndexInput {
+                organization_id: input.organization_id,
+                principal_type: &policy.principal_type,
+                principal_id: &policy.principal_id,
+                entries: std::slice::from_ref(&entry),
+                current_bundle: Some(&current_bundle),
+                current_payload_ciphertext: payload_ciphertext,
+                force_full_rewrite: false,
+            },
         )?;
     }
     Ok(())

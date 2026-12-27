@@ -168,7 +168,7 @@ fn a_verified_policy_takes_the_place_of_a_damaged_one() {
             }
             let newest = stored(&mut world.org.storage);
             let version = if moves_on { 4 } else { 3 };
-            store_verified_policy(&mut device, &newest, version).unwrap();
+            store_verified_policy(&mut device, ORG, &newest, version).unwrap();
             assert_eq!(stored(&mut device), newest, "{column} {moves_on}");
         }
     }

@@ -207,7 +207,25 @@ impl Installs {
                 let asked = ids.find(|id| url.contains(&format!("/{id}/policy")));
                 let asked = asked.unwrap_or_else(|| panic!("{url}"));
                 let mut served = served_policy(&self.server.host, asked);
-                served["historyPage"] = json!({ "afterVersion": 0, "nextAfterVersion": null });
+                let after = url
+                    .split(['?', '&'])
+                    .find_map(|p| p.strip_prefix("afterVersion="))
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let prev = served["previousStates"].as_array().unwrap();
+                if after > prev.len() {
+                    let Groups { host, state, .. } = &mut self.device;
+                    next = deliver_json(
+                        host,
+                        state,
+                        id,
+                        400,
+                        &json!({ "error": "Invalid principal history cursor" }),
+                    );
+                    continue;
+                }
+                served["previousStates"] = Value::Array(prev[after..].to_vec());
+                served["historyPage"] = json!({ "afterVersion": after, "nextAfterVersion": null });
                 served
             };
             let status = if is_list && self.is_down { 503 } else { 200 };

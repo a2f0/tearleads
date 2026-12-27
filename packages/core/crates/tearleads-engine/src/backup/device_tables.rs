@@ -27,6 +27,7 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "document_discovery_heads",
     "organization_group_names",
     "organization_leave_request_checks",
+    "organization_policy_directories",
     "principal_policy_bundles",
     "principal_policy_bundle_references",
     "principal_key_envelope_archive",

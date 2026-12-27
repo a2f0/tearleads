@@ -43,6 +43,21 @@ export {
 } from "./engineDeviceSecondaryFacades";
 export type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
 
+/** Explicit root-key sign-in for blank/fresh test installs adding a device. */
+export async function addEngineDeviceSignIn(
+  engine: EngineAuthFacadeDeps["engine"],
+  shell: Tearleads,
+  origin: string,
+  twoFactor?: Parameters<Session["login"]>[1],
+): Promise<boolean> {
+  const ok = await loginViaEngine(engine, shell, origin, {
+    addDevice: true,
+    twoFactor,
+  });
+  if (ok) await syncLiveEngineCredentials(engine, shell, origin);
+  return ok;
+}
+
 function createSyncAfterAuth(deps: EngineAuthFacadeDeps): () => Promise<void> {
   const { engine, origin, shell } = deps;
   return () => syncLiveEngineCredentials(engine, shell, origin);

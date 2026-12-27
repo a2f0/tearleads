@@ -156,6 +156,7 @@ pub fn select_key_envelope_candidates_for_fingerprint<S: StoragePort + ?Sized>(
 }
 
 const ORG_HISTORY_AND_ARCHIVE_TABLES: &[&str] = &[
+    "organization_policy_directories",
     "principal_history_entries",
     "principal_history_nodes",
     "principal_history_prefixes",
@@ -190,12 +191,12 @@ pub fn clear_org_principal_history_and_archive<S: StoragePort + ?Sized>(
     })
 }
 
-/// Clears all seven derived principal policy and history SQLite cache tables
-/// (`principal_history_entries`, `principal_history_nodes`,
-/// `principal_history_prefixes`, `principal_history_stages`,
-/// `principal_key_envelope_archive`, `principal_policy_bundles`, and
-/// `principal_policy_bundle_references`) in one savepoint while strictly
-/// preserving `principal_policy_checkpoints`, `principal_grant_retirements`,
+/// Clears all eight derived principal policy and history SQLite cache tables
+/// (`organization_policy_directories`, `principal_history_entries`,
+/// `principal_history_nodes`, `principal_history_prefixes`,
+/// `principal_history_stages`, `principal_key_envelope_archive`,
+/// `principal_policy_bundles`, and `principal_policy_bundle_references`) in one
+/// savepoint while strictly preserving `principal_policy_checkpoints`, `principal_grant_retirements`,
 /// `principal_mutation_journal`, and all other security anchors. (If an
 /// unresolved `principal_mutation_journal` group change is later refused before
 /// the group's prior bundle is re-read, its user notice falls back to a generic

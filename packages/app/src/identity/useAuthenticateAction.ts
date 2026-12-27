@@ -21,6 +21,7 @@ import {
   DEVICE_UNKNOWN_MESSAGE,
   holdsDeviceKeyOnly,
 } from "./autoAuthentication";
+import { useAutoProvisioningStatus } from "./autoProvisioningStatus";
 import {
   IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE,
   isIdentityAcknowledgmentMismatch,
@@ -116,7 +117,9 @@ export interface AuthenticateAction {
   /**
    * What the sign-in button has to say in place of its own words, if this
    * install has no device keys for its account: `authenticate` then adds it as a
-   * new device. Null for an ordinary sign-in.
+   * new device. Null for an ordinary sign-in, and for an identity recovered from
+   * its recovery phrase on this launch (whose entry already consented to adding
+   * this device).
    */
   readonly addDeviceLabel: string | null;
   /**
@@ -158,6 +161,30 @@ function signInError(
   );
 }
 
+function authenticationResultEvent(
+  authenticated: boolean,
+  tearleads: ReturnType<typeof useTearleads>,
+  addsDevice: boolean,
+): Parameters<typeof transitionAuthenticateAction>[1] {
+  if (authenticated) return { type: "succeeded" };
+  const refusal = tearleads.session.snapshot.signInRefusal;
+  if (
+    refusal === "device_removed" ||
+    (!addsDevice && refusal === "device_unknown")
+  ) {
+    return { type: "device-refused" };
+  }
+  // Read the network store now, not a render-time snapshot, so a source
+  // event that arrived during the authentication attempt is reflected.
+  return {
+    message: describeAuthenticationFailure({
+      deviceKeyOnly: holdsDeviceKeyOnly(tearleads.identity),
+      online: tearleads.network.online,
+    }),
+    type: "failed",
+  };
+}
+
 /**
  * Shared "log in with the current identity" action: runs the crypto-session
  * login, tracks a busy flag, and derives a human error on failure — surfacing a
@@ -167,6 +194,7 @@ function signInError(
  */
 export function useAuthenticateAction(): AuthenticateAction {
   const { lacksDeviceKeys, login, loginWithSecondFactor } = useCryptoSession();
+  const { recovered = false } = useAutoProvisioningStatus();
   const { logError } = useLog();
   const tearleads = useTearleads();
   const signInRefusal = useTearleadsExternalValue(
@@ -175,6 +203,9 @@ export function useAuthenticateAction(): AuthenticateAction {
   );
   // A sign-in can find it before the page has read it.
   const addsDevice = lacksDeviceKeys || signInRefusal === "device_unknown";
+  // Entering the recovery phrase already asked to add this install, even if
+  // the automatic sign-in failed offline or stopped for a second factor.
+  const allowAddDevice = addsDevice || recovered;
   const [state, dispatch] = useReducer(
     transitionAuthenticateAction,
     INITIAL_AUTHENTICATE_ACTION_STATE,
@@ -191,23 +222,13 @@ export function useAuthenticateAction(): AuthenticateAction {
       };
       try {
         const authenticated = twoFactor
-          ? await loginWithSecondFactor(twoFactor, { addDevice: addsDevice })
-          : await login({ addDevice: addsDevice });
-        if (authenticated) {
-          finish({ type: "succeeded" });
-        } else if (tearleads.session.snapshot.signInRefusal !== null) {
-          finish({ type: "device-refused" });
-        } else {
-          // Read the network store now, not a render-time snapshot, so a source
-          // event that arrived during the authentication attempt is reflected.
-          finish({
-            message: describeAuthenticationFailure({
-              deviceKeyOnly: holdsDeviceKeyOnly(tearleads.identity),
-              online: tearleads.network.online,
-            }),
-            type: "failed",
-          });
-        }
+          ? await loginWithSecondFactor(twoFactor, {
+              addDevice: allowAddDevice,
+            })
+          : await login({ addDevice: allowAddDevice });
+        finish(
+          authenticationResultEvent(authenticated, tearleads, allowAddDevice),
+        );
         return authenticated;
       } catch (caught: unknown) {
         const refusal = twoFactorRefusal(caught);
@@ -246,7 +267,7 @@ export function useAuthenticateAction(): AuthenticateAction {
         return false;
       }
     },
-    [addsDevice, login, loginWithSecondFactor, logError, tearleads],
+    [allowAddDevice, login, loginWithSecondFactor, logError, tearleads],
   );
 
   const clearError = useCallback(() => {

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="670" viewBox="0 0 720 670" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Tearleads CI workflow dependency graph</title>
-  <desc>CI starts with Detect required checks (changes), Build core (core-wasm, 3 parallel slices), and Protocol models (models). Build core fans out prebuilt WASM and native slices via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and the conditional core binding tests and native purchase bridge compiles. Detect required checks gates the conditional core, core-bindings, Lean proofs, native, and Terraform lint jobs. Every applicable job feeds CI gate. Nightly Uncached tests invokes the same CI workflow with force: true.</desc>
+  <desc>CI starts with Detect required checks (changes), Build core (core-wasm, 3 parallel slices), Static lint (lint-static, 7 source-only checks), and Protocol models (models). Build core fans out prebuilt WASM and native slices via use-core-wasm into Lint, Build and test, 10 Test jobs, 6 Web E2E shards, Postgres concurrency, Windows CEF persistence, and the conditional core binding tests and native purchase bridge compiles. Detect required checks gates the conditional Rust and WASM core, core bindings and live API, Windows native core (which builds tearleads_native.dll in parallel and feeds Windows CEF persistence), Lean proofs, native, and Terraform lint jobs. Every applicable job feeds CI gate. Nightly Uncached tests invokes the same CI workflow with force: true.</desc>
   <defs>
     <marker id="ci-workflow-graph-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
@@ -43,36 +43,41 @@
   <text x="704" y="26" text-anchor="end" class="meta">ci.yml · PRs, main pushes &amp; nightly Uncached tests (force: true)</text>
 
   <!-- Stage 1: entry jobs -->
-  <rect x="16" y="42" width="220" height="68" rx="4" class="box"/>
-  <text x="26" y="62" class="name">Detect required checks</text>
-  <text x="26" y="80" class="mono">changes (ciChanges.ts)</text>
-  <text x="26" y="96" class="meta">one output per dashed job below</text>
+  <rect x="16" y="42" width="150" height="68" rx="4" class="box"/>
+  <text x="26" y="62" class="name">Detect checks</text>
+  <text x="26" y="80" class="mono">ciChanges.ts</text>
+  <text x="26" y="96" class="meta">gates dashed jobs</text>
 
-  <rect x="250" y="42" width="220" height="68" rx="4" class="box"/>
-  <text x="260" y="62" class="name">Build core (3 slices)</text>
-  <text x="260" y="80" class="mono">core-wasm.yml</text>
-  <text x="260" y="96" class="meta">artifacts: tearleads-core-wasm-*</text>
+  <rect x="174" y="42" width="182" height="68" rx="4" class="box"/>
+  <text x="184" y="62" class="name">Build core (3 slices)</text>
+  <text x="184" y="80" class="mono">core-wasm.yml</text>
+  <text x="184" y="96" class="meta">core-wasm-* artifacts</text>
 
-  <rect x="484" y="42" width="220" height="68" rx="4" class="box"/>
-  <text x="494" y="62" class="name">Protocol models</text>
-  <text x="494" y="80" class="mono">protocol-models.yml</text>
-  <text x="494" y="96" class="meta">3 TLC shards + negative controls</text>
+  <rect x="364" y="42" width="158" height="68" rx="4" class="box"/>
+  <text x="374" y="62" class="name">Static lint</text>
+  <text x="374" y="80" class="mono">lint-static.yml</text>
+  <text x="374" y="96" class="meta">7 source-only checks</text>
+
+  <rect x="530" y="42" width="174" height="68" rx="4" class="box"/>
+  <text x="540" y="62" class="name">Protocol models</text>
+  <text x="540" y="80" class="mono">protocol-models.yml</text>
+  <text x="540" y="96" class="meta">3 TLC + neg controls</text>
 
   <!-- Stage 2 band (drawn behind arrows) -->
   <rect y="144" width="720" height="194" class="band"/>
 
   <!-- Fan-out bar from core-wasm -->
-  <path d="M320 110 V136 H103 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
-  <path d="M320 136 H287 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
-  <path d="M320 136 H464 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
-  <path d="M320 136 H629 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
-  <text x="330" y="128" class="meta">use-core-wasm (TEARLEADS_CORE_USE_PREBUILT_WASM=1)</text>
+  <path d="M265 110 V136 H103 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
+  <path d="M265 136 H287 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
+  <path d="M265 136 H464 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
+  <path d="M265 136 H629 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
+  <text x="275" y="128" class="meta">use-core-wasm (TEARLEADS_CORE_USE_PREBUILT_WASM=1)</text>
 
   <!-- Stage 2: Always-on core-wasm consumers -->
 
   <rect x="16" y="156" width="174" height="78" rx="4" class="box"/>
   <text x="26" y="176" class="name">Lint *</text>
-  <text x="26" y="194" class="meta">check:fast (TLC deferred),</text>
+  <text x="26" y="194" class="meta">workspace fast checks,</text>
   <text x="26" y="210" class="meta">branch check, projections,</text>
   <text x="26" y="226" class="meta">app-capacitor release tests</text>
 
@@ -89,7 +94,7 @@
   <text x="394" y="226" class="meta">chaos-monkey</text>
 
   <rect x="554" y="156" width="150" height="78" rx="4" class="box"/>
-  <text x="564" y="176" class="name">Web E2E (1/4–4/4)</text>
+  <text x="564" y="176" class="name">Web E2E (1/6–6/6)</text>
   <text x="564" y="194" class="meta">Playwright Chromium +</text>
   <text x="564" y="210" class="meta">Firefox/WebKit themed</text>
   <text x="564" y="226" class="meta">browser suites</text>
@@ -104,22 +109,30 @@
   <text x="374" y="286" class="meta">electrobun-windows.yml (windows runner)</text>
   <text x="374" y="304" class="meta">Electrobun CEF native storage &amp; persistence probe</text>
 
-  <text x="704" y="332" text-anchor="end" class="meta">All six always-on jobs above consume core-wasm and feed CI gate</text>
+  <text x="16" y="332" class="meta">All six always-on jobs above consume core-wasm and feed CI gate</text>
 
   <!-- Stage 3: Conditional platform jobs -->
   <text x="16" y="362" class="colhead">Conditional path-filtered jobs (gated by changes)</text>
 
-  <rect x="16" y="372" width="336" height="76" rx="4" class="kbox"/>
-  <text x="26" y="392" class="name">Rust and WASM core (10 jobs)</text>
+  <rect x="16" y="372" width="222" height="76" rx="4" class="kbox"/>
+  <text x="26" y="392" class="name">Rust &amp; WASM core (12)</text>
   <text x="26" y="410" class="mono">core.yml</text>
-  <text x="26" y="426" class="meta">fmt, clippy, cargo-deny, Protobuf, cargo test,</text>
-  <text x="26" y="440" class="meta">then tests and builds without billing</text>
+  <text x="26" y="426" class="meta">fmt, clippy, deny, proto,</text>
+  <text x="26" y="440" class="meta">cargo test &amp; OSS billing</text>
 
-  <rect x="362" y="372" width="342" height="76" rx="4" class="kbox"/>
-  <text x="372" y="392" class="name">Core bindings and live API</text>
-  <text x="372" y="410" class="mono">core-bindings.yml</text>
-  <text x="372" y="426" class="meta">binding tests, then the Rust and TypeScript suites</text>
-  <text x="372" y="440" class="meta">on a real API (also consumes core-wasm)</text>
+  <rect x="248" y="372" width="224" height="76" rx="4" class="kbox"/>
+  <text x="258" y="392" class="name">Core bindings &amp; live API</text>
+  <text x="258" y="410" class="mono">core-bindings.yml</text>
+  <text x="258" y="426" class="meta">binding &amp; live-API suites</text>
+  <text x="258" y="440" class="meta">(also consumes core-wasm)</text>
+
+  <rect x="482" y="372" width="222" height="76" rx="4" class="kbox"/>
+  <text x="492" y="392" class="name">Windows native core</text>
+  <text x="492" y="410" class="mono">windows-native.yml</text>
+  <text x="492" y="426" class="meta">tearleads_native.dll</text>
+  <text x="492" y="440" class="meta">feeds Windows CEF above</text>
+
+  <path d="M593 372 V320" class="kedge" marker-end="url(#ci-workflow-graph-key-arrow)"/>
 
   <rect x="16" y="458" width="222" height="76" rx="4" class="kbox"/>
   <text x="26" y="478" class="name">Lean proofs</text>
@@ -141,10 +154,11 @@
 
   <!-- Converge to CI gate -->
   <path d="M127 534 V560 H360 V574" class="kedge" marker-end="url(#ci-workflow-graph-key-arrow)"/>
-  <path d="M243 448 V560" class="kedge"/>
+  <path d="M230 448 V453 H243 V560" class="kedge"/>
   <path d="M360 534 V560" class="kedge"/>
-  <path d="M477 448 V560" class="kedge"/>
+  <path d="M464 448 V453 H477 V560" class="kedge"/>
   <path d="M593 534 V560 H360" class="kedge"/>
+  <path d="M696 448 V453 H711 V560 H593" class="kedge"/>
 
   <rect x="16" y="576" width="688" height="58" rx="4" class="box"/>
   <text x="28" y="597" class="name">CI gate * — agent-tool ci gate (if: always(), scripts/checks/ciGate.json)</text>
