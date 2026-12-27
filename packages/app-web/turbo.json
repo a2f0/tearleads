@@ -36,6 +36,7 @@
       "env": ["BUN_PUBLIC_APP_VARIANT", "BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING"],
       "inputs": [
         "$TURBO_EXTENDS$",
+        "!e2e-timings.json",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/scripts/lib/withBuildInfoEnv.sh",
