@@ -25,6 +25,12 @@ import {
   signInScreenshotIdentity,
 } from "./screenshotAuth";
 import { importSeedIdentity } from "./seedIdentity";
+import {
+  assertFavoritesCaptureReady,
+  assertSearchCaptureReady,
+  assertSharedWithMeCaptureReady,
+  seedShowcaseFavorites,
+} from "./v9ShowcaseScreens";
 
 // This file lives at packages/app-web/screenshots/, so the repo root is three
 // levels up. Screenshots are written to
@@ -68,8 +74,11 @@ interface RoutedScreen {
 const ROUTED_SCREENS: readonly RoutedScreen[] = [
   { route: "/", name: "home" },
   { route: "/app/explorer", name: "explorer" },
+  { route: "/app/favorites", name: "favorites" },
+  { route: "/app/search", name: "search" },
   { route: "/app/calendar", name: "calendar" },
   { route: "/app/contacts", name: "contacts" },
+  { route: "/app/shared-with-me", name: "shared-with-me" },
   { route: "/app/org-manager", name: "org-manager" },
   { route: "/app/notes", name: "notes" },
   { route: "/app/identity-manager", name: "identity-manager" },
@@ -87,8 +96,11 @@ interface WindowedApp {
 // Windowed apps are opened from the footer Start menu.
 const WINDOWED_MENU_APPS: readonly WindowedApp[] = [
   { name: "explorer", menuLabel: "Explorer" },
+  { name: "favorites", menuLabel: "Favorites" },
+  { name: "search", menuLabel: "Search" },
   { name: "calendar", menuLabel: "Calendar" },
   { name: "contacts", menuLabel: "Contacts" },
+  { name: "shared-with-me", menuLabel: "Shared with Me" },
   { name: "org-manager", menuLabel: "Org Manager" },
   { name: "notes", menuLabel: "Notes" },
   { name: "identity-manager", menuLabel: "Identity Manager" },
@@ -154,6 +166,53 @@ async function assertSeededDataVisible(
   await expect(contactsPane.locator(".window")).toHaveCount(0);
 }
 
+const SHARED_BASE_SCREEN_READY: Readonly<
+  Record<string, (scope: Page | Locator) => Promise<void>>
+> = {
+  calendar: assertCalendarCaptureReady,
+  favorites: assertFavoritesCaptureReady,
+  search: assertSearchCaptureReady,
+  "shared-with-me": assertSharedWithMeCaptureReady,
+};
+
+async function prepareRoutedBaseScreen(
+  page: Page,
+  name: string,
+): Promise<void> {
+  const shared = SHARED_BASE_SCREEN_READY[name];
+  if (shared) {
+    await shared(page);
+    return;
+  }
+  if (name === "org-manager") {
+    await assertRoutedOrgManagerBaseCaptureReady(page);
+    return;
+  }
+  if (
+    name === "contacts" &&
+    !(await page.locator(".routed-pane--mobile").isVisible())
+  ) {
+    // Roomy layouts always select a contact; open Daniel Okafor consistently.
+    await openContactDetail(page);
+  }
+}
+
+async function prepareWindowedBaseScreen(
+  window: Locator,
+  name: string,
+): Promise<void> {
+  const shared = SHARED_BASE_SCREEN_READY[name];
+  if (shared) {
+    await shared(window);
+    return;
+  }
+  if (name === "org-manager") {
+    await assertOrgManagerCaptureReady(window, "directory");
+  } else if (name === "contacts") {
+    await openContactDetail(window);
+  }
+}
+
 async function captureRouted(page: Page, outputDir: string): Promise<void> {
   for (const screen of ROUTED_SCREENS) {
     // The caller already navigated + booted for the assertion, so skip the
@@ -167,20 +226,7 @@ async function captureRouted(page: Page, outputDir: string): Promise<void> {
       await waitForBooted(page, "assets");
     }
     await disableAnimations(page);
-    if (screen.name === "calendar") {
-      await assertCalendarCaptureReady(page);
-    }
-    if (screen.name === "org-manager") {
-      await assertRoutedOrgManagerBaseCaptureReady(page);
-    }
-    if (
-      screen.name === "contacts" &&
-      !(await page.locator(".routed-pane--mobile").isVisible())
-    ) {
-      // Roomy layouts always select a contact. Keep their overview populated
-      // even when the auto-provisioned You contact has no profile fields.
-      await openContactDetail(page);
-    }
+    await prepareRoutedBaseScreen(page, screen.name);
     await screenshotDeviceScreen(
       page,
       path.join(outputDir, `${screen.name}.png`),
@@ -222,15 +268,9 @@ async function captureOpenWindow(
 async function captureWindowed(page: Page, outputDir: string): Promise<void> {
   for (const app of WINDOWED_MENU_APPS) {
     await openWindowedApp(page, app.menuLabel);
-    await captureOpenWindow(page, outputDir, app.name, async (window) => {
-      if (app.name === "calendar") {
-        await assertCalendarCaptureReady(window);
-      } else if (app.name === "org-manager") {
-        await assertOrgManagerCaptureReady(window, "directory");
-      } else if (app.name === "contacts") {
-        await openContactDetail(window);
-      }
-    });
+    await captureOpenWindow(page, outputDir, app.name, (window) =>
+      prepareWindowedBaseScreen(window, app.name),
+    );
   }
 }
 
@@ -266,6 +306,9 @@ async function captureRoutedDetails(
       page,
       path.join(outputDir, `${screen.name}.png`),
     );
+    if (screen.afterCapture) {
+      await screen.afterCapture(page);
+    }
   }
 }
 
@@ -278,6 +321,9 @@ async function captureWindowedDetails(
   for (const screen of DETAIL_SCREENS) {
     await openWindowedApp(page, screen.menuLabel);
     await captureOpenWindow(page, outputDir, screen.name, screen.open);
+    if (screen.afterCapture) {
+      await screen.afterCapture(page);
+    }
   }
 }
 
@@ -329,6 +375,7 @@ test("capture screenshots", async ({ page }, testInfo) => {
   await disableAnimations(page);
   await assertAuthenticatedOrgManager(page, routed);
   await assertSeededDataVisible(page, routed);
+  await seedShowcaseFavorites(page, routed);
 
   // Capture a full set per theme into `<project>/<theme>/`. applyTheme reloads
   // between passes; the seeded DB survives, so each pass re-captures the same

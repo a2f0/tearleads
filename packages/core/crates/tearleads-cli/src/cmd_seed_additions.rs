@@ -71,6 +71,40 @@ pub(crate) enum PendingMemberTask {
     },
 }
 
+/// Groups a folder's pending additions in global first-seen author order so
+/// each author signs in once (matching the retired Bun CLI's insertion order).
+#[derive(Default)]
+pub(crate) struct OrderedAuthorTasks {
+    order: Vec<String>,
+    by_author: BTreeMap<String, Vec<PendingMemberTask>>,
+}
+
+impl OrderedAuthorTasks {
+    pub(crate) fn push(&mut self, author: &str, task: PendingMemberTask) {
+        if !self.by_author.contains_key(author) {
+            self.order.push(author.to_owned());
+        }
+        self.by_author
+            .entry(author.to_owned())
+            .or_default()
+            .push(task);
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub(crate) fn into_iter(mut self) -> impl Iterator<Item = (String, Vec<PendingMemberTask>)> {
+        self.order
+            .into_iter()
+            .filter_map(move |author| self.by_author.remove(&author).map(|t| (author, t)))
+    }
+}
+
 /// Applies any missing collaborative member note/file additions on shared
 /// Continuity folders, signing in once per author with an ephemeral store.
 #[allow(clippy::too_many_arguments)]
@@ -119,7 +153,7 @@ pub(crate) fn apply_online_member_additions<
         tracer,
     )?;
 
-    let mut tasks_by_author: BTreeMap<String, Vec<PendingMemberTask>> = BTreeMap::new();
+    let mut tasks_by_author = OrderedAuthorTasks::default();
     let mut moved_docs = 0_usize;
     let resolve_assignee = |contact_id: &str| -> Option<String> {
         if scope.owner_contact_id == Some(contact_id) {
@@ -253,7 +287,7 @@ pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
     folders: &[ContinuityFolder],
-    out: &mut BTreeMap<String, Vec<PendingMemberTask>>,
+    out: &mut OrderedAuthorTasks,
     moved_docs: &mut usize,
 ) -> Result<(), CliError> {
     for folder in folders {
@@ -286,13 +320,14 @@ pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
             let current_text = read_document_text(&doc);
             for add in &note.additions {
                 if append_note_addition(&current_text, &add.text).is_some() {
-                    out.entry(add.author.clone())
-                        .or_default()
-                        .push(PendingMemberTask::Note {
+                    out.push(
+                        &add.author,
+                        PendingMemberTask::Note {
                             local_id: local_id.clone(),
                             document_id: doc_id.clone(),
                             text: add.text.clone(),
-                        });
+                        },
+                    );
                 }
             }
         }
@@ -422,4 +457,43 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
             res
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_author_tasks_preserves_first_seen_order_and_groups_repeats() {
+        let task = |text: &str| PendingMemberTask::Note {
+            local_id: "loc-1".to_owned(),
+            document_id: "doc-1".to_owned(),
+            text: text.to_owned(),
+        };
+        let mut grouped = OrderedAuthorTasks::default();
+        assert!(grouped.is_empty());
+        for (author, line) in [
+            ("rosa-reyes", "- Rosa"),
+            ("carlos-reyes", "- Carlos 1"),
+            ("daniel-okafor", "- Daniel"),
+            ("theo-reyes", "- Theo"),
+            ("carlos-reyes", "- Carlos 2"),
+        ] {
+            grouped.push(author, task(line));
+        }
+        assert_eq!(grouped.len(), 4);
+        let entries: Vec<(String, usize)> = grouped
+            .into_iter()
+            .map(|(author, tasks)| (author, tasks.len()))
+            .collect();
+        assert_eq!(
+            entries,
+            vec![
+                ("rosa-reyes".to_owned(), 1),
+                ("carlos-reyes".to_owned(), 2),
+                ("daniel-okafor".to_owned(), 1),
+                ("theo-reyes".to_owned(), 1),
+            ]
+        );
+    }
 }

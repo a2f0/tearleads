@@ -48,6 +48,7 @@ export interface FolderCalendarExpectation {
   color: string;
   timeZone: string;
   eventTitles: readonly string[];
+  authors?: readonly string[];
 }
 
 export interface EquipmentExpectation extends DocumentExpectation {
@@ -58,6 +59,7 @@ export interface EquipmentExpectation extends DocumentExpectation {
 
 export interface VehicleExpectation extends DocumentExpectation {
   hasRegistrationPdf: boolean;
+  hasTitlePdf?: boolean;
   fields: {
     year: string;
     make: string;
@@ -101,15 +103,46 @@ export interface FolderNoteExpectation {
   text: string;
   /** Roster names of the members who add lines, in order. */
   authors: readonly string[];
+  attachmentCount?: number;
+  favorite?: boolean;
 }
 
 export interface FolderExpectation {
   name: string;
+  icon?: string;
+  favorite?: boolean;
   grants: ReadonlyArray<{ group: string; access: string }>;
   notes: FolderNoteExpectation[];
   files?: FolderFileExpectation[];
   calendars?: FolderCalendarExpectation[];
+  linkedDocuments?: readonly string[];
+  primaryDocument?: string;
   folders?: readonly FolderExpectation[];
+}
+
+export interface FavoritesExpectation {
+  folders: readonly string[];
+  documents: readonly string[];
+}
+
+export interface TrashExpectation {
+  notes: readonly string[];
+  files: ReadonlyArray<{ kind: string; title: string }>;
+}
+
+export interface ExternalShareFolderExpectation {
+  name: string;
+  icon?: string;
+  access: string;
+  noteTitles: readonly string[];
+  fileTitles: readonly string[];
+  calendarNames: readonly string[];
+}
+
+export interface ExternalShareExpectation {
+  owner: string;
+  organizationName: string;
+  folders: readonly ExternalShareFolderExpectation[];
 }
 
 export interface TrackerExpectation {
@@ -125,6 +158,8 @@ export const seedExpectations = JSON.parse(
   ),
 ) as {
   schemaVersion: number;
+  organizationName: string;
+  owner: { displayName: string; photoCount: number };
   contact: { displayName: string };
   note: { title: string; bodyLine: string };
   driversLicense: DocumentExpectation;
@@ -144,6 +179,9 @@ export const seedExpectations = JSON.parse(
   groups: ReadonlyArray<{ name: string; members: readonly string[] }>;
   passcodes: PasscodeExpectation[];
   folders: readonly FolderExpectation[];
+  favorites: FavoritesExpectation;
+  trash: TrashExpectation;
+  externalShares: readonly ExternalShareExpectation[];
   insurancePolicies: DocumentTypeExpectation[];
   licenses: DocumentTypeExpectation[];
   eyeglassPrescriptions: DocumentTypeExpectation[];
@@ -222,8 +260,41 @@ const hasNestedFolders = seedExpectations.folders.some(
   (folder) => (folder.folders?.length ?? 0) > 0,
 );
 
+function findPrimaryDocumentFolder(
+  folders: readonly FolderExpectation[],
+  parentPath: readonly string[] = [],
+): {
+  readonly path: readonly string[];
+  readonly folder: FolderExpectation;
+} | null {
+  for (const folder of folders) {
+    const path = [...parentPath, folder.name];
+    if (folder.primaryDocument) {
+      return { folder, path };
+    }
+    const nested = findPrimaryDocumentFolder(folder.folders ?? [], path);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+const foundPrimaryDocumentFolder = findPrimaryDocumentFolder(
+  seedExpectations.folders,
+);
+
 if (
   seedExpectations.schemaVersion !== 9 ||
+  !seedExpectations.organizationName ||
+  !seedExpectations.owner?.displayName ||
+  seedExpectations.owner.photoCount === 0 ||
+  seedExpectations.favorites.folders.length === 0 ||
+  seedExpectations.favorites.documents.length === 0 ||
+  seedExpectations.trash.notes.length === 0 ||
+  seedExpectations.trash.files.length === 0 ||
+  seedExpectations.externalShares.length === 0 ||
+  !seedExpectations.externalShares.every((share) => share.folders.length > 0) ||
+  !foundPrimaryDocumentFolder ||
+  !seedExpectations.folders.some(({ icon }) => Boolean(icon)) ||
   seedExpectations.driversLicenses.length === 0 ||
   seedExpectations.passports.length === 0 ||
   !seedExpectations.groups.some((group) => group.members.length > 0) ||
@@ -242,8 +313,11 @@ if (
     ({ avatar }) => avatar,
   ) ||
   !seedExpectations.vehicles.some(
-    ({ avatar, hasRegistrationPdf, serviceCount }) =>
-      Boolean(avatar) && hasRegistrationPdf && serviceCount > 0,
+    ({ avatar, hasRegistrationPdf, hasTitlePdf, serviceCount }) =>
+      Boolean(avatar) &&
+      hasRegistrationPdf &&
+      Boolean(hasTitlePdf) &&
+      serviceCount > 0,
   ) ||
   !seedExpectations.pdfs.some(({ folder }) => !folder) ||
   !seedExpectations.pdfs.some(({ folder }) => Boolean(folder)) ||
@@ -266,6 +340,12 @@ if (
 }
 
 export const sharedCalendar: FolderCalendarExpectation = foundCalendar;
+
+/** The nested folder backed by a primary contact document (`Family/Health/Mom`). */
+export const contactContainerFolder: {
+  readonly path: readonly string[];
+  readonly folder: FolderExpectation;
+} = foundPrimaryDocumentFolder;
 
 /** The shared record of each structure members add to: fields, then rows. */
 export const sharedRecords: {

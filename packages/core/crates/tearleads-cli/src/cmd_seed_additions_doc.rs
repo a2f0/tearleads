@@ -35,7 +35,7 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_host::account_store::NativeAccountStore;
 
-use crate::cmd_seed_additions::PendingMemberTask;
+use crate::cmd_seed_additions::{OrderedAuthorTasks, PendingMemberTask};
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
@@ -257,7 +257,7 @@ pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
     files: &[ContinuityFolderFile],
-    out: &mut BTreeMap<String, Vec<PendingMemberTask>>,
+    out: &mut OrderedAuthorTasks,
     moved_docs: &mut usize,
 ) -> Result<(), CliError> {
     for file in files {
@@ -341,9 +341,9 @@ pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
             )
             .is_some()
             {
-                out.entry(add.author.clone())
-                    .or_default()
-                    .push(PendingMemberTask::File {
+                out.push(
+                    &add.author,
+                    PendingMemberTask::File {
                         local_id: local_id.clone(),
                         document_id: doc_id.clone(),
                         addition: add.clone(),
@@ -351,7 +351,8 @@ pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
                         row_ids: row_ids.clone(),
                         relative_row_keys: relative_row_keys.clone(),
                         addition_idx: idx,
-                    });
+                    },
+                );
             }
         }
     }
@@ -367,7 +368,7 @@ pub(crate) fn collect_folder_calendar_additions<S: StoragePort + ?Sized>(
     owner_signing_sk: &[u8],
     dataset_sha256: &str,
     calendars: &[ContinuityFolderCalendar],
-    out: &mut BTreeMap<String, Vec<PendingMemberTask>>,
+    out: &mut OrderedAuthorTasks,
     moved_docs: &mut usize,
 ) -> Result<(), CliError> {
     for cal in calendars {
@@ -433,9 +434,9 @@ pub(crate) fn collect_folder_calendar_additions<S: StoragePort + ?Sized>(
             )
             .is_some()
             {
-                out.entry(add.author.clone())
-                    .or_default()
-                    .push(PendingMemberTask::File {
+                out.push(
+                    &add.author,
+                    PendingMemberTask::File {
                         local_id: local_id.clone(),
                         document_id: doc_id.clone(),
                         addition: add.clone(),
@@ -443,7 +444,8 @@ pub(crate) fn collect_folder_calendar_additions<S: StoragePort + ?Sized>(
                         row_ids: Vec::new(),
                         relative_row_keys: relative_row_keys.clone(),
                         addition_idx: idx,
-                    });
+                    },
+                );
             }
         }
     }

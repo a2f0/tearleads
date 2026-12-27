@@ -5,6 +5,7 @@ import type {
 } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { useOrganizationNames } from "./useOrganizationNames";
 
 afterEach(() => cleanup());
@@ -389,4 +390,27 @@ test("re-queries renamed organizations and supersedes stale lookups when refresh
   await waitFor(() =>
     expect(result.current.get("org-acme")).toBe("Acme Global"),
   );
+});
+
+test("resolves organization names under React StrictMode remounts", async () => {
+  const { load } = createLoader([
+    summary("org-primary", "My Org"),
+    summary("org-acme", "Acme Corp"),
+  ]);
+  const nodes = [rootNode("org-primary"), rootNode("org-acme")];
+
+  const { result } = renderHook(
+    () =>
+      useOrganizationNames({
+        excludedOrganizationId: null,
+        listLocalOrganizations: load,
+        nodes,
+        ready: true,
+      }),
+    { wrapper: StrictMode },
+  );
+
+  await waitFor(() => expect(result.current.size).toBe(2));
+  expect(result.current.get("org-primary")).toBe("My Org");
+  expect(result.current.get("org-acme")).toBe("Acme Corp");
 });

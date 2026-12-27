@@ -66,9 +66,16 @@ test("every captured product screen is listed, in the gallery's order", async ()
   const names = [
     "home",
     "explorer",
+    "explorer-grid",
+    "favorites",
+    "search",
+    "search-trash",
     "calendar",
     "contacts",
+    "owner-contact-detail",
+    "shared-with-me",
     "org-manager",
+    "org-switcher",
     "org-manager-roster",
     "org-manager-groups",
     "org-manager-grants",
@@ -119,6 +126,7 @@ test("every captured product screen is listed, in the gallery's order", async ()
     "pdf-detail",
     "generic-file-detail",
     "nested-folder-detail",
+    "contact-container-mom",
   ];
   const { code, log, output } = await stage(
     Object.fromEntries(
