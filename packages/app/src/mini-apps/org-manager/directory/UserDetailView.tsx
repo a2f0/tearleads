@@ -97,7 +97,7 @@ function UserDetailTabContent({
         </MiniAppSection>
       </div>
       {activeTab === "groups" ? (
-        <MiniAppSection>
+        <MiniAppSection className="org-manager-fill-section">
           <MiniAppSectionHeading>
             {ORG_MANAGER_LABELS.groups}
           </MiniAppSectionHeading>

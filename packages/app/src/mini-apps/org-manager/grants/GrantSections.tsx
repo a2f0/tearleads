@@ -12,6 +12,7 @@ import type { NamedGrant } from "./namedGrants";
 import { withoutOrganizationMetadataSystemGrants } from "./systemGrants";
 
 interface GrantSectionDescriptor {
+  className?: string | undefined;
   emptyLabel: string;
   grants: ReadonlyArray<NamedGrant>;
   hidePrincipalColumn?: boolean | undefined;
@@ -65,7 +66,7 @@ export function GrantSections({
   return (
     <>
       {visibleSections.map((section) => (
-        <MiniAppSection key={section.label}>
+        <MiniAppSection className={section.className} key={section.label}>
           <MiniAppSectionHeading>{section.label}</MiniAppSectionHeading>
           <GrantTable
             canRevokeGrants={canRevokeGrants}

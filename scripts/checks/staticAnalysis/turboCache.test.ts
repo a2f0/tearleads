@@ -188,6 +188,11 @@ test.each([
     ["app-web#test", windows, ...native],
   ],
   [
+    "packages/app-web/e2e-timings.json",
+    ["app-web#test"],
+    ["app#test", windows, ...native],
+  ],
+  [
     "packages/app-electrobun/scripts/monitor.test.ts",
     ["app-electrobun#test", windows],
     ["app#test", "app-web#test"],

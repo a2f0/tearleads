@@ -64,6 +64,7 @@ function GroupGrantsTab({
       grants
         ? [
             {
+              className: "org-manager-fill-section",
               emptyLabel: ORG_MANAGER_LABELS.noDirectContainerLinks,
               grants: grants.grants.filter(
                 (grant) =>
@@ -227,7 +228,7 @@ export function GroupDetailSection({
                 setAddUserId={setAddUserId}
               />
             ) : null}
-            <MiniAppSection>
+            <MiniAppSection className="org-manager-fill-section">
               <MiniAppSectionHeading>
                 {ORG_MANAGER_LABELS.members}
               </MiniAppSectionHeading>
