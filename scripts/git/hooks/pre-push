@@ -5,8 +5,54 @@
 set -eu
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-# GUI Git clients can start hooks without mise's shims on PATH.
-if command -v bun >/dev/null 2>&1; then
+# Prefer the Bun pinned in .mise.toml / mise.toml before ambient PATH or mise shims.
+bun=""
+mise_data="${MISE_DATA_DIR:-}"
+if [ -z "$mise_data" ]; then
+  if [ -n "${XDG_DATA_HOME:-}" ]; then
+    mise_data="$XDG_DATA_HOME/mise"
+  elif [ -n "${HOME:-}" ]; then
+    mise_data="$HOME/.local/share/mise"
+  fi
+fi
+if [ -n "$mise_data" ]; then
+  for mise_file in .mise.toml mise.toml; do
+    [ -f "$mise_file" ] || continue
+    pin=$(awk -v sq="'" '
+      { sub(/\r$/, "") }
+      /^[ \t]*\[/ { in_tools = ($0 ~ /^[ \t]*\[tools\][ \t]*(#.*)?$/); next }
+      in_tools {
+        s = $0
+        sub(/^[ \t]+/, "", s)
+        if (substr(s, 1, 5) == sq "bun" sq) s = "bun" substr(s, 6)
+        if (sub(/^(bun|"bun")[ \t]*=[ \t]*/, "", s)) {
+          q = substr(s, 1, 1)
+          if (q == "\"" || q == sq) {
+            s = substr(s, 2)
+            i = index(s, q)
+            if (i > 1) { print substr(s, 1, i - 1); exit }
+          }
+        }
+      }
+    ' "$mise_file" 2>/dev/null || true)
+    case "$pin" in
+      ""|[!0-9]*|*[!0-9A-Za-z.+-]*) pin="" ;;
+    esac
+    if [ -n "$pin" ]; then
+      candidate="$mise_data/installs/bun/$pin/bin/bun"
+      if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+        bun="$candidate"
+        # Declared steps run bun by name too.
+        PATH="${bun%/*}:$PATH"
+        export PATH
+      fi
+      break
+    fi
+  done
+fi
+if [ -n "$bun" ]; then
+  :
+elif command -v bun >/dev/null 2>&1; then
   bun=$(command -v bun)
 elif command -v mise >/dev/null 2>&1 && bun=$(mise which bun 2>/dev/null) && [ -x "$bun" ]; then
   # Declared steps run bun by name too.
