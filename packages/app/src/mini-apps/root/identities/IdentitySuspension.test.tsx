@@ -20,6 +20,7 @@ import { IdentitySuspension } from "./IdentitySuspension";
 const ROOT_IDENTITY: RootIdentity = {
   createdAt: "2026-08-01T00:00:00.000Z",
   defaultOrganizationId: "33333333-3333-4333-8333-333333333333",
+  deletedAt: null,
   isRoot: true,
   lastActiveAt: null,
   registrationSourceIpAddress: null,

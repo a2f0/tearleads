@@ -25,13 +25,14 @@ function createIsUserSuspended(db: DatabaseSession): UserSuspensionCheck {
   return async (userId, deviceId) => {
     const [row] = await db
       .select({
+        deletedAt: users.deletedAt,
         suspendedAt: users.suspendedAt,
         activeDeviceIds: activeDeviceIdsSql,
       })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
-    if (row?.suspendedAt) return true;
+    if (row?.deletedAt || row?.suspendedAt) return true;
     return Boolean(deviceId) && !row?.activeDeviceIds.includes(deviceId ?? "");
   };
 }

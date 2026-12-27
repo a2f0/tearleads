@@ -1,5 +1,6 @@
 // Thin typed worker/native facade over the Rust client engine (`@tearleads/core`).
 export {
+  AccountDeletedError,
   type ApiRequestCounts,
   type ApiRequestEndpointCounts,
   ApiRequestMetrics,
@@ -16,6 +17,7 @@ export {
   LEGAL_TERMS_VERSION,
 } from "@tearleads/validators/legalTerms";
 export {
+  AccountDeletionRequestError,
   type ApproveDevicePairingOutcome,
   type AttachmentThumbnail,
   type BlobInfo,
@@ -117,6 +119,7 @@ export {
   type DocumentsRuntime,
   type DomainScope,
   decodeLocalKeyringSqliteKey,
+  deleteAccount,
   type EngineRuntimeShellOptions,
   type EngineShellDocumentFinalVoidUpdateIdsLoader,
   type EngineShellSessionRenewalResult,
@@ -126,6 +129,7 @@ export {
   type FileSaver,
   type FinishDevicePairingOptions,
   type FinishDevicePairingOutcome,
+  getAccountDeletionStatus,
   IDENTITY_KEY_PACKAGE_FORMAT,
   type IdentityKeyPackage,
   type IdentitySnapshot,

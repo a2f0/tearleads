@@ -274,7 +274,10 @@ pub(super) fn is_http_access_loss(err: &SyncError) -> bool {
     match err {
         SyncError::HttpStatus(http)
             if matches!(http.status, 403 | 404)
-                && http.code.as_deref() != Some("account_suspended") =>
+                && !matches!(
+                    http.code.as_deref(),
+                    Some("account_deleted" | "account_suspended")
+                ) =>
         {
             matches!(
                 classify_sync_submit_refusal(

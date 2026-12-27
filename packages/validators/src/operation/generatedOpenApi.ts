@@ -21,6 +21,46 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/auth/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Permanently delete the signed-in account
+         * @description Permanently deletes the signed-in user's account by cancelling any directly cancellable personal Stripe subscription, tombstoning the identity row while preserving historical device signing keys for shared-organization verification, disabling non-blocking shared-organization roster entries and releasing their seats, scheduling and triggering an immediate personal-organization data purge, and revoking every live session. Refuses platform operators (`409 account_delete_root_forbidden`), sole administrators of shared organizations with other members or active billing (`409 sole_admin_shared_organization`), unacknowledged active native store subscriptions (`409 native_subscription_acknowledgement_required`), missing or invalid second-factor codes (`401` / `429`), and failed Stripe cancellations (`502 stripe_cancellation_failed`) before tombstoning.
+         */
+        delete: operations["auth.account.delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/account/deletion-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get account deletion preflight status
+         * @description Reports whether the signed-in user may delete their account right now, whether two-factor confirmation is required, any shared organizations where they are the sole remaining administrator, shared organizations whose roster entry will be disabled on deletion, and personal billing status including whether a direct Stripe subscription will be cancelled or an active native store subscription must be acknowledged.
+         */
+        get: operations["auth.account.deletionStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/challenge": {
         parameters: {
             query?: never;
@@ -396,7 +436,7 @@ export type paths = {
         put?: never;
         /**
          * Verify an auth challenge
-         * @description Completes sign-in by checking the challenge signature, bound to the API origin, against the identity's root signing key or its active device's signing key, then opens a session, bound to that device when a device signed in, and returns its bearer token plus the first WebSocket ticket. Each challenge can be used once. A suspended identity's valid signature is refused with 403 and code `account_suspended`, which clients treat as terminal. An identity with two-factor authentication turned on also needs an authenticator or recovery code, or a device trust token from an earlier sign-in that asked to remember the device: without one the valid signature gets 401 `two_factor_required`, a wrong code 401 `two_factor_invalid`, and repeated wrong codes 429 `two_factor_locked`.
+         * @description Completes sign-in by checking the challenge signature, bound to the API origin, against the identity's root signing key or its active device's signing key, then opens a session, bound to that device when a device signed in, and returns its bearer token plus the first WebSocket ticket. Each challenge can be used once. A deleted identity's valid signature is refused with 403 and code `account_deleted`, and a suspended identity's valid signature is refused with 403 and code `account_suspended`; clients treat both as terminal. An identity with two-factor authentication turned on also needs an authenticator or recovery code, or a device trust token from an earlier sign-in that asked to remember the device: without one the valid signature gets 401 `two_factor_required`, a wrong code 401 `two_factor_invalid`, and repeated wrong codes 429 `two_factor_locked`.
          */
         post: operations["auth.verify"];
         delete?: never;
@@ -1803,13 +1843,13 @@ export type paths = {
         get?: never;
         /**
          * Suspend an identity
-         * @description Suspends an identity: its sign-in is refused and every live session is revoked. Only root operators may call it; suspending another root operator returns 409, and every attempt is recorded in the root audit trail. A failed session sweep returns 500 and can be repeated.
+         * @description Suspends an identity: its sign-in is refused and every live session is revoked. Only root operators may call it; suspending another root operator or a deleted account returns 409, and every attempt is recorded in the root audit trail. A failed session sweep returns 500 and can be repeated.
          */
         put: operations["root.identities.suspension.put"];
         post?: never;
         /**
          * Lift an identity suspension
-         * @description Lifts an identity's suspension so its devices can sign in again. Only root operators may call it, and each request is recorded in the root audit trail.
+         * @description Lifts an identity's suspension so its devices can sign in again. Only root operators may call it; attempting to unsuspend a deleted account returns 409, and each request is recorded in the root audit trail.
          */
         delete: operations["root.identities.suspension.delete"];
         options?: never;
@@ -2065,6 +2105,51 @@ export type components = {
             state: {
                 [key: string]: unknown;
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A shared organization that blocks account deletion because the caller is its sole remaining administrator while other members or active billing remain. */
+        AccountDeletionBlockingOrganization: {
+            /** @description True when the organization has active or trialing sync billing. */
+            hasActiveBilling: boolean;
+            /** @description Active roster members currently in the organization. */
+            memberCount: number;
+            /** @description The blocking shared organization id. */
+            organizationId: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Billing summary of the caller's personal organization for account deletion preflight. */
+        AccountDeletionPersonalBilling: {
+            /** @description True when the API will cancel a Stripe subscription at period end before deleting the account. */
+            canCancelDirectly: boolean;
+            /** @description End of the current paid period, or null when not on a paid period. */
+            currentPeriodEndsAt: string | null;
+            /** @description True when an App Store or Google Play subscription is currently active and must be acknowledged before deletion. */
+            hasActiveNativeSubscription: boolean;
+            /** @description Current billing status of the personal organization, or null. */
+            status: ("local" | "trialing" | "active" | "disabled" | "deleting" | "purged") | null;
+            /** @description Store of record (`stripe` or `native`) for the personal organization, or null. */
+            subscriptionSource: ("native" | "stripe") | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Preflight evaluation of whether the signed-in user can delete their account and what deletion will affect. */
+        AccountDeletionStatusResponse: {
+            /** @description Shared organizations where the caller is the sole administrator with other active members or active billing. */
+            blockingSharedOrganizations: components["schemas"]["AccountDeletionBlockingOrganization"][];
+            /** @description True when neither root-operator standing nor any blocking shared organization prevents deletion. */
+            canDelete: boolean;
+            /** @description The caller's personal organization id. */
+            defaultOrganizationId: string;
+            /** @description True when the caller administers the operator organization. */
+            isRootOperator: boolean;
+            /** @description Non-blocking active shared organizations whose roster entry will be disabled and seats released. */
+            leavingSharedOrganizationIds: string[];
+            /** @description Personal organization billing summary. */
+            personalBilling: components["schemas"]["AccountDeletionPersonalBilling"];
+            /** @description True when deleting the account requires a TOTP or recovery code. */
+            requiresTwoFactor: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -3144,6 +3229,57 @@ export type components = {
             /** @enum {string} */
             principalType: "group" | "organization";
             stateHash: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A structured refusal from account deletion. */
+        DeleteAccountErrorResponse: {
+            /**
+             * @description Machine-readable reason why deletion did not proceed.
+             * @enum {string}
+             */
+            code: "native_subscription_acknowledgement_required" | "account_delete_root_forbidden" | "sole_admin_shared_organization" | "stripe_cancellation_failed" | "two_factor_invalid" | "two_factor_locked" | "two_factor_required";
+            error: string;
+            /** @description Blocking shared organization ids when `code` is `sole_admin_shared_organization`. */
+            organizationIds?: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Confirmation payload for permanently deleting the signed-in account. */
+        DeleteAccountRequest: {
+            /** @description Must be `true` when the personal organization has an active native store subscription. */
+            acknowledgeActiveNativeSubscription?: boolean;
+            /** @description Current authenticator or recovery code, required whenever two-factor authentication is enabled. */
+            twoFactor?: components["schemas"]["TwoFactorLoginCode"];
+        };
+        /** @description Confirms that the account has been tombstoned, shared memberships disabled, and personal purge triggered. */
+        DeleteAccountResponse: {
+            /**
+             * @description Always `true` once the account tombstone has committed.
+             * @constant
+             */
+            deleted: true;
+            /** @description Server timestamp when the account was tombstoned. */
+            deletedAt: string;
+            /** @description Shared organizations where the user's roster entry was disabled. */
+            disabledSharedOrganizationIds: string[];
+            /** @description The user's personal organization id. */
+            personalOrganizationId: string;
+            /** @description True when the immediate personal-organization data purge completed before returning; false if background maintenance will retry. */
+            personalOrganizationPurged: boolean;
+            /** @description True when a Stripe subscription on the personal organization was cancelled at period end before tombstoning. */
+            stripeSubscriptionCancelled: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A 401 from account deletion: either a stale bearer session or a missing/invalid second-factor code. */
+        DeleteAccountUnauthorizedResponse: {
+            /**
+             * @description `session_refresh_required` for a stale session; `two_factor_required` or `two_factor_invalid` for second-factor verification failures.
+             * @enum {string}
+             */
+            code?: "session_refresh_required" | "two_factor_required" | "two_factor_invalid";
+            error: string;
         } & {
             [key: string]: unknown;
         };
@@ -5588,6 +5724,8 @@ export type components = {
             createdAt: string;
             /** @description The identity's personal organization. */
             defaultOrganizationId: string;
+            /** @description When the user permanently deleted the account, or null. */
+            deletedAt: string | null;
             /** @description True for a platform operator. */
             isRoot: boolean;
             lastActiveAt: string | null;
@@ -6515,10 +6653,10 @@ export type components = {
             /** @constant */
             authenticated: false;
             /**
-             * @description `account_suspended` when the signature was valid but an operator suspended the account; treat it as terminal. `two_factor_required`, `two_factor_invalid`, or `two_factor_locked` when the identity has two-factor on: ask the person for a code.
+             * @description `account_deleted` when the signature was valid but the account was permanently deleted, or `account_suspended` when an operator suspended it; treat both as terminal. `two_factor_required`, `two_factor_invalid`, or `two_factor_locked` when the identity has two-factor on: ask the person for a code.
              * @enum {string}
              */
-            code?: "account_suspended" | "two_factor_required" | "two_factor_invalid" | "two_factor_locked";
+            code?: "account_deleted" | "account_suspended" | "two_factor_required" | "two_factor_invalid" | "two_factor_locked";
             error?: string;
             isRoot?: unknown;
             organizationId?: unknown;
@@ -6616,6 +6754,149 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "auth.account.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAccountResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAccountUnauthorizedResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAccountErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAccountErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAccountErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAccountErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "auth.account.deletionStatus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDeletionStatusResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -14362,6 +14643,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

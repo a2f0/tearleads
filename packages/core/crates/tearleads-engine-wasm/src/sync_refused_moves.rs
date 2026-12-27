@@ -28,6 +28,7 @@ fn stops_everything(err: &SyncError) -> bool {
             true
         }
         SyncError::TwoFactorRequired(_)
+        | SyncError::AccountDeleted(_)
         | SyncError::AccountSuspended(_)
         | SyncError::SessionActorChanged(_)
         // An answer that is too large is `PortError::Io` and fails again in the same way.

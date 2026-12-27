@@ -68,6 +68,8 @@ test("root entrypoint exposes public facade symbols", () => {
 // added or removed value export fails here, forcing an intentional contract
 // review.
 const EXPECTED_ROOT_VALUE_EXPORTS = [
+  "AccountDeletedError",
+  "AccountDeletionRequestError",
   "ApiRequestMetrics",
   "BACKUP_HEADER_SIZE",
   "BACKUP_MIME_TYPE",
@@ -163,6 +165,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createWebViewLocalKeyring",
   "createWorkerEngineTransport",
   "decodeLocalKeyringSqliteKey",
+  "deleteAccount",
   "deriveContainerSystemSlot",
   "deriveOrganizationMetadataContainerSystemSlot",
   "deriveOrganizationRosterProfileContainerSystemSlot",
@@ -170,6 +173,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "deriveStableDocumentId",
   "deriveStoredDocumentTitle",
   "encodeLocalKeyringSqliteKey",
+  "getAccountDeletionStatus",
   "getOrganizationProfileDocumentLocalId",
   "getRosterProfileDocumentLocalId",
   "getRuntimePeerSeed",

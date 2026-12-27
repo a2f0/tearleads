@@ -119,6 +119,7 @@ impl GroupPolicyWarmupStep {
                 SyncError::Keying(refusal) => Founder::Refused(refusal),
                 err @ (SyncError::Repo(_)
                 | SyncError::Port(PortError::Busy(_) | PortError::Io(_))
+                | SyncError::AccountDeleted(_)
                 | SyncError::AccountSuspended(_)
                 | SyncError::TwoFactorRequired(_)
                 | SyncError::SessionActorChanged(_)) => return Err(err),

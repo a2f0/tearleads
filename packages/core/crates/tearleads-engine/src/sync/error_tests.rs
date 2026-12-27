@@ -68,6 +68,21 @@ fn unauthorized_401_vs_two_factor_401_classification() {
     ));
     assert!(!two_factor.is_transient_failure());
     assert!(matches!(two_factor, SyncError::TwoFactorRequired(_)));
+
+    let deleted = classify_http_error(&resp(
+        403,
+        Some("application/json"),
+        br#"{"code":"account_deleted","error":"Account deleted"}"#,
+    ));
+    assert!(!deleted.is_transient_failure());
+    assert!(deleted.is_temporary());
+    assert!(matches!(
+        deleted,
+        SyncError::AccountDeleted(ref msg) if msg == "Account deleted"
+    ));
+    assert!(!crate::sync::coordinator_types::is_http_access_loss(
+        &deleted
+    ));
 }
 
 #[test]

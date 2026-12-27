@@ -40,6 +40,13 @@ import { index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
  *   `/root/identities/{userId}/suspension` routes, which refuse root targets
  *   (administrators of the operator organization; see
  *   `operatorOrganization`).
+ * - `deletedAt`: When the user permanently deleted their account; null while
+ *   the account exists. The user row is tombstoned rather than hard-deleted so
+ *   `user_devices.signingPublicKey` stays intact for historical shared-org
+ *   signature verification and `fingerprint` can never be re-registered. A
+ *   deleted identity's valid challenge signatures are refused at
+ *   `POST /auth/verify` with `account_deleted`, all live sessions are swept,
+ *   and root suspension routes refuse to modify it.
  * - `lastActiveAt`: Most recent authenticated request timestamp, written on
  *   the session middleware's throttled activity path (about once a minute per
  *   session). Nullable until the user's first authenticated request after
@@ -71,6 +78,7 @@ export const users = pgTable(
     legalTermsVersion: text("legal_terms_version"),
     legalTermsAcceptedAt: timestamp("legal_terms_accepted_at"),
     suspendedAt: timestamp("suspended_at"),
+    deletedAt: timestamp("deleted_at"),
     lastActiveAt: timestamp("last_active_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },

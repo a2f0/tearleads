@@ -33,6 +33,7 @@ async function insertUser(): Promise<string> {
 }
 
 const notSuspended = {
+  deleted: false,
   suspended: false,
   activeDeviceIds: [],
   twoFactorEnabled: false,
@@ -83,6 +84,27 @@ test("the standing stamp reports a suspended user and leaves its activity", asyn
   ).resolves.toMatchObject({
     suspended: true,
   });
+  await expect(readLastActiveAt(userId)).resolves.toEqual(new Date(seen));
+});
+
+test("the standing stamp reports a deleted user and never advances last_active_at", async () => {
+  const userId = await insertUser();
+  const record = createRecordActivityUnlessSuspended(db);
+  const seen = Date.UTC(2026, 8, 6, 12, 0, 0);
+  await record({ lastActiveAt: seen, userId });
+  await db
+    .update(users)
+    .set({ deletedAt: new Date(seen + 1_000) })
+    .where(eq(users.id, userId));
+
+  const standing = await record({ lastActiveAt: seen + 60_000, userId });
+  expect(standing.deleted).toBe(true);
+  expect(
+    sessionStandingRefusal(
+      { twoFactorRequiredOrganizationIds: [], twoFactorVerified: true },
+      standing,
+    ),
+  ).toBe("Account deleted");
   await expect(readLastActiveAt(userId)).resolves.toEqual(new Date(seen));
 });
 

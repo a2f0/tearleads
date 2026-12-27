@@ -233,6 +233,9 @@ export function createEngineSessionFacade(deps: EngineAuthFacadeDeps): Session {
       captureSignIn(purpose: Parameters<Session["captureSignIn"]>[0]) {
         return shell.session.captureSignIn(purpose);
       },
+      deleteAccount: (input?: Parameters<Session["deleteAccount"]>[0]) =>
+        shell.session.deleteAccount(input),
+      getAccountDeletionStatus: () => shell.session.getAccountDeletionStatus(),
       renewExpired: () => shell.session.renewExpired(),
       adoptRenewal: (replacedToken: string, renewed: SessionContext) =>
         shell.session.adoptRenewal(replacedToken, renewed),

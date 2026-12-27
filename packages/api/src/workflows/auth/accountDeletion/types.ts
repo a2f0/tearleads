@@ -1,0 +1,32 @@
+import type { OrganizationBillingStatus } from "@tearleads/api-shared/schema";
+import type {
+  AccountDeleteErrorCode,
+  AccountDeletionStatusResponse,
+} from "@tearleads/validators/response";
+
+export type AccountDeletionErrorStatus = 401 | 403 | 409 | 429 | 502;
+
+export class AccountDeletionError extends Error {
+  constructor(
+    message: string,
+    readonly status: AccountDeletionErrorStatus,
+    readonly code: AccountDeleteErrorCode,
+    readonly organizationIds?: readonly string[] | undefined,
+  ) {
+    super(message);
+  }
+}
+
+export interface AccountDeletionPreflightState {
+  readonly deletedAt: Date | null;
+  readonly personalBillingStatus: OrganizationBillingStatus | null;
+  readonly status: AccountDeletionStatusResponse;
+}
+
+export interface AccountDeletionCommitResult {
+  readonly alreadyDeleted: boolean;
+  readonly alreadyPurged: boolean;
+  readonly deletedAt: Date;
+  readonly disabledSharedOrganizationIds: readonly string[];
+  readonly personalOrganizationId: string;
+}

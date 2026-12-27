@@ -1,4 +1,9 @@
 export {
+  type DeleteAccountRequest,
+  DeleteAccountRequestSchema,
+  isDeleteAccountRequest,
+} from "./accountDeletion";
+export {
   type ChallengeRequest,
   ChallengeRequestSchema,
   isChallengeRequest,

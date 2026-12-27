@@ -16,6 +16,7 @@ async function readUserStanding(
 ): Promise<UserStanding> {
   const [row] = await runtime.db
     .select({
+      deletedAt: users.deletedAt,
       suspendedAt: users.suspendedAt,
       twoFactorEnabled: twoFactorEnabledSql,
       twoFactorRequiredOrganizationIds: twoFactorRequiredOrganizationIdsSql,
@@ -26,6 +27,7 @@ async function readUserStanding(
     .limit(1);
   return {
     activeDeviceIds: row?.activeDeviceIds ?? [],
+    deleted: Boolean(row?.deletedAt),
     suspended: Boolean(row?.suspendedAt),
     twoFactorEnabled: Boolean(row?.twoFactorEnabled),
     twoFactorRequiredOrganizationIds:
@@ -39,6 +41,7 @@ export type LoginSession =
       readonly sessionId: string;
       readonly token: string;
     }
+  | { readonly status: "deleted" }
   | { readonly status: "device_removed" }
   | { readonly status: "suspended" }
   | { readonly status: "two_factor_required" };
@@ -89,6 +92,7 @@ export async function openLoginSession(
     issued.standing ?? (await readUserStanding(runtime, input.userId));
   if (
     !input.twoFactorVerified &&
+    !standing.deleted &&
     !standing.suspended &&
     !standing.twoFactorEnabled &&
     !sameOrganizationIds(standing.twoFactorRequiredOrganizationIds, required)
@@ -98,6 +102,10 @@ export async function openLoginSession(
     // Read again: the first standing predates the reissued session.
     standing =
       issued.standing ?? (await readUserStanding(runtime, input.userId));
+  }
+  if (standing.deleted) {
+    await revoke(issued.sessionId);
+    return { status: "deleted" };
   }
   if (standing.suspended) {
     await revoke(issued.sessionId);

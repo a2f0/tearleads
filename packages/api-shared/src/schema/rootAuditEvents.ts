@@ -5,6 +5,7 @@ import { index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
  * the same values, and the API checks at compile time that the two agree.
  */
 export type RootAuditAction =
+  | "auth.account.delete"
   | "root.access.grant"
   | "root.access.revoke"
   | "root.auditEvents.list"

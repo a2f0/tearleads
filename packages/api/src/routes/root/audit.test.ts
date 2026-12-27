@@ -213,6 +213,7 @@ test("every root operation records who asked for what before it answers", async 
   expect(actions.sort()).toEqual(
     [
       ...rootOperationIds,
+      "auth.account.delete",
       "root.access.grant",
       "root.access.revoke",
       "root.operatorOrganization.designate",

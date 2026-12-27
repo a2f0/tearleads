@@ -236,6 +236,11 @@ export type {
   SecurityIncident,
   SecurityIncidentObjectKind,
 } from "./securityIncidents";
+export {
+  AccountDeletionRequestError,
+  deleteAccount,
+  getAccountDeletionStatus,
+} from "./session/accountDeletion";
 export type {
   EngineShellSessionRenewalResult,
   EngineShellSessionRenewer,

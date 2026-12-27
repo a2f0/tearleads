@@ -1,6 +1,18 @@
 export type { EngineGroupKeyRefusalSummary as GroupKeyRefusal } from "@tearleads/core/engine-wasm";
 export { EngineLostError } from "../sqlite/engine-worker/engineLostError";
 export {
+  AccountDeletedError,
+  type AccountDeletionBlockingOrganization,
+  type AccountDeletionPersonalBilling,
+  AccountDeletionRequestError,
+  type AccountDeletionStatus,
+  type DeleteAccountInput,
+  type DeleteAccountResult,
+  type DeleteAccountViaEngineOptions,
+  deleteAccount,
+  getAccountDeletionStatus,
+} from "./auth/engineAccountDeletion";
+export {
   DEFAULT_REVOKE_LOGOUT_TIMEOUT_MS,
   type EngineRegisterOutcome,
   type LogoutRemoteViaEngineOptions,

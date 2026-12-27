@@ -26,6 +26,10 @@ export class ApiClient extends ApiClientAreas {
   listSessions = this.session.listSessions;
   destroySession = this.session.destroySession;
   logout = this.session.logout;
+  getAccountDeletionStatus = this.session.getAccountDeletionStatus;
+  getAccountDeletionStatusResult = this.session.getAccountDeletionStatusResult;
+  deleteAccount = this.session.deleteAccount;
+  deleteAccountResult = this.session.deleteAccountResult;
 
   // The signed-in identity's two-factor authentication.
   getTwoFactorStatusResult = this.twoFactor.getTwoFactorStatusResult;

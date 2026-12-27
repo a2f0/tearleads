@@ -5,7 +5,9 @@ import {
 } from "./attachments";
 import {
   challengeOperation,
+  deleteAccountOperation,
   destroySessionOperation,
+  getAccountDeletionStatusOperation,
   listSessionsOperation,
   logoutOperation,
   registerOperation,
@@ -161,7 +163,9 @@ import {
 export const protocolOperations: readonly [
   typeof getHealthOperation,
   typeof challengeOperation,
+  typeof deleteAccountOperation,
   typeof destroySessionOperation,
+  typeof getAccountDeletionStatusOperation,
   typeof listSessionsOperation,
   typeof logoutOperation,
   typeof registerOperation,
@@ -267,7 +271,9 @@ export const protocolOperations: readonly [
 ] = [
   getHealthOperation,
   challengeOperation,
+  deleteAccountOperation,
   destroySessionOperation,
+  getAccountDeletionStatusOperation,
   listSessionsOperation,
   logoutOperation,
   registerOperation,

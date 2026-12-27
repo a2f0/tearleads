@@ -1,4 +1,5 @@
 import {
+  AccountDeletedError,
   TwoFactorLoginError,
   type TwoFactorLoginErrorCode,
 } from "@tearleads/api-client";
@@ -78,6 +79,9 @@ export function rethrowKnownEngineLoginError(error: unknown): void {
       : undefined;
     if (twoFactorCode) {
       throw new TwoFactorLoginError(twoFactorCode);
+    }
+    if (error.errorCode === "account_deleted") {
+      throw new AccountDeletedError(error.message);
     }
     if (error.errorCode === "account_suspended") {
       // `@tearleads/client-sdk` does not re-export `AccountSuspendedError` and

@@ -24,6 +24,8 @@ export const RootRosterSchema = loosePlainObject({
 export const RootIdentitySummaryResponseSchema = loosePlainObject({
   createdAt: z.string(),
   defaultOrganizationId: nonEmptyStringSchema,
+  /** When the user permanently deleted the account; null while it exists. */
+  deletedAt: z.string().nullable(),
   isRoot: z.boolean(),
   lastActiveAt: z.string().nullable(),
   registrationSourceIpAddress: z.string().nullable(),
