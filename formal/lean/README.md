@@ -102,7 +102,7 @@ verified manifest graphs, and key-epoch histories:
 | `same_epoch_equivocation_refused` | A conflicting hash at the local checkpoint epoch is refused with `equivocation` | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
 | `no_same_epoch_fork` | Distinct indices in an accepted checkpoint chain never share an epoch | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
 | `lineage_non_latest_reuse_refused` | Returning to any previously seen KEK epoch other than the latest is refused with `key_epoch_reuse` | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
-| `descendsFromMemo_{sound,complete}`, `descendsFromWalk_{older,cycle}_false`, `lineage_same_epoch_fork_impossible`, `lineage_floor_chain_transitivity`, `assertCitedAncestors_prev_floor_descends`, `served_ancestor_covers_historical_floor`, `unbounded_f1_honest_ancestor_advancement_accepted`, `document_floor_*` | `#2167` lineage-floor graph walk soundness, completeness, cycle refusal, same-epoch fork impossibility, arbitrary-length chain transitivity, cited-ancestor/served-ancestor floor descent, and unbounded F1 honest ancestor advancement | [`LineageFloorWalkProofs.lean`](Tearleads/Access/LineageFloorWalkProofs.lean), [`LineageFloorProofs.lean`](Tearleads/Access/LineageFloorProofs.lean) |
+| `descendsFromMemo_{sound,complete}`, `descendsFromWalk_{older,cycle}_false`, `lineage_same_epoch_fork_impossible`, `lineage_floor_chain_transitivity`, `assertCitedAncestors_{prev_floor_descends,step_all_floors_descend}`, `served_ancestor_covers_historical_floor`, `unbounded_f1_honest_ancestor_advancement_accepted`, `document_floor_*` | `#2167` lineage-floor graph walk soundness, completeness, cycle refusal, same-epoch fork impossibility, arbitrary-length chain transitivity, cited-ancestor (previous, child-pin, child-citation) and served-ancestor floor descent, and unbounded F1 honest ancestor advancement | [`LineageFloorWalkProofs.lean`](Tearleads/Access/LineageFloorWalkProofs.lean), [`LineageFloorProofs.lean`](Tearleads/Access/LineageFloorProofs.lean) |
 
 Every Gate F4 theorem pins its axioms with `#guard_msgs` on `#print axioms`
 (strictly constructive `[propext, Quot.sound]` across `PathAccess`,
@@ -442,7 +442,8 @@ and
   and `checkpointInclusion`) for transparency (Rust and TypeScript), 11
   path-access, 15 path-integrity, 11 checkpoint, and 7 KEK lineage cases (Rust
   and TypeScript) plus 21 `#2167` lineage-floor cases (Rust `tearleads-engine`)
-  for Gate F4 access algebra, 35 canonical-ordering and `.tbu` v19 backup
+  for Gate F4 access algebra (vector chains stay well below production's
+  `MAX_HISTORY_CHAIN_STEPS` cutoff), 35 canonical-ordering and `.tbu` v19 backup
   security-anchor cases (Rust only), 61 sync create-adoption,
   reconciliation-target, and system-slot fold cases (Rust only), and 988 HTTP
   slot and workflow admission cases (Rust only). A production divergence that

@@ -174,7 +174,7 @@ def fixture : String :=
   s!"  \"pathIntegrity\": {rowsJson (pathIntegrityCases.map PathIntegrityCase.json)},\n" ++
   s!"  \"checkpoint\": {rowsJson (checkpointCases.map CheckpointCase.json)},\n" ++
   s!"  \"lineage\": {rowsJson (lineageCases.map LineageCase.json)},\n" ++
-  s!"  \"floorMemo\": {rowsJson (floorMemo.map verifiedNodeJson)},\n" ++
+  s!"  \"floorGraph\": \{\n    \"nodes\": {rowsJson (floorMemo.map verifiedNodeJson)}\n  },\n" ++
   s!"  \"citedAncestorRegression\": {rowsJson (citedRegressionCases.map CitedRegressionCase.json)},\n" ++
   s!"  \"servedAncestorDescent\": {rowsJson (servedDescentCases.map ServedDescentCase.json)},\n" ++
   s!"  \"documentFloors\": {rowsJson (documentFloorCases.map DocumentFloorCase.json)}\n" ++

@@ -159,8 +159,107 @@ theorem unbounded_f1_honest_ancestor_advancement_accepted
   have hWalk := descendsFromMemo_complete memo hMemo hChain maxSteps hBudget
   simp [hWalk, assertServedAncestorsDescendFromCitations]
 
+/-- Soundness of `assertCitedAncestorsDoNotRegress` for all three floor sources
+(`previous` citations, cited child's `parentManifestHash` pin, and cited
+child's own citations): when `assertCitedAncestorsAux` accepts `anc :: rest`,
+`anc` descends in `DescendsFrom` from every established floor for its container. -/
+theorem assertCitedAncestors_step_all_floors_descend
+    (memo : List VerifiedNode) (hMemo : VerifiedMemo memo) (maxSteps : Nat)
+    (prevDeps : List Nat) (previous : Option VerifiedNode)
+    (anc : VerifiedNode) (rest : List VerifiedNode)
+    (hAncMem : anc ∈ memo)
+    (hOk : assertCitedAncestorsAux memo maxSteps prevDeps previous (anc :: rest) = .accepted) :
+    let citedChild := match rest with | next :: _ => some next | [] => previous
+    (∀ f ∈ memo, f.containerId = anc.containerId →
+      verifiedCitedNode prevDeps anc.containerId memo = .ok (some f) →
+      DescendsFrom f.asCheckpoint anc.asCheckpoint) ∧
+    (∀ f ∈ memo, f.containerId = anc.containerId →
+      (citedChild >>= VerifiedNode.parentManifestHash >>= lookupNode memo) = some f →
+      DescendsFrom f.asCheckpoint anc.asCheckpoint) ∧
+    (∀ child f, citedChild = some child → f ∈ memo → f.containerId = anc.containerId →
+      verifiedCitedNode child.dependencyManifestHashes anc.containerId memo = .ok (some f) →
+      DescendsFrom f.asCheckpoint anc.asCheckpoint) := by
+  have hFromCheck : ∀ (floors : List (Option VerifiedNode)),
+      checkFloorsAgainst memo maxSteps anc floors = .accepted →
+      ∀ f ∈ memo, f.containerId = anc.containerId → some f ∈ floors →
+      DescendsFrom f.asCheckpoint anc.asCheckpoint := by
+    intro floors hCheck f hFMem hFCid hIn
+    have hWalk := checkFloorsAgainst_mem_descends memo maxSteps anc f floors hCheck hIn hFCid
+    exact descendsFromMemo_sound memo hMemo maxSteps anc f hAncMem hFMem hWalk
+  have hSolveChild : ∀ (child : VerifiedNode) (prevFloor : Option VerifiedNode),
+      verifiedCitedNode prevDeps anc.containerId memo = .ok prevFloor →
+      (match verifiedCitedNode child.dependencyManifestHashes anc.containerId memo with
+        | .error code => FloorOutcome.refused code
+        | .ok childCitedFloor =>
+          match checkFloorsAgainst memo maxSteps anc
+            [prevFloor,
+              match (some child >>= VerifiedNode.parentManifestHash >>= lookupNode memo) with
+              | some pin => if pin.containerId = anc.containerId then some pin else none
+              | none => none,
+              childCitedFloor] with
+          | .refused code => FloorOutcome.refused code
+          | .accepted => assertCitedAncestorsAux memo maxSteps prevDeps previous rest) = .accepted →
+      (∀ f ∈ memo, f.containerId = anc.containerId →
+        verifiedCitedNode prevDeps anc.containerId memo = .ok (some f) →
+        DescendsFrom f.asCheckpoint anc.asCheckpoint) ∧
+      (∀ f ∈ memo, f.containerId = anc.containerId →
+        (some child >>= VerifiedNode.parentManifestHash >>= lookupNode memo) = some f →
+        DescendsFrom f.asCheckpoint anc.asCheckpoint) ∧
+      (∀ c f, some child = some c → f ∈ memo → f.containerId = anc.containerId →
+        verifiedCitedNode c.dependencyManifestHashes anc.containerId memo = .ok (some f) →
+        DescendsFrom f.asCheckpoint anc.asCheckpoint) := by
+    intro child prevFloor hPrevRes hStep
+    split at hStep
+    · cases hStep
+    · rename_i childCitedFloor hChildRes
+      split at hStep
+      · cases hStep
+      · rename_i hCheck
+        refine ⟨?_, ?_, ?_⟩
+        · intro f hFMem hFCid hCited
+          rw [hCited] at hPrevRes
+          have hEq : prevFloor = some f := (Except.ok.inj hPrevRes).symm
+          exact hFromCheck _ hCheck f hFMem hFCid (by simp [hEq])
+        · intro f hFMem hFCid hPin
+          exact hFromCheck _ hCheck f hFMem hFCid (by rw [hPin]; simp [hFCid])
+        · intro c f hEqC hFMem hFCid hCited
+          cases Option.some.inj hEqC
+          rw [hCited] at hChildRes
+          have hEq : childCitedFloor = some f := (Except.ok.inj hChildRes).symm
+          exact hFromCheck _ hCheck f hFMem hFCid (by simp [hEq])
+  cases rest with
+  | cons next tail =>
+    simp only [assertCitedAncestorsAux] at hOk
+    split at hOk
+    · cases hOk
+    · rename_i prevFloor hPrevRes
+      exact hSolveChild next prevFloor hPrevRes hOk
+  | nil =>
+    cases previous with
+    | none =>
+      simp only [assertCitedAncestorsAux] at hOk
+      split at hOk
+      · cases hOk
+      · rename_i prevFloor hPrevRes
+        split at hOk
+        · cases hOk
+        · rename_i hCheck
+          refine ⟨?_, ?_, ?_⟩
+          · intro f hFMem hFCid hCited
+            rw [hCited] at hPrevRes
+            have hEq : prevFloor = some f := (Except.ok.inj hPrevRes).symm
+            exact hFromCheck _ hCheck f hFMem hFCid (by simp [hEq])
+          · intro _ _ _ hPin; simp at hPin
+          · intro _ _ hEq; cases hEq
+    | some p =>
+      simp only [assertCitedAncestorsAux] at hOk
+      split at hOk
+      · cases hOk
+      · rename_i prevFloor hPrevRes
+        exact hSolveChild p prevFloor hPrevRes hOk
+
 /-- Document lineage-floor missing-dependency check: an unmaterialized floor
-hash is always refused with `missing_dependency`. -/
+hash at the head of the checked list is refused with `missing_dependency`. -/
 theorem document_floor_missing_refused
     (citedByCid : List (Nat × VerifiedNode)) (memo : List VerifiedNode)
     (maxSteps floorHash : Nat) (rest : List Nat)
@@ -170,7 +269,7 @@ theorem document_floor_missing_refused
   simp [hMissing]
 
 /-- Document lineage-floor rollback check: a cited container head older than an
-established floor in `floorByCid` is always refused with `rollback`. -/
+established floor at the head of `floorByCid` is refused with `rollback`. -/
 theorem document_floor_older_rollback_refused
     (citedByCid : List (Nat × VerifiedNode)) (memo : List VerifiedNode)
     (maxSteps cid : Nat) (cited floor : VerifiedNode) (rest : List (Nat × VerifiedNode))
@@ -186,6 +285,10 @@ theorem document_floor_older_rollback_refused
 /-- info: 'Tearleads.Access.assertCitedAncestors_prev_floor_descends' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms assertCitedAncestors_prev_floor_descends
+
+/-- info: 'Tearleads.Access.assertCitedAncestors_step_all_floors_descend' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms assertCitedAncestors_step_all_floors_descend
 
 /-- info: 'Tearleads.Access.served_ancestor_covers_historical_floor' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

@@ -53,7 +53,8 @@
     {"label":"reuse-across-keyless-gap","epochs":[0,1,null,0],"expect":"key_epoch_reuse"},
     {"label":"consecutive-repeat-then-reuse","epochs":[0,0,1,1,0],"expect":"key_epoch_reuse"}
   ],
-  "floorMemo": [
+  "floorGraph": {
+    "nodes": [
     {"manifestHash":11,"containerId":1,"orgId":1,"epoch":1,"previousManifestHash":null,"parentManifestHash":null,"dependencyManifestHashes":[]},
     {"manifestHash":12,"containerId":1,"orgId":1,"epoch":2,"previousManifestHash":11,"parentManifestHash":null,"dependencyManifestHashes":[]},
     {"manifestHash":13,"containerId":1,"orgId":1,"epoch":3,"previousManifestHash":12,"parentManifestHash":null,"dependencyManifestHashes":[]},
@@ -69,7 +70,8 @@
     {"manifestHash":41,"containerId":4,"orgId":1,"epoch":1,"previousManifestHash":null,"parentManifestHash":null,"dependencyManifestHashes":[]},
     {"manifestHash":90,"containerId":1,"orgId":1,"epoch":5,"previousManifestHash":91,"parentManifestHash":null,"dependencyManifestHashes":[]},
     {"manifestHash":91,"containerId":1,"orgId":1,"epoch":4,"previousManifestHash":90,"parentManifestHash":null,"dependencyManifestHashes":[]}
-  ],
+  ]
+  },
   "citedAncestorRegression": [
     {"label":"honest-root-advance","citedAncestors":[12],"previous":21,"expect":"ok"},
     {"label":"honest-unchanged-ancestor","citedAncestors":[11],"previous":21,"expect":"ok"},

@@ -50,7 +50,10 @@ fn outcome_code(result: &Result<(), SyncError>) -> &'static str {
 fn build_floor_fixtures(fixture: &Value) -> (VerificationMemo, BTreeMap<String, Value>) {
     let mut memo = StringMap::new();
     let mut bundles = BTreeMap::new();
-    for entry in fixture["floorMemo"].as_array().expect("floorMemo array") {
+    for entry in fixture["floorGraph"]["nodes"]
+        .as_array()
+        .expect("floorGraph.nodes array")
+    {
         let mh = tag("mh", entry["manifestHash"].as_u64().unwrap());
         let cid = tag("ctr", entry["containerId"].as_u64().unwrap());
         let org = tag("org", entry["orgId"].as_u64().unwrap());
@@ -166,7 +169,8 @@ fn lean_lineage_floor_vectors_match_engine_verifiers() {
                 assert_eq!(
                     outcome_code(&json_res),
                     outcome_code(&node_res),
-                    "cited_paths_floors diverged from projection_citations"
+                    "cited_paths_floors diverged from projection_citations on `{}`",
+                    case["label"].as_str().unwrap_or("<unlabeled>"),
                 );
             }
             node_res
