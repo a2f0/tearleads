@@ -131,3 +131,114 @@ where
         STATUS_PANIC
     }
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    unsafe_code
+)]
+mod tests {
+    use super::*;
+    use crate::engine_tests::take_bytes;
+
+    #[test]
+    fn write_and_free_output_buffer_handles_exact_oversized_empty_and_null_outs() {
+        // Exact-capacity Vec round-trip.
+        let mut out_ptr = 0_u64;
+        let mut out_len = 0_u64;
+        let exact = vec![0xAA_u8, 0xBB, 0xCC, 0xDD];
+        assert_eq!(exact.capacity(), exact.len());
+        unsafe { write_output_buffer(exact, &raw mut out_ptr, &raw mut out_len) };
+        assert_ne!(out_ptr, 0);
+        assert_eq!(out_len, 4);
+        assert_eq!(take_bytes(out_ptr, out_len), vec![0xAA, 0xBB, 0xCC, 0xDD]);
+
+        // Over-capacity Vec triggers shrink-copy + zeroization of original backing store.
+        let mut oversized = Vec::with_capacity(64);
+        oversized.extend_from_slice(b"secret-key-material");
+        assert!(oversized.capacity() > oversized.len());
+        out_ptr = 0;
+        out_len = 0;
+        unsafe { write_output_buffer(oversized, &raw mut out_ptr, &raw mut out_len) };
+        assert_ne!(out_ptr, 0);
+        assert_eq!(out_len, 19);
+        assert_eq!(take_bytes(out_ptr, out_len), b"secret-key-material");
+
+        // Empty Vec zeroes caller outputs without allocating.
+        out_ptr = 123;
+        out_len = 456;
+        unsafe { write_output_buffer(Vec::new(), &raw mut out_ptr, &raw mut out_len) };
+        assert_eq!(out_ptr, 0);
+        assert_eq!(out_len, 0);
+
+        // Null output pointers zeroize and drop without dereferencing.
+        unsafe { write_output_buffer(vec![1, 2, 3], ptr::null_mut(), &raw mut out_len) };
+        unsafe { write_output_buffer(vec![1, 2, 3], &raw mut out_ptr, ptr::null_mut()) };
+        unsafe { write_output_buffer(vec![1, 2, 3], ptr::null_mut(), ptr::null_mut()) };
+
+        // Freeing zero address or zero length is a safe no-op.
+        unsafe { free_output_buffer(0, 0) };
+        unsafe { free_output_buffer(0, 16) };
+        unsafe { free_output_buffer(0x1000, 0) };
+    }
+
+    #[test]
+    fn read_input_slice_validates_null_empty_and_valid_ranges() {
+        let empty = unsafe { read_input_slice(ptr::null(), 0) }.unwrap();
+        assert_eq!(empty, b"");
+
+        let data = [10_u8, 20, 30, 40];
+        let empty_non_null = unsafe { read_input_slice(data.as_ptr(), 0) }.unwrap();
+        assert_eq!(empty_non_null, b"");
+
+        let slice = unsafe { read_input_slice(data.as_ptr(), 4) }.unwrap();
+        assert_eq!(slice, &data);
+
+        let err = unsafe { read_input_slice(ptr::null(), 1) }.unwrap_err();
+        assert!(err.contains("Null input pointer"));
+    }
+
+    #[test]
+    fn write_error_json_and_ffi_guard_handle_ok_error_and_panic() {
+        let mut out_ptr = 0_u64;
+        let mut out_len = 0_u64;
+        unsafe {
+            write_error_json(
+                "sqlite",
+                "constraint failed",
+                Some("UNIQUE constraint"),
+                &raw mut out_ptr,
+                &raw mut out_len,
+            );
+        }
+        let parsed: Value = serde_json::from_slice(&take_bytes(out_ptr, out_len)).unwrap();
+        assert_eq!(parsed["kind"], "sqlite");
+        assert_eq!(parsed["message"], "constraint failed");
+        assert_eq!(parsed["sqliteMessage"], "UNIQUE constraint");
+
+        let ok_rc = unsafe { ffi_guard(&raw mut out_ptr, &raw mut out_len, || STATUS_OK) };
+        assert_eq!(ok_rc, STATUS_OK);
+
+        out_ptr = 0;
+        out_len = 0;
+        let panic_rc = unsafe {
+            ffi_guard(&raw mut out_ptr, &raw mut out_len, || -> i32 {
+                panic!("simulated ffi panic")
+            })
+        };
+        assert_eq!(panic_rc, STATUS_PANIC);
+        let panic_json: Value = serde_json::from_slice(&take_bytes(out_ptr, out_len)).unwrap();
+        assert_eq!(panic_json["kind"], "panic");
+
+        // Panic with null output pointers must still unwind safely without UB.
+        let null_panic_rc = unsafe {
+            ffi_guard(ptr::null_mut(), ptr::null_mut(), || -> i32 {
+                panic!("simulated ffi panic with null outputs")
+            })
+        };
+        assert_eq!(null_panic_rc, STATUS_PANIC);
+    }
+}

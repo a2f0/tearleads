@@ -37,7 +37,7 @@ mod wasm_abi {
 
     static LAST_RESULT_LEN: AtomicUsize = AtomicUsize::new(0);
 
-    fn into_exact_boxed_slice(mut bytes: Vec<u8>) -> Box<[u8]> {
+    pub(super) fn into_exact_boxed_slice(mut bytes: Vec<u8>) -> Box<[u8]> {
         if bytes.capacity() == bytes.len() {
             bytes.into_boxed_slice()
         } else {
@@ -307,6 +307,15 @@ mod tests {
             }
             other => panic!("expected InvalidArgument response, got {other:?}"),
         }
+
+        // Over-capacity Vec shrinks into an exact Box<[u8]> and zeroizes the spare allocation.
+        let mut oversized = Vec::with_capacity(64);
+        oversized.extend_from_slice(b"wasm-secret");
+        assert!(oversized.capacity() > oversized.len());
+        let exact = wasm_abi::into_exact_boxed_slice(oversized);
+        assert_eq!(&*exact, b"wasm-secret");
+        let raw = Box::into_raw(exact).cast::<u8>();
+        unsafe { wasm_abi::tearleads_wasm_free(raw, 11) };
     }
 
     #[test]
