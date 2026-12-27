@@ -62,6 +62,37 @@ over HTTP after that acknowledgement (see
 A parent refresh still reveals that something changed and when the notification
 arrived. This contract minimizes event details; it does not hide traffic timing.
 
+## User key-epoch change hints
+
+When `PUT /auth/device-state` opens a newer user key epoch (`opensKeyEpoch`),
+the API publishes a `user_key_epoch_changed` hint alongside the per-organization
+directory stamps so connected peers learn of the rotation immediately even when
+they are viewing a different organization or holding a direct container share
+outside a shared organization roster.
+
+- **Audience**: routed server-side to the union of (a) active co-members across
+  every organization where the rotating user holds an active roster row
+  (`recipientUserIds`) and (b) sockets holding verified container interest
+  covering any live container where the user holds an active direct user grant
+  (`containerIds` and `containerPaths`, capped at 1,000 containers with a
+  warning when truncated, and rewritten through the hub's moved-container
+  memory). Only the authoring session (`origin`) is excluded; unrelated users
+  and sibling-folder watchers never receive the frame, and an empty audience
+  fails closed.
+- **Wire disclosure**: [`scopeHintToInterest`](../../../packages/api/src/realtime/hintScoping.ts)
+  strips all routing metadata (`recipientUserIds`, `containerIds`,
+  `containerPaths`, `origin`) and sends only
+  `{ type: "user_key_epoch_changed", userId, keyEpoch }`. Recipients learn the
+  rotating user's id, the claimed epoch number, and notification timing; no
+  organization id, container id, or device list crosses the socket.
+- **Untrusted handling**: clients treat `keyEpoch` strictly as an untrusted
+  wake-up. They never rotate or wrap keys from the frame; it only arms a
+  verified `GET /auth/device-states/:userId` check (via `SharedOrgRotationRetry`
+  and `begin_key_look` for orgs listing that user, and via `AskedPeople` on the
+  next write for direct-grant folders). Each distinct hinted number triggers at
+  most one verified check, and in-memory hints clear on WebSocket close, going
+  offline, logout, and user switch.
+
 The Rust realtime coordinator handles `resync_required` in
 [`realtime_hints.rs`](../../../packages/core/crates/tearleads-engine/src/sync/realtime_hints.rs)
 by evicting cached projections for the affected `containerIds` and scheduling a

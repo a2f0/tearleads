@@ -7,8 +7,9 @@
 //! fails.
 //!
 //! Before a write this device asks the people whom such a folder names for their devices, see
-//! [`AskedPeople`]. The directory of the organization may name a newer key of somebody too. The
-//! server signs none of that, so it is only a reason to ask again, once for each number.
+//! [`AskedPeople`]. The directory of the organization or a `user_key_epoch_changed` realtime hint
+//! may name a newer key of somebody too. The server signs none of that, so it is only a reason to
+//! ask again, once for each number.
 //!
 //! Sharing a folder with somebody who is in it already is different. It names their newest
 //! key, so afterwards nobody can tell that a removed device opens the folder's key. See
@@ -170,7 +171,63 @@ pub(super) fn check_named_key(
     })
 }
 
+/// Maximum distinct users tracked in-memory for untrusted realtime key-epoch hints.
+pub const MAX_HINTED_USER_KEY_EPOCHS: usize = 2_048;
+
+/// Monotonically records an untrusted key-epoch hint into `map`, evicting one
+/// entry when at [`MAX_HINTED_USER_KEY_EPOCHS`]. Returns `true` only when the
+/// recorded epoch for `user_id` strictly advances.
+pub fn insert_hinted_user_key_epoch(
+    map: &mut StringMap<u32>,
+    user_id: &str,
+    key_epoch: u32,
+) -> bool {
+    if key_epoch == 0 || user_id.is_empty() {
+        return false;
+    }
+    if let Some(existing) = map.get_mut(user_id) {
+        if key_epoch > *existing {
+            *existing = key_epoch;
+            return true;
+        }
+        return false;
+    }
+    if map.len() >= MAX_HINTED_USER_KEY_EPOCHS {
+        let evict = map.keys().next().cloned();
+        if let Some(evict) = evict {
+            let _ = map.remove(&evict);
+        }
+    }
+    let _ = map.insert(user_id.to_owned(), key_epoch);
+    true
+}
+
 impl DefaultSyncLaneExecutor {
+    /// Records an untrusted realtime wake-up hint that `user_id` opened
+    /// `key_epoch`, monotonically keeping the highest epoch per user within
+    /// [`MAX_HINTED_USER_KEY_EPOCHS`]. Never trusted without chain verification.
+    pub fn note_hinted_user_key_epoch(&mut self, user_id: &str, key_epoch: u32) {
+        let _ = insert_hinted_user_key_epoch(&mut self.hinted_user_key_epochs, user_id, key_epoch);
+    }
+
+    /// Replaces this executor's in-memory key-epoch hint snapshot (used to pin
+    /// hints for deterministic tape replay and re-sync live hints on commit).
+    pub fn replace_hinted_user_key_epochs(&mut self, epochs: StringMap<u32>) {
+        self.hinted_user_key_epochs = epochs;
+    }
+
+    /// Clears all untrusted realtime key-epoch hints (for example on disconnect).
+    pub fn clear_hinted_user_key_epochs(&mut self) {
+        self.hinted_user_key_epochs.clear();
+    }
+
+    /// Returns the highest untrusted realtime key-epoch hint observed on the
+    /// active connection for `user_id`, if any.
+    #[must_use]
+    pub fn hinted_user_key_epoch(&self, user_id: &str) -> Option<u32> {
+        self.hinted_user_key_epochs.get(user_id).copied()
+    }
+
     /// The epoch of the newest key of `user_id` that this device has verified
     /// for `organization_id`.
     fn verified_key_epoch(&self, organization_id: &str, user_id: &str) -> Option<u32> {
@@ -279,7 +336,12 @@ impl DefaultSyncLaneExecutor {
             };
             let directory = load_directory_key_epochs(storage, organization_id, &others)?;
             let named_epoch = |user_id: &str, wrapped_for: u64| {
-                let epoch = u32::try_from(*directory.get(user_id)?).ok()?;
+                let dir_epoch = directory.get(user_id).and_then(|&v| u32::try_from(v).ok());
+                let hint_epoch = self.hinted_user_key_epoch(user_id);
+                let epoch = match (dir_epoch, hint_epoch) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                }?;
                 let is_known = self.verified_key_epoch(organization_id, user_id) >= Some(epoch);
                 (!is_known && wrapped_for < u64::from(epoch)).then_some(epoch)
             };

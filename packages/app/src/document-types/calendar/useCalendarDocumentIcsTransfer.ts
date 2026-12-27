@@ -4,33 +4,17 @@ import {
   parseIcsCalendar,
 } from "@tearleads/app-domain/document-types/calendar/calendarIcs";
 import type { FileSaver } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import { useFileSaver } from "../../providers/file-saver/FileSaverProvider";
 import { useLog } from "../../providers/logging/LogProvider";
 import { exportCalendarToIcsFile, readIcsFileText } from "./calendarIcsExport";
+import {
+  type CalendarIcsTransferNotice,
+  type DocumentImportRetryState,
+  INITIAL_CALENDAR_ICS_TRANSFER_STATE,
+  transitionCalendarIcsTransfer,
+} from "./calendarIcsTransferMachine";
 import type { useCalendarDocument } from "./useCalendarDocument";
-
-interface DocumentImportRetryState {
-  readonly failedDrafts: ReadonlyArray<CalendarEventDraft>;
-  readonly importedSoFar: number;
-  readonly skippedCount: number;
-  readonly warnings: ReadonlyArray<string>;
-}
-
-export type CalendarIcsTransferState =
-  | { readonly status: "idle" }
-  | { readonly opId: number; readonly status: "exporting" }
-  | { readonly opId: number; readonly status: "importing" }
-  | {
-      readonly message: string;
-      readonly status: "notice";
-      readonly tone: "error" | "info";
-    };
-
-type NoticeResult = Extract<
-  CalendarIcsTransferState,
-  { readonly status: "notice" }
->;
 
 function appendWarnings(
   summary: string,
@@ -42,19 +26,37 @@ function appendWarnings(
   return `${summary} Note: ${preview}${more}`;
 }
 
-function formatImportNotice(
-  imported: number,
-  skipped: number,
-  failed: number,
-  warnings: ReadonlyArray<string>,
-): NoticeResult {
+function buildImportNotice(params: {
+  readonly failedDrafts: ReadonlyArray<CalendarEventDraft>;
+  readonly imported: number;
+  readonly skippedCount: number;
+  readonly warnings: ReadonlyArray<string>;
+}): CalendarIcsTransferNotice {
+  const { failedDrafts, imported, skippedCount, warnings } = params;
   const parts = [`Imported ${imported} ${imported === 1 ? "event" : "events"}`];
-  if (skipped > 0) parts.push(`${skipped} skipped`);
-  if (failed > 0) parts.push(`${failed} failed`);
+  if (skippedCount > 0) parts.push(`${skippedCount} skipped`);
+  if (failedDrafts.length > 0) parts.push(`${failedDrafts.length} failed`);
   return {
     message: appendWarnings(`${parts.join(", ")}.`, warnings),
+    retry:
+      failedDrafts.length > 0
+        ? { failedDrafts, importedSoFar: imported, skippedCount, warnings }
+        : null,
     status: "notice",
-    tone: failed > 0 ? "error" : "info",
+    tone: failedDrafts.length > 0 ? "error" : "info",
+  };
+}
+
+function makeErrorNotice(
+  error: unknown,
+  fallback: string,
+  retry: DocumentImportRetryState | null,
+): CalendarIcsTransferNotice {
+  return {
+    message: error instanceof Error ? error.message : fallback,
+    retry,
+    status: "notice",
+    tone: "error",
   };
 }
 
@@ -63,7 +65,7 @@ async function runCalendarIcsExport(
   calendar: ReturnType<typeof useCalendarDocument>,
   fallbackTitle: string,
   logError: (message: string, error: unknown) => void,
-): Promise<NoticeResult> {
+): Promise<CalendarIcsTransferNotice> {
   try {
     const { warnings } = await exportCalendarToIcsFile(fileSaver, {
       calendarName: calendar.fields.calendarName || fallbackTitle,
@@ -75,6 +77,7 @@ async function runCalendarIcsExport(
     const summary = `Exported ${count} ${count === 1 ? "event" : "events"} to .ics.`;
     return {
       message: appendWarnings(summary, warnings),
+      retry: null,
       status: "notice",
       tone: "info",
     };
@@ -82,48 +85,18 @@ async function runCalendarIcsExport(
     logError("Failed to export calendar as .ics", error);
     return {
       message: "Could not export calendar. Please try again.",
+      retry: null,
       status: "notice",
       tone: "error",
     };
   }
 }
 
-function buildImportOutcome(params: {
-  readonly failedDrafts: ReadonlyArray<CalendarEventDraft>;
-  readonly imported: number;
-  readonly skippedCount: number;
-  readonly warnings: ReadonlyArray<string>;
-}): {
-  readonly nextRetry: DocumentImportRetryState | null;
-  readonly notice: NoticeResult;
-} {
-  return {
-    nextRetry:
-      params.failedDrafts.length > 0
-        ? {
-            failedDrafts: params.failedDrafts,
-            importedSoFar: params.imported,
-            skippedCount: params.skippedCount,
-            warnings: params.warnings,
-          }
-        : null,
-    notice: formatImportNotice(
-      params.imported,
-      params.skippedCount,
-      params.failedDrafts.length,
-      params.warnings,
-    ),
-  };
-}
-
 async function runCalendarIcsImport(
   file: File,
   calendar: ReturnType<typeof useCalendarDocument>,
   logError: (message: string, error: unknown) => void,
-): Promise<{
-  readonly nextRetry: DocumentImportRetryState | null;
-  readonly notice: NoticeResult;
-}> {
+): Promise<CalendarIcsTransferNotice> {
   try {
     const text = await readIcsFileText(file);
     const parsed = parseIcsCalendar(text, {
@@ -131,17 +104,15 @@ async function runCalendarIcsImport(
     });
     if (parsed.events.length === 0) {
       return {
-        nextRetry: null,
-        notice: {
-          message:
-            parsed.warnings[0] ?? "No importable events found in this file.",
-          status: "notice",
-          tone: "error",
-        },
+        message:
+          parsed.warnings[0] ?? "No importable events found in this file.",
+        retry: null,
+        status: "notice",
+        tone: "error",
       };
     }
     const { failedDrafts, imported } = await calendar.addEvents(parsed.events);
-    return buildImportOutcome({
+    return buildImportNotice({
       failedDrafts,
       imported,
       skippedCount: parsed.skippedCount,
@@ -149,17 +120,7 @@ async function runCalendarIcsImport(
     });
   } catch (error) {
     logError("Failed to import .ics calendar file", error);
-    return {
-      nextRetry: null,
-      notice: {
-        message:
-          error instanceof Error
-            ? error.message
-            : "Could not import calendar file.",
-        status: "notice",
-        tone: "error",
-      },
-    };
+    return makeErrorNotice(error, "Could not import calendar file.", null);
   }
 }
 
@@ -167,15 +128,12 @@ async function runCalendarIcsRetry(
   retry: DocumentImportRetryState,
   calendar: ReturnType<typeof useCalendarDocument>,
   logError: (message: string, error: unknown) => void,
-): Promise<{
-  readonly nextRetry: DocumentImportRetryState | null;
-  readonly notice: NoticeResult;
-}> {
+): Promise<CalendarIcsTransferNotice> {
   try {
     const { failedDrafts, imported } = await calendar.addEvents(
       retry.failedDrafts,
     );
-    return buildImportOutcome({
+    return buildImportNotice({
       failedDrafts,
       imported: retry.importedSoFar + imported,
       skippedCount: retry.skippedCount,
@@ -183,17 +141,7 @@ async function runCalendarIcsRetry(
     });
   } catch (error) {
     logError("Failed to retry .ics calendar import", error);
-    return {
-      nextRetry: retry,
-      notice: {
-        message:
-          error instanceof Error
-            ? error.message
-            : "Could not retry calendar import.",
-        status: "notice",
-        tone: "error",
-      },
-    };
+    return makeErrorNotice(error, "Could not retry calendar import.", retry);
   }
 }
 
@@ -203,11 +151,10 @@ export function useCalendarDocumentIcsTransfer(
 ) {
   const fileSaver = useFileSaver();
   const { logError } = useLog();
-  const [transfer, setTransfer] = useState<CalendarIcsTransferState>({
-    status: "idle",
-  });
-  const [pendingRetry, setPendingRetry] =
-    useState<DocumentImportRetryState | null>(null);
+  const [transfer, dispatch] = useReducer(
+    transitionCalendarIcsTransfer,
+    INITIAL_CALENDAR_ICS_TRANSFER_STATE,
+  );
   const opIdRef = useRef(0);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
@@ -220,23 +167,17 @@ export function useCalendarDocumentIcsTransfer(
 
   const runTransfer = useCallback(
     async (
-      status: "exporting" | "importing",
-      task: () => Promise<{
-        readonly nextRetry?: DocumentImportRetryState | null | undefined;
-        readonly notice: NoticeResult;
-      }>,
+      eventType: "start-export" | "start-import",
+      task: () => Promise<CalendarIcsTransferNotice>,
     ) => {
       if (busyRef.current) return;
       busyRef.current = true;
       const opId = ++opIdRef.current;
-      setTransfer({ opId, status });
+      dispatch({ opId, type: eventType });
       try {
-        const result = await task();
-        if (mountedRef.current && opIdRef.current === opId) {
-          setTransfer(result.notice);
-          if (result.nextRetry !== undefined) {
-            setPendingRetry(result.nextRetry);
-          }
+        const notice = await task();
+        if (mountedRef.current) {
+          dispatch({ notice, opId, type: "finish" });
         }
       } finally {
         busyRef.current = false;
@@ -247,33 +188,28 @@ export function useCalendarDocumentIcsTransfer(
 
   const exportIcs = useCallback(() => {
     if (!calendar.ready) return Promise.resolve();
-    return runTransfer("exporting", async () => ({
-      notice: await runCalendarIcsExport(
-        fileSaver,
-        calendar,
-        fallbackTitle,
-        logError,
-      ),
-    }));
+    return runTransfer("start-export", () =>
+      runCalendarIcsExport(fileSaver, calendar, fallbackTitle, logError),
+    );
   }, [calendar, fallbackTitle, fileSaver, logError, runTransfer]);
 
   const importIcsFile = useCallback(
     (file: File) => {
       if (!calendar.ready || !calendar.canWrite) return Promise.resolve();
-      setPendingRetry(null);
-      return runTransfer("importing", () =>
+      return runTransfer("start-import", () =>
         runCalendarIcsImport(file, calendar, logError),
       );
     },
     [calendar, logError, runTransfer],
   );
 
+  const pendingRetry = transfer.status === "notice" ? transfer.retry : null;
   const retryFailedImport = useCallback(() => {
     if (!calendar.ready || !calendar.canWrite || !pendingRetry) {
       return Promise.resolve();
     }
     const snapshot = pendingRetry;
-    return runTransfer("importing", () =>
+    return runTransfer("start-import", () =>
       runCalendarIcsRetry(snapshot, calendar, logError),
     );
   }, [calendar, logError, pendingRetry, runTransfer]);

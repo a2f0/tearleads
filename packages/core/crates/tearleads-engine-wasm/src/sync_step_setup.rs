@@ -68,6 +68,9 @@ impl WasmSyncRuntime {
         if let Some(prev) = self.executor.as_ref() {
             executor.carry_over_caches_from(prev);
         }
+        for (uid, &epoch) in &self.hinted_user_key_epochs {
+            executor.note_hinted_user_key_epoch(uid, epoch);
+        }
         if let Some((uid, primed)) = self.primed_bootstrap.take()
             && uid == executor.author().signer_user_id
         {
@@ -102,21 +105,7 @@ impl WasmSyncRuntime {
         // Without credentials, the lanes were parked.
         self.engine.request_container_restorations();
         self.engine.request_held_placements(&mut storage);
-        // Ensure sync pauses are loaded before declaring organization interest.
-        if !matches!(
-            self.engine.pause_read_state(),
-            tearleads_client::sync::pauses::OrganizationSyncPauseRead::Read
-        ) {
-            crate::sync_memberships::load_org_pauses_from_storage(&mut storage, &mut self.engine);
-        }
-        self.sync_declared_organization(
-            host,
-            (!org_id.is_empty()).then_some(org_id.as_str()),
-            effects,
-        );
-        if !org_id.is_empty() {
-            self.schedule_active_org_policy_warm(&org_id);
-        }
+        self.sync_active_org_interest_on_credentials(host, &mut storage, &org_id, effects);
         // Before any request: a name that waits to be sent is synced before the
         // connection is confirmed, and settles a role as well.
         self.note_claimed_roles(host);
@@ -163,6 +152,26 @@ impl WasmSyncRuntime {
         }
         self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
         self.engine.request_local_intents_replay();
+    }
+
+    fn sync_active_org_interest_on_credentials<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        storage: &mut HostStoragePort<'_, H>,
+        org_id: &str,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        // Ensure sync pauses are loaded before declaring organization interest.
+        if !matches!(
+            self.engine.pause_read_state(),
+            tearleads_client::sync::pauses::OrganizationSyncPauseRead::Read
+        ) {
+            crate::sync_memberships::load_org_pauses_from_storage(storage, &mut self.engine);
+        }
+        self.sync_declared_organization(host, (!org_id.is_empty()).then_some(org_id), effects);
+        if !org_id.is_empty() {
+            self.schedule_active_org_policy_warm(org_id);
+        }
     }
 
     fn settle_skipped_name_sync<H: EngineHostCallbacks>(

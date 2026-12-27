@@ -4,7 +4,6 @@ import {
   addMonthsClamped,
   isoWeekdayFromDate,
   parseIcsDateOrDateTime,
-  parsePositiveInt,
 } from "./calendarIcsDateTime";
 import { addDaysIso } from "./calendarRecurrence";
 
@@ -34,6 +33,23 @@ const UNSUPPORTED_RRULE_PARTS = [
   "BYYEARDAY",
 ] as const;
 const MAX_REPEAT_INTERVAL = 999;
+const MAX_RRULE_COUNT = 5000;
+
+function parseBoundedRruleInt(
+  raw: string | undefined,
+  max: number,
+  label: string,
+  warnings: string[],
+): number | null {
+  if (!raw || !/^\d+$/u.test(raw)) return null;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) return null;
+  if (parsed > max) {
+    warnings.push(`Clamped RRULE ${label}=${raw} to ${max}.`);
+    return max;
+  }
+  return parsed;
+}
 
 /**
  * Computes the N-th weekday occurrence in O(1) arithmetic (clamped to
@@ -264,7 +280,12 @@ function resolveRruleUntil(params: {
       warnings: params.warnings,
     });
   }
-  const count = parsePositiveInt(params.parts.get("COUNT"), 5000);
+  const count = parseBoundedRruleInt(
+    params.parts.get("COUNT"),
+    MAX_RRULE_COUNT,
+    "COUNT",
+    params.warnings,
+  );
   return count === null
     ? ""
     : computeUntilFromCount(
@@ -304,6 +325,25 @@ function isRedundantRrulePart(
   return false;
 }
 
+function warnOnClampedAnchorDate(
+  repeat: DocumentCalendarRecurrence,
+  startDate: string,
+  warnings: string[],
+): void {
+  if (repeat === "monthly") {
+    const startDay = Number(startDate.slice(8, 10));
+    if (startDay >= 29) {
+      warnings.push(
+        `Monthly recurrence starting on day ${startDay} will clamp to the last day of shorter months instead of skipping them.`,
+      );
+    }
+  } else if (repeat === "yearly" && startDate.slice(5, 10) === "02-29") {
+    warnings.push(
+      "Yearly recurrence starting on Feb 29 will clamp to Feb 28 in non-leap years instead of skipping them.",
+    );
+  }
+}
+
 export function parseIcsRrule(params: {
   readonly eventTimeZone: string;
   readonly rawRrule: string;
@@ -316,7 +356,12 @@ export function parseIcsRrule(params: {
   const warnings: string[] = [];
   const parts = parseRruleSegments(params.rawRrule);
   const rawInterval =
-    parsePositiveInt(parts.get("INTERVAL"), MAX_REPEAT_INTERVAL) ?? 1;
+    parseBoundedRruleInt(
+      parts.get("INTERVAL"),
+      MAX_REPEAT_INTERVAL,
+      "INTERVAL",
+      warnings,
+    ) ?? 1;
   const mapped = mapRruleFrequencyAndInterval({
     byDayRaw: parts.get("BYDAY"),
     freq: parts.get("FREQ")?.toUpperCase() ?? "",
@@ -328,14 +373,7 @@ export function parseIcsRrule(params: {
   if (!mapped) {
     return { repeat: "", repeatInterval: 1, repeatUntil: "", warnings };
   }
-  if (mapped.repeat === "monthly") {
-    const startDay = Number(params.startDate.slice(8, 10));
-    if (startDay >= 29) {
-      warnings.push(
-        `Monthly recurrence starting on day ${startDay} will clamp to the last day of shorter months instead of skipping them.`,
-      );
-    }
-  }
+  warnOnClampedAnchorDate(mapped.repeat, params.startDate, warnings);
   for (const unsupported of UNSUPPORTED_RRULE_PARTS) {
     if (
       parts.has(unsupported) &&

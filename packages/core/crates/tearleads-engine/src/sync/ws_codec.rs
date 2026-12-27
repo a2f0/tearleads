@@ -1,7 +1,6 @@
 //! Realtime WebSocket ticket minting/reuse (`POST /auth/ws-ticket`),
-//! `/events?ticket=...` URL construction, and strict codecs for
-//! `WsClientDeclaration` and `WsServerMessage` matching
-//! `packages/validators/src/realtime/*` and `packages/api-client/src/webSocketTickets.ts`.
+//! `/events?ticket=...` URL construction, and strict `WsClientDeclaration` /
+//! `WsServerMessage` codecs matching `packages/validators/src/realtime/*`.
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort};
@@ -9,7 +8,7 @@ use tearleads_client::ports::{ClockPort, HttpPort};
 use super::SyncError;
 use super::http::{SyncHttpClient, canonical_auth_origin};
 
-/// Server WebSocket ticket lifetime (`60_000` ms).
+/// Ticket lifetime and half-TTL reuse window (`60s` / `30s`).
 pub const WS_TICKET_TTL_MS: u64 = 60_000;
 /// Maximum login `wsTicket` reuse age (`30_000` ms = half TTL).
 pub const WS_TICKET_REUSE_WINDOW_MS: u64 = WS_TICKET_TTL_MS / 2;
@@ -369,6 +368,13 @@ pub enum WsServerMessage {
         user_id: String,
         /// Optional signing fingerprint.
         fingerprint: Option<String>,
+    },
+    /// Lossy untrusted wake-up hint that `user_id` opened a newer key epoch.
+    UserKeyEpochChanged {
+        /// User ID whose device chain opened a new key epoch.
+        user_id: String,
+        /// Unverified positive key epoch hint (never trusted without chain verification).
+        key_epoch: u32,
     },
 }
 

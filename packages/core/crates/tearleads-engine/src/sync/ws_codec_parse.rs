@@ -100,6 +100,15 @@ pub fn parse_ws_server_message(text: &str) -> Result<WsServerMessage, SyncError>
             user_id: req_str(obj, "userId")?.to_owned(),
             fingerprint: opt_str(obj, "fingerprint"),
         }),
+        "user_key_epoch_changed" => Ok(WsServerMessage::UserKeyEpochChanged {
+            user_id: req_str(obj, "userId")?.to_owned(),
+            key_epoch: obj
+                .get("keyEpoch")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|&ep| ep > 0)
+                .ok_or_else(|| SyncError::protocol("user_key_epoch_changed invalid keyEpoch"))?,
+        }),
         other => Err(SyncError::Protocol(format!(
             "unsupported WS server message type: {other}"
         ))),

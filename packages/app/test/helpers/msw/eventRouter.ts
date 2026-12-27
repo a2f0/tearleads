@@ -362,26 +362,30 @@ export function createMswEventRouter(
     }
   };
 
+  const matchesOrigin = (
+    identity: MswSocketIdentity | null,
+    origin: MswSocketIdentity | null,
+  ): boolean =>
+    origin !== null &&
+    identity !== null &&
+    identity.userId === origin.userId &&
+    identity.sessionId === origin.sessionId;
+
   const isAuthorSession = async (
     client: MswSocketClient,
     origin: MswSocketIdentity | null,
-  ): Promise<boolean> => {
-    if (!origin) return false;
-    const identity = await resolveClientIdentity(client);
-    return (
-      identity !== null &&
-      identity.userId === origin.userId &&
-      identity.sessionId === origin.sessionId
-    );
-  };
+  ): Promise<boolean> =>
+    origin !== null &&
+    matchesOrigin(await resolveClientIdentity(client), origin);
 
   const deliverSubtreeHint = async (
     event: Record<string, unknown>,
     origin: MswSocketIdentity | null,
   ): Promise<void> => {
     for (const [client, interest] of socketInterestByClient) {
-      const scoped = scopeMswSubtreeHint(event, interest);
-      if (!scoped || (await isAuthorSession(client, origin))) continue;
+      const identity = await resolveClientIdentity(client);
+      const scoped = scopeMswSubtreeHint(event, interest, identity?.userId);
+      if (!scoped || matchesOrigin(identity, origin)) continue;
       sendRawSocketEvent(client, JSON.stringify(scoped));
     }
   };

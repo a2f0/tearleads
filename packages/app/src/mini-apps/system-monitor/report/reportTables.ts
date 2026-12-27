@@ -99,7 +99,7 @@ const UUID_FRAGMENT =
   "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const CONTAINER_TARGET_FRAGMENT = `(?:containers=0|container=${UUID_FRAGMENT}|containers=\\d+ first=${UUID_FRAGMENT})`;
 const HINT_TYPE_FRAGMENT =
-  "document_update_created|document_mutation_created|container_mutation_created|container_children_changed|container_path_changed|user_registered";
+  "document_update_created|document_mutation_created|container_mutation_created|container_children_changed|container_path_changed|user_registered|user_key_epoch_changed";
 const CONNECTION_TRACE_FRAGMENT =
   "(?:connected|reconnected) containers=\\d+ generation=\\d+(?: refused=\\d+)?|" +
   "interest updated accepted=\\d+ total=\\d+(?: refused=\\d+)?|" +

@@ -482,3 +482,7 @@ mod runtime_tests;
 #[cfg(test)]
 #[path = "tests_shared_org_rotation_triggers.rs"]
 mod trigger_tests;
+
+#[cfg(test)]
+#[path = "tests_key_epoch_look_replay.rs"]
+mod key_epoch_look_replay_tests;

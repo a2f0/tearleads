@@ -7,6 +7,7 @@ import type {
 import { USER_DEVICE_CHAIN_PAGE_LIMIT } from "@tearleads/validators/util";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import type { TieSessionToDevice } from "../../middleware/sessionDevice";
+import { publishBestEffort } from "../../utils/publishBestEffort";
 import {
   runCommitUserDeviceStateWorkflow,
   type UserDeviceStateCommit,
@@ -17,7 +18,10 @@ import {
   loadUserDeviceKeys,
   userExists,
 } from "../../workflows/auth/userDevices/store";
-import { runStampMemberKeyEpochChangeWorkflow } from "../../workflows/organizations/memberKeyEpochChange";
+import {
+  resolveUserKeyEpochHintAudience,
+  runStampMemberKeyEpochChangeWorkflow,
+} from "../../workflows/organizations/memberKeyEpochChange";
 import type { ApiServiceRuntime } from "../runtime";
 import { isPairingDevice } from "./devicePairing";
 import { consumeFixedWindowQuota } from "./fixedWindowRateLimit";
@@ -102,18 +106,60 @@ export interface UserDeviceSessionStore {
 }
 
 /**
- * Tells the user's organizations that the user has a new key. The state is
- * stored by then, so a failure is reported and not answered: clients look for
- * newer member keys on their own as well.
+ * Tells the user's organizations and connected peers that the user has a new
+ * key. The state is stored by then, so failures are reported and not answered:
+ * clients look for newer member keys on their own as well.
  */
 async function announceNewUserKey(
   runtime: ApiServiceRuntime,
-  userId: string,
+  caller: UserDeviceStateCaller,
+  keyEpoch: number,
 ): Promise<void> {
   try {
-    await runStampMemberKeyEpochChangeWorkflow(runtime.db, userId);
+    await runStampMemberKeyEpochChangeWorkflow(runtime.db, caller.userId);
   } catch (error) {
     console.error("Failed to announce a member's new key epoch:", error);
+    reportBackgroundFailure(error);
+  }
+  try {
+    const audience = await resolveUserKeyEpochHintAudience(
+      runtime.db,
+      caller.userId,
+    );
+    if (
+      audience.recipientUserIds.length === 0 &&
+      audience.containerIds.length === 0
+    ) {
+      return;
+    }
+    await publishBestEffort(
+      runtime.eventPublisher.publish,
+      {
+        ...(audience.containerIds.length > 0
+          ? {
+              containerIds: [...audience.containerIds],
+              containerPaths: Object.fromEntries(
+                Object.entries(audience.containerPaths).map(([id, path]) => [
+                  id,
+                  [...path],
+                ]),
+              ),
+            }
+          : {}),
+        keyEpoch,
+        ...(caller.sessionId
+          ? { origin: { sessionId: caller.sessionId, userId: caller.userId } }
+          : {}),
+        ...(audience.recipientUserIds.length > 0
+          ? { recipientUserIds: [...audience.recipientUserIds] }
+          : {}),
+        type: "user_key_epoch_changed",
+        userId: caller.userId,
+      },
+      "user key-epoch change notification",
+    );
+  } catch (error) {
+    console.error("Failed to publish a user key-epoch realtime hint:", error);
     reportBackgroundFailure(error);
   }
 }
@@ -134,6 +180,7 @@ function endsWithRemoval(
 
 interface UserDeviceStateCaller {
   readonly sessionDeviceId: string | null;
+  readonly sessionId?: string | undefined;
   readonly sessionToken: string;
   readonly userId: string;
 }
@@ -178,8 +225,17 @@ export async function commitUserDeviceState(
   request: CommitUserDeviceStateRequest,
 ): Promise<CommitUserDeviceStateResponse> {
   await enforceCommitRateLimit(runtime, caller, request);
-  const { enrolledDevice, head, opensKeyEpoch, removedDeviceIds } =
-    await runCommitUserDeviceStateWorkflow(runtime.db, caller.userId, request);
+  const {
+    enrolledDevice,
+    head,
+    opensKeyEpoch,
+    removedDeviceIds,
+    userKeyEpoch,
+  } = await runCommitUserDeviceStateWorkflow(
+    runtime.db,
+    caller.userId,
+    request,
+  );
   await tieToEnrolledDevice(runtime, sessions, caller, enrolledDevice);
   if (removedDeviceIds.length > 0) {
     const removed = new Set(removedDeviceIds);
@@ -198,7 +254,7 @@ export async function commitUserDeviceState(
         ),
     );
   }
-  if (opensKeyEpoch) await announceNewUserKey(runtime, caller.userId);
+  if (opensKeyEpoch) await announceNewUserKey(runtime, caller, userKeyEpoch);
   return { head };
 }
 

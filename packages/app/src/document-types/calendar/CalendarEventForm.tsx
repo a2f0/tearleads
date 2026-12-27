@@ -1,5 +1,4 @@
 import {
-  CALENDAR_REPEAT_OPTIONS,
   type CalendarEventDraft,
   validateCalendarEventDraft,
 } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
@@ -7,19 +6,16 @@ import {
   addDaysIso,
   diffDaysIso,
 } from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
-import {
-  isDocumentCalendarRecurrence,
-  isValidIsoCalendarDate,
-} from "@tearleads/client-sdk";
+import { isValidIsoCalendarDate } from "@tearleads/client-sdk";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
   MiniAppCheckbox,
   MiniAppInput,
-  MiniAppSelect,
   MiniAppTextarea,
 } from "../../components/mini-app/MiniAppLayout";
+import { CalendarEventRepeatFields } from "./CalendarEventRepeatFields";
 
 function shiftEndDateForStartChange(
   draft: CalendarEventDraft,
@@ -153,94 +149,6 @@ function CalendarEventTimingFields(params: {
   );
 }
 
-function CalendarEventRepeatFields(params: {
-  disabled: boolean;
-  draft: CalendarEventDraft;
-  idPrefix: string;
-  onPatch: (patch: Partial<CalendarEventDraft>) => void;
-  onRepeatIntervalTextChange: (value: string) => void;
-  repeatIntervalText: string;
-}) {
-  const {
-    disabled,
-    draft,
-    idPrefix,
-    onPatch,
-    onRepeatIntervalTextChange,
-    repeatIntervalText,
-  } = params;
-  return (
-    <div className="calendar-event-form-row">
-      <label
-        className="calendar-event-form-field"
-        htmlFor={`${idPrefix}-repeat`}
-      >
-        <span>Repeat</span>
-        <MiniAppSelect
-          id={`${idPrefix}-repeat`}
-          disabled={disabled}
-          onChange={(event) => {
-            const { value } = event.target;
-            if (isDocumentCalendarRecurrence(value)) {
-              onPatch({
-                repeat: value,
-                repeatInterval: value === "" ? 1 : draft.repeatInterval,
-                repeatUntil: value === "" ? "" : draft.repeatUntil,
-              });
-              if (value === "") {
-                onRepeatIntervalTextChange("1");
-              }
-            }
-          }}
-          value={draft.repeat}
-        >
-          {CALENDAR_REPEAT_OPTIONS.map((option) => (
-            <option key={option.value || "none"} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </MiniAppSelect>
-      </label>
-      {draft.repeat !== "" ? (
-        <>
-          <label
-            className="calendar-event-form-field"
-            htmlFor={`${idPrefix}-repeat-interval`}
-          >
-            <span>Every</span>
-            <MiniAppInput
-              id={`${idPrefix}-repeat-interval`}
-              disabled={disabled}
-              inputMode="numeric"
-              max={999}
-              min={1}
-              onChange={(event) =>
-                onRepeatIntervalTextChange(event.target.value)
-              }
-              type="number"
-              value={repeatIntervalText}
-            />
-          </label>
-          <label
-            className="calendar-event-form-field"
-            htmlFor={`${idPrefix}-repeat-until`}
-          >
-            <span>Repeat Until</span>
-            <MiniAppInput
-              id={`${idPrefix}-repeat-until`}
-              disabled={disabled}
-              min={draft.startDate || undefined}
-              onChange={(event) => onPatch({ repeatUntil: event.target.value })}
-              type="date"
-              value={draft.repeatUntil}
-            />
-          </label>
-        </>
-      ) : null}
-    </div>
-  );
-}
-
 function CalendarEventDetailsFields(params: {
   disabled: boolean;
   draft: CalendarEventDraft;
@@ -350,6 +258,7 @@ function CalendarEventFormBody(params: {
   disabled: boolean;
   draft: CalendarEventDraft;
   headerSlot?: ReactNode;
+  hideRepeatFields: boolean;
   idPrefix: string;
   onPatch: (patch: Partial<CalendarEventDraft>) => void;
   onRepeatIntervalTextChange: (value: string) => void;
@@ -359,6 +268,7 @@ function CalendarEventFormBody(params: {
     disabled,
     draft,
     headerSlot,
+    hideRepeatFields,
     idPrefix,
     onPatch,
     onRepeatIntervalTextChange,
@@ -379,14 +289,16 @@ function CalendarEventFormBody(params: {
         idPrefix={idPrefix}
         onPatch={onPatch}
       />
-      <CalendarEventRepeatFields
-        disabled={disabled}
-        draft={draft}
-        idPrefix={idPrefix}
-        onPatch={onPatch}
-        onRepeatIntervalTextChange={onRepeatIntervalTextChange}
-        repeatIntervalText={repeatIntervalText}
-      />
+      {hideRepeatFields ? null : (
+        <CalendarEventRepeatFields
+          disabled={disabled}
+          draft={draft}
+          idPrefix={idPrefix}
+          onPatch={onPatch}
+          onRepeatIntervalTextChange={onRepeatIntervalTextChange}
+          repeatIntervalText={repeatIntervalText}
+        />
+      )}
       <CalendarEventDetailsFields
         disabled={disabled}
         draft={draft}
@@ -400,6 +312,7 @@ function CalendarEventFormBody(params: {
 export function CalendarEventForm(params: {
   disabled?: boolean | undefined;
   headerSlot?: ReactNode;
+  hideRepeatFields?: boolean | undefined;
   initialDraft: CalendarEventDraft;
   onCancel: () => void;
   onDelete?: (() => void) | undefined;
@@ -412,6 +325,7 @@ export function CalendarEventForm(params: {
   const {
     disabled = false,
     headerSlot,
+    hideRepeatFields = false,
     initialDraft,
     onCancel,
     onDelete,
@@ -472,6 +386,7 @@ export function CalendarEventForm(params: {
         disabled={controlsDisabled}
         draft={draft}
         headerSlot={headerSlot}
+        hideRepeatFields={hideRepeatFields}
         idPrefix={idPrefix}
         onPatch={patchDraft}
         onRepeatIntervalTextChange={(value) => {

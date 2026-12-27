@@ -154,6 +154,8 @@ pub struct RealtimeEffects {
     pub organization_read_model_revoked: StringSet,
     /// Matching `known_organizations_ack` for the currently declared organization.
     pub organization_ack: Option<OrganizationAckEffect>,
+    /// Untrusted `user_key_epoch_changed` hints (`user_id -> max hinted key_epoch`).
+    pub user_key_epochs: StringMap<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

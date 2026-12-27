@@ -175,6 +175,24 @@
   opacity: var(--opacity-muted);
 }
 
+.calendar-recurring-scope {
+  justify-self: start;
+  margin: 0;
+}
+
+.calendar-recurring-delete-choices {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.calendar-recurring-delete-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
 .calendar-sidebar-heading {
   font-size: var(--font-size-xs);
   font-weight: 700;
