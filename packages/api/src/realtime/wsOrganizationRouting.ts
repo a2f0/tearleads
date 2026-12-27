@@ -9,6 +9,8 @@ export type OrganizationInterestDeclaration = {
   readonly declarationId: string;
   readonly kind: "organization-replace";
   readonly organizationId: string | null;
+  /** The read-model cursor the declaring client last applied for this organization. */
+  readonly readModelCursor?: string | undefined;
 };
 
 export interface OrganizationReadModelAudience {

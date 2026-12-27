@@ -196,3 +196,38 @@ test("an acknowledgement without a usable memberships revision still parses, wit
     ).toBeUndefined();
   }
 });
+
+test("known_organizations_ack may carry readModelCursor and drops malformed values", () => {
+  const withCursor: WsServerMessage = {
+    authorized: true,
+    declarationId: "d-org-1",
+    organizationId: ORG,
+    readModelCursor: "eyJ2ZXJzaW9uIjo2fQ",
+    type: "known_organizations_ack",
+  };
+  expect(parseWsServerMessage(serializeWsServerMessage(withCursor))).toEqual(
+    withCursor,
+  );
+  const withoutCursor: WsServerMessage = {
+    authorized: true,
+    declarationId: "d-org-1",
+    organizationId: ORG,
+    type: "known_organizations_ack",
+  };
+  for (const frame of [
+    withoutCursor,
+    { ...withoutCursor, readModelCursor: "" },
+    { ...withoutCursor, readModelCursor: "not base64!" },
+    { ...withoutCursor, readModelCursor: "x".repeat(513) },
+    { ...withoutCursor, readModelCursor: 7 },
+    { ...withoutCursor, readModelCursor: null },
+  ]) {
+    const parsed = parseWsServerMessage(JSON.stringify(frame));
+    expect(parsed).toEqual(withoutCursor);
+    expect(
+      parsed?.type === "known_organizations_ack"
+        ? parsed.readModelCursor
+        : "wrong tag",
+    ).toBeUndefined();
+  }
+});

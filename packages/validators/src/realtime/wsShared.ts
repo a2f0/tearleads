@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OrganizationReadModelEncodedCursorSchema } from "../organizationReadModelCursor";
 
 export const MAX_WS_DECLARATION_ID_LENGTH = 128;
 
@@ -30,6 +31,15 @@ export const wsOrganizationMembershipsRevisionSchema = z
   .max(MAX_ORGANIZATION_MEMBERSHIPS_REVISION_LENGTH)
   .optional()
   .catch(undefined);
+
+/**
+ * Bound on an organization read-model cursor carried on `known_organizations`
+ * and its acknowledgement. A value outside the wire shape reads as absent on
+ * both sides instead of failing the frame, so the client falls back to reading
+ * the feed over HTTP.
+ */
+export const wsOrganizationReadModelCursorSchema =
+  OrganizationReadModelEncodedCursorSchema.optional().catch(undefined);
 
 export function parseWsJson<Schema extends z.ZodType>(
   schema: Schema,

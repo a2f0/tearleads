@@ -157,6 +157,7 @@ export const subsystems: readonly Subsystem[] = [
       `${api}/realtime/hintScoping.ts`,
       `${api}/realtime/movedContainerMemory.ts`,
       `${api}/realtime/organizationMembershipsRevision.ts`,
+      `${api}/realtime/organizationReadModelCursor.ts`,
       `${api}/realtime/wsConnection.ts`,
       `${api}/realtime/wsOrganizationRouting.ts`,
       `${api}/realtime/wsRouting.ts`,

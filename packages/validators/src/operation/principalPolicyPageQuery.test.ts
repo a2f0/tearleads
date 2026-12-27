@@ -53,4 +53,27 @@ test("a conditional read names a positive head version and an exact hash", () =>
       ifStateHash: "untrusted-head",
     }).success,
   ).toBe(false);
+  for (const [resume, expected] of [
+    [true, true],
+    [false, false],
+    ["true", true],
+    ["false", false],
+  ] as const) {
+    expect(
+      PrincipalPolicyPageQuerySchema.parse({
+        ifVersion: "3",
+        ifStateHash,
+        resume,
+      }),
+    ).toEqual({ ifVersion: 3, ifStateHash, resume: expected });
+  }
+  for (const resume of ["1", "0", "yes", 1, null]) {
+    expect(
+      PrincipalPolicyPageQuerySchema.safeParse({
+        ifVersion: 3,
+        ifStateHash,
+        resume,
+      }).success,
+    ).toBe(false);
+  }
 });
