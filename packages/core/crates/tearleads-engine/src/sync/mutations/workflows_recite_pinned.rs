@@ -1,11 +1,12 @@
-//! Locally pinned descendant re-citation helpers shared by move, revoke,
-//! share, group rematerialization, synchronous ancestor repair, and resumable
-//! `RepairDocumentAncestorsStep`.
+//! Locally pinned descendant re-citation helpers shared by move, revoke, share,
+//! group rematerialization, synchronous ancestor repair, and `RepairDocumentAncestorsStep`.
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
-use tearleads_client::repos::containers::list_all_containers;
+use tearleads_client::repos::containers::{
+    has_unsynced_container_structural_intent, list_all_containers,
+};
 use tearleads_client::repos::verified_manifests::list_object_manifest_bundles;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, compare_canonical_strings};
@@ -27,8 +28,7 @@ use super::workflows_move_recite::{
     commit_best_effort_recite_ack, is_ignorable_recite_http_error, plan_best_effort_recite,
 };
 
-/// Returns the deduplicated container IDs mutated by a rotation ack (primary +
-/// carried descendant rekeys) in commit order.
+/// Deduplicated container IDs mutated by `ack` (primary + carried rekeys) in commit order.
 #[must_use]
 pub fn rotation_changed_ids(ack: &ContainerRotationAck) -> Vec<String> {
     let mut ids = Vec::with_capacity(1 + ack.carried_rekeys.len());
@@ -64,18 +64,21 @@ fn load_pinned_container_bundle<S: StoragePort + ?Sized>(
     complete_served_access_manifest_bundle(&raw).map(Some)
 }
 
+fn bundle_state_str<'a>(bundle: &'a Value, field: &str) -> Option<&'a str> {
+    bundle.get("state")?.get(field)?.as_str()
+}
+
 fn leaf_already_cites_ancestors(path_bundles: &[Value]) -> bool {
-    let Some((leaf, ancestors)) = path_bundles.split_last() else {
+    let (Some((leaf, ancestors)), Some(parent)) = (
+        path_bundles.split_last(),
+        path_bundles
+            .len()
+            .checked_sub(2)
+            .and_then(|i| path_bundles.get(i)),
+    ) else {
         return false;
     };
-    let Some(parent) = ancestors.last() else {
-        return false;
-    };
-    let signed_parent = leaf
-        .pointer("/state/parentContainerId")
-        .and_then(Value::as_str);
-    let actual_parent = parent.pointer("/state/containerId").and_then(Value::as_str);
-    if signed_parent != actual_parent {
+    if bundle_state_str(leaf, "parentContainerId") != bundle_state_str(parent, "containerId") {
         return false;
     }
     let Some(deps) = leaf
@@ -157,39 +160,39 @@ pub(in crate::sync) fn build_pinned_descendant_recite_projection<S: StoragePort 
     cid: &str,
     path_ids: &[String],
 ) -> Result<Option<Value>, SyncError> {
-    let mut path_bundles = Vec::with_capacity(path_ids.len());
+    let mut path_bundles: Vec<Value> = Vec::with_capacity(path_ids.len());
     for node_id in path_ids {
         let Some(bundle) = load_pinned_container_bundle(storage, organization_id, node_id)? else {
             return Ok(None);
         };
+        let expected_parent = path_bundles
+            .last()
+            .and_then(|p| bundle_state_str(p, "containerId"));
+        if bundle_state_str(&bundle, "parentContainerId") != expected_parent
+            && has_unsynced_container_structural_intent(storage, node_id)?
+        {
+            return Ok(None);
+        }
         path_bundles.push(bundle);
     }
-    if leaf_already_cites_ancestors(&path_bundles) {
-        return Ok(None);
-    }
-    let container_keks: Vec<Value> = path_bundles
-        .iter()
-        .filter_map(|bundle| {
-            let key_epoch_id = bundle
-                .get("state")
-                .and_then(|s| s.get("containerKeyEpochId"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())?;
-            Some(crate::json_obj! {
-                "containerKeyEpoch": 1,
-                "containerKeyEpochId": key_epoch_id,
+    if !leaf_already_cites_ancestors(&path_bundles) {
+        let container_keks: Vec<Value> = path_bundles
+            .iter()
+            .filter_map(|b| {
+                let id = bundle_state_str(b, "containerKeyEpochId").filter(|s| !s.is_empty())?;
+                Some(crate::json_obj! { "containerKeyEpoch": 1, "containerKeyEpochId": id })
             })
-        })
-        .collect();
-    if container_keks.len() != path_bundles.len() {
-        return Ok(None);
+            .collect();
+        if container_keks.len() == path_bundles.len() {
+            return Ok(Some(crate::json_obj! {
+                "containerId": cid,
+                "organizationId": organization_id,
+                "path": path_bundles,
+                "containerKeks": container_keks,
+            }));
+        }
     }
-    Ok(Some(crate::json_obj! {
-        "containerId": cid,
-        "organizationId": organization_id,
-        "path": path_bundles,
-        "containerKeks": container_keks,
-    }))
+    Ok(None)
 }
 
 /// Best-effort recitation of locally pinned descendants under `ancestor_ids`

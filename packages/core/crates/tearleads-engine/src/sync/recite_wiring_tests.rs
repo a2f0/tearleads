@@ -45,7 +45,8 @@ use super::people_with_newer_keys::RESERVED_WORKFLOW_STEPS_AFTER_REPAIR;
 use super::projections_wire::HeldProjectionCitations;
 use super::recite_test_fixtures::{
     BudgetedHttp, StaleTreeFixture, assert_denied_leaf_recited_sib, handle_deny_leaf_tree_http,
-    handle_tree_http, leaf_bundle, recite_ack_for, seed_pinned_projection,
+    handle_leaf_rekey_error_tree_http, handle_tree_http, leaf_bundle, recite_ack_for,
+    seed_pinned_projection,
 };
 use super::step_repair_stale_tests::lane_of;
 
@@ -128,7 +129,7 @@ fn prepare_move_replay(
     (intent, exec)
 }
 
-fn run_move_replay_with_descendant(forge_recite: bool) {
+fn run_move_replay_with_descendant(forge_recite: bool, queue_nested_move: bool) {
     let mut world = World::up_to_date();
     let parent = &world.other.writer_projection;
     let next = folder_in(&mut TestRng(71), parent, "ctr-next", &world.alice);
@@ -142,6 +143,25 @@ fn run_move_replay_with_descendant(forge_recite: bool) {
     seed_pinned_projection(&mut world.db, "org-1", &grandchild);
 
     let (intent, mut exec) = prepare_move_replay(&mut world, 73);
+    if queue_nested_move {
+        // Sorts before `ctr-grandchild`: its local `parent_id` moves to `ctr-child` while
+        // its signed parent stays `ctr-other`, so naive reciting would record a false incident.
+        let moving = folder_in(
+            &mut TestRng(78),
+            &world.other.writer_projection,
+            "ctr-aaa-moving",
+            &world.alice,
+        );
+        seed_pinned_projection(&mut world.db, "org-1", &moving);
+        queue_move_container(
+            &mut world.db,
+            &mut TestRng(79),
+            "ctr-aaa-moving",
+            "ctr-child",
+            NOW,
+        )
+        .unwrap();
+    }
     exec.prime_verified_container_projection("ctr-grandchild".to_owned(), grandchild.clone());
 
     let child_proj = world.child_current.clone();
@@ -200,17 +220,26 @@ fn run_move_replay_with_descendant(forge_recite: bool) {
             exec.cached_verified_container_projection("ctr-grandchild")
                 .is_none()
         );
+        assert_eq!(
+            list_security_incidents(&mut world.db, 10).unwrap(),
+            Vec::new()
+        );
     }
 }
 
 #[test]
 fn move_replay_recites_pinned_descendant_and_evicts_cached_projection() {
-    run_move_replay_with_descendant(false);
+    run_move_replay_with_descendant(false, false);
+}
+
+#[test]
+fn move_replay_skips_descendant_with_queued_local_move_and_recites_sibling() {
+    run_move_replay_with_descendant(false, true);
 }
 
 #[test]
 fn move_replay_isolates_forged_recite_ack_and_records_incident() {
-    run_move_replay_with_descendant(true);
+    run_move_replay_with_descendant(true, false);
 }
 
 #[test]
@@ -451,4 +480,19 @@ fn ancestor_repair_error_path_respects_reserved_workflow_step_budget() {
         "expected inaccessible leaf error, got {err:?}"
     );
     assert_eq!(state.into_inner().4, ["rekey:ctr-child", "deny:ctr-leaf"]);
+}
+
+#[test]
+fn ancestor_repair_skips_recite_when_deeper_level_returns_500() {
+    let mut fx = StaleTreeFixture::new();
+    let state = fx.state_cell();
+    let mut http = DynamicMockHttp::new(|req| {
+        handle_leaf_rekey_error_tree_http(&state, 500, "err500", "internal", req)
+    });
+    let err = run_denied_leaf_wrap(&mut fx, &mut http);
+    assert!(
+        matches!(err, SyncError::HttpStatus(ref http) if http.status == 500),
+        "expected HTTP 500 error, got {err:?}"
+    );
+    assert_eq!(state.into_inner().4, ["rekey:ctr-child", "err500:ctr-leaf"]);
 }

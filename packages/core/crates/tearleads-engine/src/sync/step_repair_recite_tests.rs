@@ -17,6 +17,7 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
+use crate::editing::move_container as queue_move_container;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_stale_projection_helpers::{NOW, folder_in};
 use crate::sync_container_test_helpers::{
@@ -29,13 +30,15 @@ use super::SyncError;
 use super::mutations::{
     MAX_RECITES_PER_PASS, derive_container_manifest_from_state, rebase_container_writer_projection,
 };
-use super::people_with_newer_keys::SpentOnKeys;
+use super::people_with_newer_keys::{RESERVED_WORKFLOW_STEPS_AFTER_REPAIR, SpentOnKeys};
 use super::projections_wire::HeldProjectionCitations;
 use super::recite_test_fixtures::{
-    StaleTreeFixture, assert_denied_leaf_recited_sib, handle_leaf_rekey_error_tree_http,
-    handle_tree_http, leaf_bundle, recite_ack_for, seed_pinned_projection,
+    BudgetedHttp, StaleTreeFixture, assert_denied_leaf_recited_sib,
+    handle_leaf_rekey_error_tree_http, handle_tree_http, leaf_bundle, recite_ack_for,
+    seed_pinned_projection,
 };
 use super::step_http::run_step_machine_blocking;
+use super::step_recipient_refresh::MutationPorts;
 use super::step_repair::{AfterRecite, RepairDocumentAncestorsStep, RepairPhase};
 use super::step_repair_recite::ReciteDescendantsStep;
 
@@ -288,6 +291,7 @@ fn run_step_repair_leaf_error(
     status: u16,
     tag: &str,
     code: &str,
+    expected_sib_epoch: i64,
 ) -> (SyncError, super::recite_test_fixtures::TreeHttpState) {
     let mut fx = StaleTreeFixture::new();
     let mut exec = fx.alice_lane();
@@ -301,19 +305,19 @@ fn run_step_repair_leaf_error(
     let cp = get_access_manifest_checkpoint(&mut fx.world.db, "container", "org-1", "ctr-sib")
         .unwrap()
         .unwrap();
-    assert_eq!(cp.epoch, 2);
+    assert_eq!(cp.epoch, expected_sib_epoch);
     (err, state)
 }
 
 #[test]
 fn step_repair_recites_committed_ancestor_when_deeper_level_is_inaccessible() {
-    let (err, state) = run_step_repair_leaf_error(403, "deny", "forbidden");
+    let (err, state) = run_step_repair_leaf_error(403, "deny", "forbidden", 2);
     assert_denied_leaf_recited_sib(&err, state);
 }
 
 #[test]
 fn step_repair_recites_committed_ancestor_when_deeper_level_conflicts_409() {
-    let (err, state) = run_step_repair_leaf_error(409, "conflict", "head_mismatch");
+    let (err, state) = run_step_repair_leaf_error(409, "conflict", "head_mismatch", 2);
     assert!(
         matches!(err, SyncError::HttpStatus(ref http) if http.status == 409),
         "expected HTTP 409 conflict error, got {err:?}"
@@ -321,6 +325,88 @@ fn step_repair_recites_committed_ancestor_when_deeper_level_conflicts_409() {
     assert_eq!(
         state.into_inner().4,
         ["rekey:ctr-child", "conflict:ctr-leaf", "recite:ctr-sib"]
+    );
+}
+
+#[test]
+fn step_repair_skips_recite_when_deeper_level_returns_500() {
+    let (err, state) = run_step_repair_leaf_error(500, "err500", "internal", 1);
+    assert!(
+        matches!(err, SyncError::HttpStatus(ref http) if http.status == 500),
+        "expected HTTP 500 error, got {err:?}"
+    );
+    assert_eq!(state.into_inner().4, ["rekey:ctr-child", "err500:ctr-leaf"]);
+}
+
+#[test]
+fn step_repair_skips_descendant_with_queued_local_move_and_recites_siblings() {
+    let mut fx = StaleTreeFixture::new();
+    let moving_orig = folder_in(
+        &mut TestRng(94),
+        &fx.world.child_current,
+        "ctr-aaa-moving",
+        &fx.world.alice,
+    );
+    let moving = rebase_container_writer_projection(&moving_orig, &fx.mid_stale).unwrap();
+    seed_pinned_projection(&mut fx.world.db, "org-1", &moving);
+    queue_move_container(
+        &mut fx.world.db,
+        &mut TestRng(95),
+        "ctr-aaa-moving",
+        "ctr-leaf",
+        NOW,
+    )
+    .unwrap();
+    let mut exec = fx.alice_lane();
+    let state = fx.state_cell();
+    let mut http = DynamicMockHttp::new(|req| handle_tree_http(&state, false, req));
+    let mut step =
+        RepairDocumentAncestorsStep::of_folder("ctr-leaf".to_owned(), fx.leaf_stale.clone());
+    let _ = run_step_with_http(&mut fx, &mut exec, &mut http, &mut step).unwrap();
+    assert_eq!(
+        state.into_inner().4,
+        [
+            "rekey:ctr-child",
+            "rekey:ctr-leaf",
+            "recite:ctr-sib",
+            "recite:ctr-sub"
+        ]
+    );
+    assert_eq!(
+        list_security_incidents(&mut fx.world.db, 10).unwrap(),
+        Vec::new()
+    );
+}
+
+#[test]
+fn folder_for_wrapping_syncs_step_spent_with_tape_budget_floor() {
+    let mut fx = StaleTreeFixture::new();
+    let mut exec = fx.alice_lane();
+    let state = fx.state_cell();
+    // 5 repair steps (query+rekey child, refresh leaf, rekey leaf, refresh leaf) + 1 recite = 6;
+    // leaving `RESERVED_WORKFLOW_STEPS_AFTER_REPAIR` stops before the second recite (`ctr-sub`).
+    let mut http = BudgetedHttp {
+        max_steps: 6 + RESERVED_WORKFLOW_STEPS_AFTER_REPAIR,
+        inner: DynamicMockHttp::new(|req| handle_tree_http(&state, false, req)),
+    };
+    let clock = FixedClock(5_000);
+    let mut client = authed_mock_client(&mut http, &clock);
+    let (mut rng, mut held) = (SplitMixRng(0xF01D), HeldProjectionCitations::default());
+    let mut ports = MutationPorts {
+        exec: &mut exec,
+        storage: &mut fx.world.db,
+        client: &mut client,
+        crypto: &PureRustBulkCrypto,
+        rng: &mut rng,
+        held: &mut held,
+    };
+    let _ = ports
+        .folder_for_wrapping(fx.leaf_stale.clone(), NOW)
+        .unwrap();
+    assert_eq!(http.inner.requests.len(), 6);
+    assert_eq!(
+        state.into_inner().4,
+        ["rekey:ctr-child", "rekey:ctr-leaf", "recite:ctr-sib"]
     );
 }
 

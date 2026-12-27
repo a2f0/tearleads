@@ -94,9 +94,10 @@ these lineage floors while keeping consistent historical snapshots valid.
 
 ## Held descendant re-citation
 
-Container mutation workflows (share, revoke, rekey, and move) and atomic
-group-policy rematerializations schedule a best-effort descendant re-cite
-after exact acknowledgement. `container.recite` changes only the
+Container mutation workflows (share, revoke, rekey, and move), ancestor KEK
+repairs, and atomic group-policy rematerializations run a bounded best-effort
+descendant re-cite pass after exact acknowledgement, isolating failures so the
+committed mutation still stands. `container.recite` changes only the
 access-manifest head: grants, parent pins, key epochs, keyrings, and wraps stay
 unchanged, and the API checks current paths and principal policies under the
 mutation locks requiring admin authority.
@@ -120,7 +121,7 @@ concurrent revocations cannot turn stale evidence into a locally accepted head.
 | Held verified policies per executor | `512` | Bounds local policy cache used by re-citation planning |
 | Re-citation admission cap | Prior container epoch `< 512` (cannot reset via rekey; not history compaction) | Leaves at least 512 ordinary same-key mutations before the 1,024 write-history bound; SDK skips signing and API rejects independently |
 | Same-KEK write-history walk bound | `1,024` manifests/container ([`MAX_SAME_EPOCH_MANIFEST_HISTORY`](../../packages/api/src/access/shared/internal/containerManifestBindingHistory.ts), constant-size SQL rows + one overflow sentinel + duplicate-hash check) | Document and blob writes walk each ancestor's same-KEK manifest history to validate key bindings (covering ordinary grant, move, and recite events alike); [fails closed](../glossary/access.md#fail-closed) and requires a rekey beyond the bound (starting a new same-KEK run without compacting the writer-projection chain). Persisted histories above the bound are refused, and bounds tests cover refusal and post-rekey recovery; see [limits-hard.md](../limits-hard.md#container-keying). |
-| Background pass concurrency & pacing | One pass per executor (connection-wide one-active-pass guard); max `8` attempts, `250 ms` gap | Advisory SDK pacing, not an API rate limit (server rate limiting is not provided; see [open bounds](../limits-soft.md#open-bounds)); never fetches subtrees/policies, never retries, and never delays the original mutation |
+| Pass bounds & isolation | Max `8` attempts per pass, capped by the workflow's remaining HTTP step budget (reserving headroom for follow-up steps) | Advisory engine bound, not an API rate limit (server rate limiting is not provided; see [open bounds](../limits-soft.md#open-bounds)); never fetches subtrees/policies, never retries, skips containers with unsynced local create/move intents, and isolates recite failures via savepoint rollback and security-incident logging so committed mutations are never undone |
 
 ### Write Amplification And Cursor Scope
 
