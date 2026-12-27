@@ -159,22 +159,22 @@ test("partitionE2eShards balances durations, isolates cross-browser specs, and t
   expect(shards[2]?.files).toContain("cross.spec.ts");
 });
 
-test("live app-web E2E specs partition cleanly across 4 shards and match Playwright's filter exactly", () => {
+test("live app-web E2E specs partition cleanly across 6 shards and match Playwright's filter exactly", () => {
   const specs = listAllSpecs(packageRoot);
   const timings = loadE2eTimings(packageRoot);
   expect(specs.length).toBeGreaterThan(0);
   expect(Object.keys(timings).length).toBeGreaterThan(0);
 
-  const shards = partitionE2eShards({ specs, timings, total: 4 });
+  const shards = partitionE2eShards({ specs, timings, total: 6 });
   const assigned = shards.flatMap((shard) => [...shard.files]);
   expect(new Set(assigned).size).toBe(assigned.length);
   expect(assigned.toSorted()).toEqual(specs.map((s) => s.file).toSorted());
 
-  // Only shard 4/4 needs Firefox and WebKit; shards 1-3 remain Chromium-only.
-  expect(shardBrowsers(shards[0]?.projects ?? new Set())).toEqual(["chromium"]);
-  expect(shardBrowsers(shards[1]?.projects ?? new Set())).toEqual(["chromium"]);
-  expect(shardBrowsers(shards[2]?.projects ?? new Set())).toEqual(["chromium"]);
-  expect(shardBrowsers(shards[3]?.projects ?? new Set())).toEqual([
+  // Only shard 6/6 needs Firefox and WebKit; shards 1-5 remain Chromium-only.
+  for (const shard of shards.slice(0, 5)) {
+    expect(shardBrowsers(shard.projects)).toEqual(["chromium"]);
+  }
+  expect(shardBrowsers(shards[5]?.projects ?? new Set())).toEqual([
     "chromium",
     "firefox",
     "webkit",
@@ -184,13 +184,13 @@ test("live app-web E2E specs partition cleanly across 4 shards and match Playwri
   const maxSpecMs = Math.max(
     ...specs.map((spec) => timings[spec.file] ?? 15_000),
   );
-  const chromiumShardMs = shards.slice(0, 3).map((shard) => shard.estimatedMs);
+  const chromiumShardMs = shards.slice(0, 5).map((shard) => shard.estimatedMs);
   expect(
     Math.max(...chromiumShardMs) - Math.min(...chromiumShardMs),
   ).toBeLessThanOrEqual(maxSpecMs);
   const allShardMs = shards.map((shard) => shard.estimatedMs);
   expect(Math.max(...allShardMs) - Math.min(...allShardMs)).toBeLessThanOrEqual(
-    50_000 + maxSpecMs,
+    90_000 + maxSpecMs,
   );
 
   // Confirm every shard's anchored regex list matches the exact same files in Playwright.
