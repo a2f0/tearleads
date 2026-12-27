@@ -17,9 +17,14 @@ reads the history of one principal. The caller names the
 runs the same read in one call.
 
 - A read starts at the first
-  [page](../../principals/principal-history-transport.md). One that stops early
-  leaves nothing of the history behind, and the next one starts again at the
-  first page.
+  [page](../../principals/principal-history-transport.md), or continues
+  incrementally from `afterVersion = prefix.version` when a cryptographically
+  verified format-v2 prefix in `principal_history_prefixes` matches the local
+  checkpoint and its Merkle frontier recomputes the stored root
+  ([`policy_history_resume.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_resume.rs)).
+  Any corrupt, incomplete, or legacy format-v1 prefix falls back cleanly to a
+  full walk from version 1 (`afterVersion = 0`). One that stops early leaves
+  nothing of the history behind.
 - Each page is checked before the next one is asked for: the signatures, the
   right of each signer to sign, the link to the version before, and the local
   [checkpoint](../../glossary/sync.md#checkpoint)
@@ -63,14 +68,18 @@ only for what the device does not hold.
 
 After the last page,
 [`policy_history_persist.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs)
-saves everything in one transaction: the signed entries, the nodes of their
-index, the head with the root of the index, the checkpoint, the current policy
-with its earlier states, and the identities of signers that were new to the
-device. A checkpoint never goes back, and another state at the same version is
-refused.
+saves everything in one transaction: the newly appended signed entries, the
+delta Merkle nodes of their index, the head with the root and resumable frontier
+of the index, the checkpoint, the current policy with its earlier states, any
+verified organization directory payload ciphertext in
+`organization_policy_directories`, and the identities of signers that were new
+to the device. A checkpoint never goes back, and another state at the same
+version is refused.
 
-`principal_history_prefixes.progress` holds the version and the root of the
-index. It is no point to go on from.
+`principal_history_prefixes.progress` (format version 2) stores the verified
+version, head hash, index root, last leaf hash, resumable Merkle frontier, and
+latest external authority so later walks append only states after the verified
+prefix (`PrincipalRecoveryReuse.tla`).
 
 ## Using a saved history again
 

@@ -187,7 +187,10 @@ impl WasmSyncRuntime {
             self.driver.drain_deadline_ms(now_ms),
             self.unused_files_wakeup_ms(now_ms),
         );
-        let names = self.group_names_wakeup_ms().filter(|&t| keep(t));
+        let names = min_opt_u64(
+            self.group_names_wakeup_ms().filter(|&t| keep(t)),
+            self.org_policy_warm_wakeup_ms().filter(|&t| keep(t)),
+        );
         // One that is due waits for the work in flight, and starts with its answer.
         let session_user = self.engine.session().map(|s| s.user_id.as_str());
         let acknowledged = self.is_realtime_acknowledged();

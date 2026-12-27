@@ -55,6 +55,7 @@ impl SimWebSocketPort {
         {
             sess.connected = false;
             sess.declared_containers.clear();
+            sess.declared_organization = None;
             sess.outbound_frames.clear();
             sess.withheld_acks.clear();
             sess.observed_client_frames.clear();
@@ -212,6 +213,33 @@ impl SimServer {
         }
     }
 
+    /// Sends an `organization_read_model_changed` hint to every connected
+    /// device currently declaring `organization_id`.
+    pub fn hint_org_read_model_changed(&mut self, organization_id: &str) {
+        let Some(cursor) = self
+            .org_read_models
+            .get(organization_id)
+            .map(crate::server_org_read_model::SimOrgReadModel::cursor)
+        else {
+            return;
+        };
+        let hint = json!({
+            "type": "organization_read_model_changed",
+            "organizationId": organization_id,
+            "cursor": cursor,
+        })
+        .to_string();
+        for (device_id, session) in &mut self.ws_sessions {
+            if !session.connected
+                || self.faults.lost_hint_devices.contains(device_id)
+                || session.declared_organization.as_deref() != Some(organization_id)
+            {
+                continue;
+            }
+            session.outbound_frames.push_back(hint.clone());
+        }
+    }
+
     /// Applies one client declaration and queues its acknowledgement.
     ///
     /// An acknowledgement names only containers the server holds. Like the
@@ -242,13 +270,37 @@ impl SimServer {
                 }
                 json!({ "type": "known_containers_ack", "containerIds": container_ids })
             }
-            "known_organizations" => json!({
-                "type": "known_organizations_ack",
-                "organizationId": declared_ids(&frame, "organizationIds").first(),
-                "authorized": true,
-            }),
+            "known_organizations" => {
+                let requested_org = declared_ids(&frame, "organizationIds").into_iter().next();
+                let user_id = session.user_id.clone();
+                let authorized = match requested_org.as_deref() {
+                    None => true,
+                    Some(org_id) => self.has_active_org_membership(&user_id, org_id),
+                };
+                let declared_org = authorized.then(|| requested_org.clone()).flatten();
+                let read_model_cursor = (authorized
+                    && frame.get("readModelCursor").is_some_and(Value::is_string))
+                .then_some(declared_org.as_deref())
+                .flatten()
+                .and_then(|org_id| self.org_read_models.get(org_id))
+                .map(crate::server_org_read_model::SimOrgReadModel::cursor);
+                let session = self.ws_sessions.entry(device_id.to_owned()).or_default();
+                session.declared_organization = declared_org;
+                let mut obj = json!({
+                    "type": "known_organizations_ack",
+                    "organizationId": requested_org,
+                    "authorized": authorized,
+                });
+                if let Some(cursor) = read_model_cursor
+                    && let Some(map) = obj.as_object_mut()
+                {
+                    map.insert("readModelCursor".to_owned(), Value::String(cursor));
+                }
+                obj
+            }
             _ => return,
         };
+        let session = self.ws_sessions.entry(device_id.to_owned()).or_default();
         let revision = (kind == "known_containers"
             && frame
                 .get("organizationMembershipsRevision")
@@ -269,6 +321,7 @@ impl SimServer {
                 json!(revision),
             );
         }
+        let session = self.ws_sessions.entry(device_id.to_owned()).or_default();
         if self.faults.withheld_ack_devices.contains(device_id) {
             session.withheld_acks.push_back(ack.to_string());
         } else {

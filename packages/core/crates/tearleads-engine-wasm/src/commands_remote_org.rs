@@ -77,7 +77,7 @@ impl WasmSyncRuntime {
             now_ms,
             &mut effects,
         )?;
-        self.sync_declared_organization(Some(organization_id), &mut effects);
+        self.sync_declared_organization(host, Some(organization_id), &mut effects);
         Ok(effects)
     }
 
@@ -181,6 +181,7 @@ impl WasmSyncRuntime {
                 push_invalidation_effect(effects, invalidate);
                 if !invalidate.is_empty() {
                     self.plan_organization_checks(host);
+                    self.schedule_active_org_policy_warm(&st.organization_id);
                     self.note_shared_org_rotation_wanted(Some(st.organization_id), host.now_ms());
                 }
                 if is_bg { None } else { Some(result) }

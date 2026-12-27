@@ -14,6 +14,40 @@ use super::org_read_model::{OrgReadModelSnapshot, ParsedOrgReadModelPage};
 use super::org_read_model_parse::parse_org_read_model_page;
 use crate::sync::SyncError;
 
+/// Applies a founding full read-model snapshot returned alongside a
+/// provisioning response (`POST /auth/register` or `POST /organizations`),
+/// priming local SQLite and `applied_cursor` so bootstrap requires zero extra
+/// `GET /organizations/:id/read-model` calls. Returns `Ok(true)` when applied,
+/// or `Ok(false)` when absent/malformed or not a complete snapshot.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] on checkpoint rollback/equivocation or
+/// [`SyncError::Repo`] on unexpected storage failure.
+pub fn apply_provisioned_read_model_snapshot<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    requester_user_id: &str,
+    snapshot_json: &Value,
+    now_iso: &str,
+) -> Result<bool, SyncError> {
+    let Ok(page) = parse_org_read_model_page(snapshot_json, organization_id) else {
+        return Ok(false);
+    };
+    if page.mode != OrgReadModelMode::Snapshot || page.has_more {
+        return Ok(false);
+    }
+    let apply_input = match build_apply_input(storage, &page, requester_user_id, None, now_iso) {
+        Ok(input) => input,
+        Err(SyncError::Protocol(_)) => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    let outcome = apply_org_read_model_response(storage, &apply_input)?;
+    Ok(matches!(
+        outcome,
+        ApplyOrgReadModelOutcome::Applied | ApplyOrgReadModelOutcome::AlreadyApplied
+    ))
+}
+
 /// Applies a single committed read-model delta returned alongside a mutation
 /// response when the caller held `requested_cursor`. Returns `Ok(Some(snapshot))`
 /// when applied cleanly, or `Ok(None)` if the local cursor moved or the delta
@@ -230,4 +264,158 @@ pub(super) fn build_apply_input<S: StoragePort + ?Sized>(
         deleted_group_ids: page.deleted_group_ids.clone(),
         grants: page.grants.clone(),
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use tearleads_client::repos::checkpoints::{
+        advance_principal_policy_checkpoint, pin_principal_policy_owner,
+    };
+    use tearleads_client::schema::ensure_all_client_tables;
+    use tearleads_sqlite::NativeSqliteConnection;
+
+    use super::*;
+
+    fn sample_snapshot(org_id: &str, user_id: &str, org_hash: &str) -> Value {
+        let admin_id = "33333333-3333-4333-8333-333333333333";
+        let member_id = "44444444-4444-4444-8444-444444444444";
+        let g_hash = "b".repeat(64);
+        let kf = "c".repeat(64);
+        let now = "2026-04-01T00:00:00.000Z";
+        serde_json::json!({
+            "version": 6,
+            "organizationId": org_id,
+            "mode": "snapshot",
+            "hasMore": false,
+            "nextCursor": "cursor-v1",
+            "currentUser": { "isOrgAdmin": true },
+            "lanes": {
+                "directory": {
+                    "organizationId": org_id,
+                    "profileDocumentId": Value::Null,
+                    "users": [{
+                        "userId": user_id,
+                        "signingKeyFingerprint": kf,
+                        "encapsulationKeyFingerprint": kf,
+                        "isPersonalOrganizationOwner": true,
+                        "createdAt": now,
+                        "status": "active",
+                        "profileDocumentId": Value::Null,
+                        "joinedAt": now,
+                        "updatedAt": now,
+                        "disabledAt": Value::Null,
+                        "disabledByUserId": Value::Null,
+                        "leaveRequest": Value::Null,
+                        "twoFactorRequired": false,
+                        "userKeyEpoch": 1,
+                    }],
+                },
+                "groups": {
+                    "organizationId": org_id,
+                    "memberGroupId": member_id,
+                    "groups": [
+                        {
+                            "organizationId": org_id,
+                            "groupId": admin_id,
+                            "createdAt": now,
+                            "isBuiltin": true,
+                            "currentState": {
+                                "stateHash": g_hash, "version": 1, "keyEpoch": 1,
+                                "keyFingerprint": kf, "memberCount": 1,
+                            },
+                        },
+                        {
+                            "organizationId": org_id,
+                            "groupId": member_id,
+                            "createdAt": now,
+                            "isBuiltin": true,
+                            "currentState": {
+                                "stateHash": g_hash, "version": 1, "keyEpoch": 1,
+                                "keyFingerprint": kf, "memberCount": 1,
+                            },
+                        },
+                    ],
+                },
+                "groupMemberships": {
+                    "organizationId": org_id,
+                    "groups": [
+                        {
+                            "groupId": admin_id,
+                            "stateHash": g_hash,
+                            "members": [{ "userId": user_id, "role": "admin" }],
+                        },
+                        {
+                            "groupId": member_id,
+                            "stateHash": g_hash,
+                            "members": [{ "userId": user_id, "role": "admin" }],
+                        },
+                    ],
+                    "deletedGroupIds": [],
+                },
+                "grants": { "organizationId": org_id, "grants": [] },
+                "organizationPolicy": {
+                    "organizationId": org_id,
+                    "currentState": {
+                        "stateHash": org_hash, "version": 1, "keyEpoch": 1,
+                        "keyFingerprint": kf, "memberCount": 1,
+                    },
+                },
+            },
+        })
+    }
+
+    #[test]
+    fn apply_provisioned_read_model_snapshot_persists_valid_and_rejects_delta_or_equivocation() {
+        let mut db = NativeSqliteConnection::open_memory().unwrap();
+        ensure_all_client_tables(&mut db, 1_765_000_000_000).unwrap();
+        let org_id = "11111111-1111-4111-8111-111111111111";
+        let user_id = "22222222-2222-4222-8222-222222222222";
+        let now = "2026-04-01T00:00:00.000Z";
+        let hash_a = "a".repeat(64);
+        let hash_e = "e".repeat(64);
+
+        // Malformed or delta payload is ignored gracefully.
+        let delta = serde_json::json!({
+            "version": 6, "organizationId": org_id, "mode": "delta",
+            "hasMore": false, "nextCursor": "c", "currentUser": { "isOrgAdmin": true },
+            "lanes": {},
+        });
+        assert!(
+            !apply_provisioned_read_model_snapshot(&mut db, org_id, user_id, &delta, now).unwrap()
+        );
+        assert!(
+            !apply_provisioned_read_model_snapshot(&mut db, org_id, user_id, &Value::Null, now)
+                .unwrap()
+        );
+
+        // Valid snapshot persists cursor and read-model state.
+        let snap = sample_snapshot(org_id, user_id, &hash_a);
+        assert!(
+            apply_provisioned_read_model_snapshot(&mut db, org_id, user_id, &snap, now).unwrap()
+        );
+        let state = load_org_read_model_state(&mut db, org_id).unwrap().unwrap();
+        assert_eq!(state.cursor, "cursor-v1");
+        assert_eq!(state.organization_state_hash, hash_a);
+
+        // Equivocation against pinned checkpoint fails closed with SyncError::Keying.
+        let _ = pin_principal_policy_owner(&mut db, "organization", org_id, org_id).unwrap();
+        let _ = advance_principal_policy_checkpoint(
+            &mut db,
+            "organization",
+            org_id,
+            org_id,
+            1,
+            &hash_a,
+            now,
+        )
+        .unwrap();
+        let bad_snap = sample_snapshot(org_id, user_id, &hash_e);
+        let err = apply_provisioned_read_model_snapshot(&mut db, org_id, user_id, &bad_snap, now)
+            .unwrap_err();
+        assert!(
+            matches!(err, SyncError::Keying(_)),
+            "expected keying refusal, got {err:?}"
+        );
+    }
 }

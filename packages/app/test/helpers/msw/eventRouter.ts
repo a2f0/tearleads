@@ -3,6 +3,7 @@ import { isUuidV4String } from "@tearleads/validators/util";
 import {
   evictMswContainerInterests,
   readMswDeclaredMembershipsRevision,
+  readMswDeclaredOrganizationReadModelCursor,
 } from "./containerInterest";
 import {
   clearMswServerEventDropRules,
@@ -144,6 +145,9 @@ export function createMswEventRouter(
     // async signed-access workflow and its cancellation/race guards.
     containerPath?: (containerId: string) => readonly string[] | null;
     readOrganizationMembershipsRevision?: (userId: string) => Promise<string>;
+    readOrganizationReadModelCursor?: (
+      organizationId: string,
+    ) => Promise<string | undefined>;
     resolveTicketIdentity?: (
       ticket: string,
     ) => Promise<MswSocketIdentity | null>;
@@ -209,6 +213,31 @@ export function createMswEventRouter(
       const organizationId = organizationIds[0] ?? null;
       organizationInterestByClient.set(client, organizationId);
       absentOrganizationAudienceByClient.set(client, new Set());
+      // As in production, install the declaration before reading the current
+      // cursor so every commit after the read routes to this socket.
+      const readingCursor = readMswDeclaredOrganizationReadModelCursor(
+        message,
+        organizationId,
+        options.readOrganizationReadModelCursor,
+      );
+      if (readingCursor) {
+        void readingCursor.then((readModelCursor) => {
+          if (
+            !socketInterestByClient.has(client) ||
+            organizationInterestByClient.get(client) !== organizationId
+          ) {
+            return;
+          }
+          sendSocketEvent(client, {
+            type: "known_organizations_ack",
+            authorized: true,
+            declarationId,
+            organizationId,
+            ...(readModelCursor ? { readModelCursor } : {}),
+          });
+        });
+        return;
+      }
       // The proxied HTTP read-model route remains the authorization authority
       // in app tests. This transport twin acknowledges only after installing
       // the declaration, preserving the production catch-up/routing order.

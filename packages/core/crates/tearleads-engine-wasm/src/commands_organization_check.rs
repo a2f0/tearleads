@@ -25,6 +25,7 @@ use crate::remote_tape::{
 };
 use crate::sync_effects::StepHttpPort;
 use crate::sync_group_names::{NamesPass, WantedGroupNames};
+use crate::sync_org_policy_warm::{ActiveOrgPolicyWarmer, PolicyWarmOutcome};
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// What is checked about an organization.
@@ -34,6 +35,8 @@ pub(crate) enum OrganizationCheck {
     LeaveRequests,
     /// What its custom groups are called, in the pass with this number.
     GroupNames { pass: u64 },
+    /// Low-priority background warming of the active organization's policy history.
+    OrgPolicyWarm { pass: u64 },
 }
 
 impl OrganizationCheck {
@@ -41,7 +44,7 @@ impl OrganizationCheck {
     const fn operation(self) -> &'static str {
         match self {
             Self::LeaveRequests => "organization.leave_request.verify",
-            Self::GroupNames { .. } => "principal.policy.recover",
+            Self::GroupNames { .. } | Self::OrgPolicyWarm { .. } => "principal.policy.recover",
         }
     }
 
@@ -50,6 +53,7 @@ impl OrganizationCheck {
         match self {
             Self::LeaveRequests => "checkLeaveRequests",
             Self::GroupNames { .. } => "readGroupNames",
+            Self::OrgPolicyWarm { .. } => "warmOrgPolicyHistory",
         }
     }
 }
@@ -63,6 +67,8 @@ pub(crate) struct OrganizationChecks {
     pub(crate) leave_trust_epoch: Option<u64>,
     /// Organizations whose group names the host shows.
     pub(crate) group_names: WantedGroupNames,
+    /// Active-organization low-priority background policy warmer.
+    pub(crate) org_policy_warm: ActiveOrgPolicyWarmer,
 }
 
 impl OrganizationChecks {
@@ -71,6 +77,7 @@ impl OrganizationChecks {
         self.leave_requests.clear();
         self.leave_trust_epoch = None;
         self.group_names.clear();
+        self.org_policy_warm.clear();
     }
 }
 
@@ -83,6 +90,8 @@ pub(crate) struct CheckReport {
     pub(crate) refusals: Vec<(String, SyncError)>,
     /// The pass over the group names, if that was the check.
     pub(crate) names: Option<NamesPass>,
+    /// The background policy warm pass outcome, if that was the check.
+    pub(crate) warm: Option<PolicyWarmOutcome>,
 }
 
 /// The HTTP client of a run.
@@ -159,9 +168,18 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         if self.session_user_id() != st.run.session_user_id {
-            if let OrganizationCheck::GroupNames { pass } = st.run.check {
-                let organization_id = &st.run.organization_id;
-                self.checks.group_names.interrupt(organization_id, pass);
+            match st.run.check {
+                OrganizationCheck::GroupNames { pass } => {
+                    self.checks
+                        .group_names
+                        .interrupt(&st.run.organization_id, pass);
+                }
+                OrganizationCheck::OrgPolicyWarm { pass } => {
+                    self.checks
+                        .org_policy_warm
+                        .interrupt(&st.run.organization_id, pass);
+                }
+                OrganizationCheck::LeaveRequests => {}
             }
             return;
         }
@@ -189,6 +207,11 @@ impl WasmSyncRuntime {
                 let organization_id = &run.organization_id;
                 self.checks.group_names.interrupt(organization_id, pass);
             }
+            OrganizationCheck::OrgPolicyWarm { pass } => {
+                self.checks
+                    .org_policy_warm
+                    .interrupt(&run.organization_id, pass);
+            }
         }
     }
 
@@ -208,6 +231,7 @@ impl WasmSyncRuntime {
                 self.check_again(run);
             } else {
                 self.finish_names(&run, None, host.now_ms());
+                self.finish_warm(&run, Some(&PolicyWarmOutcome::Retry), host.now_ms());
             }
             return;
         }
@@ -242,6 +266,9 @@ impl WasmSyncRuntime {
                     OrganizationCheck::GroupNames { .. } => {
                         self.read_names(&mut storage, client, run)
                     }
+                    OrganizationCheck::OrgPolicyWarm { .. } => {
+                        self.run_org_policy_warm(&mut storage, client, run)
+                    }
                 })
                 .unwrap_or_else(|err| CheckReport {
                     refusals: vec![(run.organization_id.clone(), err)],
@@ -259,7 +286,10 @@ impl WasmSyncRuntime {
             }
             // By another operation, which may have verified something newer than these answers.
             let is_overtaken = self.trust_epoch() != run.asked_at_epoch;
-            if report.names.as_ref().is_some_and(NamesPass::kept_policies) {
+            if report.names.as_ref().is_some_and(NamesPass::kept_policies)
+                || (matches!(run.check, OrganizationCheck::OrgPolicyWarm { .. })
+                    && report.settled > 0)
+            {
                 self.note_trust_commit();
                 if !is_overtaken {
                     run.asked_at_epoch = self.trust_epoch();
@@ -282,6 +312,7 @@ impl WasmSyncRuntime {
                 self.record_check_refusal(&mut storage, run, object_id, err, effects);
             }
             self.finish_names(run, report.names.as_ref(), host.now_ms());
+            self.finish_warm(run, report.warm.as_ref(), host.now_ms());
             return None;
         }
     }
@@ -316,6 +347,29 @@ impl WasmSyncRuntime {
         if let OrganizationCheck::GroupNames { pass } = run.check {
             let names = &mut self.checks.group_names;
             names.finish(&run.organization_id, pass, found, now_ms);
+        }
+    }
+
+    fn finish_warm(
+        &mut self,
+        run: &OrganizationCheckRun,
+        outcome: Option<&PolicyWarmOutcome>,
+        now_ms: u64,
+    ) {
+        if let OrganizationCheck::OrgPolicyWarm { pass } = run.check {
+            let effective = outcome.cloned().unwrap_or(PolicyWarmOutcome::Retry);
+            self.checks
+                .org_policy_warm
+                .finish(&run.organization_id, pass, &effective, now_ms);
+            if matches!(
+                effective,
+                PolicyWarmOutcome::Settled {
+                    want_group_names: true,
+                    ..
+                }
+            ) {
+                self.checks.group_names.want(&run.organization_id);
+            }
         }
     }
 

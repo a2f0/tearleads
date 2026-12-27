@@ -10,6 +10,10 @@ use crate::error::SimError;
 use crate::request_log::RequestBudget;
 
 const DOCUMENT_PULLS: &str = "POST /documents/pulls/query";
+const ORG_READ_MODEL: &str = "GET /organizations/:organizationId/read-model";
+const ORG_POLICY: &str = "GET /principals/organization/:organizationId/policy";
+const ORG_POLICY_HISTORY: &str = "GET /organizations/:organizationId/policy-history";
+const PRINCIPAL_HISTORY: &str = "GET /principals/history";
 const STAGE: &str = "POST /blobs/stages/multipart";
 const STORE_PART: &str = "PUT /object-store/stage/:stageId/:partNumber";
 const BIND: &str = "POST /blobs/:blobId/attachment-bindings";
@@ -34,7 +38,12 @@ fn a_recovered_device_reads_notes_and_files() -> Result<(), SimError> {
         .exactly(DOCUMENT_PULLS, 2)
         .exactly(FILE_LISTING, 1)
         .exactly(LOCATE, 1)
-        .exactly(DOWNLOAD, 1);
+        .exactly(DOWNLOAD, 1)
+        // Background active-organization read-model & policy warm (#3424).
+        .exactly(ORG_READ_MODEL, 1)
+        .exactly(ORG_POLICY, 1)
+        .exactly(ORG_POLICY_HISTORY, 1)
+        .exactly(PRINCIPAL_HISTORY, 2);
     app.expect_requests(
         "restore the identity on a phone",
         &[(LAPTOP, RequestBudget::none()), (PHONE, restored)],

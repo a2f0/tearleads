@@ -12,13 +12,13 @@ use super::SyncError;
 use super::http::SyncHttpClient;
 use super::realtime_hints::apply_server_hint_message;
 pub use super::realtime_interest::{
-    AnnouncedOrganization, InterestContainerNode, RealtimeConnectionState, RealtimeEffects,
-    RealtimeOutcomeKind, select_declared_root_ids,
+    AnnouncedOrganization, InterestContainerNode, OrganizationAckEffect, RealtimeConnectionState,
+    RealtimeEffects, RealtimeOutcomeKind, select_declared_root_ids,
 };
 use super::realtime_interest::{
     ContainerDeclKind, OrganizationInterest, PendingDeclarations, ReconnectCrawlTracker,
-    compute_interest_diff, encode_org_decl, parse_ws_text_frame, reconnect_backoff_delay_ms,
-    state_pending_attempts, state_pending_connect_attempt,
+    compute_interest_diff, parse_ws_text_frame, reconnect_backoff_delay_ms, state_pending_attempts,
+    state_pending_connect_attempt,
 };
 use super::ws_codec::{
     MAX_WS_MEMBERSHIPS_REVISION_LEN, WsServerMessage, build_events_ws_url, resolve_ws_ticket,
@@ -34,7 +34,8 @@ pub struct RealtimeController {
     pub(super) declared_containers: StringSet,
     pub(super) pending_acks: PendingDeclarations,
     pub(super) organization: OrganizationInterest,
-    desired_organization_id: Option<String>,
+    pub(super) desired_organization_id: Option<String>,
+    pub(super) desired_organization_cursor: Option<String>,
     pub(super) applied_memberships_revision: Option<String>,
     next_attempt_id: u64,
     next_declaration_seq: u64,
@@ -63,6 +64,7 @@ impl RealtimeController {
             pending_acks: PendingDeclarations::default(),
             organization: OrganizationInterest::Undeclared,
             desired_organization_id: None,
+            desired_organization_cursor: None,
             applied_memberships_revision: None,
             next_attempt_id: 1,
             next_declaration_seq: 1,
@@ -238,7 +240,8 @@ impl RealtimeController {
         if let Some(org_id) = self.desired_organization_id.clone()
             && self.organization.organization_id() != Some(org_id.as_str())
         {
-            let _ = self.declare_organization(ws, Some(&org_id))?;
+            let cursor = self.desired_organization_cursor.clone();
+            let _ = self.declare_organization_with_cursor(ws, Some(&org_id), cursor.as_deref())?;
         }
         Ok(())
     }
@@ -300,14 +303,7 @@ impl RealtimeController {
         ws: &mut W,
         organization_id: Option<&str>,
     ) -> Result<Option<String>, SyncError> {
-        if ws.state() != WebSocketState::Open {
-            return Ok(None);
-        }
-        let decl_id = self.alloc_declaration_id("org-interest");
-        let frame = encode_org_decl(&decl_id, organization_id)?;
-        ws.send(WebSocketFrame::Text(frame))?;
-        self.organization = OrganizationInterest::declared(organization_id, &decl_id);
-        Ok(Some(decl_id))
+        self.declare_organization_with_cursor(ws, organization_id, None)
     }
 
     /// Updates the desired organization read-model subscription and immediately
@@ -321,13 +317,7 @@ impl RealtimeController {
         ws: &mut W,
         organization_id: Option<&str>,
     ) -> Result<Option<String>, SyncError> {
-        self.desired_organization_id = organization_id.map(str::to_owned);
-        if ws.state() != WebSocketState::Open
-            || self.organization.organization_id() == organization_id
-        {
-            return Ok(None);
-        }
-        self.declare_organization(ws, organization_id)
+        self.set_desired_organization_with_cursor(ws, organization_id, None)
     }
 
     /// Processes one incoming WebSocket frame, failing closed on malformed/binary frames.
@@ -369,7 +359,7 @@ impl RealtimeController {
             effects.outcome = RealtimeOutcomeKind::DroppedMalformed;
             return Ok(effects);
         };
-        self.note_organization(&msg);
+        effects.organization_ack = self.note_organization(&msg);
         match msg {
             WsServerMessage::KnownContainersAck {
                 container_ids,
@@ -457,6 +447,7 @@ impl RealtimeController {
         self.declared_containers.clear();
         self.pending_acks.clear();
         self.organization = OrganizationInterest::Undeclared;
+        self.desired_organization_cursor = None;
         self.applied_memberships_revision = None;
         let _ = self.record_catch_up_event(&CatchUpEvent::Stopped);
         self.reconnect.on_stop();

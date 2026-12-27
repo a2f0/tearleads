@@ -72,6 +72,7 @@ impl WasmSyncRuntime {
             let mut storage = HostStoragePort::new(host);
             load_org_pauses_from_storage(&mut storage, &mut self.engine);
         }
+        self.reconcile_declared_organization(host, effects);
         if self.admits_background(BackgroundPass::Other, None, now_ms) {
             self.start_background_pass(host, sync_deps, now_ms, effects);
         } else if self.admits_background(BackgroundPass::Discovery, None, now_ms) {
@@ -119,6 +120,7 @@ impl WasmSyncRuntime {
         if idle(self) {
             self.try_start_quiet_shared_org_rotation(host, now_ms, effects);
         }
+        self.start_due_org_policy_warm(host, now_ms, effects);
     }
 
     /// Starts the next hinted read-model pass, leaving an organization that a
@@ -140,6 +142,9 @@ impl WasmSyncRuntime {
         };
         while let Some(org_id) = next_org(self) {
             let expected_cursor = self.pending_org_read_model_syncs.remove(&org_id).flatten();
+            if self.engine.is_organization_sync_blocked(&org_id) {
+                continue;
+            }
             if let (Some(cursor), Some(uid)) = (
                 expected_cursor.as_deref(),
                 self.engine.session().map(|s| s.user_id.as_str()),

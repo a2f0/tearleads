@@ -413,6 +413,7 @@ where
             profile_docs: &profile_docs,
             committed_update_ids: &committed_set,
             commit_lsn: None,
+            read_model: response.raw.get("readModel"),
             now_iso: input.now_iso,
             adopt_local_tree: false,
         },

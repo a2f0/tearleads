@@ -76,14 +76,21 @@ shows the history-unavailable view. Older-page failures remain explicit for
 retry; integrity and storage failures still reject the details load.
 
 Organization history selects the same 32-entry windows and compares each
-directory payload with the hash in the signed entry of its version.
-Roster-scoped public sources recover only the required group citations,
-including deleted groups. Each API page rechecks live roster access. One
-verified display page per organization is cached in memory; the UI retains older
-rows only as requested. The 32-entry bound limits directory versions, not the
-number of groups cited by each directory. Evidence bytes and public recovery
-work also grow with distinct cited groups; the HTTP fixture exercises both one
-and eight ordinary groups.
+directory payload with the hash in the signed entry of its version, persisting
+verified directory ciphertexts in `organization_policy_directories` (always
+re-hashed against the signed `payloadCiphertextHash` before reuse). For the
+active, unpaused organization, a low-priority background warmer
+([`sync_org_policy_warm.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_org_policy_warm.rs))
+checks local warmth with zero HTTP once realtime is acknowledged and sync is
+quiet, warming only the latest display window and unread custom group names
+when missing; foreign organizations and older `beforeVersion` pages remain
+strictly on-demand. Roster-scoped public sources recover only the required
+group citations, including deleted groups. Each API page rechecks live roster
+access. One verified display page per organization is cached in memory; the UI
+retains older rows only as requested. The 32-entry bound limits directory
+versions, not the number of groups cited by each directory. Evidence bytes and
+public recovery work also grow with distinct cited groups; the HTTP fixture
+exercises both one and eight ordinary groups.
 
 ## Stale heads and document purge
 

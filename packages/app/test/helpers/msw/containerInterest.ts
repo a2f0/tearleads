@@ -1,3 +1,4 @@
+import { OrganizationReadModelEncodedCursorSchema } from "@tearleads/validators/organizationReadModelCursor";
 import { MAX_ORGANIZATION_MEMBERSHIPS_REVISION_LENGTH } from "@tearleads/validators/realtime";
 
 /** Match production's single resync frame per socket and changed dependency. */
@@ -43,5 +44,31 @@ export function readMswDeclaredMembershipsRevision(
   }
   return identity
     .then((socketUser) => (socketUser ? read(socketUser.userId) : null))
+    .catch(() => null);
+}
+
+/**
+ * The cursor production's hub would put on the acknowledgement of an
+ * authorized `known_organizations` declaration that named the cursor its
+ * client holds. False when the declaration does not ask; null when the read
+ * yields nothing, as a failed or empty read does in production.
+ */
+export function readMswDeclaredOrganizationReadModelCursor(
+  message: Record<string, unknown>,
+  organizationId: string | null,
+  read: ((organizationId: string) => Promise<string | undefined>) | undefined,
+): Promise<string | null> | false {
+  const declared = Reflect.get(message, "readModelCursor");
+  if (
+    !read ||
+    !organizationId ||
+    Reflect.get(message, "type") !== "known_organizations" ||
+    typeof Reflect.get(message, "declarationId") !== "string" ||
+    !OrganizationReadModelEncodedCursorSchema.safeParse(declared).success
+  ) {
+    return false;
+  }
+  return read(organizationId)
+    .then((cursor) => cursor ?? null)
     .catch(() => null);
 }

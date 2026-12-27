@@ -1,12 +1,6 @@
 //! Co-located browser Dedicated Worker WASM runtime over `tearleads-engine`,
-//! `tearleads-client`, and `tearleads-core`.
-//!
-//! Runs full 90-table SQLite migrations, Loro CRDT document editing, all 26
-//! document projectors, single-savepoint SQLite materialization, FTS5 hybrid
-//! search, calendar queries, and verified `.tbu` v19 backup/restore
-//! synchronously in-thread over the Dedicated Worker's co-located
-//! `sqlite3.wasm` (`opfs-sahpool`) handle and blob store with zero per-statement
-//! `postMessage`, zero `TransactionLease`, and zero `wasm-bindgen`.
+//! `tearleads-client`, and `tearleads-core` (SQLite migrations, Loro CRDT
+//! editing, document projections, FTS5 search, backups, and sync runtime).
 
 mod backup_stream_ops;
 mod backup_stream_store;
@@ -177,6 +171,8 @@ mod sync_intent_roots;
 mod sync_intent_select;
 mod sync_lanes;
 mod sync_memberships;
+mod sync_org_policy_warm;
+mod sync_org_realtime;
 mod sync_parent_lane_finish;
 mod sync_realtime;
 mod sync_refused_moves;

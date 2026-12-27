@@ -26,10 +26,12 @@ use super::policy_history_org::{
     parse_organization_policy_history_page,
 };
 use super::policy_history_page::{PageGroups, PageWindow, encode_unavailable};
+pub use super::policy_history_page_held::is_org_policy_window_warm;
 use super::policy_history_page_held::{
     entries_of, held_history, held_index_entries, needed_group_heads,
+    persist_verified_organization_directories,
 };
-use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
+pub use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::verified_read::{
@@ -193,7 +195,9 @@ impl PolicyHistoryPageReadStep {
             &window.head.state_hash,
             Some(window.before_version),
         )?;
-        let directories = window.bind_directories(&page)?;
+        let (directories, verified_payloads) =
+            window.bind_directory_payloads(&page.organization_payloads)?;
+        persist_verified_organization_directories(storage, &verified_payloads);
         let mut reads = GroupReads {
             window,
             groups: PageGroups {

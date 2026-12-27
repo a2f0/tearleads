@@ -14,7 +14,7 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands_organization_check::OrganizationChecks;
 use crate::enrollment_retry::EnrollmentRetry;
-use crate::host_bridge::EngineHostCallbacks;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::personal_org_rotation_retry::{PersonalOrgRotationEvent, PersonalOrgRotationRetry};
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
@@ -268,20 +268,63 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    pub(crate) fn sync_declared_organization(
+    pub(crate) fn sync_declared_organization<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
         organization_id: Option<&str>,
         effects: &mut Vec<HostEffect>,
     ) {
+        let effective_org = organization_id
+            .filter(|id| !id.is_empty() && !self.engine.is_organization_sync_blocked(id));
+        let cursor = effective_org.and_then(|org_id| {
+            let uid = self.engine.session().map(|s| s.user_id.as_str())?;
+            let mut storage = HostStoragePort::new(host);
+            tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor(
+                &mut storage,
+                org_id,
+                uid,
+            )
+            .ok()
+            .flatten()
+        });
         let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
         let _ = self
             .engine
             .realtime_mut()
-            .set_desired_organization(&mut ws, organization_id);
+            .set_desired_organization_with_cursor(&mut ws, effective_org, cursor.as_deref());
         let (ws_state, ws_effects) = ws.into_parts();
         self.driver
             .transition(DriverEvent::WsStateChanged(ws_state), effects);
         effects.extend(ws_effects);
+    }
+
+    /// Reconciles the WebSocket `known_organizations` declaration with current
+    /// organization sync pauses: drops a paused declaration and restores the
+    /// active organization's declaration once unpaused.
+    pub(crate) fn reconcile_declared_organization<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let desired = self
+            .engine
+            .realtime()
+            .desired_organization_id()
+            .map(str::to_owned);
+        if let Some(ref org_id) = desired
+            && self.engine.is_organization_sync_blocked(org_id)
+        {
+            let _ = self.pending_org_read_model_syncs.remove(org_id);
+            self.checks.org_policy_warm.clear_org(org_id);
+            self.sync_declared_organization(host, None, effects);
+            return;
+        }
+        if desired.is_none()
+            && let Some(active) = self.active_organization_id().map(str::to_owned)
+            && !self.engine.is_organization_sync_blocked(&active)
+        {
+            self.sync_declared_organization(host, Some(&active), effects);
+        }
     }
 
     pub(crate) fn on_timer<H: EngineHostCallbacks>(

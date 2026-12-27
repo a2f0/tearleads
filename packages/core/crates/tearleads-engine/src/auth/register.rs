@@ -194,6 +194,7 @@ where
             profile_docs: &profile_docs,
             committed_update_ids: &committed_set,
             commit_lsn: parsed.commit_lsn.as_deref(),
+            read_model: resp.get("readModel"),
             now_iso: input.now_iso,
         },
     )?;

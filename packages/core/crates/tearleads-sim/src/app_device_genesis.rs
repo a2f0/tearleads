@@ -10,10 +10,12 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use crate::app_device::AppUser;
 use crate::error::SimError;
 use crate::server_http::SIM_API_ORIGIN;
+use crate::server_org_read_model::SimOrgReadModel;
 
 /// Commits genesis (v1) of `user`'s device chain and records the founding
-/// device's self-pin, checkpoint, and `Enrolled` row in `db`, mirroring
-/// production `POST /auth/register`.
+/// device's self-pin, checkpoint, `Enrolled` row, founding principal policies,
+/// and v6 organization read-model snapshot in `db`, mirroring production
+/// `POST /auth/register`.
 pub(crate) fn register_genesis_device<S, H, K, R>(
     db: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -21,7 +23,7 @@ pub(crate) fn register_genesis_device<S, H, K, R>(
     user: &AppUser,
     device_name: &str,
     now_iso: &str,
-) -> Result<(), SimError>
+) -> Result<SimOrgReadModel, SimError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -46,5 +48,15 @@ where
         &genesis,
         now_iso,
     )?;
-    Ok(())
+    let org_model = SimOrgReadModel::build_founding(
+        rng,
+        &user.user_id,
+        &user.organization_id,
+        &user.root_keys,
+        &genesis.bundle.state_hash,
+        &genesis.epoch1_secret,
+        now_iso,
+    )?;
+    org_model.persist_in_db(db)?;
+    Ok(org_model)
 }

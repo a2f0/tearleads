@@ -210,12 +210,13 @@ pub(crate) const OBJECT_STORE: &str = "/object-store";
 
 /// Paths that hold IDs. A segment that starts with a colon stands for any one
 /// segment, and every other path is its own route.
-const ROUTES: [&str; 28] = [
+const ROUTES: [&str; 29] = [
     "/auth/user-identity/:userId",
     "/auth/device-states/:userId",
     "/organizations/:organizationId/groups",
     "/organizations/:organizationId/groups/:groupId/containers",
     "/organizations/:organizationId/groups/:groupId/policy-commit",
+    "/organizations/:organizationId/policy-history",
     "/organizations/:organizationId/read-model",
     "/organizations/:organizationId/billing",
     "/organizations/:organizationId/directory",

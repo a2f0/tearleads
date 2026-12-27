@@ -360,6 +360,7 @@ impl WasmSyncRuntime {
                 key_states,
                 kept_policies: report.kept_policies,
             }),
+            warm: None,
         })
     }
 }

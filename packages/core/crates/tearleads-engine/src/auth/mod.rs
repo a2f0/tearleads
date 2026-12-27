@@ -43,7 +43,8 @@ mod register_containers;
 mod register_documents;
 pub(crate) mod register_org_create;
 mod register_persist;
-mod register_policies;
+/// Founding principal policy builders and persistence (`Admins`, `Members`, `Organization`).
+pub mod register_policies;
 mod register_priming;
 pub use register_priming::PrimedBootstrapProjections;
 mod register_types;

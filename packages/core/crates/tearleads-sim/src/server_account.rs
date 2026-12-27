@@ -15,7 +15,7 @@ use tearleads_core::keying::read_artifact;
 use tearleads_engine::sync::device_chain::USER_DEVICE_CHAIN_PAGE_LIMIT;
 use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
 
-use crate::server_http::json_response;
+use crate::server_http::{audit_org_access, json_response};
 use crate::server_types::SimServer;
 
 /// Device chain of one user.
@@ -85,11 +85,55 @@ impl SimServer {
         self.sessions.insert(token.clone(), user_id.to_owned());
         token
     }
+
+    /// Returns whether `user_id` holds a membership in `organization_id`.
+    pub(crate) fn has_active_org_membership(&self, user_id: &str, organization_id: &str) -> bool {
+        self.accounts.get(user_id).is_some_and(|account| {
+            account
+                .memberships
+                .iter()
+                .any(|m| m.get("organizationId").and_then(Value::as_str) == Some(organization_id))
+        })
+    }
+
+    /// Toggles `syncPaused` on `user_id`'s membership in `organization_id` and
+    /// optionally updates `isPersonalOrganizationOwner` (pauses on shared
+    /// organizations propagate from the server to all devices).
+    pub fn set_membership_sync_paused(
+        &mut self,
+        user_id: &str,
+        organization_id: &str,
+        paused: bool,
+        is_personal_owner: bool,
+    ) {
+        if let Some(account) = self.accounts.get_mut(user_id) {
+            for membership in &mut account.memberships {
+                if membership.get("organizationId").and_then(Value::as_str) == Some(organization_id)
+                    && let Some(obj) = membership.as_object_mut()
+                {
+                    obj.insert("syncPaused".to_owned(), Value::Bool(paused));
+                    obj.insert(
+                        "isPersonalOrganizationOwner".to_owned(),
+                        Value::Bool(is_personal_owner),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Advances the server's read-model cursor for `organization_id` and returns
+    /// the new cursor, if the organization is registered.
+    pub fn advance_org_read_model_cursor(&mut self, organization_id: &str) -> Option<String> {
+        self.org_read_models
+            .get_mut(organization_id)
+            .map(crate::server_org_read_model::SimOrgReadModel::advance_cursor)
+    }
 }
 
 /// Answers the routes of this module, or `None` for any other.
 pub(crate) fn handle_account_route(
     srv: &mut SimServer,
+    device_id: &str,
     user_id: &str,
     req: &HttpRequest,
     path: &str,
@@ -111,6 +155,9 @@ pub(crate) fn handle_account_route(
     if let Some(subject) = pathname.strip_prefix("/auth/device-states/") {
         return Some(list_device_states(srv, subject, query));
     }
+    if let Some(resp) = handle_org_and_principal_get(srv, device_id, user_id, pathname, query) {
+        return Some(resp);
+    }
     let account = srv.accounts.get(user_id)?;
     match pathname {
         "/auth/device-state/keys" => Some(json_response(
@@ -130,6 +177,79 @@ pub(crate) fn handle_account_route(
         )),
         _ => None,
     }
+}
+
+fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(&format!("{key}=")))
+        .filter(|val| !val.is_empty())
+}
+
+fn handle_org_and_principal_get(
+    srv: &mut SimServer,
+    device_id: &str,
+    user_id: &str,
+    pathname: &str,
+    query: &str,
+) -> Option<HttpResponse> {
+    if let Some(rest) = pathname.strip_prefix("/organizations/") {
+        if let Some(org_id) = rest.strip_suffix("/read-model") {
+            audit_org_access(srv, device_id, org_id);
+            if !srv.has_active_org_membership(user_id, org_id) {
+                return Some(json_response(
+                    403,
+                    &json!({ "code": "forbidden", "error": "organization access denied" }),
+                ));
+            }
+            let cursor = query_param(query, "cursor");
+            return Some(
+                srv.org_read_models
+                    .get(org_id)
+                    .map_or_else(not_found, |rm| {
+                        json_response(200, &rm.read_model_response_json(cursor))
+                    }),
+            );
+        }
+        if let Some(org_id) = rest.strip_suffix("/policy-history") {
+            audit_org_access(srv, device_id, org_id);
+            if !srv.has_active_org_membership(user_id, org_id) {
+                return Some(json_response(
+                    403,
+                    &json!({ "code": "forbidden", "error": "organization access denied" }),
+                ));
+            }
+            let state_hash = query_param(query, "stateHash").unwrap_or("");
+            let before_version = query_param(query, "beforeVersion").and_then(|v| v.parse().ok());
+            return Some(
+                srv.org_read_models
+                    .get(org_id)
+                    .and_then(|rm| rm.policy_history_page_json(state_hash, before_version))
+                    .map_or_else(not_found, |body| json_response(200, &body)),
+            );
+        }
+    }
+    if pathname == "/principals/history" {
+        let grant = query_param(query, "grant").unwrap_or("");
+        return Some(
+            srv.org_read_models
+                .values()
+                .find_map(|rm| rm.projection_history_page_json(grant))
+                .map_or_else(not_found, |body| json_response(200, &body)),
+        );
+    }
+    if let Some(rest) = pathname.strip_prefix("/principals/")
+        && let Some(trimmed) = rest.strip_suffix("/policy")
+        && let Some((principal_type, principal_id)) = trimmed.split_once('/')
+    {
+        return Some(
+            srv.org_read_models
+                .values()
+                .find_map(|rm| rm.policy_page_json(principal_type, principal_id, true))
+                .map_or_else(not_found, |body| json_response(200, &body)),
+        );
+    }
+    None
 }
 
 fn not_found() -> HttpResponse {

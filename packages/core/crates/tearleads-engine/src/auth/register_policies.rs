@@ -2,7 +2,14 @@
 //! for `POST /auth/register`.
 
 use serde_json::Value;
-use tearleads_client::ports::RngPort;
+use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::repos::checkpoints::{
+    advance_principal_policy_checkpoint, pin_principal_policy_owner,
+};
+use tearleads_client::repos::principal_policy::{
+    PrincipalPolicyBundle, save_current_principal_policy_bundle,
+};
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
@@ -17,6 +24,9 @@ use tearleads_core::keying::{Obligations, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
+use crate::admin::policy_history::{
+    PersistPolicyHistoryIndexInput, persist_verified_policy_history_index,
+};
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
@@ -24,41 +34,80 @@ use crate::{json_arr, json_obj};
 
 /// Shared signing context for founding organization provisioning artifacts
 /// (used by both `POST /auth/register` and `POST /organizations`).
-pub(super) struct RegistrationAuthorContext<'a> {
-    pub(super) api_origin: &'a str,
-    pub(super) user_id: &'a str,
-    pub(super) organization_id: &'a str,
-    pub(super) root_signing_public_key: &'a [u8],
-    pub(super) root_recovery_public_key: &'a [u8],
-    pub(super) signer_signing_public_key: &'a [u8],
-    pub(super) signer_signing_secret_key: &'a [u8],
-    pub(super) signer_key_fingerprint: &'a str,
-    pub(super) signer_device_id: &'a str,
-    pub(super) user_device_state_hash: &'a str,
-    pub(super) user_key_epoch: u64,
-    pub(super) user_epoch_secret: &'a [u8; 32],
-    pub(super) signed_at: &'a str,
+pub struct RegistrationAuthorContext<'a> {
+    /// Canonical API origin URL bound into identity-bundle fingerprints.
+    pub api_origin: &'a str,
+    /// Founding user identifier.
+    pub user_id: &'a str,
+    /// Organization identifier being provisioned.
+    pub organization_id: &'a str,
+    /// Root ML-DSA-87 signing public key bytes.
+    pub root_signing_public_key: &'a [u8],
+    /// Root ML-KEM-1024 recovery encapsulation public key bytes.
+    pub root_recovery_public_key: &'a [u8],
+    /// Active signer ML-DSA-87 public key bytes.
+    pub signer_signing_public_key: &'a [u8],
+    /// Active signer ML-DSA-87 secret key bytes.
+    pub signer_signing_secret_key: &'a [u8],
+    /// Lowercase SHA-256 hex fingerprint of `signer_signing_public_key`.
+    pub signer_key_fingerprint: &'a str,
+    /// Wire `signerDeviceId` string (`signing-key:<fp>` or `device:<id>:<hash>`).
+    pub signer_device_id: &'a str,
+    /// Founding user device-chain state hash bound into member envelopes.
+    pub user_device_state_hash: &'a str,
+    /// Active user key epoch (`>= 1`).
+    pub user_key_epoch: u64,
+    /// 32-byte user epoch secret used to derive recipient encryption public keys.
+    pub user_epoch_secret: &'a [u8; 32],
+    /// ISO-8601 signing timestamp.
+    pub signed_at: &'a str,
+}
+
+impl std::fmt::Debug for RegistrationAuthorContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegistrationAuthorContext")
+            .field("api_origin", &self.api_origin)
+            .field("user_id", &self.user_id)
+            .field("organization_id", &self.organization_id)
+            .field("signer_device_id", &self.signer_device_id)
+            .field("user_key_epoch", &self.user_key_epoch)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Signed version-1 principal policy (group or organization) ready for request & SQLite cache.
 #[derive(Debug, Clone)]
-pub(super) struct BuiltPrincipalPolicy {
-    pub(super) principal_type: String,
-    pub(super) principal_id: String,
-    pub(super) state_hash: String,
-    pub(super) key_fingerprint: String,
-    pub(super) encapsulation_public_key_b64: String,
-    pub(super) secret_key: Zeroizing<Vec<u8>>,
-    pub(super) state_json: Value,
-    pub(super) payload_json: Value,
-    pub(super) projection_json: Value,
-    pub(super) grants_json: Value,
-    pub(super) member_envelopes_json: Value,
-    pub(super) request_json: Value,
+pub struct BuiltPrincipalPolicy {
+    /// `"group"` or `"organization"`.
+    pub principal_type: String,
+    /// Principal UUID.
+    pub principal_id: String,
+    /// Verified SHA-256 hex state hash.
+    pub state_hash: String,
+    /// Lowercase SHA-256 hex fingerprint of the principal encapsulation public key.
+    pub key_fingerprint: String,
+    /// Canonical base64-encoded ML-KEM-1024 public key.
+    pub encapsulation_public_key_b64: String,
+    /// Zeroized ML-KEM-1024 secret key bytes.
+    pub secret_key: Zeroizing<Vec<u8>>,
+    /// Signed principal state JSON object.
+    pub state_json: Value,
+    /// Encrypted payload JSON (`{ ciphertext }`).
+    pub payload_json: Value,
+    /// Signed projection array JSON.
+    pub projection_json: Value,
+    /// Signed container grants array JSON.
+    pub grants_json: Value,
+    /// Wrapped member envelopes array JSON.
+    pub member_envelopes_json: Value,
+    /// Complete wire request object (`state`, `encryptedPayload`, `projection`, `grants`, `memberEnvelopes`).
+    pub request_json: Value,
 }
 
 impl BuiltPrincipalPolicy {
-    pub(super) fn referenced_head_json(&self) -> Value {
+    /// Encodes a full v1 `PrincipalHeadRef` JSON object referencing this policy.
+    #[must_use]
+    pub fn referenced_head_json(&self) -> Value {
         json_obj! {
             "principalType": &self.principal_type,
             "principalId": &self.principal_id,
@@ -69,7 +118,9 @@ impl BuiltPrincipalPolicy {
         }
     }
 
-    pub(super) fn policy_ref_json(&self) -> Value {
+    /// Encodes a compact v1 policy reference JSON object (`principalType`, `principalId`, `version`, `stateHash`).
+    #[must_use]
+    pub fn policy_ref_json(&self) -> Value {
         json_obj! {
             "principalType": &self.principal_type,
             "principalId": &self.principal_id,
@@ -284,7 +335,10 @@ fn sign_and_verify_principal_state<R: RngPort + ?Sized>(
 }
 
 /// Builds the founding `Admins`, `Members`, and `Organization` principal policies.
-pub(super) fn build_founding_principal_policies<R: RngPort + ?Sized>(
+///
+/// # Errors
+/// Returns [`SyncError`] on RNG, KEM/signing, or serialization failure.
+pub fn build_founding_principal_policies<R: RngPort + ?Sized>(
     rng: &mut R,
     ctx: &RegistrationAuthorContext<'_>,
     root_container_id: &str,
@@ -356,4 +410,91 @@ pub(super) fn build_founding_principal_policies<R: RngPort + ?Sized>(
         &[],
     )?;
     Ok((admin_policy, member_policy, org_policy))
+}
+
+/// Persists founding version-1 principal policies (`Admins`, `Members`,
+/// `Organization`), their checkpoints, bundles, history indexes, and
+/// `organization_policy_directories` rows into `tx`.
+///
+/// # Errors
+/// Returns [`SyncError`] on serialization or SQLite storage failure.
+pub fn persist_founding_principal_policies<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    organization_id: &str,
+    policies: &[&BuiltPrincipalPolicy],
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let to_json = |value: &Value| {
+        serde_json::to_string(value)
+            .map_err(|err| SyncError::Protocol(format!("failed to serialize policy JSON: {err}")))
+    };
+    for policy in policies {
+        let _ = pin_principal_policy_owner(
+            tx,
+            &policy.principal_type,
+            &policy.principal_id,
+            organization_id,
+        )?;
+        let _ = advance_principal_policy_checkpoint(
+            tx,
+            &policy.principal_type,
+            &policy.principal_id,
+            organization_id,
+            1,
+            &policy.state_hash,
+            now_iso,
+        )?;
+        let bundle = PrincipalPolicyBundle {
+            principal_type: policy.principal_type.clone(),
+            principal_id: policy.principal_id.clone(),
+            state_hash: policy.state_hash.clone(),
+            is_current: true,
+            identity_bundle_format: 1,
+            current_state_json: to_json(&policy.state_json)?,
+            current_payload_json: to_json(&policy.payload_json)?,
+            current_projection_json: to_json(&policy.projection_json)?,
+            current_grants_json: to_json(&policy.grants_json)?,
+            current_member_envelopes_json: to_json(&policy.member_envelopes_json)?,
+            previous_states_json: "[]".to_owned(),
+            updated_at: now_iso.to_owned(),
+        };
+        let _ = save_current_principal_policy_bundle(
+            tx,
+            &bundle,
+            1,
+            None,
+            Some((1, policy.state_hash.as_str())),
+            &[],
+        )?;
+        let entry = json_obj! {
+            "state": &policy.state_json,
+            "projection": &policy.projection_json,
+            "grants": &policy.grants_json,
+        };
+        let current_bundle = json_obj! {
+            "currentState": &policy.state_json,
+            "currentProjection": &policy.projection_json,
+            "currentGrants": &policy.grants_json,
+            "currentPayload": &policy.payload_json,
+            "currentMemberEnvelopes": &policy.member_envelopes_json,
+        };
+        let payload_ciphertext = policy
+            .payload_json
+            .get("ciphertext")
+            .and_then(Value::as_str);
+        let _ = run_in_savepoint(tx, "persist_reg_policy_idx", |sp| {
+            let idx = PersistPolicyHistoryIndexInput {
+                organization_id,
+                principal_type: &policy.principal_type,
+                principal_id: &policy.principal_id,
+                entries: std::slice::from_ref(&entry),
+                current_bundle: Some(&current_bundle),
+                current_payload_ciphertext: payload_ciphertext,
+                force_full_rewrite: false,
+            };
+            persist_verified_policy_history_index(sp, &idx)
+                .map_err(|e| tearleads_client::repos::RepoError::Conflict(e.to_string()))
+        });
+    }
+    Ok(())
 }

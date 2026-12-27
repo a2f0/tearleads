@@ -22,6 +22,18 @@ export const eventRouter = createMswEventRouter({
     };
     return readOrganizationMembershipsRevision(db, userId);
   },
+  readOrganizationReadModelCursor: async (organizationId) => {
+    const { db, readOrganizationReadModelCursor } = (await import(
+      appTestRuntimeModuleUrl
+    )) as {
+      db: unknown;
+      readOrganizationReadModelCursor: (
+        db: unknown,
+        organizationId: string,
+      ) => Promise<string | undefined>;
+    };
+    return readOrganizationReadModelCursor(db, organizationId);
+  },
   resolveTicketIdentity: async (ticket) => {
     const { createWebSocketTicketConsumer } = (await import(
       appTestRuntimeModuleUrl

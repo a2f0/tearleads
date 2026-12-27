@@ -5,7 +5,6 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{WebSocketFrame, WebSocketState};
 use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
-use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::auth::logout_session;
 use tearleads_engine::sync::coordinator::{SyncEngineDeps, SyncEngineLifecycle};
@@ -46,6 +45,7 @@ impl WasmSyncRuntime {
             DriverEvent::WsStateChanged(WebSocketState::Open),
             &mut effects,
         );
+        self.refresh_declared_org_before_ws_open(host);
         let mut storage = HostStoragePort::new(host);
         let mut http = StepHttpPort::capture();
         let mut ws = EffectWebSocketPort::new(WebSocketState::Open);
@@ -144,38 +144,7 @@ impl WasmSyncRuntime {
                 exec.evict_document_projections(&rt_effects.purge_hint_document_ids);
             }
         }
-        if (!rt_effects.organization_read_model_cursors.is_empty()
-            || !rt_effects.organization_read_model_revoked.is_empty())
-            && let Some(uid) = self.engine.session().map(|s| s.user_id.clone())
-        {
-            let mut org_storage = HostStoragePort::new(host);
-            for (org_id, cursor) in &rt_effects.organization_read_model_cursors {
-                if let Ok(Some(applied)) =
-                    load_applied_org_read_model_cursor(&mut org_storage, org_id, &uid)
-                    && applied != *cursor
-                {
-                    if let Some(existing) = self.pending_org_read_model_syncs.get_mut(org_id) {
-                        if existing.is_some() {
-                            *existing = Some(cursor.clone());
-                        }
-                    } else {
-                        let _ = self
-                            .pending_org_read_model_syncs
-                            .insert(org_id.clone(), Some(cursor.clone()));
-                    }
-                }
-            }
-            for org_id in &rt_effects.organization_read_model_revoked {
-                if load_applied_org_read_model_cursor(&mut org_storage, org_id, &uid)
-                    .ok()
-                    .flatten()
-                    .is_some()
-                {
-                    self.pending_org_read_model_syncs
-                        .insert(org_id.clone(), None);
-                }
-            }
-        }
+        self.apply_org_read_model_ws_effects(host, rt_effects);
         if rt_effects.outcome == RealtimeOutcomeKind::InitialAcknowledged {
             self.personal_org_rotation
                 .apply(PersonalOrgRotationEvent::LocalCheckWanted);

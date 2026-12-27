@@ -102,7 +102,16 @@ impl WasmSyncRuntime {
         // Without credentials, the lanes were parked.
         self.engine.request_container_restorations();
         self.engine.request_held_placements(&mut storage);
-        self.sync_declared_organization((!org_id.is_empty()).then_some(org_id.as_str()), effects);
+        // Ensure sync pauses are loaded before declaring organization interest.
+        crate::sync_memberships::load_org_pauses_from_storage(&mut storage, &mut self.engine);
+        self.sync_declared_organization(
+            host,
+            (!org_id.is_empty()).then_some(org_id.as_str()),
+            effects,
+        );
+        if !org_id.is_empty() {
+            self.schedule_active_org_policy_warm(&org_id);
+        }
         // Before any request: a name that waits to be sent is synced before the
         // connection is confirmed, and settles a role as well.
         self.note_claimed_roles(host);

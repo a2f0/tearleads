@@ -229,6 +229,7 @@ impl WasmSyncRuntime {
         // A restore can bring old pauses back under a list that has not changed.
         let changed = applied_pauses.changed || self.memberships.applied != list.memberships;
         let refusals_changed = self.apply_reconciled_memberships(host, list, applied_pauses);
+        self.reconcile_declared_organization(host, effects);
         if changed || refusals_changed {
             effects.push(HostEffect::InvalidateSlices {
                 slice_keys: vec![
@@ -283,6 +284,10 @@ impl WasmSyncRuntime {
     ) -> bool {
         let paused_snapshot = applied_pauses.paused.clone();
         if applied_pauses.changed {
+            for paused_org in &applied_pauses.paused {
+                let _ = self.pending_org_read_model_syncs.remove(paused_org);
+                self.checks.org_policy_warm.clear_org(paused_org);
+            }
             self.engine
                 .load_organization_pauses(applied_pauses.paused, applied_pauses.resume_resets);
             if applied_pauses.resumed_any {
@@ -291,6 +296,9 @@ impl WasmSyncRuntime {
                 self.enqueue_durable_pending_syncs(&mut storage, &mut rng, false);
                 self.engine.request_container_crawl(None);
                 self.engine.request_local_intents_replay();
+                if let Some(active) = self.active_organization_id().map(str::to_owned) {
+                    self.schedule_active_org_policy_warm(&active);
+                }
             }
         }
         self.memberships.applied = list.memberships;
