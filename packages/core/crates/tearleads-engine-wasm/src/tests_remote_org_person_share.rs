@@ -17,6 +17,9 @@ use super::super::deleted_folders::store_folder;
 use super::*;
 use crate::tests_remote_mutations_fixtures::build_share_ack;
 
+#[path = "tests_remote_org_person_share_recite.rs"]
+mod share_recite;
+
 impl Groups {
     /// Asks for a person to get or lose the container, as the page does. Alice signs that,
     /// unless `change` names somebody else.

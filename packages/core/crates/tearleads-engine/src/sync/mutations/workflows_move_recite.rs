@@ -27,6 +27,7 @@ pub use super::workflows_move::{MovedContainerOutcome, move_container, replay_mo
 use super::workflows_recite_pinned::recite_pinned_descendants_best_effort_excluding;
 pub(in crate::sync) use super::workflows_recite_pinned::{
     build_pinned_descendant_recite_projection, collect_pinned_descendant_recite_candidates,
+    collect_unsynced_structural_ids,
 };
 pub use super::workflows_recite_pinned::{
     recite_held_pinned_descendants, recite_pinned_descendants_best_effort, rotation_changed_ids,

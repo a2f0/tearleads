@@ -151,7 +151,7 @@ pub(in crate::sync) fn collect_pinned_descendant_recite_candidates<S: StoragePor
         .collect())
 }
 
-fn collect_unsynced_structural_ids<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn collect_unsynced_structural_ids<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<String>, SyncError> {
     let mut ids: Vec<String> = list_unsynced_local_intents(storage, usize::MAX, None)?

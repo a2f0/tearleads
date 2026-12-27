@@ -468,6 +468,7 @@ fn step_repair_refetches_folder_result_when_path_node_was_recited() {
         vec![("org-1".to_owned(), "ctr-other".to_owned())],
         Some("ctr-sib"),
         MAX_RECITES_PER_PASS,
+        None,
     )
     .unwrap()
     .expect("expected pinned descendants below ctr-other");

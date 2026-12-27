@@ -256,7 +256,7 @@ mod realtime_hints;
 mod realtime_interest;
 pub mod recipient_checkpoints;
 #[cfg(test)]
-mod recite_test_fixtures;
+pub(crate) mod recite_test_fixtures;
 #[cfg(test)]
 mod recite_wiring_tests;
 #[cfg(test)]

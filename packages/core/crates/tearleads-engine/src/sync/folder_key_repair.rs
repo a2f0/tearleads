@@ -9,7 +9,7 @@ use super::super::SyncError;
 use super::super::document_stale_heal_support::req_field;
 use super::super::mutations::stale_levels::StaleLevels;
 use super::super::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
-use super::super::step_http::run_step_machine_blocking;
+use super::super::step_http::run_step_machine_blocking_with_recite_tape;
 use super::super::step_recipient_refresh::MutationPorts;
 use super::super::step_repair::RepairDocumentAncestorsStep;
 
@@ -81,7 +81,7 @@ where
             let tape_used = MAX_WORKFLOW_HTTP_STEPS.saturating_sub(remaining);
             step.spent = step.spent.with_at_least_requests(tape_used);
         }
-        let repaired = run_step_machine_blocking(
+        let repaired = run_step_machine_blocking_with_recite_tape(
             self.exec,
             self.storage,
             self.client,
@@ -89,7 +89,9 @@ where
             self.rng,
             self.held,
             now_iso,
-            |deps, incoming| step.step(deps, incoming, &mut warmed_users),
+            |deps, incoming, recite_tape| {
+                step.step_with_recite_tape(deps, incoming, &mut warmed_users, Some(recite_tape))
+            },
         );
         self.client.spent_on_keys = step.spent;
         repaired

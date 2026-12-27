@@ -36,7 +36,7 @@ use super::projections_citations::{
 use super::step_repair_stale_tests::lane_of;
 use super::{artifact_from_json, hex_lower};
 
-pub(super) fn seed_pinned_projection(
+pub(crate) fn seed_pinned_projection(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     org_id: &str,
     projection: &Value,
@@ -126,7 +126,7 @@ pub(super) fn recite_ack_for(
     })
 }
 
-pub(super) fn leaf_bundle(proj: &Value) -> &Value {
+pub(crate) fn leaf_bundle(proj: &Value) -> &Value {
     proj["path"].as_array().unwrap().last().unwrap()
 }
 

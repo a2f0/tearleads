@@ -8,6 +8,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
+use super::mutations::ContainerRotationAck;
 use super::mutations::wire_types::classify_container_mutation_http_error;
 use super::mutations::workflows_move_recite::projection_path_intersects;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
@@ -95,6 +96,29 @@ impl RepairDocumentAncestorsStep {
                 self.step_refresh_doc_projection(deps, sub, incoming, warmed_users)?,
             )),
             _ => unreachable!(),
+        }
+    }
+
+    fn step_refresh_target<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut target: Box<TargetRepairState>,
+        mut sub: Box<FetchVerifiedProjectionStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut StringSet,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match sub.step(deps, incoming, warmed_users)? {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = RepairPhase::RefreshTarget { target, sub };
+                Ok(Some(req))
+            }
+            SyncStepProgress::Done(refreshed) => {
+                self.rollback.settle();
+                target.projection = refreshed;
+                target.refetched = true;
+                self.phase = RepairPhase::InspectTarget(target);
+                Ok(None)
+            }
         }
     }
 
@@ -281,5 +305,25 @@ impl RepairDocumentAncestorsStep {
             level: ctx.level,
         };
         Ok(None)
+    }
+
+    /// Keeps that the folder has a new key, which leaves those below it outdated.
+    pub(super) fn record_repaired(&mut self, cid: &str) {
+        let _ = self.tried.insert(cid.to_owned());
+        if !self.repaired_containers.iter().any(|c| c == cid) {
+            self.repaired_containers.push(cid.to_owned());
+        }
+    }
+
+    /// Records every container mutated by `ack` (primary + carried rekeys) so
+    /// their locally pinned descendants are recited once repair completes.
+    pub(super) fn record_repaired_ack(&mut self, ack: &ContainerRotationAck) {
+        self.record_repaired(&ack.primary.container_id);
+        for item in std::iter::once(&ack.primary).chain(ack.carried_rekeys.iter()) {
+            let pair = (item.organization_id.clone(), item.container_id.clone());
+            if !self.repaired_changes.contains(&pair) {
+                self.repaired_changes.push(pair);
+            }
+        }
     }
 }

@@ -3,7 +3,9 @@
 
 use std::collections::VecDeque;
 
-use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{
+    HttpMethod, HttpRequest, HttpResponse, PortError, ReciteCandidateSnapshot, StoragePort,
+};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
@@ -11,10 +13,11 @@ use super::mutations::ContainerRecitePlan;
 use super::mutations::wire_types::{MAX_RECITES_PER_PASS, classify_container_mutation_http_error};
 use super::mutations::workflows_move_recite::{
     build_pinned_descendant_recite_projection, collect_pinned_descendant_recite_candidates,
-    commit_best_effort_recite_ack, is_ignorable_recite_http_error, plan_best_effort_recite,
+    collect_unsynced_structural_ids, commit_best_effort_recite_ack, is_ignorable_recite_http_error,
+    plan_best_effort_recite,
 };
 use super::step_http::{
-    StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
+    ReciteSnapshotTape, StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
 use super::step_projection_checkpoints::record_keying_security_incident;
@@ -23,6 +26,7 @@ struct OrgReciteBatch {
     organization_id: String,
     ancestor_ids: Vec<String>,
     candidates: VecDeque<(String, Vec<String>)>,
+    unsynced_structural_ids: Option<Vec<String>>,
     attempted: usize,
 }
 
@@ -49,6 +53,7 @@ impl ReciteDescendantsStep {
         changes: Vec<(String, String)>,
         skip_subtree: Option<&str>,
         max_total_attempts: usize,
+        mut recite_tape: Option<&mut (dyn ReciteSnapshotTape + '_)>,
     ) -> Result<Option<Self>, SyncError> {
         if max_total_attempts == 0 {
             return Ok(None);
@@ -63,17 +68,39 @@ impl ReciteDescendantsStep {
         }
         let mut batches = VecDeque::new();
         for (organization_id, ancestor_ids) in by_org.into_sorted_vec() {
-            let candidates = collect_pinned_descendant_recite_candidates(
-                storage,
-                &organization_id,
-                &ancestor_ids,
-                skip_subtree,
-            )?;
+            let (candidates, unsynced_structural_ids) =
+                if let Some(tape) = recite_tape.as_deref_mut() {
+                    let snap = if let Some(replayed) = tape.replay_recite_snapshot() {
+                        replayed
+                    } else {
+                        let fresh = ReciteCandidateSnapshot {
+                            candidates: collect_pinned_descendant_recite_candidates(
+                                storage,
+                                &organization_id,
+                                &ancestor_ids,
+                                skip_subtree,
+                            )?,
+                            unsynced_structural_ids: collect_unsynced_structural_ids(storage)?,
+                        };
+                        tape.record_recite_snapshot(fresh.clone());
+                        fresh
+                    };
+                    (snap.candidates, Some(snap.unsynced_structural_ids))
+                } else {
+                    let candidates = collect_pinned_descendant_recite_candidates(
+                        storage,
+                        &organization_id,
+                        &ancestor_ids,
+                        skip_subtree,
+                    )?;
+                    (candidates, None)
+                };
             if !candidates.is_empty() {
                 batches.push_back(OrgReciteBatch {
                     organization_id,
                     ancestor_ids,
                     candidates: candidates.into(),
+                    unsynced_structural_ids,
                     attempted: 0,
                 });
             }
@@ -111,7 +138,8 @@ impl ReciteDescendantsStep {
             };
             let org_id = batch.organization_id.clone();
             let first_ancestor_id = batch.ancestor_ids.first().cloned().unwrap_or_default();
-            match Self::prepare_request(deps, &org_id, &cid, &path_ids) {
+            let unsynced = batch.unsynced_structural_ids.as_deref();
+            match Self::prepare_request(deps, &org_id, &cid, &path_ids, unsynced) {
                 Ok(Some((plan, req))) => {
                     batch.attempted += 1;
                     self.total_attempted += 1;
@@ -167,6 +195,7 @@ impl ReciteDescendantsStep {
                     }
                 }
             }
+            Err(err) if err.is_step_http_yield() => return Err(err),
             Err(err) if is_ignorable_recite_http_error(&err) => {}
             Err(err) => {
                 self.record_and_drop_batch(
@@ -185,13 +214,14 @@ impl ReciteDescendantsStep {
         organization_id: &str,
         cid: &str,
         path_ids: &[String],
+        unsynced_snapshot: Option<&[String]>,
     ) -> Result<Option<(ContainerRecitePlan, HttpRequest)>, SyncError> {
         let Some(synth) = build_pinned_descendant_recite_projection(
             deps.storage,
             organization_id,
             cid,
             path_ids,
-            None,
+            unsynced_snapshot,
         )?
         else {
             return Ok(None);

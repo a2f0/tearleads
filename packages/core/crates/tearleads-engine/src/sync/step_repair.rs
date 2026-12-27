@@ -7,12 +7,12 @@ use std::fmt;
 use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpResponse, PortError};
 
 use super::SyncError;
-use super::mutations::{ContainerRotationAck, ContainerRotationPlan};
+use super::mutations::ContainerRotationPlan;
 use super::people_with_newer_keys::{Question, SpentOnKeys};
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+use super::step_http::{ReciteSnapshotTape, StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::document_projection_is_current;
 use super::step_recipient_refresh::{
@@ -170,7 +170,7 @@ pub(super) struct RepairDocumentAncestorsStep {
     /// The folders to go through, and what for.
     pub(super) targets: VecDeque<(String, NeededBy)>,
     pub(super) visited_targets: StringSet,
-    repaired_containers: Vec<String>,
+    pub(super) repaired_containers: Vec<String>,
     /// `(org_id, container_id)` pairs mutated during repair, drained once into `ReciteDescendants`.
     pub(super) repaired_changes: Vec<(String, String)>,
     /// Subtree root skipped during best-effort recitation when the caller mutates it next.
@@ -261,13 +261,24 @@ impl RepairDocumentAncestorsStep {
         self.did_refetch_document
     }
 
+    #[cfg(test)]
     pub(super) fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
-        self.step_classified(deps, incoming, warmed_users)
+        self.step_with_recite_tape(deps, incoming, warmed_users, None)
+    }
+
+    pub(super) fn step_with_recite_tape<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut StringSet,
+        recite_tape: Option<&mut (dyn ReciteSnapshotTape + '_)>,
+    ) -> Result<SyncStepProgress<Value>, SyncError> {
+        self.step_classified_with_tape(deps, incoming, warmed_users, recite_tape)
             .map_err(RepairStepError::into_sync_error)
     }
 
@@ -277,8 +288,18 @@ impl RepairDocumentAncestorsStep {
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, RepairStepError> {
+        self.step_classified_with_tape(deps, incoming, warmed_users, None)
+    }
+
+    fn step_classified_with_tape<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut StringSet,
+        recite_tape: Option<&mut (dyn ReciteSnapshotTape + '_)>,
+    ) -> Result<SyncStepProgress<Value>, RepairStepError> {
         self.rollback.resume(deps.exec.trust_commit_epoch());
-        let progress = self.advance(deps, incoming, warmed_users);
+        let progress = self.advance(deps, incoming, warmed_users, recite_tape);
         if matches!(
             self.phase,
             RepairPhase::AwaitRekeyPost(_) | RepairPhase::AwaitCarriedRekeyPost { .. }
@@ -298,11 +319,19 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut StringSet,
+        mut recite_tape: Option<&mut (dyn ReciteSnapshotTape + '_)>,
     ) -> Result<SyncStepProgress<Value>, RepairStepError> {
         loop {
             let phase = std::mem::replace(&mut self.phase, RepairPhase::NextTarget);
             let on_failure = phase.on_failure();
-            match self.run(phase, deps, incoming.take(), warmed_users) {
+            let res = self.run(
+                phase,
+                deps,
+                incoming.take(),
+                warmed_users,
+                recite_tape.as_deref_mut(),
+            );
+            match res {
                 Ok(Some(progress)) => return Ok(progress),
                 Ok(None) => {}
                 Err(failure) => match self.go_on_after(deps, &on_failure, failure) {
@@ -310,7 +339,8 @@ impl RepairDocumentAncestorsStep {
                     Err(err) => {
                         if !self.repaired_changes.is_empty()
                             && !err.as_sync_error().blocks_best_effort_followup()
-                            && let Ok(Some(recite)) = self.start_recite(deps, true)
+                            && let Ok(Some(recite)) =
+                                self.start_recite(deps, true, recite_tape.as_deref_mut())
                         {
                             self.phase = RepairPhase::ReciteDescendants {
                                 sub: Box::new(recite),
@@ -333,6 +363,7 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut StringSet,
+        recite_tape: Option<&mut (dyn ReciteSnapshotTape + '_)>,
     ) -> Result<Option<SyncStepProgress<Value>>, RepairStepError> {
         let request = match phase {
             RepairPhase::FindTargets { refetched } => {
@@ -353,7 +384,7 @@ impl RepairDocumentAncestorsStep {
                 refresh,
                 then,
             } => self.step_ask_person(deps, question, refresh, *then, incoming)?,
-            RepairPhase::NextTarget => return Ok(self.enter_next_target(deps)?),
+            RepairPhase::NextTarget => return Ok(self.enter_next_target(deps, recite_tape)?),
             RepairPhase::FetchTargetContainer {
                 container_id,
                 sub,
@@ -388,29 +419,6 @@ impl RepairDocumentAncestorsStep {
         Ok(request.map(SyncStepProgress::NeedHttp))
     }
 
-    pub(super) fn step_refresh_target<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut target: Box<TargetRepairState>,
-        mut sub: Box<FetchVerifiedProjectionStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut StringSet,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match sub.step(deps, incoming, warmed_users)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = RepairPhase::RefreshTarget { target, sub };
-                Ok(Some(req))
-            }
-            SyncStepProgress::Done(refreshed) => {
-                self.rollback.settle();
-                target.projection = refreshed;
-                target.refetched = true;
-                self.phase = RepairPhase::InspectTarget(target);
-                Ok(None)
-            }
-        }
-    }
-
     /// Whether the document is still as this device has verified it and its folders.
     fn document_is_current<P: StepPorts>(
         &self,
@@ -428,21 +436,29 @@ impl RepairDocumentAncestorsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         on_error: bool,
+        recite_tape: Option<&mut (dyn ReciteSnapshotTape + '_)>,
     ) -> Result<Option<ReciteDescendantsStep>, SyncError> {
         let changes = std::mem::take(&mut self.repaired_changes);
         let skip = (!on_error)
             .then_some(self.skip_recite_subtree.as_deref())
             .flatten();
-        ReciteDescendantsStep::start(deps.storage, changes, skip, self.spent.left_for_recites())
+        ReciteDescendantsStep::start(
+            deps.storage,
+            changes,
+            skip,
+            self.spent.left_for_recites(),
+            recite_tape,
+        )
     }
 
     fn enter_next_target<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
+        recite_tape: Option<&mut (dyn ReciteSnapshotTape + '_)>,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         let Some((cid, needed_by)) = self.targets.pop_front() else {
             if !self.repaired_changes.is_empty()
-                && let Some(recite) = self.start_recite(deps, false)?
+                && let Some(recite) = self.start_recite(deps, false, recite_tape)?
             {
                 self.phase = RepairPhase::ReciteDescendants {
                     sub: Box::new(recite),
@@ -475,25 +491,5 @@ impl RepairDocumentAncestorsStep {
             self.phase = read_target(cid, needed_by);
         }
         Ok(None)
-    }
-
-    /// Keeps that the folder has a new key, which leaves those below it outdated.
-    pub(super) fn record_repaired(&mut self, cid: &str) {
-        let _ = self.tried.insert(cid.to_owned());
-        if !self.repaired_containers.iter().any(|c| c == cid) {
-            self.repaired_containers.push(cid.to_owned());
-        }
-    }
-
-    /// Records every container mutated by `ack` (primary + carried rekeys) so
-    /// their locally pinned descendants are recited once repair completes.
-    pub(super) fn record_repaired_ack(&mut self, ack: &ContainerRotationAck) {
-        self.record_repaired(&ack.primary.container_id);
-        for item in std::iter::once(&ack.primary).chain(ack.carried_rekeys.iter()) {
-            let pair = (item.organization_id.clone(), item.container_id.clone());
-            if !self.repaired_changes.contains(&pair) {
-                self.repaired_changes.push(pair);
-            }
-        }
     }
 }
