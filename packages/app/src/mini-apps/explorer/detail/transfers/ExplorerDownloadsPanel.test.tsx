@@ -4,8 +4,6 @@ import {
   type ContainerDocumentQueries,
   createDomainScope,
   type PendingDownloadQueueItem,
-  type RetryDocumentDownloadInput,
-  type Tearleads,
 } from "@tearleads/client-sdk";
 import {
   useWindowRefreshMenuItemValue,
@@ -21,7 +19,6 @@ import {
 import type { ReactNode } from "react";
 import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
-import * as TearleadsProvider from "../../../../providers/sdk/TearleadsProvider";
 import {
   type ExplorerDownloadDestinations,
   ExplorerDownloadsPanel,
@@ -33,12 +30,14 @@ const noDestinations: ExplorerDownloadDestinations = {
   openDocumentInfoRoute: () => undefined,
 };
 
-let retries: RetryDocumentDownloadInput[] = [];
-let retryDownload = async (input: RetryDocumentDownloadInput) => {
-  retries.push(input);
-  return true;
+type AttachmentRetryRequest = {
+  readonly documentId: string;
+  readonly localId: string;
 };
-let tearleadsSpy: ReturnType<typeof spyOn> | null = null;
+
+let retries: AttachmentRetryRequest[] = [];
+let onAttachmentRetry: (input: AttachmentRetryRequest) => Promise<void> | void =
+  () => undefined;
 let engineClientSpy: ReturnType<typeof spyOn> | null = null;
 let mockEngine = createMockEngineClient();
 let completedDownloads: CompletedDownloadItem[] = [];
@@ -46,13 +45,19 @@ let completedDownloads: CompletedDownloadItem[] = [];
 beforeEach(() => {
   retries = [];
   completedDownloads = [];
-  retryDownload = async (input) => {
-    retries.push(input);
-    return true;
-  };
+  onAttachmentRetry = () => undefined;
   mockEngine = createMockEngineClient({
-    dispatch: (cmd) => {
+    dispatch: async (cmd) => {
       if (cmd.method === "syncNow") {
+        return { kind: "ok" };
+      }
+      if (cmd.method === "syncRequestAttachmentSync") {
+        const input = {
+          documentId: String(Reflect.get(cmd, "documentId")),
+          localId: String(Reflect.get(cmd, "localId")),
+        };
+        retries.push(input);
+        await onAttachmentRetry(input);
         return { kind: "ok" };
       }
       if (cmd.method === "listDownloadHistory") {
@@ -66,12 +71,6 @@ beforeEach(() => {
       return undefined;
     },
   });
-  tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-    documents: {
-      retryDownload: (input: RetryDocumentDownloadInput) =>
-        retryDownload(input),
-    },
-  } as unknown as Tearleads);
   engineClientSpy = spyOn(
     UseIdentityEngineClient,
     "useIdentityEngineClient",
@@ -80,7 +79,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  tearleadsSpy?.mockRestore();
   engineClientSpy?.mockRestore();
 });
 
@@ -306,10 +304,8 @@ test("Downloads lists first file downloads, retries each document once, and keep
   expect(view.getAllByText("Waiting for file")).toHaveLength(3);
   expect(view.getByText("3 pending downloads")).toBeTruthy();
 
-  retryDownload = async (input) => {
-    retries.push(input);
+  onAttachmentRetry = (input) => {
     if (input.localId === "saw") completeSawDownloads();
-    return true;
   };
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: "Refresh" }));
@@ -318,6 +314,10 @@ test("Downloads lists first file downloads, retries each document once, and keep
     { documentId: "saw-remote", localId: "saw" },
     { documentId: "fridge-remote", localId: "fridge" },
   ]);
+  expect(mockEngine.dispatched).toContainEqual({
+    method: "syncNow",
+    resetBackoff: true,
+  });
   await waitFor(() =>
     expect(view.getByText("1 pending download")).toBeTruthy(),
   );
@@ -341,7 +341,7 @@ test("a failed retry request leaves the file pending", async () => {
       }),
     ],
   } as unknown as ContainerDocumentQueries;
-  retryDownload = async () => {
+  onAttachmentRetry = async () => {
     throw new Error("database closed");
   };
   const view = render(
