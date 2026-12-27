@@ -198,13 +198,18 @@ export class WsEventRouter {
           declaration.declarationId,
         );
       }
-      case "known_organizations":
+      case "known_organizations": {
         // All interest declarations require gateway authorization before indexing.
-        return {
+        const action: OrganizationInterestDeclaration = {
           declarationId: declaration.declarationId,
           kind: "organization-replace",
           organizationId: declaration.organizationIds[0] ?? null,
         };
+        const { readModelCursor } = declaration;
+        return readModelCursor === undefined
+          ? action
+          : { ...action, readModelCursor };
+      }
     }
   }
 

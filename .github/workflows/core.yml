@@ -36,9 +36,13 @@ jobs:
               bun run --cwd packages/core lint:proto:fresh
               bun run --cwd packages/core check:oss-proto
               bun run --cwd packages/core lint:native-abi:fresh
-          - name: Test Rust engine
+          - name: Test Rust engine (sync)
             cache: core-test-engine
-            run: bun run --cwd packages/core test:rust:engine
+            run: bun run --cwd packages/core test:rust:engine:sync
+          - name: Test Rust engine (other)
+            cache: core-test-engine
+            restore-only: true
+            run: bun run --cwd packages/core test:rust:engine:other
           - name: Test Rust engine-wasm
             cache: core-test-engine-wasm
             run: bun run --cwd packages/core test:rust:engine-wasm
@@ -48,10 +52,14 @@ jobs:
           - name: Test other Rust crates
             cache: core-test
             run: bun run --cwd packages/core test:rust:others
-          - name: Test engine without billing
+          - name: Test engine without billing (sync)
             cache: core-test-engine
             restore-only: true
-            run: bun run --cwd packages/core check:oss-billing engine-tests
+            run: bun run --cwd packages/core check:oss-billing engine-sync-tests
+          - name: Test engine without billing (other)
+            cache: core-test-engine
+            restore-only: true
+            run: bun run --cwd packages/core check:oss-billing engine-other-tests
           - name: Test engine-wasm without billing
             cache: core-test-engine-wasm
             restore-only: true

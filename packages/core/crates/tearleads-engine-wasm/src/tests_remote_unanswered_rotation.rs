@@ -69,6 +69,44 @@ impl Install {
             .len()
     }
 
+    pub(crate) fn start_read_model_sync(&mut self, organization_id: &str) -> u64 {
+        let started = call_ok(
+            &self.host,
+            &mut self.state,
+            "remoteOrgWorkflow",
+            &json!({
+                "operation": "syncReadModel",
+                "organizationId": organization_id,
+                "requesterUserId": TEST_USER_ID,
+            }),
+        );
+        started["effects"]
+            .as_array()
+            .and_then(|fx| fx.iter().find(|effect| effect["type"] == "sendHttp"))
+            .and_then(|effect| effect["requestId"].as_u64())
+            .expect("foreground read-model GET")
+    }
+
+    pub(crate) fn deliver_empty_root_crawl(&mut self, crawl_id: u64) -> Value {
+        deliver_json(
+            &self.host,
+            &mut self.state,
+            crawl_id,
+            200,
+            &json!({ "results": [{ "laneId": "root", "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null } }] }),
+        )
+    }
+
+    pub(crate) fn deliver_transient_error(&mut self, request_id: u64) -> Value {
+        deliver_json(
+            &self.host,
+            &mut self.state,
+            request_id,
+            500,
+            &json!({ "error": "transient" }),
+        )
+    }
+
     pub(crate) fn start_removal(&mut self, keys: &RootKeys, device_id: &str) -> Value {
         call_ok(
             &self.host,

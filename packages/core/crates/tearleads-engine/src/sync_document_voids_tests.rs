@@ -235,10 +235,9 @@ fn commitment_mismatch_never_voids_while_corrupt_ciphertext_voids_without_stalli
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),
         pull_page: DocumentSyncPullPageWire {
-            has_more: false,
-            next_cursor: None,
             through_update_count: 2,
             through_update_id: Some(u_good.id.clone()),
+            ..DocumentSyncPullPageWire::default()
         },
         updates: vec![u_bad_ct.clone(), u_good.clone()],
     };
@@ -380,10 +379,9 @@ fn build_budget_test_page(
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),
         pull_page: DocumentSyncPullPageWire {
-            has_more: false,
-            next_cursor: None,
             through_update_count: 3,
             through_update_id: Some(u_after_bad.id.clone()),
+            ..DocumentSyncPullPageWire::default()
         },
         updates: vec![u_before.clone(), u_bad_loro.clone(), u_after_bad.clone()],
     };

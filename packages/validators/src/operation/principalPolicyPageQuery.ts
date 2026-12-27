@@ -26,18 +26,30 @@ const headVersion = registerJsonSchemaFragment(
   { ...cursorJsonSchema, minimum: 1 },
 );
 
+// Arrives as a string over HTTP and as a boolean from typed clients; normalized
+// to a boolean at the boundary while the OpenAPI view stays a boolean.
+const resumeFlagSchema = registerJsonSchemaFragment(
+  z
+    .union([z.boolean(), z.literal(["true", "false"])])
+    .transform((value) => value === true || value === "true"),
+  { type: "boolean" },
+);
+
 /**
  * `stateHash` and `afterVersion` pin delivery to one exact head. The
  * `ifVersion` and `ifStateHash` pair makes an unpinned discovery read
  * conditional: when the live head is exactly that pair, the reply carries the
- * head alone. The API refuses a partial pair or one combined with a pin, as it
- * refuses a cursor without a pin.
+ * head alone. When `resume` is also true and the live head advanced past
+ * `(ifVersion, ifStateHash)`, the reply begins after `ifVersion` instead of
+ * version 0. The API refuses a partial pair or one combined with a pin, as it
+ * refuses a cursor without a pin or `resume` without a conditional head pair.
  */
 export const PrincipalPolicyPageQuerySchema = z.strictObject({
   afterVersion: afterVersion.optional(),
   stateHash: sha256HexStringSchema.optional(),
   ifVersion: headVersion.optional(),
   ifStateHash: sha256HexStringSchema.optional(),
+  resume: resumeFlagSchema.optional(),
 });
 
 export type PrincipalPolicyPageQuery = z.infer<

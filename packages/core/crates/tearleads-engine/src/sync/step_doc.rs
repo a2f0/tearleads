@@ -41,6 +41,7 @@ use super::step_repair::RepairDocumentAncestorsStep;
 pub(super) enum PullFinishAction {
     ContinuePass,
     FinalizeSync,
+    ReconcileLostOwnOps,
     RecordPeerRefusalAndFail(PeerRefusalKind),
     SettleOrRekeyConflict {
         sent_meta: Vec<SentUpdateMeta>,

@@ -27,6 +27,11 @@ import {
   type ReadOrganizationMembershipsRevision,
   readOrganizationMembershipsRevisionWithService,
 } from "./organizationMembershipsRevision";
+import {
+  createDeclaredOrganizationReadModelCursorReader,
+  type ReadOrganizationReadModelCursor,
+  readOrganizationReadModelCursorWithService,
+} from "./organizationReadModelCursor";
 import { parsePublishedRealtimeEvent } from "./publishedRealtimeEvents";
 import type { GatewaySocket, WsConnection } from "./wsConnection";
 import type { WsSessionValidator } from "./wsIdentity";
@@ -44,6 +49,12 @@ const SESSION_READ_TIMEOUT_MS = 10_000;
  * together stay inside the 15 s a client waits for its acknowledgement.
  */
 const MEMBERSHIPS_REVISION_TIMEOUT_MS = 2_000;
+/**
+ * The organization read-model cursor read runs after authorization and only
+ * spares the client a feed request. Bounded well below the acknowledgement
+ * deadline so a slow read degrades to omitting the cursor.
+ */
+const READ_MODEL_CURSOR_TIMEOUT_MS = 2_000;
 
 interface RealtimeGatewayDeps {
   readonly authorizeContainerAccess?: AuthorizeContainerAccess;
@@ -52,6 +63,8 @@ interface RealtimeGatewayDeps {
   readonly organizationAuthorizationTimeoutMs?: number;
   /** One user's membership list revision; defaults to the membership service. */
   readonly readOrganizationMembershipsRevision?: ReadOrganizationMembershipsRevision;
+  /** One organization's committed read-model cursor; defaults to the org-manager service. */
+  readonly readOrganizationReadModelCursor?: ReadOrganizationReadModelCursor;
   readonly revalidation?: RevalidationScheduleOptions;
   readonly router?: WsEventRouter;
   /** How long a session liveness check waits on the session store. */
@@ -193,11 +206,21 @@ function createInterestAuthorizers(
 ) {
   const authorizeOrganizationAccess =
     deps.authorizeOrganizationAccess ?? authorizeOrganizationAccessWithWorkflow;
+  const organizationAuthorizationTimeoutMs =
+    deps.organizationAuthorizationTimeoutMs ??
+    ORGANIZATION_AUTHORIZATION_TIMEOUT_MS;
   const organizationInterest = new OrganizationInterestAuthorizer(
     authorizeOrganizationAccess,
-    deps.organizationAuthorizationTimeoutMs ??
-      ORGANIZATION_AUTHORIZATION_TIMEOUT_MS,
+    organizationAuthorizationTimeoutMs,
     shared.router,
+    createDeclaredOrganizationReadModelCursorReader(
+      deps.readOrganizationReadModelCursor ??
+        readOrganizationReadModelCursorWithService,
+      Math.min(
+        organizationAuthorizationTimeoutMs,
+        READ_MODEL_CURSOR_TIMEOUT_MS,
+      ),
+    ),
   );
   const containerAuthorizationTimeoutMs =
     deps.containerAuthorizationTimeoutMs ?? CONTAINER_AUTHORIZATION_TIMEOUT_MS;

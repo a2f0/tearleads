@@ -1,3 +1,5 @@
+import { organizationReadModelResponseRuntimeRefinements } from "./organizationReadModelRefinements";
+
 export const organizationProvisioningDocumentSeedRefinement = {
   description:
     "each provisioned document seed must contain exactly one outgoing update and no container rekeys, and with its document's content-key bundle and target path form a valid document sync that serializes within the document sync request limit",
@@ -30,4 +32,5 @@ export const organizationProvisioningCommittedUpdateIdsRefinement = {
 export const organizationProvisioningResponseRuntimeRefinements = [
   organizationProvisioningCommittedUpdateIdsRefinement,
   organizationProvisioningContainerKeyringRefinement,
+  ...organizationReadModelResponseRuntimeRefinements,
 ] as const;

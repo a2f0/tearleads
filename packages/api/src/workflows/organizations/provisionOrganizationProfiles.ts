@@ -194,3 +194,28 @@ export async function createInitialOrganizationProfileDocument(
     userId: input.userId,
   });
 }
+
+export function listCommittedProfileUpdateIds(
+  input: OrganizationProvisioningRequest,
+): string[] {
+  return [
+    input.initialRosterProfileDocument,
+    input.initialOrganizationProfileDocument,
+  ].flatMap((request) =>
+    request
+      ? request.initialSync.outgoingUpdates.map((update) => update.id)
+      : [],
+  );
+}
+
+export function listCommittedCoreMetadataUpdateIds(
+  input: OrganizationProvisioningRequest,
+): string[] {
+  return [
+    input.initialRootMetadataDocument.initialSync,
+    input.initialRosterProfileContainer?.initialMetadataSync,
+    input.initialOrganizationMetadataContainer.initialMetadataSync,
+  ].flatMap((initialSync) =>
+    initialSync ? initialSync.outgoingUpdates.map((update) => update.id) : [],
+  );
+}

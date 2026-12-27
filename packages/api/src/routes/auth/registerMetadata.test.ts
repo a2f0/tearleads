@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containers, organizations, users } from "@tearleads/api-shared/schema";
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
+import { OrganizationReadModelSnapshotSchema } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import {
@@ -10,6 +11,7 @@ import {
   postRegistration,
 } from "../../../test/helpers/auth/registrationFixtures";
 import { del } from "../../adapters/keyValueStore";
+import { readOrganizationReadModelCursor } from "../../services/organizations/orgManager";
 import { listOrganizationContainerGrantRows } from "../../workflows/organizations/containerGrants";
 
 const fingerprints: string[] = [];
@@ -99,6 +101,24 @@ test.each([false, true])(
       subjectId: requestBody.initialAdminGroup.groupId,
       subjectType: "group",
     });
+
+    const readModel = OrganizationReadModelSnapshotSchema.parse(body.readModel);
+    expect(readModel.organizationId).toBe(body.organizationId);
+    expect(await readOrganizationReadModelCursor(db, body.organizationId)).toBe(
+      readModel.nextCursor,
+    );
+    expect(readModel.lanes.directory.profileDocumentId).toBe(
+      includeOrganizationProfileDocument
+        ? body.organizationProfileDocumentId
+        : null,
+    );
+    expect(readModel.lanes.organizationPolicy.currentState.version).toBe(1);
+    expect(readModel.lanes.groups.memberGroupId).toBe(
+      requestBody.initialMemberGroup.groupId,
+    );
+    expect(readModel.lanes.groups.groups.map((g) => g.groupId)).toEqual([
+      requestBody.initialAdminGroup.groupId,
+    ]);
     expect(builtinGrants).toHaveLength(3);
   },
 );

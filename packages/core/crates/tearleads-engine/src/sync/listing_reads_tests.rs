@@ -101,3 +101,40 @@ fn a_folder_that_is_gone_owes_no_read() {
     assert!(is_owed("meta-held").is_some());
     assert!(is_owed("meta-gone").is_none());
 }
+
+#[test]
+fn a_listing_with_fewer_updates_than_synced_owes_a_reconcile_read() {
+    let mut db = open_db();
+    complete_sync(&mut db, "documents", 1);
+    let _ = tearleads_client::ports::StoragePort::exec(
+        &mut db,
+        &tearleads_client::ports::SqlQuery {
+            sql: r#"UPDATE "document_sync_progress" SET through_update_count = 2 WHERE local_id = 'loc-1'"#
+                .to_owned(),
+            bindings: Vec::new(),
+        },
+    )
+    .unwrap();
+    let record = get_document(&mut db, "documents", "loc-1")
+        .unwrap()
+        .unwrap();
+
+    for (advertised, expected_owed) in [(1, true), (0, true), (2, false)] {
+        let mut owed = false;
+        let sync_needed = super::owe_read_if_behind(
+            &mut db,
+            "documents",
+            &record,
+            "doc-1",
+            advertised,
+            false,
+            |_| {
+                owed = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(sync_needed, expected_owed, "advertised={advertised}");
+        assert_eq!(owed, expected_owed, "advertised={advertised}");
+    }
+}

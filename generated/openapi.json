@@ -3547,6 +3547,10 @@
           "organizationProfileDocumentId": {
             "type": "string"
           },
+          "readModel": {
+            "$ref": "#/components/schemas/OrganizationReadModelSnapshot",
+            "description": "Initial read-model snapshot and cursor of the provisioned organization so the creating install starts warm."
+          },
           "rootBundleDigest": {
             "maxLength": 64,
             "minLength": 64,
@@ -5015,6 +5019,10 @@
             "minLength": 1,
             "description": "Expected document KEK target hash."
           },
+          "includeCommittedFrontier": {
+            "type": "boolean",
+            "description": "When true, includes `pullPage.committedVersionVector` aggregated from committed update spans."
+          },
           "localVersionVector": {
             "anyOf": [
               {
@@ -5349,6 +5357,11 @@
       "DocumentSyncPullPageResponse": {
         "type": "object",
         "properties": {
+          "committedVersionVector": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Encoded Loro version vector aggregated from the document's committed update spans on the server; present when requested via `includeCommittedFrontier` or when `processedCursorMissing` is true, omitted otherwise."
+          },
           "hasMore": {
             "type": "boolean",
             "description": "True exactly when `nextCursor` is set."
@@ -5366,11 +5379,15 @@
             ],
             "description": "Opaque cursor for the next page, or null on the last page; it grants nothing, and each page is reauthorized."
           },
+          "processedCursorMissing": {
+            "type": "boolean",
+            "description": "True on the first page when the request named `processedThroughUpdateId` but the server does not hold that update (for example after a point-in-time database restore); omitted otherwise."
+          },
           "throughUpdateCount": {
             "maximum": 1.7976931348623157e+308,
             "minimum": 0,
             "type": "integer",
-            "description": "How many updates the document held through `throughUpdateId`, counting it, the same on every page: 0 exactly when `throughUpdateId` is null. Updates are deleted only with their document, so a later pull never counts fewer; a container listing's `metadataUpdateCount` at or below it was read no later than this pull's bound."
+            "description": "How many updates the document held through `throughUpdateId`, counting it, the same on every page: 0 exactly when `throughUpdateId` is null. Updates are deleted only with their document, so in normal operation a later pull never counts fewer (a decrease indicates a point-in-time database restore); a container listing's `metadataUpdateCount` at or below it was read no later than this pull's bound."
           },
           "throughUpdateId": {
             "anyOf": [
@@ -5569,6 +5586,10 @@
             "type": "string",
             "minLength": 1,
             "description": "The key target hash the client planned against."
+          },
+          "includeCommittedFrontier": {
+            "type": "boolean",
+            "description": "When true, asks the server to include `pullPage.committedVersionVector` (aggregated from committed update spans) so a writer reconciling restore-lost operations can compare its local frontier in one round trip."
           },
           "inlineRekeyCommitId": {
             "maxLength": 64,
@@ -9932,6 +9953,528 @@
         ],
         "description": "A page of the organization read model: an atomic snapshot when the request had no cursor, otherwise only the lanes changed since it. Display data only, never authority."
       },
+      "OrganizationReadModelSnapshot": {
+        "type": "object",
+        "properties": {
+          "currentUser": {
+            "type": "object",
+            "properties": {
+              "isOrgAdmin": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "isOrgAdmin"
+            ],
+            "additionalProperties": false
+          },
+          "hasMore": {
+            "type": "boolean",
+            "const": false
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "organizationId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number",
+            "const": 6
+          },
+          "lanes": {
+            "type": "object",
+            "properties": {
+              "directory": {
+                "type": "object",
+                "properties": {
+                  "organizationId": {
+                    "type": "string"
+                  },
+                  "profileDocumentId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "users": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "disabledAt": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "disabledByUserId": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "encapsulationKeyFingerprint": {
+                          "type": "string"
+                        },
+                        "isPersonalOrganizationOwner": {
+                          "type": "boolean"
+                        },
+                        "isSelf": {
+                          "type": "boolean"
+                        },
+                        "joinedAt": {
+                          "type": "string"
+                        },
+                        "leaveRequest": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/OrganizationLeaveRequest"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "profileDocumentId": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "signingKeyFingerprint": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "active",
+                            "disabled"
+                          ]
+                        },
+                        "twoFactorRequired": {
+                          "type": "boolean"
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        },
+                        "userId": {
+                          "type": "string"
+                        },
+                        "userKeyEpoch": {
+                          "maximum": 9007199254740991,
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "createdAt",
+                        "disabledAt",
+                        "disabledByUserId",
+                        "encapsulationKeyFingerprint",
+                        "isPersonalOrganizationOwner",
+                        "isSelf",
+                        "joinedAt",
+                        "leaveRequest",
+                        "profileDocumentId",
+                        "signingKeyFingerprint",
+                        "status",
+                        "twoFactorRequired",
+                        "updatedAt",
+                        "userId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "organizationId",
+                  "profileDocumentId",
+                  "users"
+                ],
+                "additionalProperties": false
+              },
+              "grants": {
+                "type": "object",
+                "properties": {
+                  "grants": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "accessLevel": {
+                          "type": "string",
+                          "enum": [
+                            "admin",
+                            "read",
+                            "write"
+                          ]
+                        },
+                        "containerId": {
+                          "type": "string"
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "depth": {
+                          "maximum": 1.7976931348623157e+308,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "isBuiltin": {
+                          "type": "boolean"
+                        },
+                        "metadataAccessEpoch": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 1.7976931348623157e+308,
+                          "type": "integer"
+                        },
+                        "metadataAccessStateHash": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "metadataDocumentId": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "parentId": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        },
+                        "groupId": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "signingKeyFingerprint": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "subjectId": {
+                          "type": "string"
+                        },
+                        "subjectType": {
+                          "type": "string",
+                          "enum": [
+                            "group",
+                            "user"
+                          ]
+                        },
+                        "userId": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "accessLevel",
+                        "containerId",
+                        "createdAt",
+                        "depth",
+                        "isBuiltin",
+                        "metadataAccessEpoch",
+                        "metadataAccessStateHash",
+                        "metadataDocumentId",
+                        "parentId",
+                        "updatedAt",
+                        "groupId",
+                        "signingKeyFingerprint",
+                        "subjectId",
+                        "subjectType",
+                        "userId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "organizationId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "grants",
+                  "organizationId"
+                ],
+                "additionalProperties": false
+              },
+              "groupMemberships": {
+                "type": "object",
+                "properties": {
+                  "deletedGroupIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "groupId": {
+                          "type": "string"
+                        },
+                        "members": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "role": {
+                                "type": "string",
+                                "enum": [
+                                  "member",
+                                  "admin"
+                                ]
+                              },
+                              "userId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "role",
+                              "userId"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "stateHash": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "groupId",
+                        "members",
+                        "stateHash"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "organizationId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "deletedGroupIds",
+                  "groups",
+                  "organizationId"
+                ],
+                "additionalProperties": false
+              },
+              "groups": {
+                "type": "object",
+                "properties": {
+                  "groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "currentState": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "keyEpoch": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "keyFingerprint": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "memberCount": {
+                                  "maximum": 1.7976931348623157e+308,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "stateHash": {
+                                  "type": "string"
+                                },
+                                "version": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 1,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "keyEpoch",
+                                "keyFingerprint",
+                                "memberCount",
+                                "stateHash",
+                                "version"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "groupId": {
+                          "type": "string"
+                        },
+                        "isBuiltin": {
+                          "type": "boolean"
+                        },
+                        "organizationId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "createdAt",
+                        "currentState",
+                        "groupId",
+                        "isBuiltin",
+                        "organizationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "memberGroupId": {
+                    "type": "string"
+                  },
+                  "organizationId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "groups",
+                  "memberGroupId",
+                  "organizationId"
+                ],
+                "additionalProperties": false
+              },
+              "organizationPolicy": {
+                "type": "object",
+                "properties": {
+                  "currentState": {
+                    "type": "object",
+                    "properties": {
+                      "keyEpoch": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "keyFingerprint": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "memberCount": {
+                        "maximum": 1.7976931348623157e+308,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "stateHash": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "version": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "keyEpoch",
+                      "keyFingerprint",
+                      "memberCount",
+                      "stateHash",
+                      "version"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "organizationId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "currentState",
+                  "organizationId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "directory",
+              "grants",
+              "groupMemberships",
+              "groups",
+              "organizationPolicy"
+            ],
+            "additionalProperties": false
+          },
+          "mode": {
+            "type": "string",
+            "const": "snapshot"
+          }
+        },
+        "required": [
+          "currentUser",
+          "hasMore",
+          "nextCursor",
+          "organizationId",
+          "version",
+          "lanes",
+          "mode"
+        ],
+        "additionalProperties": false,
+        "description": "Initial atomic read-model snapshot carried by organization provisioning responses so clients start warm with the founding cursor. Display data only, never authority."
+      },
       "OrganizationReplacementAuthorization": {
         "type": "object",
         "properties": {
@@ -12150,6 +12693,10 @@
           },
           "organizationProfileDocumentId": {
             "type": "string"
+          },
+          "readModel": {
+            "$ref": "#/components/schemas/OrganizationReadModelSnapshot",
+            "description": "Initial read-model snapshot and cursor of the provisioned organization so the registering install starts warm."
           },
           "rootBundleDigest": {
             "maxLength": 64,
@@ -17988,6 +18535,10 @@
           {
             "description": "a container response keyring is null exactly for container key epoch 1",
             "id": "response.organization-provisioning-container-keyring"
+          },
+          {
+            "description": "read-model lanes match the response organization; grants and memberships are unambiguous; snapshot lanes are complete and contain no deletions",
+            "id": "response.organization-read-model-consistency"
           },
           {
             "description": "commitLsnMode \"untracked\" requires the commitLsn \"0/0\" sentinel",
@@ -26309,6 +26860,18 @@
               "maximum": 9007199254740991
             },
             "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "afterVersion",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "style": "form"
           }
         ],
         "responses": {
@@ -27063,6 +27626,10 @@
           {
             "description": "a container response keyring is null exactly for container key epoch 1",
             "id": "response.organization-provisioning-container-keyring"
+          },
+          {
+            "description": "read-model lanes match the response organization; grants and memberships are unambiguous; snapshot lanes are complete and contain no deletions",
+            "id": "response.organization-read-model-consistency"
           }
         ]
       }
@@ -27441,6 +28008,16 @@
               "minLength": 64,
               "pattern": "^[0-9a-f]+$",
               "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "resume",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             },
             "style": "form"
           }

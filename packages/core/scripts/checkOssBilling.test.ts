@@ -127,6 +127,8 @@ describe("the parts that CI runs side by side", () => {
   }
 
   test("are together the whole check", () => {
+    const engineSync = run(["engine-sync-tests"]);
+    const engineOther = run(["engine-other-tests"]);
     const engine = run(["engine-tests"]);
     const engineWasm = run(["engine-wasm-tests"]);
     const cliTests = run(["cli-tests"]);
@@ -138,6 +140,8 @@ describe("the parts that CI runs side by side", () => {
     const all = run([]);
 
     for (const result of [
+      engineSync,
+      engineOther,
       engine,
       engineWasm,
       cliTests,
@@ -150,9 +154,13 @@ describe("the parts that CI runs side by side", () => {
     ]) {
       expect(result.exitCode).toBe(0);
     }
-    expect(engine.calls).toEqual([
-      "test --locked --no-default-features -p tearleads-engine",
+    expect(engineSync.calls).toEqual([
+      "test --locked --no-default-features -p tearleads-engine -- sync::",
     ]);
+    expect(engineOther.calls).toEqual([
+      "test --locked --no-default-features -p tearleads-engine -- --skip sync::",
+    ]);
+    expect(engine.calls).toEqual([...engineSync.calls, ...engineOther.calls]);
     expect(engineWasm.calls).toEqual([
       "test --locked --no-default-features -p tearleads-engine-wasm --features dev-services",
     ]);
@@ -180,7 +188,8 @@ describe("the parts that CI runs side by side", () => {
       ...cli.calls,
     ]);
     expect(all.calls).toEqual([
-      ...engine.calls,
+      ...engineSync.calls,
+      ...engineOther.calls,
       ...engineWasm.calls,
       ...cliTests.calls,
       ...others.calls,

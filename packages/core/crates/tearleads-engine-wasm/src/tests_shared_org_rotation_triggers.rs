@@ -290,3 +290,91 @@ fn leaving_and_verified_pin_and_removal_drive_shared_org_rotation() {
         Vec::new()
     );
 }
+
+#[test]
+fn quiet_shared_org_look_does_not_drain_while_foreground_read_is_in_flight() {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let mut laptop = Install::enroll(&mut server, &keys);
+    reopen_fresh_sync(&mut laptop);
+
+    seed_due_org(&laptop.host, TEAM_ORG);
+    connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
+
+    // Start a ForegroundConcurrent read while the shared-org look is still waiting
+    // on after_connect (50 ms).
+    let read_req_id = laptop.start_read_model_sync(CLUB_ORG);
+
+    // Advance past after_connect while the foreground read is in flight: the quiet
+    // shared-org look must defer without starting an orphaned exclusive drain lease.
+    laptop.host.advance_ms(50);
+    let stepped = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    assert_eq!(
+        stepped["canStartForegroundConcurrent"], true,
+        "quiet shared-org look must not start an exclusive drain lease: {stepped}"
+    );
+    assert_eq!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .shared_org_rotation
+            .in_flight_target(),
+        None
+    );
+
+    // Queue a background crawl; once the foreground read finishes, the crawl must
+    // start right away (not stall behind a 2s drain lease), followed by TEAM_ORG.
+    let _ = call_ok(
+        &laptop.host,
+        &mut laptop.state,
+        "syncRequestCrawl",
+        &json!({}),
+    );
+    let after_read = laptop.deliver_transient_error(read_req_id);
+    assert_eq!(
+        after_read["canStartForegroundConcurrent"], true,
+        "foreground read completion must not stay drained: {after_read}"
+    );
+    let crawl_req = pending(&after_read).expect("queued crawl must start right after read");
+    assert!(
+        crawl_req.url.contains("/containers/parent-lanes/query"),
+        "{}",
+        crawl_req.url
+    );
+
+    let after_crawl = drain_root_crawl(&mut laptop, after_read);
+    let look_req = pending(&after_crawl).expect("shared-org look must start once truly quiet");
+    assert!(
+        look_req.url.contains("/auth/device-states/"),
+        "{}",
+        look_req.url
+    );
+
+    // Overdue path (`BusySlot::Drain`): advancing past `max_quiet_wait` (500 ms) while
+    // a foreground read stays open MUST take a drain lease so steady reads cannot starve it.
+    reopen_fresh_sync(&mut laptop);
+    connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
+    let overdue_read_id = laptop.start_read_model_sync(CLUB_ORG);
+    laptop.host.advance_ms(550);
+    let draining = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    assert_eq!(
+        draining["canStartForegroundConcurrent"], false,
+        "overdue shared-org look must take an exclusive drain lease: {draining}"
+    );
+    let _ = call_ok(
+        &laptop.host,
+        &mut laptop.state,
+        "syncRequestCrawl",
+        &json!({}),
+    );
+    let after_overdue_read = laptop.deliver_transient_error(overdue_read_id);
+    let overdue_look = pending(&after_overdue_read)
+        .expect("overdue shared-org look must claim the slot ahead of queued crawl");
+    assert!(
+        overdue_look.url.contains("/auth/device-states/"),
+        "{}",
+        overdue_look.url
+    );
+}

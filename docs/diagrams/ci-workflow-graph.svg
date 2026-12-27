@@ -115,7 +115,7 @@
   <text x="16" y="362" class="colhead">Conditional path-filtered jobs (gated by changes)</text>
 
   <rect x="16" y="372" width="222" height="76" rx="4" class="kbox"/>
-  <text x="26" y="392" class="name">Rust &amp; WASM core (12)</text>
+  <text x="26" y="392" class="name">Rust &amp; WASM core (14)</text>
   <text x="26" y="410" class="mono">core.yml</text>
   <text x="26" y="426" class="meta">fmt, clippy, deny, proto,</text>
   <text x="26" y="440" class="meta">cargo test &amp; OSS billing</text>

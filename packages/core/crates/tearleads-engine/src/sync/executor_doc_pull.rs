@@ -386,7 +386,7 @@ pub(super) fn sample_fresh_peer_salt<R: RngPort + ?Sized>(
     ))
 }
 
-fn append_outbox_row<S: StoragePort + ?Sized>(
+pub(super) fn append_outbox_row<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
     local_id: &str,

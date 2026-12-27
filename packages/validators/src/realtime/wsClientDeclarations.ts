@@ -4,6 +4,7 @@ import {
   parseWsJson,
   wsDeclarationIdSchema,
   wsOrganizationMembershipsRevisionSchema,
+  wsOrganizationReadModelCursorSchema,
 } from "./wsShared";
 
 /**
@@ -47,11 +48,15 @@ export const WsKnownContainersRemoveSchema = z.object({
 
 // At most one organization may hold realtime interest per socket; an empty
 // array clears it. The declaration id is required because every organization
-// declaration is acknowledged after gateway authorization.
+// declaration is acknowledged after gateway authorization. `readModelCursor`
+// names the read-model cursor the client last applied for that organization and
+// asks the acknowledgement for the organization's current cursor so an
+// unchanged read model is not fetched again.
 export const WsKnownOrganizationsReplaceSchema = z.object({
   type: z.literal("known_organizations"),
   declarationId: wsDeclarationIdSchema,
   organizationIds: z.array(uuidV4StringSchema).max(1),
+  readModelCursor: wsOrganizationReadModelCursorSchema,
 });
 
 export const WsClientDeclarationSchema = z.discriminatedUnion("type", [

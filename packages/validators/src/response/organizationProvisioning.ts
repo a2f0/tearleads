@@ -11,6 +11,7 @@ import {
 import { OrganizationReplacementAuthorizationSchema } from "../util/organizationReplacement";
 import { ContainerCreateWithMetadataDocumentResponseSchema } from "./containerMetadata";
 import { DocumentCreateResponseSchema } from "./documentMutation";
+import { OrganizationReadModelSnapshotSchema } from "./organizationReadModel";
 
 /**
  * The bootstrapped state of a freshly provisioned organization: the ids and
@@ -32,6 +33,7 @@ export const organizationProvisioningResponseShape = {
   organizationMetadataContainerId: z.string(),
   organizationProfileDocument: DocumentCreateResponseSchema.optional(),
   organizationProfileDocumentId: z.string().optional(),
+  readModel: OrganizationReadModelSnapshotSchema.optional(),
   rootBundleDigest: sha256HexStringSchema,
   rootContainerId: z.string(),
   rootMetadataAccessEpoch: z.number(),
@@ -107,11 +109,7 @@ export type CreateOrganizationResponse = z.infer<
   typeof CreateOrganizationResponseSchema
 >;
 
-/**
- * Error `code` of a 409 for a new policy state that wraps its key for a key that a
- * member no longer uses. Certifies that nothing was committed.
- */
-export const USER_KEY_EPOCH_STALE_ERROR_CODE = "user_key_epoch_stale";
+export { USER_KEY_EPOCH_STALE_ERROR_CODE } from "./userKeyEpochStaleError";
 
 export function isCreateOrganizationResponse(
   value: unknown,

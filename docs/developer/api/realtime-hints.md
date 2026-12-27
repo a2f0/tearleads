@@ -132,7 +132,15 @@ fails the frame, so it cannot cost a client its acknowledgement.
 
 An organization read-model hint goes only to sockets whose declared
 organization interest the gateway authorized and whose user is in the
-committed change's active-roster audience. The frame
+committed change's active-roster audience. Mirroring
+`organizationMembershipsRevision` on `known_containers`, a client that already
+holds a committed cursor may include `readModelCursor` on
+`known_organizations`. Strictly after authorization indexes the socket in
+[`WsOrganizationRouter`](../../../packages/api/src/realtime/wsOrganizationRouting.ts),
+[`createDeclaredOrganizationReadModelCursorReader`](../../../packages/api/src/realtime/organizationReadModelCursor.ts)
+reads the organization's current cursor from `organization_read_model_heads`
+under a two-second deadline and echoes it on `known_organizations_ack` (omitted
+when unauthorized, cleared, absent, malformed, or slow). The frame
 `{type, organizationId, cursor}` names the organization and the committed
 opaque read-model cursor. That cursor is the `nextCursor` every recipient
 already reads over HTTP, so it reveals nothing beyond the change timing the
