@@ -26,11 +26,22 @@ runs:
       env:
         CORE_PKG_PATH: ${{ inputs.path }}
       run: |
-        test -s "$CORE_PKG_PATH/inline.js"
-        test -s "$CORE_PKG_PATH/page/inline.js"
-        test -s "$CORE_PKG_PATH/engine/tearleads_engine_wasm.wasm"
-        test -s "$CORE_PKG_PATH/engine-dev/tearleads_engine_wasm.wasm"
-        test -s "$CORE_PKG_PATH/native/libtearleads_native.so"
+        for rel in \
+          inline.js \
+          syncGlue.js \
+          tearleads_wasm.js \
+          tearleads_wasm_bg.wasm \
+          page/inline.js \
+          page/tearleads_page_wasm_bg.wasm \
+          engine/tearleads_engine_wasm.wasm \
+          engine-dev/tearleads_engine_wasm.wasm \
+          native/libtearleads_native.so
+        do
+          if [ ! -s "$CORE_PKG_PATH/$rel" ]; then
+            echo "::error::missing $CORE_PKG_PATH/$rel" >&2
+            exit 1
+          fi
+        done
 
     - name: Use prebuilt @tearleads/core WASM
       shell: bash

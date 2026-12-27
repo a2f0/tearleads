@@ -40,6 +40,25 @@ test("the core artifacts include the native library and restore verifies every s
     "native",
     "wasm-app",
   ]);
+  const wasmAppFiles = [
+    "inline.js",
+    "syncGlue.js",
+    "tearleads_wasm.js",
+    "tearleads_wasm_bg.wasm",
+    "page/inline.js",
+    "page/tearleads_page_wasm_bg.wasm",
+    "engine/tearleads_engine_wasm.wasm",
+  ] as const;
+  const wasmAppPart = parts.find((part) => part.name === "wasm-app");
+  expect(wasmAppPart?.tasks).toBe("build:wasm build:engine-wasm:app");
+  for (const rel of wasmAppFiles) {
+    expect(wasmAppPart?.verify, rel).toContain(`packages/core/pkg/${rel}`);
+  }
+  const engineDevPart = parts.find((part) => part.name === "engine-dev");
+  expect(engineDevPart?.tasks).toBe("build:engine-wasm:dev");
+  expect(engineDevPart?.verify).toBe(
+    "test -s packages/core/pkg/engine-dev/tearleads_engine_wasm.wasm",
+  );
   const nativePart = parts.find((part) => part.name === "native");
   expect(nativePart?.tasks).toBe("build:native");
   expect(nativePart?.verify).toBe(
@@ -72,15 +91,13 @@ test("the core artifacts include the native library and restore verifies every s
   const restoreGuard = actionSteps.find(
     ({ name }) => name === "Require restored @tearleads/core artifacts",
   );
-  expect(restoreGuard?.run).toContain(
-    'test -s "$CORE_PKG_PATH/native/libtearleads_native.so"',
-  );
-  expect(restoreGuard?.run).toContain(
-    'test -s "$CORE_PKG_PATH/engine/tearleads_engine_wasm.wasm"',
-  );
-  expect(restoreGuard?.run).toContain(
-    'test -s "$CORE_PKG_PATH/engine-dev/tearleads_engine_wasm.wasm"',
-  );
+  for (const rel of [
+    ...wasmAppFiles,
+    "engine-dev/tearleads_engine_wasm.wasm",
+    "native/libtearleads_native.so",
+  ]) {
+    expect(restoreGuard?.run, rel).toContain(rel);
+  }
 
   // The app suite's preload stops the run when the library is missing or
   // older than its Rust/Protobuf/ABI sources, so no engine test falls back to

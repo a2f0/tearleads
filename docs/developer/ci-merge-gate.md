@@ -8,8 +8,9 @@ The ruleset is repository configuration; editing a workflow alone does not
 make a check required.
 
 `CI gate` runs on every pull request and main-branch push. On every PR it
-requires the `@tearleads/core` WASM build (`Build core WASM`, which builds once
-and fans out through
+requires the `@tearleads/core` artifact build (`Build core (wasm-app)`,
+`Build core (engine-dev)`, and `Build core (native)`, which build three
+disjoint `pkg/` slices in parallel and fan out through
 [`.github/actions/use-core-wasm`](../../.github/actions/use-core-wasm/) with
 `TEARLEADS_CORE_USE_PREBUILT_WASM=1`), lint, the protocol models, workspace
 builds, TypeScript, package tests, the web build, the web E2E suite, Postgres
@@ -17,19 +18,20 @@ concurrency, and Windows CEF persistence to pass. It also waits for native
 purchase bridge compiles, Lean proofs, Rust/WASM core checks, the core's binding
 and live-API tests, and Terraform checks when their paths change.
 
-![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional binding tests and native builds; Detect required checks gates conditional Rust and WASM core, core bindings and live API, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
+![Tearleads CI workflow structure: Build core (3 parallel slices in core-wasm.yml) fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional binding tests and native builds; Detect required checks gates conditional Rust and WASM core, core bindings and live API, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
 
-The Rust/WASM core checks are six jobs from one matrix in
+The Rust/WASM core checks are eight jobs from one matrix in
 [`core.yml`](../../.github/workflows/core.yml), because one job for all of them
-took 36 minutes: lint, the engine's tests, and the other crates' tests, then the
-tests in two parts and the builds once more without the billing feature. They run
-only when the core, or a file outside it that its Rust code reads, has changed.
+took 36 minutes: lint, the engine's tests, the `engine-wasm` tests, and the
+other crates' tests, then the tests in three parts and the builds once more
+without the billing feature. They run only when the core, or a file outside it
+that its Rust code reads, has changed.
 
 `Test core bindings and live API`
 ([`core-bindings.yml`](../../.github/workflows/core-bindings.yml)) also runs when
 the API, the client SDK, or a package below them has changed. It restores the
-WASM and the native library that `Build core WASM` has built, and compiles only
-the Rust tests of the live-API suites.
+WASM and the native library slices that `core-wasm.yml` has built, and compiles
+only the Rust tests of the live-API suites.
 [`ciCoreParts.test.ts`](../../scripts/checks/staticAnalysis/ciCoreParts.test.ts)
 checks that no crate and no check is left out of these jobs, and
 [`checkOssBilling.test.ts`](../../packages/core/scripts/checkOssBilling.test.ts)

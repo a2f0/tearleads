@@ -11,9 +11,10 @@ Protobuf core under [`packages/core`](../../packages/core/).
 - **CI artifact sharing (`core-wasm` and `core` jobs)**:
   [ci.yml](../../.github/workflows/ci.yml) runs
   [core-wasm.yml](../../.github/workflows/core-wasm.yml) (Turbo-cached) to build
-  and upload `packages/core/pkg` once per CI run so downstream lint, build,
-  test, web E2E, Postgres concurrency, Windows, and Android lanes restore the
-  prebuilt WASM bundle via
+  and upload `packages/core/pkg` in three parallel slices (`wasm-app`,
+  `engine-dev`, `native`) once per CI run so downstream lint, build, test, web
+  E2E, Postgres concurrency, Windows, and Android lanes restore and merge the
+  prebuilt bundle via
   [use-core-wasm](../../.github/actions/use-core-wasm/action.yml) without
   installing Rust. The core's binding and live-API tests restore it too, and
   need Rust only for the tests they compile. Full Rust formatting, Clippy,
