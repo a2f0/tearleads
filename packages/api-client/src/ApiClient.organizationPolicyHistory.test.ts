@@ -94,11 +94,14 @@ testApiClient(
     const client = new ApiClient(apiBaseUrl);
     expect(
       await client.getOrganizationPolicyHistoryResult(organizationId, "head", {
+        afterVersion: 19,
         beforeVersion: 34,
       }),
     ).toMatchObject({ ok: true, data: { beforeVersion: 34 } });
     expect(urls).toHaveLength(2);
     expect(urls[1]).toBe(urls[0]);
-    expect(new URL(urls[0] ?? "").searchParams.get("beforeVersion")).toBe("34");
+    const params = new URL(urls[0] ?? "").searchParams;
+    expect(params.get("beforeVersion")).toBe("34");
+    expect(params.get("afterVersion")).toBe("19");
   },
 );

@@ -189,3 +189,41 @@ test("a malformed memberships revision reads as absent, never as a refused decla
     ).toBeUndefined();
   }
 });
+
+test("a known_organizations declaration may name a readModelCursor and drops malformed values", () => {
+  expect(
+    parseWsClientDeclaration(
+      JSON.stringify({
+        type: "known_organizations",
+        declarationId: "d-org-1",
+        organizationIds: [ORG],
+        readModelCursor: "eyJ2ZXJzaW9uIjo2fQ",
+      }),
+    ),
+  ).toEqual({
+    declarationId: "d-org-1",
+    organizationIds: [ORG],
+    readModelCursor: "eyJ2ZXJzaW9uIjo2fQ",
+    type: "known_organizations",
+  });
+  for (const readModelCursor of ["", "not base64!", "x".repeat(513), 7, null]) {
+    const parsed = parseWsClientDeclaration(
+      JSON.stringify({
+        type: "known_organizations",
+        declarationId: "d-org-2",
+        organizationIds: [ORG],
+        readModelCursor,
+      }),
+    );
+    expect(parsed).toEqual({
+      declarationId: "d-org-2",
+      organizationIds: [ORG],
+      type: "known_organizations",
+    });
+    expect(
+      parsed?.type === "known_organizations"
+        ? parsed.readModelCursor
+        : "wrong tag",
+    ).toBeUndefined();
+  }
+});

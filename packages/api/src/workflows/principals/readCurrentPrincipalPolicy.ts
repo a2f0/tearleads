@@ -1,4 +1,7 @@
-import type { ApiDatabase } from "@tearleads/api-shared/postgres";
+import type {
+  ApiDatabase,
+  DatabaseSession,
+} from "@tearleads/api-shared/postgres";
 import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
 import type { PrincipalPolicyPageQuery } from "@tearleads/validators/operation";
 import type { PrincipalPolicyReadResponse } from "@tearleads/validators/response";
@@ -6,6 +9,7 @@ import {
   getCurrentPrincipalState,
   getPrincipalStatesForReferences,
   principalStateReferenceKey,
+  type StoredPrincipalState,
 } from "../../access/read/principalStateStore";
 import { getVerifiedPrincipalPolicyForStateWithExecutor } from "./getCurrentPrincipalPolicy";
 import { runPrincipalHistoryTransaction } from "./principalHistoryTransaction";
@@ -39,6 +43,60 @@ function unchangedHeadReply(
 }
 
 /**
+ * Opt-in conditional resume: when the live head strictly advanced past
+ * `(ifVersion, ifStateHash)` and the stored chain still contains that exact
+ * state at `ifVersion`, serve only versions after `ifVersion`. On any mismatch
+ * or rollback, return `0` so the client receives the full chain from genesis.
+ */
+async function resolveResumeAfterVersion(
+  tx: DatabaseSession,
+  input: PrincipalPolicyPageQuery & {
+    readonly principalId: string;
+    readonly principalType: ManagedRecipientPrincipalType;
+  },
+  currentState: StoredPrincipalState,
+): Promise<number> {
+  if (
+    !input.resume ||
+    input.ifVersion === undefined ||
+    input.ifStateHash === undefined ||
+    currentState.version <= input.ifVersion
+  ) {
+    return 0;
+  }
+  const baseRef = {
+    principalType: input.principalType,
+    principalId: input.principalId,
+    stateHash: input.ifStateHash,
+  };
+  const baseState = (await getPrincipalStatesForReferences([baseRef], tx)).get(
+    principalStateReferenceKey(baseRef),
+  );
+  return baseState?.version === input.ifVersion ? input.ifVersion : 0;
+}
+
+async function resolvePinnedState(
+  tx: DatabaseSession,
+  currentState: StoredPrincipalState,
+  stateHash: string | undefined,
+): Promise<StoredPrincipalState> {
+  if (stateHash === undefined || stateHash === currentState.stateHash) {
+    return currentState;
+  }
+  const reference = { ...currentState, stateHash };
+  const pinned = (await getPrincipalStatesForReferences([reference], tx)).get(
+    principalStateReferenceKey(reference),
+  );
+  if (!pinned) {
+    throw new PrincipalPolicyError(
+      "Principal history head is unavailable",
+      409,
+    );
+  }
+  return pinned;
+}
+
+/**
  * The authenticated HTTP read of one pinned principal policy page. Kept apart from
  * `getCurrentPrincipalPolicy.ts`, which the container writer projection
  * imports while it resolves referenced policies: the authorization here reads
@@ -55,7 +113,9 @@ export async function runReadCurrentPrincipalPolicyWorkflow(
   },
 ): Promise<PrincipalPolicyReadResponse> {
   const conditional =
-    input.ifVersion !== undefined || input.ifStateHash !== undefined;
+    input.ifVersion !== undefined ||
+    input.ifStateHash !== undefined ||
+    input.resume !== undefined;
   if (
     conditional &&
     (input.ifVersion === undefined ||
@@ -93,27 +153,15 @@ export async function runReadCurrentPrincipalPolicyWorkflow(
     // holds and authenticates the artifacts; this reply only proves freshness.
     const unchanged = unchangedHeadReply(input, currentState);
     if (unchanged) return unchanged;
-    const afterVersion = input.afterVersion ?? 0;
-    if (afterVersion > 0 && !input.stateHash)
+    if ((input.afterVersion ?? 0) > 0 && !input.stateHash)
       throw new PrincipalPolicyError(
         "Principal history cursor requires a pinned head",
         400,
       );
-    const reference = {
-      ...currentState,
-      stateHash: input.stateHash ?? currentState.stateHash,
-    };
-    const pinned =
-      reference.stateHash === currentState.stateHash
-        ? currentState
-        : (await getPrincipalStatesForReferences([reference], tx)).get(
-            principalStateReferenceKey(reference),
-          );
-    if (!pinned)
-      throw new PrincipalPolicyError(
-        "Principal history head is unavailable",
-        409,
-      );
+    const afterVersion =
+      input.afterVersion ??
+      (await resolveResumeAfterVersion(tx, input, currentState));
+    const pinned = await resolvePinnedState(tx, currentState, input.stateHash);
     return buildPrincipalPolicyPage(
       tx,
       pinned,

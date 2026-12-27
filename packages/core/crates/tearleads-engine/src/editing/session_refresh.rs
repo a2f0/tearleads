@@ -25,7 +25,8 @@ use crate::crdt::{
     satisfies_version_vector,
 };
 use crate::materializer::{
-    DocumentMaterializationInput, ProjectionSliceChanges, materialize_document_projections,
+    DocumentMaterializationInput, ProjectionSliceChanges, SearchIndexMode,
+    materialize_document_projections_with_search_mode,
 };
 
 use super::error::EditingError;
@@ -198,6 +199,7 @@ pub(super) struct DeltaPersistInput<'a> {
     pub last_durable_version: &'a str,
     pub unsaved_local_edits: bool,
     pub effective_defer: bool,
+    pub search_index_mode: SearchIndexMode,
     pub attachment_projections: &'a [AttachmentBlobProjectionRecord],
     pub now_iso: &'a str,
 }
@@ -209,6 +211,7 @@ pub(super) struct DeltaPersistResult {
     pub current_vv: String,
     pub queued_update_id: Option<String>,
     pub has_queued_updates: bool,
+    pub search_index_deferred: bool,
     pub slice_changes: ProjectionSliceChanges,
 }
 
@@ -289,7 +292,7 @@ fn materialize_session_delta_in_tx<S: StoragePort + ?Sized>(
         || input.organization_id.map(str::to_owned),
         |p| p.organization_id.clone(),
     );
-    let mat = materialize_document_projections(
+    let mat = materialize_document_projections_with_search_mode(
         tx,
         input.doc,
         &DocumentMaterializationInput {
@@ -300,6 +303,7 @@ fn materialize_session_delta_in_tx<S: StoragePort + ?Sized>(
             icon,
             updated_at: input.now_iso,
         },
+        input.search_index_mode,
     )?;
     persist_attachment_projections_in_tx(
         tx,
@@ -357,6 +361,7 @@ pub(super) fn persist_session_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized
             current_vv,
             queued_update_id: None,
             has_queued_updates: has_queued,
+            search_index_deferred: false,
             slice_changes: ProjectionSliceChanges::default(),
         });
     }
@@ -401,6 +406,8 @@ pub(super) fn persist_session_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized
         current_vv,
         queued_update_id,
         has_queued_updates,
+        search_index_deferred: input.app_kind == DOCUMENTS_APP_KIND
+            && input.search_index_mode == SearchIndexMode::Defer,
         slice_changes,
     })
 }

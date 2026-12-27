@@ -6,19 +6,21 @@ use tearleads_client::persistence::projections::{
 };
 use tearleads_client::ports::{SqlValue, StoragePort};
 use tearleads_client::repos::calendar::{
-    DocumentCalendarIndexEntry, DocumentCalendarItem, delete_document_calendar,
-    replace_document_calendar,
+    DocumentCalendarIndexEntry, delete_document_calendar, replace_document_calendar,
 };
 use tearleads_client::repos::search::{
-    CONTAINER_SEARCH_TYPE_TEXT, DocumentSearchEntry, delete_container_search_entry,
-    delete_document_search_entry, upsert_container_search_entry, upsert_document_search_entry,
+    CONTAINER_SEARCH_TYPE_TEXT, delete_container_search_entry, delete_document_search_entry,
+    upsert_container_search_entry,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::document_shape::{
     list_document_attachments, list_document_rows, to_projector_rows,
 };
-use crate::materializer::{DOCUMENT_CALENDAR_INDEX_VERSION, DOCUMENT_SEARCH_INDEX_VERSION};
+use crate::materializer::{
+    DOCUMENT_CALENDAR_INDEX_VERSION, write_document_calendar_projection,
+    write_document_search_projection,
+};
 use crate::projectors::{
     ORGANIZATION_PROFILE_DOCUMENT_KIND, extract_document_calendar_projection,
     extract_document_search_projection, project_loro_document_with_projector_rows,
@@ -150,42 +152,13 @@ fn write_calendar_backfill<S: StoragePort + ?Sized>(
     cal_proj: Option<&tearleads_client::persistence::calendar::NormalizedCalendarProjection>,
 ) -> Result<(), RepoError> {
     if let Some(cal) = cal_proj {
-        let items: Vec<DocumentCalendarItem> = cal
-            .items
-            .iter()
-            .map(|item| DocumentCalendarItem {
-                local_id: candidate.local_id.clone(),
-                item_key: item.item_key.clone(),
-                category: item.category.clone(),
-                title: item.title.clone(),
-                all_day: item.all_day,
-                start_date: item.start_date.clone(),
-                start_time: item.start_time.clone(),
-                end_date: item.end_date.clone(),
-                end_time: item.end_time.clone(),
-                time_zone: item.time_zone.clone(),
-                location: item.location.clone(),
-                notes: item.notes.clone(),
-                repeat: item.repeat.clone(),
-                repeat_interval: i64::from(item.repeat_interval),
-                repeat_until: item.repeat_until.clone(),
-                exdates: item.exdates.join(","),
-                row_id: item.row_id.clone(),
-            })
-            .collect();
-        replace_document_calendar(
+        let _ = write_document_calendar_projection(
             tx,
-            &DocumentCalendarIndexEntry {
-                local_id: candidate.local_id.clone(),
-                index_version: DOCUMENT_CALENDAR_INDEX_VERSION,
-                snapshot_end_version: candidate.snapshot_end_version.clone(),
-                is_calendar_source: cal.source.is_some(),
-                calendar_color: cal.source.as_ref().and_then(|s| s.color.clone()),
-                calendar_description: cal.source.as_ref().and_then(|s| s.description.clone()),
-                calendar_time_zone: cal.source.as_ref().and_then(|s| s.time_zone.clone()),
-            },
-            &items,
-        )
+            &candidate.local_id,
+            &candidate.snapshot_end_version,
+            cal,
+        )?;
+        Ok(())
     } else {
         replace_document_calendar(
             tx,
@@ -227,23 +200,12 @@ fn backfill_one_document<S: StoragePort + ?Sized>(
 
     run_in_savepoint(storage, "backfill_doc_index", |tx| {
         if candidate.needs_search {
-            if let Some(proj) = &search_proj {
-                let _ = upsert_document_search_entry(
-                    tx,
-                    &DocumentSearchEntry {
-                        local_id: candidate.local_id.clone(),
-                        title: proj.title.clone(),
-                        structured_text: proj.structured_text.clone(),
-                        attachment_text: proj.attachment_text.clone(),
-                        body_text: proj.body_text.clone(),
-                        type_text: proj.type_text.clone(),
-                        index_version: DOCUMENT_SEARCH_INDEX_VERSION,
-                        snapshot_end_version: candidate.snapshot_end_version.clone(),
-                    },
-                )?;
-            } else {
-                let _ = delete_document_search_entry(tx, &candidate.local_id)?;
-            }
+            let _ = write_document_search_projection(
+                tx,
+                &candidate.local_id,
+                &candidate.snapshot_end_version,
+                search_proj.as_ref(),
+            )?;
         }
         if candidate.needs_calendar && is_calendar_indexable_kind(&candidate.document_kind) {
             write_calendar_backfill(tx, candidate, cal_proj.as_ref())?;

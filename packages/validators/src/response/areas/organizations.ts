@@ -112,6 +112,7 @@ export {
   type OrganizationReadModelResponse,
   OrganizationReadModelResponseSchema,
   type OrganizationReadModelSnapshotResponse,
+  OrganizationReadModelSnapshotSchema,
 } from "../organizationReadModel";
 export {
   ORGANIZATION_READ_MODEL_ERROR_CODES,

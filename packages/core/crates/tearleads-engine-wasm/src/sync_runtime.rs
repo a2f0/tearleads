@@ -137,6 +137,9 @@ pub(crate) struct WasmSyncRuntime {
     /// Personal roots whose proof backfill outcome (`Stored`, `NotRootKeySigned`,
     /// or one network check) is already settled for this session.
     pub(crate) attempted_root_proof_backfills: std::cell::RefCell<StringSet>,
+    /// Rotating `(app_kind, local_id)` cursor for paging `reconcile_lost_ops = 1`
+    /// startup scans so blocked documents cannot starve relayable ones.
+    pub(crate) lost_ops_reconcile_cursor: Option<(String, String)>,
 }
 
 impl WasmSyncRuntime {
@@ -184,6 +187,7 @@ impl WasmSyncRuntime {
             unused_files: UnusedFilesSchedule::default(),
             first_request_since_restore: 0,
             attempted_root_proof_backfills: std::cell::RefCell::new(StringSet::new()),
+            lost_ops_reconcile_cursor: None,
         }
     }
 
@@ -309,5 +313,60 @@ impl WasmSyncRuntime {
 
     pub(crate) fn take_primary_doc_cache_dirty(&mut self) -> bool {
         std::mem::take(&mut self.primary_doc_cache_dirty)
+    }
+
+    pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {
+        self.engine.request_container_crawl(parent_id);
+    }
+
+    pub(crate) fn request_document_lane_crawl(&mut self, container_id: String) {
+        self.engine.request_document_lane_crawl(container_id);
+    }
+
+    pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
+        self.engine
+            .scheduler_mut()
+            .clear_backoff(&format!("doc:{document_id}"));
+        self.engine.request_document_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_metadata_document_sync(
+        &mut self,
+        container_id: String,
+        document_id: String,
+    ) {
+        self.engine
+            .scheduler_mut()
+            .clear_backoff(&["meta:", &container_id, ":", &document_id].concat());
+        self.engine
+            .request_metadata_document_sync(container_id, document_id);
+    }
+
+    pub(crate) fn request_local_intents_replay(&mut self) {
+        self.engine.request_local_intents_replay();
+    }
+
+    /// The page asks for the attachments of a note, so its lost files are tried
+    /// once more. The page asks by itself only once for each lost file.
+    pub(crate) fn retry_attachment_sync(&mut self, local_id: String, document_id: String) {
+        if let Some(executor) = self.executor.as_mut() {
+            executor.retry_lost_files(&local_id);
+        }
+        self.request_attachment_sync_immediately(local_id, document_id);
+    }
+
+    pub(crate) fn request_attachment_sync_immediately(
+        &mut self,
+        local_id: String,
+        document_id: String,
+    ) {
+        self.engine
+            .scheduler_mut()
+            .clear_backoff(&format!("blob:{document_id}"));
+        self.request_attachment_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
+        self.engine.request_attachment_sync(local_id, document_id);
     }
 }

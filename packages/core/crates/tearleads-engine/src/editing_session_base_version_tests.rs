@@ -24,6 +24,7 @@ fn request<'a>(
         commit_mode: DocumentSessionCommitMode::Immediate,
         base_version,
         now_iso: NOW,
+        now_ms: None,
     }
 }
 

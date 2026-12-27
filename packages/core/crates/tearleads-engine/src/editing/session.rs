@@ -5,13 +5,16 @@
 use loro::{LoroDoc, PeerID};
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
+use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, get_document};
 use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::{list_document_attachments, list_document_rows, read_seed_tag};
 use crate::crdt::{encode_version_vector, satisfies_version_vector};
-use crate::materializer::ProjectionSliceChanges;
+use crate::materializer::{
+    ProjectionSliceChanges, SearchIndexMode, sync_document_search_index_from_doc,
+};
 use crate::projectors::project_loro_document_with_rows;
+use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::error::EditingError;
 use super::session_persist::LoadedSessionParts;
@@ -19,11 +22,13 @@ use super::session_refresh::{
     DeltaPersistInput, DeltaPersistResult, persist_session_delta, refresh_session_from_storage,
 };
 use super::session_state::{
-    DocumentSessionLifecycle, DocumentSessionStateEvent, transition_session_lifecycle,
+    DocumentSessionLifecycle, DocumentSessionStateEvent, SessionSearchIndexEvent,
+    SessionSearchIndexState, transition_session_lifecycle, transition_session_search_index,
 };
 use super::session_types::{
-    DocumentSessionSnapshot, DocumentSessionWriteAccess, OpenDocumentSessionOptions,
-    can_write_effective_access_level, normalize_effective_access_level, read_stored_document_icon,
+    DOCUMENTS_APP_KIND, DocumentSessionSnapshot, DocumentSessionWriteAccess,
+    OpenDocumentSessionOptions, can_write_effective_access_level, normalize_effective_access_level,
+    read_stored_document_icon,
 };
 
 pub use super::session_manager::DocumentSessionManager;
@@ -38,6 +43,7 @@ pub struct DocumentSession {
     pub(super) container_id: Option<String>,
     organization_id: Option<String>,
     pub(super) lifecycle: DocumentSessionLifecycle,
+    pub(super) search_index: SessionSearchIndexState,
     pending_base_version: String,
     last_durable_version: String,
     pub(super) pending_attachment_projections: StringMap<AttachmentBlobProjectionRecord>,
@@ -53,6 +59,7 @@ impl std::fmt::Debug for DocumentSession {
             .field("document_id", &self.record.document_id)
             .field("container_id", &self.container_id)
             .field("lifecycle", &self.lifecycle)
+            .field("search_index", &self.search_index)
             .finish_non_exhaustive()
     }
 }
@@ -84,7 +91,14 @@ impl DocumentSession {
             last_durable_version: loaded.last_durable_version,
             pending_attachment_projections: StringMap::new(),
             staged_attachment_edits: false,
+            search_index: SessionSearchIndexState::Fresh,
         }
+    }
+
+    /// Returns the explicit deferred-search-index state for this session.
+    #[must_use]
+    pub const fn search_index_state(&self) -> SessionSearchIndexState {
+        self.search_index
     }
 
     /// Returns the explicit lifecycle state for this session.
@@ -270,6 +284,52 @@ impl DocumentSession {
                 birth_settled: refreshed.birth_settled,
             },
         );
+        // Keep `self.search_index` as `Deferred` across refreshes: peer-refusal
+        // recovery (`commit_peer_recovery_cas`) advances `peer_salt` and
+        // `snapshot_end_version` without materializing FTS5, and flushing an
+        // already-current FTS5 row is idempotent and cheap.
+        Ok(true)
+    }
+
+    pub(super) fn flush_deferred_search_index<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+    ) -> Result<bool, EditingError> {
+        if !self.search_index.is_deferred() || self.app_kind != DOCUMENTS_APP_KIND {
+            return Ok(false);
+        }
+        let Some(record) = get_document(storage, &self.app_kind, &self.local_id)? else {
+            self.search_index = transition_session_search_index(
+                self.search_index,
+                SessionSearchIndexEvent::SearchIndexSynced,
+            );
+            return Ok(false);
+        };
+        if !self.unsaved_local_edits() && record.snapshot_end_version == self.last_durable_version {
+            // Live in-memory LoroDoc matches durable storage exactly: index
+            // directly without reconstructing history from SQLite.
+            let _ = sync_document_search_index_from_doc(
+                storage,
+                &self.local_id,
+                &self.doc,
+                &self.last_durable_version,
+            )?;
+        } else {
+            // Uncommitted `StageOnly` edits or an advanced storage row exist:
+            // reconstruct durable storage so uncommitted edits never leak into FTS5.
+            let reconstructed =
+                reconstruct_document_from_storage(storage, &self.app_kind, &self.local_id, 1)?;
+            let _ = sync_document_search_index_from_doc(
+                storage,
+                &self.local_id,
+                &reconstructed.doc,
+                &record.snapshot_end_version,
+            )?;
+        }
+        self.search_index = transition_session_search_index(
+            self.search_index,
+            SessionSearchIndexEvent::SearchIndexSynced,
+        );
         Ok(true)
     }
 
@@ -279,12 +339,19 @@ impl DocumentSession {
         rng: &mut R,
         defer_remote_sync: bool,
         now_iso: &str,
+        at_ms: Option<u64>,
     ) -> Result<(Option<String>, ProjectionSliceChanges), EditingError> {
         let effective_defer = defer_remote_sync || self.lifecycle.is_deferred_birth();
-        let result = self.persist_delta_in_storage(storage, rng, effective_defer, now_iso)?;
+        let result = self.persist_delta_in_storage(
+            storage,
+            rng,
+            effective_defer,
+            SearchIndexMode::Defer,
+            now_iso,
+        )?;
         let queued_update_id = result.queued_update_id.clone();
         let slice_changes = result.slice_changes;
-        self.apply_persist_result(result, effective_defer);
+        self.apply_persist_result(result, effective_defer, at_ms);
         Ok((queued_update_id, slice_changes))
     }
 
@@ -293,6 +360,7 @@ impl DocumentSession {
         storage: &mut S,
         rng: &mut R,
         effective_defer: bool,
+        search_index_mode: SearchIndexMode,
         now_iso: &str,
     ) -> Result<DeltaPersistResult, EditingError> {
         let staged_attachments: Vec<AttachmentBlobProjectionRecord> = self
@@ -313,14 +381,21 @@ impl DocumentSession {
                 last_durable_version: &self.last_durable_version,
                 unsaved_local_edits: self.lifecycle.unsaved_local_edits(),
                 effective_defer,
+                search_index_mode,
                 attachment_projections: &staged_attachments,
                 now_iso,
             },
         )
     }
 
-    fn apply_persist_result(&mut self, result: DeltaPersistResult, effective_defer: bool) {
+    fn apply_persist_result(
+        &mut self,
+        result: DeltaPersistResult,
+        effective_defer: bool,
+        at_ms: Option<u64>,
+    ) {
         let cleared_unsaved = result.updated_record.is_some();
+        let search_index_deferred = result.search_index_deferred;
         if let Some(updated_record) = result.updated_record {
             self.record = updated_record;
             self.container_id = result.container_id;
@@ -338,6 +413,17 @@ impl DocumentSession {
                 cleared_unsaved,
             },
         );
+        if search_index_deferred {
+            self.search_index = transition_session_search_index(
+                self.search_index,
+                SessionSearchIndexEvent::DeferredEditPersisted { at_ms },
+            );
+        } else if cleared_unsaved {
+            self.search_index = transition_session_search_index(
+                self.search_index,
+                SessionSearchIndexEvent::SearchIndexSynced,
+            );
+        }
     }
 
     pub(super) fn stage_dirty_for_purge_in_tx<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
@@ -352,7 +438,8 @@ impl DocumentSession {
         if !self.refresh_from_storage(tx)? {
             return Ok(None);
         }
-        let result = self.persist_delta_in_storage(tx, rng, false, now_iso)?;
+        let result =
+            self.persist_delta_in_storage(tx, rng, false, SearchIndexMode::Immediate, now_iso)?;
         Ok(Some(result))
     }
 
@@ -361,7 +448,7 @@ impl DocumentSession {
         storage: &mut S,
         result: DeltaPersistResult,
     ) {
-        self.apply_persist_result(result, false);
+        self.apply_persist_result(result, false, None);
         let _ = self.refresh_from_storage(storage);
     }
 }

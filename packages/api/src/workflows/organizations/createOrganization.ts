@@ -44,6 +44,10 @@ import {
   validateOrganizationProvisioningStructure,
   validateOrganizationProvisioningUserKeyEpoch,
 } from "./provisionOrganizationValidation";
+import {
+  appendOrganizationReadModelChangeInTransaction,
+  lockOrganizationReadModelHeadForUpdateInTransaction,
+} from "./readModelChanges";
 
 function nativeRestoreRequestSha256(input: CreateOrganizationRequest): string {
   return sha256Hex(
@@ -283,6 +287,13 @@ async function finalizeReplacementDefaultOrganization(
       400,
     );
   }
+  // Lock the read-model head before organization_billing to follow the global
+  // `users -> organization_read_model_heads -> organization_billing` order
+  // (users is already locked FOR NO KEY UPDATE by createOrganizationInTransaction).
+  await lockOrganizationReadModelHeadForUpdateInTransaction(
+    tx,
+    response.organizationId,
+  );
   // Designation locks this row too, so the two serialize: the operator
   // organization never becomes a personal one, whose owner cannot be removed
   // from its Admins and so would hold root nobody could revoke.
@@ -318,7 +329,15 @@ async function finalizeReplacementDefaultOrganization(
       ),
     )
     .returning({ id: users.id });
-  if (updated?.id === input.userId) return;
+  if (updated?.id === input.userId) {
+    // Flipping defaultOrganizationId changes isPersonalOrganizationOwner on the
+    // founder's directory row; stamp the directory lane so held cursors observe it.
+    await appendOrganizationReadModelChangeInTransaction(tx, {
+      lanes: ["directory"],
+      organizationId: response.organizationId,
+    });
+    return;
+  }
   const [user] = await tx
     .select({ defaultOrganizationId: users.defaultOrganizationId })
     .from(users)
@@ -397,7 +416,13 @@ async function createOrganizationInTransaction(
     tx,
     input,
     signer,
-    { initialBilling: "local", identityTrustDomain },
+    {
+      identityTrustDomain,
+      // A replacement org is not yet the user's default org until finalized, so
+      // omit readModel rather than returning a pre-finalization snapshot.
+      includeReadModel: !input.replacesOrganizationId,
+      initialBilling: "local",
+    },
   );
   const response: CreateOrganizationResponse = {
     ...toOrganizationProvisioningResponse(input.userId, provisioned),

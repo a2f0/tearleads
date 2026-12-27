@@ -17,6 +17,8 @@ describeSchema(
     documentId: "Document id to pull.",
     expectedLinkSetManifestHash: "Expected document link-set manifest hash.",
     expectedTargetHash: "Expected document KEK target hash.",
+    includeCommittedFrontier:
+      "When true, includes `pullPage.committedVersionVector` aggregated from committed update spans.",
     localVersionVector:
       "Encoded client Loro version vector, or null for a full pull.",
     maxPageUpdates: "Maximum updates to return in this pull page.",

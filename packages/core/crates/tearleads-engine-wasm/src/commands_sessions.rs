@@ -224,7 +224,8 @@ pub(crate) fn apply_session_action_core<H: EngineHostCallbacks>(
     local_id: &str,
     action: SessionActionKind,
 ) -> Result<ApplySessionCoreOutput, (&'static str, String)> {
-    let now_iso = format_epoch_ms_iso(host.now_ms());
+    let now_ms = host.now_ms();
+    let now_iso = format_epoch_ms_iso(now_ms);
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let pre_state = state
@@ -236,7 +237,7 @@ pub(crate) fn apply_session_action_core<H: EngineHostCallbacks>(
         SessionActionKind::Flush => {
             let snap = state
                 .editing_sessions
-                .flush_session(&mut storage, &mut rng, local_id, &now_iso)
+                .flush_session_at(&mut storage, &mut rng, local_id, &now_iso, Some(now_ms))
                 .map_err(|err| map_editing_error(&err))?;
             let persisted = did_session_persist(pre_state.as_ref(), &snap);
             (snap, persisted)
@@ -244,7 +245,13 @@ pub(crate) fn apply_session_action_core<H: EngineHostCallbacks>(
         SessionActionKind::SettleDeferredInitialUpdate => {
             let snap = state
                 .editing_sessions
-                .settle_deferred_initial_update(&mut storage, &mut rng, local_id, &now_iso)
+                .settle_deferred_initial_update_at(
+                    &mut storage,
+                    &mut rng,
+                    local_id,
+                    &now_iso,
+                    Some(now_ms),
+                )
                 .map_err(|err| map_editing_error(&err))?;
             let persisted = did_session_persist(pre_state.as_ref(), &snap);
             (snap, persisted)
@@ -352,6 +359,7 @@ pub(crate) fn apply_session_edit_core<H: EngineHostCallbacks>(
                 commit_mode: input.commit_mode,
                 base_version: input.base_version,
                 now_iso: input.now_iso,
+                now_ms: Some(host.now_ms()),
             },
         )
         .map_err(|err| map_editing_error(&err))?;
@@ -427,7 +435,8 @@ fn did_session_persist(
         || snap.version_vector != *prev_vv
 }
 
-pub(crate) fn close_document_session_core(
+pub(crate) fn close_document_session_core<H: EngineHostCallbacks>(
+    host: &H,
     state: &mut WasmEngineState,
     local_id: &str,
     discard_unsaved: bool,
@@ -444,6 +453,10 @@ pub(crate) fn close_document_session_core(
             ),
         ));
     }
+    let mut storage = HostStoragePort::new(host);
+    let _ = state
+        .editing_sessions
+        .flush_session_search_index(&mut storage, local_id);
     let closed = state.editing_sessions.close_session(local_id);
     Ok(CloseSessionCoreOutput {
         closed,

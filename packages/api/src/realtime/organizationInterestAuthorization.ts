@@ -1,5 +1,6 @@
 import { serializeWsServerMessage } from "@tearleads/validators/realtime";
 import { reportBackgroundFailure } from "../diagnostics/reportBackgroundFailure";
+import type { ReadDeclaredOrganizationReadModelCursor } from "./organizationReadModelCursor";
 import { type GatewaySocket, sendSafely } from "./wsConnection";
 import {
   type OrganizationInterestDeclaration,
@@ -40,6 +41,7 @@ export class OrganizationInterestAuthorizer {
     private readonly authorizeOrganizationAccess: AuthorizeOrganizationAccess,
     private readonly authorizationTimeoutMs: number,
     private readonly router: WsEventRouter,
+    private readonly readDeclaredReadModelCursor?: ReadDeclaredOrganizationReadModelCursor,
   ) {}
 
   async apply(
@@ -73,7 +75,15 @@ export class OrganizationInterestAuthorizer {
     if (authorized && !this.applyAuthorizedState(ws, state)) {
       return;
     }
-    this.sendAcknowledgement(ws, declaration, authorized);
+    let readModelCursor: string | undefined;
+    if (authorized && this.readDeclaredReadModelCursor) {
+      const pending = this.readDeclaredReadModelCursor(declaration);
+      readModelCursor = pending ? await pending : undefined;
+      if (this.states.get(ws) !== state) {
+        return;
+      }
+    }
+    this.sendAcknowledgement(ws, declaration, authorized, readModelCursor);
   }
 
   snapshot(
@@ -131,6 +141,7 @@ export class OrganizationInterestAuthorizer {
     ws: OrganizationSocket,
     declaration: OrganizationInterestDeclaration,
     authorized: boolean,
+    readModelCursor?: string,
   ): void {
     sendSafely(
       ws,
@@ -139,6 +150,7 @@ export class OrganizationInterestAuthorizer {
         declarationId: declaration.declarationId,
         organizationId: declaration.organizationId,
         authorized,
+        ...(readModelCursor === undefined ? {} : { readModelCursor }),
       }),
     );
   }

@@ -119,11 +119,13 @@ for (const full of [false, true]) {
     // full shape measured 282 while each container create loaded its parent
     // row a second time, and 280 / 150 while the two built-in groups were
     // inserted one statement each. That left 279 / 149; registration then
-    // gained one statement for the root signing-key claim lock (#3503) and
-    // three for the atomic genesis user-device state (#3580: device key claim
-    // lock, `user_device_states` insert, and `user_devices` insert).
+    // gained one statement for the root signing-key claim lock (#3503), three
+    // for the atomic genesis user-device state (#3580: device key claim lock,
+    // `user_device_states` insert, and `user_devices` insert), and five / four
+    // for the founding read-model snapshot (#3424: directory, grants, group
+    // catalog, and group memberships, reusing the already-verified org head).
     expect(counter.statements).toBeLessThanOrEqual(
-      (full ? 283 : 153) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+      (full ? 288 : 157) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   });
 }

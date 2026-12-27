@@ -22,7 +22,10 @@ import {
 } from "../../workflows/organizations/errors";
 import { runDeleteOrganizationGroupWorkflow } from "../../workflows/organizations/groups";
 import { runUpdateOrganizationProfileWorkflow } from "../../workflows/organizations/profileMutation";
-import { runGetOrganizationReadModelWorkflow } from "../../workflows/organizations/readModelFeed";
+import {
+  runGetOrganizationReadModelWorkflow,
+  runReadOrganizationReadModelCursorWorkflow,
+} from "../../workflows/organizations/readModelFeed";
 import { runUpdateOrganizationRosterEntryWorkflow } from "../../workflows/organizations/rosterMutation";
 import { runUpdateOrganizationRosterTwoFactorWorkflow } from "../../workflows/organizations/rosterTwoFactor";
 import type { ApiServiceRuntime } from "../runtime";
@@ -53,6 +56,18 @@ export async function getOrganizationReadModel(
     sessionUserId,
     cursor,
   );
+}
+
+/**
+ * The committed read-model cursor `getOrganizationReadModel` would return for
+ * `organizationId` now, from a single primary-key lookup. The realtime gateway
+ * echoes it on `known_organizations_ack` after authorizing the socket.
+ */
+export async function readOrganizationReadModelCursor(
+  db: ApiServiceRuntime["db"],
+  organizationId: string,
+): Promise<string | undefined> {
+  return runReadOrganizationReadModelCursorWorkflow(db, organizationId);
 }
 
 export async function updateOrganizationRosterEntry(

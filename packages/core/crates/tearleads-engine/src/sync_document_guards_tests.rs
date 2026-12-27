@@ -76,10 +76,9 @@ fn single_page_resp(
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),
         pull_page: DocumentSyncPullPageWire {
-            has_more: false,
-            next_cursor: None,
             through_update_count: i64::try_from(updates.len()).unwrap(),
             through_update_id: updates.last().map(|u| u.id.clone()),
+            ..DocumentSyncPullPageWire::default()
         },
         updates,
     }

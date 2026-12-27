@@ -259,16 +259,18 @@ function hasValidReadModelSemantics(
   );
 }
 
-export const OrganizationReadModelResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      OrganizationReadModelResponseSchemaView.refine(
-        hasValidReadModelSemantics,
-      ),
-      OrganizationReadModelResponseSchemaView,
-    ),
+function withReadModelRefinements<
+  Schema extends z.ZodType<OrganizationReadModelResponseView>,
+>(schema: Schema) {
+  return registerJsonSchemaRuntimeRefinements(
+    registerJsonSchemaView(schema.refine(hasValidReadModelSemantics), schema),
     organizationReadModelResponseRuntimeRefinements,
   );
+}
+
+export const OrganizationReadModelResponseSchema = withReadModelRefinements(
+  OrganizationReadModelResponseSchemaView,
+);
 
 export type OrganizationReadModelResponse = z.infer<
   typeof OrganizationReadModelResponseSchema
@@ -284,13 +286,15 @@ export function isOrganizationReadModelResponse(
  * A delta page on its own. A mutation response carries one: the page a feed
  * read from the cursor the caller held returns once the mutation commits.
  */
-export const OrganizationReadModelDeltaSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      OrganizationReadModelDeltaResponseSchema.refine(
-        hasValidReadModelSemantics,
-      ),
-      OrganizationReadModelDeltaResponseSchema,
-    ),
-    organizationReadModelResponseRuntimeRefinements,
-  );
+export const OrganizationReadModelDeltaSchema = withReadModelRefinements(
+  OrganizationReadModelDeltaResponseSchema,
+);
+
+/**
+ * A snapshot page on its own. Provisioning responses carry one: the founding
+ * snapshot and cursor of the newly created organization so clients start warm
+ * without an extra read-model round trip.
+ */
+export const OrganizationReadModelSnapshotSchema = withReadModelRefinements(
+  OrganizationReadModelSnapshotResponseSchema,
+);

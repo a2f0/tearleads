@@ -443,10 +443,9 @@ fn pull_never_pollutes_committed_version_with_unsent_queued_local_ops() {
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),
         pull_page: DocumentSyncPullPageWire {
-            has_more: false,
-            next_cursor: None,
             through_update_count: 1,
             through_update_id: Some(u_rem.id.clone()),
+            ..DocumentSyncPullPageWire::default()
         },
         updates: vec![u_rem],
     };

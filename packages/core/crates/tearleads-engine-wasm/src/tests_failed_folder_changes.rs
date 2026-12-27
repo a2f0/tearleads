@@ -56,6 +56,7 @@ struct Device {
     outer: Option<Value>,
     note: Value,
     incoming: Option<Value>,
+    delivered_incoming: bool,
     refusal: u16,
     refusal_code: Option<&'static str>,
     refuse_note_read: bool,
@@ -75,6 +76,7 @@ impl Device {
             outer: None,
             note: Value::Null,
             incoming: None,
+            delivered_incoming: false,
             refusal: 503,
             refusal_code: None,
             refuse_note_read: false,
@@ -199,13 +201,17 @@ impl Device {
             .collect();
         let mut answer = empty_sync_ok_response(&stored);
         answer["documentId"] = json!(doc_id);
-        if stored.is_empty()
-            && doc_id == DOC_ID
-            && let Some(update) = self.incoming.take()
-        {
-            answer["updates"] = json!([update]);
-            answer["pullPage"]["throughUpdateCount"] = json!(1);
-            answer["pullPage"]["throughUpdateId"] = json!(REMOTE_UPDATE_ID);
+        if doc_id == DOC_ID {
+            if stored.is_empty()
+                && let Some(update) = self.incoming.take()
+            {
+                self.delivered_incoming = true;
+                answer["updates"] = json!([update]);
+            }
+            if self.delivered_incoming {
+                answer["pullPage"]["throughUpdateCount"] = json!(1);
+                answer["pullPage"]["throughUpdateId"] = json!(REMOTE_UPDATE_ID);
+            }
         }
         answer
     }

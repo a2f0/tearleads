@@ -3201,6 +3201,8 @@ export type components = {
             organizationMetadataContainerId: string;
             organizationProfileDocument?: components["schemas"]["DocumentCreateResponse"];
             organizationProfileDocumentId?: string;
+            /** @description Initial read-model snapshot and cursor of the provisioned organization so the creating install starts warm. */
+            readModel?: components["schemas"]["OrganizationReadModelSnapshot"];
             /** @description For a replacement, the identity-signed authorization clients verify before following it. */
             replacementAuthorization: components["schemas"]["OrganizationReplacementAuthorization"] | null;
             /** @description Citation digest of the bundle a writer projection serves for the root container's genesis manifest; the author caches its own bundle for citation only when it matches. */
@@ -3662,6 +3664,8 @@ export type components = {
             expectedLinkSetManifestHash: string;
             /** @description Expected document KEK target hash. */
             expectedTargetHash: string;
+            /** @description When true, includes `pullPage.committedVersionVector` aggregated from committed update spans. */
+            includeCommittedFrontier?: boolean;
             /** @description Encoded client Loro version vector, or null for a full pull. */
             localVersionVector: string | null;
             /** @description Maximum updates to return in this pull page. */
@@ -3766,11 +3770,15 @@ export type components = {
         };
         /** @description Whether more updates remain in this pull. */
         DocumentSyncPullPageResponse: {
+            /** @description Encoded Loro version vector aggregated from the document's committed update spans on the server; present when requested via `includeCommittedFrontier` or when `processedCursorMissing` is true, omitted otherwise. */
+            committedVersionVector?: string;
             /** @description True exactly when `nextCursor` is set. */
             hasMore: boolean;
             /** @description Opaque cursor for the next page, or null on the last page; it grants nothing, and each page is reauthorized. */
             nextCursor: string | null;
-            /** @description How many updates the document held through `throughUpdateId`, counting it, the same on every page: 0 exactly when `throughUpdateId` is null. Updates are deleted only with their document, so a later pull never counts fewer; a container listing's `metadataUpdateCount` at or below it was read no later than this pull's bound. */
+            /** @description True on the first page when the request named `processedThroughUpdateId` but the server does not hold that update (for example after a point-in-time database restore); omitted otherwise. */
+            processedCursorMissing?: boolean;
+            /** @description How many updates the document held through `throughUpdateId`, counting it, the same on every page: 0 exactly when `throughUpdateId` is null. Updates are deleted only with their document, so in normal operation a later pull never counts fewer (a decrease indicates a point-in-time database restore); a container listing's `metadataUpdateCount` at or below it was read no later than this pull's bound. */
             throughUpdateCount: number;
             /** @description The last update committed when the pull began, the same on every page, or null when the document had none. Once the last page is processed, the client sends it back as `processedThroughUpdateId`. */
             throughUpdateId: string | null;
@@ -3827,6 +3835,8 @@ export type components = {
             expectedLinkSetManifestHash: string;
             /** @description The key target hash the client planned against. */
             expectedTargetHash: string;
+            /** @description When true, asks the server to include `pullPage.committedVersionVector` (aggregated from committed update spans) so a writer reconciling restore-lost operations can compare its local frontier in one round trip. */
+            includeCommittedFrontier?: boolean;
             /** @description Marker that makes carried rekeys and the write replay-safe as one transaction; present exactly when `containerRekeys` is non-empty. */
             inlineRekeyCommitId?: string;
             /** @description The client's current version vector; the response returns updates it does not cover. */
@@ -4831,6 +4841,106 @@ export type components = {
             /** @constant */
             version: 6;
         };
+        /** @description Initial atomic read-model snapshot carried by organization provisioning responses so clients start warm with the founding cursor. Display data only, never authority. */
+        OrganizationReadModelSnapshot: {
+            currentUser: {
+                isOrgAdmin: boolean;
+            };
+            /** @constant */
+            hasMore: false;
+            lanes: {
+                directory: {
+                    organizationId: string;
+                    profileDocumentId: string | null;
+                    users: {
+                        createdAt: string;
+                        disabledAt: string | null;
+                        disabledByUserId: string | null;
+                        encapsulationKeyFingerprint: string;
+                        isPersonalOrganizationOwner: boolean;
+                        isSelf: boolean;
+                        joinedAt: string;
+                        leaveRequest: components["schemas"]["OrganizationLeaveRequest"] | null;
+                        profileDocumentId: string | null;
+                        signingKeyFingerprint: string;
+                        /** @enum {string} */
+                        status: "active" | "disabled";
+                        twoFactorRequired: boolean;
+                        updatedAt: string;
+                        userId: string;
+                        userKeyEpoch?: number;
+                    }[];
+                };
+                grants: {
+                    grants: {
+                        /** @enum {string} */
+                        accessLevel: "admin" | "read" | "write";
+                        containerId: string;
+                        createdAt: string;
+                        depth: number;
+                        groupId: string | null;
+                        isBuiltin: boolean;
+                        metadataAccessEpoch: number;
+                        metadataAccessStateHash: string;
+                        metadataDocumentId: string | null;
+                        parentId: string | null;
+                        signingKeyFingerprint: string | null;
+                        subjectId: string;
+                        /** @enum {string} */
+                        subjectType: "group" | "user";
+                        updatedAt: string;
+                        userId: string | null;
+                    }[];
+                    organizationId: string;
+                };
+                groupMemberships: {
+                    deletedGroupIds: string[];
+                    groups: {
+                        groupId: string;
+                        members: {
+                            /** @enum {string} */
+                            role: "member" | "admin";
+                            userId: string;
+                        }[];
+                        stateHash: string;
+                    }[];
+                    organizationId: string;
+                };
+                groups: {
+                    groups: {
+                        createdAt: string;
+                        currentState: {
+                            keyEpoch: number;
+                            keyFingerprint: string;
+                            memberCount: number;
+                            stateHash: string;
+                            version: number;
+                        } | null;
+                        groupId: string;
+                        isBuiltin: boolean;
+                        organizationId: string;
+                    }[];
+                    memberGroupId: string;
+                    organizationId: string;
+                };
+                organizationPolicy: {
+                    currentState: {
+                        keyEpoch: number;
+                        keyFingerprint: string;
+                        memberCount: number;
+                        stateHash: string;
+                        version: number;
+                    };
+                    organizationId: string;
+                };
+            };
+            /** @constant */
+            mode: "snapshot";
+            nextCursor: string;
+            organizationId: string;
+            /** @constant */
+            version: 6;
+        };
         /** @description An identity's signed statement that one fresh personal organization replaces a purged one, binding the new organization's root and reserved group heads. */
         OrganizationReplacementAuthorization: {
             adminGroupId: string;
@@ -5491,6 +5601,8 @@ export type components = {
             organizationMetadataContainerId: string;
             organizationProfileDocument?: components["schemas"]["DocumentCreateResponse"];
             organizationProfileDocumentId?: string;
+            /** @description Initial read-model snapshot and cursor of the provisioned organization so the registering install starts warm. */
+            readModel?: components["schemas"]["OrganizationReadModelSnapshot"];
             /** @description Citation digest of the bundle a writer projection serves for the root container's genesis manifest; the author caches its own bundle for citation only when it matches. */
             rootBundleDigest: string;
             rootContainerId: string;
@@ -13405,6 +13517,7 @@ export interface operations {
     "organizations.policyHistory.get": {
         parameters: {
             query: {
+                afterVersion?: number;
                 beforeVersion?: number;
                 stateHash: string;
             };
@@ -13843,6 +13956,7 @@ export interface operations {
                 afterVersion?: number;
                 ifStateHash?: string;
                 ifVersion?: number;
+                resume?: boolean;
                 stateHash?: string;
             };
             header?: never;

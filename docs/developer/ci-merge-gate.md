@@ -21,14 +21,15 @@ persistence does not compile Rust after `core-wasm`). It also waits for native
 purchase bridge compiles, Lean proofs, Rust/WASM core checks, the core's binding
 and live-API tests, and Terraform checks when their paths change.
 
-![Tearleads CI workflow structure: Build core (3 parallel slices in core-wasm.yml) fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 6 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional binding tests and native builds; Static lint (lint-static.yml) and Protocol models run in parallel from the start; Detect required checks gates conditional Rust and WASM core, core bindings and live API, Windows native core (feeding Windows CEF persistence), Lean proofs, native, and Terraform jobs; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
+![Tearleads CI workflow structure: Build core (3 parallel slices in core-wasm.yml) fans out via use-core-wasm into Lint, Build and test, 11 Test jobs, 6 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional binding tests and native builds; Static lint (lint-static.yml) and Protocol models run in parallel from the start; Detect required checks gates conditional Rust and WASM core, core bindings and live API, Windows native core (feeding Windows CEF persistence), Lean proofs, native, and Terraform jobs; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
 
-The Rust/WASM core checks are twelve jobs from one matrix in
+The Rust/WASM core checks are fourteen jobs from one matrix in
 [`core.yml`](../../.github/workflows/core.yml), because one job for all of them
-took 36 minutes: lint, the engine's tests, the `engine-wasm` tests, the CLI's
-tests, and the other crates' tests, then the tests in four parts and the WASM,
-native, and CLI builds once more without the billing feature. They run only
-when the core, or a file outside it that its Rust code reads, has changed.
+took 36 minutes: lint, the engine's `sync::` and remaining tests, the
+`engine-wasm` tests, the CLI's tests, and the other crates' tests, then the
+tests in five parts and the WASM, native, and CLI builds once more without the
+billing feature. They run only when the core, or a file outside it that its
+Rust code reads, has changed.
 
 `Test core bindings and live API`
 ([`core-bindings.yml`](../../.github/workflows/core-bindings.yml)) also runs when
@@ -168,10 +169,14 @@ selection. The shared `agent-tool ci gate` command evaluates
 required jobs and binds conditional jobs to the classifier’s exact outputs. A
 platform job may be skipped only when successful change detection explicitly
 marked it irrelevant. A failed, cancelled, missing, or unexpectedly skipped job
-fails the gate. Changes to workflows, CI scripts, tool pins, or
-[`package.json`](../../package.json) exercise every lane. So does a
-[`bun.lock`](../../bun.lock) change, unless it only rewrites workspace
-`version` fields, as a hand version bump does: the
+fails the gate. Changes to [`ci.yml`](../../.github/workflows/ci.yml),
+composite actions under [`.github/actions/`](../../.github/actions/),
+unlisted workflow files, CI scripts, tool pins, or
+[`package.json`](../../package.json) fail closed and exercise every lane.
+Edits to known reusable or standalone workflow files select only the
+conditional lanes they affect (always-on lanes and `CI gate` still run). A
+[`bun.lock`](../../bun.lock) change also exercises every lane, unless it only
+rewrites workspace `version` fields, as a hand version bump does: the
 classifier compares the merge base's and head's lockfiles with those fields
 removed, so a dependency, resolution, integrity, or workspace-set change still
 selects every lane, and a lockfile it cannot read or parse counts as changed.

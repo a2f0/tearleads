@@ -9,6 +9,7 @@ use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::has_queued_history_updates;
 
 use crate::crdt::{empty_version_vector, encode_version_vector};
+use crate::materializer::SearchIndexMode;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::error::EditingError;
@@ -57,6 +58,7 @@ pub fn release_held_birth<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             last_durable_version: &current_vv,
             unsaved_local_edits: false,
             effective_defer: false,
+            search_index_mode: SearchIndexMode::Immediate,
             attachment_projections: &[],
             now_iso: &record.updated_at,
         },

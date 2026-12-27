@@ -130,3 +130,15 @@ pub(super) fn step_33_add_organization_policy_directories<S: StoragePort + ?Size
 )"#,
     )
 }
+
+pub(super) fn step_34_add_document_sync_reconcile_lost_ops<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    for (column, ddl) in [
+        ("reconcile_lost_ops", "INTEGER NOT NULL DEFAULT 0"),
+        ("own_peer_ids", "TEXT NOT NULL DEFAULT ''"),
+    ] {
+        add_column_if_missing(storage, "document_sync_progress", column, ddl)?;
+    }
+    Ok(())
+}

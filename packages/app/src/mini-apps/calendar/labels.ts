@@ -9,6 +9,10 @@ export const CALENDAR_LABELS = {
   editCalendarAction: "Edit Calendar",
   emptyCalendarsHint:
     "Create a calendar to start scheduling events, or browse dates from your vault below.",
+  exportIcsAction: "Export .ics",
+  importIcsAction: "Import .ics",
+  importIcsHeading: "Import Calendar (.ics)",
+  importIcsShortAction: "Import",
   myCalendarsHeading: "My Calendars",
   nextPeriod: "Next period",
   openInExplorer: "Open in Explorer",

@@ -16,7 +16,7 @@ test("principal policy OpenAPI documents the shared read operation", () => {
 
   expect(getPolicy.operationId).toBe("principals.policy.get");
   expect(policyPath?.put).toBeUndefined();
-  expect(getPolicy.parameters).toHaveLength(6);
+  expect(getPolicy.parameters).toHaveLength(7);
   expect(getPolicy.parameters[0]).toMatchObject({
     in: "path",
     name: "principalType",
@@ -50,6 +50,12 @@ test("principal policy OpenAPI documents the shared read operation", () => {
       in: "query",
       name: "ifStateHash",
       required: false,
+    }),
+    expect.objectContaining({
+      in: "query",
+      name: "resume",
+      required: false,
+      schema: { type: "boolean" },
     }),
   ]);
   expect(Object.keys(getPolicy.responses)).toEqual([

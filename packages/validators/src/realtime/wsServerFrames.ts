@@ -9,6 +9,7 @@ import {
   parseWsJson,
   wsDeclarationIdSchema,
   wsOrganizationMembershipsRevisionSchema,
+  wsOrganizationReadModelCursorSchema,
 } from "./wsShared";
 
 /**
@@ -36,6 +37,7 @@ export const WsKnownOrganizationsAckFrameSchema = z.object({
   declarationId: wsDeclarationIdSchema,
   organizationId: uuidV4StringSchema.nullable(),
   authorized: z.boolean(),
+  readModelCursor: wsOrganizationReadModelCursorSchema,
 });
 
 // A container's access changed; the client must reconcile it over HTTP and, if

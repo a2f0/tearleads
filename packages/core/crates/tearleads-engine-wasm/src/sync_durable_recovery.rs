@@ -174,6 +174,7 @@ impl WasmSyncRuntime {
             .flatten()
             .is_some()
             || asks_when_opened(storage, document_id).unwrap_or(true)
+            || Self::owes_lost_ops_reconcile(storage, &doc, document_id)
         {
             return false;
         }
@@ -436,6 +437,7 @@ impl WasmSyncRuntime {
                     .request_metadata_document_sync(doc.local_id, owed.document_id);
             }
         }
+        self.enqueue_lost_ops_reconcile_reads(storage, app_kind, RECOVERY_SCAN_LIMIT);
     }
 
     fn enqueue_uncrawled_containers<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {

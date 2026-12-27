@@ -15,16 +15,17 @@ export function getOrganizationPolicyHistoryResult(
   organizationId: string,
   stateHash: string,
   options: RequestResultOptions & {
+    readonly afterVersion?: number | undefined;
     readonly beforeVersion?: number | undefined;
   } = {},
 ) {
-  const { beforeVersion, ...requestOptions } = options;
+  const { afterVersion, beforeVersion, ...requestOptions } = options;
   const operation = getOrganizationPolicyHistoryOperation;
   return principalHistoryRequest(runtime, {
     path: operationRequestPathWithQuery(
       operation,
       { organizationId },
-      { stateHash, beforeVersion },
+      { stateHash, beforeVersion, afterVersion },
     ),
     method: "GET",
     operation,

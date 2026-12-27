@@ -14,7 +14,11 @@ import {
   type ProvisionedDocumentRequest,
   type ProvisionedSystemContainerRequest,
 } from "@tearleads/validators/request";
-import { isCreateOrganizationResponse } from "@tearleads/validators/response";
+import {
+  isCreateOrganizationResponse,
+  OrganizationReadModelResponseSchema,
+  OrganizationReadModelSnapshotSchema,
+} from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import {
@@ -29,6 +33,7 @@ import {
 } from "../../../test/helpers/organizations/provisioningFixtures";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { createRouteApp, routeApp } from "../../routeApp";
+import { readOrganizationReadModelCursor } from "../../services/organizations/orgManager";
 
 async function registeredActor(): Promise<{
   user: TestUser;
@@ -199,6 +204,25 @@ test("POST /organizations atomically stores profile bodies readable on local bil
     rosterProfileUpdate.id,
     organizationProfileUpdate.id,
   ]);
+  const readModel = OrganizationReadModelSnapshotSchema.parse(
+    createResponseBody.readModel,
+  );
+  expect(readModel.organizationId).toBe(body.organizationId);
+  expect(await readOrganizationReadModelCursor(db, body.organizationId)).toBe(
+    readModel.nextCursor,
+  );
+  const deltaResponse = await routeApp.request(
+    `/organizations/${body.organizationId}/read-model?${new URLSearchParams({ cursor: readModel.nextCursor })}`,
+    { headers: { Authorization: `Bearer ${user.token}` } },
+  );
+  expect(deltaResponse.status).toBe(200);
+  expect(
+    OrganizationReadModelResponseSchema.parse(await deltaResponse.json()),
+  ).toMatchObject({
+    mode: "delta",
+    nextCursor: readModel.nextCursor,
+    lanes: {},
+  });
 
   const [billing] = await db
     .select({ status: organizationBilling.status })

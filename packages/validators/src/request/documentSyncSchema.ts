@@ -205,6 +205,7 @@ export const DocumentSyncRequestSchema = registerJsonSchemaRuntimeRefinements(
     contentKeyEpoch: positiveIntegerSchema,
     expectedLinkSetManifestHash: nonEmptyStringSchema,
     expectedTargetHash: nonEmptyStringSchema,
+    includeCommittedFrontier: z.boolean().optional(),
     inlineRekeyCommitId: sha256HexStringSchema.optional(),
     localVersionVector: boundedStringSchema(
       MAX_DOCUMENT_SYNC_REQUEST_BYTES,

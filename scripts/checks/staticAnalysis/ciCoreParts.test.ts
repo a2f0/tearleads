@@ -6,11 +6,26 @@ const repoRoot = resolve(import.meta.dir, "../../..");
 
 interface CorePart {
   cache: string;
+  components?: string;
+  "install-deps"?: boolean;
+  mise?: string;
+  name: string;
   "restore-only"?: boolean;
   run: string;
+  targets?: string;
 }
 
-async function coreParts(): Promise<CorePart[]> {
+interface CoreStep {
+  if?: string;
+  name: string;
+  run?: string;
+  with?: { install_args?: string };
+}
+
+async function coreWorkflow(): Promise<{
+  parts: CorePart[];
+  steps: CoreStep[];
+}> {
   const workflow = Bun.YAML.parse(
     await Bun.file(`${repoRoot}/.github/workflows/core.yml`).text(),
   ) as {
@@ -20,7 +35,7 @@ async function coreParts(): Promise<CorePart[]> {
           "fail-fast": boolean;
           matrix: { include: CorePart[] };
         };
-        steps: { name: string; run?: string }[];
+        steps: CoreStep[];
       };
     };
   };
@@ -28,7 +43,11 @@ async function coreParts(): Promise<CorePart[]> {
   expect(strategy["fail-fast"]).toBe(false);
   // Written apart so the literal is not mistaken for a template placeholder.
   expect(steps.at(-1)?.run).toBe("$" + "{{ matrix.run }}");
-  return strategy.matrix.include;
+  return { parts: strategy.matrix.include, steps };
+}
+
+async function coreParts(): Promise<CorePart[]> {
+  return (await coreWorkflow()).parts;
 }
 
 test("one part of the core workflow saves each cache", async () => {
@@ -37,6 +56,38 @@ test("one part of the core workflow saves each cache", async () => {
   expect(saved.map(({ cache }) => cache).sort()).toEqual(
     [...new Set(parts.map(({ cache }) => cache))].sort(),
   );
+});
+
+test("only lint and WASM core parts install extra toolchains or JS dependencies", async () => {
+  const { parts, steps } = await coreWorkflow();
+  const step = (name: string) => steps.find((entry) => entry.name === name);
+  expect(step("Set up Rust and tooling")?.with?.install_args).toBe(
+    "$" + "{{ matrix.mise || 'bun rust' }}",
+  );
+  expect(step("Ensure Rust targets")?.if).toBe("matrix.targets");
+  expect(step("Ensure Rust lint components")?.if).toBe("matrix.components");
+  expect(step("Install dependencies")?.if).toBe("matrix.install-deps");
+
+  for (const part of parts) {
+    if (part.name === "Lint Rust and Protobuf") {
+      expect(part.mise).toBe(
+        "bun rust aqua:bufbuild/buf aqua:EmbarkStudios/cargo-deny",
+      );
+      expect(part.targets).toBe("wasm32-unknown-unknown wasm32-wasip1");
+      expect(part.components).toBe("clippy rustfmt");
+      expect(part["install-deps"]).toBe(true);
+    } else if (part.name === "Build and scan WASM without billing") {
+      expect(part.mise).toBeUndefined();
+      expect(part.targets).toBe("wasm32-unknown-unknown wasm32-wasip1");
+      expect(part.components).toBeUndefined();
+      expect(part["install-deps"]).toBeUndefined();
+    } else {
+      expect(part.mise, part.name).toBeUndefined();
+      expect(part.targets, part.name).toBeUndefined();
+      expect(part.components, part.name).toBeUndefined();
+      expect(part["install-deps"], part.name).toBeUndefined();
+    }
+  }
 });
 
 test("the parts of the core workflow together test every crate", async () => {
@@ -52,6 +103,8 @@ test("the parts of the core workflow together test every crate", async () => {
       "cargo test --workspace && cargo test -p tearleads-wasm --features page-only",
     "test:rust:cli": "cargo test -p tearleads-cli",
     "test:rust:engine": "cargo test -p tearleads-engine",
+    "test:rust:engine:other": "cargo test -p tearleads-engine -- --skip sync::",
+    "test:rust:engine:sync": "cargo test -p tearleads-engine -- sync::",
     "test:rust:engine-wasm":
       "cargo test -p tearleads-engine-wasm --features dev-services",
     "test:rust:others":
@@ -65,10 +118,12 @@ test("the parts of the core workflow together test every crate", async () => {
     "check:oss-proto",
     "lint:native-abi:fresh",
     "test:rust:cli",
-    "test:rust:engine",
+    "test:rust:engine:sync",
+    "test:rust:engine:other",
     "test:rust:engine-wasm",
     "test:rust:others",
-    "check:oss-billing engine-tests",
+    "check:oss-billing engine-sync-tests",
+    "check:oss-billing engine-other-tests",
     "check:oss-billing engine-wasm-tests",
     "check:oss-billing cli-tests",
     "check:oss-billing other-tests",

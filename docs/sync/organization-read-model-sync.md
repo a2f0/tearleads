@@ -468,8 +468,12 @@ Trash.
 ## Organization policy history
 
 `GET /organizations/:organizationId/policy-history` accepts an exact
-organization `stateHash` and returns existing organization payloads plus public
-group policy snapshots up to that head. Deleted groups retain the signed states
+organization `stateHash` (with optional `beforeVersion` and `afterVersion`
+window bounds) and returns existing organization payloads plus public group
+policy snapshots up to that head. When `afterVersion` is given, only directory
+payloads strictly newer than `afterVersion` (within the bounded display window)
+are returned, and `nextBeforeVersion` becomes `null` once the page reaches
+`afterVersion + 1`. Deleted groups retain the signed states
 and projections needed for this history, while their encrypted names and key
 envelopes remain deleted. Clients verify all evidence and derive the differences
 on every read, without storing them. Viewing the history stores only the verified

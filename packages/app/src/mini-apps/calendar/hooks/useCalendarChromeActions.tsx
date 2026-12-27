@@ -8,17 +8,21 @@ import { CALENDAR_LABELS } from "../labels";
 
 export function useCalendarChromeActions(params: {
   readonly canCreateCalendar: boolean;
+  readonly canImportIcs: boolean;
   readonly hasWritableCalendar: boolean;
   readonly modalOpen: boolean;
   readonly onCreateCalendar: () => void;
   readonly onCreateEvent: () => void;
+  readonly onImportIcs: () => void;
 }) {
   const {
     canCreateCalendar,
+    canImportIcs,
     hasWritableCalendar,
     modalOpen,
     onCreateCalendar,
     onCreateEvent,
+    onImportIcs,
   } = params;
 
   useWindowFileMenuItem({
@@ -35,6 +39,14 @@ export function useCalendarChromeActions(params: {
     label: CALENDAR_LABELS.createCalendarAction,
     onClick: onCreateCalendar,
     priority: 90,
+  });
+
+  useWindowFileMenuItem({
+    disabled: modalOpen || !canImportIcs,
+    id: "calendar-import-ics",
+    label: CALENDAR_LABELS.importIcsAction,
+    onClick: onImportIcs,
+    priority: 80,
   });
 
   const primaryAction = useMemo(() => {
