@@ -328,6 +328,11 @@ test.each([
     [postgres, windows],
   ],
   [
+    ".github/workflows/windows-native.yml",
+    [windows],
+    [postgres, models, ...native, ...coreBins],
+  ],
+  [
     "packages/app-capacitor/src/index.tsx",
     ["app-capacitor#test", android],
     [postgres, windows, ios],

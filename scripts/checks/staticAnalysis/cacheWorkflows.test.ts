@@ -62,7 +62,7 @@ test("nightly CI forces every cacheable lane, including reusable platform workfl
   const force =
     "$" + "{{ inputs.force || github.event_name == 'workflow_dispatch' }}";
   expect(ci.env?.TURBO_FORCE).toBe(force);
-  for (const name of ["windows", "native", "models"]) {
+  for (const name of ["windows", "windows-native", "native", "models"]) {
     const job = ci.jobs[name];
     expect(job?.with?.force).toBe(force);
     const path = job?.uses;

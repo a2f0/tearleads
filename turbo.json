@@ -125,6 +125,7 @@
         "packages/app-electrobun/src/**/*.test.tsx",
         "scripts/lib/**",
         ".github/workflows/electrobun-windows.yml",
+        ".github/workflows/windows-native.yml",
         "bunfig.toml",
         "test/preload.ts"
       ],
