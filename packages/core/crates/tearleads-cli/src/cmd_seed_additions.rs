@@ -71,8 +71,8 @@ pub(crate) enum PendingMemberTask {
     },
 }
 
-/// Groups pending additions by author in first-seen spec order so notes,
-/// histories, and overwrites match `expectations.json` with one sign-in each.
+/// Groups a folder's pending additions in global first-seen author order so
+/// each author signs in once (matching the retired Bun CLI's insertion order).
 #[derive(Default)]
 pub(crate) struct OrderedAuthorTasks {
     order: Vec<String>,

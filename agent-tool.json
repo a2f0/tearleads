@@ -179,18 +179,18 @@
           {
             "name": "owner-contact-detail",
             "label": "Self contact",
-            "alt": "The signed-in owner's populated self-contact with portrait photo, personal details, and home and work addresses."
+            "alt": "The signed-in owner's populated self-contact with portrait photo and family photo gallery."
           },
           {
             "name": "shared-with-me",
             "label": "Shared with Me",
-            "alt": "Shared with Me listing folders shared from external organizations Harborlight Studio and 88 Juniper Lane with permissions and sync status."
+            "alt": "Shared with Me listing the household root and folders shared from Harborlight Studio and 88 Juniper Lane with permissions and sync status."
           },
           "org-manager",
           {
             "name": "org-switcher",
             "label": "Organization switcher",
-            "alt": "Org Manager's organization switcher listing Reyes-Okafor Household alongside external peer organizations Harborlight Studio and 88 Juniper Lane."
+            "alt": "Org Manager's organization switcher listing the active Reyes-Okafor Household workspace and the New Organization action."
           },
           { "name": "org-manager-roster", "label": "Org Manager: Roster" },
           { "name": "org-manager-groups", "label": "Org Manager: Groups" },
@@ -338,7 +338,7 @@
           {
             "name": "contact-container-mom",
             "label": "Contact folder overview",
-            "alt": "The Family/Health/Mom folder rendered in Contact view, highlighting Rosa Reyes's contact card, linked Lisinopril medication, and care notes."
+            "alt": "The Family/Health/Mom folder rendered in Contact view, showing Rosa Reyes's contact card, birthday, home address, and linked care documents."
           }
         ]
       }

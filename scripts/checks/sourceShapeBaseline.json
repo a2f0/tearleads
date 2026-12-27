@@ -42,7 +42,7 @@
   "fileSizes": {
     "agent-tool.json": {
       "lines": 531,
-      "bytes": 18636
+      "bytes": 18590
     },
     "dependency-cruiser.config.ts": {
       "lines": 534,
