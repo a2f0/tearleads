@@ -26,6 +26,7 @@ import {
   type StoredDocumentContentKeyBundle,
 } from "../../../access/read/documentContentKeyStore";
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
+import { readDocumentCommittedVersionVector } from "../../../documents/documentPeerOwners";
 import {
   type BatchMissingUpdatePageResult,
   listMissingDocumentUpdatePagesBatch,
@@ -174,6 +175,11 @@ async function buildItemPullResponseWithoutCommit(input: {
       "Document content key changed while building sync response",
     );
   }
+  const committedVersionVector =
+    item.includeCommittedFrontier === true ||
+    pullPagePlan.processedCursorMissing === true
+      ? await readDocumentCommittedVersionVector(input.tx, documentId)
+      : undefined;
   return buildPaginatedSyncPullResponse({
     base: { acceptedOutgoingUpdateIds: [], documentId },
     cursorHmacKey: input.cursorHmacKey,
@@ -183,7 +189,10 @@ async function buildItemPullResponseWithoutCommit(input: {
       getDocumentContentKeyBundle(documentId, epoch, input.tx),
     maxBytes: input.maxBytes,
     page: materialized.page,
-    plan: pullPagePlan,
+    plan:
+      committedVersionVector === undefined
+        ? pullPagePlan
+        : { ...pullPagePlan, committedVersionVector },
   });
 }
 

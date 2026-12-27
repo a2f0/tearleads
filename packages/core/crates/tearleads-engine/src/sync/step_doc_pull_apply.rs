@@ -20,9 +20,9 @@ use super::held_people::HeldPeople;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_pull::{DrainPullPagesStep, PullPhase};
 use super::step_doc_pull_dek::{
-    DekRecoveryNeed, DekRecoveryState, MAX_PULL_PAGES_PER_SYNC, PullPageContext,
-    apply_pulled_page_and_next_frontier, begin_dek_recovery, build_pull_page_request,
-    continue_dek_after_current_kek_logs, finalize_dek_log_recovery,
+    CommittedFrontierState, DekRecoveryNeed, DekRecoveryState, MAX_PULL_PAGES_PER_SYNC,
+    PullPageContext, apply_pulled_page_and_next_frontier, begin_dek_recovery,
+    build_pull_page_request, continue_dek_after_current_kek_logs, finalize_dek_log_recovery,
 };
 use super::step_doc_verify::verify_pulled_page_and_next_frontier;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
@@ -111,6 +111,9 @@ impl DrainPullPagesStep {
         page: Box<PullPageContext>,
         warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
+        if let Some(ref vv) = page.response.pull_page.committed_version_vector {
+            self.committed_frontier = CommittedFrontierState::Received(vv.clone());
+        }
         if page.page_count >= MAX_PULL_PAGES_PER_SYNC {
             return Err(SyncError::Protocol(format!(
                 "document pull exceeded {MAX_PULL_PAGES_PER_SYNC} pages for {}",
@@ -303,7 +306,7 @@ impl DrainPullPagesStep {
         };
         if let Some((base_frontier, next_frontier, page_count)) = next {
             self.pulled_multiple_pages = true;
-            let req = build_pull_page_request(deps, &next_frontier)?;
+            let req = build_pull_page_request(deps, &next_frontier, false)?;
             self.phase = PullPhase::AwaitNextPage {
                 base_frontier,
                 next_frontier,
@@ -318,7 +321,7 @@ impl DrainPullPagesStep {
 }
 
 pub(super) enum PrimaryBatchOutcome {
-    Sync(DocumentSyncResponseWire),
+    Sync(Box<DocumentSyncResponseWire>),
     Deferred,
     Stale,
 }
@@ -366,11 +369,11 @@ pub(super) fn decode_batch_pull_results(
         };
         if doc_id == primary_doc_id {
             if let Some(sync_val) = entry.get("sync") {
-                primary = PrimaryBatchOutcome::Sync(parse_document_sync_response(
+                primary = PrimaryBatchOutcome::Sync(Box::new(parse_document_sync_response(
                     sync_val,
                     primary_doc_id,
                     primary_epoch,
-                )?);
+                )?));
             } else if let Some(fail_val) = entry.get("failure") {
                 let status = fail_val.get("status").and_then(Value::as_u64);
                 let code = fail_val

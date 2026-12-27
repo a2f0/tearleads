@@ -62,6 +62,8 @@ const BASE64URL_SHA256_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
 export interface SyncPullPagePlan {
   readonly afterSequence: number;
+  /** Aggregated server committed frontier when requested or when cursor is missing. */
+  readonly committedVersionVector?: string | undefined;
   /** True on the first page when `processedThroughUpdateId` was not found on the server. */
   readonly processedCursorMissing?: boolean | undefined;
   /** How many updates the document held through the upper bound. */
@@ -356,6 +358,9 @@ export function createSyncPullPageResponse(input: {
     );
   }
   return {
+    ...(input.plan.committedVersionVector !== undefined
+      ? { committedVersionVector: input.plan.committedVersionVector }
+      : {}),
     hasMore: input.hasMore,
     nextCursor,
     ...(input.plan.processedCursorMissing

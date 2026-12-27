@@ -221,3 +221,48 @@ test("each paginated sync checks supplied minLsn once before its snapshot", asyn
     new Set(signed.map(({ updateId }) => updateId)),
   );
 });
+
+test("committedVersionVector is omitted normally and returned for missing cursors or explicit frontier requests", async () => {
+  const { created, owner, signed } = await createDocumentWithUpdates(2);
+  const lastUpdateId = signed.at(-1)?.updateId;
+  if (!lastUpdateId) throw new Error("Expected at least one update");
+
+  const pull = async (overrides: Partial<DocumentSyncRequest> = {}) => {
+    const response = await postDocumentRoute(
+      owner.token,
+      created.id,
+      "sync",
+      buildDocumentPullSyncRequest(created, overrides),
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()) as DocumentSyncResponse;
+  };
+
+  // Normal caught-up pull omits `committedVersionVector`.
+  const normal = await pull({
+    localVersionVector: "",
+    processedThroughUpdateId: lastUpdateId,
+  });
+  expect(normal.updates).toHaveLength(0);
+  expect(normal.pullPage.processedCursorMissing).toBeUndefined();
+  expect(normal.pullPage.committedVersionVector).toBeUndefined();
+
+  // Explicit `includeCommittedFrontier` returns the O(peers) frontier even on an empty page.
+  const explicit = await pull({
+    includeCommittedFrontier: true,
+    localVersionVector: "",
+    processedThroughUpdateId: lastUpdateId,
+  });
+  expect(explicit.updates).toHaveLength(0);
+  expect(explicit.pullPage.committedVersionVector).toEqual(expect.any(String));
+
+  // Missing `processedThroughUpdateId` (e.g. post-restore) includes both flags inline.
+  const missing = await pull({
+    localVersionVector: "",
+    processedThroughUpdateId: crypto.randomUUID(),
+  });
+  expect(missing.pullPage.processedCursorMissing).toBe(true);
+  expect(missing.pullPage.committedVersionVector).toBe(
+    explicit.pullPage.committedVersionVector,
+  );
+});

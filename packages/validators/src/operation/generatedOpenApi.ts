@@ -3662,6 +3662,8 @@ export type components = {
             expectedLinkSetManifestHash: string;
             /** @description Expected document KEK target hash. */
             expectedTargetHash: string;
+            /** @description When true, includes `pullPage.committedVersionVector` aggregated from committed update spans. */
+            includeCommittedFrontier?: boolean;
             /** @description Encoded client Loro version vector, or null for a full pull. */
             localVersionVector: string | null;
             /** @description Maximum updates to return in this pull page. */
@@ -3766,13 +3768,15 @@ export type components = {
         };
         /** @description Whether more updates remain in this pull. */
         DocumentSyncPullPageResponse: {
+            /** @description Encoded Loro version vector aggregated from the document's committed update spans on the server; present when requested via `includeCommittedFrontier` or when `processedCursorMissing` is true, omitted otherwise. */
+            committedVersionVector?: string;
             /** @description True exactly when `nextCursor` is set. */
             hasMore: boolean;
             /** @description Opaque cursor for the next page, or null on the last page; it grants nothing, and each page is reauthorized. */
             nextCursor: string | null;
             /** @description True on the first page when the request named `processedThroughUpdateId` but the server does not hold that update (for example after a point-in-time database restore); omitted otherwise. */
             processedCursorMissing?: boolean;
-            /** @description How many updates the document held through `throughUpdateId`, counting it, the same on every page: 0 exactly when `throughUpdateId` is null. Updates are deleted only with their document, so a later pull never counts fewer; a container listing's `metadataUpdateCount` at or below it was read no later than this pull's bound. */
+            /** @description How many updates the document held through `throughUpdateId`, counting it, the same on every page: 0 exactly when `throughUpdateId` is null. Updates are deleted only with their document, so in normal operation a later pull never counts fewer (a decrease indicates a point-in-time database restore); a container listing's `metadataUpdateCount` at or below it was read no later than this pull's bound. */
             throughUpdateCount: number;
             /** @description The last update committed when the pull began, the same on every page, or null when the document had none. Once the last page is processed, the client sends it back as `processedThroughUpdateId`. */
             throughUpdateId: string | null;
@@ -3829,6 +3833,8 @@ export type components = {
             expectedLinkSetManifestHash: string;
             /** @description The key target hash the client planned against. */
             expectedTargetHash: string;
+            /** @description When true, asks the server to include `pullPage.committedVersionVector` (aggregated from committed update spans) so a writer reconciling restore-lost operations can compare its local frontier in one round trip. */
+            includeCommittedFrontier?: boolean;
             /** @description Marker that makes carried rekeys and the write replay-safe as one transaction; present exactly when `containerRekeys` is non-empty. */
             inlineRekeyCommitId?: string;
             /** @description The client's current version vector; the response returns updates it does not cover. */

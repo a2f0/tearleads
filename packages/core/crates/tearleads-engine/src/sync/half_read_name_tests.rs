@@ -59,6 +59,7 @@ impl Name {
                     has_more: next.is_some(),
                     next_cursor: next.map(str::to_owned),
                     processed_cursor_missing: false,
+                    committed_version_vector: None,
                     through_update_count: 0,
                     through_update_id: None,
                 },

@@ -8,12 +8,16 @@
 //! inside the same SQLite savepoint that updates the progress row.
 //!
 //! While `reconcile_lost_ops == 1`, a writable device with no queued local edits
-//! inspects the server's verified raw history (`DrainPullPagesStep::verify_raw`)
-//! and relays only its own missing peer operations whose causal dependencies are
-//! committed on the server (`PeerOwnership.tla`), keeping `reconcile_lost_ops = 1`
-//! across network errors, restarts, incomplete raw reads, and interleaved
-//! multi-writer dependency chains (`a2 -> b3 -> a4`) until every own-peer
-//! operation is committed or durably queued.
+//! compares its own-peer operations against the server's O(peers)
+//! `pullPage.committedVersionVector` (returned inline whenever
+//! `processedCursorMissing` or `includeCommittedFrontier` is set, with a single
+//! `DrainPullPagesStep::fetch_committed_frontier` fallback carrying `minLsn` if
+//! the initial pull did not include it) and relays only its own missing peer
+//! operations whose causal dependencies are committed on the server
+//! (`PeerOwnership.tla`), keeping `reconcile_lost_ops = 1` across network
+//! errors, restarts, and interleaved multi-writer dependency chains
+//! (`a2 -> b3 -> a4`) until every own-peer operation is committed or durably
+//! queued.
 
 use loro::{ID, LoroDoc, PeerID, VersionVector};
 use tearleads_client::ports::StoragePort;
@@ -25,8 +29,8 @@ use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::{
-    encode_encoded_version_vector, export_updates_since, get_import_blob_metadata,
-    list_version_vector_spans, satisfies_version_vector,
+    decode_version_vector, encode_encoded_version_vector, export_updates_since,
+    get_import_blob_metadata, list_version_vector_spans, satisfies_version_vector,
 };
 
 use super::super::SyncError;
@@ -195,24 +199,37 @@ fn verify_exported_own_ops(
     )?)
 }
 
-/// Plans recovery for `own_peers`' operations missing from `server_signed`.
+/// Decodes `pullPage.committedVersionVector` and rejects negative counters.
+pub(in crate::sync) fn decode_server_committed_vv(
+    encoded: &str,
+) -> Result<VersionVector, SyncError> {
+    let vv = decode_version_vector(Some(encoded))?;
+    for (&peer, &counter) in vv.iter() {
+        if counter < 0 {
+            return Err(SyncError::Protocol(format!(
+                "server committedVersionVector has negative counter {counter} for peer {peer}"
+            )));
+        }
+    }
+    Ok(vv)
+}
+
+/// Plans recovery for `own_peers`' operations missing from `server_vv`.
 ///
 /// Guarantees:
 /// - Never includes operations from any peer outside `own_peers`.
-/// - Never overlaps counters already committed in `server_signed`.
-/// - Never emits an update whose dependencies exceed `server_signed`.
+/// - Never overlaps counters already committed in `server_vv`.
+/// - Never emits an update whose dependencies exceed `server_vv`.
 pub(in crate::sync) fn plan_lost_own_ops_relay(
     live: &LoroDoc,
-    server_signed: &LoroDoc,
+    server_vv: &VersionVector,
     own_peers: &[PeerID],
 ) -> Result<LostOwnOpsPlan, SyncError> {
     if own_peers.is_empty() {
         return Ok(LostOwnOpsPlan::AllSynced);
     }
     live.commit();
-    server_signed.commit();
     let live_vv = live.oplog_vv();
-    let server_vv = server_signed.oplog_vv();
 
     let has_missing_own = own_peers.iter().any(|peer| {
         live_vv.get(peer).copied().unwrap_or(0) > server_vv.get(peer).copied().unwrap_or(0)
@@ -293,7 +310,7 @@ pub(in crate::sync) fn plan_lost_own_ops_relay(
         .map_err(|err| SyncError::Crdt(err.into()))?;
     let base_b64 = encode_encoded_version_vector(&export_base);
     let update_bytes = export_updates_since(&fork, Some(&base_b64))?;
-    if update_bytes.is_empty() || !verify_exported_own_ops(&update_bytes, &server_vv, own_peers)? {
+    if update_bytes.is_empty() || !verify_exported_own_ops(&update_bytes, server_vv, own_peers)? {
         return Ok(LostOwnOpsPlan::WaitingOnDependencies);
     }
     Ok(LostOwnOpsPlan::Relay {
@@ -328,14 +345,14 @@ fn apply_lost_own_ops_plan<P: StepPorts>(
     app_kind: &str,
     local_id: &str,
     document_id: &str,
-    server_signed: &LoroDoc,
+    server_vv: &VersionVector,
 ) -> Result<bool, SyncError> {
     let Some((doc, own_peers)) =
         load_unblocked_local_own_ops(deps, app_kind, local_id, document_id)?
     else {
         return Ok(false);
     };
-    match plan_lost_own_ops_relay(&doc, server_signed, &own_peers)? {
+    match plan_lost_own_ops_relay(&doc, server_vv, &own_peers)? {
         LostOwnOpsPlan::AllSynced => {
             set_document_reconcile_lost_ops(deps.storage, app_kind, local_id, document_id, false)?;
             Ok(false)
@@ -367,16 +384,40 @@ fn apply_lost_own_ops_plan<P: StepPorts>(
 }
 
 impl DocumentSyncStepMachine {
-    /// Starts a single read-only raw pull to inspect the server's committed
-    /// frontier when `document_sync_progress.reconcile_lost_ops` is durably set
-    /// on a writable device holding own-peer operations.
-    ///
-    /// Pure readers (devices holding zero own-peer ops in the document) clear
-    /// `reconcile_lost_ops` immediately before checking write access so they do
-    /// not re-sync the document on every subsequent discovery or open.
+    fn apply_encoded_server_vv<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        encoded_vv: &str,
+    ) -> Result<bool, SyncError> {
+        let queued = decode_server_committed_vv(encoded_vv).and_then(|server_vv| {
+            apply_lost_own_ops_plan(
+                deps,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                &server_vv,
+            )
+        });
+        match queued {
+            Ok(true) => {
+                self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+                Ok(true)
+            }
+            Ok(false) => Ok(false),
+            Err(err) => {
+                let _ = self.finalize_sync(deps);
+                Err(err)
+            }
+        }
+    }
+
+    /// Reconciles missing own-peer ops inline when `pulled_server_vv` arrived,
+    /// clears the marker for pure readers with zero own-peer ops, or falls back
+    /// to one `fetch_committed_frontier` pull carrying `minLsn`.
     pub(super) fn try_start_lost_own_ops_reconcile<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
+        pulled_server_vv: Option<String>,
     ) -> Result<bool, SyncError> {
         let reconcile_owed =
             get_document_sync_progress(deps.storage, &self.app_kind, &self.local_id)?.is_some_and(
@@ -391,10 +432,10 @@ impl DocumentSyncStepMachine {
             return Ok(false);
         };
         let live_vv = doc.oplog_vv();
-        let has_own_ops = own_peers
+        if !own_peers
             .iter()
-            .any(|peer| live_vv.get(peer).copied().unwrap_or(0) > 0);
-        if !has_own_ops {
+            .any(|peer| live_vv.get(peer).copied().unwrap_or(0) > 0)
+        {
             set_document_reconcile_lost_ops(
                 deps.storage,
                 &self.app_kind,
@@ -404,17 +445,18 @@ impl DocumentSyncStepMachine {
             )?;
             return Ok(false);
         }
-        if self.outgoing != OutgoingWrites::Send {
-            return Ok(false);
-        }
-        let proj = self.current_projection()?;
-        if !may_write_with_complete_links(deps.exec, proj)? {
+        if self.outgoing != OutgoingWrites::Send
+            || !may_write_with_complete_links(deps.exec, self.current_projection()?)?
+        {
             return Ok(false);
         }
         self.budget.lost_ops_reconcile_attempts = 1;
+        if let Some(encoded_vv) = pulled_server_vv {
+            return self.apply_encoded_server_vv(deps, &encoded_vv);
+        }
         let proj = self.take_projection()?;
         self.phase = DocSyncPhase::DrainPull {
-            sub: Box::new(DrainPullPagesStep::verify_raw(
+            sub: Box::new(DrainPullPagesStep::fetch_committed_frontier(
                 self.app_kind.clone(),
                 self.local_id.clone(),
                 self.document_id.clone(),
@@ -425,26 +467,16 @@ impl DocumentSyncStepMachine {
         Ok(true)
     }
 
-    /// Finishes the raw frontier inspection and re-enters `StartPass(Fresh)` if
-    /// missing own-peer operations were queued for relay. Keeps
-    /// `reconcile_lost_ops = 1` if the raw pull was incomplete or if additional
-    /// own-peer ops remain blocked behind another peer's missing ops.
+    /// Finishes the fallback committed-frontier fetch and re-enters
+    /// `StartPass(Fresh)` if missing own-peer operations were queued for relay.
     pub(super) fn finish_lost_own_ops_reconcile<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut sub: Box<DrainPullPagesStep>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
-        if let Some(verify) = sub.take_verify_scratch()
-            && !verify.is_incomplete
-            && apply_lost_own_ops_plan(
-                deps,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                &verify.signed,
-            )?
+        if let Some(encoded_vv) = sub.take_server_committed_vv()
+            && self.apply_encoded_server_vv(deps, &encoded_vv)?
         {
-            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         }
         self.finalize_sync(deps)?;

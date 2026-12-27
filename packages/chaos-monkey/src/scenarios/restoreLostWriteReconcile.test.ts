@@ -24,7 +24,7 @@ async function assertDocText(
   expect(await readText(device, w.documentRef(document))).toBe(expected);
 }
 
-function isRawDocumentPull(
+function isCommittedFrontierPull(
   documentId: string,
   req: {
     readonly method: string;
@@ -35,18 +35,20 @@ function isRawDocumentPull(
   if (req.method !== "POST" || req.path !== `/documents/${documentId}/sync`) {
     return false;
   }
-  if (typeof req.body !== "object" || req.body === null) return false;
-  const outgoing: unknown = Reflect.get(req.body, "outgoingUpdates");
-  const processed: unknown = Reflect.get(req.body, "processedThroughUpdateId");
-  const cursor: unknown = Reflect.get(req.body, "pullCursor");
-  const localVv: unknown = Reflect.get(req.body, "localVersionVector");
   return (
-    Array.isArray(outgoing) &&
-    outgoing.length === 0 &&
-    processed === undefined &&
-    cursor === undefined &&
-    (localVv === undefined || localVv === null)
+    typeof req.body === "object" &&
+    req.body !== null &&
+    Reflect.get(req.body, "includeCommittedFrontier") === true
   );
+}
+
+function stripCommittedVersionVector(body: unknown): unknown {
+  if (typeof body !== "object" || body === null) return body;
+  const pullPage: unknown = Reflect.get(body, "pullPage");
+  if (typeof pullPage !== "object" || pullPage === null) return body;
+  const { committedVersionVector: _omitted, ...restPullPage } =
+    pullPage as Record<string, unknown>;
+  return { ...(body as Record<string, unknown>), pullPage: restPullPage };
 }
 
 // Even when other devices commit multiple new edits after a restore (pushing
@@ -98,9 +100,10 @@ test("a restarted writer relays its lost edit even when post-restore commits rai
 
 // Because `document_sync_progress.reconcile_lost_ops` is set atomically inside
 // the same SQLite savepoint that lowers `through_update_count`, a network
-// error during the raw frontier check (even followed by a restart) does not
-// drop the reconcile obligation: the next sync retries and relays the lost op.
-test("durable reconcile_lost_ops survives a failed raw pull and restart before relaying", async () => {
+// error during the fallback committed-frontier pull (even followed by a
+// restart) does not drop the reconcile obligation: the next sync requests
+// `includeCommittedFrontier: true` and relays the lost op.
+test("durable reconcile_lost_ops survives a failed committed-frontier pull and restart before relaying", async () => {
   world = await World.create();
   const { alice, bob, document, aliceDevice } = await sharedFolder(world, {
     persistentAlice: true,
@@ -110,18 +113,28 @@ test("durable reconcile_lost_ops survives a failed raw pull and restart before r
   aliceDevice.setOnline(false);
   await restoreDatabase(backup);
 
-  // First restart: start offline, attach 503 ONLY to raw frontier pulls so
-  // page 1 succeeds, lowers `through_update_count` to 1, and durably persists
-  // `reconcile_lost_ops = 1` before `verify_raw` fails with 503.
+  // First restart: start offline, strip `committedVersionVector` from page 1
+  // so the client falls back to `includeCommittedFrontier: true`, and fail that
+  // frontier pull with 503 after page 1 lowers `through_update_count` to 1 and
+  // durably persists `reconcile_lost_ops = 1`.
   const firstRestart = await world.restartDevice(alice, aliceDevice, false);
-  let failRawPulls = true;
-  let failedRawPulls = 0;
+  let failFrontierPulls = true;
+  let failedFrontierPulls = 0;
+  firstRestart.transport.rewriteResponses(
+    (req) =>
+      failFrontierPulls &&
+      req.method === "POST" &&
+      req.path === `/documents/${document.documentId}/sync` &&
+      !isCommittedFrontierPull(document.documentId, req),
+    stripCommittedVersionVector,
+  );
   firstRestart.transport.overrideResponses(
-    (req) => failRawPulls && isRawDocumentPull(document.documentId, req),
+    (req) =>
+      failFrontierPulls && isCommittedFrontierPull(document.documentId, req),
     () => {
-      failedRawPulls += 1;
+      failedFrontierPulls += 1;
       return Response.json(
-        { error: "Simulated raw pull outage" },
+        { error: "Simulated committed-frontier pull outage" },
         { status: 503 },
       );
     },
@@ -137,20 +150,21 @@ test("durable reconcile_lost_ops survives a failed raw pull and restart before r
   expect(
     firstDocSyncs.map((e) => ({
       status: e.status,
-      raw: isRawDocumentPull(document.documentId, e),
+      frontier: isCommittedFrontierPull(document.documentId, e),
     })),
   ).toEqual(
     expect.arrayContaining([
-      { status: 200, raw: false },
-      { status: 503, raw: true },
+      { status: 200, frontier: false },
+      { status: 503, frontier: true },
     ]),
   );
-  expect(failedRawPulls).toBeGreaterThanOrEqual(1);
+  expect(failedFrontierPulls).toBeGreaterThanOrEqual(1);
   await assertDocText(world, await world.newDevice(bob), document, "seed\n");
 
   // Second restart (with the outage cleared): `through_update_count` is already
-  // 1 on disk, so ONLY durable `reconcile_lost_ops = 1` triggers the retry.
-  failRawPulls = false;
+  // 1 on disk, so ONLY durable `reconcile_lost_ops = 1` triggers the retry via
+  // `includeCommittedFrontier: true`.
+  failFrontierPulls = false;
   const secondRestart = await world.restartDevice(alice);
   await assertDocText(world, secondRestart, document, "seed\nlost\n");
   await secondRestart.idle();

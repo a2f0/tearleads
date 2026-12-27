@@ -302,4 +302,13 @@ test("first page flags processedCursorMissing only when processedThroughUpdateId
       plan: presentPlan,
     }).processedCursorMissing,
   ).toBeUndefined();
+  expect(
+    createSyncPullPageResponse({
+      cursorHmacKey: PULL_CURSOR_HMAC_KEY,
+      hasMore: false,
+      identity: PULL_IDENTITY,
+      lastUpdateId: PULL_UPPER_BOUND_UPDATE_ID,
+      plan: { ...presentPlan, committedVersionVector: "AA==" },
+    }).committedVersionVector,
+  ).toBe("AA==");
 });

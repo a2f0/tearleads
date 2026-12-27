@@ -160,6 +160,7 @@ export type DocumentSyncUpdateResponse = z.infer<
 >;
 
 export const DocumentSyncPullPageResponseSchema = loosePlainObject({
+  committedVersionVector: nonEmptyStringSchema.optional(),
   hasMore: z.boolean(),
   nextCursor: boundedNonEmptyStringSchema(
     MAX_DOCUMENT_SYNC_PULL_CURSOR_LENGTH,
