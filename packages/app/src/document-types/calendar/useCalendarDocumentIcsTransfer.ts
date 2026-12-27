@@ -21,16 +21,27 @@ type NoticeResult = Extract<
   { readonly status: "notice" }
 >;
 
+function appendWarnings(
+  summary: string,
+  warnings: ReadonlyArray<string>,
+): string {
+  if (warnings.length === 0) return summary;
+  const preview = warnings.slice(0, 2).join(" ");
+  const more = warnings.length > 2 ? ` (+${warnings.length - 2} more)` : "";
+  return `${summary} Note: ${preview}${more}`;
+}
+
 function formatImportNotice(
   imported: number,
   skipped: number,
   failed: number,
+  warnings: ReadonlyArray<string>,
 ): NoticeResult {
   const parts = [`Imported ${imported} ${imported === 1 ? "event" : "events"}`];
   if (skipped > 0) parts.push(`${skipped} skipped`);
   if (failed > 0) parts.push(`${failed} failed`);
   return {
-    message: `${parts.join(", ")}.`,
+    message: appendWarnings(`${parts.join(", ")}.`, warnings),
     status: "notice",
     tone: failed > 0 ? "error" : "info",
   };
@@ -39,18 +50,20 @@ function formatImportNotice(
 async function runCalendarIcsExport(
   fileSaver: FileSaver,
   calendar: ReturnType<typeof useCalendarDocument>,
+  fallbackTitle: string,
   logError: (message: string, error: unknown) => void,
 ): Promise<NoticeResult> {
   try {
-    await exportCalendarToIcsFile(fileSaver, {
-      calendarName: calendar.fields.calendarName,
+    const { warnings } = await exportCalendarToIcsFile(fileSaver, {
+      calendarName: calendar.fields.calendarName || fallbackTitle,
       description: calendar.fields.description,
       events: calendar.events,
       timeZone: calendar.fields.timeZone,
     });
     const count = calendar.events.length;
+    const summary = `Exported ${count} ${count === 1 ? "event" : "events"} to .ics.`;
     return {
-      message: `Exported ${count} ${count === 1 ? "event" : "events"} to .ics.`,
+      message: appendWarnings(summary, warnings),
       status: "notice",
       tone: "info",
     };
@@ -82,8 +95,13 @@ async function runCalendarIcsImport(
         tone: "error",
       };
     }
-    const { failed, imported } = await calendar.addEvents(parsed.events);
-    return formatImportNotice(imported, parsed.skippedCount, failed);
+    const { failedDrafts, imported } = await calendar.addEvents(parsed.events);
+    return formatImportNotice(
+      imported,
+      parsed.skippedCount,
+      failedDrafts.length,
+      parsed.warnings,
+    );
   } catch (error) {
     logError("Failed to import .ics calendar file", error);
     return {
@@ -99,6 +117,7 @@ async function runCalendarIcsImport(
 
 export function useCalendarDocumentIcsTransfer(
   calendar: ReturnType<typeof useCalendarDocument>,
+  fallbackTitle = "",
 ) {
   const fileSaver = useFileSaver();
   const { logError } = useLog();
@@ -139,9 +158,9 @@ export function useCalendarDocumentIcsTransfer(
   const exportIcs = useCallback(() => {
     if (!calendar.ready) return Promise.resolve();
     return runTransfer("exporting", () =>
-      runCalendarIcsExport(fileSaver, calendar, logError),
+      runCalendarIcsExport(fileSaver, calendar, fallbackTitle, logError),
     );
-  }, [calendar, fileSaver, logError, runTransfer]);
+  }, [calendar, fallbackTitle, fileSaver, logError, runTransfer]);
 
   const importIcsFile = useCallback(
     (file: File) => {

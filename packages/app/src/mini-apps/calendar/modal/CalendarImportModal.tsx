@@ -54,7 +54,13 @@ function CalendarImportWriterBridge(params: {
   return null;
 }
 
-function importSubmitLabel(readyCount: number): string {
+function importSubmitLabel(
+  readyCount: number,
+  pendingRetryCount: number,
+): string {
+  if (pendingRetryCount > 0) {
+    return `Retry ${pendingRetryCount} Failed ${pendingRetryCount === 1 ? "Event" : "Events"}`;
+  }
   if (readyCount <= 0) return CALENDAR_LABELS.importIcsAction;
   return `Import ${readyCount} ${readyCount === 1 ? "Event" : "Events"}`;
 }
@@ -159,7 +165,7 @@ export function CalendarImportModal(params: CalendarImportModalProps) {
                 loading={state.saving}
                 type="submit"
               >
-                {importSubmitLabel(state.readyCount)}
+                {importSubmitLabel(state.readyCount, state.pendingRetryCount)}
               </MiniAppButton>
             </MiniAppActions>
           </MiniAppModalForm>

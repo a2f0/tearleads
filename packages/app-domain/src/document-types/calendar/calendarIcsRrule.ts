@@ -1,0 +1,263 @@
+import type { DocumentCalendarRecurrence } from "@tearleads/client-sdk";
+import {
+  addDaysClamped,
+  addMonthsClamped,
+  isoWeekdayFromDate,
+  parseIcsDateOrDateTime,
+  parsePositiveInt,
+} from "./calendarIcsDateTime";
+
+export interface ParsedIcsRrule {
+  readonly repeat: DocumentCalendarRecurrence;
+  readonly repeatInterval: number;
+  readonly repeatUntil: string;
+  readonly warnings: ReadonlyArray<string>;
+}
+
+const WEEKDAYS_SET = new Set(["MO", "TU", "WE", "TH", "FR"]);
+const ICAL_WEEKDAY_BY_UTC_DAY = [
+  "SU",
+  "MO",
+  "TU",
+  "WE",
+  "TH",
+  "FR",
+  "SA",
+] as const;
+const UNSUPPORTED_RRULE_PARTS = [
+  "BYMONTH",
+  "BYMONTHDAY",
+  "BYSETPOS",
+  "BYWEEKNO",
+  "BYYEARDAY",
+] as const;
+const MAX_REPEAT_INTERVAL = 999;
+
+/**
+ * Computes the N-th weekday occurrence in O(1) arithmetic (clamped to
+ * `MAX_CALENDAR_ISO_DATE`) so adversarial `COUNT`/`INTERVAL` inputs cannot
+ * stall the UI thread.
+ */
+function advanceWeekdaysClamped(
+  startDate: string,
+  count: number,
+  interval: number,
+): string {
+  const dow = isoWeekdayFromDate(startDate);
+  const leadDays = dow === 6 ? 2 : dow === 0 ? 1 : 0;
+  const firstDow = leadDays > 0 ? 0 : dow - 1;
+  const weekdaySteps = (count - 1) * interval;
+  const totalFromMonday = firstDow + weekdaySteps;
+  const fullWeeks = Math.floor(totalFromMonday / 5);
+  const dayInWeek = totalFromMonday % 5;
+  const totalDays = leadDays + fullWeeks * 7 + dayInWeek - firstDow;
+  return addDaysClamped(startDate, totalDays);
+}
+
+function computeUntilFromCount(
+  repeat: DocumentCalendarRecurrence,
+  startDate: string,
+  interval: number,
+  count: number,
+): string {
+  if (count <= 1) return startDate;
+  const steps = count - 1;
+  switch (repeat) {
+    case "":
+      return "";
+    case "daily":
+      return addDaysClamped(startDate, steps * interval);
+    case "weekdays":
+      return advanceWeekdaysClamped(startDate, count, interval);
+    case "weekly":
+      return addDaysClamped(startDate, steps * 7 * interval);
+    case "monthly":
+      return addMonthsClamped(startDate, steps * interval);
+    case "yearly":
+      return addMonthsClamped(startDate, steps * 12 * interval);
+  }
+}
+
+function isExactWeekdaysList(days: ReadonlyArray<string>): boolean {
+  return (
+    days.length === 5 &&
+    days.every((day) => WEEKDAYS_SET.has(day)) &&
+    new Set(days).size === 5
+  );
+}
+
+function parseByDayTokens(byDayRaw: string | undefined): string[] {
+  if (!byDayRaw) return [];
+  return byDayRaw
+    .split(",")
+    .map((token) => token.trim().toUpperCase())
+    .filter((token) => token.length > 0);
+}
+
+function resolveDailyOrWeeklyRepeat(params: {
+  readonly byDayRaw: string | undefined;
+  readonly freq: "DAILY" | "WEEKLY";
+  readonly interval: number;
+  readonly startDate: string;
+  readonly tearleadsWeekdayInterval: number | null;
+  readonly warnings: string[];
+}): { readonly interval: number; readonly repeat: DocumentCalendarRecurrence } {
+  const days = parseByDayTokens(params.byDayRaw);
+  if (params.tearleadsWeekdayInterval !== null && isExactWeekdaysList(days)) {
+    return { interval: params.tearleadsWeekdayInterval, repeat: "weekdays" };
+  }
+  if (days.length === 0) {
+    return {
+      interval: params.interval,
+      repeat: params.freq === "DAILY" ? "daily" : "weekly",
+    };
+  }
+  if (isExactWeekdaysList(days) && params.interval === 1) {
+    return { interval: 1, repeat: "weekdays" };
+  }
+  if (params.freq === "WEEKLY" && days.length === 1) {
+    const startCode =
+      ICAL_WEEKDAY_BY_UTC_DAY[isoWeekdayFromDate(params.startDate)];
+    if (days[0] !== startCode) {
+      params.warnings.push(
+        `Simplified weekly recurrence (BYDAY=${params.byDayRaw}) to match start date weekday.`,
+      );
+    }
+    return { interval: params.interval, repeat: "weekly" };
+  }
+  const fallback = params.freq === "DAILY" ? "daily" : "weekly";
+  params.warnings.push(
+    `Simplified ${fallback} recurrence (BYDAY=${params.byDayRaw}, INTERVAL=${params.interval}) to ${fallback}.`,
+  );
+  return { interval: params.interval, repeat: fallback };
+}
+
+function mapRruleFrequencyAndInterval(params: {
+  readonly byDayRaw: string | undefined;
+  readonly freq: string;
+  readonly interval: number;
+  readonly startDate: string;
+  readonly tearleadsWeekdayInterval: number | null;
+  readonly warnings: string[];
+}): {
+  readonly interval: number;
+  readonly repeat: DocumentCalendarRecurrence;
+} | null {
+  if (params.freq === "DAILY" || params.freq === "WEEKLY") {
+    return resolveDailyOrWeeklyRepeat({ ...params, freq: params.freq });
+  }
+  if (params.freq === "MONTHLY" || params.freq === "YEARLY") {
+    const repeat = params.freq === "MONTHLY" ? "monthly" : "yearly";
+    if (params.byDayRaw) {
+      params.warnings.push(
+        `Simplified recurrence rule with BYDAY=${params.byDayRaw} to ${repeat}.`,
+      );
+    }
+    return { interval: params.interval, repeat };
+  }
+  params.warnings.push(
+    `Unsupported recurrence frequency "${params.freq}" skipped.`,
+  );
+  return null;
+}
+
+function parseRruleSegments(rawRrule: string): Map<string, string> {
+  const parts = new Map<string, string>();
+  for (const segment of rawRrule.trim().split(";")) {
+    const eqIndex = segment.indexOf("=");
+    if (eqIndex <= 0) continue;
+    const key = segment.slice(0, eqIndex).trim().toUpperCase();
+    const val = segment.slice(eqIndex + 1).trim();
+    if (key.length > 0 && val.length > 0) parts.set(key, val);
+  }
+  return parts;
+}
+
+function resolveRruleUntil(params: {
+  readonly eventTimeZone: string;
+  readonly parts: ReadonlyMap<string, string>;
+  readonly repeat: DocumentCalendarRecurrence;
+  readonly repeatInterval: number;
+  readonly startAllDay: boolean;
+  readonly startDate: string;
+  readonly warnings: string[];
+}): string {
+  const rawUntil = params.parts.get("UNTIL");
+  if (rawUntil) {
+    const untilTz = params.startAllDay ? "UTC" : params.eventTimeZone;
+    const parsedUntil = parseIcsDateOrDateTime(
+      rawUntil,
+      new Map(),
+      untilTz,
+      params.warnings,
+    );
+    if (!parsedUntil) {
+      params.warnings.push(
+        `Clamped invalid RRULE UNTIL "${rawUntil}" to start date (${params.startDate}).`,
+      );
+      return params.startDate;
+    }
+    if (parsedUntil.date < params.startDate) {
+      params.warnings.push(
+        `Clamped RRULE UNTIL (${parsedUntil.date}) to start date (${params.startDate}).`,
+      );
+      return params.startDate;
+    }
+    return parsedUntil.date;
+  }
+  const count = parsePositiveInt(params.parts.get("COUNT"), 5000);
+  return count === null
+    ? ""
+    : computeUntilFromCount(
+        params.repeat,
+        params.startDate,
+        params.repeatInterval,
+        count,
+      );
+}
+
+export function parseIcsRrule(params: {
+  readonly eventTimeZone: string;
+  readonly rawRrule: string;
+  readonly startAllDay: boolean;
+  readonly startDate: string;
+  readonly tearleadsWeekdayInterval?: number | null | undefined;
+}): ParsedIcsRrule {
+  const warnings: string[] = [];
+  const parts = parseRruleSegments(params.rawRrule);
+  const rawInterval =
+    parsePositiveInt(parts.get("INTERVAL"), MAX_REPEAT_INTERVAL) ?? 1;
+  const mapped = mapRruleFrequencyAndInterval({
+    byDayRaw: parts.get("BYDAY"),
+    freq: parts.get("FREQ")?.toUpperCase() ?? "",
+    interval: rawInterval,
+    startDate: params.startDate,
+    tearleadsWeekdayInterval: params.tearleadsWeekdayInterval ?? null,
+    warnings,
+  });
+  if (!mapped) {
+    return { repeat: "", repeatInterval: 1, repeatUntil: "", warnings };
+  }
+  for (const unsupported of UNSUPPORTED_RRULE_PARTS) {
+    if (parts.has(unsupported)) {
+      warnings.push(
+        `Simplified recurrence rule with ${unsupported} to ${mapped.repeat}.`,
+      );
+    }
+  }
+  const repeatUntil = resolveRruleUntil({
+    eventTimeZone: params.eventTimeZone,
+    parts,
+    repeat: mapped.repeat,
+    repeatInterval: mapped.interval,
+    startAllDay: params.startAllDay,
+    startDate: params.startDate,
+    warnings,
+  });
+  return {
+    repeat: mapped.repeat,
+    repeatInterval: mapped.interval,
+    repeatUntil,
+    warnings,
+  };
+}

@@ -18,6 +18,7 @@ import {
   useState,
 } from "react";
 import { readIcsFileText } from "../../../document-types/calendar/calendarIcsExport";
+import type { CalendarEventBatchResult } from "../../../document-types/calendar/useCalendarDocument";
 import { useLog } from "../../../providers/logging/LogProvider";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
 import type {
@@ -25,6 +26,7 @@ import type {
   CalendarWritableModalPhase,
 } from "../model/calendarModalMachine";
 import { useCreateCalendarFolderSelection } from "./CalendarCreateFolderSelect";
+import { defaultWritableCalendarId } from "./CalendarEventTargetSelect";
 import type {
   IcsFileState,
   ImportDestinationMode,
@@ -33,7 +35,7 @@ import type {
 export interface CalendarImportWriter {
   readonly addEvents: (
     drafts: ReadonlyArray<CalendarEventDraft>,
-  ) => Promise<{ readonly failed: number; readonly imported: number }>;
+  ) => Promise<CalendarEventBatchResult>;
   readonly canWrite: boolean;
   readonly ready: boolean;
   readonly saveCalendarMetadata: (
@@ -52,22 +54,18 @@ export interface CalendarImportModalProps {
   readonly writableCalendars: ReadonlyArray<CalendarSourceRow>;
 }
 
+export interface ImportRetryState {
+  readonly createdNewCalendar: boolean;
+  readonly failedDrafts: ReadonlyArray<CalendarEventDraft>;
+  readonly importedSoFar: number;
+  readonly targetKeyId: string;
+}
+
 interface ProviderTarget {
   readonly containerId: string;
   readonly documentId: string | null;
   readonly keyId: string;
   readonly localId: string;
-}
-
-function defaultExistingTargetId(
-  writableCalendars: ReadonlyArray<CalendarSourceRow>,
-  hiddenCalendarSet: ReadonlySet<string>,
-): string {
-  return (
-    writableCalendars.find((c) => !hiddenCalendarSet.has(c.localId))?.localId ??
-    writableCalendars[0]?.localId ??
-    ""
-  );
 }
 
 function resolveEffectiveMode(
@@ -115,38 +113,78 @@ function suggestCalendarName(fileName: string, rawText: string): string {
   );
 }
 
-async function writeImportedCalendar(params: {
+function formatPartialFailureMessage(
+  importedTotal: number,
+  failedCount: number,
+): string {
+  const failedLabel = failedCount === 1 ? "1 event" : `${failedCount} events`;
+  if (importedTotal === 0) {
+    return `Could not import ${failedLabel}. Click Retry to try again.`;
+  }
+  const importedLabel =
+    importedTotal === 1 ? "1 event" : `${importedTotal} events`;
+  return `Imported ${importedLabel}, but ${failedLabel} failed. Click Retry to import the remaining ${failedLabel}.`;
+}
+
+async function runImportAttempt(params: {
   readonly effectiveMode: ImportDestinationMode;
   readonly hiddenCalendarSet: ReadonlySet<string>;
   readonly newCalendarName: string;
   readonly onRevealCalendar: (localId: string) => void;
   readonly parsedIcs: ParsedIcsCalendar;
-  readonly targetLocalId: string;
+  readonly retryState: ImportRetryState | null;
+  readonly target: ProviderTarget;
   readonly writer: CalendarImportWriter;
-}): Promise<void> {
-  if (params.effectiveMode === "new") {
+}): Promise<
+  | { readonly ok: true }
+  | {
+      readonly message: string;
+      readonly nextRetry: ImportRetryState;
+      readonly ok: false;
+    }
+> {
+  const activeRetry =
+    params.retryState?.targetKeyId === params.target.keyId
+      ? params.retryState
+      : null;
+  let createdNewCalendar = activeRetry?.createdNewCalendar ?? false;
+  if (params.effectiveMode === "new" && !createdNewCalendar) {
     await params.writer.saveCalendarMetadata({
       calendarName: params.newCalendarName.trim(),
       color: "blue",
       description: params.parsedIcs.description,
       timeZone: params.parsedIcs.timeZone,
     });
+    createdNewCalendar = true;
   }
-  const { failed, imported } = await params.writer.addEvents(
-    params.parsedIcs.events,
-  );
-  if (imported === 0 && failed > 0) {
-    throw new Error("Could not import events into the selected calendar.");
-  }
+  const draftsToWrite = activeRetry?.failedDrafts ?? params.parsedIcs.events;
+  const { failedDrafts, imported } =
+    await params.writer.addEvents(draftsToWrite);
+  const importedSoFar = (activeRetry?.importedSoFar ?? 0) + imported;
+
   if (
+    imported > 0 &&
     params.effectiveMode === "existing" &&
-    params.hiddenCalendarSet.has(params.targetLocalId)
+    params.hiddenCalendarSet.has(params.target.localId)
   ) {
-    params.onRevealCalendar(params.targetLocalId);
+    params.onRevealCalendar(params.target.localId);
   }
+  if (failedDrafts.length > 0) {
+    return {
+      message: formatPartialFailureMessage(importedSoFar, failedDrafts.length),
+      nextRetry: {
+        createdNewCalendar,
+        failedDrafts,
+        importedSoFar,
+        targetKeyId: params.target.keyId,
+      },
+      ok: false,
+    };
+  }
+  return { ok: true };
 }
 
-async function performCalendarImport(params: {
+export async function performCalendarImport(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly effectiveMode: ImportDestinationMode;
   readonly hiddenCalendarSet: ReadonlySet<string>;
@@ -156,16 +194,27 @@ async function performCalendarImport(params: {
   readonly nextModalOpId: () => number;
   readonly onRevealCalendar: (localId: string) => void;
   readonly parsedIcs: ParsedIcsCalendar;
+  readonly retryState: ImportRetryState | null;
+  readonly setRetryState: (next: ImportRetryState | null) => void;
   readonly setSubmitError: (message: string | null) => void;
-  readonly targetLocalId: string;
+  readonly target: ProviderTarget;
   readonly writer: CalendarImportWriter;
 }): Promise<void> {
   const opId = params.nextModalOpId();
   params.dispatchModal({ opId, type: "begin-save" });
   params.setSubmitError(null);
   try {
-    await writeImportedCalendar(params);
-    params.dispatchModal({ opId, type: "save-succeeded" });
+    const outcome = await runImportAttempt(params);
+    if (outcome.ok) {
+      if (params.mountedRef.current) params.setRetryState(null);
+      params.dispatchModal({ opId, type: "save-succeeded" });
+      return;
+    }
+    params.dispatchModal({ opId, type: "save-failed" });
+    if (params.mountedRef.current) {
+      params.setRetryState(outcome.nextRetry);
+      params.setSubmitError(outcome.message);
+    }
   } catch (error) {
     if (!isDatabaseUnavailableError(error)) {
       params.logError("Calendar: failed to import .ics events.", error);
@@ -183,23 +232,23 @@ async function performCalendarImport(params: {
 
 function useIcsFilePicker(params: {
   readonly mountedRef: RefObject<boolean>;
-  readonly onClearSubmitError: () => void;
-  readonly onDefaultName: (name: string) => void;
+  readonly onFileLoaded: (suggestedName: string) => void;
+  readonly onResetErrors: () => void;
 }) {
-  const { mountedRef, onClearSubmitError, onDefaultName } = params;
+  const { mountedRef, onFileLoaded, onResetErrors } = params;
   const [fileState, setFileState] = useState<IcsFileState>({ status: "empty" });
   const readIdRef = useRef(0);
 
   const pickFile = useCallback(
     async (file: File) => {
       const readId = ++readIdRef.current;
-      onClearSubmitError();
+      onResetErrors();
       setFileState({ fileName: file.name, status: "reading" });
       try {
         const rawText = await readIcsFileText(file);
         if (!mountedRef.current || readIdRef.current !== readId) return;
         setFileState({ fileName: file.name, rawText, status: "loaded" });
-        onDefaultName(suggestCalendarName(file.name, rawText));
+        onFileLoaded(suggestCalendarName(file.name, rawText));
       } catch (error) {
         if (!mountedRef.current || readIdRef.current !== readId) return;
         setFileState({
@@ -212,7 +261,7 @@ function useIcsFilePicker(params: {
         });
       }
     },
-    [mountedRef, onClearSubmitError, onDefaultName],
+    [mountedRef, onFileLoaded, onResetErrors],
   );
 
   return { fileState, pickFile };
@@ -225,7 +274,10 @@ function useCalendarImportDestination(params: CalendarImportModalProps) {
     canUseExisting ? "existing" : "new",
   );
   const [selectedCalId, setSelectedCalId] = useState(() =>
-    defaultExistingTargetId(params.writableCalendars, params.hiddenCalendarSet),
+    defaultWritableCalendarId(
+      params.writableCalendars,
+      params.hiddenCalendarSet,
+    ),
   );
   const [newCalendarName, setNewCalendarName] = useState("");
   const [writerEntry, setWriterEntry] = useState<{
@@ -236,6 +288,17 @@ function useCalendarImportDestination(params: CalendarImportModalProps) {
     params.defaultFolderId,
     params.folderOptions,
   );
+
+  useEffect(() => {
+    if (selectedCalId !== "" || params.writableCalendars.length === 0) return;
+    setSelectedCalId(
+      defaultWritableCalendarId(
+        params.writableCalendars,
+        params.hiddenCalendarSet,
+      ),
+    );
+  }, [params.hiddenCalendarSet, params.writableCalendars, selectedCalId]);
+
   const effectiveMode = resolveEffectiveMode(
     mode,
     canUseExisting,
@@ -285,6 +348,8 @@ function useCalendarImportSubmit(params: {
   readonly modalProps: CalendarImportModalProps;
   readonly mountedRef: RefObject<boolean>;
   readonly parsedIcs: ParsedIcsCalendar | null;
+  readonly retryState: ImportRetryState | null;
+  readonly setRetryState: (next: ImportRetryState | null) => void;
   readonly setSubmitError: (message: string | null) => void;
 }) {
   const { logError } = useLog();
@@ -319,8 +384,10 @@ function useCalendarImportSubmit(params: {
         nextModalOpId: params.modalProps.nextModalOpId,
         onRevealCalendar: params.modalProps.onRevealCalendar,
         parsedIcs: params.parsedIcs,
+        retryState: params.retryState,
+        setRetryState: params.setRetryState,
         setSubmitError: params.setSubmitError,
-        targetLocalId: providerTarget.localId,
+        target: providerTarget,
         writer: activeWriter,
       });
     } finally {
@@ -331,6 +398,7 @@ function useCalendarImportSubmit(params: {
 
 export function useCalendarImportController(params: CalendarImportModalProps) {
   const mountedRef = useRef(true);
+  const userEditedNameRef = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -340,20 +408,24 @@ export function useCalendarImportController(params: CalendarImportModalProps) {
 
   const dest = useCalendarImportDestination(params);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const clearSubmitError = useCallback(() => setSubmitError(null), []);
+  const [retryState, setRetryState] = useState<ImportRetryState | null>(null);
+  const resetErrorsAndRetry = useCallback(() => {
+    setSubmitError(null);
+    setRetryState(null);
+  }, []);
   const { setNewCalendarName: updateNewCalendarName } = dest;
-  const applyDefaultName = useCallback(
+  const applySuggestedName = useCallback(
     (suggested: string) => {
-      updateNewCalendarName((prev) =>
-        prev.trim().length === 0 ? suggested : prev,
-      );
+      if (!userEditedNameRef.current) {
+        updateNewCalendarName(suggested);
+      }
     },
     [updateNewCalendarName],
   );
   const { fileState, pickFile } = useIcsFilePicker({
     mountedRef,
-    onClearSubmitError: clearSubmitError,
-    onDefaultName: applyDefaultName,
+    onFileLoaded: applySuggestedName,
+    onResetErrors: resetErrorsAndRetry,
   });
 
   const parsedIcs = useMemo<ParsedIcsCalendar | null>(() => {
@@ -365,11 +437,16 @@ export function useCalendarImportController(params: CalendarImportModalProps) {
     return parseIcsCalendar(fileState.rawText, { defaultTimeZone });
   }, [dest.effectiveMode, dest.existingTarget?.timeZone, fileState]);
 
+  const activeRetry =
+    retryState && dest.providerTarget?.keyId === retryState.targetKeyId
+      ? retryState
+      : null;
   const saving = params.phase.status === "saving";
   const readyCount = parsedIcs?.events.length ?? 0;
+  const pendingRetryCount = activeRetry?.failedDrafts.length ?? 0;
   const canSubmit =
     !saving &&
-    readyCount > 0 &&
+    (pendingRetryCount > 0 || readyCount > 0) &&
     dest.activeWriter?.ready === true &&
     dest.activeWriter.canWrite;
 
@@ -379,6 +456,8 @@ export function useCalendarImportController(params: CalendarImportModalProps) {
     modalProps: params,
     mountedRef,
     parsedIcs,
+    retryState: activeRetry,
+    setRetryState,
     setSubmitError,
   });
 
@@ -387,12 +466,22 @@ export function useCalendarImportController(params: CalendarImportModalProps) {
     canSubmit,
     fileState,
     parsedIcs,
+    pendingRetryCount,
     pickFile,
     readyCount,
     saving,
+    setMode: (nextMode: ImportDestinationMode) => {
+      dest.setMode(nextMode);
+      resetErrorsAndRetry();
+    },
     setNewCalendarName: (value: string) => {
+      userEditedNameRef.current = value.trim().length > 0;
       updateNewCalendarName(value);
       setSubmitError(null);
+    },
+    setSelectedCalId: (nextId: string) => {
+      dest.setSelectedCalId(nextId);
+      resetErrorsAndRetry();
     },
     submit,
     submitError,

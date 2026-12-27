@@ -5,11 +5,12 @@ import {
 } from "./calendarEventFields";
 import {
   applyIcsDuration,
+  convertWallClockBetweenTimeZones,
   normalizeIanaTimeZone,
   type ParsedIcsDatePoint,
   parseIcsDateOrDateTime,
   parseIcsDuration,
-  parseIcsRrule,
+  parsePositiveInt,
 } from "./calendarIcsDateTime";
 import {
   type IcsContentLine,
@@ -17,17 +18,22 @@ import {
   unescapeIcsText,
   unfoldIcsLines,
 } from "./calendarIcsLines";
+import { parseIcsRrule } from "./calendarIcsRrule";
 import {
   buildCalendarIcsFilename,
   type SerializeCalendarToIcsInput,
+  type SerializedIcsCalendar,
   serializeCalendarToIcs,
+  serializeCalendarToIcsWithWarnings,
 } from "./calendarIcsSerialize";
 import { addDaysIso } from "./calendarRecurrence";
 
 export {
   buildCalendarIcsFilename,
   type SerializeCalendarToIcsInput,
+  type SerializedIcsCalendar,
   serializeCalendarToIcs,
+  serializeCalendarToIcsWithWarnings,
 };
 
 export const ICS_MIME_TYPE = "text/calendar;charset=utf-8";
@@ -56,6 +62,7 @@ interface RawVevent {
   readonly rrule?: string | undefined;
   readonly status: string;
   readonly summary: string;
+  readonly tearleadsWeekdayInterval?: number | null | undefined;
   readonly uid: string;
 }
 
@@ -107,6 +114,11 @@ function applyVeventLine(event: RawVevent, line: IcsContentLine): RawVevent {
       return { ...event, recurrenceId: line };
     case "EXDATE":
       return { ...event, exdates: [...event.exdates, line] };
+    case "X-TEARLEADS-WEEKDAY-INTERVAL":
+      return {
+        ...event,
+        tearleadsWeekdayInterval: parsePositiveInt(line.value.trim(), 999),
+      };
     default:
       return event;
   }
@@ -155,12 +167,36 @@ function resolveDtEndRange(
       endTime: "",
     };
   }
-  const endDate = maxIsoDate(end.date, start.date);
-  const rawEndTime = end.allDay ? "" : end.time;
+  let resolvedEndDate = end.date;
+  let resolvedEndTime = end.allDay ? "" : end.time;
+  if (
+    !end.allDay &&
+    start.timeZone.length > 0 &&
+    end.timeZone.length > 0 &&
+    end.timeZone !== start.timeZone
+  ) {
+    const converted = convertWallClockBetweenTimeZones(
+      end.date,
+      end.time,
+      end.timeZone,
+      start.timeZone,
+    );
+    if (converted) {
+      resolvedEndDate = converted.date;
+      resolvedEndTime = converted.time;
+    } else {
+      warnings.push(
+        `Could not convert end time zone "${end.timeZone}" to "${start.timeZone}".`,
+      );
+    }
+  }
+  const endDate = maxIsoDate(resolvedEndDate, start.date);
   const endTime =
-    endDate === start.date && rawEndTime.length > 0 && rawEndTime < start.time
+    endDate === start.date &&
+    resolvedEndTime.length > 0 &&
+    resolvedEndTime < start.time
       ? ""
-      : rawEndTime;
+      : resolvedEndTime;
   return { endDate, endTime };
 }
 
@@ -188,7 +224,15 @@ function resolveEventRecurrence(
   warnings: string[],
 ) {
   const tz = start.timeZone || fallbackTimeZone;
-  const rrule = raw.rrule ? parseIcsRrule(raw.rrule, start.date, tz) : null;
+  const rrule = raw.rrule
+    ? parseIcsRrule({
+        eventTimeZone: tz,
+        rawRrule: raw.rrule,
+        startAllDay: start.allDay,
+        startDate: start.date,
+        tearleadsWeekdayInterval: raw.tearleadsWeekdayInterval,
+      })
+    : null;
   if (rrule) warnings.push(...rrule.warnings);
   const repeat = rrule?.repeat ?? "";
   const exdates =

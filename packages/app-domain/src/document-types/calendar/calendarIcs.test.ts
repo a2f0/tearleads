@@ -4,6 +4,7 @@ import {
   buildCalendarIcsFilename,
   parseIcsCalendar,
   serializeCalendarToIcs,
+  serializeCalendarToIcsWithWarnings,
 } from "./calendarIcs";
 
 const FIXED_STAMP = new Date("2026-06-01T12:00:00.000Z");
@@ -335,5 +336,117 @@ describe("calendarIcs", () => {
       expect(parsed.events[0]?.repeatUntil).toBe("2026-07-10");
       expect(parsed.events[0]?.timeZone).toBe(tz);
     }
+  });
+
+  test("handles BYDAY outside WEEKLY, mismatched weekly BYDAY, all-day/early/invalid UNTIL, cross-TZ DTEND, and adversarial COUNT without stalling", () => {
+    const ics = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "X-WR-TIMEZONE:America/New_York",
+      // 1) Daily Mon-Fri with interval 1 -> weekdays cleanly without warning.
+      "BEGIN:VEVENT",
+      "DTSTART;VALUE=DATE:20260504",
+      "RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR",
+      "SUMMARY:Daily Weekdays",
+      "END:VEVENT",
+      // 2) Monthly BYDAY=2TU warns instead of dropping silently.
+      "BEGIN:VEVENT",
+      "DTSTART;VALUE=DATE:20260512",
+      "RRULE:FREQ=MONTHLY;BYDAY=2TU",
+      "SUMMARY:Second Tuesday",
+      "END:VEVENT",
+      // 3) Weekly single BYDAY differing from start weekday warns.
+      "BEGIN:VEVENT",
+      "DTSTART;VALUE=DATE:20260504", // Monday
+      "RRULE:FREQ=WEEKLY;BYDAY=WE",
+      "SUMMARY:Wrong Weekday",
+      "END:VEVENT",
+      // 4) Weekly Mon-Fri with INTERVAL=2 warns (every 2 weeks != every 2 weekdays).
+      "BEGIN:VEVENT",
+      "DTSTART;VALUE=DATE:20260504",
+      "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR",
+      "SUMMARY:Biweekly Weekdays",
+      "END:VEVENT",
+      // 5) All-day DTSTART with UTC UNTIL on same date stays 2026-09-01 in US TZ.
+      "BEGIN:VEVENT",
+      "DTSTART;VALUE=DATE:20260901",
+      "RRULE:FREQ=DAILY;UNTIL=20260901T000000Z",
+      "SUMMARY:All Day Utc Until",
+      "END:VEVENT",
+      // 6) Early UNTIL and malformed UNTIL clamp to startDate instead of repeating forever.
+      "BEGIN:VEVENT",
+      "DTSTART;VALUE=DATE:20260910",
+      "RRULE:FREQ=DAILY;UNTIL=20260901",
+      "SUMMARY:Early Until",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "DTSTART;VALUE=DATE:20260910",
+      "RRULE:FREQ=DAILY;UNTIL=NOTADATE",
+      "SUMMARY:Broken Until",
+      "END:VEVENT",
+      // 7) Adversarial INTERVAL=999;COUNT=5000 finishes in O(1) clamped to 9999-12-31.
+      "BEGIN:VEVENT",
+      "DTSTART;VALUE=DATE:20260504",
+      "RRULE:FREQ=WEEKLY;INTERVAL=999;BYDAY=MO,TU,WE,TH,FR;COUNT=5000",
+      "SUMMARY:Huge Count",
+      "END:VEVENT",
+      // 8) Cross-timezone flight: 09:00 New York -> 12:00 Los Angeles (= 15:00 New York).
+      "BEGIN:VEVENT",
+      "DTSTART;TZID=America/New_York:20260701T090000",
+      "DTEND;TZID=America/Los_Angeles:20260701T120000",
+      "SUMMARY:JFK to LAX",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+
+    const parsed = parseIcsCalendar(ics);
+    expect(parsed.events).toHaveLength(9);
+    expect(parsed.events[0]).toMatchObject({
+      repeat: "weekdays",
+      repeatInterval: 1,
+    });
+    expect(parsed.events[1]).toMatchObject({ repeat: "monthly" });
+    expect(parsed.events[2]).toMatchObject({ repeat: "weekly" });
+    expect(parsed.events[3]).toMatchObject({
+      repeat: "weekly",
+      repeatInterval: 2,
+    });
+    expect(parsed.events[4]).toMatchObject({ repeatUntil: "2026-09-01" });
+    expect(parsed.events[5]).toMatchObject({ repeatUntil: "2026-09-10" });
+    expect(parsed.events[6]).toMatchObject({ repeatUntil: "2026-09-10" });
+    expect(parsed.events[7]).toMatchObject({ repeatUntil: "9999-12-31" });
+    expect(parsed.events[8]).toMatchObject({
+      endDate: "2026-07-01",
+      endTime: "15:00",
+      startTime: "09:00",
+      timeZone: "America/New_York",
+    });
+    expect(parsed.warnings.some((w) => w.includes("BYDAY=2TU"))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes("BYDAY=WE"))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes("INTERVAL=2"))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes("Clamped RRULE UNTIL"))).toBe(
+      true,
+    );
+    expect(parsed.warnings.some((w) => w.includes("NOTADATE"))).toBe(true);
+
+    // Exporting weekdays with interval > 1 warns and round-trips via X-TEARLEADS-WEEKDAY-INTERVAL.
+    const serialized = serializeCalendarToIcsWithWarnings({
+      dtStamp: FIXED_STAMP,
+      events: [
+        makeEvent({
+          id: "wd-2",
+          repeat: "weekdays",
+          repeatInterval: 2,
+          startDate: "2026-05-04",
+          title: "Every Other Weekday",
+        }),
+      ],
+    });
+    expect(serialized.warnings).toHaveLength(1);
+    const roundTripped = parseIcsCalendar(serialized.icsText);
+    expect(roundTripped.events[0]).toMatchObject({
+      repeat: "weekdays",
+      repeatInterval: 2,
+    });
   });
 });

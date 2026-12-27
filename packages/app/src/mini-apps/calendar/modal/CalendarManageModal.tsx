@@ -10,12 +10,11 @@ import {
   MiniAppButton,
   MiniAppModalBackdrop,
   MiniAppModalPanel,
+  MiniAppStatus,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
-import { exportCalendarToIcsFile } from "../../../document-types/calendar/calendarIcsExport";
 import { useCalendarDocument } from "../../../document-types/calendar/useCalendarDocument";
-import { useFileSaver } from "../../../providers/file-saver/FileSaverProvider";
-import { useLog } from "../../../providers/logging/LogProvider";
+import { useCalendarDocumentIcsTransfer } from "../../../document-types/calendar/useCalendarDocumentIcsTransfer";
 import {
   DocumentsProvider,
   useDocument,
@@ -159,54 +158,6 @@ function CalendarCreateModal(params: {
   );
 }
 
-function useEditCalendarIcsExport(
-  calendar: ReturnType<typeof useCalendarDocument>,
-  fallbackTitle: string,
-) {
-  const fileSaver = useFileSaver();
-  const { logError } = useLog();
-  const [exportState, setExportState] = useState<
-    | { readonly status: "idle" }
-    | { readonly status: "exporting" }
-    | { readonly message: string; readonly status: "error" }
-  >({ status: "idle" });
-  const exportingRef = useRef(false);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const exportIcs = useCallback(async () => {
-    if (exportingRef.current) return;
-    exportingRef.current = true;
-    setExportState({ status: "exporting" });
-    try {
-      await exportCalendarToIcsFile(fileSaver, {
-        calendarName: calendar.fields.calendarName || fallbackTitle,
-        description: calendar.fields.description,
-        events: calendar.events,
-        timeZone: calendar.fields.timeZone,
-      });
-      if (mountedRef.current) setExportState({ status: "idle" });
-    } catch (error) {
-      logError("Calendar: failed to export .ics file.", error);
-      if (mountedRef.current) {
-        setExportState({
-          message: "Could not export calendar. Please try again.",
-          status: "error",
-        });
-      }
-    } finally {
-      exportingRef.current = false;
-    }
-  }, [calendar.events, calendar.fields, fallbackTitle, fileSaver, logError]);
-
-  return { exportIcs, exportState };
-}
-
 function CalendarEditFormInsideProvider(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly nextModalOpId: () => number;
@@ -218,7 +169,7 @@ function CalendarEditFormInsideProvider(params: {
     params;
   const document = useDocument();
   const calendar = useCalendarDocument();
-  const { exportIcs, exportState } = useEditCalendarIcsExport(
+  const { exportIcs, transfer } = useCalendarDocumentIcsTransfer(
     calendar,
     source.title,
   );
@@ -256,11 +207,9 @@ function CalendarEditFormInsideProvider(params: {
           <div className="calendar-modal-header-actions">
             <MiniAppButton
               disabled={
-                phase.status === "saving" || exportState.status === "exporting"
+                phase.status === "saving" || transfer.status === "exporting"
               }
-              onClick={() => {
-                void exportIcs();
-              }}
+              onClick={() => void exportIcs()}
               type="button"
               variant="ghost"
               withIcon
@@ -285,10 +234,14 @@ function CalendarEditFormInsideProvider(params: {
         }
         writer={writer}
       />
-      {exportState.status === "error" ? (
-        <p className="calendar-event-form-error" role="alert">
-          {exportState.message}
-        </p>
+      {transfer.status === "notice" ? (
+        <MiniAppStatus
+          as="div"
+          role={transfer.tone === "error" ? "alert" : "status"}
+          tone={transfer.tone === "error" ? "error" : "muted"}
+        >
+          {transfer.message}
+        </MiniAppStatus>
       ) : null}
     </>
   );

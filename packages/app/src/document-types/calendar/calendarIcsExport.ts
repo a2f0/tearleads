@@ -2,7 +2,7 @@ import type { CalendarEventRecord } from "@tearleads/app-domain/document-types/c
 import {
   buildCalendarIcsFilename,
   ICS_MIME_TYPE,
-  serializeCalendarToIcs,
+  serializeCalendarToIcsWithWarnings,
 } from "@tearleads/app-domain/document-types/calendar/calendarIcs";
 import type { FileSaver } from "@tearleads/client-sdk";
 import { downloadBytesAsFile } from "../../utils/downloadFile";
@@ -19,8 +19,8 @@ export async function exportCalendarToIcsFile(
     readonly events: ReadonlyArray<CalendarEventRecord>;
     readonly timeZone: string;
   },
-): Promise<void> {
-  const icsText = serializeCalendarToIcs({
+): Promise<{ readonly warnings: ReadonlyArray<string> }> {
+  const { icsText, warnings } = serializeCalendarToIcsWithWarnings({
     calendarName: input.calendarName,
     description: input.description,
     events: input.events,
@@ -31,6 +31,7 @@ export async function exportCalendarToIcsFile(
     fileName: buildCalendarIcsFilename(input.calendarName),
     mimeType: ICS_MIME_TYPE,
   });
+  return { warnings };
 }
 
 export async function readIcsFileText(file: File): Promise<string> {

@@ -15,19 +15,24 @@ import { useCallback, useMemo } from "react";
 import { useLog } from "../../providers/logging/LogProvider";
 import { useDocument } from "../../stores/documents/DocumentsProvider";
 
+export interface CalendarEventBatchResult {
+  readonly failedDrafts: ReadonlyArray<CalendarEventDraft>;
+  readonly imported: number;
+}
+
 async function addCalendarEventBatch(
   canWrite: boolean,
   drafts: ReadonlyArray<CalendarEventDraft>,
   writeOne: (draft: CalendarEventDraft) => Promise<boolean>,
-): Promise<{ readonly failed: number; readonly imported: number }> {
-  if (!canWrite) return { failed: drafts.length, imported: 0 };
+): Promise<CalendarEventBatchResult> {
+  if (!canWrite) return { failedDrafts: drafts, imported: 0 };
   let imported = 0;
-  let failed = 0;
+  const failedDrafts: CalendarEventDraft[] = [];
   for (const draft of drafts) {
     if (await writeOne(draft)) imported += 1;
-    else failed += 1;
+    else failedDrafts.push(draft);
   }
-  return { failed, imported };
+  return { failedDrafts, imported };
 }
 
 export function useCalendarDocument() {

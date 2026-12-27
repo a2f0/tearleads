@@ -21,6 +21,11 @@ export interface SerializeCalendarToIcsInput {
   readonly uidDomain?: string | undefined;
 }
 
+export interface SerializedIcsCalendar {
+  readonly icsText: string;
+  readonly warnings: ReadonlyArray<string>;
+}
+
 function escapeIcsText(value: string): string {
   return value
     .replace(/\\/gu, "\\\\")
@@ -73,6 +78,11 @@ function formatDtStampUtc(date: Date): string {
   );
 }
 
+/**
+ * Formats a timed DTSTART/DTEND property. Non-UTC IANA zones use `TZID=`
+ * without synthetic `VTIMEZONE` tables (standard across modern IANA-aware
+ * clients such as Apple Calendar, Google Calendar, Fastmail, and Thunderbird).
+ */
 function formatTimedProperty(
   name: string,
   dateIso: string,
@@ -80,27 +90,33 @@ function formatTimedProperty(
   timeZone: string,
 ): string {
   const compact = `${formatIcsDateCompact(dateIso)}T${formatIcsTimeCompact(clockTime)}`;
-  if (timeZone === "UTC") {
-    return `${name}:${compact}Z`;
-  }
-  if (timeZone.length > 0) {
-    return `${name};TZID=${timeZone}:${compact}`;
-  }
+  if (timeZone === "UTC") return `${name}:${compact}Z`;
+  if (timeZone.length > 0) return `${name};TZID=${timeZone}:${compact}`;
   return `${name}:${compact}`;
 }
 
 function formatEventRrule(
   event: CalendarEventRecord,
   timeZone: string,
-): string | null {
-  if (event.repeat === "") return null;
+  warnings: string[],
+): string[] {
+  if (event.repeat === "") return [];
   const parts: string[] = [];
+  const extraLines: string[] = [];
   switch (event.repeat) {
     case "daily":
       parts.push("FREQ=DAILY");
       break;
     case "weekdays":
-      parts.push("FREQ=WEEKLY", "BYDAY=MO,TU,WE,TH,FR");
+      if (event.repeatInterval > 1) {
+        parts.push("FREQ=DAILY", "BYDAY=MO,TU,WE,TH,FR");
+        extraLines.push(`X-TEARLEADS-WEEKDAY-INTERVAL:${event.repeatInterval}`);
+        warnings.push(
+          `Event "${event.title || "Untitled event"}" repeats every ${event.repeatInterval} weekdays; third-party calendar apps may approximate this schedule.`,
+        );
+      } else {
+        parts.push("FREQ=WEEKLY", "BYDAY=MO,TU,WE,TH,FR");
+      }
       break;
     case "weekly":
       parts.push("FREQ=WEEKLY");
@@ -126,7 +142,7 @@ function formatEventRrule(
         : `UNTIL=${formatLocalEndOfDayAsUtcUntil(event.repeatUntil, timeZone)}`,
     );
   }
-  return `RRULE:${parts.join(";")}`;
+  return [`RRULE:${parts.join(";")}`, ...extraLines];
 }
 
 function formatEventExdate(
@@ -175,6 +191,7 @@ function appendVeventLines(
   calendarTz: string,
   dtStamp: string,
   uidDomain: string,
+  warnings: string[],
 ): void {
   if (!isValidIsoCalendarDate(event.startDate)) return;
   const endDate =
@@ -196,19 +213,19 @@ function appendVeventLines(
   if (event.notes.trim().length > 0) {
     lines.push(`DESCRIPTION:${escapeIcsText(event.notes.trim())}`);
   }
-  const rrule = formatEventRrule(event, eventTz);
-  if (rrule) lines.push(rrule);
+  lines.push(...formatEventRrule(event, eventTz, warnings));
   const exdate = formatEventExdate(event, eventTz);
   if (exdate) lines.push(exdate);
   lines.push("END:VEVENT");
 }
 
-export function serializeCalendarToIcs(
+export function serializeCalendarToIcsWithWarnings(
   input: SerializeCalendarToIcsInput,
-): string {
+): SerializedIcsCalendar {
   const calendarTz = normalizeIanaTimeZone(input.timeZone);
   const dtStamp = formatDtStampUtc(input.dtStamp ?? new Date());
   const uidDomain = input.uidDomain ?? "tearleads.local";
+  const warnings: string[] = [];
   const lines: string[] = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -229,10 +246,19 @@ export function serializeCalendarToIcs(
   }
 
   for (const event of [...input.events].sort(compareCalendarEvents)) {
-    appendVeventLines(lines, event, calendarTz, dtStamp, uidDomain);
+    appendVeventLines(lines, event, calendarTz, dtStamp, uidDomain, warnings);
   }
   lines.push("END:VCALENDAR");
-  return `${lines.map(foldIcsLine).join("\r\n")}\r\n`;
+  return {
+    icsText: `${lines.map(foldIcsLine).join("\r\n")}\r\n`,
+    warnings: Array.from(new Set(warnings)),
+  };
+}
+
+export function serializeCalendarToIcs(
+  input: SerializeCalendarToIcsInput,
+): string {
+  return serializeCalendarToIcsWithWarnings(input).icsText;
 }
 
 export function buildCalendarIcsFilename(calendarName: string): string {
