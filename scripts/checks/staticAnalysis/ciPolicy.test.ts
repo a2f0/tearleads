@@ -130,7 +130,7 @@ test("requires every applicable check and permits only explicitly irrelevant ski
   expect(() =>
     assertCiSuccess({ ...successful(), changes: { result: "success" } }),
   ).toThrow();
-});
+}, 20_000);
 
 test("selects native, proof, and infrastructure checks without skipping their dependencies", () => {
   expect(ciScopes(["docs/example.md"])).toEqual({

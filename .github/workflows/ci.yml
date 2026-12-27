@@ -121,7 +121,7 @@ jobs:
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: 2026.12.16
-          install_args: bun github:oasdiff/oasdiff
+          install_args: bun java github:oasdiff/oasdiff github:tlaplus/tlaplus
           cache: true
 
       # lint:architecture parses the dependency graph in Node.

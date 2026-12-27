@@ -17,10 +17,10 @@ fixture](audits/test-optimization.md#balance-shards-by-measured-time) runs
 [CI's](ci-merge-gate.md) `Lint` and
 [`lint-static`](../../.github/workflows/lint-static.yml) split `check:fast`
 ([`scripts/checks/fastChecks.sh`](../../scripts/checks/fastChecks.sh)) via
-`CI_FAST_CHECKS_PART` (`workspace` in `Lint`; `static` in `lint-static`, which
-starts without `core-wasm`, Node, Ruby, or `oasdiff`). Add tool-dependent checks
-to `workspace` and standalone ones to `static`. CI defers TLC to `Protocol
-models (...)` and soft-reset fixtures to `Build and test`.
+`CI_FAST_CHECKS_PART`: `workspace` in `Lint` (`core-wasm`, Java/TLC, Node, Ruby,
+`oasdiff`) and `static` in `lint-static` (source-only checks starting without
+`core-wasm`). CI defers TLC to `Protocol models (...)` and soft-reset to `Build
+and test`.
 
 The pre-push hook is agent-tool's push gate. The tracked
 [`pre-push`](../../scripts/git/hooks/pre-push) is the exact output of
@@ -299,8 +299,8 @@ records its lower counts the same way;
 [`deslop-campaign`](../../.claude/skills/deslop-campaign/SKILL.md) does this
 for every slice. Like the gate's Biome and Knip steps, the check reads the
 working tree, so uncommitted edits count too and a local pass does not prove
-the pushed commit passes; CI's `Lint` job is the authority. The gate runs it
-last, so cheaper steps report first.
+the pushed commit passes; CI's `lint-static` job is the authority. The gate runs
+it last, so cheaper steps report first.
 
 When GitHub reports a conflict in the baseline, merge the base, take its side
 (`git checkout --theirs -- scripts/checks/duplicationBaseline.json`), and run

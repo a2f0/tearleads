@@ -28,7 +28,7 @@ run_soft_reset_tests_inline() {
 }
 
 # Workspace checks that generate or read ignored build/devkit outputs or rely
-# on Node, Ruby, oasdiff, or the prebuilt @tearleads/core WASM bundle.
+# on Node, Ruby, oasdiff, Java/TLC, or the prebuilt @tearleads/core WASM bundle.
 run_fast_checks_workspace() {
   step_timings_run devkit bun run --cwd packages/app-electrobun prepare:devkit
   step_timings_run bundled-icons bun run generate:icons
@@ -63,20 +63,20 @@ run_fast_checks_workspace() {
   step_timings_run architecture bun run lint:architecture
   step_timings_run architecture-tests bun run test:architecture
   step_timings_run docs-diagrams bun run lint:diagrams
+  step_timings_run no-brick-projection bun run check:no-brick-projection
+  step_timings_run protocol-projection bun run check:protocol-projection
+  step_timings_run protocol-conformance bun run test:protocol-conformance
 }
 
-# Standalone static-analysis, duplication, ShellCheck, docs, and protocol
-# checks. None reads core-wasm, devkit, Node, Ruby, or oasdiff, so CI runs this
-# part on its own runner immediately at workflow start.
+# Source-only static-analysis, formal-map, duplication, ShellCheck, protocol
+# harness, and docs checks. None reads core-wasm, devkit, Java, Node, Ruby, or
+# oasdiff, so CI runs this part immediately at workflow start.
 run_fast_checks_static() {
   step_timings_run static-analysis bun run test:static-analysis
   step_timings_run formal-maps bun run lint:formal-maps
   step_timings_run duplication bun run lint:duplication
-  step_timings_run no-brick-projection bun run check:no-brick-projection
   step_timings_run shellcheck bun run lint:scripts
   step_timings_run protocol-model-tests bun run test:protocol-models
-  step_timings_run protocol-projection bun run check:protocol-projection
-  step_timings_run protocol-conformance bun run test:protocol-conformance
   step_timings_run markdown bun run lint:markdown
   step_timings_run doc-links bun run lint:doc-links
 }
