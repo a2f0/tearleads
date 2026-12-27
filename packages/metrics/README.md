@@ -40,9 +40,9 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
   test/module classification and Drizzle schema snapshot exclusion
   (`drizzle*/meta/*_snapshot.json`), and additionally tracks generated/data
   JSON (`generated/openapi.json`, metrics/performance snapshots, formal vectors,
-  `test-timings.json`) separately in `generated` outside `source` so
-  regenerating specs or snapshots does not move hand-authored source counts or
-  cleanup-pass deltas.
+  `test-timings.json`, `e2e-timings.json`) separately in `generated` outside
+  `source` so regenerating specs or snapshots does not move hand-authored
+  source counts or cleanup-pass deltas.
 - **Cleanup passes**: the same file records the size before and after each
   [cleanup pass](#cleanup-passes).
 - **API surface**: read from `packages/metrics/data/apiSurface.json`, which
