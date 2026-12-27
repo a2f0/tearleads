@@ -57,6 +57,138 @@ function CalendarMetadataTargetBridge(params: {
   return null;
 }
 
+function defaultFolderSelectionId(
+  defaultFolderId: string | null,
+  folderOptions: ReadonlyArray<ContainerSelectOption>,
+): string {
+  return (
+    (defaultFolderId &&
+      folderOptions.find((option) => option.id === defaultFolderId)?.id) ??
+    folderOptions[0]?.id ??
+    ""
+  );
+}
+
+function useCreateCalendarFolderSelection(
+  defaultFolderId: string | null,
+  folderOptions: ReadonlyArray<ContainerSelectOption>,
+) {
+  const [selection, setSelection] = useState<{
+    readonly folderId: string;
+    readonly localIdsByFolder: Readonly<Record<string, string>>;
+  }>(() => {
+    const initialFolderId = defaultFolderSelectionId(
+      defaultFolderId,
+      folderOptions,
+    );
+    return {
+      folderId: initialFolderId,
+      localIdsByFolder: initialFolderId
+        ? { [initialFolderId]: crypto.randomUUID() }
+        : {},
+    };
+  });
+
+  useEffect(() => {
+    if (selection.folderId !== "" || folderOptions.length === 0) return;
+    const nextFolderId = defaultFolderSelectionId(
+      defaultFolderId,
+      folderOptions,
+    );
+    if (!nextFolderId) return;
+    setSelection((prev) =>
+      prev.folderId !== ""
+        ? prev
+        : {
+            folderId: nextFolderId,
+            localIdsByFolder: prev.localIdsByFolder[nextFolderId]
+              ? prev.localIdsByFolder
+              : {
+                  ...prev.localIdsByFolder,
+                  [nextFolderId]: crypto.randomUUID(),
+                },
+          },
+    );
+  }, [defaultFolderId, folderOptions, selection.folderId]);
+
+  const selectedFolderId =
+    selection.folderId === ""
+      ? null
+      : (folderOptions.find((option) => option.id === selection.folderId)?.id ??
+        null);
+  const missingSelectedFolder =
+    selection.folderId !== "" &&
+    selectedFolderId === null &&
+    folderOptions.length > 0;
+  const localId = selectedFolderId
+    ? (selection.localIdsByFolder[selectedFolderId] ?? null)
+    : null;
+
+  const selectFolder = useCallback((nextFolderId: string) => {
+    setSelection((prev) => ({
+      folderId: nextFolderId,
+      localIdsByFolder: prev.localIdsByFolder[nextFolderId]
+        ? prev.localIdsByFolder
+        : {
+            ...prev.localIdsByFolder,
+            [nextFolderId]: crypto.randomUUID(),
+          },
+    }));
+  }, []);
+
+  return {
+    hasSelectedFolder: selection.folderId !== "",
+    localId,
+    missingSelectedFolder,
+    selectedFolderId,
+    selectFolder,
+  };
+}
+
+function CalendarCreateFolderSelect(params: {
+  readonly disabled: boolean;
+  readonly folderOptions: ReadonlyArray<ContainerSelectOption>;
+  readonly missingSelectedFolder: boolean;
+  readonly onChange: (folderId: string) => void;
+  readonly value: string;
+}) {
+  const { disabled, folderOptions, missingSelectedFolder, onChange, value } =
+    params;
+  const folderSelectId = useId();
+  return (
+    <div className="calendar-event-form-field">
+      <label className="calendar-event-form-field" htmlFor={folderSelectId}>
+        <span>Folder</span>
+        <MiniAppSelect
+          disabled={disabled}
+          id={folderSelectId}
+          onChange={(event) => onChange(event.target.value)}
+          value={value}
+        >
+          {missingSelectedFolder ? (
+            <option disabled value="">
+              Choose a folder…
+            </option>
+          ) : null}
+          {folderOptions.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.secondaryLabel
+                ? `${option.label} (${option.secondaryLabel})`
+                : option.label}
+            </option>
+          ))}
+        </MiniAppSelect>
+      </label>
+      {missingSelectedFolder ? (
+        <p className="calendar-event-form-error" role="alert">
+          The selected folder is no longer writable. Choose another folder to
+          continue.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function CalendarCreateModal(params: {
   readonly defaultFolderId: string | null;
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
@@ -71,12 +203,14 @@ function CalendarCreateModal(params: {
     nextModalOpId,
     phase,
   } = params;
-  const folderSelectId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const localIdsByFolderRef = useRef<Map<string, string>>(new Map());
-  const [folderId, setFolderId] = useState<string>(
-    () => defaultFolderId ?? folderOptions[0]?.id ?? "",
-  );
+  const {
+    hasSelectedFolder,
+    localId,
+    missingSelectedFolder,
+    selectedFolderId,
+    selectFolder,
+  } = useCreateCalendarFolderSelection(defaultFolderId, folderOptions);
   const [targetWriter, setTargetWriter] = useState<{
     readonly folderId: string;
     readonly writer: CalendarMetadataWriter;
@@ -93,39 +227,25 @@ function CalendarCreateModal(params: {
     dispatchModal({ type: "close" });
   }, panelRef);
 
-  const selectedFolderId =
-    folderOptions.find((option) => option.id === folderId)?.id ??
-    defaultFolderId ??
-    folderOptions[0]?.id;
-  if (!selectedFolderId) return null;
-
-  let localId = localIdsByFolderRef.current.get(selectedFolderId);
-  if (!localId) {
-    localId = crypto.randomUUID();
-    localIdsByFolderRef.current.set(selectedFolderId, localId);
+  if (!hasSelectedFolder && folderOptions.length === 0) {
+    return null;
   }
 
   const activeWriter =
-    targetWriter?.folderId === selectedFolderId ? targetWriter.writer : null;
+    selectedFolderId !== null &&
+    localId !== null &&
+    targetWriter?.folderId === selectedFolderId
+      ? targetWriter.writer
+      : null;
 
   const folderSlot = (
-    <label className="calendar-event-form-field" htmlFor={folderSelectId}>
-      <span>Folder</span>
-      <MiniAppSelect
-        disabled={phase.status === "saving"}
-        id={folderSelectId}
-        onChange={(event) => setFolderId(event.target.value)}
-        value={selectedFolderId}
-      >
-        {folderOptions.map((option) => (
-          <option key={option.id} value={option.id}>
-            {option.secondaryLabel
-              ? `${option.label} (${option.secondaryLabel})`
-              : option.label}
-          </option>
-        ))}
-      </MiniAppSelect>
-    </label>
+    <CalendarCreateFolderSelect
+      disabled={phase.status === "saving" || folderOptions.length === 0}
+      folderOptions={folderOptions}
+      missingSelectedFolder={missingSelectedFolder}
+      onChange={selectFolder}
+      value={selectedFolderId ?? ""}
+    />
   );
 
   return (
@@ -136,17 +256,19 @@ function CalendarCreateModal(params: {
         role="dialog"
       >
         <div className="calendar-modal-body" ref={panelRef} tabIndex={-1}>
-          <DocumentsProvider
-            key={localId}
-            containerId={selectedFolderId}
-            initialDocumentKind={CALENDAR_DOCUMENT_KIND}
-            localId={localId}
-          >
-            <CalendarMetadataTargetBridge
-              folderId={selectedFolderId}
-              onWriterChange={handleWriterChange}
-            />
-          </DocumentsProvider>
+          {selectedFolderId && localId ? (
+            <DocumentsProvider
+              key={localId}
+              containerId={selectedFolderId}
+              initialDocumentKind={CALENDAR_DOCUMENT_KIND}
+              localId={localId}
+            >
+              <CalendarMetadataTargetBridge
+                folderId={selectedFolderId}
+                onWriterChange={handleWriterChange}
+              />
+            </DocumentsProvider>
+          ) : null}
           <CalendarMetadataForm
             dispatchModal={dispatchModal}
             folderSlot={folderSlot}

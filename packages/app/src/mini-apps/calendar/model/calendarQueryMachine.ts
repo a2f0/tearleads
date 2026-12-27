@@ -1,36 +1,26 @@
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import type { CalendarVisibleRange } from "./calendarRange";
 
+interface CalendarQueryStateBase {
+  readonly items: ReadonlyArray<CalendarItemRow>;
+  readonly loadedRange: CalendarVisibleRange | null;
+  readonly requestId: number;
+  readonly sources: ReadonlyArray<CalendarSourceRow>;
+  readonly sourcesAuthoritative: boolean;
+  readonly unhydratedDocumentCount: number;
+}
+
 /**
  * Request-id-tagged query state for loading calendar sources and items for the
  * active visible range. Stale responses from earlier queries are ignored.
  */
 export type CalendarQueryState =
-  | {
-      readonly items: ReadonlyArray<CalendarItemRow>;
-      readonly loadedRange: CalendarVisibleRange | null;
-      readonly requestId: number;
-      readonly sources: ReadonlyArray<CalendarSourceRow>;
-      readonly status: "loading";
-      readonly unhydratedDocumentCount: number;
-    }
-  | {
-      readonly items: ReadonlyArray<CalendarItemRow>;
-      readonly loadedRange: CalendarVisibleRange | null;
-      readonly requestId: number;
-      readonly sources: ReadonlyArray<CalendarSourceRow>;
-      readonly status: "ready";
-      readonly unhydratedDocumentCount: number;
-    }
-  | {
-      readonly items: ReadonlyArray<CalendarItemRow>;
-      readonly loadedRange: CalendarVisibleRange | null;
+  | (CalendarQueryStateBase & { readonly status: "loading" })
+  | (CalendarQueryStateBase & { readonly status: "ready" })
+  | (CalendarQueryStateBase & {
       readonly message: string;
-      readonly requestId: number;
-      readonly sources: ReadonlyArray<CalendarSourceRow>;
       readonly status: "error";
-      readonly unhydratedDocumentCount: number;
-    };
+    });
 
 export type CalendarQueryEvent =
   | {
@@ -54,6 +44,7 @@ export const INITIAL_CALENDAR_QUERY_STATE: CalendarQueryState = {
   loadedRange: null,
   requestId: 0,
   sources: [],
+  sourcesAuthoritative: false,
   status: "loading",
   unhydratedDocumentCount: 0,
 };
@@ -156,6 +147,7 @@ export function transitionCalendarQueryState(
         loadedRange: null,
         requestId: event.requestId,
         sources: [],
+        sourcesAuthoritative: false,
         status: "loading",
         unhydratedDocumentCount: 0,
       };
@@ -165,6 +157,7 @@ export function transitionCalendarQueryState(
         loadedRange: state.loadedRange,
         requestId: event.requestId,
         sources: state.sources,
+        sourcesAuthoritative: false,
         status: "loading",
         unhydratedDocumentCount: state.unhydratedDocumentCount,
       };
@@ -188,6 +181,7 @@ export function transitionCalendarQueryState(
         loadedRange,
         requestId: event.requestId,
         sources,
+        sourcesAuthoritative: true,
         status: "ready",
         unhydratedDocumentCount: event.unhydratedDocumentCount,
       };
@@ -200,6 +194,7 @@ export function transitionCalendarQueryState(
         message: event.message,
         requestId: event.requestId,
         sources: state.sources,
+        sourcesAuthoritative: false,
         status: "error",
         unhydratedDocumentCount: state.unhydratedDocumentCount,
       };

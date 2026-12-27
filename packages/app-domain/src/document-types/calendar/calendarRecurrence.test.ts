@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+  addMonthsAnchoredIso,
   type CalendarExpandableItem,
+  endOfWeekIso,
   expandCalendarOccurrences,
   resolveRepresentativeOccurrence,
+  startOfWeekIso,
 } from "./calendarRecurrence";
 
 function makeItem(
@@ -297,5 +300,35 @@ describe("resolveRepresentativeOccurrence", () => {
       resolveRepresentativeOccurrence(fullyExcluded, "2026-06-15", "all-ex")
         .occurrenceDate,
     ).toBe("2026-06-01");
+  });
+});
+
+describe("calendarRecurrence date helpers", () => {
+  test("startOfWeekIso and endOfWeekIso handle Sunday and Monday week starts, including Sunday under weekStartsOn=1", () => {
+    // 2026-06-14 is Sunday; 2026-06-15 is Monday; 2026-06-20 is Saturday.
+    expect(startOfWeekIso("2026-06-14", 0)).toBe("2026-06-14");
+    expect(endOfWeekIso("2026-06-14", 0)).toBe("2026-06-20");
+
+    expect(startOfWeekIso("2026-06-14", 1)).toBe("2026-06-08");
+    expect(endOfWeekIso("2026-06-14", 1)).toBe("2026-06-14");
+
+    expect(startOfWeekIso("2026-06-15", 1)).toBe("2026-06-15");
+    expect(endOfWeekIso("2026-06-15", 1)).toBe("2026-06-21");
+
+    expect(startOfWeekIso("2026-06-17", 0)).toBe("2026-06-14");
+    expect(endOfWeekIso("2026-06-17", 0)).toBe("2026-06-20");
+    expect(startOfWeekIso("2026-06-17", 1)).toBe("2026-06-15");
+    expect(endOfWeekIso("2026-06-17", 1)).toBe("2026-06-21");
+  });
+
+  test("addMonthsAnchoredIso preserves anchor day with month-end clamping, negative deltas, and leap years", () => {
+    expect(addMonthsAnchoredIso("2026-01-31", 1)).toBe("2026-02-28");
+    expect(addMonthsAnchoredIso("2026-01-31", 2)).toBe("2026-03-31");
+    expect(addMonthsAnchoredIso("2026-01-31", 3)).toBe("2026-04-30");
+    expect(addMonthsAnchoredIso("2026-03-31", -1)).toBe("2026-02-28");
+    expect(addMonthsAnchoredIso("2024-01-31", 1)).toBe("2024-02-29");
+    expect(addMonthsAnchoredIso("2024-02-29", 12)).toBe("2025-02-28");
+    expect(addMonthsAnchoredIso("2024-02-29", 48)).toBe("2028-02-29");
+    expect(addMonthsAnchoredIso("2024-02-29", -12)).toBe("2023-02-28");
   });
 });

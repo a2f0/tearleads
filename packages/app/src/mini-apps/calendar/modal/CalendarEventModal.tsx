@@ -11,7 +11,6 @@ import {
   useId,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import { ArrowSquareOutIcon } from "../../../components/icons/themedIcons";
 import {
@@ -19,7 +18,6 @@ import {
   MiniAppButton,
   MiniAppModalBackdrop,
   MiniAppModalPanel,
-  MiniAppSelect,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { CalendarDeleteDialog } from "../../../document-types/calendar/CalendarDocumentParts";
@@ -33,13 +31,12 @@ import type {
   CalendarModalState,
   CalendarWritableModalPhase,
 } from "../model/calendarModalMachine";
+import {
+  type CalendarEventWriter,
+  CalendarTargetSelect,
+  useSelectedCalendarWriter,
+} from "./CalendarEventTargetSelect";
 import { CalendarItemDetailModal } from "./CalendarItemDetailModal";
-
-interface CalendarEventWriter {
-  readonly addEvent: (draft: CalendarEventDraft) => Promise<boolean>;
-  readonly canWrite: boolean;
-  readonly ready: boolean;
-}
 
 function buildCreateInitialDraft(
   dateIso: string,
@@ -85,64 +82,6 @@ function CalendarEventTargetBridge(params: {
   return null;
 }
 
-function CalendarTargetSelect(params: {
-  readonly disabled: boolean;
-  readonly onChange: (localId: string) => void;
-  readonly value: string;
-  readonly writableCalendars: ReadonlyArray<CalendarSourceRow>;
-}) {
-  const { disabled, onChange, value, writableCalendars } = params;
-  const selectId = useId();
-  return (
-    <label className="calendar-event-form-field" htmlFor={selectId}>
-      <span>Calendar</span>
-      <MiniAppSelect
-        disabled={disabled}
-        id={selectId}
-        onChange={(event) => onChange(event.target.value)}
-        value={value}
-      >
-        {writableCalendars.map((calendar) => (
-          <option key={calendar.localId} value={calendar.localId}>
-            {calendar.title}
-          </option>
-        ))}
-      </MiniAppSelect>
-    </label>
-  );
-}
-
-function useSelectedCalendarWriter(
-  writableCalendars: ReadonlyArray<CalendarSourceRow>,
-  hiddenCalendarSet: ReadonlySet<string>,
-) {
-  const [selectedId, setSelectedId] = useState<string>(
-    () =>
-      writableCalendars.find((c) => !hiddenCalendarSet.has(c.localId))
-        ?.localId ??
-      writableCalendars[0]?.localId ??
-      "",
-  );
-  const [targetWriter, setTargetWriter] = useState<{
-    readonly localId: string;
-    readonly writer: CalendarEventWriter;
-  } | null>(null);
-  const handleWriterChange = useCallback(
-    (localId: string, writer: CalendarEventWriter) =>
-      setTargetWriter({ localId, writer }),
-    [],
-  );
-  const target =
-    writableCalendars.find((item) => item.localId === selectedId) ??
-    writableCalendars[0] ??
-    null;
-  const activeWriter =
-    target && targetWriter?.localId === target.localId
-      ? targetWriter.writer
-      : null;
-  return { activeWriter, handleWriterChange, setSelectedId, target };
-}
-
 function CalendarCreateEventModal(params: {
   readonly dateIso: string;
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
@@ -165,24 +104,28 @@ function CalendarCreateEventModal(params: {
   } = params;
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const { activeWriter, handleWriterChange, setSelectedId, target } =
-    useSelectedCalendarWriter(writableCalendars, hiddenCalendarSet);
-
-  useModalEscapeAndFocusRestore(
+  const {
+    activeWriter,
+    handleWriterChange,
+    missingSelectedTarget,
+    setSelectedId,
+    target,
+  } = useSelectedCalendarWriter(writableCalendars, hiddenCalendarSet);
+  const handleClose = useCallback(
     () => dispatchModal({ type: "close" }),
-    panelRef,
+    [dispatchModal],
   );
+  useModalEscapeAndFocusRestore(handleClose, panelRef);
   const initialDraft = useMemo(
     () => buildCreateInitialDraft(dateIso, startTime),
     [dateIso, startTime],
   );
-  if (!target) return null;
-
   const picker = (
     <CalendarTargetSelect
-      disabled={phase.status === "saving"}
+      disabled={phase.status === "saving" || writableCalendars.length === 0}
+      missingSelectedTarget={missingSelectedTarget}
       onChange={setSelectedId}
-      value={target.localId}
+      value={target?.localId ?? ""}
       writableCalendars={writableCalendars}
     />
   );
@@ -196,27 +139,30 @@ function CalendarCreateEventModal(params: {
       >
         <div className="calendar-modal-body" ref={panelRef} tabIndex={-1}>
           <h2 id={titleId}>{CALENDAR_LABELS.createEventAction}</h2>
-          <DocumentsProvider
-            key={target.localId}
-            containerId={target.containerId}
-            {...(target.documentId === null
-              ? {}
-              : { documentId: target.documentId })}
-            initialDocumentKind={CALENDAR_DOCUMENT_KIND}
-            localId={target.localId}
-          >
-            <CalendarEventTargetBridge
+          {target ? (
+            <DocumentsProvider
+              key={target.localId}
+              containerId={target.containerId}
+              {...(target.documentId === null
+                ? {}
+                : { documentId: target.documentId })}
+              initialDocumentKind={CALENDAR_DOCUMENT_KIND}
               localId={target.localId}
-              onWriterChange={handleWriterChange}
-            />
-          </DocumentsProvider>
+            >
+              <CalendarEventTargetBridge
+                localId={target.localId}
+                onWriterChange={handleWriterChange}
+              />
+            </DocumentsProvider>
+          ) : null}
           <CalendarEventForm
-            disabled={!activeWriter?.ready || !activeWriter.canWrite}
+            disabled={!target || !activeWriter?.ready || !activeWriter.canWrite}
             headerSlot={picker}
             initialDraft={initialDraft}
-            onCancel={() => dispatchModal({ type: "close" })}
+            onCancel={handleClose}
             onSubmit={async (draft) => {
-              if (!activeWriter?.ready || !activeWriter.canWrite) return false;
+              if (!target || !activeWriter?.ready || !activeWriter.canWrite)
+                return false;
               const opId = nextModalOpId();
               dispatchModal({ opId, type: "begin-save" });
               const saved = await activeWriter.addEvent(draft);
@@ -410,6 +356,10 @@ export function CalendarEventModalHost(params: {
     onRevealCalendar,
     writableCalendars,
   } = params;
+  const handleClose = useCallback(
+    () => dispatchModal({ type: "close" }),
+    [dispatchModal],
+  );
   if (modal.status === "creating-event") {
     return (
       <CalendarCreateEventModal
@@ -441,7 +391,7 @@ export function CalendarEventModalHost(params: {
       <CalendarItemDetailModal
         item={modal.item}
         occurrenceDate={modal.occurrenceDate}
-        onClose={() => dispatchModal({ type: "close" })}
+        onClose={handleClose}
         onOpenInExplorer={onOpenInExplorer}
         source={modal.source}
       />

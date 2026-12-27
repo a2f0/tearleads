@@ -346,8 +346,9 @@ function useCalendarOpenInExplorer() {
   );
 }
 
-function useCalendarModalState(
+export function useCalendarModalState(
   sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>,
+  sourcesReady: boolean,
 ) {
   const [modal, dispatchModal] = useReducer(
     transitionCalendarModal,
@@ -359,8 +360,9 @@ function useCalendarModalState(
     return modalOpIdRef.current;
   }, []);
   useEffect(() => {
+    if (!sourcesReady) return;
     dispatchModal({ sourcesByLocalId, type: "sources-changed" });
-  }, [sourcesByLocalId]);
+  }, [sourcesByLocalId, sourcesReady]);
   return { dispatchModal, modal, nextModalOpId };
 }
 
@@ -414,7 +416,10 @@ export function useCalendarController() {
     trashContainerIds: folders.trashContainerIds,
     view: preferences.view,
   });
-  const modalState = useCalendarModalState(derived.sourcesByLocalId);
+  const modalState = useCalendarModalState(
+    derived.sourcesByLocalId,
+    queryState.sourcesAuthoritative,
+  );
   const agendaInfinite = useAgendaInfiniteBinding({
     agendaModel,
     agendaState: agenda.agendaState,
@@ -422,18 +427,12 @@ export function useCalendarController() {
     queryState,
   });
   const search = useCalendarSearch({
+    ...folders,
     calendarColorByLocalId: derived.calendarColorByLocalId,
     categories: activeCategories,
-    containersReady: folders.containersReady,
-    currentOrganizationId: folders.currentOrganizationId,
-    domainScope: folders.domainScope,
     hiddenCalendarIds: preferences.hiddenCalendarIds,
     refreshRevision,
     todayIso: agenda.todayIso,
-    trashContainerIds: folders.trashContainerIds,
-    visibleForeignSystemContainerNames:
-      folders.visibleForeignSystemContainerNames,
-    visibleSystemSlotList: folders.visibleSystemSlotList,
   });
 
   return {

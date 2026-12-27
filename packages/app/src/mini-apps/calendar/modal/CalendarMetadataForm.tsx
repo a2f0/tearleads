@@ -206,6 +206,7 @@ export function CalendarMetadataForm(params: {
   const titleId = useId();
   const baselineRef = useRef<CalendarMetadataDraft>(initialDraft);
   const mountedRef = useRef(true);
+  const submittingRef = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -219,7 +220,14 @@ export function CalendarMetadataForm(params: {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || !writer?.ready || !writer.canWrite) return;
+    if (
+      submittingRef.current ||
+      submitting ||
+      !writer?.ready ||
+      !writer.canWrite
+    ) {
+      return;
+    }
     const validationError = validateMetadataDraft(draft);
     if (validationError !== null) {
       setError(validationError);
@@ -230,15 +238,20 @@ export function CalendarMetadataForm(params: {
       dispatchModal({ type: "close" });
       return;
     }
-    await saveMetadataPatch({
-      dispatchModal,
-      logError,
-      mountedRef,
-      nextModalOpId,
-      patch,
-      setError,
-      writer,
-    });
+    submittingRef.current = true;
+    try {
+      await saveMetadataPatch({
+        dispatchModal,
+        logError,
+        mountedRef,
+        nextModalOpId,
+        patch,
+        setError,
+        writer,
+      });
+    } finally {
+      submittingRef.current = false;
+    }
   };
 
   const disabled = !writer?.ready || !writer.canWrite || submitting;

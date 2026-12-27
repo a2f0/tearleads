@@ -1,5 +1,6 @@
 import {
   type DocumentCalendarCategory,
+  type DomainScope,
   type EngineClient,
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
@@ -42,7 +43,7 @@ export interface UseCalendarSearchParams {
   readonly categories: ReadonlyArray<DocumentCalendarCategory>;
   readonly containersReady: boolean;
   readonly currentOrganizationId: string | null;
-  readonly domainScope: unknown;
+  readonly domainScope: DomainScope;
   readonly hiddenCalendarIds: ReadonlyArray<string>;
   readonly refreshRevision: number;
   readonly todayIso: string;
