@@ -39,13 +39,20 @@ export default class SpecDurationReporter implements Reporter {
 
   onBegin(config: FullConfig): void {
     this.rootDir = config.rootDir;
+    const { TEARLEADS_E2E_SHARD: envShard } = process.env;
     if (config.shard)
       this.shard = ` in shard ${config.shard.current}/${config.shard.total}`;
+    else if (envShard) this.shard = ` in shard ${envShard}`;
   }
 
   onTestEnd(test: TestCase, result: TestResult): void {
     const project = test.parent.project()?.name ?? "";
-    const file = relative(this.rootDir, test.location.file);
+    let suite = test.parent;
+    while (suite.parent && suite.type !== "file") suite = suite.parent;
+    const file = relative(
+      this.rootDir,
+      suite.location?.file ?? test.location.file,
+    );
     const key = `${project}\0${file}`;
     const total = this.totals.get(key) ?? {
       project,

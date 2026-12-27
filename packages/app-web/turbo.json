@@ -25,6 +25,7 @@
     "test": {
       "inputs": [
         "$TURBO_EXTENDS$",
+        "!e2e-timings.json",
         "$TURBO_ROOT$/agent-tool.json",
         "$TURBO_ROOT$/docs/marketing/video-scripts.md",
         "$TURBO_ROOT$/packages/app/package.json",
@@ -36,6 +37,7 @@
       "env": ["BUN_PUBLIC_APP_VARIANT", "BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING"],
       "inputs": [
         "$TURBO_EXTENDS$",
+        "!e2e-timings.json",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/scripts/lib/withBuildInfoEnv.sh",

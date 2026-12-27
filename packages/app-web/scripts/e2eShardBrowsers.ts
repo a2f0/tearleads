@@ -7,13 +7,7 @@
  */
 import { resolve } from "node:path";
 import config from "../playwright.config";
-
-interface ListedSuite {
-  readonly specs?: readonly {
-    readonly tests?: readonly { readonly projectName: string }[];
-  }[];
-  readonly suites?: readonly ListedSuite[];
-}
+import { type ListedSuite, selectE2eShard } from "./e2eShards";
 
 /** The project of every test in a `playwright test --list --reporter=json` report. */
 export function listedProjects(suites: readonly ListedSuite[]): Set<string> {
@@ -44,22 +38,8 @@ if (import.meta.main) {
   if (!shard || !/^[1-9]\d*\/[1-9]\d*$/.test(shard))
     throw new Error("Usage: e2eShardBrowsers.ts <current>/<total>");
   const packageRoot = resolve(import.meta.dir, "..");
-  const listing = Bun.spawnSync(
-    [
-      resolve(packageRoot, "node_modules/.bin/playwright"),
-      "test",
-      "--list",
-      "--reporter=json",
-      `--shard=${shard}`,
-    ],
-    { cwd: packageRoot, stdout: "pipe", stderr: "inherit" },
-  );
-  if (listing.exitCode !== 0)
-    throw new Error(`playwright test --list exited ${listing.exitCode}`);
-  const report = JSON.parse(listing.stdout.toString()) as {
-    suites: ListedSuite[];
-  };
-  const browsers = shardBrowsers(listedProjects(report.suites));
+  const selected = selectE2eShard(packageRoot, shard);
+  const browsers = shardBrowsers(selected.projects);
   if (browsers.length === 0) throw new Error(`Shard ${shard} lists no tests`);
   console.log(browsers.join(" "));
 }
