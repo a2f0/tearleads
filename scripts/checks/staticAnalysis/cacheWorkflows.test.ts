@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { resolve } from "node:path";
+import { isTurboDryRunAllHit } from "../../testing/isTurboCacheHit";
 
 interface Workflow {
   env?: { TURBO_FORCE?: string };
@@ -8,6 +10,8 @@ interface Workflow {
       uses?: string;
       with?: { force?: boolean | string };
       steps?: {
+        id?: string;
+        name?: string;
         uses?: string;
         if?: string;
         run?: string;
@@ -120,4 +124,75 @@ test("every Turbo cache server lets the OS assign its port", async () => {
   }
   expect(servers.length).toBeGreaterThan(0);
   expect(servers.filter(({ port }) => String(port) !== "0")).toEqual([]);
+});
+
+test("Web E2E skips WASM restore and Playwright browser install on a Turbo cache hit", async () => {
+  const { e2e } = (await workflow("ci")).jobs;
+  const steps = e2e?.steps ?? [];
+  const byName = new Map(
+    steps.map((step, index) => [step.name ?? "", { index, step }]),
+  );
+  const install = byName.get("Install dependencies");
+  const probe = byName.get("Check Turbo cache");
+  const restore = byName.get("Restore @tearleads/core WASM");
+  const browsers = byName.get("Install Playwright browsers");
+  expect(probe?.step.id).toBe("turbo-cache");
+  expect(probe?.step.run).toContain(
+    'bun scripts/testing/isTurboCacheHit.ts e2e --filter=app-web -- "--shard=$E2E_SHARD"',
+  );
+  expect(probe?.index).toBeGreaterThan(install?.index ?? -1);
+  expect(restore?.index).toBeGreaterThan(probe?.index ?? -1);
+  expect(browsers?.index).toBeGreaterThan(probe?.index ?? -1);
+  const onMiss = "steps.turbo-cache.outputs.hit != 'true'";
+  expect(restore?.step.if).toBe(onMiss);
+  expect(browsers?.step.if).toBe(onMiss);
+});
+
+test("isTurboDryRunAllHit ignores placeholder tasks and respects TURBO_FORCE", () => {
+  expect(
+    isTurboDryRunAllHit({
+      tasks: [
+        { command: "<NONEXISTENT>", cache: { status: "MISS" } },
+        { command: "sh build.sh", cache: { status: "HIT" } },
+        { command: "playwright test", cache: { status: "HIT" } },
+      ],
+    }),
+  ).toBe(true);
+  expect(
+    isTurboDryRunAllHit({
+      tasks: [
+        { command: "sh build.sh", cache: { status: "HIT" } },
+        { command: "playwright test", cache: { status: "MISS" } },
+      ],
+    }),
+  ).toBe(false);
+  expect(
+    isTurboDryRunAllHit({
+      tasks: [{ command: "<NONEXISTENT>", cache: { status: "HIT" } }],
+    }),
+  ).toBe(false);
+  expect(isTurboDryRunAllHit({ tasks: [] })).toBe(false);
+  expect(isTurboDryRunAllHit(null)).toBe(false);
+
+  const root = resolve(import.meta.dir, "../../..");
+  for (const force of ["true", "1"]) {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "scripts/testing/isTurboCacheHit.ts",
+        "e2e",
+        "--filter=app-web",
+        "--",
+        "--shard=1/4",
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, TURBO_FORCE: force },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toBe("false");
+  }
 });

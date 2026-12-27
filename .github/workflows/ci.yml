@@ -357,42 +357,40 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
       - name: Set up Bun
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: 2026.12.16
           install_args: bun
           cache: true
-
       # Playwright's CLI runs on Node.
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-
       - name: Key the Turbo cache to this runtime
         run: echo "CI_TOOLCHAIN=bun-$(bun --version)-node-$(node --version)-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"
-
       - name: Serve the Turbo remote cache from the Actions cache
         uses: rharkor/caching-for-turbo@74fd4fd6e8e7771af315fea79708a924fa9107f5 # v2.5.4
         with:
           server-port: 0
-
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
-
+      # Skip WASM restore and browser install when every executable task in this
+      # shard's Turbo graph hits cache; on mid-job eviction Playwright fails loudly.
+      - name: Check Turbo cache
+        id: turbo-cache
+        run: echo "hit=$(bun scripts/testing/isTurboCacheHit.ts e2e --filter=app-web -- "--shard=$E2E_SHARD")" >> "$GITHUB_OUTPUT"
       - name: Restore @tearleads/core WASM
+        if: steps.turbo-cache.outputs.hit != 'true'
         uses: ./.github/actions/use-core-wasm
-
       # Only the shard's browsers, from an apt source the runner image has.
       - name: Install Playwright browsers
+        if: steps.turbo-cache.outputs.hit != 'true'
         run: sh scripts/testing/installPlaywrightBrowsers.sh "$E2E_SHARD"
-
       - name: Run E2E tests
         run: bun scripts/testing/runVerifiedTurbo.ts e2e --filter=app-web -- "--shard=$E2E_SHARD"
-
       # Playwright keeps a failing spec's trace and page snapshot
       # (playwright.config.ts); the job log alone cannot show what the page did.
       - name: Upload Playwright failure output
