@@ -7,6 +7,7 @@ const verificationTasks = new Set([
   "test",
   "e2e",
   "test:postgres-concurrency",
+  "test:soft-reset",
   "test:windows-ci",
   "test:native-android-ci",
   "test:native-ios-ci",

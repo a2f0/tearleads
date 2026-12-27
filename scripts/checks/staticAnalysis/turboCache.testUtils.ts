@@ -31,6 +31,7 @@ export function cacheFixture() {
         "build:native",
         "test",
         "test:postgres-concurrency",
+        "test:soft-reset",
         "test:windows-ci",
         "test:native-android-ci",
         "test:native-ios-ci",

@@ -18,6 +18,7 @@ const native = [
 ] as const;
 const [android, ios] = native;
 const coreNative = "@tearleads/core#build:native";
+const softReset = "//#test:soft-reset";
 
 test("website source and its version bump preserve unrelated task hashes", () => {
   const repo = cacheFixture();
@@ -84,7 +85,7 @@ test.each([
   [
     "packages/ui/src/frame.tsx",
     ["app#test", "website#test", windows, android],
-    [postgres, models, ios, coreNative],
+    [postgres, softReset, models, ios, coreNative],
   ],
   [
     "packages/api/src/route.ts",
@@ -94,17 +95,17 @@ test.each([
       "@tearleads/chaos-monkey#test",
       postgres,
     ],
-    [windows, models, coreNative],
+    [windows, softReset, models, coreNative],
   ],
   [
     "packages/client-sdk/src/client.ts",
     ["@tearleads/client-sdk#test", postgres, windows, android],
-    [models, ios, coreNative],
+    [softReset, models, ios, coreNative],
   ],
   [
     "packages/core/crates/tearleads-native/src/lib.rs",
     [coreNative, windows],
-    [models, ios, "website#test"],
+    [softReset, models, ios, "website#test"],
   ],
   [
     "packages/core/scripts/buildNative.sh",
@@ -223,12 +224,55 @@ test.each([
     ["app-web#test"],
     [postgres, models, negative],
   ],
-  ["bunfig.toml", [windows], [models, negative]],
-  ["test/preload.ts", [windows], [models, negative]],
+  ["bunfig.toml", [windows, softReset], [models, negative]],
+  ["test/preload.ts", [windows, softReset], [models, negative]],
   [
     "mise.lock",
-    [models, negative, android, postgres, "@tearleads/core#build", coreNative],
+    [
+      models,
+      negative,
+      android,
+      postgres,
+      softReset,
+      "@tearleads/core#build",
+      coreNative,
+    ],
     [windows, ios],
+  ],
+  [
+    "scripts/deploy/softReset/softReset.ts",
+    [softReset],
+    [postgres, windows, models, ios, coreNative],
+  ],
+  [
+    "packages/api-shared/drizzle/0000_greenfield_baseline.sql",
+    [softReset],
+    [windows, models, ios, coreNative],
+  ],
+  [
+    "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
+    [softReset, coreNative, windows],
+    [models, ios, "website#test"],
+  ],
+  [
+    "packages/client-sdk/src/data/backup/backupConstants.ts",
+    [softReset, "@tearleads/client-sdk#test"],
+    [models, ios, coreNative],
+  ],
+  [
+    "packages/api/scripts/diagnosticsBuild.ts",
+    [softReset],
+    [windows, models, ios, coreNative],
+  ],
+  [
+    "packages/validators/src/operation/index.ts",
+    [softReset],
+    [models, ios, coreNative],
+  ],
+  [
+    "terraform/scripts/run-postgres-stack.sh",
+    [softReset],
+    [postgres, windows, models, ios, coreNative],
   ],
   [
     "packages/app-capacitor/ios/App/App.swift",

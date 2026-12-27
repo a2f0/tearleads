@@ -252,7 +252,7 @@ jobs:
         run: bun run --cwd packages/app-web build
 
       - name: Test the soft reset
-        run: bun run test:soft-reset
+        run: bun scripts/testing/runVerifiedTurbo.ts test:soft-reset
 
   # One runner per long suite: sharing two Turbo slots serialized them into a
   # 40-55 minute job. The API, app, and bob-and-alice suites split further into

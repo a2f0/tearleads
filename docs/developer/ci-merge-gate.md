@@ -65,13 +65,14 @@ workflow with `force: true`, including Postgres,
 Windows, native bridge compiles, and [protocol models](../../formal/README.md).
 Manual workflow dispatches also bypass the cache.
 
-CI runs the Postgres concurrency probe, Windows CEF persistence probe, and
-Android purchase bridge compile as dedicated root Turbo tasks, and the iOS
-compile as `app-capacitor#test:native-ios-ci`. Each caches a successful
-verification without build artifacts, keyed on its workspace source dependencies
-and external scripts. Windows and native tasks also hash the hosted
-runner image version; Postgres hashes the service image. The native release tests
-in `Lint` reuse the same `app-capacitor#test` task as `Build and test`.
+CI runs the Postgres concurrency probe, soft-reset fixtures (`test:soft-reset`),
+Windows CEF persistence probe, and Android purchase bridge compile as dedicated
+root Turbo tasks, and the iOS compile as `app-capacitor#test:native-ios-ci`.
+Each caches a successful verification without build artifacts, keyed on its
+workspace source dependencies and external scripts. Windows and native tasks
+also hash the hosted runner image version; Postgres hashes the service image.
+The native release tests in `Lint` reuse the same `app-capacitor#test` task as
+`Build and test`.
 
 The iOS compile syncs a placeholder page instead of the web build, which only
 the Android check builds and syncs. Its key therefore covers app-capacitor's
