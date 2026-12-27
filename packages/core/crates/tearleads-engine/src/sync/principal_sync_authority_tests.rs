@@ -3,6 +3,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::Value;
+use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, upsert_trusted_user_identity_pin,
+};
+use tearleads_client::repos::org_identity_pins::upsert_org_observed_identity_pin;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
@@ -120,7 +125,18 @@ impl AuthorityFixture {
         db: &mut tearleads_sqlite::NativeSqliteConnection,
         server: &mut MockRosterHttp,
         record_admins_v2_in_directory: bool,
+        pin_co_admin: bool,
     ) -> OrganizationAdmins {
+        let _ =
+            upsert_trusted_user_identity_pin(db, &self.alice.pin(IdentityPinProvenance::SelfPin))
+                .unwrap();
+        if pin_co_admin {
+            for user in [&self.carol, &self.eve] {
+                let _ =
+                    upsert_trusted_user_identity_pin(db, &user.pin(IdentityPinProvenance::SelfPin))
+                        .unwrap();
+            }
+        }
         let admins_dir_head = if record_admins_v2_in_directory {
             &self.admins_v2.head
         } else {
@@ -150,11 +166,21 @@ struct AuthorityTestEnv {
 
 impl AuthorityTestEnv {
     fn open(seed: u8, name: &str, db_seed: u8, record_admins_v2: bool) -> Self {
+        Self::open_with_pins(seed, name, db_seed, record_admins_v2, true)
+    }
+
+    fn open_with_pins(
+        seed: u8,
+        name: &str,
+        db_seed: u8,
+        record_admins_v2: bool,
+        pin_co_admin: bool,
+    ) -> Self {
         let f = AuthorityFixture::new(seed);
         let dir = TempTestDir::new(name);
         let mut db = open_chacha_db(&dir, "engine.db", db_seed);
         let mut server = MockRosterHttp::new();
-        let org_admins = f.verify_org_admins(&mut db, &mut server, record_admins_v2);
+        let org_admins = f.verify_org_admins(&mut db, &mut server, record_admins_v2, pin_co_admin);
         Self {
             f,
             _dir: dir,
@@ -267,4 +293,51 @@ fn refuses_citing_group_whose_uncited_first_state_is_not_org_founder() {
     let signers = signer_keys(&[&env.f.alice, &env.f.carol, &env.f.eve]);
     let err = env.sync_group(SPOOF_GRP, &signers).unwrap_err();
     assert_unauthorized_contains(err, "was not founded by the organization's founder");
+}
+
+#[test]
+fn refuses_co_admin_with_substituted_identity_key() {
+    // Fresh store: only Alice (founder) is globally pinned; Carol has no trusted pin yet.
+    let mut env =
+        AuthorityTestEnv::open_with_pins(107, "policy-auth-substituted-coadmin", 0x35, true, false);
+
+    // Dishonest server serves a substituted root identity for Carol's userId and signs
+    // Members v2 citing the real Admins v2 head.
+    let mut rng = TestRng(209);
+    let impostor_carol = RosterUser::create(&mut rng, CAROL);
+    assert_ne!(impostor_carol.bundle_fp, env.f.carol.bundle_fp);
+    let _ = upsert_org_observed_identity_pin(
+        &mut env.db,
+        ORG_ID,
+        &impostor_carol.pin(IdentityPinProvenance::Observed),
+    )
+    .unwrap();
+    let forged_v2 = signed_from_outside(
+        &env.f.members_v1,
+        &env.f.alice,
+        &impostor_carol,
+        &env.f.admins_v2.head,
+        &env.f.dave,
+    );
+    env.server
+        .register_policy("group", MEMBER_GRP, &[&env.f.members_v1, &forged_v2]);
+
+    let signers = signer_keys(&[&env.f.alice, &impostor_carol]);
+    let err = env.sync_group(MEMBER_GRP, &signers).unwrap_err();
+    match err {
+        SyncError::Keying(KeyingRefusal {
+            kind: KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch),
+            message,
+            ..
+        }) => assert!(
+            message.contains("does not match the authorizing policy"),
+            "unexpected HashMismatch message: `{message}`"
+        ),
+        other => panic!("expected Verification(HashMismatch), got: {other:?}"),
+    }
+    let cp = get_principal_policy_checkpoint(&mut env.db, "group", MEMBER_GRP).unwrap();
+    assert!(
+        cp.is_none_or(|c| matches!(c.pin, PrincipalPolicyPin::OwnerOnly)),
+        "forged policy must not advance the checkpoint"
+    );
 }

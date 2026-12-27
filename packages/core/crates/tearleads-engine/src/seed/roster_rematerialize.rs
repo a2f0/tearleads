@@ -154,7 +154,7 @@ where
     {
         let merged = merge_group_policies(remat.group_policies, ctx, next_policy_ref);
         let merged_users =
-            merge_user_targets(remat.mutation_ctx.user_targets, &ctx.known_member_targets);
+            merge_user_targets(remat.mutation_ctx.user_targets, &ctx.known_member_targets)?;
         pin_roster_group_owners(remat.storage, ctx)?;
         let (planned, requests) = plan_rematerialization_batch(
             remat,
@@ -189,7 +189,7 @@ where
         *remat.group_policies = merged;
         if !planned.is_empty() {
             let merged_users =
-                merge_user_targets(remat.mutation_ctx.user_targets, &ctx.known_member_targets);
+                merge_user_targets(remat.mutation_ctx.user_targets, &ctx.known_member_targets)?;
             let policies_snapshot = remat.group_policies.clone();
             acknowledge_rematerialized_mutations(
                 remat,

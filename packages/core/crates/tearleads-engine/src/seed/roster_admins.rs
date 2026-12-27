@@ -320,14 +320,13 @@ pub fn member_target_to_user_encryption_target(
 pub(super) fn merge_user_targets(
     base: &StringMap<UserEncryptionTarget>,
     known_member_targets: &BTreeMap<String, MemberEncryptionTarget>,
-) -> StringMap<UserEncryptionTarget> {
+) -> Result<StringMap<UserEncryptionTarget>, SeedError> {
     let mut merged = base.clone();
     for (uid, target) in known_member_targets {
-        if let Ok(user_target) = member_target_to_user_encryption_target(target) {
-            let _ = merged.insert(uid.clone(), user_target);
-        }
+        let user_target = member_target_to_user_encryption_target(target)?;
+        let _ = merged.insert(uid.clone(), user_target);
     }
-    merged
+    Ok(merged)
 }
 
 /// Checks whether `existing_grants` already satisfies `(folder_id, user_id, access)`.
@@ -391,7 +390,7 @@ where
     let merged_policies: StringMap<GroupPrincipalPolicyRef> =
         merge_group_policies_for_ctx(mutation_ctx.group_policies, roster_ctx);
     let mut merged_user_targets =
-        merge_user_targets(mutation_ctx.user_targets, &roster_ctx.known_member_targets);
+        merge_user_targets(mutation_ctx.user_targets, &roster_ctx.known_member_targets)?;
     let _ = merged_user_targets.insert(recipient.user_id.clone(), recipient.clone());
     let effective_ctx =
         build_remat_verify_ctx(mutation_ctx, &merged_user_targets, &merged_policies);

@@ -440,15 +440,17 @@ fn apply_one_co_admin_grant_task<
                     "Delegated direct user grant recipient {contact_id} was not provisioned."
                 ))
             })?;
-            let target = roster_ctx
-                .known_member_targets
-                .get(&member.user_id)
-                .ok_or_else(|| {
-                    CliError::Runtime(format!(
-                        "Co-admin missing verified encryption target for {contact_id}."
-                    ))
-                })?;
-            let recipient = member_target_to_user_encryption_target(target)?;
+            let expected = member.to_encryption_target();
+            if let Some(observed) = roster_ctx.known_member_targets.get(&member.user_id)
+                && (observed.public_key != expected.public_key
+                    || observed.user_device_state_hash != expected.user_device_state_hash
+                    || observed.user_key_epoch != expected.user_key_epoch)
+            {
+                return Err(CliError::Runtime(format!(
+                    "Server-observed encryption target for {contact_id} disagreed with provisioned member identity."
+                )));
+            }
+            let recipient = member_target_to_user_encryption_target(&expected)?;
             if grant_folder_user_online(
                 store.db_mut(),
                 client,

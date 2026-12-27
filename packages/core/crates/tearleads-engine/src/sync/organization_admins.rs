@@ -344,6 +344,65 @@ impl OrganizationAdmins {
     }
 }
 
+/// For each state in `bundle` (`previousStates` then `currentState`), resolves
+/// the state's signer `userId` and the `identityBundleFingerprint` committed
+/// for that signer in the authorizing projection (the cited `Admins` state when
+/// `externalAuthority` is present, otherwise the prior state's projection, or
+/// the initial state's own projection for v1).
+pub(super) fn expected_bundle_signer_identities<'a>(
+    bundle: &'a Value,
+    admins: Option<&'a OrganizationAdmins>,
+) -> Vec<(&'a Value, &'a str, Option<&'a str>)> {
+    let mut entries: Vec<(&Value, Option<&Value>)> = bundle
+        .get("previousStates")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some((e.get("state")?, e.get("projection"))))
+        .collect();
+    if let Some(cur_state) = bundle.get("currentState") {
+        entries.push((cur_state, bundle.get("currentProjection")));
+    }
+    let mut out = Vec::with_capacity(entries.len());
+    for (idx, (state, proj)) in entries.iter().enumerate() {
+        let Some(uid) = state.get("signerUserId").and_then(Value::as_str) else {
+            continue;
+        };
+        let auth_proj = if let Some(ea) = state
+            .get("externalAuthority")
+            .filter(|value| value.is_object())
+        {
+            let ea_hash = ea.get("stateHash").and_then(Value::as_str);
+            let ea_ver = ea.get("version").and_then(Value::as_u64);
+            admins
+                .and_then(|a| a.history().get("states"))
+                .and_then(Value::as_array)
+                .and_then(|states| {
+                    states.iter().find(|entry| {
+                        entry.pointer("/head/stateHash").and_then(Value::as_str) == ea_hash
+                            && entry.pointer("/head/version").and_then(Value::as_u64) == ea_ver
+                    })
+                })
+                .and_then(|entry| entry.get("projection"))
+        } else if idx > 0 {
+            entries.get(idx - 1).and_then(|(_, prev)| *prev)
+        } else {
+            *proj
+        };
+        let expected_fp = auth_proj
+            .and_then(Value::as_array)
+            .and_then(|members| {
+                members
+                    .iter()
+                    .find(|m| m.get("userId").and_then(Value::as_str) == Some(uid))
+            })
+            .and_then(|m| m.get("identityBundleFingerprint"))
+            .and_then(Value::as_str);
+        out.push((*state, uid, expected_fp));
+    }
+    out
+}
+
 fn expected(head: PrincipalHeadRef) -> ExpectedPrincipalHead {
     ExpectedPrincipalHead {
         principal_type: head.principal_type,

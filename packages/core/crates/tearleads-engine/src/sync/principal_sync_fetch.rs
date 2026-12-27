@@ -8,10 +8,15 @@ use tearleads_client::repos::checkpoints::{
     PrincipalPolicyCheckpoint, PrincipalPolicyPin, advance_principal_policy_checkpoint_along,
     pin_principal_policy_owner,
 };
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_client::repos::restored_checkpoints::VerifiedState;
+use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
+use tearleads_core::identity::user_identity_bundle_fingerprint;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::SyncHttpClient;
-use super::organization_admins::OrganizationAdmins;
+use super::organization_admins::{OrganizationAdmins, expected_bundle_signer_identities};
 use super::principal_sync::{
     ExpectedPrincipalHead, PrincipalPolicySignerKey, PrincipalPolicySyncOutcome,
     verify_principal_policy_bundle_json,
@@ -70,23 +75,56 @@ where
         &Value,
     ) -> Result<Vec<PrincipalPolicySignerKey>, E>,
 {
-    sync_principal_policy_with_authority_and_resolver(storage, client, req, None, resolve_signers)
+    sync_principal_policy_inner(storage, client, req, None, false, resolve_signers)
 }
 
-/// Variant of [`sync_principal_policy_with_resolver`] that also accepts a
+/// Variant of [`sync_principal_policy_with_resolver`] that accepts an optional
 /// verified [`OrganizationAdmins`] authority so custom and reserved non-admin
 /// groups updated via `externalAuthority` (for example by an organization
-/// co-admin) verify against the organization's verified `Admins` history.
+/// co-admin) verify against the organization's verified `Admins` history, and
+/// requires every policy signer's pinned identity to match the
+/// `identityBundleFingerprint` committed in its authorizing projection before
+/// advancing the checkpoint.
 ///
 /// # Errors
 /// Returns [`SyncError`] (or the caller error `E` via `From<SyncError>`) on HTTP
 /// failure, citation/authority mismatch, signer resolution/binding refusal,
-/// keying/signature refusal, ownership conflict, rollback, or equivocation.
+/// signer identity mismatch, keying/signature refusal, ownership conflict,
+/// rollback, or equivocation.
 pub fn sync_principal_policy_with_authority_and_resolver<S, H, K, E, F>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     req: &PrincipalPolicyResolveSyncRequest<'_>,
     external_authority: Option<&OrganizationAdmins>,
+    resolve_signers: F,
+) -> Result<PrincipalPolicySyncOutcome, E>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    E: From<SyncError>,
+    F: FnMut(
+        &mut S,
+        &mut SyncHttpClient<'_, H, K>,
+        &Value,
+    ) -> Result<Vec<PrincipalPolicySignerKey>, E>,
+{
+    sync_principal_policy_inner(
+        storage,
+        client,
+        req,
+        external_authority,
+        true,
+        resolve_signers,
+    )
+}
+
+fn sync_principal_policy_inner<S, H, K, E, F>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    req: &PrincipalPolicyResolveSyncRequest<'_>,
+    external_authority: Option<&OrganizationAdmins>,
+    verify_signer_identities: bool,
     mut resolve_signers: F,
 ) -> Result<PrincipalPolicySyncOutcome, E>
 where
@@ -147,6 +185,15 @@ where
         req.expected_reference,
         &existing_cp,
     )?;
+    if verify_signer_identities {
+        verify_pinned_policy_signer_identities(
+            storage,
+            client.api_origin(),
+            req.organization_id,
+            &bundle,
+            effective_admins,
+        )?;
+    }
     let ver_i64 = i64::try_from(head.version)
         .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
     let earlier = earlier_states(&bundle);
@@ -272,6 +319,63 @@ fn verify_unchanged_policy_response(
         return Err(SyncError::protocol(
             "unchanged policy response head disagreed with local checkpoint",
         ));
+    }
+    Ok(())
+}
+
+fn identity_mismatch(uid: &str) -> SyncError {
+    SyncError::Keying(KeyingRefusal::verification(
+        KeyingVerificationCode::HashMismatch,
+        format!(
+            "the identity served for policy signer {uid} does not match the authorizing policy"
+        ),
+    ))
+}
+
+/// Verifies every policy signer's pinned root identity against the
+/// `identityBundleFingerprint` committed in the authorizing projection (the
+/// cited `Admins` state or the prior group/organization state) before any
+/// checkpoint is advanced. Fails closed if any signer lacks a matching pinned
+/// identity in local storage.
+fn verify_pinned_policy_signer_identities<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    identity_trust_domain: &str,
+    organization_id: &str,
+    bundle: &Value,
+    effective_admins: Option<&OrganizationAdmins>,
+) -> Result<(), SyncError> {
+    for (state, uid, expected_fp) in expected_bundle_signer_identities(bundle, effective_admins) {
+        let Some(pin) = get_effective_user_identity_pin(
+            storage,
+            identity_trust_domain,
+            Some(organization_id),
+            uid,
+        )?
+        else {
+            return Err(identity_mismatch(uid));
+        };
+        let (Some(signing_pk), Some(enc_pk)) = (
+            decode_canonical_base64(&pin.signing_public_key),
+            decode_canonical_base64(&pin.encapsulation_public_key),
+        ) else {
+            return Err(identity_mismatch(uid));
+        };
+        let actual_fp =
+            user_identity_bundle_fingerprint(identity_trust_domain, uid, &signing_pk, &enc_pk);
+        if expected_fp != Some(actual_fp.as_str()) {
+            return Err(identity_mismatch(uid));
+        }
+        if state
+            .get("signerDeviceId")
+            .and_then(Value::as_str)
+            .is_some_and(|did| matches!(parse_artifact_signer(did), ArtifactSigner::Root))
+            && state
+                .get("signerUserKeyFingerprint")
+                .and_then(Value::as_str)
+                != Some(pin.signing_key_fingerprint.as_str())
+        {
+            return Err(identity_mismatch(uid));
+        }
     }
     Ok(())
 }

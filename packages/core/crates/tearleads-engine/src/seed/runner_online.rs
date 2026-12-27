@@ -198,7 +198,7 @@ where
         merged_user_targets = merge_user_targets(
             input.mutation_ctx.user_targets,
             &roster_ctx.known_member_targets,
-        );
+        )?;
         Some(r)
     } else {
         None
