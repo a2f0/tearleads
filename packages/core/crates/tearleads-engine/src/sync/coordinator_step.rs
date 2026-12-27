@@ -51,6 +51,7 @@ impl SyncEngine {
         self.pause_gate.clear_parked();
         self.lane_failures.clear();
         self.purge_hint_document_ids.clear();
+        self.attachment_repair_document_ids.clear();
         self.restored_document_lane_ids.clear();
         self.held_citations.bundles.clear();
         self.held_citations.kek_levels.clear();
@@ -355,8 +356,7 @@ impl SyncEngine {
                 }
             }
         }
-        self.record_purge_hints(&effects.purge_hint_document_ids);
-        Ok(())
+        self.apply_post_sync_realtime_effects(storage, &app_kind, effects)
     }
 
     /// Updates cached un-clearable fenced fallback generations from a completed root crawl.
@@ -377,8 +377,7 @@ impl SyncEngine {
         )
     }
 
-    /// Enqueues durable locally authored outbound writes (queued history updates
-    /// and pending attachment uploads) without issuing read-only discovery probes.
+    /// Enqueues durable outbound writes and requested attachment repairs.
     pub fn enqueue_durable_outbound_syncs<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -433,6 +432,7 @@ impl SyncEngine {
             }
         }
         self.enqueue_pending_attachments(storage, app_kind, limit);
+        self.enqueue_requested_attachment_repairs(storage, app_kind, limit);
     }
 
     /// Enqueues durable pending attachment uploads for documents whose writes may

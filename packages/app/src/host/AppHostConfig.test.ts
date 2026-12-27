@@ -202,3 +202,26 @@ test("withOverrides resets a field via an explicit undefined override", () => {
 
   expect(cleared.localIdentityNamespace).toBeUndefined();
 });
+
+test("showTestSystemWarning defaults to false and respects opt-in and overrides", () => {
+  const base = createHostConfigForTest({
+    apiBaseUrl: "https://api.example.test",
+    wsUrl: "wss://events.example.test",
+  });
+  expect(base.showTestSystemWarning).toBe(false);
+
+  const optedIn = createHostConfigForTest({
+    apiBaseUrl: "https://api.example.test",
+    showTestSystemWarning: true,
+    wsUrl: "wss://events.example.test",
+  });
+  expect(optedIn.showTestSystemWarning).toBe(true);
+  expect(
+    optedIn.withOverrides({ showTestSystemWarning: false })
+      .showTestSystemWarning,
+  ).toBe(false);
+  expect(
+    optedIn.withOverrides({ showTestSystemWarning: undefined })
+      .showTestSystemWarning,
+  ).toBe(false);
+});

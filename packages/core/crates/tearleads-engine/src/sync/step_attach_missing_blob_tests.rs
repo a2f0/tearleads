@@ -326,16 +326,107 @@ fn transient_signed_url_error_on_large_blob_hydrates_sibling_and_retries() {
 }
 
 #[test]
-fn signed_url_404_on_large_blob_records_missing_without_retrying() {
+fn signed_url_404_on_large_blob_reports_missing_without_retrying() {
+    let big_blob = "44444444-4444-4444-8444-4444444444e0";
     let (mut world, _big, [listing, big_desc, _big_bytes, ok_desc, ok_bytes]) =
-        setup_large_signed_url_world(0x40, b'z', "44444444-4444-4444-8444-4444444444e0");
+        setup_large_signed_url_world(0x40, b'z', big_blob);
     let r2_404 = sec_json_resp(404, &json!({ "error": "NoSuchKey" }));
+    let report_ok = sec_json_resp(200, &json!({ "blobId": big_blob, "bytesMissing": true }));
 
-    let asked = world.download_pass("a", &[listing.clone(), big_desc, r2_404, ok_desc, ok_bytes]);
-    assert_eq!(asked.len(), 5, "{asked:?}");
+    let asked = world.download_pass(
+        "a",
+        &[
+            listing.clone(),
+            big_desc,
+            r2_404,
+            report_ok,
+            ok_desc,
+            ok_bytes,
+        ],
+    );
+    assert_eq!(asked.len(), 6, "{asked:?}");
+    assert_eq!(asked[3], format!("/blobs/{big_blob}/report-missing"));
     assert_only_ok_hydrated(&mut world);
     // Repeat pass skips the 404 signed-URL binding instead of retrying endlessly.
     assert_repeat_pass_skips_missing(&mut world, listing);
+}
+
+#[test]
+fn signed_url_400_on_large_blob_defers_without_clearing_missing_failure() {
+    let (mut world, _big, [listing, big_desc, _big_bytes, ok_desc, ok_bytes]) =
+        setup_large_signed_url_world(0x43, b'w', "44444444-4444-4444-8444-4444444444e3");
+    seed_failure(&mut world, BLOB_BYTES_MISSING_REFUSAL_CODE, "prev");
+    let r2_400 = sec_json_resp(400, &json!({ "error": "ExpiredToken" }));
+
+    let (idx, downloads, res) =
+        run_attach_machine(&mut world, &[listing, big_desc, r2_400, ok_desc, ok_bytes]);
+    assert_eq!(idx, 5);
+    assert!(res.is_err());
+    assert_eq!(downloads.len(), 1);
+    assert!(note_failure(&mut world).is_blob_bytes_missing());
+}
+
+#[test]
+fn removing_missing_attachment_slot_clears_blob_bytes_missing() {
+    use tearleads_client::ports::{SqlQuery, StoragePort};
+
+    let mut world = World::new(0x44);
+    world.note("a", SHARED);
+    let mut served = world.served("a", SHARED_BLOB, SHARED);
+    served[2] = missing_409_resp();
+    assert_eq!(world.download_pass("a", &served).len(), 3);
+    assert!(note_failure(&mut world).is_blob_bytes_missing());
+
+    // Remove the broken attachment slot from the document while `blob_bytes_missing`
+    // is still persisted; the next hydrate pass sees zero slots and clears it.
+    let _ = world
+        .db
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "document_history_updates" WHERE local_id = 'loc-a'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    world.note_slots("a", &[]);
+    seed_failure(&mut world, BLOB_BYTES_MISSING_REFUSAL_CODE, "missing");
+    let asked = world.download_pass("a", &[]);
+    assert!(asked.is_empty(), "{asked:?}");
+    assert_eq!(note_failure(&mut world), DocumentSyncFailure::None);
+}
+
+#[test]
+fn possible_repair_slot_conflict_only_matches_uncoded_409() {
+    use crate::sync::SyncError;
+    use crate::sync::step_attach_bind::is_possible_repair_slot_conflict;
+
+    let slot_race =
+        SyncError::http_status(409, None, "previousBindingId mismatch".into(), None, None);
+    let stale = SyncError::http_status(
+        409,
+        Some("attachment_access_state_stale".into()),
+        "stale".into(),
+        None,
+        None,
+    );
+    let doc_changed = SyncError::http_status(
+        409,
+        Some("attachment_document_changed".into()),
+        "changed".into(),
+        None,
+        None,
+    );
+    let container_unavailable = SyncError::http_status(
+        409,
+        Some("container_unavailable".into()),
+        "container unavailable".into(),
+        None,
+        None,
+    );
+    let forbidden = SyncError::http_status(403, None, "forbidden".into(), None, None);
+    assert!(is_possible_repair_slot_conflict(&slot_race));
+    assert!(!is_possible_repair_slot_conflict(&stale));
+    assert!(!is_possible_repair_slot_conflict(&doc_changed));
+    assert!(!is_possible_repair_slot_conflict(&container_unavailable));
+    assert!(!is_possible_repair_slot_conflict(&forbidden));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { OrganizationNativePurchaseIneligibilityReason } from "@tearleads/validators/response";
-import { ORG_MANAGER_LABELS } from "../labels";
+import { IOS_BILLING_NOTICES, ORG_MANAGER_LABELS } from "../labels";
 import {
   NativePurchaseEligibilityError,
   nativePurchaseEligibilityErrorLabel,
@@ -47,4 +47,13 @@ test("fails closed when the eligibility response is unavailable", async () => {
   expect(nativePurchaseEligibilityErrorLabel(error)).toBe(
     ORG_MANAGER_LABELS.billingEligibilityUnavailable,
   );
+});
+
+test("omits web wording for stripe_subscription_conflict when external purchase copy is hidden", () => {
+  const label = nativePurchaseEligibilityErrorLabel(
+    new NativePurchaseEligibilityError("stripe_subscription_conflict"),
+    { hideExternalPurchaseCopy: true },
+  );
+  expect(label).toBe(IOS_BILLING_NOTICES.stripeConflict);
+  expect(label).not.toMatch(/web|browser/i);
 });

@@ -5,6 +5,7 @@ export interface ContainerDocumentRow {
   createdAt: Date;
   discoveryOrder: bigint;
   documentId: string;
+  hasMissingBlobBytes?: boolean;
   manifestHash: string;
   manifestEpoch: number;
   /** How many updates the server holds for the document. */

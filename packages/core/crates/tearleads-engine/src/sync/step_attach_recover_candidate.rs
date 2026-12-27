@@ -14,6 +14,7 @@ use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::executor_authz::build_attachment_document_authorization;
 use super::executor_peer_collect::collect_missing_attachment_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
+use super::held_people::HeldPeople;
 use super::step_attach_hydrate_download::{
     BlobDownloadMode, BlobDownloadStep, HydrateDownloadLimits, advance_blob_download,
     start_blob_download_at,
@@ -31,6 +32,7 @@ use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     decode_step_raw_response, require_incoming_response,
 };
+use super::vouched_users::VouchedUsers;
 use super::{SyncError, hex_lower};
 
 struct VerifiedCandidateDownload {
@@ -40,19 +42,26 @@ struct VerifiedCandidateDownload {
 }
 
 fn verify_candidate_and_build_desc_request<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
+    deps: &mut StepRuntimeDeps<'_, P>,
     document_id: &str,
     organization_id: &str,
     doc_projection: &Value,
     target: &RecoverDetachedTargetSlot,
     candidate: &BlobAttachmentSummaryWire,
+    mut held: HeldPeople,
 ) -> Result<VerifiedCandidateDownload, SyncError> {
+    let vouched = VouchedUsers::compared_for_document(
+        doc_projection,
+        organization_id,
+        &held,
+        deps.exec.group_policies(),
+    )?;
     let doc_auth = build_attachment_document_authorization(
         doc_projection,
         &candidate.document_manifest_hash,
         deps.exec.group_policies(),
     )?;
-    let signers = deps.exec.signers_for_org(Some(organization_id));
+    let signers = held.effective_signers_for_org(deps.exec, Some(organization_id));
     let _verified = candidate.verify_binding_and_write_header(
         document_id,
         &target.slot_id,
@@ -60,6 +69,8 @@ fn verify_candidate_and_build_desc_request<P: StepPorts>(
         &doc_auth,
         &signers,
     )?;
+    drop(signers);
+    held.store_vouched(deps, &vouched)?;
     let desc_path = build_recoverable_blob_path(document_id, &candidate.blob_id, "download")?;
     let max_encrypted = expected_max_encrypted_bytes(target.byte_length)?;
     let slot_intent = DocumentAttachmentSlotIntent {
@@ -193,7 +204,7 @@ impl RecoverDetachedAttachmentsStepMachine {
                     &deps.exec.signers_for_org(org),
                 );
             }
-            let warmup = PeerChainWarmupStep::new_in(org, missing, &self.warmed_users);
+            let warmup = PeerChainWarmupStep::new_in(org, missing, &self.warmed_users).holding();
             if !warmup.is_empty() {
                 self.phase = RecoverPhase::WarmCandidatePeers {
                     state,
@@ -203,7 +214,7 @@ impl RecoverDetachedAttachmentsStepMachine {
                 return Ok(None);
             }
             return Ok(self
-                .verify_and_request_candidate(deps, state, cand.summary)?
+                .verify_and_request_candidate(deps, state, cand.summary, HeldPeople::default())?
                 .map(SyncStepProgress::NeedHttp));
         }
     }
@@ -213,6 +224,7 @@ impl RecoverDetachedAttachmentsStepMachine {
         deps: &mut StepRuntimeDeps<'_, P>,
         state: Box<RecoveryWorkState>,
         candidate: BlobAttachmentSummaryWire,
+        held: HeldPeople,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let Some(ref active) = state.active else {
             return Err(SyncError::protocol("missing active slot during verify"));
@@ -224,6 +236,7 @@ impl RecoverDetachedAttachmentsStepMachine {
             &state.doc_projection,
             &active.target,
             &candidate,
+            held,
         ) {
             Ok(verified) => {
                 self.phase = RecoverPhase::AwaitDownloadDescriptor {

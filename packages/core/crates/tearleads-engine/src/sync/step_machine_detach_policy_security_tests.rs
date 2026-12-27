@@ -357,6 +357,7 @@ fn step_attach_hydrate_download_rejects_tampered_ciphertext_and_headers() {
         write_authorization: Value::Null,
         content_key_bundle: Value::Null,
         content_key_epoch: 1,
+        bytes_missing: false,
     };
     let desc = BlobDownloadDescriptorWire {
         blob_id: "blob-1".to_owned(),

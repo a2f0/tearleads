@@ -80,8 +80,10 @@ dry run until `--apply`.
   `--siblings --builds --min-age 8h --apply` so repositories active within 8
   hours are skipped while stale build outputs under long-idle agent windows
   (no active worker children, no `--deps`) are still reclaimed.
-- If the pinned agent-tool predates the command, run
-  `bunx --bun @a2f0/agent-tool@latest space`.
+- If the checkout's pinned agent-tool predates the command, run the
+  workspace's pinned `agent-tool` or update the repository's
+  `@a2f0/agent-tool` pin first rather than running an unpinned `@latest`
+  package.
 
 Caches are always included; each other flag adds its own tier independently:
 

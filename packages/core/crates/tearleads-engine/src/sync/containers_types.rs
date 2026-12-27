@@ -205,6 +205,8 @@ pub struct ContainerDocumentSummaryWire {
     pub linked_container_ids: Vec<String>,
     /// Server update count.
     pub update_count: i64,
+    /// True when an active bound blob's bytes were verified missing.
+    pub has_missing_blob_bytes: bool,
     /// Server creation timestamp.
     pub created_at: String,
     /// Server update timestamp.
@@ -222,6 +224,8 @@ pub struct ContainerDocumentHeadWire {
     pub current_access_state_hash: String,
     /// Server update count.
     pub update_count: i64,
+    /// True when an active bound blob's bytes were verified missing.
+    pub has_missing_blob_bytes: bool,
 }
 
 /// Container-document unlink tombstone.
@@ -303,8 +307,9 @@ pub struct ParentLaneCrawlOutcome {
 pub struct DocumentLaneCrawlOutcome {
     /// Server document IDs that have to sync.
     pub discovered_document_ids: Vec<String>,
-    /// Server document IDs that a tombstone hides in this container, or that are
-    /// listed here without a link, until their signed heads are read.
+    /// Server document IDs needing a holder-side missing-blob repair check.
+    pub repair_attachment_document_ids: Vec<String>,
+    /// Server document IDs hidden by a tombstone or listed without a link.
     pub unplaced_document_ids: Vec<String>,
     /// Whether the caller's revalidation revision was settled via CAS.
     pub revalidation_settled: bool,
@@ -312,17 +317,11 @@ pub struct DocumentLaneCrawlOutcome {
     pub lane_failure: Option<ContainerLaneFailure>,
     /// Total pages consumed.
     pub pages_fetched: usize,
-    /// Pages whose mutations were applied to SQLite (strictly less than
-    /// `pages_fetched` when a page failed or was skipped due to a tombstone).
+    /// Pages whose mutations were applied to SQLite.
     pub applied_pages: usize,
-    /// True once any page in this crawl skipped a listing or tombstone due to a
-    /// replayable `document.placement` intent, or a listing of a document that
-    /// this device has yet to create; later pages keep holding the durable lane
-    /// watermark back so the skipped item is not lost.
+    /// True once any page held back the watermark for a pending placement/create.
     pub skipped_for_placement: bool,
-    /// True when discovery left a pending local create to the verified 409 retry
-    /// path, or met a replayable `document.placement` intent of a document made
-    /// here, so the runtime should wake the local-intent replay lane.
+    /// True when discovery should wake the local-intent replay lane.
     pub wake_local_intents: bool,
 }
 

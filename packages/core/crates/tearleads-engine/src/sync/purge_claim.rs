@@ -261,7 +261,7 @@ fn evidence_of(proof: &Value, head: &PurgeStanding, path: &PathStanding) -> Valu
     Value::Object(evidence)
 }
 
-fn find_purge_signer_pk<'a>(
+pub(super) fn find_purge_signer_pk<'a>(
     signers: &'a WriterKeyMap,
     user_id: &str,
     device_id: &str,
@@ -281,10 +281,6 @@ fn find_purge_signer_pk<'a>(
                 ))
             })
             .map(Vec::as_slice),
-        ArtifactSigner::Device {
-            device_id: bare, ..
-        } => signers
-            .get(&WriterKeyIdentity::new(user_id, bare, fp))
-            .map(Vec::as_slice),
+        ArtifactSigner::Device { .. } => None,
     }
 }

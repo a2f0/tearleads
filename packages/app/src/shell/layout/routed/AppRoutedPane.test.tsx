@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { act, fireEvent } from "@testing-library/react";
+import { createTestHostConfig } from "../../../../test/helpers/paneTestUtils";
 import {
   forceMobileRoutedTier,
   forceTabletRoutedTier,
@@ -79,13 +80,28 @@ test("the launcher offers the session's mini-apps, in menu order", () => {
   }
 });
 
-test("routed shell docks the test-system warning directly above the taskbar", () => {
+test("routed shell omits the test-system warning by default", () => {
+  const restoreMatchMedia = forceMobileRoutedTier();
+  let view: ReturnType<typeof renderRoutedPane> | undefined;
+
+  try {
+    view = renderRoutedPane();
+    expect(view.container.querySelector(".test-system-banner")).toBeNull();
+  } finally {
+    view?.unmount();
+    restoreMatchMedia();
+  }
+});
+
+test("routed shell docks the test-system warning directly above the taskbar when opted in", () => {
   const restoreMatchMedia = forceMobileRoutedTier();
   const viewport = installTestVisualViewport();
   let view: ReturnType<typeof renderRoutedPane> | undefined;
 
   try {
-    view = renderRoutedPane();
+    view = renderRoutedPane(
+      createTestHostConfig({ showTestSystemWarning: true }),
+    );
     const banner = view.container.querySelector(".test-system-banner");
     expect(banner?.parentElement?.nextElementSibling?.className).toBe(
       "routed-pane-taskbar",

@@ -18,8 +18,10 @@ It drives Chrome through the measured repository's own `playwright`, found
 from the working directory or `--from <directory>` inside the checkout it
 runs in, and never fetches one.
 From a matrix workspace, measure a checkout with
-`agent-tool perf <command> --from checkouts/<name>`. If the pinned agent-tool
-predates the command, run `bunx --bun @a2f0/agent-tool@latest perf`.
+`agent-tool perf <command> --from checkouts/<name>`. If the checkout's pinned
+agent-tool predates the command, run the workspace's pinned `agent-tool` or
+update the repository's `@a2f0/agent-tool` pin first rather than running an
+unpinned `@latest` package.
 
 | Command | Does |
 | --- | --- |

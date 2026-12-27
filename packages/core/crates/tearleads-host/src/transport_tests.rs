@@ -130,6 +130,53 @@ fn http_port_blocks_plaintext_remote_redirects_and_oversized_bodies()
         Err(PortError::InvalidInput(_))
     ));
 
+    // A non-loopback HTTPS API must never dial loopback targets (plaintext or HTTPS).
+    let loopback_listener = TcpListener::bind("127.0.0.1:0")?;
+    let loopback_port = loopback_listener.local_addr()?.port();
+    loopback_listener.set_nonblocking(true)?;
+    let loopback_hits = Arc::new(AtomicUsize::new(0));
+    let loopback_hits_clone = Arc::clone(&loopback_hits);
+    let loopback_monitor = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_millis(200);
+        while std::time::Instant::now() < deadline {
+            if let Ok((_stream, _)) = loopback_listener.accept() {
+                loopback_hits_clone.fetch_add(1, Ordering::SeqCst);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    });
+    for forbidden_url in [
+        format!("http://127.0.0.1:{loopback_port}/blob"),
+        format!("http://localhost:{loopback_port}/blob"),
+        format!("http://[::1]:{loopback_port}/blob"),
+        format!("https://127.0.0.1:{loopback_port}/blob"),
+        format!("https://127.0.0.2:{loopback_port}/blob"),
+        format!("https://localhost:{loopback_port}/blob"),
+        format!("https://localhost.:{loopback_port}/blob"),
+        format!("https://sub.localhost:{loopback_port}/blob"),
+        format!("https://[::1]:{loopback_port}/blob"),
+        format!("https://[::ffff:127.0.0.1]:{loopback_port}/blob"),
+    ] {
+        assert!(
+            matches!(
+                http.send(&HttpRequest {
+                    method: HttpMethod::Get,
+                    url: forbidden_url.clone(),
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                }),
+                Err(PortError::InvalidInput(_))
+            ),
+            "expected non-loopback HTTPS API to refuse loopback URL {forbidden_url}"
+        );
+    }
+    let _ = loopback_monitor.join();
+    assert_eq!(
+        loopback_hits.load(Ordering::SeqCst),
+        0,
+        "non-loopback HTTPS API must refuse loopback URLs before dialing"
+    );
+
     // Redirects are NEVER followed automatically (`max_redirects = 0`).
     let redirect_resp = b"HTTP/1.1 302 Found\r\nLocation: http://evil.example/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
     let (origin, handle) = spawn_single_http_responder(redirect_resp)?;

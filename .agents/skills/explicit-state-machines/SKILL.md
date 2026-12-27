@@ -30,8 +30,9 @@ from-state, and enum case payload labels (`.ended(shouldResume: true)`).
 
 - `agent-tool state-machines [path...] [--limit N] [--min-score N] [--json]`
   scans the current repository; each path names the repository holding it.
-  If the repository's pinned agent-tool lacks the command, run
-  `bunx --bun @a2f0/agent-tool@latest state-machines`.
+  If the repository's pinned agent-tool lacks the command, run the workspace's
+  pinned `agent-tool` or update the repository's `@a2f0/agent-tool` pin first
+  rather than running an unpinned `@latest` package.
 - `--limit N` (default 25 per repository, 0 for all), `--min-score N`
   (default 3), `--json` for agents.
 

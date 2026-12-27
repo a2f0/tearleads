@@ -6,6 +6,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::get_container_tombstone;
+use tearleads_client::repos::document_runtime::mark_document_attachment_repair_requested;
 use tearleads_client::repos::documents::upsert_document;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::watermarks::{
@@ -217,6 +218,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Si
     // it is gone, so a new row never goes on under that number.
     let new_row_salt = random_uuid_v4(rng)?;
     let mut page_discovered = Vec::new();
+    let mut page_repair = Vec::new();
     let mut page_unplaced = Vec::new();
     let mut settled = false;
     let mut skipped_for_placement = outcome.skipped_for_placement;
@@ -266,6 +268,16 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Si
             if owe_listed_document_read(tx, app_kind, &listed, item, now_iso)? {
                 page_discovered.push(item.id.clone());
             }
+            if item.has_missing_blob_bytes {
+                let repair_token = format!("{now_iso}#{new_row_salt}");
+                mark_document_attachment_repair_requested(
+                    tx,
+                    app_kind,
+                    &record.local_id,
+                    &repair_token,
+                )?;
+                page_repair.push(item.id.clone());
+            }
         }
         let held =
             hold_listed_tombstones(tx, app_kind, tombstones, &item_updated_at_by_id, now_iso)?;
@@ -286,6 +298,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Si
 
     if applied {
         outcome.discovered_document_ids.extend(page_discovered);
+        outcome.repair_attachment_document_ids.extend(page_repair);
         outcome.unplaced_document_ids.extend(page_unplaced);
         outcome.skipped_for_placement = skipped_for_placement;
         outcome.wake_local_intents = wake_local_intents;

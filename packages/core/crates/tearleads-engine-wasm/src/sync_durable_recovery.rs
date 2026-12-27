@@ -2,6 +2,7 @@
 //! queued edits, pending attachments, unhydrated metadata/documents, and
 //! uncrawled containers resume cleanly across page reloads and restarts.
 
+use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::container_reconcile::{
     forget_unheld_container_metadata_revalidations, list_container_metadata_revalidations,
@@ -21,7 +22,9 @@ use tearleads_client::repos::watermarks::{
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::held_placements::asks_when_opened;
 
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync_step_lanes::{LiveSyncOp, live_sync_invalidation_effect};
 
 const RECOVERY_SCAN_LIMIT: i64 = 256;
 
@@ -33,6 +36,46 @@ fn may_be_read(failure: &DocumentSyncFailure) -> bool {
 }
 
 impl WasmSyncRuntime {
+    pub(crate) fn record_failed_live_sync_side_effects<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        op: &mut LiveSyncOp,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        match op {
+            LiveSyncOp::Document(doc_op) => {
+                self.unsettled_deletion_orgs
+                    .extend(doc_op.machine.take_unsettled_deletion_orgs());
+                if doc_op.machine.pulled_updates() {
+                    effects.push(live_sync_invalidation_effect());
+                    let app_kind = doc_op.machine.app_kind().to_owned();
+                    if app_kind != CONTAINER_METADATA_APP_KIND {
+                        let mut s = HostStoragePort::new(host);
+                        self.enqueue_unhydrated_attachments_for_doc(
+                            &mut s,
+                            &app_kind,
+                            &doc_op.local_id,
+                            &doc_op.document_id,
+                        );
+                    }
+                } else if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND {
+                    effects.push(live_sync_invalidation_effect());
+                }
+                if doc_op.machine.checked_doubtful_deletion() {
+                    effects.push(HostEffect::InvalidateSlices {
+                        slice_keys: vec!["system-monitor".to_owned()],
+                    });
+                }
+            }
+            LiveSyncOp::Attachment(att_op) => {
+                self.rearm_attachment_repair_if_needed(att_op);
+                if self.record_live_attachment_downloads(host, att_op) {
+                    effects.push(live_sync_invalidation_effect());
+                }
+            }
+        }
+    }
+
     /// Scans SQLite for durable incomplete sync work and enqueues the
     /// corresponding lanes on the sync scheduler, preserving persisted
     /// `update_id` values so retries after lost responses remain idempotent.
@@ -116,7 +159,8 @@ impl WasmSyncRuntime {
         if doc.document_id.as_deref() != Some(document_id)
             || doc.snapshot_end_version.is_empty()
             || doc.pull_continuation.is_some()
-            || !matches!(doc.sync_failure, DocumentSyncFailure::None)
+            || !(matches!(doc.sync_failure, DocumentSyncFailure::None)
+                || doc.sync_failure.is_blob_bytes_missing())
         {
             return false;
         }
@@ -200,7 +244,7 @@ impl WasmSyncRuntime {
                       AND s.local_id = ?2
                       AND s.document_id = ?3
                       AND d.document_id = ?3
-                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied', 'blob_bytes_missing')
+                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied')
                       AND NOT EXISTS (
                         SELECT 1 FROM "document_attachment_blob_projection" p
                         WHERE p.local_id = s.local_id
@@ -237,34 +281,37 @@ impl WasmSyncRuntime {
         app_kind: &str,
     ) {
         let Ok(res) = storage.exec(&SqlQuery {
-            sql: r#"SELECT DISTINCT s.local_id, s.document_id
-                    FROM "document_recorded_attachment_slots" s
-                    INNER JOIN "documents" d
-                      ON d.app_kind = s.app_kind AND d.local_id = s.local_id
-                    WHERE s.app_kind = ?1
-                      AND s.document_id <> ''
-                      AND d.document_id = s.document_id
-                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied', 'blob_bytes_missing')
-                      AND NOT EXISTS (
-                        SELECT 1 FROM "document_attachment_blob_projection" p
-                        WHERE p.local_id = s.local_id
-                          AND p.slot_id = s.slot_id
-                          AND p.detached_at IS NULL
-                          AND p.storage_key <> ''
-                      )
-                      AND NOT EXISTS (
-                        SELECT 1 FROM "document_pending_attachments" a
-                        WHERE a.local_id = s.local_id
-                          AND a.slot_id = s.slot_id
-                      )
-                    UNION
-                    SELECT d.local_id, d.document_id
-                    FROM "documents" d
-                    WHERE d.app_kind = ?1
-                      AND d.document_id IS NOT NULL
-                      AND d.document_id <> ''
-                      AND d.sync_failure_code = 'blob_bytes_missing'
-                    ORDER BY 1 ASC
+            sql: r#"SELECT local_id, document_id FROM (
+                      SELECT DISTINCT s.local_id, s.document_id, 0 AS priority
+                      FROM "document_recorded_attachment_slots" s
+                      INNER JOIN "documents" d
+                        ON d.app_kind = s.app_kind AND d.local_id = s.local_id
+                      WHERE s.app_kind = ?1
+                        AND s.document_id <> ''
+                        AND d.document_id = s.document_id
+                        AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied', 'blob_bytes_missing')
+                        AND NOT EXISTS (
+                          SELECT 1 FROM "document_attachment_blob_projection" p
+                          WHERE p.local_id = s.local_id
+                            AND p.slot_id = s.slot_id
+                            AND p.detached_at IS NULL
+                            AND p.storage_key <> ''
+                        )
+                        AND NOT EXISTS (
+                          SELECT 1 FROM "document_pending_attachments" a
+                          WHERE a.local_id = s.local_id
+                            AND a.slot_id = s.slot_id
+                        )
+                      UNION ALL
+                      SELECT d.local_id, d.document_id, 1 AS priority
+                      FROM "documents" d
+                      WHERE d.app_kind = ?1
+                        AND d.document_id IS NOT NULL
+                        AND d.document_id <> ''
+                        AND d.sync_failure_code = 'blob_bytes_missing'
+                    )
+                    GROUP BY local_id, document_id
+                    ORDER BY MIN(priority) ASC, local_id ASC
                     LIMIT ?2"#
                 .to_owned(),
             bindings: vec![

@@ -21,6 +21,7 @@ export const ContainerDocumentSummaryResponseSchema = loosePlainObject({
   currentAccessEpoch: z.number(),
   currentAccessStateHash: nonEmptyStringSchema,
   effectiveAccessLevel: EffectiveAccessLevelSchema,
+  hasMissingBlobBytes: z.boolean().optional(),
   id: z.string(),
   linkedContainerIds: arraySchema(z.string()),
   referencedPrincipals: arraySchema(ReferencedPrincipalStateResponseSchema),
@@ -42,6 +43,7 @@ export type ContainerDocumentSummary = z.infer<
 export const ContainerDocumentHeadResponseSchema = loosePlainObject({
   currentAccessEpoch: z.number(),
   currentAccessStateHash: nonEmptyStringSchema,
+  hasMissingBlobBytes: z.boolean().optional(),
   id: z.string(),
   updateCount: nonNegativeIntegerSchema,
 });

@@ -231,21 +231,16 @@ fn merge_enrolled_device_trust(
             let _ = signer_public_keys.insert(canon_id, keys.signing_public_key.clone());
         }
     }
-    let seed = if row.chain_state_hash.is_empty() {
+    if row.chain_state_hash.is_empty() {
         None
     } else {
         Some(SelfEnrolledChainSeed {
-            device_id: keys.device_id.clone(),
+            device_id: keys.device_id,
             chain_version: u64::try_from(row.chain_version).unwrap_or(1).max(1),
             chain_hash: row.chain_state_hash,
-            device_pk: keys.signing_public_key.clone(),
+            device_pk: keys.signing_public_key,
         })
-    };
-    let dev_id = WriterKeyIdentity::new(user_id, &keys.device_id, &dev_fp);
-    if !signer_public_keys.contains_key(&dev_id) {
-        let _ = signer_public_keys.insert(dev_id, keys.signing_public_key);
     }
-    seed
 }
 
 fn merge_root_pin_trust(
@@ -462,10 +457,6 @@ pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
             executor.set_author_signer_device_id(canonical_dev_signer);
         }
     }
-    let _ = executor.register_trusted_signer_key(
-        WriterKeyIdentity::new(&cfg.user_id, &keys.device_id, &dev_fp),
-        keys.signing_public_key.clone(),
-    );
     if !row.chain_state_hash.is_empty()
         && let Some(pin) = root_pin.as_ref()
         && let Some(root_pk) = decode_canonical_base64(&pin.signing_public_key)

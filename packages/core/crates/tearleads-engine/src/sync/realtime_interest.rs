@@ -134,6 +134,10 @@ pub struct RealtimeEffects {
     pub evict_writer_projection_container_ids: StringSet,
     /// Server document IDs needing pull/reconciliation.
     pub sync_document_ids: StringSet,
+    /// Server document IDs whose active attachments need a holder repair check.
+    pub repair_attachment_document_ids: StringSet,
+    /// Server document IDs hinted with an attachment change (no update IDs).
+    pub attachment_changed_document_ids: StringSet,
     /// Container IDs hinted on `document_update_created` per server document ID
     /// (so an unknown peer-created document triggers document-lane discovery).
     pub sync_document_containers: StringMap<StringSet>,

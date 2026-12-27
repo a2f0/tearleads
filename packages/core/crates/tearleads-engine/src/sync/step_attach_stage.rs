@@ -24,13 +24,14 @@ use super::attachments::{
 use super::crypto_blobs::md5_base64;
 use super::document_pull::read_sendable_processed_cursor;
 use super::document_write::random_uuid_v4;
+use super::mutations::author::ContainerMutationAuthor;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::tail_settlement::reconstruct_document_from_storage;
 use super::{SyncError, hex_lower, validate_path_segment};
 
 pub(super) struct ActiveAttachmentUpload {
     pub(super) pending: PendingAttachmentRecord,
-    pub(super) expected_binding_id: Option<String>,
+    pub(super) kind: UploadKind,
     pub(super) raw_plain: Zeroizing<Vec<u8>>,
     pub(super) plaintext_sha256: String,
     pub(super) content_key: Zeroizing<[u8; 32]>,
@@ -83,14 +84,19 @@ fn read_waiting_file<P: StepPorts>(
     Ok(Some(raw_plain))
 }
 
-pub(super) fn prepare_pending_upload_start<P: StepPorts>(
+pub(super) enum SlotBindVersionCheck {
+    Ready(VerifiedDocumentBindVersion),
+    MissingSlot,
+    DigestChanged,
+}
+
+pub(super) fn resolve_slot_bind_version<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     local_id: &str,
     document_id: &str,
-    access: &AttachmentAccessMaterial,
-    expected_binding_id: Option<String>,
-    mut pending: PendingAttachmentRecord,
-) -> Result<PreparedStageStart, SyncError> {
+    slot_id: &str,
+    expected_sha256: &str,
+) -> Result<SlotBindVersionCheck, SyncError> {
     let app_kind = deps.exec.default_app_kind().to_owned();
     let doc_peer_id = deps
         .exec
@@ -98,15 +104,12 @@ pub(super) fn prepare_pending_upload_start<P: StepPorts>(
     let recon = reconstruct_document_from_storage(deps.storage, &app_kind, local_id, doc_peer_id)?;
     let Some(entry) = list_document_attachments(&recon.doc)
         .into_iter()
-        .find(|s| s.slot_id == pending.slot_id)
+        .find(|s| s.slot_id == slot_id)
     else {
-        return Ok(PreparedStageStart::SkipSlot);
+        return Ok(SlotBindVersionCheck::MissingSlot);
     };
-    // Another device replaced the file. Only the hash tells: the other fields of
-    // an entry merge one by one.
-    if entry.content_sha256 != pending.content_sha256 {
-        let _ = give_up_pending_attachment(deps.storage, &pending)?;
-        return Ok(PreparedStageStart::SkipSlot);
+    if entry.content_sha256 != expected_sha256 {
+        return Ok(SlotBindVersionCheck::DigestChanged);
     }
     let initial_vv = encode_version_vector(&recon.doc);
     let initial_cursor = read_sendable_processed_cursor(
@@ -116,9 +119,93 @@ pub(super) fn prepare_pending_upload_start<P: StepPorts>(
         document_id,
         &initial_vv,
     )?;
-    let initial_ver = VerifiedDocumentBindVersion {
+    Ok(SlotBindVersionCheck::Ready(VerifiedDocumentBindVersion {
         document_version_vector: initial_vv,
         processed_through_update_id: initial_cursor,
+    }))
+}
+
+pub(super) fn build_list_attachments_request<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    document_id: &str,
+) -> Result<HttpRequest, SyncError> {
+    validate_path_segment(document_id, "documentId")?;
+    deps.env.build_json_request(
+        HttpMethod::Get,
+        &format!("/documents/{document_id}/attachments"),
+        None,
+        true,
+    )
+}
+
+pub(super) fn attachment_event_signer(
+    author: &ContainerMutationAuthor,
+) -> AttachmentEventSigner<'_> {
+    AttachmentEventSigner {
+        signer_user_id: &author.signer_user_id,
+        signer_device_id: &author.signer_device_id,
+        signer_public_key: &author.signer_public_key,
+        signer_secret_key: &author.signer_secret_key,
+    }
+}
+
+pub(super) enum UploadKind {
+    Pending(Option<String>),
+    Repair(String),
+}
+
+pub(super) fn build_active_upload(
+    pending: PendingAttachmentRecord,
+    kind: UploadKind,
+    raw_plain: Zeroizing<Vec<u8>>,
+    content_key: Zeroizing<[u8; 32]>,
+    plan: BlobEncryptionPlan,
+    initial_ver: VerifiedDocumentBindVersion,
+    access: &AttachmentAccessMaterial,
+) -> Box<ActiveAttachmentUpload> {
+    let plaintext_sha256 = pending.content_sha256.clone();
+    let staged_org_id = access.organization_id.clone();
+    Box::new(ActiveAttachmentUpload {
+        pending,
+        kind,
+        raw_plain,
+        plaintext_sha256,
+        content_key,
+        plan,
+        initial_ver,
+        prepared_first_parts: Vec::new(),
+        last_encrypted_chunk: None,
+        stage: None,
+        uploaded_by_num: Vec::new(),
+        next_part_idx: 0,
+        binding_id: None,
+        access: access.clone(),
+        staged_org_id,
+        access_refreshes: 0,
+    })
+}
+
+pub(super) fn prepare_pending_upload_start<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    local_id: &str,
+    document_id: &str,
+    access: &AttachmentAccessMaterial,
+    expected_binding_id: Option<String>,
+    mut pending: PendingAttachmentRecord,
+) -> Result<PreparedStageStart, SyncError> {
+    let initial_ver = match resolve_slot_bind_version(
+        deps,
+        local_id,
+        document_id,
+        &pending.slot_id,
+        &pending.content_sha256,
+    )? {
+        SlotBindVersionCheck::Ready(ver) => ver,
+        SlotBindVersionCheck::MissingSlot => return Ok(PreparedStageStart::SkipSlot),
+        SlotBindVersionCheck::DigestChanged => {
+            let _ = give_up_pending_attachment(deps.storage, &pending)?;
+            return Ok(PreparedStageStart::SkipSlot);
+        }
     };
     let Some(raw_plain) = read_waiting_file(deps, &pending)? else {
         return Ok(PreparedStageStart::SkipSlot);
@@ -144,25 +231,15 @@ pub(super) fn prepare_pending_upload_start<P: StepPorts>(
         .as_ref()
         .and_then(|u| u.multipart.as_ref())
         .map(|m| m.stage_id.clone());
-    let staged_org_id = access.organization_id.clone();
-    let active = Box::new(ActiveAttachmentUpload {
+    let active = build_active_upload(
         pending,
-        expected_binding_id,
+        UploadKind::Pending(expected_binding_id),
         raw_plain,
-        plaintext_sha256,
-        content_key: identity.content_key,
+        identity.content_key,
         plan,
         initial_ver,
-        prepared_first_parts: Vec::new(),
-        last_encrypted_chunk: None,
-        stage: None,
-        uploaded_by_num: Vec::new(),
-        next_part_idx: 0,
-        binding_id: None,
-        access: access.clone(),
-        staged_org_id,
-        access_refreshes: 0,
-    });
+        access,
+    );
     if let Some(sid) = resume_stage_id {
         validate_path_segment(&sid, "stageId")?;
         let req = deps.env.build_json_request(
@@ -189,7 +266,7 @@ pub(super) fn prepare_pending_upload_start<P: StepPorts>(
     build_initiate_stage_request(deps, active)
 }
 
-fn build_initiate_stage_request<P: StepPorts>(
+pub(super) fn build_initiate_stage_request<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     mut active: Box<ActiveAttachmentUpload>,
 ) -> Result<PreparedStageStart, SyncError> {
@@ -377,13 +454,7 @@ pub(super) fn build_signed_bind_http_request<P: StepPorts>(
         .map(|s| s.stage_id.clone())
         .ok_or_else(|| SyncError::protocol("missing stage_id before bind"))?;
     let event_id = random_uuid_v4(deps.rng)?;
-    let author = deps.exec.author();
-    let signer = AttachmentEventSigner {
-        signer_user_id: &author.signer_user_id,
-        signer_device_id: &author.signer_device_id,
-        signer_public_key: &author.signer_public_key,
-        signer_secret_key: &author.signer_secret_key,
-    };
+    let signer = attachment_event_signer(deps.exec.author());
     let prepared = build_signed_bind_envelope(
         deps.rng,
         &signer,
@@ -394,7 +465,7 @@ pub(super) fn build_signed_bind_http_request<P: StepPorts>(
         &event_id,
         document_id,
         &active.pending.slot_id,
-        active.expected_binding_id.as_deref(),
+        active.kind.expected_binding_id(),
         &stage_id,
         deps.env.now_iso,
     )?;

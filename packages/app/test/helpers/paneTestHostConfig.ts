@@ -25,6 +25,7 @@ interface CreateTestHostConfigOptions {
    * closed vault.
    */
   readonly reopenableEngineVaults?: boolean | undefined;
+  readonly showTestSystemWarning?: boolean | undefined;
 }
 
 export function createTestHostConfig(
@@ -53,6 +54,7 @@ export function createTestHostConfig(
       options.localIdentityNamespace === undefined,
     localIdentityNamespace: options.localIdentityNamespace,
     profile: resolvedProfile,
+    showTestSystemWarning: options.showTestSystemWarning,
     storagePersistence: {
       databasePersistence: "memory",
       requestPersistentStorage: false,

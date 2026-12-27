@@ -61,6 +61,7 @@ export {
   getBlobBytesOperation,
   type MultipartBlobPartPathParams,
   MultipartBlobPartPathParamsSchema,
+  reportMissingBlobBytesOperation,
 } from "./blobBytes";
 export {
   type BlobDownloadResponse,

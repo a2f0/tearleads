@@ -441,3 +441,12 @@ fn remote_attachment_removal_on_read_only_note_prunes_slot_without_refusal() {
     assert_eq!(group_reads2, 0);
     assert_eq!(lists2, 0);
 }
+
+#[path = "step_attach_repair_tests.rs"]
+mod repair_tests;
+
+#[path = "step_attach_repair_durable_tests.rs"]
+mod repair_durable_tests;
+
+#[path = "step_attach_repair_access_tests.rs"]
+mod repair_access_tests;

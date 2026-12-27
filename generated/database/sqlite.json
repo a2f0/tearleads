@@ -32,7 +32,8 @@
     "add_document_create_target_container_ids",
     "add_directory_user_key_epoch",
     "add_blob_thumbnail_retry_budget",
-    "add_leave_request_check_root_keys"
+    "add_leave_request_check_root_keys",
+    "add_document_attachment_repair_requested_at"
   ],
   "tables": [
     {
@@ -3972,6 +3973,16 @@
           "description": "The last terminal sync\nfailure or quarantined incoming update for this scope.\nThe durable write queue (queued rows of `documentHistoryUpdates`) has no\nstatus columns, so these let the write-queue view and footer explain why\nthe document is blocked. `syncFailureMessage` is non-null exactly when a\nfailure is recorded; a newer failure replaces the old, and a later fully\nvalidated sync pass, a remote reset, or the scope's teardown clears\nboth."
         },
         {
+          "name": "attachment_repair_requested_at",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "ISO-8601 time a container document\nlisting marked `hasMissingBlobBytes: true` for this document, persisted\nin the same savepoint that advances the container lane watermark so a\nrestart or mid-crawl failure cannot lose the holder-side repair\nobligation. Cleared once a repair pass settles terminally."
+        },
+        {
           "name": "updated_at",
           "type": "text",
           "notNull": true,
@@ -4038,16 +4049,28 @@
           "where": "\"sync_failure_message\" IS NOT NULL",
           "method": null,
           "description": null
+        },
+        {
+          "name": "documents_attachment_repair_idx",
+          "unique": false,
+          "columns": [
+            "app_kind",
+            "local_id"
+          ],
+          "where": "\"attachment_repair_requested_at\" IS NOT NULL",
+          "method": null,
+          "description": null
         }
       ],
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"documents\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"document_id\" TEXT,\n  \"access_epoch\" INTEGER NOT NULL DEFAULT 1,\n  \"access_state_hash\" TEXT,\n  \"effective_access_level\" TEXT NOT NULL DEFAULT 'read',\n  \"last_commit_lsn\" TEXT,\n  \"document_manifest_bundle\" TEXT,\n  \"content_key_bundle\" TEXT,\n  \"document_kek_targets\" TEXT,\n  \"pending_base_version\" TEXT,\n  \"pull_continuation\" TEXT,\n  \"peer_salt\" TEXT,\n  \"committed_version\" TEXT,\n  \"recovery_generation\" INTEGER NOT NULL DEFAULT 0,\n  \"recovery_document_id\" TEXT,\n  \"create_target_container_ids\" TEXT,\n  \"snapshot_end_version\" TEXT NOT NULL DEFAULT '',\n  \"restored_from_backup\" INTEGER NOT NULL DEFAULT 0,\n  \"sync_failure_code\" TEXT,\n  \"sync_failure_message\" TEXT,\n  \"sync_failure_attempted_at\" TEXT,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"app_kind\", \"local_id\")\n)",
+        "CREATE TABLE IF NOT EXISTS \"documents\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"document_id\" TEXT,\n  \"access_epoch\" INTEGER NOT NULL DEFAULT 1,\n  \"access_state_hash\" TEXT,\n  \"effective_access_level\" TEXT NOT NULL DEFAULT 'read',\n  \"last_commit_lsn\" TEXT,\n  \"document_manifest_bundle\" TEXT,\n  \"content_key_bundle\" TEXT,\n  \"document_kek_targets\" TEXT,\n  \"pending_base_version\" TEXT,\n  \"pull_continuation\" TEXT,\n  \"peer_salt\" TEXT,\n  \"committed_version\" TEXT,\n  \"recovery_generation\" INTEGER NOT NULL DEFAULT 0,\n  \"recovery_document_id\" TEXT,\n  \"create_target_container_ids\" TEXT,\n  \"snapshot_end_version\" TEXT NOT NULL DEFAULT '',\n  \"restored_from_backup\" INTEGER NOT NULL DEFAULT 0,\n  \"sync_failure_code\" TEXT,\n  \"sync_failure_message\" TEXT,\n  \"sync_failure_attempted_at\" TEXT,\n  \"attachment_repair_requested_at\" TEXT,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"app_kind\", \"local_id\")\n)",
         "CREATE INDEX IF NOT EXISTS \"documents_app_document_idx\" ON \"documents\" (\"app_kind\", \"document_id\") WHERE \"document_id\" IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS \"documents_deferred_tail_idx\" ON \"documents\" (\"app_kind\", \"local_id\") WHERE \"snapshot_end_version\" <> '' AND \"pending_base_version\" IS NOT \"snapshot_end_version\"",
         "CREATE INDEX IF NOT EXISTS \"documents_local_create_order_idx\" ON \"documents\" (\"app_kind\", \"updated_at\", \"local_id\") WHERE \"document_id\" IS NULL AND \"sync_failure_code\" IS NULL AND \"sync_failure_message\" IS NULL",
-        "CREATE INDEX IF NOT EXISTS \"documents_sync_failure_idx\" ON \"documents\" (\"app_kind\", \"local_id\") WHERE \"sync_failure_message\" IS NOT NULL"
+        "CREATE INDEX IF NOT EXISTS \"documents_sync_failure_idx\" ON \"documents\" (\"app_kind\", \"local_id\") WHERE \"sync_failure_message\" IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS \"documents_attachment_repair_idx\" ON \"documents\" (\"app_kind\", \"local_id\") WHERE \"attachment_repair_requested_at\" IS NOT NULL"
       ]
     },
     {

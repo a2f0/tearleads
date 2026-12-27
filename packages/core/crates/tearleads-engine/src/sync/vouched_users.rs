@@ -18,7 +18,6 @@ use super::held_people::HeldPeople;
 use super::mutations::GroupPrincipalPolicyRef;
 use super::mutations::projection_signers::{Signatures, named_in_verified_document};
 use super::named_identity::have_had;
-use super::recipient_checkpoints::Recipient;
 use super::remote_reset::run_sync_savepoint;
 use super::root_founders::{Founders, check_organization};
 use super::step_http::StepHttpEnv;
@@ -405,8 +404,8 @@ pub(super) fn refused_devices(err: &SyncError) -> Option<&str> {
 /// the type cannot show that.
 ///
 /// # Errors
-/// Returns [`SyncError::Keying`] if the devices of `user_id` in `histories` have not had
-/// every state that folders name, and [`SyncError::RecipientBehind`] if there are none.
+/// Returns [`SyncError::Keying`] if the server returned no device chain for `user_id`, or
+/// if the devices of `user_id` in `histories` have not had every state that folders name.
 pub(super) fn check_named_devices(
     organization_id: Option<&str>,
     histories: &StringMap<TrustedUserChainHistory>,
@@ -420,17 +419,16 @@ pub(super) fn check_named_devices(
             users,
         });
     }
-    if !histories.contains_key(user_id) {
-        return Err(SyncError::RecipientBehind(Recipient::User(
-            user_id.to_owned(),
-        )));
-    }
-    let mut refusal = KeyingRefusal::verification(
-        KeyingVerificationCode::HashMismatch,
+    let message = if histories.contains_key(user_id) {
         format!(
             "the devices served for user {user_id} are not the ones that a folder is shared with"
-        ),
-    );
+        )
+    } else {
+        format!(
+            "the server served no device chain for user {user_id} whose device state a folder names"
+        )
+    };
+    let mut refusal = KeyingRefusal::verification(KeyingVerificationCode::HashMismatch, message);
     refusal.devices_of = Some(Box::new(user_id.to_owned()));
     Err(SyncError::Keying(refusal))
 }

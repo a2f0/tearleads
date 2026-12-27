@@ -1,7 +1,10 @@
 //! Coded `409 blob_bytes_missing` refusal tracking, slot loading, and
 //! reconciliation for [`super::step_attach_hydrate::HydrateAttachmentsStep`].
 
-use tearleads_client::ports::PortError;
+use std::collections::VecDeque;
+
+use serde_json::Value;
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::documents::{
     BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, get_document, set_document_sync_failure,
 };
@@ -11,11 +14,66 @@ use crate::crdt::document_shape::list_document_attachments;
 
 use super::SyncError;
 use super::attachments::{
-    BlobAttachmentSummaryWire, DocumentAttachmentSlotIntent, holds_every_attachment,
-    missing_blob_binding_key, rejected_binding_key,
+    BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, DocumentAttachmentSlotIntent, HeldSlots,
+    holds_every_attachment, list_held_slots, missing_blob_binding_key,
+    parse_document_attachments_list, rejected_binding_key, slots_to_hydrate,
 };
-use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::executor::projection_org_id;
+use super::step_attach_hydrate::{HydrateAttachmentsStep, HydratePhase, HydrateWorkState};
+use super::step_attach_hydrate_download::start_blob_download;
+use super::step_attach_repair::{RepairAttachmentTask, collect_repairable_missing_blobs};
+use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
+use super::step_key_logs::HydrateContainerKeksStep;
 use super::tail_settlement::reconstruct_document_from_storage;
+use super::validate_path_segment;
+
+pub(super) struct HydrateBindingsPlan {
+    pub(super) organization_id: String,
+    pub(super) bindings: Vec<BlobAttachmentSummaryWire>,
+    pub(super) held: HeldSlots,
+    pub(super) pending_slots: VecDeque<(DocumentAttachmentSlotIntent, BlobAttachmentSummaryWire)>,
+    pub(super) repair_tasks: Vec<RepairAttachmentTask>,
+}
+
+pub(super) fn build_hydrate_bindings_plan<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    local_id: &str,
+    doc_projection: &Value,
+    slots: &[DocumentAttachmentSlotIntent],
+    slot_names: &StringMap<String>,
+    check_repair: bool,
+    raw: Result<HttpResponse, PortError>,
+) -> Result<HydrateBindingsPlan, SyncError> {
+    let resp = decode_step_json_response(raw)?;
+    let bindings = parse_document_attachments_list(&resp)?;
+    let held = list_held_slots(
+        deps.storage,
+        deps.blob_store.as_deref_mut(),
+        local_id,
+        deps.exec.rejected_served_bindings_mut(),
+    )?;
+    let organization_id = projection_org_id(doc_projection)
+        .ok_or_else(|| SyncError::protocol("documentManifest.state missing organizationId"))?
+        .to_owned();
+    let repair_tasks = if check_repair {
+        collect_repairable_missing_blobs(deps, local_id, slots, &bindings, &held, slot_names)?
+    } else {
+        Vec::new()
+    };
+    let pending_slots = slots_to_hydrate(
+        slots,
+        &bindings,
+        &held,
+        deps.exec.rejected_served_bindings_mut(),
+    );
+    Ok(HydrateBindingsPlan {
+        organization_id,
+        bindings,
+        held,
+        pending_slots,
+        repair_tasks,
+    })
+}
 
 pub(super) struct MissingHydrateSlots {
     pub(super) slot_names: StringMap<String>,
@@ -25,6 +83,7 @@ pub(super) struct MissingHydrateSlots {
 pub(super) fn load_missing_hydrate_slots<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     local_id: &str,
+    check_repair: bool,
 ) -> Result<Option<MissingHydrateSlots>, SyncError> {
     let app_kind = deps.exec.default_app_kind().to_owned();
     let doc_peer_id = deps
@@ -32,16 +91,21 @@ pub(super) fn load_missing_hydrate_slots<P: StepPorts>(
         .peer_id_for_document(deps.storage, &app_kind, local_id)?;
     let recon = reconstruct_document_from_storage(deps.storage, &app_kind, local_id, doc_peer_id)?;
     let doc_attachments = list_document_attachments(&recon.doc);
-    if doc_attachments.is_empty()
-        || holds_every_attachment(
-            deps.storage,
-            deps.blob_store.as_deref_mut(),
-            local_id,
-            &doc_attachments,
-        )?
-    {
+    if doc_attachments.is_empty() {
         clear_blob_bytes_missing_if_set(deps, local_id)?;
         return Ok(None);
+    }
+    let holds_all = holds_every_attachment(
+        deps.storage,
+        deps.blob_store.as_deref_mut(),
+        local_id,
+        &doc_attachments,
+    )?;
+    if holds_all {
+        clear_blob_bytes_missing_if_set(deps, local_id)?;
+        if !check_repair {
+            return Ok(None);
+        }
     }
     let slot_names = StringMap::from_pairs(
         doc_attachments
@@ -80,9 +144,19 @@ pub(super) fn reject_missing_blob_binding<P: StepPorts>(
     missing_message.get_or_insert_with(|| err.to_string());
 }
 
-/// Settles a slot whose download exceeded local hydration limits. Returns
-/// `true` when the failure is permanent (and any lost-file marker should be
-/// remembered), or `false` when a retryable signed-URL error was deferred.
+/// Outcome of settling an oversized download / signed-URL fallback failure.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OversizedSettleOutcome {
+    /// Permanent skip (truly oversized); remember any lost-file marker.
+    Rejected,
+    /// Object-store `404` on oversized signed-URL fallback; remember marker and
+    /// send a best-effort `POST /blobs/{blobId}/report-missing`.
+    Missing404,
+    /// Signed-URL failure deferred so the lane backs off and retries.
+    Deferred,
+}
+
+/// Settles a slot whose download exceeded local hydration limits.
 pub(super) fn settle_oversized_slot_download<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     slot: &DocumentAttachmentSlotIntent,
@@ -90,7 +164,7 @@ pub(super) fn settle_oversized_slot_download<P: StepPorts>(
     fallback_err: Option<SyncError>,
     missing_message: &mut Option<String>,
     deferred_error: &mut Option<SyncError>,
-) -> bool {
+) -> OversizedSettleOutcome {
     match fallback_err {
         Some(SyncError::HttpStatus(http)) if http.status == 403 => {
             // Wrap expired signed-URL 403 as a transient network error so lane
@@ -99,21 +173,21 @@ pub(super) fn settle_oversized_slot_download<P: StepPorts>(
                 "signed attachment download URL expired (HTTP 403): {}",
                 http.message
             ))));
-            false
-        }
-        Some(err) if err.is_transient_failure() => {
-            let _ = deferred_error.get_or_insert(err);
-            false
+            OversizedSettleOutcome::Deferred
         }
         Some(err) if matches!(err, SyncError::HttpStatus(ref h) if h.status == 404) => {
             reject_missing_blob_binding(deps, slot, binding, missing_message, &err);
-            true
+            OversizedSettleOutcome::Missing404
         }
-        _ => {
+        Some(err) => {
+            let _ = deferred_error.get_or_insert(err);
+            OversizedSettleOutcome::Deferred
+        }
+        None => {
             let key =
                 rejected_binding_key(&slot.slot_id, &binding.binding_id, &slot.content_sha256);
             let _ = deps.exec.rejected_served_bindings_mut().insert(key);
-            true
+            OversizedSettleOutcome::Rejected
         }
     }
 }
@@ -186,4 +260,121 @@ pub(super) fn reconcile_missing_blob_failure<P: StepPorts>(
         clear_blob_bytes_missing_if_set(deps, local_id)?;
     }
     Ok(None)
+}
+
+impl HydrateAttachmentsStep {
+    pub(super) fn enter_init<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<bool, SyncError> {
+        let Some(MissingHydrateSlots { slot_names, slots }) =
+            load_missing_hydrate_slots(deps, &self.local_id, self.check_repair)?
+        else {
+            return Ok(false);
+        };
+        self.slot_names = slot_names;
+        self.phase = HydratePhase::HydrateHistoryKeks {
+            slots,
+            sub: Box::new(HydrateContainerKeksStep::new(
+                self.doc_projection.clone(),
+                true,
+                false,
+            )),
+        };
+        Ok(true)
+    }
+
+    pub(super) fn handle_bindings_list<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        slots: Vec<DocumentAttachmentSlotIntent>,
+        raw: Result<HttpResponse, PortError>,
+    ) -> Result<(), SyncError> {
+        let HydrateBindingsPlan {
+            organization_id,
+            bindings,
+            held,
+            pending_slots,
+            repair_tasks,
+        } = build_hydrate_bindings_plan(
+            deps,
+            &self.local_id,
+            &self.doc_projection,
+            &slots,
+            &self.slot_names,
+            self.check_repair,
+            raw,
+        )?;
+        self.repair_tasks = repair_tasks;
+        self.phase = HydratePhase::DriveSlots(Box::new(HydrateWorkState {
+            organization_id,
+            slots,
+            bindings,
+            held,
+            pending_slots,
+        }));
+        Ok(())
+    }
+
+    pub(super) fn start_slot_download<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        desc: BlobDownloadDescriptorWire,
+        state: Box<HydrateWorkState>,
+        slot: DocumentAttachmentSlotIntent,
+        binding: Box<BlobAttachmentSummaryWire>,
+        fallback_err: Option<SyncError>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let (req, mode) = match start_blob_download(deps, self.limits, &slot, &binding, &desc) {
+            Ok(started) => started,
+            Err(SyncError::BlobExceedsHydrationLimit(_)) => {
+                match settle_oversized_slot_download(
+                    deps,
+                    &slot,
+                    &binding,
+                    fallback_err,
+                    &mut self.missing_blob_bytes_message,
+                    &mut self.deferred_fallback_error,
+                ) {
+                    OversizedSettleOutcome::Rejected => self.remember_lost_file(deps),
+                    OversizedSettleOutcome::Deferred => self.fetching_lost = None,
+                    OversizedSettleOutcome::Missing404 => {
+                        self.remember_lost_file(deps);
+                        if let Some(req) = build_report_missing_request(deps, &binding.blob_id) {
+                            self.phase = HydratePhase::AwaitReportMissing { state };
+                            return Ok(Some(req));
+                        }
+                    }
+                }
+                self.phase = HydratePhase::DriveSlots(state);
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
+        self.phase = HydratePhase::AwaitDownloadBytes {
+            state,
+            slot,
+            binding,
+            desc,
+            mode,
+        };
+        Ok(Some(req))
+    }
+}
+
+/// Builds a best-effort `POST /blobs/{blobId}/report-missing` request after an
+/// oversized signed-URL download returns storage `404`.
+fn build_report_missing_request<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    blob_id: &str,
+) -> Option<HttpRequest> {
+    validate_path_segment(blob_id, "blobId").ok()?;
+    deps.env
+        .build_json_request(
+            HttpMethod::Post,
+            &format!("/blobs/{blob_id}/report-missing"),
+            None,
+            true,
+        )
+        .ok()
 }

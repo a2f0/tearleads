@@ -232,6 +232,7 @@ fn ranged_blob_download_assembles_chunks_and_enforces_unranged_limit() {
         previous_binding_id: None,
         document_manifest_hash: "a".repeat(64),
         content_key_epoch: 1,
+        bytes_missing: false,
         content_key_bundle: Value::Null,
         blob_kek_targets: Value::Array(Vec::new()),
         binding_event: Value::Null,

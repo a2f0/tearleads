@@ -89,8 +89,10 @@ the real Apple/Google sandbox checklist are in
 Store releases run through fastlane from this package, in the layout, lane
 names, and secrets that a2f0/matrix's
 [fastlane standard](https://github.com/a2f0/matrix/blob/main/docs/fastlane.md)
-sets for every repository. iOS builds need Xcode 27 or later. Install the
-repo-managed tools and Ruby gems once:
+sets for every repository. Reviewer declarations, export compliance checks, and
+pre-submission QA live in the
+[store review packet](docs/store-review-packet.md). iOS builds need Xcode 27 or
+later. Install the repo-managed tools and Ruby gems once:
 
 ```sh
 mise install
@@ -226,9 +228,10 @@ the latest TestFlight build for the target app version.
 
 `ANDROID_VERSION_CODE` and `APPLE_BUILD_NUMBER` are fallbacks for the explicit
 number, and `ANDROID_RELEASE_PR_NUMBER` and `IOS_RELEASE_PR_NUMBER` for the
-merged PR. The iOS app version comes from the Xcode target's
-`MARKETING_VERSION`; override it with `version:<version>`, `IOS_VERSION`, or
-`APP_STORE_VERSION`.
+merged PR. Android `versionName` defaults to `"1.0"` and can be overridden with
+`-PtearleadsVersionName=<version>` or `ANDROID_VERSION_NAME` (non-empty). The
+iOS app version comes from the Xcode target's `MARKETING_VERSION`; override it
+with `version:<version>`, `IOS_VERSION`, or `APP_STORE_VERSION`.
 
 ### iOS releases
 
@@ -350,9 +353,12 @@ libraries, runs a release Capacitor sync (which clears any live-reload URL from
 the generated native config), and verifies the packaged APK; `bun run
 android:sideload` picks either with `build_type:` or `ANDROID_BUILD_TYPE`.
 Release APKs use the tier's upload keystore when it exists and both passwords
-are set, and otherwise the debug signing config, so they can still be sideloaded
-locally. These lanes do not load the secrets folder, so export both passwords to
-sign with the upload key.
+are set. Direct Gradle `release` and `staging` assembly/bundle tasks fail
+closed without the upload keystore; `android:build-release-apk` passes
+`-PtearleadsAllowDebugSigning=true` only when signing credentials are absent so
+local sideload APKs can still be signed with the debug key (`build_release`
+never allows debug signing). These sideload lanes do not load the secrets
+folder, so export both passwords to sign with the upload key.
 
 ### Store build numbers
 
