@@ -337,6 +337,49 @@ pub(crate) fn apply_placement_doc_projection_snapshot(
     }
 }
 
+fn parse_link_set_document_id(url: &str) -> Option<&str> {
+    let path = url.split(['?', '#']).next()?;
+    let trimmed = path
+        .strip_suffix("/link")
+        .or_else(|| path.strip_suffix("/unlink"))?;
+    let (prefix, doc_id) = trimmed.rsplit_once('/')?;
+    if !prefix.ends_with("/documents") || doc_id.is_empty() {
+        return None;
+    }
+    Some(doc_id)
+}
+
+/// Durably persists a pending self-authored content-key marker outside any
+/// rolled-back `run_in_remote_savepoint` before an HTTP `POST /documents/{id}/link`
+/// or `/unlink` with a newly signed rotating bundle leaves the device.
+pub(crate) fn record_link_set_pending_pin_if_posting_request<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    req: &HttpRequest,
+) -> Result<(), SyncError> {
+    if !matches!(req.method, HttpMethod::Post) || req.body.is_empty() {
+        return Ok(());
+    }
+    let Some(document_id) = parse_link_set_document_id(&req.url) else {
+        return Ok(());
+    };
+    let Ok(body) = serde_json::from_slice::<Value>(&req.body) else {
+        return Ok(());
+    };
+    let Some(bundle) = body
+        .get("contentKeyBundle")
+        .filter(|b| b.get("signedBundle").is_some())
+    else {
+        return Ok(());
+    };
+    tearleads_engine::sync::step_projection_checkpoints::record_link_set_pending_pin_for_document(
+        storage,
+        app_kind,
+        document_id,
+        bundle,
+    )
+}
+
 pub(crate) fn record_create_target_if_posting_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -360,6 +403,50 @@ pub(crate) fn record_create_target_if_posting_document<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+pub(crate) fn record_pre_post_intent_markers<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    work: &ReplayWorkItem,
+    req: &HttpRequest,
+) -> Result<(), SyncError> {
+    record_create_target_if_posting_document(storage, app_kind, work, req)?;
+    record_link_set_pending_pin_if_posting_request(storage, app_kind, req)
+}
+
+/// Persists keying incidents after a rolled-back `run_in_remote_savepoint`.
+/// Because savepoint rollback discards any incident written inside `tx`,
+/// [`SyncError::ContentKeyEpochPinConflict`] always writes its rich
+/// `document.content_key_epoch` row here instead of a generic operation.
+pub(crate) fn record_rolled_back_keying_incident<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    operation: &str,
+    object_kind: &str,
+    object_id: Option<&str>,
+    err: &SyncError,
+    now_iso: &str,
+) {
+    if let SyncError::ContentKeyEpochPinConflict(conflict) = err {
+        let _ = tearleads_engine::sync::step_projection_checkpoints::record_content_key_epoch_pin_conflict_incident(
+            storage,
+            Some(api_origin),
+            conflict,
+            now_iso,
+        );
+        return;
+    }
+    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        operation,
+        object_kind,
+        object_id,
+        None,
+        err,
+        now_iso,
+    );
+}
+
 pub(crate) fn record_intent_keying_incident<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
@@ -373,14 +460,7 @@ pub(crate) fn record_intent_keying_incident<S: StoragePort + ?Sized>(
         }
         _ => ("container.destination.verify", "container", None),
     };
-    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        operation,
-        obj_kind,
-        obj_id,
-        None,
-        err,
-        now_iso,
+    record_rolled_back_keying_incident(
+        storage, api_origin, operation, obj_kind, obj_id, err, now_iso,
     );
 }

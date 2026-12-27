@@ -18,8 +18,8 @@ mod error_types;
 #[cfg(feature = "billing")]
 pub use error_types::PaymentRequiredError;
 pub use error_types::{
-    BlobExceedsHydrationLimitError, HttpStatusError, PreparationExhaustedError,
-    SessionActorChangedError, TwoFactorRequiredError,
+    BlobExceedsHydrationLimitError, ContentKeyEpochPinConflictError, HttpStatusError,
+    PreparationExhaustedError, SessionActorChangedError, TwoFactorRequiredError,
 };
 
 #[path = "own_device_fault.rs"]
@@ -59,6 +59,9 @@ pub enum SyncError {
     /// Cryptographic keying verifier or ML-DSA-87 obligation refused the artifact.
     #[error("keying verification refused ({:?}): {}", .0.kind, .0.message)]
     Keying(KeyingRefusal),
+    /// Server served a conflicting content-key commitment for an already-pinned epoch.
+    #[error(transparent)]
+    ContentKeyEpochPinConflict(Box<ContentKeyEpochPinConflictError>),
     /// Low-level cryptographic primitive failure (AEAD, KEM, HKDF, key length, commitment).
     #[error("crypto error: {0}")]
     Crypto(String),

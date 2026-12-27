@@ -426,7 +426,12 @@ where
             Ok(None)
         }
         Err(err)
-            if matches!(err, SyncError::Crypto(_) | SyncError::Keying(_)) && t.doc_from_cache =>
+            if matches!(
+                err,
+                SyncError::Crypto(_)
+                    | SyncError::Keying(_)
+                    | SyncError::ContentKeyEpochPinConflict(_)
+            ) && t.doc_from_cache =>
         {
             attempts.read_again(ports.exec);
             Ok(None)

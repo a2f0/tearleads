@@ -10,6 +10,11 @@ import {
 import { World } from "@tearleads/bob-and-alice/harness/world";
 import { restoreDatabase, snapshotDatabase } from "../harness/databaseSnapshot";
 import {
+  expectFreshCopyAndRewindOnly,
+  setupRestoredDekRotation,
+  setupRestoredDekRotationWithPeer,
+} from "../harness/restoreRotation";
+import {
   incidentCodes,
   refusalCodes,
   sharedFolder,
@@ -20,67 +25,6 @@ afterEach(() => {
   world?.dispose();
   world = null;
 });
-
-async function setupRestoredDekRotation(
-  currentWorld: World,
-  options: {
-    persistentAlice?: boolean;
-    extraFolder?: boolean;
-    beforeRestore?: (
-      shared: Awaited<ReturnType<typeof sharedFolder>>,
-    ) => Promise<void>;
-  } = {},
-) {
-  const shared = await sharedFolder(
-    currentWorld,
-    options.persistentAlice !== undefined
-      ? { persistentAlice: options.persistentAlice }
-      : undefined,
-  );
-  const aux = options.extraFolder
-    ? await currentWorld.createFolder(
-        shared.alice,
-        currentWorld.root(shared.alice),
-        "Aux",
-      )
-    : null;
-  if (aux) {
-    await currentWorld.linkDocument(shared.alice, shared.document, aux);
-  }
-  await currentWorld.revoke(shared.alice, shared.folder, shared.bob);
-  const backup = await snapshotDatabase();
-  await currentWorld.editDocument(
-    shared.alice,
-    shared.document,
-    "seed\nrekeyed lost\n",
-  );
-  expect(
-    await currentWorld.contentKeyEpoch(shared.alice, shared.document),
-  ).toBe(2);
-  if (options.beforeRestore) {
-    await options.beforeRestore(shared);
-  }
-  await restoreDatabase(backup);
-  return shared;
-}
-
-async function expectFreshCopyAndRewindOnly(
-  currentWorld: World,
-  alice: Awaited<ReturnType<typeof sharedFolder>>["alice"],
-  document: Awaited<ReturnType<typeof sharedFolder>>["document"],
-  writer: Awaited<ReturnType<typeof sharedFolder>>["aliceDevice"],
-  expectedText: string,
-) {
-  const freshAlice = await currentWorld.newDevice(alice);
-  expect(await readText(freshAlice, currentWorld.documentRef(document))).toBe(
-    expectedText,
-  );
-  expect(incidentCodes(writer)).toEqual([
-    "rollback document.content_key_rewind",
-  ]);
-  expect(incidentCodes(freshAlice)).toEqual([]);
-  return freshAlice;
-}
 
 // A restore drops an edit the API had committed. The API refuses the writer's
 // next edit for depending on operations it no longer holds, and the writer
@@ -276,29 +220,18 @@ test("a restarted writer audits a restore-dropped DEK rotation and converges wit
 // (`document.content_key_epoch`) security incident so the user/operator sees
 // why the device is stranded instead of failing silently.
 test("a peer that already pulled a restore-dropped epoch-2 edit refuses re-minted epoch-2 updates and records key_epoch_reuse", async () => {
-  const currentWorld = await World.create();
-  world = currentWorld;
-  let aliceSecond: Awaited<ReturnType<World["newDevice"]>> | null = null;
-  let repairedEpoch2Backup: Awaited<
-    ReturnType<typeof snapshotDatabase>
-  > | null = null;
-  const { alice, document, aliceDevice } = await setupRestoredDekRotation(
-    currentWorld,
-    {
-      beforeRestore: async (shared) => {
-        aliceSecond = await currentWorld.newDevice(shared.alice);
-        expect(
-          await readText(
-            aliceSecond,
-            currentWorld.documentRef(shared.document),
-          ),
-        ).toBe("seed\nrekeyed lost\n");
-        repairedEpoch2Backup = await snapshotDatabase();
-      },
-    },
-  );
-  if (!aliceSecond || !repairedEpoch2Backup) {
-    throw new Error("Expected peer device and epoch-2 snapshot");
+  world = await World.create();
+  const {
+    alice,
+    document,
+    aliceDevice,
+    peer: aliceSecond,
+    repairedEpoch2Backup,
+  } = await setupRestoredDekRotationWithPeer(world, {
+    snapshotAfterPeerPull: true,
+  });
+  if (!repairedEpoch2Backup) {
+    throw new Error("Expected epoch-2 snapshot");
   }
 
   // Alice edits again, re-healing epoch 2 with a fresh DEK and relaying the lost edit.
@@ -353,38 +286,6 @@ test("a peer that already pulled a restore-dropped epoch-2 edit refuses re-minte
   const repairedReader = await world.newDevice(alice);
   expect(await readText(repairedReader, world.documentRef(document))).toBe(
     "seed\nrekeyed lost\npeer repaired edit\n",
-  );
-}, 120_000);
-
-// If a restore drops a writer's epoch-2 rotation and the writer's next action
-// is an unlink (which rotates `1 -> 2'` via link-set mutation), persisting
-// the newly committed bundle updates the local pin so subsequent edits do not
-// self-quarantine with a false `key_epoch_reuse`.
-test("a restore-dropped DEK rotation followed by an unlink updates the pin and lets subsequent edits converge", async () => {
-  world = await World.create();
-  const { alice, folder, document } = await setupRestoredDekRotation(world, {
-    persistentAlice: true,
-    extraFolder: true,
-  });
-
-  // Restart so the device fetches live epoch 1, then unlink `folder` (`1 -> 2'`).
-  const restarted = await world.restartDevice(alice);
-  await world.unlinkDocument(alice, document, folder);
-  expect(await world.contentKeyEpoch(alice, document)).toBe(2);
-
-  // Follow-up edit under the writer's own unlink-rotated epoch-2 key must land.
-  await world.editDocument(
-    alice,
-    document,
-    "seed\nrekeyed lost\nafter unlink\n",
-    restarted,
-  );
-  await expectFreshCopyAndRewindOnly(
-    world,
-    alice,
-    document,
-    restarted,
-    "seed\nrekeyed lost\nafter unlink\n",
   );
 }, 120_000);
 

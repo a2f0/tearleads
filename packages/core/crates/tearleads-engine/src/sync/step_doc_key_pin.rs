@@ -3,12 +3,13 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::SyncError;
 use super::super::document_stale_heal_seal::extract_doc_org_id;
+use super::super::error::ContentKeyEpochPinConflictError;
 
 /// Security-incident operation recorded when the server serves a conflicting
 /// content-key commitment for an epoch this device already verified.
@@ -22,24 +23,6 @@ pub(crate) const DOCUMENT_CONTENT_KEY_REWIND_OP: &str = "document.content_key_re
 /// self-authored rotation is in flight at or below the current pinned epoch.
 /// Stripped before any decryption or committed pin overwrite.
 const PENDING_SELF_AUTHORED_FIELD: &str = "_pendingSelfAuthored";
-const PIN_CONFLICT_SUFFIX: &str = "conflicts with pinned key commitment";
-
-/// Returns `true` when `err` is the typed `KeyEpochReuse` refusal emitted by
-/// [`assert_push_bundle_matches_pin`], which has already persisted a richer
-/// [`DOCUMENT_CONTENT_KEY_EPOCH_OP`] incident so outer lane error handlers must
-/// not record a duplicate generic `document.sync` incident.
-pub(in crate::sync) fn is_content_key_epoch_pin_refusal(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::Keying(refusal)
-            if matches!(
-                refusal.kind,
-                tearleads_core::keying::KeyingRefusalKind::Verification(
-                    KeyingVerificationCode::KeyEpochReuse
-                )
-            ) && refusal.message.ends_with(PIN_CONFLICT_SUFFIX)
-    )
-}
 
 /// Conflict detected between a locally pinned content-key bundle and the
 /// server's currently served bundle at the same epoch.
@@ -144,9 +127,7 @@ fn write_pinned_content_key_bundle<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Persists `bundle` on an accepted remote pull only when it advances strictly
-/// past any locally pinned epoch, never replacing an already-pinned epoch's
-/// commitment. Returns `true` when the local pin advanced.
+/// Persists `bundle` on an accepted remote pull only when strictly newer.
 pub(in crate::sync) fn persist_content_key_bundle_if_newer<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -166,10 +147,8 @@ pub(in crate::sync) fn persist_content_key_bundle_if_newer<S: StoragePort + ?Siz
     Ok(true)
 }
 
-/// Persists a freshly writer-signed rotating bundle once the server commits
-/// it. Unconditionally replaces any prior local pin (even if a restore dropped
-/// two or more rotations, e.g. pin `3` -> healed `2`) and clears any in-flight
-/// self-authored pending markers.
+/// Persists a committed writer-signed rotating bundle, replacing any prior pin
+/// and clearing pending self-authored markers.
 pub(in crate::sync) fn persist_healed_content_key_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -183,12 +162,8 @@ pub(in crate::sync) fn persist_healed_content_key_bundle<S: StoragePort + ?Sized
     write_pinned_content_key_bundle(storage, app_kind, local_id, &clean)
 }
 
-/// Durably records a self-authored rotating bundle's `(epoch, commitment)`
-/// before its HTTP POST leaves the device whenever the rotation is at or below
-/// an existing local pin (for example after a DB restore). If the server
-/// commits the rotation but the response is lost or the process exits before
-/// settlement, retry recognizes the commitment as self-authored instead of
-/// locking out the writer with a false `key_epoch_reuse`.
+/// Records an in-flight self-authored rotation before POST when at or below
+/// the existing local pin so lost-response retries recognize it.
 pub(in crate::sync) fn record_pending_self_authored_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -228,9 +203,7 @@ pub(in crate::sync) fn record_pending_self_authored_bundle<S: StoragePort + ?Siz
     write_pinned_content_key_bundle(storage, app_kind, local_id, &stored)
 }
 
-/// Promotes a verified server bundle to the clean committed pin when its
-/// `(epoch, commitment)` matches an in-flight self-authored rotation recorded
-/// before a lost response or crash. Returns `true` when promoted.
+/// Promotes a verified server bundle when it matches a pending self-authored marker.
 pub(in crate::sync) fn reconcile_pending_self_authored_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -252,9 +225,7 @@ pub(in crate::sync) fn reconcile_pending_self_authored_bundle<S: StoragePort + ?
     Ok(true)
 }
 
-/// Read-only check reporting whether a cached projection either conflicts with
-/// the locally pinned commitment or falls behind the pinned epoch and therefore
-/// must be re-fetched live from the server before mutating or recording incidents.
+/// Reports whether a cached projection conflicts with or lags the local pin.
 pub(in crate::sync) fn cached_projection_needs_live_pin_check<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -303,7 +274,7 @@ pub(in crate::sync) fn assert_push_bundle_matches_pin<S: StoragePort + ?Sized>(
         server_comm,
     )?;
     if let Some(conflict) = conflict {
-        record_content_key_epoch_reuse_incident(
+        let incident_recorded = record_content_key_epoch_reuse_incident(
             storage,
             api_origin,
             document_id,
@@ -311,11 +282,15 @@ pub(in crate::sync) fn assert_push_bundle_matches_pin<S: StoragePort + ?Sized>(
             &conflict,
             now_iso,
         );
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::KeyEpochReuse,
-            format!(
-                "server contentKeyBundle for document {document_id} epoch {epoch} {PIN_CONFLICT_SUFFIX}"
-            ),
+        return Err(SyncError::ContentKeyEpochPinConflict(Box::new(
+            ContentKeyEpochPinConflictError {
+                document_id: document_id.to_owned(),
+                organization_id: extract_doc_org_id(doc_projection).ok(),
+                epoch,
+                pinned_commitment: conflict.pinned_commitment,
+                server_commitment: conflict.server_commitment,
+                incident_recorded,
+            },
         )));
     }
     Ok(())
@@ -354,28 +329,35 @@ pub(super) fn resolve_effective_pull_bundle<S: StoragePort + ?Sized>(
 #[allow(clippy::too_many_arguments)]
 fn append_document_key_incident<S: StoragePort + ?Sized>(
     storage: &mut S,
-    api_origin: &str,
+    trust_domain: Option<&str>,
     code: &str,
     operation: &str,
     document_id: &str,
-    doc_projection: &Value,
+    organization_id: Option<String>,
     evidence_hashes: StringMap<String>,
     now_iso: &str,
-) {
+) -> bool {
     let now = now_iso.to_owned();
     let record = SecurityIncidentWrite {
         code: code.to_owned(),
         operation: operation.to_owned(),
         object_kind: "document".to_owned(),
         object_id: Some(document_id.to_owned()),
-        organization_id: extract_doc_org_id(doc_projection).ok(),
-        trust_domain: Some(api_origin.to_owned()),
+        organization_id,
+        trust_domain: trust_domain.map(str::to_owned),
         evidence_hashes,
         detected_at: now.clone(),
         last_detected_at: now,
         occurrence_count: 1,
     };
-    let _ = append_security_incident(storage, &record);
+    append_security_incident(storage, &record).is_ok()
+}
+
+fn epoch_reuse_evidence(pinned: &str, server: &str) -> StringMap<String> {
+    let mut evidence = StringMap::new();
+    let _ = evidence.insert("pinnedContentKeyCommitment".to_owned(), pinned.to_owned());
+    let _ = evidence.insert("serverContentKeyCommitment".to_owned(), server.to_owned());
+    evidence
 }
 
 /// Records a `key_epoch_reuse` security incident when the server serves a
@@ -387,26 +369,54 @@ pub(super) fn record_content_key_epoch_reuse_incident<S: StoragePort + ?Sized>(
     doc_projection: &Value,
     conflict: &ContentKeyEpochReuseConflict,
     now_iso: &str,
-) {
-    let mut evidence = StringMap::new();
-    let _ = evidence.insert(
-        "pinnedContentKeyCommitment".to_owned(),
-        conflict.pinned_commitment.clone(),
-    );
-    let _ = evidence.insert(
-        "serverContentKeyCommitment".to_owned(),
-        conflict.server_commitment.clone(),
-    );
+) -> bool {
     append_document_key_incident(
         storage,
-        api_origin,
+        Some(api_origin),
         "key_epoch_reuse",
         DOCUMENT_CONTENT_KEY_EPOCH_OP,
         document_id,
-        doc_projection,
-        evidence,
+        extract_doc_org_id(doc_projection).ok(),
+        epoch_reuse_evidence(&conflict.pinned_commitment, &conflict.server_commitment),
         now_iso,
-    );
+    )
+}
+
+/// Records the typed `document.content_key_epoch` incident from a
+/// [`ContentKeyEpochPinConflictError`] outside any rolled-back savepoint.
+pub fn record_content_key_epoch_pin_conflict_incident<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    trust_domain: Option<&str>,
+    conflict: &ContentKeyEpochPinConflictError,
+    now_iso: &str,
+) -> bool {
+    append_document_key_incident(
+        storage,
+        trust_domain,
+        "key_epoch_reuse",
+        DOCUMENT_CONTENT_KEY_EPOCH_OP,
+        &conflict.document_id,
+        conflict.organization_id.clone(),
+        epoch_reuse_evidence(&conflict.pinned_commitment, &conflict.server_commitment),
+        now_iso,
+    )
+}
+
+/// Durably marks an outgoing rotating link-set bundle as pending self-authored
+/// by server `document_id` (used outside rolled-back replay savepoints).
+///
+/// # Errors
+/// Returns [`SyncError`] if SQLite lookup or update fails.
+pub fn record_link_set_pending_pin_for_document<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    document_id: &str,
+    bundle: &Value,
+) -> Result<(), SyncError> {
+    let Some(doc) = find_document_by_server_id(storage, app_kind, document_id)? else {
+        return Ok(());
+    };
+    record_pending_self_authored_bundle(storage, app_kind, &doc.local_id, bundle)
 }
 
 /// Records a non-blocking `rollback` security incident when the server reports
@@ -433,21 +443,20 @@ pub(in crate::sync) fn record_content_key_rewind_incident<S: StoragePort + ?Size
     {
         let _ = evidence.insert("serverContentKeyCommitment".to_owned(), comm.to_owned());
     }
-    append_document_key_incident(
+    let _ = append_document_key_incident(
         storage,
-        api_origin,
+        Some(api_origin),
         "rollback",
         DOCUMENT_CONTENT_KEY_REWIND_OP,
         document_id,
-        doc_projection,
+        extract_doc_org_id(doc_projection).ok(),
         evidence,
         now_iso,
     );
 }
 
-/// Audits a verified document projection against any locally pinned content-key
-/// bundle, recording [`DOCUMENT_CONTENT_KEY_REWIND_OP`] if the server's epoch
-/// moved backwards without clearing or downgrading the local pin.
+/// Audits a verified projection against the local pin and records
+/// [`DOCUMENT_CONTENT_KEY_REWIND_OP`] on epoch rewind without clearing the pin.
 pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
@@ -457,19 +466,13 @@ pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
     doc_projection: &Value,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let Some(server_epoch) = doc_projection
+    if let Some(server_epoch) = doc_projection
         .get("contentKeyBundle")
         .and_then(read_bundle_epoch_u32)
-    else {
-        return Ok(());
-    };
-    let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)? else {
-        return Ok(());
-    };
-    let Some(pinned_epoch) = read_bundle_epoch_u32(&stored) else {
-        return Ok(());
-    };
-    if pinned_epoch > server_epoch {
+        && let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)?
+        && let Some(pinned_epoch) = read_bundle_epoch_u32(&stored)
+        && pinned_epoch > server_epoch
+    {
         record_content_key_rewind_incident(
             storage,
             api_origin,

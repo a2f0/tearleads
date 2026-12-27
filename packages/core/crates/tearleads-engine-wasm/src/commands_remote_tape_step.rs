@@ -105,7 +105,8 @@ impl WasmSyncRuntime {
                 st.request_id = self.driver.alloc_request_id();
                 st.pending_request_digest = http_request_digest(&next_request);
                 st.pending_request_mutating = is_mutating_http_request(&next_request);
-                self.schedule_remote_http(
+                self.schedule_tape_http(
+                    host,
                     RemoteWorkflowOpState::Tape(Box::new(st)),
                     next_request,
                     effects,
@@ -463,7 +464,7 @@ fn refusal_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
     match (spec, err) {
         (
             RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_),
-            SyncError::Keying(_),
+            SyncError::Keying(_) | SyncError::ContentKeyEpochPinConflict(_),
         ) => vec!["containers"],
         (_, SyncError::OwnDevice(OwnDeviceFault::Removed { .. })) => vec!["runtime"],
         _ => Vec::new(),
@@ -478,12 +479,11 @@ pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
     err: &SyncError,
     now_iso: &str,
 ) {
-    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+    crate::sync_intent_eligible::record_rolled_back_keying_incident(
         storage,
-        Some(api_origin),
+        api_origin,
         incident_operation(spec.operation_name()),
         "principal",
-        None,
         None,
         err,
         now_iso,

@@ -326,7 +326,7 @@ impl WasmSyncRuntime {
                     pending_request_mutating: is_mutating_http_request(&request),
                     run,
                 }));
-                self.schedule_remote_http(op, request, &mut effects);
+                self.schedule_tape_http(host, op, request, &mut effects);
                 (effects, None)
             }
             RemoteStepOutcome::Diverged {
@@ -362,6 +362,22 @@ impl WasmSyncRuntime {
                 (effects, Some(wf))
             }
         }
+    }
+
+    pub(crate) fn schedule_tape_http<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        op: RemoteWorkflowOpState,
+        request: HttpRequest,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let mut storage = HostStoragePort::new(host);
+        let _ = crate::sync_intent_eligible::record_link_set_pending_pin_if_posting_request(
+            &mut storage,
+            &self.engine.config().app_kind,
+            &request,
+        );
+        self.schedule_remote_http(op, request, effects);
     }
 
     pub(crate) fn schedule_remote_http(

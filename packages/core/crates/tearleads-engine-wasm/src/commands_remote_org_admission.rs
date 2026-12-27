@@ -95,6 +95,7 @@ fn keying_refusal_code(err: &SyncError) -> &'static str {
             KeyingRefusalKind::PrincipalPolicyValidation(c) => c.as_str(),
             KeyingRefusalKind::Error => "keying_error",
         },
+        SyncError::ContentKeyEpochPinConflict(_) => "key_epoch_reuse",
         _ => "crypto_verification_failed",
     }
 }
@@ -133,7 +134,11 @@ pub(crate) fn refuse_unless_vouched_for<H: EngineHostCallbacks>(
 
 /// Reports somebody whose vouching failed verification.
 fn encode_roster_refusal(err: &SyncError) -> Option<(Value, Vec<&'static str>)> {
-    matches!(err, SyncError::Keying(_) | SyncError::Crypto(_)).then(|| {
+    matches!(
+        err,
+        SyncError::Keying(_) | SyncError::ContentKeyEpochPinConflict(_) | SyncError::Crypto(_)
+    )
+    .then(|| {
         (
             tearleads_engine::json_obj! {
                 "status": "refused",

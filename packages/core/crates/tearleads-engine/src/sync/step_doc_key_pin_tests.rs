@@ -4,7 +4,6 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
-use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_core::pqc::ml_dsa87_keygen;
 use zeroize::Zeroizing;
 
@@ -23,21 +22,24 @@ use crate::test_support::{TempTestDir, TestRng, open_chacha_db, seed_document_st
 
 use super::*;
 
-fn bundle_json(epoch: u32, fill: &str) -> Value {
+pub(super) fn bundle_json(epoch: u32, fill: &str) -> Value {
     json!({
         "contentKeyEpoch": epoch,
         "contentKeyCommitment": fill.repeat(64),
+        "linkSetManifestHash": "m-current",
+        "targetHash": "target-current",
+        "targets": [],
     })
 }
 
-fn seed_doc_row(db: &mut impl StoragePort, local_id: &str, bundle: Option<&Value>) {
+pub(super) fn seed_doc_row(db: &mut impl StoragePort, local_id: &str, bundle: Option<&Value>) {
     seed_document_stub(db, "documents", local_id, "doc-1");
     if let Some(bundle) = bundle {
         write_pinned_content_key_bundle(db, "documents", local_id, bundle).unwrap();
     }
 }
 
-fn doc_projection_with_bundle(bundle: &Value) -> Value {
+pub(super) fn doc_projection_with_bundle(bundle: &Value) -> Value {
     json!({
         "documentManifest": {
             "manifestHash": "m-current",
@@ -46,7 +48,7 @@ fn doc_projection_with_bundle(bundle: &Value) -> Value {
                 "linkedContainerIds": ["c-1"],
             }
         },
-        "documentManifestHistory": [{ "manifestHash": "m-stale" }],
+        "documentManifestHistory": [{ "manifestHash": "m-stale" }, { "manifestHash": "m-current" }],
         "contentKeyBundle": bundle,
         "documentKekTargets": {
             "documentKeyTargetHash": "target-current",
@@ -73,7 +75,7 @@ fn doc_projection_with_bundle(bundle: &Value) -> Value {
     })
 }
 
-fn make_test_exec() -> DefaultSyncLaneExecutor {
+pub(super) fn make_test_exec() -> DefaultSyncLaneExecutor {
     let (pk, sk) = ml_dsa87_keygen(&[0x42; 32]).unwrap();
     let author = ContainerMutationAuthor {
         organization_id: "org-1".to_owned(),
@@ -85,7 +87,7 @@ fn make_test_exec() -> DefaultSyncLaneExecutor {
     DefaultSyncLaneExecutor::new(author, CallerUnwrapKeys::default(), "documents", 7)
 }
 
-fn test_env() -> StepHttpEnv<'static> {
+pub(super) fn test_env() -> StepHttpEnv<'static> {
     StepHttpEnv {
         api_origin: "https://api.tearleads.test",
         bearer_token: Some("tok"),
@@ -94,14 +96,54 @@ fn test_env() -> StepHttpEnv<'static> {
     }
 }
 
+pub(super) fn queue_one_edit(db: &mut impl StoragePort, local_id: &str) {
+    let doc = loro::LoroDoc::new();
+    doc.get_text("content").insert(0, "edit").unwrap();
+    doc.commit();
+    let update_b64 = encode_base64(&export_updates_since(&doc, None).unwrap());
+    append_history_updates(
+        db,
+        &[DocumentHistoryUpdate {
+            id: "u-1".to_owned(),
+            app_kind: "documents".to_owned(),
+            local_id: local_id.to_owned(),
+            update_data: update_b64,
+            created_at: "2026-04-01T00:06:00.000Z".to_owned(),
+            state: HistoryUpdateState::QueuedLocal {
+                update_id: "upd-1".to_owned(),
+                partial: None,
+                rekey_count: 0,
+            },
+        }],
+    )
+    .unwrap();
+}
+
+pub(super) fn with_step_deps<S: StoragePort, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    db: &mut S,
+    f: impl FnOnce(&mut StepRuntimeDeps<'_, ConcreteStepPorts<S, PureRustBulkCrypto, TestRng>>) -> R,
+) -> R {
+    let mut held_citations = HeldProjectionCitations::default();
+    let crypto = PureRustBulkCrypto;
+    let mut rng = TestRng(11);
+    let mut deps = StepRuntimeDeps::<ConcreteStepPorts<_, _, _>> {
+        exec,
+        storage: db,
+        blob_store: None,
+        crypto: &crypto,
+        rng: &mut rng,
+        held_citations: &mut held_citations,
+        editing_sessions: None,
+        env: test_env(),
+    };
+    f(&mut deps)
+}
+
 fn assert_is_key_epoch_reuse(err: &SyncError) {
     assert!(
-        matches!(
-            err,
-            SyncError::Keying(r)
-                if matches!(r.kind, KeyingRefusalKind::Verification(KeyingVerificationCode::KeyEpochReuse))
-        ),
-        "expected KeyEpochReuse, got {err:?}"
+        matches!(err, SyncError::ContentKeyEpochPinConflict(_)),
+        "expected ContentKeyEpochPinConflict, got {err:?}"
     );
 }
 
@@ -312,51 +354,21 @@ fn stale_and_conflicting_bundle_is_refused_before_stale_heal_push() {
         "targets": [],
     });
     seed_doc_row(&mut db, "loc-1", Some(&pinned_bundle));
-    let doc = loro::LoroDoc::new();
-    doc.get_text("content").insert(0, "edit").unwrap();
-    doc.commit();
-    let update_b64 = encode_base64(&export_updates_since(&doc, None).unwrap());
-    append_history_updates(
-        &mut db,
-        &[DocumentHistoryUpdate {
-            id: "u-1".to_owned(),
-            app_kind: "documents".to_owned(),
-            local_id: "loc-1".to_owned(),
-            update_data: update_b64,
-            created_at: "2026-04-01T00:06:00.000Z".to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: "upd-1".to_owned(),
-                partial: None,
-                rekey_count: 0,
-            },
-        }],
-    )
-    .unwrap();
+    queue_one_edit(&mut db, "loc-1");
 
     let proj = doc_projection_with_bundle(&stale_conflicting_bundle);
     assert!(is_content_key_bundle_stale(&proj).unwrap());
 
     let mut exec = make_test_exec();
-    let mut held_citations = HeldProjectionCitations::default();
-    let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(11);
-    let mut deps = StepRuntimeDeps::<ConcreteStepPorts<_, _, _>> {
-        exec: &mut exec,
-        storage: &mut db,
-        blob_store: None,
-        crypto: &crypto,
-        rng: &mut rng,
-        held_citations: &mut held_citations,
-        editing_sessions: None,
-        env: test_env(),
-    };
     let mut machine = DocumentSyncStepMachine::new("documents", "loc-1", "doc-1");
     machine.doc_projection = Some(proj);
     machine.budget.write_access_checked = true;
 
-    let err = machine
-        .enter_push_or_pull_pass(&mut deps, PassEntry::AfterRepair)
-        .unwrap_err();
+    let err = with_step_deps(&mut exec, &mut db, |deps| {
+        machine
+            .enter_push_or_pull_pass(deps, PassEntry::AfterRepair)
+            .unwrap_err()
+    });
     assert_is_key_epoch_reuse(&err);
     assert_eq!(
         load_pinned_content_key_bundle(&mut db, "documents", "loc-1").unwrap(),

@@ -109,6 +109,7 @@ fn is_crypto_item_refusal(msg: &str) -> bool {
 pub(crate) fn is_item_verification_refusal(err: &SyncError) -> bool {
     match err {
         SyncError::Keying(_)
+        | SyncError::ContentKeyEpochPinConflict(_)
         | SyncError::Core(_)
         | SyncError::Protocol(_)
         | SyncError::MissingPurgeProof

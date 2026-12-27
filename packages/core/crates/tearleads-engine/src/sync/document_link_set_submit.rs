@@ -273,7 +273,6 @@ where
 mod tests {
     use serde_json::json;
     use tearleads_client::repos::incidents::list_security_incidents;
-    use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
     use super::*;
     use crate::sync::step_doc_pull_dek::key_pin::{
@@ -336,11 +335,7 @@ mod tests {
             now,
         )
         .unwrap_err();
-        assert!(matches!(
-            err,
-            SyncError::Keying(ref r)
-                if matches!(r.kind, KeyingRefusalKind::Verification(KeyingVerificationCode::KeyEpochReuse))
-        ));
+        assert!(matches!(err, SyncError::ContentKeyEpochPinConflict(_)));
         assert_eq!(
             list_security_incidents(&mut db, 10).unwrap()[0].operation,
             DOCUMENT_CONTENT_KEY_EPOCH_OP

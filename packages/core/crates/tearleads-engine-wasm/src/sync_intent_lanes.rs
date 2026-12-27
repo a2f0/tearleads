@@ -26,8 +26,8 @@ use crate::remote_tape::{
 };
 use crate::sync_effects::{IntentReplayOpState, PendingHttpOp, StepHttpPort, TapePhase};
 use crate::sync_intent_eligible::{
-    apply_placement_doc_projection_snapshot, record_create_target_if_posting_document,
-    record_intent_keying_incident, snapshot_placement_doc_projection,
+    apply_placement_doc_projection_snapshot, record_intent_keying_incident,
+    record_pre_post_intent_markers, snapshot_placement_doc_projection,
 };
 pub(crate) use crate::sync_intent_roots::ReplayWorkItem;
 use crate::sync_intent_select::{
@@ -186,13 +186,12 @@ impl WasmSyncRuntime {
         match outcome {
             RemoteStepOutcome::Yield(request) => {
                 let mut storage = HostStoragePort::new(host);
-                if let Err(repo_err) = record_create_target_if_posting_document(
+                if let Err(err) = record_pre_post_intent_markers(
                     &mut storage,
                     &self.engine.config().app_kind,
                     &op.work,
                     &request,
                 ) {
-                    let err = SyncError::from(repo_err);
                     self.fail_intent_replay(&op, host.now_ms(), &err, effects);
                     return LaneStartOutcome::Settled;
                 }
