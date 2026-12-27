@@ -86,10 +86,11 @@ task reading anything else must say so in its package `turbo.json`: a
 `$TURBO_ROOT$` input for a repository file, or `<package>#sources` in
 `dependsOn` for another workspace's source. Depend on
 `<package>#runtime-sources` instead when the task runs that package's code but
-never its test files: it hashes everything except `*.test.ts(x)`, so a
-test-only change keeps the dependent's cache. `build` leaves tests out of its
-hash for the same reason. The nightly `Uncached tests` workflow catches a
-missed input.
+never its test files: it hashes everything except `*.test.ts(x)` (and
+`@tearleads/core` also excludes non-product crates, non-build scripts, and
+`README.md`), so a test-only or non-product change keeps the dependent's cache.
+`build` leaves tests out of its hash for the same reason. The nightly `Uncached
+tests` workflow catches a missed input.
 
 The SDK's native SQLite regression also runs Node/V8. CI installs the exact
 test/build version from [`.nvmrc`](../../.nvmrc) before the SDK tests and keys

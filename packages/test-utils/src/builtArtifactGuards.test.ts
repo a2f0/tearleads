@@ -193,6 +193,11 @@ describe("checkNativeCoreLibraryFresh", () => {
     );
     writeTimedFile(coreDir, "crates/.DS_Store", 50);
     writeTimedFile(coreDir, "crates/tearleads-cli/README.md", 50);
+    writeTimedFile(coreDir, "crates/tearleads-cli/src/main.rs", 50);
+    writeTimedFile(coreDir, "crates/tearleads-bench/src/main.rs", 50);
+    writeTimedFile(coreDir, "crates/tearleads-fuzz/src/lib.rs", 50);
+    writeTimedFile(coreDir, "crates/tearleads-fuzz/seeds/case.hex", 50);
+    writeTimedFile(coreDir, "crates/tearleads-sim/src/lib.rs", 50);
     writeTimedFile(coreDir, "src/nativeLibrary.ts", 50);
     writeTimedFile(coreDir, "scripts/buildNative.sh", 50);
     writeTimedFile(coreDir, "pkg/inline.js", 50);
@@ -200,6 +205,14 @@ describe("checkNativeCoreLibraryFresh", () => {
     expect(
       checkNativeCoreLibraryFresh({ coreDir, env: {}, platform: "darwin" }),
     ).toEqual({ status: "fresh" });
+
+    // Workspace member Cargo.toml manifests still count as stale inputs.
+    writeTimedFile(coreDir, "crates/tearleads-cli/Cargo.toml", 60);
+    expectGuardFailed(
+      checkNativeCoreLibraryFresh({ coreDir, env: {}, platform: "darwin" }),
+      "stale",
+      ["crates/tearleads-cli/Cargo.toml"],
+    );
   });
 
   test("resolves platform-specific library names for macOS, Linux, and Windows", () => {
