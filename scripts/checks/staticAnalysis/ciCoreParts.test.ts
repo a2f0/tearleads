@@ -50,11 +50,12 @@ test("the parts of the core workflow together test every crate", async () => {
   expect(scripts).toMatchObject({
     "test:rust":
       "cargo test --workspace && cargo test -p tearleads-wasm --features page-only",
+    "test:rust:cli": "cargo test -p tearleads-cli",
     "test:rust:engine": "cargo test -p tearleads-engine",
     "test:rust:engine-wasm":
       "cargo test -p tearleads-engine-wasm --features dev-services",
     "test:rust:others":
-      "cargo test --workspace --exclude tearleads-engine --exclude tearleads-engine-wasm && cargo test -p tearleads-wasm --features page-only",
+      "cargo test --workspace --exclude tearleads-engine --exclude tearleads-engine-wasm --exclude tearleads-cli && cargo test -p tearleads-wasm --features page-only",
   });
   for (const script of [
     "lint:rust",
@@ -63,11 +64,13 @@ test("the parts of the core workflow together test every crate", async () => {
     "lint:proto:fresh",
     "check:oss-proto",
     "lint:native-abi:fresh",
+    "test:rust:cli",
     "test:rust:engine",
     "test:rust:engine-wasm",
     "test:rust:others",
     "check:oss-billing engine-tests",
     "check:oss-billing engine-wasm-tests",
+    "check:oss-billing cli-tests",
     "check:oss-billing other-tests",
     "check:oss-billing wasm-artifacts",
     "check:oss-billing native-artifact",
