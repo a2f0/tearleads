@@ -21,8 +21,8 @@ use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor};
 use crate::commands_remote_auth_removal::OpenPersonalOrgRotation;
 use crate::commands_remote_org_admission::FlushPersonalOrgRotationSpec;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
-use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
 use crate::session_renewal::{RenewalFailure, started_workflow_id};
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_runtime::WasmSyncRuntime;
@@ -206,7 +206,7 @@ impl WasmSyncRuntime {
                     return;
                 }
                 let target = target.clone();
-                self.start_personal_org_rotation_workflow(host, target, now_ms, effects);
+                self.start_personal_org_rotation_workflow(host, target, now_ms, true, effects);
             }
             RotationPhase::Idle { local_check } if self.is_realtime_acknowledged() => {
                 match *local_check {
@@ -214,7 +214,7 @@ impl WasmSyncRuntime {
                         match self.resolve_local_rotation_target(host, &session_user_id) {
                             Ok(Some((target, true))) => {
                                 if !self.start_personal_org_rotation_workflow(
-                                    host, target, now_ms, effects,
+                                    host, target, now_ms, false, effects,
                                 ) {
                                     self.personal_org_rotation.apply(
                                         PersonalOrgRotationEvent::StampLocalCheck { now_ms },
@@ -235,7 +235,9 @@ impl WasmSyncRuntime {
                     LocalCheckState::WaitingQuiet { due_since }
                         if now_ms >= due_since.saturating_add(MAX_QUIET_WAIT_MS) =>
                     {
-                        self.try_start_local_personal_org_rotation(host, now_ms, effects);
+                        self.try_start_local_personal_org_rotation_inner(
+                            host, now_ms, true, effects,
+                        );
                     }
                     _ => {}
                 }
@@ -249,6 +251,16 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        self.try_start_local_personal_org_rotation_inner(host, now_ms, false, effects);
+    }
+
+    fn try_start_local_personal_org_rotation_inner<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        allow_drain: bool,
         effects: &mut Vec<HostEffect>,
     ) {
         if !self.is_realtime_acknowledged()
@@ -273,7 +285,8 @@ impl WasmSyncRuntime {
             }
             Err(()) => return,
         };
-        let _ = self.start_personal_org_rotation_workflow(host, target, now_ms, effects);
+        let _ =
+            self.start_personal_org_rotation_workflow(host, target, now_ms, allow_drain, effects);
     }
 
     fn start_personal_org_rotation_workflow<H: EngineHostCallbacks>(
@@ -281,6 +294,7 @@ impl WasmSyncRuntime {
         host: &H,
         target: Box<OpenPersonalOrgRotation>,
         now_ms: u64,
+        allow_drain: bool,
         effects: &mut Vec<HostEffect>,
     ) -> bool {
         let spec =
@@ -294,19 +308,15 @@ impl WasmSyncRuntime {
                 include_all_members: false,
             }));
         let policy = spec.operation().policy();
-        if self.admit_foreground(policy, None, false, now_ms).is_err() {
-            return false;
-        }
-        let (start_effects, finished) = self.start_remote_tape(
+        let Some((start_effects, finished)) = self.start_background_exclusive_tape(
             host,
-            RemoteWorkflowStart {
-                spec: RemoteTapeSpec::OrgWorkflow(Box::new(spec)),
-                now_ms,
-                now_iso: format_epoch_ms_iso(now_ms),
-                claim_token_digest: None,
-            },
-            TapeSlot::Exclusive,
-        );
+            RemoteTapeSpec::OrgWorkflow(Box::new(spec)),
+            policy,
+            now_ms,
+            allow_drain,
+        ) else {
+            return false;
+        };
         let started = started_workflow_id(&start_effects).filter(|_| finished.is_none());
         effects.extend(start_effects);
         if let Some(workflow_id) = started {

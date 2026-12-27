@@ -22,7 +22,7 @@ use crate::tests_remote_pairing_fixtures::{
 use crate::tests_remote_unanswered_rotation::{Install, Request, pending};
 use crate::tests_wave8b_runtime::acknowledge_ws;
 
-const ORIGIN: &str = "https://api.tearleads.test";
+pub(super) const ORIGIN: &str = "https://api.tearleads.test";
 pub(super) const PERSONAL_ORG: &str = "org-personal";
 
 pub(super) fn two_devices() -> (RootKeys, MockAuthServer, Install, String) {
@@ -137,7 +137,7 @@ pub(super) fn held_epochs(install: &Install) -> usize {
         .len()
 }
 
-fn deliver_memberships(install: &mut Install, req_id: u64) -> Value {
+pub(super) fn deliver_memberships(install: &mut Install, req_id: u64) -> Value {
     deliver_json(
         &install.host,
         &mut install.state,
@@ -156,7 +156,7 @@ fn due_at_ms(state: &WasmEngineState) -> Option<u64> {
         .due_at_ms_for(Some(TEST_USER_ID), true)
 }
 
-fn reopen_with_org(
+pub(super) fn reopen_with_org(
     host: &crate::test_host::NativeCallbackHost,
     device_id: &str,
 ) -> WasmEngineState {

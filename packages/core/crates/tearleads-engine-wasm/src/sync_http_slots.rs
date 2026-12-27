@@ -12,9 +12,9 @@ use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 
 use crate::commands_remote_org::OrgWorkflowSpec;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::remote_operations::{ContainerOperation, OrgOperation};
-use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
+use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot};
 use crate::session_renewal::SessionStanding;
 use crate::sync_effects::PendingHttpOp;
 use crate::sync_memberships::load_org_pauses_from_storage;
@@ -273,6 +273,37 @@ impl WasmSyncRuntime {
             request,
         });
         Ok(())
+    }
+
+    /// Admits and starts a background exclusive remote tape.
+    ///
+    /// Opportunistic quiet callers (`allow_drain == false`) defer when another
+    /// request is in flight instead of taking an exclusive drain lease that
+    /// blocks `start_background_pass` from re-entering until the lease expires.
+    pub(crate) fn start_background_exclusive_tape<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        spec: RemoteTapeSpec,
+        policy: WorkflowExecutionPolicy,
+        now_ms: u64,
+        allow_drain: bool,
+    ) -> Option<(Vec<HostEffect>, Option<serde_json::Value>)> {
+        if !allow_drain && !self.admits(EXCLUSIVE_WORKFLOW, now_ms) {
+            return None;
+        }
+        if self.admit_foreground(policy, None, false, now_ms).is_err() {
+            return None;
+        }
+        Some(self.start_remote_tape(
+            host,
+            RemoteWorkflowStart {
+                spec,
+                now_ms,
+                now_iso: format_epoch_ms_iso(now_ms),
+                claim_token_digest: None,
+            },
+            TapeSlot::Exclusive,
+        ))
     }
 
     pub(crate) fn session_user_id(&self) -> Option<String> {
