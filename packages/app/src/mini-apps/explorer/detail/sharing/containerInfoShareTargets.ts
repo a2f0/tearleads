@@ -107,7 +107,6 @@ export function getContainerInfoShareableGroups(
 // Roster members a folder can be shared with directly or have their direct
 // access level updated: active and not the viewer.
 function getContainerInfoShareableUsers(
-  _remoteInfo: ExplorerContainerInfoRemoteInfo,
   directoryUsers: ReadonlyArray<OrganizationDirectoryUser>,
 ): OrganizationDirectoryUser[] {
   return directoryUsers.filter(
@@ -151,7 +150,6 @@ export function getShareableUserOptions(
     return [];
   }
   return getContainerInfoShareableUsers(
-    remoteInfo,
     readModelProjection.directory.users,
   ).map((user) => {
     const userIdLabel = compactId(user.userId);

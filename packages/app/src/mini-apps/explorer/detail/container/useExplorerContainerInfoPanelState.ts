@@ -17,7 +17,6 @@ import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay
 import {
   type ExplorerContainerInfoShareDraft,
   type ExplorerShareSubjectType,
-  useExplorerContainerInfoGrantEditAction,
   useExplorerContainerInfoShareDraftState,
 } from "../sharing/useContainerInfoShareDraft";
 import {
@@ -165,6 +164,7 @@ function usePanelShareSubmissions(params: {
 }) {
   const { draftState, infoState, isSubmitting, panelProps, setSubmitState } =
     params;
+  const { shareDraft } = draftState;
   const shareParams = {
     canShareContainer: panelProps.canShareContainer,
     containerId: panelProps.containerId,
@@ -177,15 +177,15 @@ function usePanelShareSubmissions(params: {
   };
   const handleShareWithGroup = useExplorerContainerInfoGroupShare({
     ...shareParams,
-    currentAccessLevel: draftState.selectedGroupAccessLevel,
-    draftShareAccessLevel: infoState.draftShareAccessLevel,
-    draftShareGroupId: infoState.draftShareGroupId,
+    currentAccessLevel: draftState.currentGroupAccessLevel,
+    draftShareAccessLevel: shareDraft.accessLevel,
+    draftShareGroupId: shareDraft.groupId,
     // Bind the label displayed for the chosen id at submit time so what the
     // user sees and what the SDK verifies never diverge.
-    draftShareGroupName: draftState.groupOptions.find(
-      (group) => group.id === infoState.draftShareGroupId,
+    draftShareGroupName: shareDraft.groupOptions.find(
+      (group) => group.id === shareDraft.groupId,
     )?.label,
-    onSuccess: draftState.clearGroupDraftOnSuccess,
+    onSuccess: draftState.clearAfterSubmit,
     shareWithGroup: panelProps.shareWithGroup,
   });
   const shareWithUser = useExplorerContainerInfoUserShare({
@@ -193,15 +193,15 @@ function usePanelShareSubmissions(params: {
     shareWithUser: panelProps.shareWithUser,
   });
   return useExplorerContainerInfoShareSubmit({
-    accessLevel: infoState.draftShareAccessLevel,
-    currentUserAccessLevel: draftState.selectedUserAccessLevel,
+    accessLevel: shareDraft.accessLevel,
+    currentUserAccessLevel: draftState.currentUserAccessLevel,
     handleShareWithGroup,
-    onUserShareSuccess: draftState.clearUserDraftOnSuccess,
+    onUserShareSuccess: draftState.clearAfterSubmit,
     peerUserId: panelProps.peerUserId,
     setPanelError: infoState.setPanelError,
     shareWithUser,
-    subjectType: draftState.userDraft.subjectType,
-    userId: draftState.userDraft.userId,
+    subjectType: shareDraft.subjectType,
+    userId: shareDraft.userId,
   });
 }
 
@@ -224,25 +224,14 @@ export function useExplorerContainerInfoPanelState(
   );
   const isSubmitting = submitState.status === "submitting";
   const draftState = useExplorerContainerInfoShareDraftState({
+    canShareContainer: params.canShareContainer,
     containerId,
-    draftShareAccessLevel: infoState.draftShareAccessLevel,
-    draftShareGroupId: infoState.draftShareGroupId,
+    isSubmitting,
     readModelProjection: params.readModelProjection,
+    readModelScope: params.readModelScope,
     remoteInfo: infoState.containerInfo?.remoteInfo,
     resolveUserLabel: params.resolveUserLabel,
-    setDraftShareAccessLevel: infoState.setDraftShareAccessLevel,
-    setDraftShareGroupId: infoState.setDraftShareGroupId,
-  });
-  const grantEdit = useExplorerContainerInfoGrantEditAction({
-    canShareContainer: params.canShareContainer,
-    groupOptions: draftState.groupOptions,
-    isSubmitting,
-    setDraftShareAccessLevel: infoState.setDraftShareAccessLevel,
-    setDraftShareGroupId: infoState.setDraftShareGroupId,
     setPanelError: infoState.setPanelError,
-    setSubjectType: draftState.userDraft.setSubjectType,
-    setUserId: draftState.userDraft.setUserId,
-    userOptions: draftState.userDraft.userOptions,
   });
   const submissions = usePanelShareSubmissions({
     draftState,
@@ -256,24 +245,6 @@ export function useExplorerContainerInfoPanelState(
     setActiveTab("general");
   }, [containerId]);
 
-  const shareDraft: ExplorerContainerInfoShareDraft = {
-    accessLevel: infoState.draftShareAccessLevel,
-    canChangeGrantPermission: grantEdit.canChangeGrantPermission,
-    groupId: infoState.draftShareGroupId,
-    groupOptions: draftState.groupOptions,
-    isUnchangedGrant: draftState.isUnchangedGrant,
-    isUpdatingGrant: draftState.isUpdatingGrant,
-    onChangeGrantPermission: grantEdit.handleStartChangePermission,
-    permissionSelectRef: grantEdit.permissionSelectRef,
-    setAccessLevel: infoState.setDraftShareAccessLevel,
-    setGroupId: draftState.selectGroupId,
-    setSubjectType: draftState.selectSubjectType,
-    setUserId: draftState.selectUserId,
-    subjectType: draftState.userDraft.subjectType,
-    userId: draftState.userDraft.userId,
-    userOptions: draftState.userDraft.userOptions,
-  };
-
   return {
     activeTab,
     containerInfo: infoState.containerInfo,
@@ -285,7 +256,7 @@ export function useExplorerContainerInfoPanelState(
     panelError: infoState.panelError,
     setActiveTab,
     setPanelError: infoState.setPanelError,
-    shareDraft,
+    shareDraft: draftState.shareDraft,
     submitState,
   };
 }

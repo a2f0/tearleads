@@ -8,16 +8,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
 import type { MiniAppSelectMenuOption } from "../../../../components/mini-app/controls/MiniAppSelectMenuState";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
-import {
-  DEFAULT_SHARE_ACCESS_LEVEL,
-  type ExplorerContainerInfoGrant,
-  useShareRecipientPick,
-} from "../container/explorerContainerInfoStateHelpers";
 import {
   canChangeGrantRowPermission,
   type ExplorerContainerInfoGrantRowItem,
@@ -25,9 +21,15 @@ import {
   getShareableGroupOptions,
   getShareableUserOptions,
 } from "./containerInfoShareTargets";
+import {
+  type ContainerInfoShareDraftState,
+  type ExplorerShareSubjectType,
+  INITIAL_SHARE_DRAFT_STATE,
+  resolveShareDraftView,
+  transitionShareDraft,
+} from "./shareDraftMachine";
 
-export type ExplorerShareSubjectType =
-  ExplorerContainerInfoGrant["subjectType"];
+export type { ExplorerShareSubjectType };
 
 /** The share / change-permission form's choices, handed down as one unit. */
 export interface ExplorerContainerInfoShareDraft {
@@ -50,192 +52,26 @@ export interface ExplorerContainerInfoShareDraft {
   userOptions: ReadonlyArray<MiniAppSelectMenuOption>;
 }
 
-// The recipient kind and user pick. No user is preselected, and a pick who
-// leaves the roster clears instead of falling to another member, so a user
-// share always names the person who was chosen.
-function useExplorerContainerInfoUserDraft(params: {
-  containerId: string;
+function useShareOptionSets(params: {
   readModelProjection: OrganizationDirectoryAndGroups | null | undefined;
   remoteInfo: ContainerInfo["remoteInfo"] | undefined;
   resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
 }) {
-  const [subjectType, setSubjectType] =
-    useState<ExplorerShareSubjectType>("group");
-  const userOptions = getShareableUserOptions(
-    params.remoteInfo,
-    params.readModelProjection,
-    params.resolveUserLabel,
+  const { readModelProjection, remoteInfo, resolveUserLabel } = params;
+  const memberGroupId = readModelProjection?.memberGroupId;
+  const groupOptions = useMemo(
+    () => getShareableGroupOptions(remoteInfo, memberGroupId),
+    [memberGroupId, remoteInfo],
   );
-  const [userId, setUserId] = useShareRecipientPick(
-    params.remoteInfo && params.readModelProjection
-      ? userOptions.map((option) => option.id)
-      : null,
+  const userOptions = useMemo(
+    () =>
+      getShareableUserOptions(
+        remoteInfo,
+        readModelProjection,
+        resolveUserLabel,
+      ),
+    [readModelProjection, remoteInfo, resolveUserLabel],
   );
-
-  useEffect(() => {
-    setSubjectType("group");
-    setUserId("");
-  }, [params.containerId, setUserId]);
-
-  return { setSubjectType, setUserId, subjectType, userId, userOptions };
-}
-
-function useRecipientPickHandlers(params: {
-  remoteInfo: ContainerInfo["remoteInfo"] | undefined;
-  selectedGroupDirectGrant: ExplorerContainerInfoGrant | undefined;
-  selectedUserDirectGrant: ExplorerContainerInfoGrant | undefined;
-  setDraftShareAccessLevel: (value: ContainerShareAccessLevel) => void;
-  setDraftShareGroupId: (value: string) => void;
-  setSubjectType: (value: ExplorerShareSubjectType) => void;
-  setUserId: (value: string) => void;
-}) {
-  const {
-    remoteInfo,
-    selectedGroupDirectGrant,
-    selectedUserDirectGrant,
-    setDraftShareAccessLevel,
-    setDraftShareGroupId,
-    setSubjectType,
-    setUserId,
-  } = params;
-
-  const syncExistingAccessLevel = useCallback(
-    (subjectType: ExplorerShareSubjectType, subjectId: string) => {
-      const existing =
-        remoteInfo && subjectId
-          ? findDirectContainerGrant(remoteInfo, subjectType, subjectId)
-          : undefined;
-      if (existing) setDraftShareAccessLevel(existing.accessLevel);
-    },
-    [remoteInfo, setDraftShareAccessLevel],
-  );
-  const selectGroupId = useCallback(
-    (groupId: string) => {
-      setDraftShareGroupId(groupId);
-      syncExistingAccessLevel("group", groupId);
-    },
-    [setDraftShareGroupId, syncExistingAccessLevel],
-  );
-  const selectUserId = useCallback(
-    (userId: string) => {
-      setUserId(userId);
-      syncExistingAccessLevel("user", userId);
-    },
-    [setUserId, syncExistingAccessLevel],
-  );
-  const selectSubjectType = useCallback(
-    (nextType: ExplorerShareSubjectType) => {
-      setSubjectType(nextType);
-      const existing =
-        nextType === "group"
-          ? selectedGroupDirectGrant
-          : selectedUserDirectGrant;
-      if (existing) setDraftShareAccessLevel(existing.accessLevel);
-    },
-    [
-      selectedGroupDirectGrant,
-      selectedUserDirectGrant,
-      setDraftShareAccessLevel,
-      setSubjectType,
-    ],
-  );
-  const clearGroupDraftOnSuccess = useCallback(() => {
-    setDraftShareGroupId("");
-    setDraftShareAccessLevel(DEFAULT_SHARE_ACCESS_LEVEL);
-  }, [setDraftShareAccessLevel, setDraftShareGroupId]);
-  const clearUserDraftOnSuccess = useCallback(() => {
-    setUserId("");
-    setDraftShareAccessLevel(DEFAULT_SHARE_ACCESS_LEVEL);
-  }, [setDraftShareAccessLevel, setUserId]);
-
-  return {
-    clearGroupDraftOnSuccess,
-    clearUserDraftOnSuccess,
-    selectGroupId,
-    selectSubjectType,
-    selectUserId,
-  };
-}
-
-export function useExplorerContainerInfoShareDraftState(params: {
-  containerId: string;
-  draftShareAccessLevel: ContainerShareAccessLevel;
-  draftShareGroupId: string;
-  readModelProjection: OrganizationDirectoryAndGroups | null | undefined;
-  remoteInfo: ContainerInfo["remoteInfo"] | undefined;
-  resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
-  setDraftShareAccessLevel: (value: ContainerShareAccessLevel) => void;
-  setDraftShareGroupId: (value: string) => void;
-}) {
-  const { draftShareAccessLevel, draftShareGroupId, remoteInfo } = params;
-  const groupOptions = getShareableGroupOptions(
-    remoteInfo,
-    params.readModelProjection?.memberGroupId,
-  );
-  const userDraft = useExplorerContainerInfoUserDraft({
-    containerId: params.containerId,
-    readModelProjection: params.readModelProjection,
-    remoteInfo,
-    resolveUserLabel: params.resolveUserLabel,
-  });
-  const selectedGroupDirectGrant =
-    remoteInfo && draftShareGroupId
-      ? findDirectContainerGrant(remoteInfo, "group", draftShareGroupId)
-      : undefined;
-  const selectedUserDirectGrant =
-    remoteInfo && userDraft.userId
-      ? findDirectContainerGrant(remoteInfo, "user", userDraft.userId)
-      : undefined;
-  const selectedDirectGrant =
-    userDraft.subjectType === "group"
-      ? selectedGroupDirectGrant
-      : selectedUserDirectGrant;
-  const handlers = useRecipientPickHandlers({
-    remoteInfo,
-    selectedGroupDirectGrant,
-    selectedUserDirectGrant,
-    setDraftShareAccessLevel: params.setDraftShareAccessLevel,
-    setDraftShareGroupId: params.setDraftShareGroupId,
-    setSubjectType: userDraft.setSubjectType,
-    setUserId: userDraft.setUserId,
-  });
-
-  return {
-    ...handlers,
-    groupOptions,
-    isUnchangedGrant:
-      selectedDirectGrant?.accessLevel === draftShareAccessLevel,
-    isUpdatingGrant: selectedDirectGrant !== undefined,
-    selectedGroupAccessLevel: selectedGroupDirectGrant?.accessLevel,
-    selectedUserAccessLevel: selectedUserDirectGrant?.accessLevel,
-    userDraft,
-  };
-}
-
-export function useExplorerContainerInfoGrantEditAction(params: {
-  canShareContainer: boolean;
-  groupOptions: ReadonlyArray<MiniAppSelectMenuOption>;
-  isSubmitting: boolean;
-  setDraftShareAccessLevel: (value: ContainerShareAccessLevel) => void;
-  setDraftShareGroupId: (value: string) => void;
-  setPanelError: (error: string | null) => void;
-  setSubjectType: (value: ExplorerShareSubjectType) => void;
-  setUserId: (value: string) => void;
-  userOptions: ReadonlyArray<MiniAppSelectMenuOption>;
-}) {
-  const {
-    canShareContainer,
-    groupOptions,
-    isSubmitting,
-    setDraftShareAccessLevel,
-    setDraftShareGroupId,
-    setPanelError,
-    setSubjectType,
-    setUserId,
-    userOptions,
-  } = params;
-  const permissionSelectRef = useRef<HTMLButtonElement | null>(null);
-  const [permissionFocusNonce, setPermissionFocusNonce] = useState(0);
   const shareableGroupIds = useMemo(
     () => new Set(groupOptions.map((option) => option.id)),
     [groupOptions],
@@ -243,6 +79,139 @@ export function useExplorerContainerInfoGrantEditAction(params: {
   const shareableUserIds = useMemo(
     () => new Set(userOptions.map((option) => option.id)),
     [userOptions],
+  );
+  return { groupOptions, shareableGroupIds, shareableUserIds, userOptions };
+}
+
+function isPickedRecipientShareable(params: {
+  draftState: ContainerInfoShareDraftState;
+  readModelProjection: OrganizationDirectoryAndGroups | null | undefined;
+  remoteInfo: ContainerInfo["remoteInfo"] | undefined;
+  shareableGroupIds: ReadonlySet<string>;
+  shareableUserIds: ReadonlySet<string>;
+}): boolean | null {
+  const { draftState, readModelProjection, remoteInfo } = params;
+  if (draftState.status === "empty" || !remoteInfo) {
+    return null;
+  }
+  if (draftState.subjectType === "group") {
+    return params.shareableGroupIds.has(draftState.recipientId);
+  }
+  return readModelProjection
+    ? params.shareableUserIds.has(draftState.recipientId)
+    : null;
+}
+
+function useReconciledShareDraft(params: {
+  containerId: string;
+  readModelProjection: OrganizationDirectoryAndGroups | null | undefined;
+  readModelScope: object | null | undefined;
+  remoteInfo: ContainerInfo["remoteInfo"] | undefined;
+  shareableGroupIds: ReadonlySet<string>;
+  shareableUserIds: ReadonlySet<string>;
+}) {
+  const { containerId, readModelScope, remoteInfo } = params;
+  const [draftState, dispatch] = useReducer(
+    transitionShareDraft,
+    INITIAL_SHARE_DRAFT_STATE,
+  );
+  const resetKeyRef = useRef({ containerId, readModelScope });
+  if (
+    resetKeyRef.current.containerId !== containerId ||
+    resetKeyRef.current.readModelScope !== readModelScope
+  ) {
+    resetKeyRef.current = { containerId, readModelScope };
+    if (draftState !== INITIAL_SHARE_DRAFT_STATE) {
+      dispatch({ type: "reset" });
+    }
+  }
+
+  const liveDirectGrantLevel =
+    draftState.status !== "empty" && remoteInfo
+      ? findDirectContainerGrant(
+          remoteInfo,
+          draftState.subjectType,
+          draftState.recipientId,
+        )?.accessLevel
+      : undefined;
+  const reconcileEvent = {
+    directGrantLevel: liveDirectGrantLevel,
+    isRecipientShareable: isPickedRecipientShareable({
+      draftState,
+      readModelProjection: params.readModelProjection,
+      remoteInfo,
+      shareableGroupIds: params.shareableGroupIds,
+      shareableUserIds: params.shareableUserIds,
+    }),
+    type: "reconcile",
+  } as const;
+  const effectiveState: ContainerInfoShareDraftState = transitionShareDraft(
+    draftState,
+    reconcileEvent,
+  );
+  if (effectiveState !== draftState) {
+    dispatch(reconcileEvent);
+  }
+  return { dispatch, effectiveState, liveDirectGrantLevel };
+}
+
+function useShareDraftActions(params: {
+  canShareContainer: boolean;
+  dispatch: (event: Parameters<typeof transitionShareDraft>[1]) => void;
+  isSubmitting: boolean;
+  remoteInfo: ContainerInfo["remoteInfo"] | undefined;
+  setPanelError: (error: string | null) => void;
+  setPermissionFocusNonce: (updater: (nonce: number) => number) => void;
+  shareableGroupIds: ReadonlySet<string>;
+  shareableUserIds: ReadonlySet<string>;
+}) {
+  const {
+    canShareContainer,
+    dispatch,
+    isSubmitting,
+    remoteInfo,
+    setPanelError,
+    setPermissionFocusNonce,
+    shareableGroupIds,
+    shareableUserIds,
+  } = params;
+  const pickRecipient = useCallback(
+    (subjectType: ExplorerShareSubjectType, recipientId: string) => {
+      const hasDirectGrant = Boolean(
+        remoteInfo &&
+          recipientId &&
+          findDirectContainerGrant(remoteInfo, subjectType, recipientId),
+      );
+      dispatch({
+        hasDirectGrant,
+        recipientId,
+        subjectType,
+        type: "pickRecipient",
+      });
+    },
+    [dispatch, remoteInfo],
+  );
+  const setGroupId = useCallback(
+    (recipientId: string) => pickRecipient("group", recipientId),
+    [pickRecipient],
+  );
+  const setUserId = useCallback(
+    (recipientId: string) => pickRecipient("user", recipientId),
+    [pickRecipient],
+  );
+  const setSubjectType = useCallback(
+    (subjectType: ExplorerShareSubjectType) =>
+      dispatch({ subjectType, type: "setSubjectType" }),
+    [dispatch],
+  );
+  const setAccessLevel = useCallback(
+    (accessLevel: ContainerShareAccessLevel) =>
+      dispatch({ accessLevel, type: "setAccessLevel" }),
+    [dispatch],
+  );
+  const clearAfterSubmit = useCallback(
+    () => dispatch({ type: "clearAfterSubmit" }),
+    [dispatch],
   );
   const canChangeGrantPermission = useCallback(
     (grant: ExplorerContainerInfoGrantRowItem) =>
@@ -255,26 +224,53 @@ export function useExplorerContainerInfoGrantEditAction(params: {
       }),
     [canShareContainer, isSubmitting, shareableGroupIds, shareableUserIds],
   );
-  const handleStartChangePermission = useCallback(
+  const onChangeGrantPermission = useCallback(
     (grant: ExplorerContainerInfoGrantRowItem) => {
       setPanelError(null);
-      setSubjectType(grant.subjectType);
-      if (grant.subjectType === "group") {
-        setDraftShareGroupId(grant.subjectId);
-      } else {
-        setUserId(grant.subjectId);
-      }
-      setDraftShareAccessLevel(grant.accessLevel);
+      dispatch({
+        recipientId: grant.subjectId,
+        subjectType: grant.subjectType,
+        type: "startEditGrant",
+      });
       setPermissionFocusNonce((nonce) => nonce + 1);
     },
-    [
-      setDraftShareAccessLevel,
-      setDraftShareGroupId,
-      setPanelError,
-      setSubjectType,
-      setUserId,
-    ],
+    [dispatch, setPanelError, setPermissionFocusNonce],
   );
+
+  return {
+    canChangeGrantPermission,
+    clearAfterSubmit,
+    onChangeGrantPermission,
+    setAccessLevel,
+    setGroupId,
+    setSubjectType,
+    setUserId,
+  };
+}
+
+export function useExplorerContainerInfoShareDraftState(params: {
+  canShareContainer: boolean;
+  containerId: string;
+  isSubmitting: boolean;
+  readModelProjection: OrganizationDirectoryAndGroups | null | undefined;
+  readModelScope: object | null | undefined;
+  remoteInfo: ContainerInfo["remoteInfo"] | undefined;
+  resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
+  setPanelError: (error: string | null) => void;
+}) {
+  const { groupOptions, shareableGroupIds, shareableUserIds, userOptions } =
+    useShareOptionSets(params);
+  const { dispatch, effectiveState, liveDirectGrantLevel } =
+    useReconciledShareDraft({
+      containerId: params.containerId,
+      readModelProjection: params.readModelProjection,
+      readModelScope: params.readModelScope,
+      remoteInfo: params.remoteInfo,
+      shareableGroupIds,
+      shareableUserIds,
+    });
+  const permissionSelectRef = useRef<HTMLButtonElement | null>(null);
+  const [permissionFocusNonce, setPermissionFocusNonce] = useState(0);
 
   useEffect(() => {
     if (permissionFocusNonce > 0) {
@@ -282,9 +278,40 @@ export function useExplorerContainerInfoGrantEditAction(params: {
     }
   }, [permissionFocusNonce]);
 
-  return {
-    canChangeGrantPermission,
-    handleStartChangePermission,
+  const actions = useShareDraftActions({
+    canShareContainer: params.canShareContainer,
+    dispatch,
+    isSubmitting: params.isSubmitting,
+    remoteInfo: params.remoteInfo,
+    setPanelError: params.setPanelError,
+    setPermissionFocusNonce,
+    shareableGroupIds,
+    shareableUserIds,
+  });
+
+  const view = resolveShareDraftView(effectiveState, liveDirectGrantLevel);
+  const shareDraft: ExplorerContainerInfoShareDraft = {
+    accessLevel: view.accessLevel,
+    canChangeGrantPermission: actions.canChangeGrantPermission,
+    groupId: view.groupId,
+    groupOptions,
+    isUnchangedGrant: view.isUnchangedGrant,
+    isUpdatingGrant: view.isUpdatingGrant,
+    onChangeGrantPermission: actions.onChangeGrantPermission,
     permissionSelectRef,
+    setAccessLevel: actions.setAccessLevel,
+    setGroupId: actions.setGroupId,
+    setSubjectType: actions.setSubjectType,
+    setUserId: actions.setUserId,
+    subjectType: view.subjectType,
+    userId: view.userId,
+    userOptions,
+  };
+
+  return {
+    clearAfterSubmit: actions.clearAfterSubmit,
+    currentGroupAccessLevel: view.currentGroupAccessLevel,
+    currentUserAccessLevel: view.currentUserAccessLevel,
+    shareDraft,
   };
 }

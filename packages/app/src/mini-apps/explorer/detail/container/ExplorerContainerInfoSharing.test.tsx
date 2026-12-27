@@ -299,16 +299,14 @@ describe("the Sharing tab, while it stays open", () => {
       return answer();
     },
   );
-  type PanelChange = {
-    containerId?: string;
-    online?: boolean;
-    readModelProjection?: typeof READ_MODEL_WITH_GROUPS;
-  };
-  const panel = (change: PanelChange = {}) => ({
+  const panel = (change: { containerId?: string; online?: boolean } = {}) => ({
     ...element,
     props: { ...element.props, readModelRevision: 1, ...change },
   });
-  const show = async (view: ReturnType<typeof render>, change: PanelChange) => {
+  const show = async (
+    view: ReturnType<typeof render>,
+    change: Parameters<typeof panel>[0],
+  ) => {
     view.rerender(panel(change));
     await pass(0);
   };
@@ -373,7 +371,7 @@ describe("the Sharing tab, while it stays open", () => {
     expect(rows(view)).toEqual([]);
   });
 
-  test("a chosen user and permission stay across remote changes until matched", async () => {
+  test("a chosen user and permission stay, until that user has access", async () => {
     serverHas(grant("user-erin", "read"));
     const view = await openSharing();
     pickOption(view, "Share with", "User");
@@ -385,18 +383,11 @@ describe("the Sharing tab, while it stays open", () => {
     expect(picked(view, "User")).toContain("Bob");
     expect(picked(view, "Permission")).toBe("admin");
 
-    const updateButton = () =>
-      view.getByRole("button", { name: "Update Permission" });
     await pass(CONTAINER_INFO_REST_MS);
-    serverHas(grant("user-bob", "write"), grant("user-carol"));
+    serverHas(grant("user-bob"), grant("user-carol"));
     await reportChange();
-    expect(picked(view, "User")).toContain("Bob");
-    expect(updateButton().hasAttribute("disabled")).toBe(false);
-
-    await pass(CONTAINER_INFO_REST_MS);
-    serverHas(grant("user-bob", "admin"), grant("user-carol"));
-    await reportChange();
-    expect(updateButton().hasAttribute("disabled")).toBe(true);
+    expect(picked(view, "User")).toBe("Choose a user");
+    expect(picked(view, "Permission")).toBe("admin");
   });
 
   test("no group is the target before anyone chose it", async () => {
@@ -410,32 +401,43 @@ describe("the Sharing tab, while it stays open", () => {
     expect(shareIsOff(view)).toBe(false);
   });
 
-  test("a chosen group stays pickable for updates and clears if removed", async () => {
+  test("a chosen group never turns into another one", async () => {
     serverHas();
     const view = await openSharing();
     pickOption(view, "Group", "Editors");
-    serverHas(grant("group-Admins"), grant("group-Editors", "write"));
+
+    serverHas(grant("group-Admins"));
     await reportChange();
     expect(picked(view, "Group")).toBe("Editors");
-    expect(openMenuOptions(view, "Group")).toHaveLength(3);
-    expect(
-      view
-        .getByRole("button", { name: "Update Permission" })
-        .hasAttribute("disabled"),
-    ).toBe(true);
 
-    const withoutEditors = {
-      ...READ_MODEL_WITH_GROUPS,
-      groups: READ_MODEL_WITH_GROUPS.groups.filter(
-        ({ groupId }) => groupId !== "group-Editors",
-      ),
-    };
-    for (const projection of [withoutEditors, READ_MODEL_WITH_GROUPS]) {
-      await show(view, { readModelProjection: projection });
-      expect(picked(view, "Group")).toBe("Choose a group");
-      expect(shareIsOff(view)).toBe(true);
-    }
+    await pass(CONTAINER_INFO_REST_MS);
+    serverHas(grant("group-Admins"), grant("group-Editors"));
+    await reportChange();
+    expect(picked(view, "Group")).toBe("Choose a group");
+    expect(openMenuOptions(view, "Group")).toHaveLength(3);
+    expect(shareIsOff(view)).toBe(true);
   });
+
+  for (const [field, label, granted] of [
+    ["Group", "Editors", grant("group-Editors")],
+    ["User", "Bob", grant("user-bob")],
+  ] as const) {
+    test(`a chosen ${field.toLowerCase()} that got access and lost it is not chosen again`, async () => {
+      serverHas();
+      const view = await openSharing();
+      pickOption(view, "Share with", field);
+      pickOption(view, field, label);
+      serverHas(granted);
+      await reportChange();
+      expect(rows(view)).toHaveLength(1);
+      await pass(CONTAINER_INFO_REST_MS);
+      serverHas();
+      await reportChange();
+      expect(rows(view)).toEqual([]);
+      expect(picked(view, field)).toBe(`Choose a ${field.toLowerCase()}`);
+      expect(shareIsOff(view)).toBe(true);
+    });
+  }
 
   test("a reload that fails keeps the rows, and is tried again", async () => {
     serverHas(grant("user-carol"));
