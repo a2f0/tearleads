@@ -7,7 +7,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 #[path = "document_link_set_attachments.rs"]
 pub(super) mod attachments;
 #[path = "document_link_set_submit.rs"]
-mod submit;
+pub(in crate::sync) mod submit;
 
 use self::attachments::LinkedAttachments;
 use self::submit::{

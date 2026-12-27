@@ -186,11 +186,14 @@ impl WasmSyncRuntime {
         match outcome {
             RemoteStepOutcome::Yield(request) => {
                 let mut storage = HostStoragePort::new(host);
+                let cfg = self.engine.config();
                 if let Err(err) = record_pre_post_intent_markers(
                     &mut storage,
-                    &self.engine.config().app_kind,
+                    &cfg.api_origin,
+                    &cfg.app_kind,
                     &op.work,
                     &request,
+                    &op.now_iso,
                 ) {
                     self.fail_intent_replay(&op, host.now_ms(), &err, effects);
                     return LaneStartOutcome::Settled;

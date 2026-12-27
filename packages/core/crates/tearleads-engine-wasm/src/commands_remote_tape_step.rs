@@ -26,9 +26,8 @@ use crate::remote_operations::incident_operation;
 use crate::remote_secrets::{RemoteResultMeta, apply_held_citations_delta};
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
-    RemoteWorkflowOpState, TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload,
-    http_request_digest, is_mutating_http_request, outlives_the_run, push_invalidation_effect,
-    run_in_remote_savepoint,
+    TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload, http_request_digest,
+    is_mutating_http_request, outlives_the_run, push_invalidation_effect, run_in_remote_savepoint,
 };
 use crate::sync_effects::{StepHttpPort, TapePhase};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -105,13 +104,7 @@ impl WasmSyncRuntime {
                 st.request_id = self.driver.alloc_request_id();
                 st.pending_request_digest = http_request_digest(&next_request);
                 st.pending_request_mutating = is_mutating_http_request(&next_request);
-                self.schedule_tape_http(
-                    host,
-                    RemoteWorkflowOpState::Tape(Box::new(st)),
-                    next_request,
-                    effects,
-                );
-                None
+                self.schedule_tape_http(host, Box::new(st), next_request, effects)
             }
             RemoteStepOutcome::Diverged {
                 message,

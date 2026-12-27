@@ -354,8 +354,10 @@ fn parse_link_set_document_id(url: &str) -> Option<&str> {
 /// or `/unlink` with a newly signed rotating bundle leaves the device.
 pub(crate) fn record_link_set_pending_pin_if_posting_request<S: StoragePort + ?Sized>(
     storage: &mut S,
+    api_origin: &str,
     app_kind: &str,
     req: &HttpRequest,
+    now_iso: &str,
 ) -> Result<(), SyncError> {
     if !matches!(req.method, HttpMethod::Post) || req.body.is_empty() {
         return Ok(());
@@ -374,9 +376,11 @@ pub(crate) fn record_link_set_pending_pin_if_posting_request<S: StoragePort + ?S
     };
     tearleads_engine::sync::step_projection_checkpoints::record_link_set_pending_pin_for_document(
         storage,
+        api_origin,
         app_kind,
         document_id,
         bundle,
+        now_iso,
     )
 }
 
@@ -405,12 +409,14 @@ pub(crate) fn record_create_target_if_posting_document<S: StoragePort + ?Sized>(
 
 pub(crate) fn record_pre_post_intent_markers<S: StoragePort + ?Sized>(
     storage: &mut S,
+    api_origin: &str,
     app_kind: &str,
     work: &ReplayWorkItem,
     req: &HttpRequest,
+    now_iso: &str,
 ) -> Result<(), SyncError> {
     record_create_target_if_posting_document(storage, app_kind, work, req)?;
-    record_link_set_pending_pin_if_posting_request(storage, app_kind, req)
+    record_link_set_pending_pin_if_posting_request(storage, api_origin, app_kind, req, now_iso)
 }
 
 /// Persists keying incidents after a rolled-back `run_in_remote_savepoint`.
@@ -464,3 +470,7 @@ pub(crate) fn record_intent_keying_incident<S: StoragePort + ?Sized>(
         storage, api_origin, operation, obj_kind, obj_id, err, now_iso,
     );
 }
+
+#[cfg(test)]
+#[path = "sync_intent_pin_tests.rs"]
+mod pin_tests;

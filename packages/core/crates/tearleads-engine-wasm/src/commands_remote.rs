@@ -316,7 +316,7 @@ impl WasmSyncRuntime {
         match self.run_workflow_step(host, &mut run) {
             RemoteStepOutcome::Yield(request) => {
                 let workflow_id = self.driver.alloc_request_id();
-                let op = RemoteWorkflowOpState::Tape(Box::new(TapeWorkflowOpState {
+                let st = Box::new(TapeWorkflowOpState {
                     slot,
                     workflow_id,
                     request_id: workflow_id,
@@ -325,9 +325,9 @@ impl WasmSyncRuntime {
                     pending_request_digest: http_request_digest(&request),
                     pending_request_mutating: is_mutating_http_request(&request),
                     run,
-                }));
-                self.schedule_tape_http(host, op, request, &mut effects);
-                (effects, None)
+                });
+                let aborted = self.schedule_tape_http(host, st, request, &mut effects);
+                (effects, aborted)
             }
             RemoteStepOutcome::Diverged {
                 message,
@@ -367,17 +367,32 @@ impl WasmSyncRuntime {
     pub(crate) fn schedule_tape_http<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        op: RemoteWorkflowOpState,
+        st: Box<TapeWorkflowOpState>,
         request: HttpRequest,
         effects: &mut Vec<HostEffect>,
-    ) {
+    ) -> Option<Value> {
         let mut storage = HostStoragePort::new(host);
-        let _ = crate::sync_intent_eligible::record_link_set_pending_pin_if_posting_request(
-            &mut storage,
-            &self.engine.config().app_kind,
-            &request,
-        );
-        self.schedule_remote_http(op, request, effects);
+        let cfg = self.engine.config();
+        if let Err(err) =
+            crate::sync_intent_eligible::record_link_set_pending_pin_if_posting_request(
+                &mut storage,
+                &cfg.api_origin,
+                &cfg.app_kind,
+                &request,
+                &st.run.now_iso,
+            )
+        {
+            crate::commands_remote_rotation_marker::clean_up_unfinished_run(host, &st.run, effects);
+            let may_have_committed = st
+                .run
+                .completed
+                .iter()
+                .any(crate::remote_tape::RecordedHttpStep::server_may_have_committed);
+            let payload = crate::remote_tape::encode_sync_error_payload(&err, may_have_committed);
+            return Some(self.finish_tape_workflow(host, &st, false, payload, &[], effects));
+        }
+        self.schedule_remote_http(RemoteWorkflowOpState::Tape(st), request, effects);
+        None
     }
 
     pub(crate) fn schedule_remote_http(

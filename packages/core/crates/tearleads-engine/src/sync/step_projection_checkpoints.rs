@@ -13,6 +13,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::containers::container_roles::confirm_signed_container;
+pub use super::document_link_set::submit::record_link_set_pending_pin_for_document;
 use super::document_stale_heal_support::req_field;
 use super::mutations::projection_signers::Signatures;
 use super::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
@@ -23,9 +24,7 @@ use super::served_organization::{
     hold_to_known_organization, hold_to_known_organization_for, incident_subject,
     settle_false_records,
 };
-pub use super::step_doc_pull_dek::key_pin::{
-    record_content_key_epoch_pin_conflict_incident, record_link_set_pending_pin_for_document,
-};
+pub use super::step_doc_pull_dek::key_pin::record_content_key_epoch_pin_conflict_incident;
 use super::step_projection::ProjectionTarget;
 use super::{SyncError, WriterKeyMap};
 use lineage::advance_checked_checkpoint;

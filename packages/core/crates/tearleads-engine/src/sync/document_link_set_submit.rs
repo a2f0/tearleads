@@ -18,8 +18,9 @@ use crate::sync::mutations::author::{
 use crate::sync::step_doc_pull_dek::key_pin::{
     assert_push_bundle_matches_pin, audit_pinned_content_key_rewind,
     cached_projection_needs_live_pin_check, persist_content_key_bundle_if_newer,
-    persist_healed_content_key_bundle, reconcile_pending_self_authored_bundle,
-    record_pending_self_authored_bundle,
+    persist_healed_content_key_bundle, read_bundle_epoch_u32,
+    reconcile_pending_self_authored_bundle, record_pending_marker_inner,
+    record_pending_self_authored_bundle, record_rewind_evidence,
 };
 use crate::sync::step_recipient_refresh::MutationPorts;
 
@@ -177,6 +178,51 @@ fn find_link_set_doc_bundle<'a, S: StoragePort + ?Sized>(
         return Ok(None);
     };
     Ok(Some((doc.local_id, bundle)))
+}
+
+/// Durably marks an outgoing rotating link-set bundle as pending self-authored
+/// by server `document_id` outside rolled-back replay savepoints, and records
+/// `document.content_key_rewind` when the rotation heals a rewound epoch.
+///
+/// # Errors
+/// Returns [`SyncError`] if SQLite lookup or update fails.
+pub fn record_link_set_pending_pin_for_document<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    app_kind: &str,
+    document_id: &str,
+    bundle: &Value,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let Some(doc) = find_document_by_server_id(storage, app_kind, document_id)? else {
+        return Ok(());
+    };
+    if let Some((pinned_epoch, is_first_for_epoch)) =
+        record_pending_marker_inner(storage, app_kind, &doc.local_id, bundle)?
+        && is_first_for_epoch
+        && let Some(server_epoch) = read_bundle_epoch_u32(bundle)
+            .and_then(|ep| ep.checked_sub(1))
+            .filter(|&ep| ep >= 1)
+    {
+        let org_id = bundle
+            .pointer("/signedBundle/organizationId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let prev_comm = bundle
+            .pointer("/predecessorBridge/previousContentKeyCommitment")
+            .and_then(Value::as_str);
+        record_rewind_evidence(
+            storage,
+            api_origin,
+            document_id,
+            org_id,
+            pinned_epoch,
+            server_epoch,
+            prev_comm,
+            now_iso,
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn record_link_set_pending_pin<S: StoragePort + ?Sized>(

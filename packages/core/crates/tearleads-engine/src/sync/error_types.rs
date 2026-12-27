@@ -187,7 +187,11 @@ pub struct ContentKeyEpochPinConflictError {
     pub pinned_commitment: String,
     /// Conflicting hex commitment served by the server for `epoch`.
     pub server_commitment: String,
-    /// Whether the rich `document.content_key_epoch` incident was already written
-    /// to SQLite at refusal time (`false` if the write failed or will be rolled back).
+    /// Whether `assert_push_bundle_matches_pin` succeeded in writing the rich
+    /// `document.content_key_epoch` incident to the storage handle it received.
+    /// Callers running inside a savepoint that rolls back on `Err` must use
+    /// `record_rolled_back_keying_incident` (or
+    /// `record_content_key_epoch_pin_conflict_incident`) after rollback rather
+    /// than `record_keying_security_incident`.
     pub incident_recorded: bool,
 }

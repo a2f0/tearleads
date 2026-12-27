@@ -82,9 +82,9 @@ test("a writer recovers without self-lockout when a post-restore unlink commits 
   expect(await readText(freshAlice, world.documentRef(document))).toBe(
     finalText,
   );
-  const codes = incidentCodes(afterCrash);
-  expect(codes).not.toContain("key_epoch_reuse document.content_key_epoch");
-  expect(codes).not.toContain("key_epoch_reuse document.sync");
+  expect(incidentCodes(afterCrash)).toEqual([
+    "rollback document.content_key_rewind",
+  ]);
   expect(incidentCodes(freshAlice)).toEqual([]);
 }, 120_000);
 
