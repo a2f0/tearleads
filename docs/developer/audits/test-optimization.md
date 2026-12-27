@@ -172,7 +172,7 @@ Some of that cost is deliberate:
   three Bun shards, the app suite in two, and the bob-and-alice suite in four,
   so no job carries a whole long suite. (The Bun CLI ran in five shards before
   moving to native Rust in `tearleads-cli`, and the client SDK in two until its
-  shrank; see
+  suite shrank; see
   [balancing shards](#balance-shards-by-measured-time).) The old Bun
   CLI suite (33 files, about 15-19 minutes serially on CI) used to run inside
   `Build and test` and was the whole critical path of that job. Its shards ran
@@ -303,10 +303,10 @@ to six shards, `Test (bob-and-alice 1/3)` held the critical path at 5.2 to
 `2/3` and `3/3`). Moving bob-and-alice to four shards with the refreshed table
 brings its 2,662 s of cases to 634–706 s per shard.
 
-The 32 `DualPaneProvider` files of the app took 290 s, the slowest 38 s. The cut
-put 12 of them in the middle shard and 20 in the last one. Nine of those files,
-the slowest among them, are gone since: cheaper tests of the engine, the SDK, and
-the app check the same rules.
+The 32 `DualPaneProvider` files of the app took 290 s, the slowest 38 s. Under
+the earlier three-shard layout, the cut put 12 of them in the middle shard and
+20 in the last one. Nine of those files, the slowest among them, are gone since:
+cheaper tests of the engine, the SDK, and the app check the same rules.
 
 The client SDK suite runs whole. Its 166 files sum to 23 s of cases. When it had
 94 files and 9 s, it was still cut in two, and in two nightly runs each of its
