@@ -23,10 +23,12 @@ import {
 } from "./containerInfoShareTargets";
 import {
   type ContainerInfoShareDraftState,
+  createInitialScopedShareDraft,
   type ExplorerShareSubjectType,
-  INITIAL_SHARE_DRAFT_STATE,
   resolveShareDraftView,
-  transitionShareDraft,
+  type ScopedShareDraftEvent,
+  sameShareDraftScopeKey,
+  transitionScopedShareDraft,
 } from "./shareDraftMachine";
 
 export type { ExplorerShareSubjectType };
@@ -58,10 +60,9 @@ function useShareOptionSets(params: {
   resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
 }) {
   const { readModelProjection, remoteInfo, resolveUserLabel } = params;
-  const memberGroupId = readModelProjection?.memberGroupId;
   const groupOptions = useMemo(
-    () => getShareableGroupOptions(remoteInfo, memberGroupId),
-    [memberGroupId, remoteInfo],
+    () => getShareableGroupOptions(remoteInfo),
+    [remoteInfo],
   );
   const userOptions = useMemo(
     () =>
@@ -111,33 +112,34 @@ function useReconciledShareDraft(params: {
   shareableUserIds: ReadonlySet<string>;
 }) {
   const { containerId, readModelScope, remoteInfo } = params;
-  const [draftState, dispatch] = useReducer(
-    transitionShareDraft,
-    INITIAL_SHARE_DRAFT_STATE,
+  const currentKey = { containerId, readModelScope };
+  const [scoped, dispatch] = useReducer(
+    transitionScopedShareDraft,
+    currentKey,
+    createInitialScopedShareDraft,
   );
-  const resetKeyRef = useRef({ containerId, readModelScope });
-  if (
-    resetKeyRef.current.containerId !== containerId ||
-    resetKeyRef.current.readModelScope !== readModelScope
-  ) {
-    resetKeyRef.current = { containerId, readModelScope };
-    if (draftState !== INITIAL_SHARE_DRAFT_STATE) {
-      dispatch({ type: "reset" });
-    }
+  // Keep the reset key inside reducer state (never a render-mutated ref) so a
+  // discarded concurrent render cannot swallow a folder or scope reset.
+  const scopeChanged = !sameShareDraftScopeKey(scoped.key, currentKey);
+  const activeScoped = scopeChanged
+    ? transitionScopedShareDraft(scoped, { key: currentKey, type: "syncScope" })
+    : scoped;
+  if (scopeChanged) {
+    dispatch({ key: currentKey, type: "syncScope" });
   }
 
   const liveDirectGrantLevel =
-    draftState.status !== "empty" && remoteInfo
+    activeScoped.draft.status !== "empty" && remoteInfo
       ? findDirectContainerGrant(
           remoteInfo,
-          draftState.subjectType,
-          draftState.recipientId,
+          activeScoped.draft.subjectType,
+          activeScoped.draft.recipientId,
         )?.accessLevel
       : undefined;
   const reconcileEvent = {
     directGrantLevel: liveDirectGrantLevel,
     isRecipientShareable: isPickedRecipientShareable({
-      draftState,
+      draftState: activeScoped.draft,
       readModelProjection: params.readModelProjection,
       remoteInfo,
       shareableGroupIds: params.shareableGroupIds,
@@ -145,19 +147,16 @@ function useReconciledShareDraft(params: {
     }),
     type: "reconcile",
   } as const;
-  const effectiveState: ContainerInfoShareDraftState = transitionShareDraft(
-    draftState,
-    reconcileEvent,
-  );
-  if (effectiveState !== draftState) {
+  const reconciled = transitionScopedShareDraft(activeScoped, reconcileEvent);
+  if (reconciled !== activeScoped) {
     dispatch(reconcileEvent);
   }
-  return { dispatch, effectiveState, liveDirectGrantLevel };
+  return { dispatch, effectiveState: reconciled.draft, liveDirectGrantLevel };
 }
 
 function useShareDraftActions(params: {
   canShareContainer: boolean;
-  dispatch: (event: Parameters<typeof transitionShareDraft>[1]) => void;
+  dispatch: (event: ScopedShareDraftEvent) => void;
   isSubmitting: boolean;
   remoteInfo: ContainerInfo["remoteInfo"] | undefined;
   setPanelError: (error: string | null) => void;

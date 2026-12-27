@@ -44,8 +44,8 @@ import {
   CONTAINER_INFO_REST_MS,
 } from "../../../../stores/explorer/containerInfoRefreshMachine";
 import { EXPLORER_LABELS } from "../../labels";
-import { useExplorerContainerInfoUserShare } from "./ExplorerContainerInfoState";
-import type { ExplorerContainerInfoGrant } from "./explorerContainerInfoStateHelpers";
+import { useExplorerContainerInfoUserShare } from "../sharing/containerInfoShareActions";
+import type { ExplorerContainerInfoGrant } from "../sharing/containerInfoShareTargets";
 
 afterEach(() => cleanup());
 

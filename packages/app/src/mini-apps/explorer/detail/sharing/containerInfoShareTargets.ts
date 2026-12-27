@@ -10,9 +10,11 @@ import { EXPLORER_LABELS } from "../../labels";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { compactId } from "../compactId";
 
+export const DEFAULT_SHARE_ACCESS_LEVEL: ContainerShareAccessLevel = "write";
+
 type ExplorerContainerInfoRemoteInfo = NonNullable<ContainerInfo["remoteInfo"]>;
 
-type ExplorerContainerInfoDirectGrant =
+export type ExplorerContainerInfoGrant =
   ExplorerContainerInfoRemoteInfo["grants"][number];
 
 export type ExplorerContainerInfoGrantRowItem =
@@ -42,9 +44,9 @@ function isRootContainerRemoteInfo(
 
 export function findDirectContainerGrant(
   remoteInfo: ExplorerContainerInfoRemoteInfo,
-  subjectType: ExplorerContainerInfoDirectGrant["subjectType"],
+  subjectType: ExplorerContainerInfoGrant["subjectType"],
   subjectId: string,
-): ExplorerContainerInfoDirectGrant | undefined {
+): ExplorerContainerInfoGrant | undefined {
   return remoteInfo.grants.find(
     (grant) =>
       grant.subjectType === subjectType && grant.subjectId === subjectId,
@@ -52,30 +54,23 @@ export function findDirectContainerGrant(
 }
 
 /**
- * The server refuses revoking or changing the access level of the built-in
- * Admins admin grant on an organization root container (`builtinGrants.ts`).
- * Ordinary child containers and non-Admins groups (including Members on root)
- * can change level freely.
+ * The server marks only the reserved Admins group with `isBuiltin: true`
+ * (`packages/api/src/workflows/organizations/groups.ts`), and refuses revoking
+ * or changing its admin grant on an organization root container
+ * (`builtinGrants.ts`). Child containers and non-builtin groups stay editable.
  */
 function isUnchangeableBuiltinDirectGrant(params: {
-  readonly directGrant: ExplorerContainerInfoDirectGrant | undefined;
+  readonly directGrant: ExplorerContainerInfoGrant | undefined;
   readonly group: OrganizationGroupSummary | undefined;
   readonly isRootContainer: boolean;
-  readonly memberGroupId?: string | null | undefined;
 }): boolean {
-  const { directGrant, group, isRootContainer, memberGroupId } = params;
-  if (
-    !isRootContainer ||
-    !directGrant ||
-    directGrant.subjectType !== "group" ||
-    directGrant.accessLevel !== "admin" ||
-    !group?.isBuiltin
-  ) {
-    return false;
-  }
-  return memberGroupId
-    ? group.groupId !== memberGroupId
-    : group.name === "Admins";
+  const { directGrant, group, isRootContainer } = params;
+  return (
+    isRootContainer &&
+    directGrant?.subjectType === "group" &&
+    directGrant.accessLevel === "admin" &&
+    Boolean(group?.isBuiltin)
+  );
 }
 
 // Groups a folder can be shared with or have its direct access level updated
@@ -83,7 +78,6 @@ function isUnchangeableBuiltinDirectGrant(params: {
 // not holding an unchangeable built-in grant on this container.
 export function getContainerInfoShareableGroups(
   remoteInfo: ExplorerContainerInfoRemoteInfo,
-  memberGroupId?: string | null | undefined,
 ): OrganizationGroupSummary[] {
   const isRootContainer = isRootContainerRemoteInfo(remoteInfo);
   return remoteInfo.groups.filter((group) => {
@@ -99,7 +93,6 @@ export function getContainerInfoShareableGroups(
       directGrant,
       group,
       isRootContainer,
-      memberGroupId,
     });
   });
 }
@@ -116,29 +109,26 @@ function getContainerInfoShareableUsers(
 
 export function getShareableGroupOptions(
   remoteInfo: ExplorerContainerInfoRemoteInfo | null | undefined,
-  memberGroupId?: string | null | undefined,
 ): MiniAppSelectMenuOption[] {
   if (!remoteInfo) {
     return [];
   }
-  return getContainerInfoShareableGroups(remoteInfo, memberGroupId).map(
-    (group) => {
-      const directGrant = findDirectContainerGrant(
-        remoteInfo,
-        "group",
-        group.groupId,
-      );
-      return directGrant
-        ? {
-            id: group.groupId,
-            label: group.name,
-            secondaryLabel: getContainerInfoPermissionLabel(
-              directGrant.accessLevel,
-            ),
-          }
-        : { id: group.groupId, label: group.name };
-    },
-  );
+  return getContainerInfoShareableGroups(remoteInfo).map((group) => {
+    const directGrant = findDirectContainerGrant(
+      remoteInfo,
+      "group",
+      group.groupId,
+    );
+    return directGrant
+      ? {
+          id: group.groupId,
+          label: group.name,
+          secondaryLabel: getContainerInfoPermissionLabel(
+            directGrant.accessLevel,
+          ),
+        }
+      : { id: group.groupId, label: group.name };
+  });
 }
 
 export function getShareableUserOptions(

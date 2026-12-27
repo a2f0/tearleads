@@ -252,50 +252,37 @@ describe("changing direct access levels in the Sharing panel", () => {
     });
   });
 
-  test("built-in root Admins grant is excluded while Members on root and Admins on child folders stay editable", async () => {
+  test("built-in root Admins grant is excluded while non-builtin root groups and Admins on child folders stay editable", async () => {
     const groups = [
       createTestContainerGroup({ groupId: "group-admins", name: "Admins" }),
-      {
-        ...createTestContainerGroup({
-          groupId: "group-members",
-          name: "Members",
-        }),
-        isBuiltin: true,
-      },
       createTestContainerGroup({ groupId: "group-editors", name: "Editors" }),
     ];
     const readModel: OrganizationDirectoryAndGroups = {
       ...READ_MODEL,
       groups,
-      memberGroupId: "group-members",
     };
 
     const rootInfo = withGroups(
-      [
-        grant("group-admins", "admin"),
-        grant("group-members", "read"),
-        grant("group-editors", "write"),
-      ],
+      [grant("group-admins", "admin"), grant("group-editors", "write")],
       groups,
       { parentContainerId: null },
     );
     if (!rootInfo.remoteInfo) throw new Error("Expected root remoteInfo.");
     expect(
-      getContainerInfoShareableGroups(rootInfo.remoteInfo, "group-members").map(
+      getContainerInfoShareableGroups(rootInfo.remoteInfo).map(
         (group) => group.groupId,
       ),
-    ).toEqual(["group-members", "group-editors"]);
+    ).toEqual(["group-editors"]);
 
     const childInfo = withGroups([grant("group-admins", "admin")], groups, {
       parentContainerId: "root-1",
     });
     if (!childInfo.remoteInfo) throw new Error("Expected child remoteInfo.");
     expect(
-      getContainerInfoShareableGroups(
-        childInfo.remoteInfo,
-        "group-members",
-      ).map((group) => group.groupId),
-    ).toEqual(["group-admins", "group-members", "group-editors"]);
+      getContainerInfoShareableGroups(childInfo.remoteInfo).map(
+        (group) => group.groupId,
+      ),
+    ).toEqual(["group-admins", "group-editors"]);
 
     const view = render(
       panelElement(
@@ -317,8 +304,8 @@ describe("changing direct access levels in the Sharing panel", () => {
     ).toBeNull();
     fireEvent.click(view.getByRole("button", { name: "Open" }));
 
-    // Members on root is editable.
-    fireEvent.click(view.getByRole("button", { name: "Actions for Members" }));
+    // Non-builtin groups on root stay editable.
+    fireEvent.click(view.getByRole("button", { name: "Actions for Editors" }));
     expect(
       view.getByRole("button", { name: "Change Permission" }),
     ).toBeTruthy();

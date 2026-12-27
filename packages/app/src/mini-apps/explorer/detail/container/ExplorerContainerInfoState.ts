@@ -11,8 +11,6 @@ import {
 } from "../../../../stores/explorer/containerInfoRefreshMachine";
 import { useContainerInfoOrganizationGroups } from "./explorerContainerInfoGroups";
 import {
-  DEFAULT_SHARE_ACCESS_LEVEL,
-  getContainerInfoShareableGroups,
   INITIAL_CONTAINER_INFO_RELOAD_STATE,
   isBlockingContainerInfoReload,
   type ReloadExplorerContainerInfo,
@@ -21,16 +19,7 @@ import {
   transitionContainerInfoReload,
   useContainerInfoAutoReload,
   useMountedRef,
-  useShareRecipientPick,
 } from "./explorerContainerInfoStateHelpers";
-
-export {
-  type ContainerInfoShareSubmitState,
-  type ExplorerContainerInfoUserShareRequest,
-  INITIAL_SHARE_SUBMIT_STATE,
-  useExplorerContainerInfoGroupShare,
-  useExplorerContainerInfoUserShare,
-} from "../sharing/containerInfoShareActions";
 
 interface ExplorerContainerInfoParams {
   containerId: string;
@@ -65,18 +54,6 @@ function useScopedContainerInfoState(
     (presentationScope !== null &&
       committedPresentationScope === presentationScope);
   return { containerInfo, hasCurrentPresentationScope, setContainerInfo };
-}
-
-function usePickedShareGroup(
-  info: ContainerInfo | null,
-  memberGroupId: string | null | undefined,
-) {
-  const groups =
-    info?.remoteInfo &&
-    getContainerInfoShareableGroups(info.remoteInfo, memberGroupId);
-  return useShareRecipientPick(
-    groups ? groups.map(({ groupId }) => groupId) : null,
-  );
 }
 
 function useContainerInfoReloadState() {
@@ -148,13 +125,6 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   const [containerInfoError, setContainerInfoError] = useState<string | null>(
     null,
   );
-  const [draftShareAccessLevel, setDraftShareAccessLevel] = useState(
-    DEFAULT_SHARE_ACCESS_LEVEL,
-  );
-  const [pickedGroupId, setPickedGroupId] = usePickedShareGroup(
-    scoped.containerInfo,
-    organizationReadModelProjection?.memberGroupId,
-  );
   const { dispatchReload, isLoadingContainerInfo } =
     useContainerInfoReloadState();
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -184,13 +154,11 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
           requestIdRef,
           setContainerInfo: scoped.setContainerInfo,
           setContainerInfoError,
-          setDraftShareAccessLevel,
           setPanelError,
-          setPickedGroupId,
         },
         options,
       ),
-    [containerId, dispatchReload, scoped.setContainerInfo, setPickedGroupId],
+    [containerId, dispatchReload, scoped.setContainerInfo],
   );
   const reloadContainerInfo = useContainerInfoReloads({
     containerId,
@@ -204,15 +172,9 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   return {
     containerInfo: inScope ? scoped.containerInfo : null,
     containerInfoError: inScope ? (containerInfoError ?? groupsError) : null,
-    draftShareAccessLevel: inScope
-      ? draftShareAccessLevel
-      : DEFAULT_SHARE_ACCESS_LEVEL,
-    draftShareGroupId: inScope ? pickedGroupId : "",
     isLoadingContainerInfo: inScope ? isLoadingContainerInfo : false,
     panelError: inScope ? panelError : null,
     reloadContainerInfo,
-    setDraftShareAccessLevel,
-    setDraftShareGroupId: setPickedGroupId,
     setPanelError,
   };
 }

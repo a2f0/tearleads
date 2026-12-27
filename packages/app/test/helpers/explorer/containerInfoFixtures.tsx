@@ -11,7 +11,7 @@ import {
   type ReactElement,
 } from "react";
 import { ExplorerContainerInfoPanel } from "../../../src/mini-apps/explorer/detail/container/ExplorerContainerInfoPanel";
-import type { useExplorerContainerInfoGroupShare } from "../../../src/mini-apps/explorer/detail/container/ExplorerContainerInfoState";
+import type { useExplorerContainerInfoGroupShare } from "../../../src/mini-apps/explorer/detail/sharing/containerInfoShareActions";
 
 export const TEST_CONTAINER_SHARE_SCOPE = {
   domainScope: {},

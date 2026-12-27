@@ -15,22 +15,20 @@ import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import {
+  type ContainerInfoShareSubmitState,
+  type ExplorerContainerInfoUserShareRequest,
+  type ExplorerShareScope,
+  INITIAL_SHARE_SUBMIT_STATE,
+  useExplorerContainerInfoGroupShare,
+  useExplorerContainerInfoUserShare,
+} from "../sharing/containerInfoShareActions";
+import { DEFAULT_SHARE_ACCESS_LEVEL } from "../sharing/containerInfoShareTargets";
+import {
   type ExplorerContainerInfoShareDraft,
   type ExplorerShareSubjectType,
   useExplorerContainerInfoShareDraftState,
 } from "../sharing/useContainerInfoShareDraft";
-import {
-  type ContainerInfoShareSubmitState,
-  type ExplorerContainerInfoUserShareRequest,
-  INITIAL_SHARE_SUBMIT_STATE,
-  useExplorerContainerInfo,
-  useExplorerContainerInfoGroupShare,
-  useExplorerContainerInfoUserShare,
-} from "./ExplorerContainerInfoState";
-import {
-  DEFAULT_SHARE_ACCESS_LEVEL,
-  type ExplorerShareScope,
-} from "./explorerContainerInfoStateHelpers";
+import { useExplorerContainerInfo } from "./ExplorerContainerInfoState";
 
 export type { ExplorerContainerInfoShareDraft, ExplorerShareSubjectType };
 

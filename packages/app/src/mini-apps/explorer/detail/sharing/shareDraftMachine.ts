@@ -2,10 +2,15 @@ import type { ContainerShareAccessLevel } from "@tearleads/client-sdk";
 import {
   DEFAULT_SHARE_ACCESS_LEVEL,
   type ExplorerContainerInfoGrant,
-} from "../container/explorerContainerInfoStateHelpers";
+} from "./containerInfoShareTargets";
 
 export type ExplorerShareSubjectType =
   ExplorerContainerInfoGrant["subjectType"];
+
+export interface ShareDraftScopeKey {
+  readonly containerId: string;
+  readonly readModelScope: object | null | undefined;
+}
 
 export type ContainerInfoShareDraftState =
   | {
@@ -28,8 +33,12 @@ export type ContainerInfoShareDraftState =
       readonly subjectType: ExplorerShareSubjectType;
     };
 
+export interface ScopedShareDraftState {
+  readonly draft: ContainerInfoShareDraftState;
+  readonly key: ShareDraftScopeKey;
+}
+
 export type ContainerInfoShareDraftEvent =
-  | { readonly type: "reset" }
   | { readonly type: "clearAfterSubmit" }
   | {
       readonly subjectType: ExplorerShareSubjectType;
@@ -57,11 +66,30 @@ export type ContainerInfoShareDraftEvent =
       readonly type: "reconcile";
     };
 
+export type ScopedShareDraftEvent =
+  | ContainerInfoShareDraftEvent
+  | { readonly key: ShareDraftScopeKey; readonly type: "syncScope" };
+
 export const INITIAL_SHARE_DRAFT_STATE: ContainerInfoShareDraftState = {
   newAccessLevel: DEFAULT_SHARE_ACCESS_LEVEL,
   status: "empty",
   subjectType: "group",
 };
+
+export function createInitialScopedShareDraft(
+  key: ShareDraftScopeKey,
+): ScopedShareDraftState {
+  return { draft: INITIAL_SHARE_DRAFT_STATE, key };
+}
+
+export function sameShareDraftScopeKey(
+  a: ShareDraftScopeKey,
+  b: ShareDraftScopeKey,
+): boolean {
+  return (
+    a.containerId === b.containerId && a.readModelScope === b.readModelScope
+  );
+}
 
 function emptyDraft(
   subjectType: ExplorerShareSubjectType,
@@ -97,8 +125,6 @@ export function transitionShareDraft(
   event: ContainerInfoShareDraftEvent,
 ): ContainerInfoShareDraftState {
   switch (event.type) {
-    case "reset":
-      return INITIAL_SHARE_DRAFT_STATE;
     case "clearAfterSubmit":
       return emptyDraft(state.subjectType, DEFAULT_SHARE_ACCESS_LEVEL);
     case "setSubjectType":
@@ -142,6 +168,19 @@ export function transitionShareDraft(
         event.directGrantLevel,
       );
   }
+}
+
+export function transitionScopedShareDraft(
+  state: ScopedShareDraftState,
+  event: ScopedShareDraftEvent,
+): ScopedShareDraftState {
+  if (event.type === "syncScope") {
+    return sameShareDraftScopeKey(state.key, event.key)
+      ? state
+      : createInitialScopedShareDraft(event.key);
+  }
+  const nextDraft = transitionShareDraft(state.draft, event);
+  return nextDraft === state.draft ? state : { ...state, draft: nextDraft };
 }
 
 export function resolveShareDraftView(

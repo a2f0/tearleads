@@ -11,11 +11,13 @@ import {
 import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
-import type { ExplorerContainerInfoGrantRowItem } from "../sharing/containerInfoShareTargets";
+import {
+  type ExplorerContainerInfoGrantRowItem,
+  getContainerInfoPermissionLabel,
+} from "../sharing/containerInfoShareTargets";
 import {
   ExplorerContainerInfoGrantList,
   type ExplorerContainerInfoGrantRouteTarget,
-  getContainerInfoPermissionLabel,
 } from "./ExplorerContainerInfoGrantTable";
 import type {
   ExplorerContainerInfoShareDraft,

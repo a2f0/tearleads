@@ -32,7 +32,7 @@ import {
   CONTAINER_INFO_COLLECT_MS,
   CONTAINER_INFO_REST_MS,
 } from "../../../../stores/explorer/containerInfoRefreshMachine";
-import type { ExplorerContainerInfoGrant } from "../container/explorerContainerInfoStateHelpers";
+import type { ExplorerContainerInfoGrant } from "./containerInfoShareTargets";
 import {
   INITIAL_SHARE_DRAFT_STATE,
   resolveShareDraftView,
@@ -138,16 +138,31 @@ describe("Sharing panel draft isolation and remote grant updates", () => {
     answer = async () => containerInfo(grants);
   }
 
-  async function openSharing() {
+  function makePanel(
+    overrides: {
+      containerId?: string;
+      containerSyncStatus?: string | null;
+      readModelRevision?: number;
+      readModelScope?: object | null;
+    } = {},
+  ) {
     const element = panelElement(
       async () => true,
       READ_MODEL_WITH_GROUPS,
       async () => answer(),
     );
-    const view = render({
+    return {
       ...element,
-      props: { ...element.props, readModelRevision: 1 },
-    });
+      props: {
+        ...element.props,
+        readModelRevision: 1,
+        ...overrides,
+      },
+    };
+  }
+
+  async function openSharing(overrides: Parameters<typeof makePanel>[0] = {}) {
+    const view = render(makePanel(overrides));
     await pass(0);
     fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
     await pass(CONTAINER_INFO_REST_MS);
@@ -252,4 +267,69 @@ describe("Sharing panel draft isolation and remote grant updates", () => {
       expect(shareIsOff(view)).toBe(true);
     });
   }
+
+  test("switching to another folder resets the share draft back to its initial empty state", async () => {
+    const scope = {};
+    serverHas(grant("user-erin", "read"));
+    const view = await openSharing({ readModelScope: scope });
+
+    pickOption(view, "Share with", "User");
+    pickOption(view, "User", "Erin");
+    pickOption(view, "Permission", "admin");
+    expect(
+      view.getByRole("heading", { name: "Change Permission" }),
+    ).toBeTruthy();
+
+    view.rerender(
+      makePanel({ containerId: "container-2", readModelScope: scope }),
+    );
+    await pass(0);
+    fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
+
+    expect(picked(view, "Share with")).toBe("Group");
+    expect(picked(view, "Group")).toBe("Choose a group");
+    expect(picked(view, "Permission")).toBe("write");
+    expect(view.getByRole("heading", { name: "New Share" })).toBeTruthy();
+    expect(shareIsOff(view)).toBe(true);
+  });
+
+  test("switching readModelScope resets the share draft while a sync refresh on the same folder keeps it", async () => {
+    const scopeA = {};
+    const scopeB = {};
+    serverHas(grant("user-erin", "read"));
+    const view = await openSharing({
+      containerSyncStatus: "local-only",
+      readModelScope: scopeA,
+    });
+
+    pickOption(view, "Share with", "User");
+    pickOption(view, "User", "Bob");
+    pickOption(view, "Permission", "admin");
+
+    // A sync status refresh for the same folder and scope preserves the draft.
+    view.rerender(
+      makePanel({
+        containerSyncStatus: "synced",
+        readModelScope: scopeA,
+      }),
+    );
+    await pass(0);
+    expect(picked(view, "Share with")).toBe("User");
+    expect(picked(view, "User")).toBe("Bob");
+    expect(picked(view, "Permission")).toBe("admin");
+
+    // Switching organization/identity scope resets the draft atomically.
+    view.rerender(
+      makePanel({
+        containerSyncStatus: "synced",
+        readModelScope: scopeB,
+      }),
+    );
+    await pass(0);
+    expect(picked(view, "Share with")).toBe("Group");
+    expect(picked(view, "Group")).toBe("Choose a group");
+    expect(picked(view, "Permission")).toBe("write");
+    expect(view.getByRole("heading", { name: "New Share" })).toBeTruthy();
+    expect(shareIsOff(view)).toBe(true);
+  });
 });

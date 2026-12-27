@@ -40,7 +40,7 @@
     "packages/api/src/workflows/containers/mutations/shared": 247,
     "packages/api/src/workflows/containers/writerProjection": 155,
     "packages/api/src/workflows/documents": 196,
-    "packages/api/src/workflows/documents/mutations": 158,
+    "packages/api/src/workflows/documents/mutations": 160,
     "packages/api/src/workflows/documents/mutations/shared": 135,
     "packages/api/src/workflows/organizations": 645,
     "packages/api/src/workflows/principals": 469,

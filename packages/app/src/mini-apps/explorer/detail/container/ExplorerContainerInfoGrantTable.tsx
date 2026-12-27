@@ -29,8 +29,6 @@ import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay
 import { compactId } from "../compactId";
 import { getContainerInfoPermissionLabel } from "../sharing/containerInfoShareTargets";
 
-export { getContainerInfoPermissionLabel };
-
 type ExplorerContainerInfoRemoteInfo = NonNullable<ContainerInfo["remoteInfo"]>;
 
 type ExplorerContainerInfoGrantSubjectType =

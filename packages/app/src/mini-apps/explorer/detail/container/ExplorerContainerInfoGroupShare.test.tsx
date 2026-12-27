@@ -25,8 +25,8 @@ import {
   getExplorerContainerInfoInheritedGrantSource,
 } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
+import { useExplorerContainerInfoGroupShare } from "../sharing/containerInfoShareActions";
 import { ExplorerContainerInfoPrincipalGrantsSection } from "./ExplorerContainerInfoSharingSections";
-import { useExplorerContainerInfoGroupShare } from "./ExplorerContainerInfoState";
 import type { ReloadExplorerContainerInfo } from "./explorerContainerInfoStateHelpers";
 
 afterEach(() => {
