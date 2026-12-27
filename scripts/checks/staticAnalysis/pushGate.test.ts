@@ -159,7 +159,7 @@ test("check:fast runs everything unless CI defers it to another job", () => {
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test("standalone checks and hook installation select their own nested checkout", () => {
   const parent = fixture();
@@ -240,8 +240,16 @@ test("check:fast runs the exact same check set in parallel after sequential setu
       "run typecheck:tools",
     ]);
     expect(actual.toSorted()).toEqual(expected.toSorted());
+  } finally {
+    rmSync(repo.cwd, { recursive: true, force: true });
+  }
+}, 20_000);
 
-    repo.write("commands.log", "");
+test("check:fast parallel pool stops launching after failure and validates concurrency", () => {
+  const repo = stubFixture();
+  const nonEmpty = () =>
+    readFileSync(repo.log, "utf8").split("\n").filter(Boolean);
+  try {
     const failed = repo.run(
       {
         CI_DEFER_PROTOCOL_MODELS: "1",
@@ -254,6 +262,7 @@ test("check:fast runs the exact same check set in parallel after sequential setu
     );
     expect(failed.exitCode).toBe(23);
     expect(failed.stderr.toString()).toContain("[markdown] failed (exit 23)");
+    expect(nonEmpty()).not.toContain("run lint:diagrams");
 
     for (const invalid of ["0", "01", "two"]) {
       repo.write("commands.log", "");
@@ -272,7 +281,71 @@ test("check:fast runs the exact same check set in parallel after sequential setu
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }
-});
+}, 20_000);
+
+test("check:fast parallel pool cleans up children and temp dir on SIGTERM", async () => {
+  const repo = stubFixture();
+  const childPidFile = join(repo.cwd, "hang.pid");
+  const poolTmp = join(repo.cwd, "pool-tmp");
+  mkdirSync(poolTmp);
+  try {
+    repo.write(
+      "bin/bun",
+      "#!/bin/sh\n" +
+        'if [ "$*" = "run test:static-analysis" ]; then\n' +
+        "  sleep 30 &\n" +
+        "  pid=$!\n" +
+        '  trap \'kill -TERM "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; exit 143\' TERM INT HUP\n' +
+        '  printf "%s\\n" "$pid" > "$HANG_PID_FILE.tmp"\n' +
+        '  mv "$HANG_PID_FILE.tmp" "$HANG_PID_FILE"\n' +
+        '  wait "$pid"\n' +
+        "fi\n",
+    );
+    chmodSync(join(repo.cwd, "bin/bun"), 0o755);
+    const { PATH = "" } = process.env;
+    const child = Bun.spawn(["sh", "scripts/checks/checkFast.sh"], {
+      cwd: repo.cwd,
+      env: {
+        ...repo.env,
+        CI_DEFER_PROTOCOL_MODELS: "1",
+        CI_DEFER_SOFT_RESET_TESTS: "1",
+        CI_FAST_CHECKS_JOBS: "2",
+        HANG_PID_FILE: childPidFile,
+        TMPDIR: poolTmp,
+        PATH: `${join(repo.cwd, "bin")}:${PATH}`,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const deadline = Date.now() + 5000;
+    let pidText = "";
+    while (!pidText && Date.now() < deadline) {
+      try {
+        pidText = readFileSync(childPidFile, "utf8").trim();
+      } catch {
+        await Bun.sleep(20);
+      }
+    }
+    const hangPid = Number(pidText);
+    expect(Number.isInteger(hangPid) && hangPid > 0).toBe(true);
+    child.kill("SIGTERM");
+    expect(await child.exited).toBe(143);
+    let alive = true;
+    for (let i = 0; i < 50 && alive; i++) {
+      try {
+        process.kill(hangPid, 0);
+        await Bun.sleep(20);
+      } catch {
+        alive = false;
+      }
+    }
+    expect(alive).toBe(false);
+    const leftover = [...new Bun.Glob("fast-checks.*").scanSync(poolTmp)];
+    expect(leftover).toEqual([]);
+  } finally {
+    rmSync(repo.cwd, { recursive: true, force: true });
+  }
+}, 20_000);
 
 test("detached commits skip only branch naming", () => {
   const repo = stubFixture();

@@ -109,13 +109,18 @@ test("the soft-reset tests that Lint leaves out run in the required build job", 
   const { lint, build } = (await workflow("ci")).jobs;
   const fast = lint?.steps?.find(({ run }) => run === "bun run check:fast");
   expect(fast?.env?.CI_DEFER_SOFT_RESET_TESTS).toBe("1");
-  expect(fast?.env?.CI_FAST_CHECKS_JOBS).toBe("4");
   const step = build?.steps?.find(
     ({ run }) =>
       run === "bun scripts/testing/runVerifiedTurbo.ts test:soft-reset",
   );
   expect(step).toBeDefined();
   expect(step?.if).toBeUndefined();
+});
+
+test("Lint runs read-only fast checks across four parallel workers", async () => {
+  const { lint } = (await workflow("ci")).jobs;
+  const fast = lint?.steps?.find(({ run }) => run === "bun run check:fast");
+  expect(fast?.env?.CI_FAST_CHECKS_JOBS).toBe("4");
 });
 
 test("every Turbo cache server lets the OS assign its port", async () => {
