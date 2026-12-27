@@ -1,6 +1,6 @@
 import { TearleadsFrame } from "@tearleads/ui";
 import { useWindowingApp, WindowingAppProvider } from "@tearleads/windowing";
-import { type PropsWithChildren, useMemo } from "react";
+import { type PropsWithChildren, useEffect, useMemo, useRef } from "react";
 import { classNames } from "../../components/shared/classNames";
 import type { AppHostConfig } from "../../host/AppHostConfig";
 import { MiniAppLauncherProvider } from "../../mini-apps/shared/launcher/miniAppLauncher";
@@ -36,6 +36,9 @@ interface LayoutProps {
 // workspace and pane reuses the one hoisted runtime, so its persisted identity
 // (and SQLite db) live under one stable namespace rather than a per-pane one.
 const SHARED_RUNTIME_LOCAL_IDENTITY_NAMESPACE = "tearleads.app";
+
+const ACTIVE_CONTENT_PANE_SELECTOR =
+  ".routed-pane:not([hidden]) .routed-pane-main, .pane:not(.pane-hidden):not(.pane-unsplit) .pane-main";
 
 // The shared policy mounts ONE runtime (identity + SQLite db) above every
 // workspace, so all workspaces are the same user on the same local database and
@@ -98,6 +101,25 @@ function LayoutInner({ hostConfig }: LayoutProps) {
   const routed = navigationMode === "routed";
   const demoPeerSplit = peerPanes && split && (!routed || demoSplitEligible);
   const splitActive = split && (!routed || demoPeerSplit);
+  const skipLinkRef = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => {
+    const link = skipLinkRef.current;
+    if (!link) return;
+    const handleSkipToContent = (event: MouseEvent) => {
+      event.preventDefault();
+      const target =
+        link
+          .closest(".tearleads-frame.layout")
+          ?.querySelector(ACTIVE_CONTENT_PANE_SELECTOR) ??
+        document.querySelector(ACTIVE_CONTENT_PANE_SELECTOR);
+      if (target instanceof HTMLElement) {
+        target.focus();
+      }
+    };
+    link.addEventListener("click", handleSkipToContent);
+    return () => link.removeEventListener("click", handleSkipToContent);
+  }, []);
 
   // One tree for both modes. The windowed↔routed switch only changes the frame
   // chrome and each pane's leaf surface — never the runtime-owning PaneProvider
@@ -113,6 +135,10 @@ function LayoutInner({ hostConfig }: LayoutProps) {
       )}
       showHeader={false}
     >
+      <a className="app-skip-link" href="#main-content" ref={skipLinkRef}>
+        Skip to content
+      </a>
+      <h1 className="app-sr-only">Tearleads</h1>
       <WorkspaceRuntimeHost hostConfig={hostConfig}>
         {workspaceIds.map((id) => (
           <Workspace

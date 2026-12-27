@@ -24,6 +24,8 @@ async function evaluateRendererEnvironment(
         version: process.env.BUN_PUBLIC_APP_VERSION ?? "unknown",
         commit: process.env.BUN_PUBLIC_GIT_SHA ?? "unknown",
         packages: JSON.parse(process.env.BUN_PUBLIC_PACKAGE_VERSIONS ?? "{}"),
+        showTestSystemWarning:
+          process.env.BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING === "true",
       };`,
     );
     const bundle = await Bun.build(
@@ -46,6 +48,7 @@ test("an unset packaged desktop environment uses defaults without Node globals",
     version: "unknown",
     commit: "unknown",
     packages: {},
+    showTestSystemWarning: false,
   });
 });
 
@@ -57,6 +60,7 @@ test("packaged desktop build overrides remain literal strings in the browser", a
       BUN_PUBLIC_APP_VERSION: 'release-"quoted"',
       BUN_PUBLIC_GIT_SHA: "abcdef1",
       BUN_PUBLIC_PACKAGE_VERSIONS: '{"app":"0.2.3","app-electrobun":"0.0.4"}',
+      BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING: "true",
     }),
   ).toEqual({
     api: "https://api.example.test",
@@ -64,7 +68,27 @@ test("packaged desktop build overrides remain literal strings in the browser", a
     version: 'release-"quoted"',
     commit: "abcdef1",
     packages: { app: "0.2.3", "app-electrobun": "0.0.4" },
+    showTestSystemWarning: true,
   });
+});
+
+test("desktop release tiers force the test-system warning on for staging and off for production", async () => {
+  expect(
+    (
+      await evaluateRendererEnvironment({
+        ELECTROBUN_RELEASE_TIER: "staging",
+        BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING: "false",
+      })
+    ).showTestSystemWarning,
+  ).toBe(true);
+  expect(
+    (
+      await evaluateRendererEnvironment({
+        ELECTROBUN_RELEASE_TIER: "production",
+        BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING: "true",
+      })
+    ).showTestSystemWarning,
+  ).toBe(false);
 });
 
 const sentryEnvironment = {

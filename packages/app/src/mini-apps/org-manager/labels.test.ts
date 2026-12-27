@@ -6,9 +6,12 @@ import {
   getOrgManagerEpochLabel,
   getOrgManagerMemberCountLabel,
   getOrgManagerPolicyRoleLabel,
+  getOrgManagerPurchaseUnavailableLabel,
   getOrgManagerSeatsInUseLabel,
   getOrgManagerSeatsLabel,
   getOrgManagerTrialDaysLabel,
+  IOS_CUSTOM_ORG_BILLING_NOTICE,
+  IOS_UNAVAILABLE_BILLING_NOTICE,
   ORG_MANAGER_LABELS,
 } from "./labels";
 
@@ -60,29 +63,34 @@ test("billing status and trial labels format correctly", () => {
 });
 
 test("billing history labels cover invoice and licensed-seat events", () => {
-  expect(getOrgManagerBillingEventLabel("INVOICE_PAID")).toBe("Invoice paid");
-  expect(getOrgManagerBillingEventLabel("free_trial_initialized")).toBe(
-    "Free trial started",
-  );
-  expect(getOrgManagerBillingEventLabel("free_trial_expired")).toBe(
-    "Free trial expired",
-  );
-  expect(
-    getOrgManagerBillingEventLabel("licensed_seat_count_initialized"),
-  ).toBe("Licensed seats initialized");
-  expect(getOrgManagerBillingEventLabel("licensed_seat_count_decreased")).toBe(
-    "Licensed seats decreased",
-  );
-  expect(getOrgManagerBillingEventLabel("licensed_seat_count_increased")).toBe(
-    "Licensed seats increased",
-  );
-  expect(getOrgManagerBillingEventLabel("licensed_seat_count_reset")).toBe(
-    "Licensed seats reset",
-  );
-  expect(getOrgManagerBillingEventLabel("TRANSFER_IN")).toBe(
-    "Subscription moved here",
-  );
-  expect(getOrgManagerBillingEventLabel("TRANSFER_OUT")).toBe(
-    "Subscription moved away",
-  );
+  for (const [eventType, expected] of [
+    ["INVOICE_PAID", "Invoice paid"],
+    ["free_trial_initialized", "Free trial started"],
+    ["free_trial_expired", "Free trial expired"],
+    ["licensed_seat_count_initialized", "Licensed seats initialized"],
+    ["licensed_seat_count_decreased", "Licensed seats decreased"],
+    ["licensed_seat_count_increased", "Licensed seats increased"],
+    ["licensed_seat_count_reset", "Licensed seats reset"],
+    ["TRANSFER_IN", "Subscription moved here"],
+    ["TRANSFER_OUT", "Subscription moved away"],
+  ] as const) {
+    expect(getOrgManagerBillingEventLabel(eventType)).toBe(expected);
+  }
+});
+
+test("purchase-unavailable labels omit web and browser steering when external copy is hidden", () => {
+  const labels = [
+    { hideExternalPurchaseCopy: true, nativePurchaseRestricted: true },
+    { hideExternalPurchaseCopy: true, nativePurchaseRestricted: false },
+    { hideExternalPurchaseCopy: false, nativePurchaseRestricted: true },
+    { hideExternalPurchaseCopy: false, nativePurchaseRestricted: false },
+  ].map(getOrgManagerPurchaseUnavailableLabel);
+
+  expect(labels).toEqual([
+    IOS_CUSTOM_ORG_BILLING_NOTICE,
+    IOS_UNAVAILABLE_BILLING_NOTICE,
+    ORG_MANAGER_LABELS.billingCustomOrganizationWebOnly,
+    ORG_MANAGER_LABELS.billingPurchaseUnavailable,
+  ]);
+  expect(labels.slice(0, 2).join(" ")).not.toMatch(/web|browser/i);
 });

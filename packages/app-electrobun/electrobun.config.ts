@@ -20,6 +20,12 @@ const keychainService =
     : releaseTier === "production"
       ? "com.tearleads.app.local-keyring"
       : "com.tearleads.app.dev.local-keyring";
+const showTestSystemWarning =
+  releaseTier === "staging"
+    ? "true"
+    : releaseTier === "production"
+      ? "false"
+      : process.env.BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING;
 
 export default {
   app: {
@@ -76,7 +82,10 @@ export default {
         entrypoint: "src/renderer/index.html",
         // Hutch's bundler uses explicit defines for the existing public build
         // environment supplied by scripts/lib/withBuildInfoEnv.sh.
-        define: createRendererEnvironmentDefines(process.env),
+        define: createRendererEnvironmentDefines({
+          ...process.env,
+          BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING: showTestSystemWarning,
+        }),
       },
     },
   },

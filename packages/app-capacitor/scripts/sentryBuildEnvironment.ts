@@ -33,3 +33,14 @@ export function nativeSentryBuildEnvironment(
     VITE_SENTRY_PLATFORM: sentry?.platform ?? "",
   };
 }
+
+export function nativeReleaseBuildEnvironment(
+  env: Record<string, string | undefined>,
+  sentry: ReturnType<typeof nativeSentryRelease>,
+  tier: "production" | "staging",
+): Record<string, string | undefined> {
+  return {
+    ...nativeSentryBuildEnvironment(env, sentry),
+    VITE_SHOW_TEST_SYSTEM_WARNING: tier === "staging" ? "true" : "false",
+  };
+}

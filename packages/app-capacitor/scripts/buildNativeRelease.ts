@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import {
-  nativeSentryBuildEnvironment,
+  nativeReleaseBuildEnvironment,
   readSentrySecrets,
 } from "./sentryBuildEnvironment";
 import { uploadNativeSentryMaps } from "./sentryReleaseArtifacts";
@@ -31,7 +31,7 @@ const sentry = nativeSentryRelease(platform, tier, commit, env);
 // The upload credential stays in this parent process, including under fastlane.
 const build = Bun.spawn(["bun", "run", "build"], {
   cwd: packageRoot,
-  env: nativeSentryBuildEnvironment(process.env, sentry),
+  env: nativeReleaseBuildEnvironment(process.env, sentry, tier),
   stdout: "inherit",
   stderr: "inherit",
 });

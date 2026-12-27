@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  nativeReleaseBuildEnvironment,
   nativeSentryBuildEnvironment,
   readSentrySecrets,
 } from "../../scripts/sentryBuildEnvironment";
@@ -56,6 +57,20 @@ test("exported secrets load literally and only selected public values reach the 
       VITE_SENTRY_COMMIT: "",
       VITE_SENTRY_PLATFORM: "",
     });
+    expect(
+      nativeReleaseBuildEnvironment(
+        { ...parent, VITE_SHOW_TEST_SYSTEM_WARNING: "true" },
+        release,
+        "production",
+      ),
+    ).toMatchObject({ VITE_SHOW_TEST_SYSTEM_WARNING: "false" });
+    expect(
+      nativeReleaseBuildEnvironment(
+        { ...parent, VITE_SHOW_TEST_SYSTEM_WARNING: "false" },
+        release,
+        "staging",
+      ),
+    ).toMatchObject({ VITE_SHOW_TEST_SYSTEM_WARNING: "true" });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

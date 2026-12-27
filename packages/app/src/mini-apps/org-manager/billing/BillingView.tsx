@@ -19,6 +19,7 @@ import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import {
   getOrgManagerBillingStatusLabel,
   getOrgManagerPeriodEndsLabel,
+  getOrgManagerPurchaseUnavailableLabel,
   getOrgManagerSeatsInUseLabel,
   getOrgManagerSeatsLabel,
   getOrgManagerTrialDaysLabel,
@@ -81,7 +82,9 @@ export interface BillingViewProps {
    * unavailable notice even though a purchase path exists.
    */
   readonly directCheckoutAvailable?: boolean;
-  /** Native checkout is present, but custom organizations must subscribe on web. */
+  /** Suppress external web/browser purchase steering copy (iOS App Store 3.1.1). */
+  readonly hideExternalPurchaseCopy?: boolean;
+  /** Native checkout is present, but custom organizations cannot subscribe in-app. */
   readonly nativePurchaseRestricted?: boolean;
   /** Existing subscription is owned elsewhere, so no purchase prompt belongs here. */
   readonly purchaseSectionHidden?: boolean;
@@ -248,9 +251,10 @@ function BillingPurchaseSection({
     // total absence of any purchase path shows the notice.
     return props.directCheckoutAvailable ? null : (
       <MiniAppStatus className="org-manager-hint">
-        {props.nativePurchaseRestricted
-          ? ORG_MANAGER_LABELS.billingCustomOrganizationWebOnly
-          : ORG_MANAGER_LABELS.billingPurchaseUnavailable}
+        {getOrgManagerPurchaseUnavailableLabel({
+          hideExternalPurchaseCopy: props.hideExternalPurchaseCopy ?? false,
+          nativePurchaseRestricted: props.nativePurchaseRestricted ?? false,
+        })}
       </MiniAppStatus>
     );
   }

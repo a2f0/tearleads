@@ -292,6 +292,25 @@ export function getOrgManagerBillingSubscriptionMoveMessage(
   return `This checks the ${billingSubscriptionMoveAccountLabel(nativeStore)} on this device, creates a new organization, and moves the Tearleads subscription there. The previous organization will stop syncing, and its remote sync data becomes eligible for permanent deletion after 30 days. Its encrypted data and identity keys are not moved. If you need that data, cancel and recover the original identity in Identity Manager first.`;
 }
 
+export const IOS_CUSTOM_ORG_BILLING_NOTICE =
+  "In-app subscriptions are available only for personal organizations.";
+export const IOS_UNAVAILABLE_BILLING_NOTICE =
+  "Subscriptions are currently unavailable in this app.";
+
+export function getOrgManagerPurchaseUnavailableLabel(options: {
+  readonly hideExternalPurchaseCopy: boolean;
+  readonly nativePurchaseRestricted: boolean;
+}): string {
+  if (options.hideExternalPurchaseCopy) {
+    return options.nativePurchaseRestricted
+      ? IOS_CUSTOM_ORG_BILLING_NOTICE
+      : IOS_UNAVAILABLE_BILLING_NOTICE;
+  }
+  return options.nativePurchaseRestricted
+    ? ORG_MANAGER_LABELS.billingCustomOrganizationWebOnly
+    : ORG_MANAGER_LABELS.billingPurchaseUnavailable;
+}
+
 export function getOrgManagerBillingStatusLabel(
   status: OrganizationBillingStatus,
 ): string {

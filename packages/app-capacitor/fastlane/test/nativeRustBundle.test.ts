@@ -274,7 +274,17 @@ fastfile.runner.execute(:build_release, :android, {})
 release_events = events.dup
 events.clear
 fastfile.runner.execute(:build_release_apk, :android, {})
-puts JSON.generate(releaseEvents: release_events, apkEvents: events)
+debug_signed_apk_events = events.dup
+events.clear
+File.write(Fastlane::FastFile.const_get(:ANDROID_UPLOAD_KEYSTORE_PATH), "stub-keystore")
+ENV["ANDROID_KEYSTORE_STORE_PASS"] = "store-pass"
+ENV["ANDROID_KEYSTORE_KEY_PASS"] = "key-pass"
+fastfile.runner.execute(:build_release_apk, :android, {})
+puts JSON.generate(
+  releaseEvents: release_events,
+  apkEvents: debug_signed_apk_events,
+  signedApkEvents: events
+)
 `);
     expect(result.releaseEvents).toEqual([
       "secrets",
@@ -288,14 +298,22 @@ puts JSON.generate(releaseEvents: release_events, apkEvents: events)
       "gradle:bundleStaging -PtearleadsVersionCode=42",
       "verify_archive:app-staging.aab",
     ]);
-    expect(result.apkEvents).toEqual([
+    const expectedApkEvents = (gradleTask: string) => [
       expect.stringMatching(nativeBuild),
       "verify_jni_libs",
       "sh:VITE_SENTRY_DSN= bun run build",
       "sh:bun run cap:sync:staging android",
       "sync_check",
-      "gradle:assembleStaging",
+      gradleTask,
       "verify_archive:app-staging.apk",
-    ]);
+    ];
+    expect(result.apkEvents).toEqual(
+      expectedApkEvents(
+        "gradle:assembleStaging -PtearleadsAllowDebugSigning=true",
+      ),
+    );
+    expect(result.signedApkEvents).toEqual(
+      expectedApkEvents("gradle:assembleStaging"),
+    );
   });
 });

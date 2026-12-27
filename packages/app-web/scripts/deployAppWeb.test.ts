@@ -88,6 +88,11 @@ test.each(["staging", "production"] as const)(
         ).rejects.toThrow();
       }
       const calls = await readFile(fixture.log, "utf8");
+      const callLines = calls.trim().split("\n");
+      expect(callLines).toContain(
+        `warning|app|${wranglerTier}|${tier === "staging" ? "true" : "false"}`,
+      );
+      expect(callLines).toContain(`warning|demo|${wranglerTier}|true`);
       expect(calls).toContain(`build|app|${wranglerTier}`);
       expect(calls).toContain(`build|demo|${wranglerTier}`);
       expect(calls).toContain(`--project web-${tier}`);
@@ -274,4 +279,15 @@ test("src/index.html contains no inline scripts blocked by the strict CSP", asyn
     expect(attrs).toMatch(/\bsrc=/i);
     expect(body?.trim()).toBe("");
   }
+});
+
+test("src/index.tsx gates showTestSystemWarning behind explicit BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING", async () => {
+  const entry = await readFile(
+    join(import.meta.dir, "../src/index.tsx"),
+    "utf8",
+  );
+  expect(entry).toContain(
+    'process.env.BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING === "true"',
+  );
+  expect(entry).toMatch(/\bshowTestSystemWarning\b/);
 });

@@ -11,6 +11,8 @@ import {
 } from "../../../../test/helpers/billingPanelTestKit";
 import {
   getOrgManagerBillingSubscriptionMoveMessage,
+  IOS_CUSTOM_ORG_BILLING_NOTICE,
+  IOS_UNAVAILABLE_BILLING_NOTICE,
   ORG_MANAGER_LABELS,
 } from "../labels";
 import { BillingPanel } from "./BillingPanel";
@@ -211,6 +213,71 @@ test("a custom organization directs native buyers to the web", async () => {
   expect(
     await view.findByText(ORG_MANAGER_LABELS.billingCustomOrganizationWebOnly),
   ).toBeDefined();
+});
+
+async function withCapacitorPlatform(
+  platform: "android" | "ios" | null,
+  run: () => Promise<void>,
+): Promise<void> {
+  const previousCapacitor = window.Capacitor;
+  if (platform) {
+    window.Capacitor = {
+      getPlatform: () => platform,
+      isNativePlatform: () => true,
+    };
+  } else {
+    Reflect.deleteProperty(window, "Capacitor");
+  }
+  try {
+    await run();
+  } finally {
+    if (previousCapacitor) {
+      window.Capacitor = previousCapacitor;
+    } else {
+      Reflect.deleteProperty(window, "Capacitor");
+    }
+  }
+}
+
+test.each([
+  ["ios", null, false, false, IOS_UNAVAILABLE_BILLING_NOTICE],
+  ["ios", "test_store", true, false, IOS_CUSTOM_ORG_BILLING_NOTICE],
+  ["ios", "app_store", true, false, IOS_CUSTOM_ORG_BILLING_NOTICE],
+  [null, "app_store", true, false, IOS_CUSTOM_ORG_BILLING_NOTICE],
+] as const)(
+  "iOS billing never mentions web or browser purchase steering (platform=%s, store=%s)",
+  async (platform, nativeStore, revenueCatAvailable, isPersonal, expected) => {
+    await withCapacitorPlatform(platform, async () => {
+      stubEnvironment(false);
+      const view = renderPanel(
+        { isPersonalOrganization: isPersonal },
+        wrapperWith(revenueCatAvailable, {
+          directCheckoutAvailable: false,
+          nativeStore,
+        }),
+      );
+      expect(await view.findByText(expected)).toBeDefined();
+      expect(view.container.textContent).not.toMatch(/web|browser/i);
+    });
+  },
+);
+
+test("Android custom organizations keep existing web-purchase guidance", async () => {
+  await withCapacitorPlatform("android", async () => {
+    stubEnvironment(false);
+    const view = renderPanel(
+      { isPersonalOrganization: false },
+      wrapperWith(true, {
+        directCheckoutAvailable: false,
+        nativeStore: "play_store",
+      }),
+    );
+    expect(
+      await view.findByText(
+        ORG_MANAGER_LABELS.billingCustomOrganizationWebOnly,
+      ),
+    ).toBeDefined();
+  });
 });
 
 test("a web Stripe subscription can be cancelled from a native shell", async () => {

@@ -208,3 +208,63 @@ test("Android excludes all storage domains from cloud backup and device transfer
     }
   }
 });
+
+test("Android build parameterizes versionName and fails closed on missing release signing", async () => {
+  const [gradle, androidLane] = await Promise.all([
+    read("android/app/build.gradle"),
+    read("fastlane/lanes/android.rb"),
+  ]);
+
+  expect(gradle).toContain("versionName = configuredVersionName()");
+  expect(gradle).toContain('findProperty("tearleadsVersionName")');
+  expect(gradle).toContain('System.getenv("ANDROID_VERSION_NAME")');
+  expect(gradle).toContain(
+    'throw new GradleException("tearleadsVersionName must not be empty")',
+  );
+
+  // Release and staging never silently fall back to debug signing.
+  expect(gradle).not.toContain(
+    "hasReleaseKeystore() ? signingConfigs.release : signingConfigs.debug",
+  );
+  expect(gradle).toContain('findProperty("tearleadsAllowDebugSigning")');
+  expect(gradle).toContain("gradle.taskGraph.whenReady");
+  expect(gradle).toContain(
+    "if (requiresReleaseSigning && !hasReleaseKeystore() && !allowDebugSigning())",
+  );
+  expect(gradle).toContain(
+    "Android release/staging signing is not configured.",
+  );
+
+  // Only local sideload build_release_apk may opt into debug signing; build_release never does.
+  const buildReleaseBlock = androidLane.match(
+    /lane :build_release do \|options\|([\s\S]*?)\n {2}end/,
+  )?.[1];
+  expect(buildReleaseBlock).toBeDefined();
+  expect(buildReleaseBlock).not.toContain("tearleadsAllowDebugSigning");
+  expect(buildReleaseBlock).not.toContain(
+    "ANDROID_ALLOW_DEBUG_SIGNING_PROPERTY",
+  );
+});
+
+test("Capacitor gates TestSystemBanner behind VITE_SHOW_TEST_SYSTEM_WARNING and links the store review packet", async () => {
+  const [entry, readme, packet] = await Promise.all([
+    read("src/index.tsx"),
+    read("README.md"),
+    read("docs/store-review-packet.md"),
+  ]);
+
+  expect(entry).toContain(
+    'import.meta.env.VITE_SHOW_TEST_SYSTEM_WARNING === "true"',
+  );
+  expect(readme).toContain("docs/store-review-packet.md");
+  for (const required of [
+    "UIBackgroundModes",
+    "ITSAppUsesNonExemptEncryption",
+    "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+    "targetSdk = 37",
+    "#2248",
+    "#4528",
+  ]) {
+    expect(packet).toContain(required);
+  }
+});
