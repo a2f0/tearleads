@@ -1,7 +1,4 @@
-import type {
-  ContainerInfo,
-  ContainerShareAccessLevel,
-} from "@tearleads/client-sdk";
+import type { ContainerInfo } from "@tearleads/client-sdk";
 import { type KeyboardEvent, type MouseEvent, useMemo } from "react";
 import { isPlainActivationKey } from "../../../../components/mini-app/keyboard/keyboardNavigation";
 import { useKeyboardListNavigation } from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
@@ -30,6 +27,7 @@ import {
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { compactId } from "../compactId";
+import { getContainerInfoPermissionLabel } from "../sharing/containerInfoShareTargets";
 
 type ExplorerContainerInfoRemoteInfo = NonNullable<ContainerInfo["remoteInfo"]>;
 
@@ -44,12 +42,6 @@ export interface ExplorerContainerInfoGrantRouteTarget {
   subjectId: string;
   subjectType: ExplorerContainerInfoGrantSubjectType;
 }
-
-const CONTAINER_INFO_PERMISSION_LABELS = {
-  admin: EXPLORER_LABELS.containerInfoPermissionAdmin,
-  read: EXPLORER_LABELS.containerInfoPermissionRead,
-  write: EXPLORER_LABELS.containerInfoPermissionWrite,
-} satisfies Record<ContainerShareAccessLevel, string>;
 
 const CONTAINER_INFO_SUBJECT_TYPE_LABELS = {
   group: EXPLORER_LABELS.containerInfoSubjectTypeGroup,
@@ -73,12 +65,6 @@ const GRANT_SECONDARY_SEPARATOR = " · ";
 const GRANT_SECONDARY_LABEL = GRANT_SECONDARY_COLUMNS.map(
   (column) => column.label,
 ).join(GRANT_SECONDARY_SEPARATOR);
-
-export function getContainerInfoPermissionLabel(
-  accessLevel: ContainerShareAccessLevel,
-): string {
-  return CONTAINER_INFO_PERMISSION_LABELS[accessLevel];
-}
 
 function principalLabel(
   grant: ExplorerContainerInfoGrantRow,
@@ -305,15 +291,26 @@ function GrantRow(params: {
 }
 
 export function ExplorerContainerInfoGrantList(params: {
+  canChangeGrantPermission?:
+    | ((grant: ExplorerContainerInfoGrantRow) => boolean)
+    | undefined;
   containerNamesById: ReadonlyMap<string, string>;
   containerInfo: ExplorerContainerInfoRemoteInfo;
+  onChangeGrantPermission?:
+    | ((grant: ExplorerContainerInfoGrantRow) => void)
+    | undefined;
   onOpenGrant: (
     grant: ExplorerContainerInfoGrantRouteTarget,
     position?: MiniAppWindowPosition,
   ) => void;
   resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
 }) {
-  const { containerInfo, onOpenGrant } = params;
+  const {
+    canChangeGrantPermission,
+    containerInfo,
+    onChangeGrantPermission,
+    onOpenGrant,
+  } = params;
   const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
   const columns = useMemo(() => getGrantColumns(compact), [compact]);
   const keyboard = useKeyboardListNavigation({
@@ -321,9 +318,18 @@ export function ExplorerContainerInfoGrantList(params: {
     items: containerInfo.grantRows,
     rowHeight,
   });
-  // Open only: revoking stays in Org Manager.
+  // Open, plus Change Permission for direct editable grants; revoking stays in
+  // Org Manager.
   const { grantRowMenu, openGrantRowMenu } =
     useGrantRowMenu<ExplorerContainerInfoGrantRow>({
+      changePermission:
+        canChangeGrantPermission && onChangeGrantPermission
+          ? {
+              canChange: canChangeGrantPermission,
+              label: EXPLORER_LABELS.containerInfoChangePermissionAction,
+              onChange: onChangeGrantPermission,
+            }
+          : undefined,
       onOpen: (grant, position) =>
         onOpenGrant(
           getGrantRouteTarget(grant),

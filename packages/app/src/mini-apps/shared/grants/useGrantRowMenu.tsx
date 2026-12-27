@@ -6,11 +6,26 @@ import {
   useContextMenuState,
 } from "@tearleads/windowing";
 import type { MouseEvent, ReactNode } from "react";
-import { EyeIcon, TrashIcon } from "../../../components/icons/themedIcons";
+import {
+  EyeIcon,
+  PencilSimpleIcon,
+  TrashIcon,
+} from "../../../components/icons/themedIcons";
 
 const GRANT_ROW_MENU_OPEN_LABEL = "Open";
 
 interface GrantRowMenuActions<Grant> {
+  /**
+   * Omit on surfaces that cannot edit access levels; when `canChange` returns
+   * false for a row (e.g. inherited or built-in grants), the item is omitted.
+   */
+  changePermission?:
+    | {
+        canChange: (grant: Grant) => boolean;
+        label: string;
+        onChange: (grant: Grant) => void;
+      }
+    | undefined;
   /** `position` is where the menu opened, for callers that place a window. */
   onOpen: (grant: Grant, position: MenuPosition) => void;
   /**
@@ -38,7 +53,7 @@ function GrantRowMenu<Grant>({
   menu: ContextMenuState<Grant>;
 }) {
   const { id: grant, position } = menu;
-  const { revoke } = actions;
+  const { changePermission, revoke } = actions;
 
   return (
     <Menu direction="down" onClose={closeMenu} position={position}>
@@ -50,6 +65,16 @@ function GrantRowMenu<Grant>({
           actions.onOpen(grant, position);
         }}
       />
+      {changePermission?.canChange(grant) ? (
+        <MenuItem
+          icon={PencilSimpleIcon}
+          label={changePermission.label}
+          onClick={() => {
+            closeMenu();
+            changePermission.onChange(grant);
+          }}
+        />
+      ) : null}
       {revoke ? (
         <MenuItem
           disabled={!revoke.canRevoke(grant)}

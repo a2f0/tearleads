@@ -44,8 +44,8 @@ import {
   CONTAINER_INFO_REST_MS,
 } from "../../../../stores/explorer/containerInfoRefreshMachine";
 import { EXPLORER_LABELS } from "../../labels";
-import { useExplorerContainerInfoUserShare } from "./ExplorerContainerInfoState";
-import type { ExplorerContainerInfoGrant } from "./explorerContainerInfoStateHelpers";
+import { useExplorerContainerInfoUserShare } from "../sharing/containerInfoShareActions";
+import type { ExplorerContainerInfoGrant } from "../sharing/containerInfoShareTargets";
 
 afterEach(() => cleanup());
 
@@ -69,7 +69,7 @@ test.each(["read", "write", "admin"] as const)(
         (option) =>
           option.querySelector(".mini-app-select-menu-label")?.textContent,
       ),
-    ).toEqual(["Bob", "Carol"]);
+    ).toEqual(["Bob", "Carol", "Erin"]);
     // No user is preselected: Share waits for an explicit pick.
     expect(
       view.getByRole("button", { name: "Share" }).hasAttribute("disabled"),
@@ -217,7 +217,7 @@ test("a share settling after a folder switch leaves the new folder alone", async
           reloadContainerInfo: async (options) => {
             reloads.push(options);
           },
-          setIsSubmitting: () => undefined,
+          setSubmitState: () => undefined,
           setPanelError: (error) => {
             panelErrors.push(error);
           },
@@ -299,18 +299,17 @@ describe("the Sharing tab, while it stays open", () => {
       return answer();
     },
   );
-  function panel(change: { containerId?: string; online?: boolean } = {}) {
-    const props = { ...element.props, readModelRevision: 1, ...change };
-    return { ...element, props };
-  }
-
-  async function show(
+  const panel = (change: { containerId?: string; online?: boolean } = {}) => ({
+    ...element,
+    props: { ...element.props, readModelRevision: 1, ...change },
+  });
+  const show = async (
     view: ReturnType<typeof render>,
     change: Parameters<typeof panel>[0],
-  ) {
+  ) => {
     view.rerender(panel(change));
     await pass(0);
-  }
+  };
 
   /** The panel's Sharing tab, open for so long that a change is loaded soon. */
   async function openSharing() {
@@ -415,7 +414,7 @@ describe("the Sharing tab, while it stays open", () => {
     serverHas(grant("group-Admins"), grant("group-Editors"));
     await reportChange();
     expect(picked(view, "Group")).toBe("Choose a group");
-    expect(openMenuOptions(view, "Group")).toHaveLength(1);
+    expect(openMenuOptions(view, "Group")).toHaveLength(3);
     expect(shareIsOff(view)).toBe(true);
   });
 

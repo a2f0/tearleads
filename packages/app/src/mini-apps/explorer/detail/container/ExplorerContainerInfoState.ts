@@ -1,30 +1,16 @@
 import type {
   ContainerInfo,
-  ContainerShareAccessLevel,
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
-import {
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
-import { runAfterBusyPaint } from "../../../../components/mini-app/MiniAppLayout";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useContainerAccessChanges } from "../../../../stores/explorer/containerAccessChanges";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import {
   type ContainerInfoLoadOutcome,
   createContainerInfoRefresh,
 } from "../../../../stores/explorer/containerInfoRefreshMachine";
-import { EXPLORER_LABELS } from "../../labels";
-import { shareFailureLabel } from "../../shared/shareFailureLabel";
 import { useContainerInfoOrganizationGroups } from "./explorerContainerInfoGroups";
 import {
-  DEFAULT_SHARE_ACCESS_LEVEL,
-  type ExplorerShareScope,
-  getContainerInfoShareableGroups,
   INITIAL_CONTAINER_INFO_RELOAD_STATE,
   isBlockingContainerInfoReload,
   type ReloadExplorerContainerInfo,
@@ -33,53 +19,7 @@ import {
   transitionContainerInfoReload,
   useContainerInfoAutoReload,
   useMountedRef,
-  useShareRecipientPick,
-  useShareScopeGuard,
 } from "./explorerContainerInfoStateHelpers";
-
-interface ExplorerContainerInfoShareParams {
-  canShareContainer: boolean;
-  containerId: string;
-  isSubmitting: boolean;
-  logError: (message: string | Error, cause?: unknown) => void;
-  reloadContainerInfo: ReloadExplorerContainerInfo;
-  setIsSubmitting: (value: boolean) => void;
-  setPanelError: (error: string | null) => void;
-  shareScope: ExplorerShareScope;
-}
-
-interface ExplorerContainerInfoGroupShareParams
-  extends ExplorerContainerInfoShareParams {
-  draftShareAccessLevel: ContainerShareAccessLevel;
-  draftShareGroupId: string;
-  /**
-   * The label the user picked the group by. Passed to the share so the SDK
-   * can check it against the name committed in the signed group policy.
-   */
-  draftShareGroupName?: string | undefined;
-  shareWithGroup: (
-    containerId: string,
-    groupId: string,
-    accessLevel: ContainerShareAccessLevel,
-    options: { expectedGroupName: string },
-  ) => Promise<boolean>;
-}
-
-interface ExplorerContainerInfoUserShareParams
-  extends ExplorerContainerInfoShareParams {
-  shareWithUser: (
-    containerId: string,
-    userId: string,
-    accessLevel: ContainerShareAccessLevel,
-  ) => Promise<boolean>;
-}
-
-export interface ExplorerContainerInfoUserShareRequest {
-  accessLevel: ContainerShareAccessLevel;
-  // The roster pick and the demo peer report their own failure.
-  failureLabel: string;
-  userId: string;
-}
 
 interface ExplorerContainerInfoParams {
   containerId: string;
@@ -114,14 +54,6 @@ function useScopedContainerInfoState(
     (presentationScope !== null &&
       committedPresentationScope === presentationScope);
   return { containerInfo, hasCurrentPresentationScope, setContainerInfo };
-}
-
-function usePickedShareGroup(info: ContainerInfo | null) {
-  const groups =
-    info?.remoteInfo && getContainerInfoShareableGroups(info.remoteInfo);
-  return useShareRecipientPick(
-    groups ? groups.map(({ groupId }) => groupId) : null,
-  );
 }
 
 function useContainerInfoReloadState() {
@@ -189,18 +121,10 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
     organizationReadModelScope,
     reloadToken,
   } = params;
-  const {
-    containerInfo,
-    hasCurrentPresentationScope,
-    setContainerInfo: setScopedContainerInfo,
-  } = useScopedContainerInfoState(organizationReadModelScope);
+  const scoped = useScopedContainerInfoState(organizationReadModelScope);
   const [containerInfoError, setContainerInfoError] = useState<string | null>(
     null,
   );
-  const [draftShareAccessLevel, setDraftShareAccessLevel] = useState(
-    DEFAULT_SHARE_ACCESS_LEVEL,
-  );
-  const [pickedGroupId, setPickedGroupId] = usePickedShareGroup(containerInfo);
   const { dispatchReload, isLoadingContainerInfo } =
     useContainerInfoReloadState();
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -213,7 +137,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
     containerInfoRef,
     projection: organizationReadModelProjection,
     revision: organizationReadModelRevision,
-    setContainerInfo: setScopedContainerInfo,
+    setContainerInfo: scoped.setContainerInfo,
   });
   const requestIdRef = useRef(0);
 
@@ -228,15 +152,13 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
           loadContainerInfo: (...args) => loadContainerInfoRef.current(...args),
           organizationGroupsRef: liveGroups,
           requestIdRef,
-          setContainerInfo: setScopedContainerInfo,
+          setContainerInfo: scoped.setContainerInfo,
           setContainerInfoError,
-          setDraftShareAccessLevel,
           setPanelError,
-          setPickedGroupId,
         },
         options,
       ),
-    [containerId, dispatchReload, setPickedGroupId, setScopedContainerInfo],
+    [containerId, dispatchReload, scoped.setContainerInfo],
   );
   const reloadContainerInfo = useContainerInfoReloads({
     containerId,
@@ -245,212 +167,14 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
     presentationScope: organizationReadModelScope,
     reloadToken,
   });
+  const inScope = scoped.hasCurrentPresentationScope;
 
   return {
-    containerInfo: hasCurrentPresentationScope ? containerInfo : null,
-    containerInfoError: hasCurrentPresentationScope
-      ? (containerInfoError ?? groupsError)
-      : null,
-    draftShareAccessLevel: hasCurrentPresentationScope
-      ? draftShareAccessLevel
-      : DEFAULT_SHARE_ACCESS_LEVEL,
-    draftShareGroupId: hasCurrentPresentationScope ? pickedGroupId : "",
-    isLoadingContainerInfo: hasCurrentPresentationScope
-      ? isLoadingContainerInfo
-      : false,
-    panelError: hasCurrentPresentationScope ? panelError : null,
+    containerInfo: inScope ? scoped.containerInfo : null,
+    containerInfoError: inScope ? (containerInfoError ?? groupsError) : null,
+    isLoadingContainerInfo: inScope ? isLoadingContainerInfo : false,
+    panelError: inScope ? panelError : null,
     reloadContainerInfo,
-    setDraftShareAccessLevel,
-    setDraftShareGroupId: setPickedGroupId,
     setPanelError,
   };
-}
-
-// The shared submit body of the group and user share flows: run the share,
-// surface why it failed, and optimistically fold the new grant into the
-// panel's container info on success. The store throws if there is a reason to
-// tell the user, and answers false for one that it has only logged.
-// A share settling after a folder or session switch still ends the busy
-// state, but its reload and label belong to the scope it started in.
-async function runContainerInfoShare(params: {
-  errorLabel: string;
-  failureLabel: string;
-  // Whether the scope the share was started in is still current.
-  isCurrent: () => boolean;
-  logError: (message: string | Error, cause?: unknown) => void;
-  optimisticGrant: NonNullable<
-    ReloadExplorerContainerInfoOptions["optimisticGrant"]
-  >;
-  reloadContainerInfo: ReloadExplorerContainerInfo;
-  setIsSubmitting: (value: boolean) => void;
-  setPanelError: (error: string | null) => void;
-  share: () => Promise<boolean>;
-}): Promise<void> {
-  const {
-    errorLabel,
-    failureLabel,
-    isCurrent,
-    logError,
-    optimisticGrant,
-    reloadContainerInfo,
-    setIsSubmitting,
-    setPanelError,
-    share,
-  } = params;
-  setIsSubmitting(true);
-  setPanelError(null);
-  try {
-    // Sharing seals keys on the main thread; paint the busy panel first so
-    // its spinner keeps turning while that runs.
-    const shared = await runAfterBusyPaint(isCurrent, share);
-    if (shared === undefined || !isCurrent()) {
-      return;
-    }
-    if (!shared) {
-      setPanelError(failureLabel);
-      return;
-    }
-
-    await reloadContainerInfo({ optimisticGrant });
-  } catch (error) {
-    // The panel shows a fixed label; keep the cause for diagnosis.
-    logError(errorLabel, error);
-    if (isCurrent()) {
-      setPanelError(shareFailureLabel(error) ?? errorLabel);
-    }
-  } finally {
-    setIsSubmitting(false);
-  }
-}
-
-export function useExplorerContainerInfoGroupShare(
-  params: ExplorerContainerInfoGroupShareParams,
-) {
-  const {
-    canShareContainer,
-    containerId,
-    draftShareAccessLevel,
-    draftShareGroupId,
-    draftShareGroupName,
-    isSubmitting,
-    logError,
-    reloadContainerInfo,
-    setIsSubmitting,
-    setPanelError,
-    shareWithGroup,
-  } = params;
-  const captureShareScope = useShareScopeGuard(params.shareScope, containerId);
-
-  return useCallback(
-    async (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      if (isSubmitting || !canShareContainer) {
-        return;
-      }
-
-      if (!draftShareGroupId) {
-        setPanelError(EXPLORER_LABELS.containerInfoChooseGroupError);
-        return;
-      }
-      // Without the label the user chose, the SDK cannot bind the share to the
-      // signed group name. The picker still shows the stale selection, so say
-      // that the group went away rather than that none was chosen.
-      if (!draftShareGroupName) {
-        setPanelError(EXPLORER_LABELS.containerInfoChosenGroupUnavailableError);
-        return;
-      }
-
-      await runContainerInfoShare({
-        errorLabel: EXPLORER_LABELS.containerInfoShareGenericFailure,
-        failureLabel: EXPLORER_LABELS.containerInfoShareToGroupFailure,
-        isCurrent: captureShareScope(),
-        logError,
-        optimisticGrant: {
-          accessLevel: draftShareAccessLevel,
-          subjectId: draftShareGroupId,
-          subjectType: "group",
-        },
-        reloadContainerInfo,
-        setIsSubmitting,
-        setPanelError,
-        share: () =>
-          shareWithGroup(
-            containerId,
-            draftShareGroupId,
-            draftShareAccessLevel,
-            {
-              expectedGroupName: draftShareGroupName,
-            },
-          ),
-      });
-    },
-    [
-      canShareContainer,
-      captureShareScope,
-      containerId,
-      draftShareAccessLevel,
-      draftShareGroupName,
-      draftShareGroupId,
-      isSubmitting,
-      logError,
-      reloadContainerInfo,
-      setIsSubmitting,
-      setPanelError,
-      shareWithGroup,
-    ],
-  );
-}
-
-// The SDK authenticates recipients through direct self/link trust or signed
-// Members history for every permission. A directory row only selects a user.
-export function useExplorerContainerInfoUserShare(
-  params: ExplorerContainerInfoUserShareParams,
-) {
-  const {
-    canShareContainer,
-    containerId,
-    isSubmitting,
-    logError,
-    reloadContainerInfo,
-    setIsSubmitting,
-    setPanelError,
-    shareWithUser,
-  } = params;
-  const captureShareScope = useShareScopeGuard(params.shareScope, containerId);
-
-  return useCallback(
-    async (request: ExplorerContainerInfoUserShareRequest) => {
-      if (isSubmitting || !canShareContainer) {
-        return;
-      }
-
-      await runContainerInfoShare({
-        errorLabel: request.failureLabel,
-        failureLabel: request.failureLabel,
-        isCurrent: captureShareScope(),
-        logError,
-        optimisticGrant: {
-          accessLevel: request.accessLevel,
-          subjectId: request.userId,
-          subjectType: "user",
-        },
-        reloadContainerInfo,
-        setIsSubmitting,
-        setPanelError,
-        share: () =>
-          shareWithUser(containerId, request.userId, request.accessLevel),
-      });
-    },
-    [
-      canShareContainer,
-      captureShareScope,
-      containerId,
-      isSubmitting,
-      logError,
-      reloadContainerInfo,
-      setIsSubmitting,
-      setPanelError,
-      shareWithUser,
-    ],
-  );
 }
