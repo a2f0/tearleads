@@ -23,11 +23,13 @@ use super::step_doc::{
     PullFinishAction,
 };
 use super::step_doc_pull::DrainPullPagesStep;
-use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
 use super::step_doc_pull_dek::key_pin::persist_healed_content_key_bundle;
+use super::step_doc_pull_dek::{
+    ensure_verified_document_placeholder_projection, unwrap_current_projection_dek,
+};
 use super::step_doc_push::{
     PendingPushMeta, PushPassContext, build_stale_heal_push_request, init_stale_heal_state,
-    settle_push_http_response, unwrap_checked_current_dek,
+    settle_push_http_response,
 };
 use super::step_http::{StepPorts, StepRuntimeDeps, require_incoming_response};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
@@ -156,8 +158,8 @@ impl DocumentSyncStepMachine {
         proj: Value,
         pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let dek = unwrap_checked_current_dek(deps, &self.document_id, &proj, true)?;
-        if dek.is_none() {
+        let current = unwrap_current_projection_dek(deps, &self.document_id, &proj, true)?;
+        if current.dek.is_none() {
             self.phase = DocSyncPhase::HydratePushKeks(Box::new(HydratePushKeksState {
                 base_frontier: pass.base_frontier,
                 sent_cursor: pass.sent_cursor,

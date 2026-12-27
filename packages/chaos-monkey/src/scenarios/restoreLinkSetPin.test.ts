@@ -49,9 +49,9 @@ test("a restore-dropped DEK rotation followed by an unlink updates the pin and l
 
 // When a post-restore unlink (`1 -> 2'`) commits on the server through the
 // wasm/native placement intent lane but the HTTP 200 response is lost before
-// savepoint commit, persisting the pending self-authored marker outside the
-// rolled-back savepoint lets the restarted writer promote `2'` and keep
-// editing without a false `key_epoch_reuse` lockout.
+// savepoint commit, persisting `document.content_key_rewind` outside the
+// rolled-back savepoint preserves rewind auditability while the restarted
+// writer accepts its writer-signed epoch-2 replacement bundle and keeps editing.
 test("a writer recovers without self-lockout when a post-restore unlink commits on the server but the response is lost", async () => {
   world = await World.create();
   const { alice, folder, document } = await setupRestoredDekRotation(world, {

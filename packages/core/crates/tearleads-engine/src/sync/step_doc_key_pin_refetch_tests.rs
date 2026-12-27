@@ -6,7 +6,9 @@ use tearleads_client::repos::incidents::list_security_incidents;
 
 use crate::sync::SyncError;
 use crate::sync::document_sync_types::WriterKeyIdentity;
-use crate::sync::step_doc::{DocSyncPhase, DocumentSyncStepMachine, PassEntry, PullFinishAction};
+use crate::sync::step_doc::{
+    DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
+};
 use crate::sync::step_doc_pull::{DrainPullPagesStep, PullPhase};
 use crate::sync::step_doc_push::RewindAuditState;
 use crate::sync::step_doc_refused::WriteAccessCheck;
@@ -240,7 +242,12 @@ fn after_409_repair_dedupes_with_link_set_rewind_and_write_error_preserves_pendi
             .unwrap()
     });
     assert!(matches!(machine.phase, DocSyncPhase::DrainPull { .. }));
-    assert_eq!(machine.budget.rewind_audit, RewindAuditState::Audited);
+    assert_eq!(
+        machine.budget.rewind_audit,
+        RewindAuditState::Idle {
+            recorded: Some((2, 1)),
+        }
+    );
     assert_single_rewind_incident(&mut db);
 
     // Following up with a rotating link-set yield matches the exact evidence-hash
@@ -289,5 +296,58 @@ fn after_409_repair_dedupes_with_link_set_rewind_and_write_error_preserves_pendi
     };
     let err = m.audit_pending_live_rewind(&mut deps).unwrap_err();
     assert!(matches!(err, SyncError::Repo(_)));
-    assert_eq!(m.budget.rewind_audit, RewindAuditState::PendingLiveAudit);
+    assert_eq!(
+        m.budget.rewind_audit,
+        RewindAuditState::PendingLiveAudit { recorded: None }
+    );
+}
+
+#[test]
+fn live_epoch2_then_state_stale_refetch_epoch1_audits_rewind() {
+    let (mut exec, live_epoch2, epoch1_batch) = signed_epoch1_doc_fixture();
+    let dir = TempTestDir::new("key-pin-state-stale-rewind");
+    let mut db = open_chacha_db(&dir, "pin.db", 0x55);
+    seed_ref_doc(&mut db, &bundle_json(2, "a"));
+
+    let mut machine = DocumentSyncStepMachine::new("documents", "loc-1", REF_DOC_ID);
+    machine.doc_projection = Some(live_epoch2);
+    machine.budget.rewind_audit.note_live_projection();
+    with_step_deps(&mut exec, &mut db, |deps| {
+        // First live projection is epoch 2 (no rewind yet).
+        machine.audit_pending_live_rewind(deps).unwrap();
+        assert_eq!(list_security_incidents(deps.storage, 10).unwrap().len(), 0);
+
+        // Server then returns 409 document_sync_state_stale and serves epoch 1.
+        let sub = Box::new(FetchVerifiedProjectionStep::document(REF_DOC_ID));
+        assert!(
+            machine
+                .step_refresh_projection(deps, ProjectionRefreshKind::StateStale, sub, None)
+                .unwrap()
+                .is_some()
+        );
+        let DocSyncPhase::RefreshProjection { kind, sub } =
+            std::mem::replace(&mut machine.phase, DocSyncPhase::Done)
+        else {
+            panic!("expected RefreshProjection phase");
+        };
+        assert!(
+            machine
+                .step_refresh_projection(deps, kind, sub, Some(Ok(json_ok_http(&epoch1_batch))))
+                .unwrap()
+                .is_none()
+        );
+        let _ = machine
+            .enter_push_or_pull_pass(deps, PassEntry::Fresh)
+            .unwrap();
+    });
+    assert_single_rewind_incident(&mut db);
+
+    // Another live refetch of the same rewound epoch in the same pass must not
+    // double-count the incident.
+    machine.doc_projection = Some(doc_projection_with_bundle(&bundle_json(1, "1")));
+    with_step_deps(&mut exec, &mut db, |deps| {
+        machine.budget.rewind_audit.note_live_projection();
+        machine.audit_pending_live_rewind(deps).unwrap();
+    });
+    assert_single_rewind_incident(&mut db);
 }

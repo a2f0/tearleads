@@ -34,27 +34,30 @@ use super::step_projection::FetchVerifiedProjectionStep;
 use super::tail_settlement::compact_deferred_tail_cas;
 
 impl DocumentSyncStepMachine {
-    /// Audits a live server projection against any persisted content-key pin at
-    /// most once per sync pass, regardless of whether the live projection
-    /// arrived via `Fresh`, `AfterRepair`, or `After409Repair`.
+    /// Audits each newly arrived live server projection against any persisted
+    /// content-key pin, skipping cached projections and deduplicating a rewind
+    /// pair already recorded in this sync pass.
     pub(super) fn audit_pending_live_rewind<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<(), SyncError> {
-        if self.budget.rewind_audit != RewindAuditState::PendingLiveAudit {
+        let RewindAuditState::PendingLiveAudit { recorded } = self.budget.rewind_audit else {
             return Ok(());
-        }
+        };
         let proj = self.current_projection()?;
-        audit_pinned_content_key_rewind(
+        let audited = audit_pinned_content_key_rewind(
             deps.storage,
             deps.env.api_origin,
             &self.app_kind,
             &self.local_id,
             &self.document_id,
             proj,
+            recorded,
             deps.env.now_iso,
         )?;
-        self.budget.rewind_audit = RewindAuditState::Audited;
+        self.budget.rewind_audit = RewindAuditState::Idle {
+            recorded: audited.or(recorded),
+        };
         Ok(())
     }
 
@@ -189,7 +192,9 @@ impl DocumentSyncStepMachine {
                                 fresh_epoch,
                                 deps.env.now_iso,
                             )?;
-                            self.budget.rewind_audit = RewindAuditState::Audited;
+                            self.budget
+                                .rewind_audit
+                                .note_recorded_rewind(old_epoch, fresh_epoch);
                             self.doc_projection = Some(refreshed);
                             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         } else {

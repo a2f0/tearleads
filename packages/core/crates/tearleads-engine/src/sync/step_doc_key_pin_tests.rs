@@ -149,16 +149,20 @@ fn epoch_rewind_keeps_pin_until_writer_heal_replaces_even_multi_rotation_pin() {
         Some(ep3)
     );
 
-    audit_pinned_content_key_rewind(
-        &mut db,
-        "https://api.tearleads.test",
-        "documents",
-        "loc-1",
-        "doc-1",
-        &doc_projection_with_bundle(&ep1),
-        "2026-04-01T00:06:00.000Z",
-    )
-    .unwrap();
+    assert_eq!(
+        audit_pinned_content_key_rewind(
+            &mut db,
+            "https://api.tearleads.test",
+            "documents",
+            "loc-1",
+            "doc-1",
+            &doc_projection_with_bundle(&ep1),
+            None,
+            "2026-04-01T00:06:00.000Z",
+        )
+        .unwrap(),
+        Some((3, 1))
+    );
     let incidents = list_security_incidents(&mut db, 10).unwrap();
     assert_eq!(incidents.len(), 1);
     assert_eq!(incidents[0].code, "rollback");
@@ -194,7 +198,7 @@ fn cached_lower_epoch_projection_skips_false_rollback_and_live_rewind_audits_onc
 
     // Cached projection never records a false rollback incident.
     cached_machine.doc_projection = Some(epoch1_proj.clone());
-    cached_machine.budget.rewind_audit = RewindAuditState::CachedProjection;
+    cached_machine.budget.rewind_audit = RewindAuditState::default();
     assert!(with_step_deps(&mut exec, &mut db, |deps| {
         cached_machine.prepare_fresh_pass_entry(deps).unwrap()
     }));

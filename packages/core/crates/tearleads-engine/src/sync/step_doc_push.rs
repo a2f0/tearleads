@@ -29,24 +29,35 @@ use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksStat
 use super::step_doc_pull_dek::unwrap_current_projection_dek;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 
-/// Explicit state for auditing server content-key epoch rewinds at most once
-/// per sync pass and only against projections fetched from the server.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+/// Explicit state for auditing server content-key epoch rewinds against live
+/// server projections while skipping cached projections and deduplicating a
+/// rewind pair already recorded in this sync pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RewindAuditState {
-    /// Current projection came from the local cache; do not audit against pin.
-    #[default]
-    CachedProjection,
-    /// Current projection was fetched live from the server and awaits one audit.
-    PendingLiveAudit,
-    /// Rewind audit already ran in this sync pass.
-    Audited,
+    /// Current projection is cached or already checked; no live check pending.
+    Idle { recorded: Option<(u32, u32)> },
+    /// Current projection arrived live from the server and awaits a rewind check.
+    PendingLiveAudit { recorded: Option<(u32, u32)> },
+}
+
+impl Default for RewindAuditState {
+    fn default() -> Self {
+        Self::Idle { recorded: None }
+    }
 }
 
 impl RewindAuditState {
     pub(super) fn note_live_projection(&mut self) {
-        if *self == Self::CachedProjection {
-            *self = Self::PendingLiveAudit;
-        }
+        let recorded = match *self {
+            Self::Idle { recorded } | Self::PendingLiveAudit { recorded } => recorded,
+        };
+        *self = Self::PendingLiveAudit { recorded };
+    }
+
+    pub(super) fn note_recorded_rewind(&mut self, pinned_epoch: u32, server_epoch: u32) {
+        *self = Self::Idle {
+            recorded: Some((pinned_epoch, server_epoch)),
+        };
     }
 }
 
@@ -192,26 +203,6 @@ pub(super) fn build_stale_heal_push_request<P: StepPorts>(
     Ok((req, meta))
 }
 
-pub(super) struct CheckedCurrentDek {
-    pub(super) epoch: u32,
-    pub(super) dek: Zeroizing<[u8; 32]>,
-}
-
-/// Collects container KEKs (when `recollect` is set) and attempts to unwrap
-/// the current document DEK.
-pub(super) fn unwrap_checked_current_dek<P: StepPorts>(
-    deps: &mut StepRuntimeDeps<'_, P>,
-    document_id: &str,
-    proj: &Value,
-    recollect: bool,
-) -> Result<Option<CheckedCurrentDek>, SyncError> {
-    let current = unwrap_current_projection_dek(deps, document_id, proj, recollect)?;
-    Ok(current.dek.map(|dek| CheckedCurrentDek {
-        epoch: current.epoch,
-        dek,
-    }))
-}
-
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(super) fn build_current_dek_push_request<P: StepPorts>(
@@ -227,9 +218,10 @@ pub(super) fn build_current_dek_push_request<P: StepPorts>(
     after_409_repair: bool,
     recollect: bool,
 ) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
-    let CheckedCurrentDek { epoch, dek } =
-        unwrap_checked_current_dek(deps, document_id, proj, recollect)?
-            .ok_or_else(|| SyncError::crypto("unable to unwrap current document DEK"))?;
+    let current = unwrap_current_projection_dek(deps, document_id, proj, recollect)?;
+    let dek = current
+        .dek
+        .ok_or_else(|| SyncError::crypto("unable to unwrap current document DEK"))?;
     encrypt_and_build_push_request(
         deps,
         app_kind,
@@ -240,7 +232,7 @@ pub(super) fn build_current_dek_push_request<P: StepPorts>(
         sent_cursor,
         queued,
         dek,
-        epoch,
+        current.epoch,
         None,
         after_409_repair,
     )

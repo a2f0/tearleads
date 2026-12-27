@@ -118,16 +118,19 @@ pub(super) fn check_link_set_pin_before_submit<S: StoragePort + ?Sized>(
     if doc_from_cache {
         return cached_projection_lags_pin(storage, app_kind, &doc.local_id, doc_projection);
     }
-    if !*rewind_audited {
-        audit_pinned_content_key_rewind(
+    if !*rewind_audited
+        && audit_pinned_content_key_rewind(
             storage,
             api_origin,
             app_kind,
             &doc.local_id,
             document_id,
             doc_projection,
+            None,
             now_iso,
-        )?;
+        )?
+        .is_some()
+    {
         *rewind_audited = true;
     }
     Ok(false)
@@ -311,7 +314,8 @@ mod tests {
         let initial = proj(2, &"a".repeat(64));
         commit_link_set_pin(&mut db, "documents", "doc-1", &initial, true).unwrap();
 
-        // Writer-verified replacement at the same epoch updates cleanly with 0 incidents.
+        // Writer-verified replacement at the same epoch updates cleanly with 0 incidents
+        // and leaves `rewind_audited` false so a later live rewind on retry still audits.
         let replacement = proj(2, &"b".repeat(64));
         let mut rewind_audited = false;
         assert!(
@@ -327,6 +331,7 @@ mod tests {
             )
             .unwrap()
         );
+        assert!(!rewind_audited);
         commit_link_set_pin(&mut db, "documents", "doc-1", &replacement, false).unwrap();
         assert_eq!(
             load_pinned_content_key_bundle(&mut db, "documents", "loc-1").unwrap(),
@@ -336,7 +341,6 @@ mod tests {
 
         // Cached lower-epoch projection triggers a live refetch without false audit.
         let rewound = proj(1, &"1".repeat(64));
-        let mut rewind_flag = false;
         assert!(
             check_link_set_pin_before_submit(
                 &mut db,
@@ -345,15 +349,16 @@ mod tests {
                 "doc-1",
                 &rewound,
                 true,
-                &mut rewind_flag,
+                &mut rewind_audited,
                 now,
             )
             .unwrap()
         );
-        assert!(!rewind_flag);
+        assert!(!rewind_audited);
         assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 0);
 
-        // Live rewound projection audits `document.content_key_rewind` once.
+        // Reusing the same `rewind_audited` flag after the clean live epoch-2 check
+        // still audits a subsequent live rewound projection (`document.content_key_rewind`).
         assert!(
             !check_link_set_pin_before_submit(
                 &mut db,
@@ -362,12 +367,12 @@ mod tests {
                 "doc-1",
                 &rewound,
                 false,
-                &mut rewind_flag,
+                &mut rewind_audited,
                 now,
             )
             .unwrap()
         );
-        assert!(rewind_flag);
+        assert!(rewind_audited);
         let rotated_2 = proj(2, &"c".repeat(64));
         commit_link_set_pin(&mut db, "documents", "doc-1", &rotated_2, true).unwrap();
         assert_eq!(

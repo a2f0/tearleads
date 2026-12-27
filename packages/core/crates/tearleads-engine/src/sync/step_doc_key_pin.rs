@@ -205,7 +205,10 @@ pub(in crate::sync) fn record_content_key_rewind_incident<S: StoragePort + ?Size
     )
 }
 
-/// Audits a verified live projection against the local epoch on server rewind.
+/// Audits a verified live projection against the local epoch on server rewind,
+/// returning `Some((pinned_epoch, server_epoch))` when a rewind is present and
+/// skipping a duplicate write when `already_recorded` matches that pair.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
@@ -213,8 +216,9 @@ pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
     doc_projection: &Value,
+    already_recorded: Option<(u32, u32)>,
     now_iso: &str,
-) -> Result<(), SyncError> {
+) -> Result<Option<(u32, u32)>, SyncError> {
     if let Some(server_epoch) = doc_projection
         .get("contentKeyBundle")
         .and_then(read_bundle_epoch_u32)
@@ -222,17 +226,21 @@ pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
         && let Some(pinned_epoch) = read_bundle_epoch_u32(&stored)
         && pinned_epoch > server_epoch
     {
-        record_content_key_rewind_incident(
-            storage,
-            api_origin,
-            document_id,
-            doc_projection,
-            pinned_epoch,
-            server_epoch,
-            now_iso,
-        )?;
+        let pair = (pinned_epoch, server_epoch);
+        if already_recorded != Some(pair) {
+            record_content_key_rewind_incident(
+                storage,
+                api_origin,
+                document_id,
+                doc_projection,
+                pinned_epoch,
+                server_epoch,
+                now_iso,
+            )?;
+        }
+        return Ok(Some(pair));
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

@@ -267,9 +267,8 @@ test("a peer that already pulled a restore-dropped epoch-2 edit refreshes to the
 }, 120_000);
 
 // When a post-restore stale-heal push commits `1 -> 2'` on the server but the
-// HTTP response is lost before local settlement, the pre-POST pending
-// self-authored commitment marker lets the restarted writer recognize its own
-// committed `2'` on retry instead of tripping a false `key_epoch_reuse`.
+// HTTP response is lost before local settlement, the restarted writer accepts
+// its writer-signed epoch-2 replacement bundle on retry and converges cleanly.
 test("a writer recovers without self-lockout when a post-restore heal commits on the server but the response is lost", async () => {
   world = await World.create();
   const { alice, document, aliceDevice } = await setupRestoredDekRotation(
