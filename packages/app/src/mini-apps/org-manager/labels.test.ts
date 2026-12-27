@@ -4,11 +4,13 @@ import {
   getOrgManagerBillingStatusLabel,
   getOrgManagerBillingSubscriptionMoveMessage,
   getOrgManagerEpochLabel,
+  getOrgManagerExternalPurchaseNotice,
   getOrgManagerMemberCountLabel,
   getOrgManagerPolicyRoleLabel,
   getOrgManagerSeatsInUseLabel,
   getOrgManagerSeatsLabel,
   getOrgManagerTrialDaysLabel,
+  IOS_BILLING_NOTICES,
   ORG_MANAGER_LABELS,
 } from "./labels";
 
@@ -60,29 +62,45 @@ test("billing status and trial labels format correctly", () => {
 });
 
 test("billing history labels cover invoice and licensed-seat events", () => {
-  expect(getOrgManagerBillingEventLabel("INVOICE_PAID")).toBe("Invoice paid");
-  expect(getOrgManagerBillingEventLabel("free_trial_initialized")).toBe(
-    "Free trial started",
+  for (const [eventType, expected] of [
+    ["INVOICE_PAID", "Invoice paid"],
+    ["free_trial_initialized", "Free trial started"],
+    ["free_trial_expired", "Free trial expired"],
+    ["licensed_seat_count_initialized", "Licensed seats initialized"],
+    ["licensed_seat_count_decreased", "Licensed seats decreased"],
+    ["licensed_seat_count_increased", "Licensed seats increased"],
+    ["licensed_seat_count_reset", "Licensed seats reset"],
+    ["TRANSFER_IN", "Subscription moved here"],
+    ["TRANSFER_OUT", "Subscription moved away"],
+  ] as const) {
+    expect(getOrgManagerBillingEventLabel(eventType)).toBe(expected);
+  }
+});
+
+test("external-purchase billing notices omit web and browser wording on iOS", () => {
+  const kinds = [
+    "customOrg",
+    "unavailable",
+    "stripeConflict",
+    "nativeClaimConflict",
+  ] as const;
+  const iosNotices = kinds.map((kind) =>
+    getOrgManagerExternalPurchaseNotice(kind, true),
   );
-  expect(getOrgManagerBillingEventLabel("free_trial_expired")).toBe(
-    "Free trial expired",
-  );
+  expect(iosNotices).toEqual([
+    IOS_BILLING_NOTICES.customOrg,
+    IOS_BILLING_NOTICES.unavailable,
+    IOS_BILLING_NOTICES.stripeConflict,
+    IOS_BILLING_NOTICES.nativeClaimConflict,
+  ]);
+  expect(iosNotices.join(" ")).not.toMatch(/web|browser/i);
+
   expect(
-    getOrgManagerBillingEventLabel("licensed_seat_count_initialized"),
-  ).toBe("Licensed seats initialized");
-  expect(getOrgManagerBillingEventLabel("licensed_seat_count_decreased")).toBe(
-    "Licensed seats decreased",
-  );
-  expect(getOrgManagerBillingEventLabel("licensed_seat_count_increased")).toBe(
-    "Licensed seats increased",
-  );
-  expect(getOrgManagerBillingEventLabel("licensed_seat_count_reset")).toBe(
-    "Licensed seats reset",
-  );
-  expect(getOrgManagerBillingEventLabel("TRANSFER_IN")).toBe(
-    "Subscription moved here",
-  );
-  expect(getOrgManagerBillingEventLabel("TRANSFER_OUT")).toBe(
-    "Subscription moved away",
-  );
+    kinds.map((kind) => getOrgManagerExternalPurchaseNotice(kind, false)),
+  ).toEqual([
+    ORG_MANAGER_LABELS.billingCustomOrganizationWebOnly,
+    ORG_MANAGER_LABELS.billingPurchaseUnavailable,
+    ORG_MANAGER_LABELS.billingEligibilityStripeConflict,
+    ORG_MANAGER_LABELS.nativeClaimConflict,
+  ]);
 });

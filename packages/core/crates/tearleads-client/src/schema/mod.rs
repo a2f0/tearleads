@@ -3,7 +3,7 @@
 //!
 //! Owns the 90 canonical client SQLite table definitions (82 regular client-SDK
 //! tables, 6 external-content FTS5 virtual tables, `local_schema_migrations`,
-//! and `contact_projection`) and the append-only v1–v31 local schema migration
+//! and `contact_projection`) and the append-only v1–v32 local schema migration
 //! runner. All operations execute synchronously over [`StoragePort`] inside
 //! SQLite `SAVEPOINT` boundaries so native (`tearleads-sqlite`) and browser
 //! co-located worker hosts share one zero-drift storage contract.
@@ -223,7 +223,7 @@ pub fn ensure_tables<S: StoragePort + ?Sized>(
 }
 
 /// Migrates the local database and ensures all 82 regular client-SDK tables and
-/// their 46 secondary indexes exist.
+/// their 47 secondary indexes exist.
 ///
 /// # Errors
 /// Returns [`SchemaError`] on migration refusal, obsolete schema, or SQLite I/O

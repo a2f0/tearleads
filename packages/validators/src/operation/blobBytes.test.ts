@@ -10,6 +10,7 @@ import {
   BlobBytesResponseHeadersSchema,
   blobWireHeaderKeys,
   getBlobBytesOperation,
+  reportMissingBlobBytesOperation,
 } from "./blobBytes";
 import { operationRequestPath, operationRoutePath } from "./definition";
 import { openApiDocument } from "./openApi";
@@ -69,6 +70,12 @@ test("blob byte paths derive from shared parameter schemas", () => {
   expect(operationRequestPath(getBlobBytesOperation, { blobId })).toBe(
     `/blobs/${blobId}/bytes`,
   );
+  expect(operationRoutePath(reportMissingBlobBytesOperation)).toBe(
+    "/blobs/:blobId/report-missing",
+  );
+  expect(
+    operationRequestPath(reportMissingBlobBytesOperation, { blobId }),
+  ).toBe(`/blobs/${blobId}/report-missing`);
 });
 
 test("blob byte response header schemas preserve boundary validation", () => {

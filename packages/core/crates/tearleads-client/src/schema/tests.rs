@@ -158,8 +158,8 @@ fn every_table_ddl_is_unique_valid_and_covers_its_required_columns() {
         }
     }
 
-    assert_eq!(sdk_index_count, 46);
-    assert_eq!(total_index_count, 47);
+    assert_eq!(sdk_index_count, 47);
+    assert_eq!(total_index_count, 48);
     assert!(find_table("nonexistent_table").is_none());
 }
 

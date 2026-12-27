@@ -17,7 +17,10 @@ import {
   receiveRevenueCatWebhookOperation,
   receiveStripeWebhookOperation,
 } from "./billingWebhooks";
-import { getBlobBytesOperation } from "./blobBytes";
+import {
+  getBlobBytesOperation,
+  reportMissingBlobBytesOperation,
+} from "./blobBytes";
 import { getBlobDownloadOperation } from "./blobDownloads";
 import {
   createContainerWithMetadataDocumentOperation,
@@ -179,6 +182,7 @@ export const protocolOperations: readonly [
   typeof getDevicePairingStatusOperation,
   typeof cancelDevicePairingOperation,
   typeof getBlobBytesOperation,
+  typeof reportMissingBlobBytesOperation,
   typeof getBlobDownloadOperation,
   typeof receiveRevenueCatWebhookOperation,
   typeof receiveStripeWebhookOperation,
@@ -284,6 +288,7 @@ export const protocolOperations: readonly [
   getDevicePairingStatusOperation,
   cancelDevicePairingOperation,
   getBlobBytesOperation,
+  reportMissingBlobBytesOperation,
   getBlobDownloadOperation,
   receiveRevenueCatWebhookOperation,
   receiveStripeWebhookOperation,

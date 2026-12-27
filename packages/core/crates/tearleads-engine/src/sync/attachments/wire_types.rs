@@ -153,6 +153,9 @@ pub struct BlobAttachmentSummaryWire {
     pub content_key_bundle: Value,
     /// Positive content-key epoch from `contentKeyBundle`.
     pub content_key_epoch: u32,
+    /// True when the API has verified this bound blob's object-store bytes are
+    /// absent and authorized holders should upload and bind a replacement.
+    pub bytes_missing: bool,
 }
 
 impl BlobAttachmentSummaryWire {

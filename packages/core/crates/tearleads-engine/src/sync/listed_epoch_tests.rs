@@ -94,6 +94,7 @@ fn list_note(
         current_access_state_hash: format!("mh-{manifest_epoch}"),
         effective_access_level: "write".to_owned(),
         update_count,
+        has_missing_blob_bytes: false,
         created_at: NOW.to_owned(),
         updated_at: NOW.to_owned(),
     };

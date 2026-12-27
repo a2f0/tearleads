@@ -25,6 +25,7 @@ export interface ElectrobunHostConfigInput {
   readonly gitSha: string | undefined;
   readonly nativeBridgeClient: ElectrobunNativeBridgeClient;
   readonly packageVersionsJson: string | undefined;
+  readonly showTestSystemWarning?: boolean | undefined;
   readonly telemetryConsent: TelemetryConsent;
   readonly useNativeKeystore: boolean;
   readonly wsUrl: string;
@@ -83,6 +84,7 @@ export function createElectrobunHostConfig(
     // `pageshow` bfcache restores still reload cleanly so superseded native
     // SQLite/engine handles and stale store state are never reused).
     releaseDatabaseOnPageHide: false,
+    showTestSystemWarning: input.showTestSystemWarning,
     // Desktop persistence is backed by the Bun main process's native Rust
     // SQLite3MultipleCiphers bridge under Utils.paths.userData; explicitly
     // select persistent storage rather than relying on browser OPFS feature

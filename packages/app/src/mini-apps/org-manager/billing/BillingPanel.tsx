@@ -16,6 +16,7 @@ import { usePurgedOrganizationRecovery } from "../hooks/usePurgedOrganizationRec
 import {
   getOrgManagerBillingSubscriptionMoveMessage,
   ORG_MANAGER_LABELS,
+  shouldHideExternalPurchaseCopy,
 } from "../labels";
 import { BillingCancelSubscription } from "./BillingCancelSubscription";
 import {
@@ -198,6 +199,9 @@ function BillingPanelSummary(input: BillingPanelControlsInput) {
     ((billing.view?.isActive ?? false) && !nativePurchaseAvailable) ||
     (billing.view !== null &&
       !allowsPurchaseForBillingStatus(billing.view.status));
+  const hideExternalPurchaseCopy = shouldHideExternalPurchaseCopy(
+    actions.nativeStore,
+  );
   return (
     <BillingView
       actionError={managementError ?? actions.actionError}
@@ -209,6 +213,7 @@ function BillingPanelSummary(input: BillingPanelControlsInput) {
       canSubscribe={actions.canSubscribe}
       directCheckoutAvailable={direct.checkout.available}
       error={billing.error}
+      hideExternalPurchaseCopy={hideExternalPurchaseCopy}
       isOrgAdmin={input.isOrgAdmin}
       loading={billing.loading}
       managementUrl={direct.managementUrl}

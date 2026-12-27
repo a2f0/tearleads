@@ -132,7 +132,8 @@ pub(super) fn apply_server_hint_message(msg: WsServerMessage, effects: &mut Real
         WsServerMessage::DocumentUpdateCreated {
             container_ids,
             document_id,
-            ..
+            update_ids,
+            attachment_repair,
         } => {
             if let Some(set) = effects
                 .sync_document_containers
@@ -140,7 +141,16 @@ pub(super) fn apply_server_hint_message(msg: WsServerMessage, effects: &mut Real
             {
                 set.extend(container_ids);
             }
-            effects.sync_document_ids.insert(document_id);
+            if attachment_repair {
+                effects.repair_attachment_document_ids.insert(document_id);
+            } else {
+                if update_ids.is_empty() {
+                    effects
+                        .attachment_changed_document_ids
+                        .insert(document_id.clone());
+                }
+                effects.sync_document_ids.insert(document_id);
+            }
         }
         WsServerMessage::DocumentMutationCreated {
             container_ids,

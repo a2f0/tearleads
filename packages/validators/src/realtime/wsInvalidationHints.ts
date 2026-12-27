@@ -23,6 +23,9 @@ export const WsDocumentUpdateCreatedHintSchema = z.object({
   // Attachment bind/detach hints carry no update ids; readers treat their
   // absence as a lossy signal to pull.
   updateIds: z.array(z.string().min(1)).optional(),
+  // Present and true when an active bound blob's object-store bytes are
+  // missing, waking authorized holders to upload and bind a replacement.
+  attachmentRepair: z.boolean().optional(),
 });
 
 export const WsDocumentMutationCreatedHintSchema = z.object({

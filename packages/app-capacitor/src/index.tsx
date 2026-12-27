@@ -163,6 +163,8 @@ if (!storageBoot.ok) {
     readNativeBuildNumber: Capacitor.isNativePlatform()
       ? readNativeBuildNumber
       : undefined,
+    showTestSystemWarning:
+      import.meta.env.VITE_SHOW_TEST_SYSTEM_WARNING === "true",
     subscribeHostConnection,
     subscribeKeyboardVisibility: Capacitor.isNativePlatform()
       ? subscribeCapacitorKeyboardVisibility

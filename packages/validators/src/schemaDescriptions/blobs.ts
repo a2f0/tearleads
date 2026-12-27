@@ -28,6 +28,7 @@ import {
   MultipartBlobStagePartSchema,
   MultipartBlobStageStatusResponseSchema,
   RecoverableBlobAttachmentSummarySchema,
+  ReportMissingBlobBytesResponseSchema,
   SyncWatermarkSchema,
 } from "../response";
 import {
@@ -287,17 +288,23 @@ describeSchema(
   "Confirms which binding was detached.",
 );
 
+const sharedAttachmentBindingDescriptions = {
+  bindingEvent: "The signed `attachment.bind` event.",
+  documentManifestHash:
+    "Document link-set manifest head the binding was made under.",
+  previousBindingId: "Binding this one replaced, or null.",
+  writeAuthorization:
+    "Key targets the blob's write was authorized against. Its `targets` are omitted when its `blobKeyTargetHash` equals `blobKekTargets.blobKeyTargetHash`; the reader refills them from `blobKekTargets.targets` and re-hashes them.",
+  writeHeader: "The blob's signed write header.",
+} as const;
+
 describeSchema(
   BlobAttachmentSummarySchema,
   "One active attachment binding with everything a reader needs to verify and decrypt its blob.",
   {
-    bindingEvent: "The signed `attachment.bind` event.",
-    documentManifestHash:
-      "Document link-set manifest head the binding was made under.",
-    previousBindingId: "Binding this one replaced, or null.",
-    writeAuthorization:
-      "Key targets the blob's write was authorized against. Its `targets` are omitted when its `blobKeyTargetHash` equals `blobKekTargets.blobKeyTargetHash`; the reader refills them from `blobKekTargets.targets` and re-hashes them.",
-    writeHeader: "The blob's signed write header.",
+    ...sharedAttachmentBindingDescriptions,
+    bytesMissing:
+      "Present and true when the API has verified this bound blob's object-store bytes are missing and needs an authorized holder to upload and bind a replacement.",
   },
 );
 
@@ -307,17 +314,21 @@ describeSchema(
 );
 
 describeSchema(
+  ReportMissingBlobBytesResponseSchema,
+  "Confirms whether the server verified the blob's object-store bytes as missing.",
+  {
+    blobId: "Committed blob id that was checked.",
+    bytesMissing:
+      "True when the object bytes are confirmed absent from object storage; false when they are present.",
+  },
+);
+
+describeSchema(
   RecoverableBlobAttachmentSummarySchema,
   "One detached attachment binding whose encrypted blob remains within the retention grace period, with everything a writer needs to verify and decrypt it.",
   {
-    bindingEvent: "The signed `attachment.bind` event.",
+    ...sharedAttachmentBindingDescriptions,
     detachedAt: "ISO-8601 timestamp when the attachment binding was detached.",
-    documentManifestHash:
-      "Document link-set manifest head the binding was made under.",
-    previousBindingId: "Binding this one replaced, or null.",
-    writeAuthorization:
-      "Key targets the blob's write was authorized against. Its `targets` are omitted when its `blobKeyTargetHash` equals `blobKekTargets.blobKeyTargetHash`; the reader refills them from `blobKekTargets.targets` and re-hashes them.",
-    writeHeader: "The blob's signed write header.",
   },
 );
 

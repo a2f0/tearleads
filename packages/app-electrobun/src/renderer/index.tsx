@@ -47,6 +47,8 @@ renderApp(createRoot(elem), {
     gitSha: process.env.BUN_PUBLIC_GIT_SHA,
     nativeBridgeClient,
     packageVersionsJson: process.env.BUN_PUBLIC_PACKAGE_VERSIONS,
+    showTestSystemWarning:
+      process.env.BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING === "true",
     telemetryConsent,
     useNativeKeystore: nativeStorageConfig.nativeKeystore,
     wsUrl,

@@ -31,6 +31,7 @@ RELEASE_PLAY_ASSET_PATHS = [
   RELEASE_MAPPING_PATH,
   RELEASE_NATIVE_DEBUG_SYMBOLS_PATH
 ].freeze
+ANDROID_ALLOW_DEBUG_SIGNING_PROPERTY = 'tearleadsAllowDebugSigning'
 ANDROID_RELEASE_VERSION_CODE_PROPERTY = 'tearleadsVersionCode'
 
 def connected_android_device_serials
@@ -249,6 +250,15 @@ def next_android_release_build_number(options)
   automatic_android_release_build_hash(options)
 end
 
+def android_release_signing_configured?
+  File.file?(ANDROID_UPLOAD_KEYSTORE_PATH) &&
+    ANDROID_RELEASE_SIGNING_ENV_NAMES.all? { |name| !ENV.fetch(name, '').empty? }
+end
+
+def android_show_test_system_warning_env_value
+  NATIVE_RELEASE_TIER == 'staging' ? 'true' : 'false'
+end
+
 def require_android_release_signing!
   unless File.file?(ANDROID_UPLOAD_KEYSTORE_PATH)
     UI.user_error!("Android upload keystore does not exist: #{ANDROID_UPLOAD_KEYSTORE_PATH}")
@@ -361,10 +371,12 @@ platform :android do
   desc 'Build a release APK for sideloading'
   lane :build_release_apk do
     build_android_native_rust_libraries!
-    sh('VITE_SENTRY_DSN= bun run build')
+    sh("VITE_SENTRY_DSN= VITE_SHOW_TEST_SYSTEM_WARNING=#{android_show_test_system_warning_env_value} bun run build")
     sh("bun run #{NATIVE_CAPACITOR_SYNC_SCRIPT} android")
     ensure_release_capacitor_sync!
-    run_android_gradle("assemble#{ANDROID_BUILD_VARIANT_TASK}")
+    gradle_args = ["assemble#{ANDROID_BUILD_VARIANT_TASK}"]
+    gradle_args << "-P#{ANDROID_ALLOW_DEBUG_SIGNING_PROPERTY}=true" unless android_release_signing_configured?
+    run_android_gradle(*gradle_args)
     verify_android_native_archive!(RELEASE_APK_PATH)
   end
 

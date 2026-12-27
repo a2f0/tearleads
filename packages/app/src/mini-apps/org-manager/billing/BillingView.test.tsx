@@ -5,7 +5,7 @@ import {
   createBillingViewFixture as billingView,
   createBillingViewProps,
 } from "../../../../test/helpers/org-manager/billingFixtures";
-import { ORG_MANAGER_LABELS } from "../labels";
+import { IOS_BILLING_NOTICES, ORG_MANAGER_LABELS } from "../labels";
 import { allowsNativePurchase } from "./BillingPanel";
 import { BillingView, type BillingViewProps } from "./BillingView";
 import { BILLING_STATUS_COPY } from "./checkoutCopy";
@@ -169,6 +169,27 @@ test("native checkout directs custom organizations to the web", () => {
   expect(
     view.queryByText(ORG_MANAGER_LABELS.billingPurchaseUnavailable),
   ).toBeNull();
+});
+
+test("hides web and browser steering copy on iOS for custom orgs and unavailable purchases", () => {
+  const customOrg = renderBillingView({
+    view: disabledBillingView(),
+    hideExternalPurchaseCopy: true,
+    nativePurchaseRestricted: true,
+    purchaseAvailable: false,
+  });
+  expect(customOrg.getByText(IOS_BILLING_NOTICES.customOrg)).toBeDefined();
+  expect(customOrg.container.textContent).not.toMatch(/web|browser/i);
+  customOrg.unmount();
+
+  const unavailable = renderBillingView({
+    view: disabledBillingView(),
+    hideExternalPurchaseCopy: true,
+    nativePurchaseRestricted: false,
+    purchaseAvailable: false,
+  });
+  expect(unavailable.getByText(IOS_BILLING_NOTICES.unavailable)).toBeDefined();
+  expect(unavailable.container.textContent).not.toMatch(/web|browser/i);
 });
 
 test("the direct-checkout path shows no subscribe list and no unavailable hint", () => {

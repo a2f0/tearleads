@@ -226,7 +226,7 @@ test("Android staging inherits the production release signing variant", async ()
   ]);
 
   expect(gradle).toMatch(
-    /release\s*\{[\s\S]*?signingConfig = hasReleaseKeystore\(\) \? signingConfigs\.release : signingConfigs\.debug/,
+    /release\s*\{[\s\S]*?signingConfig = allowDebugSigning\(\) && !hasReleaseKeystore\(\)\s*\?\s*signingConfigs\.debug\s*:\s*signingConfigs\.release/,
   );
   expect(gradle).toMatch(/staging\s*\{[\s\S]*?initWith release/);
   // The keystore comes from the selected tier's secrets folder.

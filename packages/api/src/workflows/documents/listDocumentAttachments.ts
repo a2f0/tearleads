@@ -3,6 +3,7 @@ import { gatherWithExecutor } from "@tearleads/api-shared/postgres";
 import {
   attachmentBindings,
   type BlobWriteAuthorization,
+  blobs,
 } from "@tearleads/api-shared/schema";
 import type { WriteHeader } from "@tearleads/crypto";
 import type { ListDocumentAttachmentsResponse } from "@tearleads/validators/response";
@@ -119,11 +120,13 @@ function loadActiveAttachmentRows(
       bindingId: attachmentBindings.id,
       attachmentEventHash: attachmentBindings.attachmentEventHash,
       blobId: attachmentBindings.blobId,
+      bytesMissingAt: blobs.bytesMissingAt,
       documentManifestHash: attachmentBindings.documentManifestHash,
       previousBindingId: attachmentBindings.previousBindingId,
       slotId: attachmentBindings.slotId,
     })
     .from(attachmentBindings)
+    .leftJoin(blobs, eq(blobs.id, attachmentBindings.blobId))
     .where(
       and(
         eq(attachmentBindings.documentId, documentId),
@@ -210,6 +213,7 @@ export async function runListDocumentAttachmentsWorkflow(
       bindingId: row.bindingId,
       blobId: row.blobId,
       blobKekTargets: toBlobKekTargetsResponse(blobKeying.currentTargets),
+      ...(row.bytesMissingAt ? { bytesMissing: true } : {}),
       contentKeyBundle: toContentKeyBundleResponse(blobKeying.contentKeyBundle),
       documentManifestHash: row.documentManifestHash,
       previousBindingId: row.previousBindingId,

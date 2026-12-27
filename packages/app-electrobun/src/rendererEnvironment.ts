@@ -7,6 +7,7 @@ const publicEnvironmentNames = [
   "BUN_PUBLIC_APP_VERSION",
   "BUN_PUBLIC_GIT_SHA",
   "BUN_PUBLIC_PACKAGE_VERSIONS",
+  "BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING",
 ];
 
 // Release diagnostics, selected per tier by scripts/withSentryReleaseEnv.ts from
@@ -37,6 +38,18 @@ function releaseSentryTarget(
     : undefined;
 }
 
+function resolveShowTestSystemWarning(
+  environment: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  const {
+    BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING: showWarning,
+    ELECTROBUN_RELEASE_TIER: tier,
+  } = environment;
+  if (tier === "staging") return "true";
+  if (tier === "production") return "false";
+  return showWarning;
+}
+
 // Set only by scripts/withSentryReleaseEnv.ts for a release tier: where the
 // packaging hook stages source maps outside the app.
 export const sourceMapDirEnvName = "TEARLEADS_ELECTROBUN_SOURCEMAP_DIR";
@@ -54,6 +67,8 @@ export function createRendererEnvironmentDefines(
   const values: Readonly<Record<string, string | undefined>> = {
     ...environment,
     BUN_PUBLIC_SENTRY_ELECTROBUN_TARGET: releaseSentryTarget(environment),
+    BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING:
+      resolveShowTestSystemWarning(environment),
   };
   return Object.fromEntries(
     [...publicEnvironmentNames, ...releaseDiagnosticsNames].map((name) => [
