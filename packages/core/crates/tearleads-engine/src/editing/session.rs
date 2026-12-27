@@ -43,11 +43,11 @@ pub struct DocumentSession {
     pub(super) container_id: Option<String>,
     organization_id: Option<String>,
     pub(super) lifecycle: DocumentSessionLifecycle,
+    pub(super) search_index: SessionSearchIndexState,
     pending_base_version: String,
     last_durable_version: String,
     pub(super) pending_attachment_projections: StringMap<AttachmentBlobProjectionRecord>,
     pub(super) staged_attachment_edits: bool,
-    pub(super) search_index: SessionSearchIndexState,
 }
 
 impl std::fmt::Debug for DocumentSession {
@@ -59,6 +59,7 @@ impl std::fmt::Debug for DocumentSession {
             .field("document_id", &self.record.document_id)
             .field("container_id", &self.container_id)
             .field("lifecycle", &self.lifecycle)
+            .field("search_index", &self.search_index)
             .finish_non_exhaustive()
     }
 }
