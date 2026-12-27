@@ -5,6 +5,7 @@ import type {
   PurchasesCapability,
   Tearleads,
   UserSession,
+  WrappingKeyKeystore,
 } from "@tearleads/client-sdk";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import {
@@ -217,6 +218,7 @@ export interface ToggleableDeleteAccountRuntimeResult {
 export async function renderToggleableDeleteAccountRuntime(options: {
   readonly browserManagedKeyring?: boolean;
   readonly clearNativeCache?: () => Promise<void>;
+  readonly hostOverrides?: Partial<AppHostConfig>;
   readonly localIdentityNamespace?: string;
   readonly workflows?: DeleteAccountWorkflowMocks;
 }): Promise<ToggleableDeleteAccountRuntimeResult> {
@@ -231,6 +233,7 @@ export async function renderToggleableDeleteAccountRuntime(options: {
     ...(options.localIdentityNamespace
       ? { localIdentityNamespace: options.localIdentityNamespace }
       : {}),
+    ...options.hostOverrides,
   });
   const tearleadsRef: { current: Tearleads | null } = { current: null };
   const identityRef: { current: ReturnType<typeof useIdentity> | null } = {
@@ -283,6 +286,33 @@ export async function renderToggleableDeleteAccountRuntime(options: {
     },
     tearleads,
     view,
+  };
+}
+
+export function authenticateDeleteAccountSession(tearleads: Tearleads): void {
+  act(() => {
+    tearleads.session.setContext({
+      authToken: "test-auth-token",
+      containerId: "container-1",
+      isAuthenticated: true,
+      organizationId: "org-personal-1",
+      userId: "user-1",
+    });
+  });
+}
+
+export function createLiveKeystoreProxy(
+  getTarget: () => WrappingKeyKeystore,
+): WrappingKeyKeystore {
+  return {
+    deleteWrappingKey: (scope) => getTarget().deleteWrappingKey(scope),
+    getOrCreateWrappingKey: (scope) =>
+      getTarget().getOrCreateWrappingKey(scope),
+    get provider() {
+      return getTarget().provider;
+    },
+    unwrapSecret: (input) => getTarget().unwrapSecret(input),
+    wrapSecret: (input) => getTarget().wrapSecret(input),
   };
 }
 

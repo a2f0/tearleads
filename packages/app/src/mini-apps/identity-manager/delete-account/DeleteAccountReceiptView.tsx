@@ -135,11 +135,11 @@ export function DeleteAccountReceiptView({
 }: {
   readonly onDismissToGeneral: () => void;
   readonly onStartFresh: () => void;
-  readonly result: DeleteAccountResult;
+  readonly result: DeleteAccountResult | null;
   readonly warnings: readonly string[];
   readonly wasLastIdentity: boolean;
 }) {
-  const sharedCount = result.disabledSharedOrganizationIds.length;
+  const sharedCount = result?.disabledSharedOrganizationIds.length ?? 0;
 
   return (
     <div className="delete-account-section">
@@ -149,23 +149,36 @@ export function DeleteAccountReceiptView({
         tone="info"
       />
       <ul className="delete-account-list">
-        <li>
-          Personal organization data{" "}
-          {result.personalOrganizationPurged
-            ? "has been permanently purged."
-            : "has been cleared."}
-        </li>
-        {result.stripeSubscriptionCancelled && (
+        {result ? (
+          <>
+            <li>
+              Personal organization data{" "}
+              {result.personalOrganizationPurged
+                ? "has been permanently purged."
+                : "has been cleared."}
+            </li>
+            {result.stripeSubscriptionCancelled && (
+              <li>
+                Your active subscription has been scheduled to cancel at the end
+                of the current billing period.
+              </li>
+            )}
+            {sharedCount > 0 && (
+              <li>
+                Your membership was removed from {sharedCount}{" "}
+                {sharedCount === 1
+                  ? "shared organization"
+                  : "shared organizations"}
+                .
+              </li>
+            )}
+          </>
+        ) : (
           <li>
-            Your active subscription has been scheduled to cancel at the end of
-            the current billing period.
-          </li>
-        )}
-        {sharedCount > 0 && (
-          <li>
-            Your membership was removed from {sharedCount}{" "}
-            {sharedCount === 1 ? "shared organization" : "shared organizations"}
-            .
+            Personal organization cleanup and any Tearleads-managed billing
+            cancellation were processed on the server. If you had an active
+            subscription, check your billing email or provider to confirm its
+            status.
           </li>
         )}
         <li>

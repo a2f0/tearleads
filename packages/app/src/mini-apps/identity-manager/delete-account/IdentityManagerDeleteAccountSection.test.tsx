@@ -1,12 +1,18 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { TwoFactorLoginError } from "@tearleads/client-sdk";
+import {
+  createMemoryLocalKeyringManifestStore,
+  createMemoryWrappingKeyKeystore,
+  TwoFactorLoginError,
+} from "@tearleads/client-sdk";
 import { AccountDeletionRequestError } from "@tearleads/client-sdk/engine-workflows";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { createDeferred } from "../../../../test/helpers/deferred";
 import {
+  authenticateDeleteAccountSession,
   BASE_ACCOUNT_DELETION_STATUS,
   BASE_DELETE_ACCOUNT_RESULT,
+  createLiveKeystoreProxy,
   openAndSubmitAccountDeletion,
   renderDeleteAccountHarness,
   renderToggleableDeleteAccountRuntime,
@@ -346,7 +352,6 @@ test("Locking the keyring mid-delete while Identity Manager unmounts preserves o
   const originalIndexedDB = globalThis.indexedDB;
   const hadIndexedDB = "indexedDB" in globalThis;
   Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-
   let clearNativeCacheCalls = 0;
   const deleteGate = createDeferred<typeof BASE_DELETE_ACCOUNT_RESULT>();
   const { identityRef, lockRef, restore, tearleads, view } =
@@ -365,7 +370,6 @@ test("Locking the keyring mid-delete while Identity Manager unmounts preserves o
         getAccountDeletionStatus: async () => BASE_ACCOUNT_DELETION_STATUS,
       },
     });
-
   try {
     await act(async () => {
       expect(await identityRef.current?.generateKey()).toBe(true);
@@ -376,42 +380,29 @@ test("Locking the keyring mid-delete while Identity Manager unmounts preserves o
       expect(await identityRef.current?.createIdentity()).toBe(true);
     });
     expect(tearleads.identity.signingFingerprint).not.toBe(fingerprintB);
-    await waitFor(() => {
-      expect(identityRef.current?.localIdentities).toHaveLength(2);
-    });
-
+    await waitFor(() =>
+      expect(identityRef.current?.localIdentities).toHaveLength(2),
+    );
     await act(async () => {
       expect(await lockRef.current?.setPinCode("824913")).toBe(true);
     });
-    act(() => {
-      tearleads.session.setContext({
-        authToken: "test-auth-token",
-        containerId: "container-1",
-        isAuthenticated: true,
-        organizationId: "org-personal-1",
-        userId: "user-1",
-      });
-    });
-
+    authenticateDeleteAccountSession(tearleads);
     fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
     await openAndSubmitAccountDeletion(view);
 
-    // Simulate locking the pane and unmounting Identity Manager behind the
-    // unlock gate while DELETE /auth/account is still in flight.
+    // Lock pane and unmount Identity Manager while DELETE /auth/account is in flight.
     act(() => {
       expect(lockRef.current?.lock()).toBe(true);
     });
     fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
-    await waitFor(() => {
-      expect(lockRef.current?.isLocked).toBe(true);
-    });
+    await waitFor(() => expect(lockRef.current?.isLocked).toBe(true));
 
     deleteGate.resolve(BASE_DELETE_ACCOUNT_RESULT);
-    await waitFor(() => {
+    await waitFor(() =>
       expect(getOrCreateDeleteAccountStore(tearleads).snapshot.status).toBe(
         "local-cleanup-failed",
-      );
-    });
+      ),
+    );
     expect(clearNativeCacheCalls).toBe(0);
 
     await act(async () => {
@@ -421,7 +412,6 @@ test("Locking the keyring mid-delete while Identity Manager unmounts preserves o
       expect(identityRef.current?.localIdentityRestoreSettled).toBe(true);
       expect(identityRef.current?.localIdentities).toHaveLength(2);
     });
-
     fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
     fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
     expect(
@@ -429,9 +419,9 @@ test("Locking the keyring mid-delete while Identity Manager unmounts preserves o
     ).toBeTruthy();
 
     fireEvent.click(view.getByRole("button", { name: "Retry local cleanup" }));
-    await waitFor(() => {
-      expect(view.getByText("Account permanently deleted")).toBeTruthy();
-    });
+    await waitFor(() =>
+      expect(view.getByText("Account permanently deleted")).toBeTruthy(),
+    );
     expect(clearNativeCacheCalls).toBe(0);
     expect(view.queryByRole("button", { name: "Start fresh" })).toBeNull();
     expect(
@@ -440,10 +430,69 @@ test("Locking the keyring mid-delete while Identity Manager unmounts preserves o
   } finally {
     deleteGate.resolve(BASE_DELETE_ACCOUNT_RESULT);
     restore();
-    if (hadIndexedDB) {
-      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    } else {
-      Reflect.deleteProperty(globalThis, "indexedDB");
-    }
+    if (hadIndexedDB) Reflect.set(globalThis, "indexedDB", originalIndexedDB);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
+  }
+});
+
+test("Deleting last identity with native keystore wipe clears keyring manifests so a new identity can open SQLite", async () => {
+  const manifestStore = createMemoryLocalKeyringManifestStore();
+  let keystore = createMemoryWrappingKeyKeystore();
+  const keystoreProxy = createLiveKeystoreProxy(() => keystore);
+  let wipeCalls = 0;
+
+  const { identityRef, lockRef, restore, tearleads, view } =
+    await renderToggleableDeleteAccountRuntime({
+      clearNativeCache: async () => {
+        wipeCalls += 1;
+        // Mirrors Electrobun wipeStorage(): wipes OS wrapping keys while
+        // leaving WebView manifest storage untouched.
+        keystore = createMemoryWrappingKeyKeystore();
+      },
+      hostOverrides: {
+        createLocalKeyring: undefined,
+        createLocalKeyringManifestStore: () => manifestStore,
+        createWrappingKeyKeystore: () => keystoreProxy,
+      },
+      localIdentityNamespace: "delete-account-native-keystore-test",
+      workflows: {
+        deleteAccount: async (sdk) => {
+          sdk.session.setContext({ authToken: null, isAuthenticated: false });
+          return BASE_DELETE_ACCOUNT_RESULT;
+        },
+        getAccountDeletionStatus: async () => BASE_ACCOUNT_DELETION_STATUS,
+      },
+    });
+  try {
+    await act(async () => {
+      expect(await identityRef.current?.generateKey()).toBe(true);
+    });
+    const sqliteScope = { namespace: "tearleads.sqlite" };
+    const preSession = await lockRef.current
+      ?.createLocalKeyring?.()
+      .getOrCreateSession(sqliteScope);
+    preSession?.dispose();
+    expect(await manifestStore.loadManifest(sqliteScope)).not.toBeNull();
+    authenticateDeleteAccountSession(tearleads);
+
+    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+    await openAndSubmitAccountDeletion(view);
+    await waitFor(() =>
+      expect(view.getByText("Account permanently deleted")).toBeTruthy(),
+    );
+    expect(wipeCalls).toBe(1);
+    expect(await manifestStore.loadManifest(sqliteScope)).toBeNull();
+
+    const postSession = await lockRef.current
+      ?.createLocalKeyring?.()
+      .getOrCreateSession(sqliteScope);
+    expect(postSession).toBeTruthy();
+    postSession?.dispose();
+    await act(async () => {
+      expect(await identityRef.current?.generateKey()).toBe(true);
+    });
+    expect(tearleads.identity.signingFingerprint).toBeTruthy();
+  } finally {
+    restore();
   }
 });

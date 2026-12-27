@@ -5,6 +5,7 @@ import {
 } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useRef } from "react";
 import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
+import { requestDeviceReset } from "../../../providers/device-reset/deviceReset";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
@@ -15,6 +16,7 @@ import { useOptionalPurchases } from "../../../providers/purchases/PurchasesProv
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import {
+  clearAppKeyringSessions,
   type DeleteAccountStore,
   describeAccountDeletionLoadError,
   getOrCreateDeleteAccountStore,
@@ -38,12 +40,25 @@ function isConfirmedLastIdentity(
   identities: readonly LocalIdentitySummary[],
   settledAndUnlocked: boolean,
 ): boolean {
-  if (!settledAndUnlocked) return false;
-  if (activeFingerprint !== null && activeFingerprint !== wipedFingerprint)
-    return false;
-  return !identities.some(
-    (item) => item.signingFingerprint !== wipedFingerprint,
+  return (
+    settledAndUnlocked &&
+    (activeFingerprint === null || activeFingerprint === wipedFingerprint) &&
+    !identities.some((item) => item.signingFingerprint !== wipedFingerprint)
   );
+}
+
+function dispatchLocalWipeFailure(
+  store: DeleteAccountStore,
+  requestId: number,
+  error: unknown,
+  logError: (message: string, error: unknown) => void,
+): void {
+  logError("Local cleanup failed after account deletion", error);
+  const message =
+    error instanceof Error && error.message.length > 0
+      ? error.message
+      : LOCAL_CLEANUP_FALLBACK_ERROR;
+  store.dispatch({ message, requestId, type: "local-cleanup-failed" });
 }
 
 function useLocalWipeExecutor(input: {
@@ -57,16 +72,13 @@ function useLocalWipeExecutor(input: {
   const purchases = useOptionalPurchases();
   const tearleads = useTearleads();
   const { log, logError } = useLog();
-  const liveRegistryRef = useRef({
-    identities: identity.localIdentities,
-    keyringLocked: localKeyringLock.isLocked,
-    restoreSettled: identity.localIdentityRestoreSettled,
-  });
-  liveRegistryRef.current = {
+  const liveRegistry = {
     identities: identity.localIdentities,
     keyringLocked: localKeyringLock.isLocked,
     restoreSettled: identity.localIdentityRestoreSettled,
   };
+  const liveRegistryRef = useRef(liveRegistry);
+  liveRegistryRef.current = liveRegistry;
 
   return useCallback(
     async (wipe: {
@@ -77,6 +89,7 @@ function useLocalWipeExecutor(input: {
       const isKeyringLocked = () =>
         localKeyringLock.isLockedNow?.() ??
         liveRegistryRef.current.keyringLocked;
+      const activeFpBeforeWipe = tearleads.identity.signingFingerprint;
       try {
         const { warnings, wasLastIdentity } = await runLocalAccountWipe({
           canConfirmLastIdentity: (remainingFromPersistence) =>
@@ -86,6 +99,12 @@ function useLocalWipeExecutor(input: {
               remainingFromPersistence ?? liveRegistryRef.current.identities,
               liveRegistryRef.current.restoreSettled && !isKeyringLocked(),
             ),
+          clearAllKeyringSessions: () =>
+            clearAppKeyringSessions({
+              createLocalKeyring: localKeyringLock.createLocalKeyring,
+              localIdentityNamespace:
+                hostConfig?.localIdentityNamespace ?? null,
+            }),
           clearBackgroundSyncProfile: bgController
             ? () => bgController.clearProfile()
             : undefined,
@@ -98,6 +117,9 @@ function useLocalWipeExecutor(input: {
           requirePersistenceRemovalForLastIdentity: Boolean(
             hostConfig?.localIdentityNamespace,
           ),
+          shouldResetPurchases:
+            activeFpBeforeWipe === null ||
+            activeFpBeforeWipe === wipe.signingFingerprint,
           signingFingerprint: wipe.signingFingerprint,
         });
         log("Account deleted and local data wiped");
@@ -108,16 +130,7 @@ function useLocalWipeExecutor(input: {
           wasLastIdentity,
         });
       } catch (error: unknown) {
-        logError("Local cleanup failed after account deletion", error);
-        const message =
-          error instanceof Error && error.message.length > 0
-            ? error.message
-            : LOCAL_CLEANUP_FALLBACK_ERROR;
-        store.dispatch({
-          message,
-          requestId: wipe.requestId,
-          type: "local-cleanup-failed",
-        });
+        dispatchLocalWipeFailure(store, wipe.requestId, error, logError);
       }
     },
     [
@@ -193,9 +206,7 @@ function useDeleteAccountLoader(input: {
       store.dispatch({ type: "view-hidden" });
       return;
     }
-    if (shouldLoadDeleteAccountStatus(state, fingerprint)) {
-      void loadStatus();
-    }
+    if (shouldLoadDeleteAccountStatus(state, fingerprint)) void loadStatus();
   }, [
     canManageSessions,
     identity.signingFingerprint,
@@ -205,12 +216,7 @@ function useDeleteAccountLoader(input: {
     store,
   ]);
 
-  useEffect(
-    () => () => {
-      store.dispatch({ type: "view-hidden" });
-    },
-    [store],
-  );
+  useEffect(() => () => void store.dispatch({ type: "view-hidden" }), [store]);
 
   return loadStatus;
 }
@@ -350,7 +356,6 @@ function useUnknownOutcomeChecker(input: {
     } catch (error: unknown) {
       if (abortIfTargetChanged()) return;
       await handleOutcomeCheckError({
-        deletionStatus: current.deletionStatus,
         error,
         executeLocalWipe,
         logError,
@@ -397,9 +402,7 @@ export interface UseDeleteAccountFlowOptions {
   readonly onStartFresh?: (() => void) | undefined;
 }
 
-function defaultStartFresh(): void {
-  window.location.replace("/");
-}
+const defaultStartFresh = () => requestDeviceReset();
 
 export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
   const {

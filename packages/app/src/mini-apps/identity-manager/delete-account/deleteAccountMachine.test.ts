@@ -310,7 +310,7 @@ test("outcome-unknown stays locked, ignores sign-out, and preserves notice when 
         { requestId: 3, type: "check-outcome-started" },
         {
           requestId: 3,
-          result: DELETE_RESULT,
+          result: null,
           type: "check-outcome-confirmed-deleted",
         },
       ],
@@ -318,7 +318,7 @@ test("outcome-unknown stays locked, ignores sign-out, and preserves notice when 
     ),
   ).toEqual({
     requestId: 3,
-    result: DELETE_RESULT,
+    result: null,
     signingFingerprint: FP,
     status: "cleaning-local",
   });
@@ -373,7 +373,14 @@ test("outcome-unknown stays locked, ignores sign-out, and preserves notice when 
   ).toEqual(INITIAL_DELETE_ACCOUNT_STATE);
 });
 
-test("view-hidden clears ready and load-error caches without interrupting locked or deleted states", () => {
+test("view-hidden clears loading, ready, and load-error caches without interrupting locked or deleted states", () => {
+  const loadingThenHidden = run([
+    { requestId: 1, signingFingerprint: FP, type: "load-started" },
+    { type: "view-hidden" },
+    { deletionStatus: DELETABLE_STATUS, requestId: 1, type: "load-succeeded" },
+  ]);
+  expect(loadingThenHidden).toEqual(INITIAL_DELETE_ACCOUNT_STATE);
+
   const readyOpen = run([
     { requestId: 1, signingFingerprint: FP, type: "load-started" },
     { deletionStatus: DELETABLE_STATUS, requestId: 1, type: "load-succeeded" },
@@ -382,7 +389,6 @@ test("view-hidden clears ready and load-error caches without interrupting locked
   expect(run([{ type: "view-hidden" }], readyOpen)).toEqual(
     INITIAL_DELETE_ACCOUNT_STATE,
   );
-
   const loadError = run([
     { requestId: 1, signingFingerprint: FP, type: "load-started" },
     { message: "Network failed", requestId: 1, type: "load-failed" },
@@ -390,28 +396,18 @@ test("view-hidden clears ready and load-error caches without interrupting locked
   expect(run([{ type: "view-hidden" }], loadError)).toEqual(
     INITIAL_DELETE_ACCOUNT_STATE,
   );
-
   const locked = run(
     [
       { requestId: 2, signingFingerprint: FP, type: "delete-started" },
-      {
-        message: "Dropped",
-        requestId: 2,
-        type: "delete-outcome-unknown",
-      },
+      { message: "Dropped", requestId: 2, type: "delete-outcome-unknown" },
     ],
     readyOpen,
   );
   expect(run([{ type: "view-hidden" }], locked)).toBe(locked);
-
   const deleted = run(
     [
       { requestId: 3, type: "check-outcome-started" },
-      {
-        requestId: 3,
-        result: DELETE_RESULT,
-        type: "check-outcome-confirmed-deleted",
-      },
+      { requestId: 3, result: null, type: "check-outcome-confirmed-deleted" },
       {
         requestId: 3,
         type: "local-cleanup-succeeded",

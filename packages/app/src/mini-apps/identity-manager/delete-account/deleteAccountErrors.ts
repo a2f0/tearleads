@@ -1,6 +1,5 @@
 import type {
-  AccountDeletionStatus,
-  DeleteAccountResult,
+  LocalKeyring,
   PurchasesCapability,
   Tearleads,
 } from "@tearleads/client-sdk";
@@ -13,6 +12,11 @@ import { SignInDatabaseUnavailableError } from "../../../providers/crypto/Crypto
 import { setAccountDeletionLocked } from "../../../providers/identity/accountDeletionLock";
 import type { LocalIdentitySummary } from "../../../providers/identity/localIdentityRegistry";
 import type { DestroyKeyOptions } from "../../../providers/identity/useDestroyKey";
+import {
+  createHostLocalKeyring,
+  getBrowserStorage,
+} from "../../../providers/local-keyring/localKeyringLockSupport";
+import { appLocalKeyringScopes } from "../../../providers/local-keyring/localKeyringScopes";
 import { createMemoryStore } from "../../../utils/memoryStore";
 import {
   type DeleteAccountEvent,
@@ -72,20 +76,22 @@ function errorHasName(error: unknown, name: string): boolean {
   return error instanceof Error && error.name === name;
 }
 
-function buildConfirmedDeletionResult(
-  deletionStatus: AccountDeletionStatus,
-): DeleteAccountResult {
-  return {
-    deleted: true,
-    deletedAt: new Date().toISOString(),
-    disabledSharedOrganizationIds: [
-      ...deletionStatus.leavingSharedOrganizationIds,
-    ],
-    personalOrganizationId: deletionStatus.defaultOrganizationId,
-    personalOrganizationPurged: true,
-    stripeSubscriptionCancelled:
-      deletionStatus.personalBilling.canCancelDirectly,
-  };
+export async function clearAppKeyringSessions(input: {
+  readonly createLocalKeyring: (() => LocalKeyring) | undefined;
+  readonly localIdentityNamespace: string | null;
+}): Promise<void> {
+  const keyring = createHostLocalKeyring({
+    createLocalKeyring: input.createLocalKeyring,
+    storage: getBrowserStorage(),
+  });
+  if (!keyring) return;
+  try {
+    for (const scope of appLocalKeyringScopes(input.localIdentityNamespace)) {
+      await keyring.deleteSession(scope);
+    }
+  } finally {
+    keyring.close?.();
+  }
 }
 
 export type AccountDeletionFailureClassification =
@@ -223,6 +229,7 @@ export interface LocalAccountWipeInput {
   readonly canConfirmLastIdentity: (
     remainingFromPersistence: readonly LocalIdentitySummary[] | null,
   ) => boolean;
+  readonly clearAllKeyringSessions?: (() => Promise<void>) | undefined;
   readonly clearBackgroundSyncProfile: (() => Promise<void>) | undefined;
   readonly clearNativeCache: (() => Promise<void>) | undefined;
   readonly clearSessions: () => void;
@@ -234,6 +241,7 @@ export interface LocalAccountWipeInput {
   readonly logError: (message: string, error: unknown) => void;
   readonly purchases: PurchasesCapability | null;
   readonly requirePersistenceRemovalForLastIdentity: boolean;
+  readonly shouldResetPurchases: boolean;
   readonly signingFingerprint: string;
 }
 
@@ -249,24 +257,23 @@ async function runPreDestroyNativeCleanup(
   input: LocalAccountWipeInput,
   warnings: string[],
 ): Promise<void> {
-  if (!input.canConfirmLastIdentity(null)) return;
-  if (input.clearBackgroundSyncProfile) {
-    try {
-      await input.clearBackgroundSyncProfile();
-    } catch (error: unknown) {
-      input.logError("Failed to clear background sync profile", error);
-      warnings.push(
-        "Could not clear native background sync settings automatically.",
-      );
-    }
-  }
-  if (input.purchases) {
+  if (input.shouldResetPurchases && input.purchases) {
     try {
       await resetPurchasesBounded(input.purchases);
     } catch (error: unknown) {
       input.logError(
         "Failed to reset purchases state after account deletion",
         error,
+      );
+    }
+  }
+  if (input.canConfirmLastIdentity(null) && input.clearBackgroundSyncProfile) {
+    try {
+      await input.clearBackgroundSyncProfile();
+    } catch (error: unknown) {
+      input.logError("Failed to clear background sync profile", error);
+      warnings.push(
+        "Could not clear native background sync settings automatically.",
       );
     }
   }
@@ -298,23 +305,28 @@ export async function runLocalAccountWipe(
   // Decide whether this was the last identity from the authoritative post-remove
   // registry returned by localPersistence.remove() (and settled unlocked state):
   // clearNativeCache wipes all engines and keystores on Capacitor and Electrobun.
+  // Clear all app keyring manifests first so wiping OS wrapping keys cannot leave
+  // orphaned manifests that break creating a new identity on desktop/native.
   const canConfirm =
     !input.isKeyringLocked() &&
     (!input.requirePersistenceRemovalForLastIdentity ||
       remainingFromPersistence !== null);
   const wasLastIdentity =
     canConfirm && input.canConfirmLastIdentity(remainingFromPersistence);
-  if (wasLastIdentity && input.clearNativeCache) {
-    try {
-      await input.clearNativeCache();
-    } catch (error: unknown) {
-      input.logError(
-        "Failed to clear native cache after account deletion",
-        error,
-      );
-      warnings.push(
-        "Could not clear staged native preview files automatically.",
-      );
+  if (wasLastIdentity) {
+    await input.clearAllKeyringSessions?.();
+    if (input.clearNativeCache) {
+      try {
+        await input.clearNativeCache();
+      } catch (error: unknown) {
+        input.logError(
+          "Failed to clear native cache after account deletion",
+          error,
+        );
+        warnings.push(
+          "Could not clear staged native preview files automatically.",
+        );
+      }
     }
   }
 
@@ -430,7 +442,6 @@ const STILL_ALIVE_MESSAGES: Readonly<
 };
 
 export async function handleOutcomeCheckError(input: {
-  readonly deletionStatus: AccountDeletionStatus;
   readonly error: unknown;
   readonly executeLocalWipe: (wipe: {
     readonly requestId: number;
@@ -445,7 +456,7 @@ export async function handleOutcomeCheckError(input: {
   if (errorHasName(input.error, "AccountDeletedError")) {
     const cleaning = input.store.dispatch({
       requestId: input.requestId,
-      result: buildConfirmedDeletionResult(input.deletionStatus),
+      result: null,
       type: "check-outcome-confirmed-deleted",
     });
     if (cleaning.status === "cleaning-local") {

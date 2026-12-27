@@ -178,14 +178,21 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
   }
 });
 
-test("Retry local cleanup locks identity sections and switcher, never calls server delete twice, and skips clearNativeCache when another live identity exists", async () => {
+test("Retry local cleanup locks identity sections and switcher, never calls server delete twice, resets purchases, and skips clearNativeCache when another live identity exists", async () => {
   let deleteServerCalls = 0;
   let clearNativeCacheCalls = 0;
+  let purchasesResetCalls = 0;
 
   const { restore, tearleads, view } = await renderDeleteAccountHarness({
     clearNativeCache: async () => {
       clearNativeCacheCalls += 1;
     },
+    createPurchases: () => ({
+      ...createUnavailablePurchases(),
+      reset: async () => {
+        purchasesResetCalls += 1;
+      },
+    }),
     localIdentityNamespace: "delete-account-switcher-lock-test",
     renderChrome: true,
     workflows: {
@@ -259,6 +266,7 @@ test("Retry local cleanup locks identity sections and switcher, never calls serv
       expect(view.getByText("Account permanently deleted")).toBeTruthy();
     });
     expect(deleteServerCalls).toBe(1);
+    expect(purchasesResetCalls).toBe(1);
     expect(clearNativeCacheCalls).toBe(0);
     expect(tearleads.identity.signingFingerprint).toBe(secondFingerprint);
     expect(view.queryByRole("button", { name: "Start fresh" })).toBeNull();
@@ -368,6 +376,12 @@ test("Outcome check locks logout/sessions, refuses to wipe while another identit
     await waitFor(() => {
       expect(view.getByText("Account permanently deleted")).toBeTruthy();
     });
+    expect(
+      view.getByText(
+        /Personal organization cleanup and any Tearleads-managed billing cancellation were processed on the server/u,
+      ),
+    ).toBeTruthy();
+    expect(view.queryByText(/has been permanently purged/u)).toBeNull();
     expect(loginCalls).toBe(1);
     expect(identityState.identityDestroyed).toBe(true);
     expect(clearNativeCacheCalls).toBe(1);

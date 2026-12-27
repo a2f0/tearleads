@@ -54,18 +54,18 @@ export type DeleteAccountState =
     }
   | {
       readonly requestId: number;
-      readonly result: DeleteAccountResult;
+      readonly result: DeleteAccountResult | null;
       readonly signingFingerprint: string;
       readonly status: "cleaning-local";
     }
   | {
       readonly message: string;
-      readonly result: DeleteAccountResult;
+      readonly result: DeleteAccountResult | null;
       readonly signingFingerprint: string;
       readonly status: "local-cleanup-failed";
     }
   | {
-      readonly result: DeleteAccountResult;
+      readonly result: DeleteAccountResult | null;
       readonly status: "deleted";
       readonly warnings: readonly string[];
       readonly wasLastIdentity: boolean;
@@ -125,7 +125,7 @@ export type DeleteAccountEvent =
   | { readonly requestId: number; readonly type: "check-outcome-started" }
   | {
       readonly requestId: number;
-      readonly result: DeleteAccountResult;
+      readonly result: DeleteAccountResult | null;
       readonly type: "check-outcome-confirmed-deleted";
     }
   | {
@@ -430,7 +430,9 @@ export function transitionDeleteAccount(
         ? { ...state, signedOutDuringDelete: false }
         : state;
     case "view-hidden":
-      return state.status === "ready" || state.status === "load-error"
+      return state.status === "ready" ||
+        state.status === "load-error" ||
+        state.status === "loading-status"
         ? INITIAL_DELETE_ACCOUNT_STATE
         : state;
     case "load-started":
