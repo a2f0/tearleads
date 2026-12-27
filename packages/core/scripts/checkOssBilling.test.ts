@@ -80,21 +80,31 @@ describe("the parts that CI runs side by side", () => {
 
   test("are together the whole check", () => {
     const { calls: engine } = run("engine-tests");
+    const { calls: engineWasm } = run("engine-wasm-tests");
     const { calls: others } = run("other-tests");
     const { calls: builds } = run("artifacts");
     expect(engine).toEqual([
       "test --locked --no-default-features -p tearleads-engine",
     ]);
+    expect(engineWasm).toEqual([
+      "test --locked --no-default-features -p tearleads-engine-wasm --features dev-services",
+    ]);
     expect(others).toHaveLength(1);
-    expect(others[0]?.match(/-p \S+/g)).toHaveLength(9);
+    expect(others[0]?.match(/-p \S+/g)).toHaveLength(8);
     expect(others[0]).not.toMatch(/-p tearleads-engine( |$)/);
+    expect(others[0]).not.toMatch(/-p tearleads-engine-wasm( |$)/);
     expect(builds.map((call) => call.split(" ")[0])).toEqual([
       "build",
       "build",
       "build",
       "build",
     ]);
-    expect(run().calls).toEqual([...engine, ...others, ...builds]);
+    expect(run().calls).toEqual([
+      ...engine,
+      ...engineWasm,
+      ...others,
+      ...builds,
+    ]);
   });
 
   test("test every crate that has a billing feature", async () => {
