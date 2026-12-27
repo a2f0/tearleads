@@ -1,9 +1,9 @@
 {
   "version": 1,
   "files": {
-    "account-contacts-convergence.spec.ts": 55000,
-    "account-contacts-first-launch.spec.ts": 56300,
-    "account-contacts-relogin.spec.ts": 55000,
+    "account-contacts-convergence.spec.ts": 51200,
+    "account-contacts-first-launch.spec.ts": 39600,
+    "account-contacts-relogin.spec.ts": 39100,
     "app.spec.ts": 51400,
     "attachment-thumbnails.spec.ts": 24800,
     "back-forward-cache.spec.ts": 6300,
