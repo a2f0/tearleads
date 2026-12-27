@@ -64,9 +64,15 @@ trap cleanup_work_dir EXIT
 build_app_web() {
   local variant="$1"
   local label="$2"
+  local show_test_system_warning="false"
+
+  if [[ "$TIER" == staging || "$variant" == demo ]]; then
+    show_test_system_warning="true"
+  fi
 
   echo "Building $label..."
   (cd "$APP_WEB_DIR" && unset SENTRY_AUTH_TOKEN && \
+    export BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING="$show_test_system_warning" && \
     NODE_ENV=production \
     APP_WEB_TIER="$TIER" \
     BUN_PUBLIC_APP_VARIANT="$variant" \

@@ -49,6 +49,7 @@ describe("createElectrobunHostConfig", () => {
     });
 
     expect(config.releaseDatabaseOnPageHide).toBe(false);
+    expect(config.showTestSystemWarning).toBe(false);
     expect(config.storagePersistence).toBe(PERSISTENT_STORAGE_POLICY);
     expect(config.createEngineClient).toBeDefined();
     expect(config.deleteEngineDatabase).toBeDefined();
@@ -85,12 +86,14 @@ describe("createElectrobunHostConfig", () => {
         gitSha: undefined,
         nativeBridgeClient: bridge,
         packageVersionsJson: undefined,
+        showTestSystemWarning: true,
         telemetryConsent: createTelemetryConsent(),
         useNativeKeystore: false,
         wsUrl: "ws://localhost:3001/events",
       });
 
       expect(config.releaseDatabaseOnPageHide).toBe(false);
+      expect(config.showTestSystemWarning).toBe(true);
       expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
       expect(config.createWrappingKeyKeystore?.().provider).toBe(
         "electrobun-indexeddb-cryptokey",

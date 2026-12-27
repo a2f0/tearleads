@@ -1,5 +1,6 @@
 import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import type { OrganizationBillingStatus } from "@tearleads/validators/response";
+import { capacitorNativePlatform } from "../../host/isCapacitor";
 
 export const ORG_MANAGER_LABELS = {
   add: "Add",
@@ -290,6 +291,44 @@ export function getOrgManagerBillingSubscriptionMoveMessage(
   nativeStore: NativeSubscriptionStore | null,
 ): string {
   return `This checks the ${billingSubscriptionMoveAccountLabel(nativeStore)} on this device, creates a new organization, and moves the Tearleads subscription there. The previous organization will stop syncing, and its remote sync data becomes eligible for permanent deletion after 30 days. Its encrypted data and identity keys are not moved. If you need that data, cancel and recover the original identity in Identity Manager first.`;
+}
+
+export const IOS_BILLING_NOTICES = {
+  customOrg:
+    "In-app subscriptions are available only for personal organizations.",
+  unavailable: "Subscriptions are currently unavailable in this app.",
+  stripeConflict:
+    "Cancel the existing subscription before purchasing through the app.",
+  nativeClaimConflict:
+    "This subscription cannot be moved here. Cancel any existing subscription and try again.",
+} as const;
+
+export type OrgManagerExternalPurchaseNoticeKind =
+  keyof typeof IOS_BILLING_NOTICES;
+
+const STANDARD_EXTERNAL_PURCHASE_NOTICES: Record<
+  OrgManagerExternalPurchaseNoticeKind,
+  string
+> = {
+  customOrg: ORG_MANAGER_LABELS.billingCustomOrganizationWebOnly,
+  unavailable: ORG_MANAGER_LABELS.billingPurchaseUnavailable,
+  stripeConflict: ORG_MANAGER_LABELS.billingEligibilityStripeConflict,
+  nativeClaimConflict: ORG_MANAGER_LABELS.nativeClaimConflict,
+};
+
+export function shouldHideExternalPurchaseCopy(
+  nativeStore: NativeSubscriptionStore | null,
+): boolean {
+  return capacitorNativePlatform() === "ios" || nativeStore === "app_store";
+}
+
+export function getOrgManagerExternalPurchaseNotice(
+  kind: OrgManagerExternalPurchaseNoticeKind,
+  hideExternalPurchaseCopy: boolean,
+): string {
+  return hideExternalPurchaseCopy
+    ? IOS_BILLING_NOTICES[kind]
+    : STANDARD_EXTERNAL_PURCHASE_NOTICES[kind];
 }
 
 export function getOrgManagerBillingStatusLabel(

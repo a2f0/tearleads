@@ -64,6 +64,8 @@ const continuityAssetsUrl =
 // and the dedicated `demo` app variant (whose DemoSeedRunnerProvider seeds the
 // local workspace on boot); standard production builds stay locked down.
 const allowLocalSeeding = continuityAssetsUrl !== undefined;
+const showTestSystemWarning =
+  process.env.BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING === "true";
 
 const hostConfig = createAppHostConfig({
   allowLocalSeeding,
@@ -97,6 +99,7 @@ const hostConfig = createAppHostConfig({
       ? "windowed"
       : undefined,
   probeApiNetworkFailures: true,
+  showTestSystemWarning,
   wsUrl,
   profile: resolveAppHostProfile(appVariant),
   telemetryConsent,

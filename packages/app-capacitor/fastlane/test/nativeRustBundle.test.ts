@@ -274,7 +274,17 @@ fastfile.runner.execute(:build_release, :android, {})
 release_events = events.dup
 events.clear
 fastfile.runner.execute(:build_release_apk, :android, {})
-puts JSON.generate(releaseEvents: release_events, apkEvents: events)
+debug_signed_apk_events = events.dup
+events.clear
+File.write(Fastlane::FastFile.const_get(:ANDROID_UPLOAD_KEYSTORE_PATH), "stub-keystore")
+ENV["ANDROID_KEYSTORE_STORE_PASS"] = "store-pass"
+ENV["ANDROID_KEYSTORE_KEY_PASS"] = "key-pass"
+fastfile.runner.execute(:build_release_apk, :android, {})
+puts JSON.generate(
+  releaseEvents: release_events,
+  apkEvents: debug_signed_apk_events,
+  signedApkEvents: events
+)
 `);
     expect(result.releaseEvents).toEqual([
       "secrets",
@@ -288,14 +298,45 @@ puts JSON.generate(releaseEvents: release_events, apkEvents: events)
       "gradle:bundleStaging -PtearleadsVersionCode=42",
       "verify_archive:app-staging.aab",
     ]);
-    expect(result.apkEvents).toEqual([
+    const expectedApkEvents = (gradleTask: string) => [
       expect.stringMatching(nativeBuild),
       "verify_jni_libs",
-      "sh:VITE_SENTRY_DSN= bun run build",
+      "sh:VITE_SENTRY_DSN= VITE_SHOW_TEST_SYSTEM_WARNING=true bun run build",
       "sh:bun run cap:sync:staging android",
       "sync_check",
-      "gradle:assembleStaging",
+      gradleTask,
       "verify_archive:app-staging.apk",
+    ];
+    expect(result.apkEvents).toEqual(
+      expectedApkEvents(
+        "gradle:assembleStaging -PtearleadsAllowDebugSigning=true",
+      ),
+    );
+    expect(result.signedApkEvents).toEqual(
+      expectedApkEvents("gradle:assembleStaging"),
+    );
+  });
+
+  test("Android production build_release_apk forces VITE_SHOW_TEST_SYSTEM_WARNING=false", async () => {
+    const result = await runBundleRuby(
+      `
+commands = []
+fastfile.define_singleton_method(:build_android_native_rust_libraries!) {}
+fastfile.define_singleton_method(:sh) { |cmd| commands << cmd }
+fastfile.define_singleton_method(:ensure_release_capacitor_sync!) {}
+fastfile.define_singleton_method(:run_android_gradle) { |*| }
+fastfile.define_singleton_method(:verify_android_native_archive!) { |_| }
+fastfile.runner.execute(:build_release_apk, :android, {})
+puts JSON.generate(commands: commands)
+`,
+      {
+        NATIVE_RELEASE_TIER: "production",
+        VITE_SHOW_TEST_SYSTEM_WARNING: "true",
+      },
+    );
+    expect(result.commands).toEqual([
+      "VITE_SENTRY_DSN= VITE_SHOW_TEST_SYSTEM_WARNING=false bun run build",
+      "bun run cap:sync:release android",
     ]);
   });
 });

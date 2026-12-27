@@ -16,6 +16,7 @@ declare namespace NodeJS {
     BUN_PUBLIC_SENTRY_DSN?: string;
     BUN_PUBLIC_SENTRY_ENVIRONMENT?: string;
     BUN_PUBLIC_SENTRY_COMMIT?: string;
+    BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING?: string;
     BUN_PUBLIC_WS_URL?: string;
   }
 }

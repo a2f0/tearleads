@@ -3,7 +3,10 @@ import type {
   OrganizationNativePurchaseEligibilityResponse,
   OrganizationNativePurchaseIneligibilityReason,
 } from "@tearleads/validators/response";
-import { ORG_MANAGER_LABELS } from "../labels";
+import {
+  getOrgManagerExternalPurchaseNotice,
+  ORG_MANAGER_LABELS,
+} from "../labels";
 
 export type CheckNativePurchaseEligibility = (
   store: NativeSubscriptionStore,
@@ -57,8 +60,14 @@ const ELIGIBILITY_LABELS: Record<EligibilityFailure, string> = {
 
 export function nativePurchaseEligibilityErrorLabel(
   error: unknown,
+  options?: { readonly hideExternalPurchaseCopy?: boolean },
 ): string | null {
-  return error instanceof NativePurchaseEligibilityError
-    ? ELIGIBILITY_LABELS[error.reason]
-    : null;
+  if (!(error instanceof NativePurchaseEligibilityError)) return null;
+  if (error.reason === "stripe_subscription_conflict") {
+    return getOrgManagerExternalPurchaseNotice(
+      "stripeConflict",
+      options?.hideExternalPurchaseCopy ?? false,
+    );
+  }
+  return ELIGIBILITY_LABELS[error.reason];
 }

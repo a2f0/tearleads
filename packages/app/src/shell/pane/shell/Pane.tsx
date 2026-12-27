@@ -85,7 +85,7 @@ function PaneInner({
       className={className}
       onContextMenu={handleContextMenu}
     >
-      <div className="pane-main">
+      <div className="pane-main" tabIndex={-1}>
         <DesktopWallpaper />
         <PaneDesktopContents empty={windows.length === 0} />
         {windows.map((w) => (

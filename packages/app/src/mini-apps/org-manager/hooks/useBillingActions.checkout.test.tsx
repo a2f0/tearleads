@@ -14,7 +14,7 @@ import {
 } from "../../../../test/helpers/billingActionsTestKit";
 import { NON_ADMIN_BILLING_SCOPE } from "../../../../test/helpers/org-manager/billingFixtures";
 import { startPresentedPurchaseAndSwitchUser } from "../../../../test/helpers/org-manager/billingTestHarness";
-import { ORG_MANAGER_LABELS } from "../labels";
+import { IOS_BILLING_NOTICES, ORG_MANAGER_LABELS } from "../labels";
 
 afterEach(() => cleanup());
 
@@ -75,6 +75,29 @@ test("server preflight blocks the provider before a native purchase", async () =
         "billing purchase stage=failed code=other native=none userCancelled=unknown",
     },
   ]);
+});
+
+test("App Store stripe_subscription_conflict preflight omits web wording", async () => {
+  const purchases: PurchasesCapability = {
+    ...createPurchases({ syncEntitlementActive: true }),
+    nativeStore: "app_store",
+  };
+  const { result } = renderBillingActions({
+    checkNativePurchaseEligibility: () =>
+      Promise.resolve({
+        eligible: false,
+        reason: "stripe_subscription_conflict",
+      }),
+    purchases,
+  });
+  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
+
+  act(() => result.current.subscribe(OPTION));
+
+  await waitFor(() => expect(result.current.busy).toBe(null));
+  expect(result.current.actionError).toBe(IOS_BILLING_NOTICES.stripeConflict);
+  expect(result.current.actionError).not.toMatch(/web|browser/i);
+  expect(purchases.purchaseSync).not.toHaveBeenCalled();
 });
 
 test("a scope switch leaves a native purchase running", async () => {
