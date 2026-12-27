@@ -117,8 +117,12 @@
       "outputs": []
     },
     "//#test:windows-ci": {
-      "dependsOn": ["app-electrobun#sources"],
+      "dependsOn": ["app-electrobun#runtime-sources"],
       "inputs": [
+        "packages/app-electrobun/scripts/**/*.test.ts",
+        "packages/app-electrobun/scripts/**/*.test.tsx",
+        "packages/app-electrobun/src/**/*.test.ts",
+        "packages/app-electrobun/src/**/*.test.tsx",
         "scripts/lib/**",
         ".github/workflows/electrobun-windows.yml",
         "bunfig.toml",

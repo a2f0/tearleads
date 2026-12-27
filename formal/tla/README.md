@@ -159,6 +159,32 @@ Model-specific gaps:
   self/link-rooted proof fits the admission-work budgets; it does not solve
   missing independent anchors or cold-start rollback.
 
+## Apalache evaluation
+
+Issues #2192 and #2682 considered adopting Apalache as a symbolic TLA+ model
+checker to push beyond TLC's explicit small bounds:
+
+- **No bound-miss driver**: No defect in Tearleads' history has resulted from a
+  registered TLC bound being too small. Every protocol regression caught since
+  the suite landed involved an unmodeled seam or missing invariant, not an
+  insufficient TLC bound.
+- **Liveness and translation cost**: Tearleads' load-bearing TLA+ guarantees
+  include temporal liveness properties (`DeviceEventuallyCurrent`,
+  `DeviceEventuallyWrites`, `EventuallyConverges`), whereas Apalache targets
+  bounded symbolic safety (`--length`) and requires Snowcat type annotations
+  plus rewriting `RECURSIVE` operators and `SUBSET` idioms across the suite, on
+  top of maintaining a Z3/JVM toolchain alongside TLC, Lean 4, and Kani.
+- **Better fit in existing layers**: Unbounded algebraic invariants (Merkle
+  trees, container path topology, checkpoint partial orders, `#2167` lineage
+  floors, and sync adoption/slot rules) now live in zero-dependency
+  [Lean 4 proofs](../lean/README.md), and direct compiled-Rust checks over full
+  integer/byte domains live in Kani
+  ([`tearleads-fuzz`](../../packages/core/crates/tearleads-fuzz/src/lib.rs)).
+- **Decision**: Retain TLC for bounded safety and temporal liveness with
+  single-rule negative controls and implementation trace projections; do not
+  adopt Apalache. Revisit only if a concrete defect ever slips past a
+  registered TLC bound.
+
 ## Adding a model
 
 To add a model, commit its `.tla` and bounded `.cfg` files under a domain

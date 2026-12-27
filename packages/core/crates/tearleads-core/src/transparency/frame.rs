@@ -45,12 +45,12 @@ fn lower_hex(digest: &Digest) -> [u8; HEX_LEN] {
     hex
 }
 
-/// Reads a digest from exactly 64 lowercase hexadecimal characters, the only
-/// form the keying artifacts write one in. Uppercase digits, any other
-/// length, and any other character give `None`.
+/// Reads a digest from exactly 64 ASCII lowercase hexadecimal bytes, the only
+/// form the keying artifacts write one in. Uppercase digits, any other length,
+/// and any other byte give `None`.
 #[must_use]
-pub fn digest_from_hex(hex: &str) -> Option<Digest> {
-    let (pairs, rest) = hex.as_bytes().as_chunks::<2>();
+pub fn digest_from_hex_bytes(bytes: &[u8]) -> Option<Digest> {
+    let (pairs, rest) = bytes.as_chunks::<2>();
     if pairs.len() != DIGEST_LEN || !rest.is_empty() {
         return None;
     }
@@ -59,6 +59,14 @@ pub fn digest_from_hex(hex: &str) -> Option<Digest> {
         *byte = (hex_value(*high)? << 4) | hex_value(*low)?;
     }
     Some(digest)
+}
+
+/// Reads a digest from exactly 64 lowercase hexadecimal characters, the only
+/// form the keying artifacts write one in. Uppercase digits, any other
+/// length, and any other character give `None`.
+#[must_use]
+pub fn digest_from_hex(hex: &str) -> Option<Digest> {
+    digest_from_hex_bytes(hex.as_bytes())
 }
 
 /// The root of a tree with no leaves.

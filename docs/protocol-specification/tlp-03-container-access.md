@@ -386,6 +386,8 @@ checkpoint, and conflict rules live in
   [`PathIntegrity.lean`](../../formal/lean/Tearleads/Access/PathIntegrity.lean),
   [`CheckpointLineage.lean`](../../formal/lean/Tearleads/Access/CheckpointLineage.lean),
   [`LineageFloor.lean`](../../formal/lean/Tearleads/Access/LineageFloor.lean),
+  [`LineageFloorWalkProofs.lean`](../../formal/lean/Tearleads/Access/LineageFloorWalkProofs.lean),
+  [`LineageFloorProofs.lean`](../../formal/lean/Tearleads/Access/LineageFloorProofs.lean),
   [`formal/lean/vectors/access.json`](../../formal/lean/vectors/access.json))
   and the sync-adoption and system-slot-fold modules
   ([`ContainerAdoption.lean`](../../formal/lean/Tearleads/Sync/ContainerAdoption.lean),

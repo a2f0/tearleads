@@ -22,6 +22,7 @@ const coreEngineApp = "@tearleads/core#build:engine-wasm:app";
 const coreEngineDev = "@tearleads/core#build:engine-wasm:dev";
 const coreNative = "@tearleads/core#build:native";
 const coreBins = [coreWasm, coreEngineApp, coreEngineDev, coreNative] as const;
+const coreOutputs = [...coreBins, "@tearleads/core#build", windows] as const;
 const softReset = "//#test:soft-reset";
 
 test("website source and its version bump preserve unrelated task hashes", () => {
@@ -108,13 +109,39 @@ test.each([
   ],
   [
     "packages/core/crates/tearleads-native/src/lib.rs",
-    [...coreBins, windows],
-    [softReset, models, ios, "website#test"],
+    [coreNative, "@tearleads/core#build", windows],
+    [coreWasm, coreEngineApp, coreEngineDev, softReset, models, ios],
+  ],
+  [
+    "packages/core/crates/tearleads-engine/src/lib.rs",
+    [
+      coreEngineApp,
+      coreEngineDev,
+      coreNative,
+      "@tearleads/core#build",
+      windows,
+    ],
+    [coreWasm, softReset, models, ios, "website#test"],
+  ],
+  [
+    "packages/core/crates/tearleads-wasm/src/lib.rs",
+    [coreWasm, "@tearleads/core#build", windows],
+    [coreEngineApp, coreEngineDev, coreNative, softReset, models, ios],
+  ],
+  [
+    "packages/core/crates/tearleads-cli/src/main.rs",
+    [],
+    [...coreOutputs, softReset, models, ios, "website#test"],
+  ],
+  [
+    "packages/core/scripts/checkOssBilling.ts",
+    [],
+    [...coreOutputs, softReset, models, ios, "website#test"],
   ],
   [
     "packages/core/scripts/buildNative.sh",
-    [...coreBins, windows],
-    [models, ios, "website#test"],
+    [coreNative, "@tearleads/core#build", windows],
+    [coreWasm, coreEngineApp, coreEngineDev, models, ios, "website#test"],
   ],
   [
     "packages/core/src/native.ts",
@@ -123,15 +150,20 @@ test.each([
   ],
   [
     "packages/core/README.md",
-    [windows],
-    [...coreBins, models, ios, "website#test"],
+    [],
+    [...coreOutputs, models, ios, "website#test"],
   ],
   [
     "packages/core/src/native.test.ts",
-    [windows],
-    [...coreBins, "@tearleads/core#build", models, ios, "website#test"],
+    [],
+    [...coreOutputs, models, ios, "website#test"],
   ],
   ["packages/app/src/index.tsx", [windows], [coreNative, models, postgres]],
+  [
+    "packages/app/src/index.test.tsx",
+    ["app#test"],
+    [windows, coreNative, models, postgres],
+  ],
   // chaos-monkey runs bob-and-alice's harness from source. bob-and-alice has
   // no build script either, so its harness reaches chaos-monkey through
   // ^build, and its own scenarios do not.
@@ -174,7 +206,12 @@ test.each([
   [
     "packages/client-sdk/src/client.test.ts",
     ["@tearleads/client-sdk#test"],
-    ["@tearleads/api#test", "app#test", "@tearleads/bob-and-alice#test"],
+    [
+      "@tearleads/api#test",
+      "app#test",
+      "@tearleads/bob-and-alice#test",
+      windows,
+    ],
   ],
   // A refreshed timings table reshuffles only its own package's shards.
   [
@@ -351,6 +388,79 @@ test.each([
     expect(changedBins).toEqual([expected]);
   } finally {
     repo.close();
+  }
+});
+
+test("core build slice inputs never exclude a crate in their Cargo dependency closure", async () => {
+  type DepTable = Record<string, { path?: string } | string> | undefined;
+  const coreRoot = `${import.meta.dir}/../../../packages/core`;
+  const manifests = new Map<string, string[]>();
+  const pathDeps = (table: DepTable) =>
+    Object.entries(table ?? {})
+      .filter(
+        ([, spec]) => typeof spec === "object" && typeof spec.path === "string",
+      )
+      .map(([name]) => name);
+  for (const path of new Bun.Glob("crates/*/Cargo.toml").scanSync(coreRoot)) {
+    const parsed = Bun.TOML.parse(
+      await Bun.file(join(coreRoot, path)).text(),
+    ) as {
+      package: { name: string };
+      dependencies?: DepTable;
+      "build-dependencies"?: DepTable;
+      target?: Record<
+        string,
+        { dependencies?: DepTable; "build-dependencies"?: DepTable }
+      >;
+    };
+    const localDeps = [
+      ...pathDeps(parsed.dependencies),
+      ...pathDeps(parsed["build-dependencies"]),
+      ...Object.values(parsed.target ?? {}).flatMap((section) => [
+        ...pathDeps(section.dependencies),
+        ...pathDeps(section["build-dependencies"]),
+      ]),
+    ];
+    manifests.set(parsed.package.name, localDeps);
+  }
+  const closure = (roots: readonly string[]) => {
+    const seen = new Set<string>();
+    const stack = [...roots];
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (!current || seen.has(current)) continue;
+      expect(manifests.has(current), `manifest for ${current}`).toBe(true);
+      seen.add(current);
+      for (const dep of manifests.get(current) ?? []) stack.push(dep);
+    }
+    return seen;
+  };
+  const coreTurbo = (await Bun.file(join(coreRoot, "turbo.json")).json()) as {
+    tasks: Record<string, { inputs?: string[] }>;
+  };
+  const sliceTargets: readonly [string, readonly string[]][] = [
+    ["build:wasm", ["tearleads-wasm"]],
+    ["build:engine-wasm:app", ["tearleads-engine-wasm"]],
+    ["build:engine-wasm:dev", ["tearleads-engine-wasm"]],
+    ["build:native", ["tearleads-native"]],
+    ["build", ["tearleads-wasm", "tearleads-engine-wasm", "tearleads-native"]],
+    [
+      "runtime-sources",
+      ["tearleads-wasm", "tearleads-engine-wasm", "tearleads-native"],
+    ],
+  ];
+  for (const [task, roots] of sliceTargets) {
+    const inputs = coreTurbo.tasks[task]?.inputs ?? [];
+    const excluded = new Set(
+      inputs
+        .map((pattern) => /^!crates\/([^/]+)\//.exec(pattern)?.[1])
+        .filter((name): name is string => Boolean(name)),
+    );
+    for (const crate of closure(roots)) {
+      expect(excluded.has(crate), `${task} must not exclude ${crate}`).toBe(
+        false,
+      );
+    }
   }
 });
 
