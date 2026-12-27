@@ -12,14 +12,25 @@ use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 
 use crate::commands_remote_org::OrgWorkflowSpec;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::remote_operations::{ContainerOperation, OrgOperation};
-use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
+use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot};
 use crate::session_renewal::SessionStanding;
 use crate::sync_effects::PendingHttpOp;
 use crate::sync_memberships::load_org_pauses_from_storage;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
+
+/// How a background exclusive tape behaves when another HTTP request is in flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BusySlot {
+    /// Defer without taking a drain lease; for opportunistic quiet passes gated by
+    /// `start_background_pass`, which a drain lease would block from re-entering.
+    Defer,
+    /// Take the exclusive drain lease so in-flight work finishes and gives this
+    /// overdue or continuing pass the next turn from `pump_effects`.
+    Drain,
+}
 
 /// Read-model key of the caller's membership list, which like an organization's
 /// read model must not be read twice at once: the older answer could land last.
@@ -273,6 +284,33 @@ impl WasmSyncRuntime {
             request,
         });
         Ok(())
+    }
+
+    /// Admits and starts a background exclusive remote tape according to `on_busy`.
+    pub(crate) fn start_background_exclusive_tape<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        spec: RemoteTapeSpec,
+        policy: WorkflowExecutionPolicy,
+        now_ms: u64,
+        on_busy: BusySlot,
+    ) -> Option<(Vec<HostEffect>, Option<serde_json::Value>)> {
+        if on_busy == BusySlot::Defer && !self.admits(EXCLUSIVE_WORKFLOW, now_ms) {
+            return None;
+        }
+        if self.admit_foreground(policy, None, false, now_ms).is_err() {
+            return None;
+        }
+        Some(self.start_remote_tape(
+            host,
+            RemoteWorkflowStart {
+                spec,
+                now_ms,
+                now_iso: format_epoch_ms_iso(now_ms),
+                claim_token_digest: None,
+            },
+            TapeSlot::Exclusive,
+        ))
     }
 
     pub(crate) fn session_user_id(&self) -> Option<String> {

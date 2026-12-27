@@ -24,6 +24,7 @@ import {
   OrganizationBillingManagementUrlResponseSchema,
   OrganizationBillingResponseSchema,
   OrganizationNativePurchaseEligibilityResponseSchema,
+  OrganizationReadModelSnapshotSchema,
   PaymentRequiredErrorResponseSchema,
   RegistrationConflictResponseSchema,
   RegistrationResponseSchema,
@@ -116,6 +117,11 @@ describeSchema(
 );
 
 describeSchema(
+  OrganizationReadModelSnapshotSchema,
+  "Initial atomic read-model snapshot carried by organization provisioning responses so clients start warm with the founding cursor. Display data only, never authority.",
+);
+
+describeSchema(
   RegistrationResponseSchema,
   "Acknowledges a registration by the ids and hashes of what it created, plus a sign-in challenge.",
   {
@@ -125,6 +131,8 @@ describeSchema(
       "Ids of the seeded metadata updates the server committed with the provisioning.",
     committedProfileUpdateIds:
       "Ids of the seeded profile updates the server committed with the provisioning.",
+    readModel:
+      "Initial read-model snapshot and cursor of the provisioned organization so the registering install starts warm.",
     rootBundleDigest:
       "Citation digest of the bundle a writer projection serves for the root container's genesis manifest; the author caches its own bundle for citation only when it matches.",
     rootMetadataAccessEpoch:

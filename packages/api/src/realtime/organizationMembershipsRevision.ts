@@ -33,6 +33,32 @@ export async function readOrganizationMembershipsRevisionWithService(
 }
 
 /**
+ * Runs an optional read that only spares the client an HTTP request under a
+ * tight deadline, reporting failures and returning `undefined` on error or
+ * timeout so declarations never fail or stall.
+ */
+export async function readOptionalWithinDeadline<T>(
+  read: () => Promise<T | undefined>,
+  timeoutMs: number,
+): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(read),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } catch (error) {
+    reportBackgroundFailure(error, "websocket.operation");
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Reads the socket user's membership revision for the acknowledgement of a
  * full declaration that named the revision its client holds.
  *
@@ -53,30 +79,12 @@ export function createDeclaredMembershipsRevisionReader(
   read: ReadOrganizationMembershipsRevision,
   timeoutMs: number,
 ): ReadDeclaredMembershipsRevision {
-  const readWithinDeadline = async (
-    userId: string,
-  ): Promise<string | undefined> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        Promise.resolve().then(() => read(userId)),
-        new Promise<undefined>((resolve) => {
-          timer = setTimeout(() => resolve(undefined), timeoutMs);
-        }),
-      ]);
-    } catch (error) {
-      reportBackgroundFailure(error, "websocket.operation");
-      return undefined;
-    } finally {
-      clearTimeout(timer);
-    }
-  };
   // Only a full declaration that is acknowledged and names a revision asks.
   // Every other declaration proceeds without waiting a turn.
   return (ws, declaration) =>
     declaration.kind === "replace" &&
     declaration.declarationId &&
     declaration.organizationMembershipsRevision !== undefined
-      ? readWithinDeadline(ws.data.userId)
+      ? readOptionalWithinDeadline(() => read(ws.data.userId), timeoutMs)
       : undefined;
 }

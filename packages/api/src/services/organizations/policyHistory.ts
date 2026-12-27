@@ -8,6 +8,7 @@ export function getOrganizationPolicyHistory(
     requesterUserId: string;
     stateHash: string;
     beforeVersion?: number | undefined;
+    afterVersion?: number | undefined;
   },
 ) {
   return runGetOrganizationPolicyHistoryWorkflow(runtime.db, input);

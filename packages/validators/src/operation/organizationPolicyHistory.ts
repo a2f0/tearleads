@@ -36,6 +36,12 @@ export const getOrganizationPolicyHistoryOperation = defineJsonOperation({
         .refine((value) => value >= 2),
       { type: "integer", minimum: 2, maximum: Number.MAX_SAFE_INTEGER },
     ).optional(),
+    afterVersion: registerJsonSchemaFragment(
+      PrincipalPolicyPageQuerySchema.shape.afterVersion
+        .unwrap()
+        .refine((value) => value >= 1),
+      { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    ).optional(),
   }),
   responses: {
     200: OrganizationPolicyHistoryResponseSchema,

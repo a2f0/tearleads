@@ -9,9 +9,11 @@ import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import {
   type OrganizationPolicyHistoryResponse,
   OrganizationPolicyHistoryResponseSchema,
+  PrincipalPolicyPageResponseSchema,
   PrincipalPolicySnapshotPageResponseSchema,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
 import {
   createGroupRequest,
   deleteGroupRequest,
@@ -29,9 +31,10 @@ function getHistory(
   actor: TestUser,
   organizationId: string,
   stateHash: string,
+  extra: Record<string, string> = {},
 ) {
   return routeApp.request(
-    `/organizations/${organizationId}/policy-history?${new URLSearchParams({ stateHash })}`,
+    `/organizations/${organizationId}/policy-history?${new URLSearchParams({ stateHash, ...extra })}`,
     { headers: { Authorization: `Bearer ${actor.token}` } },
   );
 }
@@ -291,3 +294,149 @@ test("a requested organization head excludes later group membership versions", a
     ),
   ).toBe(true);
 });
+
+test("afterVersion returns only delta organization directories and validates cursors", async () => {
+  const owner = createTestUser();
+  const member = createTestUser();
+  await registerAndAuthenticateUsers(owner, member);
+  const organizationId = await getDefaultOrganizationId(owner.userId);
+  await addMemberGroupUser({
+    actor: owner,
+    memberUserId: member.userId,
+    organizationId,
+  });
+  const firstGroupId = crypto.randomUUID();
+  const secondGroupId = crypto.randomUUID();
+  await createOrganizationGroup({
+    actor: owner,
+    groupId: firstGroupId,
+    name: "Alpha",
+    organizationId,
+  });
+  await createOrganizationGroup({
+    actor: owner,
+    groupId: secondGroupId,
+    name: "Beta",
+    organizationId,
+  });
+  const head = await getCurrentPrincipalState(
+    "organization",
+    organizationId,
+    db,
+  );
+  if (!head) throw new Error("Expected organization policy");
+  expect(head.version).toBeGreaterThanOrEqual(4);
+
+  const deltaResponse = await getHistory(
+    member,
+    organizationId,
+    head.stateHash,
+    {
+      afterVersion: String(head.version - 1),
+    },
+  );
+  expect(deltaResponse.status, await deltaResponse.clone().text()).toBe(200);
+  const delta = OrganizationPolicyHistoryResponseSchema.parse(
+    await deltaResponse.json(),
+  );
+  expect(
+    delta.evidence.organizationPayloads.map((row) => row.reference.version),
+  ).toEqual([head.version]);
+  expect(delta.beforeVersion).toBe(head.version + 1);
+  expect(delta.nextBeforeVersion).toBeNull();
+  expect(
+    delta.evidence.groups.some(
+      (group) => group.head.principalId === secondGroupId,
+    ),
+  ).toBe(true);
+
+  const twoStepResponse = await getHistory(
+    owner,
+    organizationId,
+    head.stateHash,
+    {
+      afterVersion: String(head.version - 2),
+      beforeVersion: String(head.version + 1),
+    },
+  );
+  expect(twoStepResponse.status, await twoStepResponse.clone().text()).toBe(
+    200,
+  );
+  const twoStep = OrganizationPolicyHistoryResponseSchema.parse(
+    await twoStepResponse.json(),
+  );
+  expect(
+    twoStep.evidence.organizationPayloads.map((row) => row.reference.version),
+  ).toEqual([head.version - 1, head.version]);
+  expect(twoStep.nextBeforeVersion).toBeNull();
+
+  for (const params of [
+    { afterVersion: "0" },
+    { afterVersion: String(head.version) },
+    { afterVersion: String(head.version + 1) },
+    { afterVersion: "2", beforeVersion: "3" },
+  ]) {
+    const bad = await getHistory(owner, organizationId, head.stateHash, params);
+    expect(bad.status).toBe(400);
+  }
+});
+
+test("afterVersion stops nextBeforeVersion once a multi-page delta reaches afterVersion + 1", async () => {
+  const owner = createTestUser();
+  await registerAndAuthenticateUsers(owner);
+  const organizationId = await getDefaultOrganizationId(owner.userId);
+  const initialRes = await routeApp.request(
+    `/principals/organization/${organizationId}/policy`,
+    { headers: { Authorization: `Bearer ${owner.token}` } },
+  );
+  expect(initialRes.status).toBe(200);
+  const initial = PrincipalPolicyPageResponseSchema.parse(
+    await initialRes.json(),
+  );
+  const head = await seedLongPrincipalHistory({
+    actor: owner,
+    policy: initial,
+    throughVersion: 66,
+  });
+  const readPage = async (extra: Record<string, string>) => {
+    const res = await requestAfterPrincipalPreparation(
+      `/organizations/${organizationId}/policy-history?${new URLSearchParams({
+        stateHash: head.stateHash,
+        ...extra,
+      })}`,
+      { headers: { Authorization: `Bearer ${owner.token}` } },
+    );
+    expect(res.status, await res.clone().text()).toBe(200);
+    return OrganizationPolicyHistoryResponseSchema.parse(await res.json());
+  };
+
+  // Single-step delta on a >32-version history ends immediately (nextBeforeVersion: null).
+  const oneStep = await readPage({ afterVersion: "65" });
+  expect(
+    oneStep.evidence.organizationPayloads.map((row) => row.reference.version),
+  ).toEqual([66]);
+  expect(oneStep.nextBeforeVersion).toBeNull();
+
+  // Exact single-page boundary (v34..v66 covers everything after v33).
+  const boundary = await readPage({ afterVersion: "33" });
+  expect(
+    boundary.evidence.organizationPayloads.map((row) => row.reference.version),
+  ).toEqual(Array.from({ length: 33 }, (_, i) => i + 34));
+  expect(boundary.nextBeforeVersion).toBeNull();
+
+  // Multi-page delta followed to completion with afterVersion held constant.
+  const page1 = await readPage({ afterVersion: "20" });
+  expect(
+    page1.evidence.organizationPayloads.map((row) => row.reference.version),
+  ).toEqual(Array.from({ length: 33 }, (_, i) => i + 34));
+  expect(page1.nextBeforeVersion).toBe(35);
+
+  const page2 = await readPage({
+    afterVersion: "20",
+    beforeVersion: String(page1.nextBeforeVersion),
+  });
+  expect(
+    page2.evidence.organizationPayloads.map((row) => row.reference.version),
+  ).toEqual(Array.from({ length: 14 }, (_, i) => i + 21));
+  expect(page2.nextBeforeVersion).toBeNull();
+}, 30_000);

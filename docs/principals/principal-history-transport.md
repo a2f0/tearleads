@@ -9,8 +9,12 @@ null next cursor means the entire prefix before that head has been delivered. A
 later policy update does not move the requested pin. An unpinned read may
 instead name the head its client holds as `ifVersion` and `ifStateHash`; when
 that pair is the live head, the reply is `{unchanged: true, head}` with no
-artifacts or history. Any other live head gets the ordinary first page. The pair
-is refused together with `stateHash` or `afterVersion`, or alone. Every page
+artifacts or history. Adding `resume=true` asks the server to start after
+`ifVersion` when the live head has strictly advanced past
+`(ifVersion, ifStateHash)` and the stored history still contains that exact
+state at `ifVersion`; any mismatch, rollback, or absent `resume` falls back to
+the ordinary first page from version 0. The conditional parameters are refused
+together with `stateHash` or `afterVersion`, or as a partial set. Every page
 rechecks current read authorization and verifies the current policy before
 reading historical data; historical membership does not restore revoked access.
 Each returned historical entry is checked against the server's locally

@@ -2,6 +2,8 @@ import type {
   ApiDatabase,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
+import { organizationReadModelHeads } from "@tearleads/api-shared/schema";
+import type { PrincipalPolicyAuthorization } from "@tearleads/crypto";
 import type {
   ListOrganizationGroupsResponse,
   OrganizationDirectoryResponse,
@@ -11,7 +13,9 @@ import type {
   OrganizationReadModelGroupMembershipsResponse,
   OrganizationReadModelOrganizationPolicyResponse,
   OrganizationReadModelResponse,
+  OrganizationReadModelSnapshotResponse,
 } from "@tearleads/validators/response";
+import { eq } from "drizzle-orm";
 import type { StoredPrincipalState } from "../../access/read/principalStateStore";
 import {
   type OrganizationGroupIds,
@@ -26,6 +30,7 @@ import { loadOrganizationGroupsInTransaction } from "./groups";
 import {
   lockOrganizationReadModelHeadInTransaction,
   type OrganizationReadModelHead,
+  transactionOrganizationReadModelStamps,
 } from "./readModelChanges";
 import {
   decodeOrganizationReadModelCursor,
@@ -42,6 +47,11 @@ function toReadModelDirectory(
   };
 }
 
+type ReadModelOrganizationPolicyHead = Pick<
+  StoredPrincipalState,
+  "keyEpoch" | "keyFingerprint" | "memberCount" | "stateHash" | "version"
+>;
+
 interface ReadModelResponseContext {
   readonly isOrgAdmin: boolean;
   readonly nextCursor: string;
@@ -52,7 +62,7 @@ interface ReadModelResponseContext {
    * organization policy write updates that head row in its transaction, so
    * this transaction cannot observe a newer state.
    */
-  readonly organizationState: StoredPrincipalState;
+  readonly organizationState: ReadModelOrganizationPolicyHead;
   readonly sessionUserId: string;
   readonly tx: DatabaseTransaction;
 }
@@ -108,7 +118,7 @@ function loadOrganizationPolicyLane(
 
 async function loadSnapshotResponse(
   input: ReadModelResponseContext,
-): Promise<OrganizationReadModelResponse> {
+): Promise<OrganizationReadModelSnapshotResponse> {
   const directory = await loadDirectoryLane(input);
   const grants = await loadGrantsLane(input);
   const catalog = await loadOrganizationGroupCatalog(
@@ -280,6 +290,59 @@ export async function loadOrganizationReadModelDeltaInTransaction(
   const head = await screenAndLockHead(input);
   const context = await authorizedReadModelContext(input, head);
   return loadDeltaResponse(context, head, input.requestedCursor);
+}
+
+/**
+ * The founding snapshot a feed read with no cursor returns at this point of
+ * provisioning. Reuses the organization head and founding-admin access that
+ * provisioning already verified in the same transaction instead of re-reading
+ * and re-verifying them.
+ */
+export async function loadProvisionedOrganizationReadModelSnapshotInTransaction(
+  input: ReadModelReadInput & {
+    readonly organization: OrganizationGroupIds;
+    readonly organizationPolicy: PrincipalPolicyAuthorization;
+  },
+): Promise<OrganizationReadModelSnapshotResponse> {
+  const cursor =
+    transactionOrganizationReadModelStamps(input.tx, input.organizationId)
+      ?.last ?? 0n;
+  const { state, projection } = input.organizationPolicy;
+  return loadSnapshotResponse({
+    isOrgAdmin: true,
+    nextCursor: encodeOrganizationReadModelCursor(input.organizationId, cursor),
+    organization: input.organization,
+    organizationId: input.organizationId,
+    organizationState: {
+      keyEpoch: state.keyEpoch,
+      keyFingerprint: state.keyFingerprint,
+      memberCount: projection.length,
+      stateHash: state.stateHash,
+      version: state.version,
+    },
+    sessionUserId: input.sessionUserId,
+    tx: input.tx,
+  });
+}
+
+/**
+ * The current committed cursor of one organization's read model, from a single
+ * primary-key read of `organization_read_model_heads`. The realtime gateway
+ * echoes it on `known_organizations_ack` after authorizing the socket so an
+ * up-to-date client skips an HTTP read.
+ */
+export async function runReadOrganizationReadModelCursorWorkflow(
+  db: ApiDatabase,
+  organizationId: string,
+): Promise<string | undefined> {
+  const [head] = await db
+    .select({ cursor: organizationReadModelHeads.cursor })
+    .from(organizationReadModelHeads)
+    .where(eq(organizationReadModelHeads.organizationId, organizationId))
+    .limit(1);
+  return head
+    ? encodeOrganizationReadModelCursor(organizationId, head.cursor)
+    : undefined;
 }
 
 export async function runGetOrganizationReadModelWorkflow(

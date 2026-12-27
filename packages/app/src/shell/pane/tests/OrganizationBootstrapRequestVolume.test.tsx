@@ -147,11 +147,11 @@ test(
         // read, and no PUT /auth/device-state.
         // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588).
         // Measured 14 in every run; one more for the second root pass below.
-        // 373.0 KB sent and 25.1 KB received; keep about 3% and 10% headroom,
-        // which covers that pass's read-only sync (0.4 KB sent, 0.3 KB
-        // received).
+        // 373.0 KB sent and ~27.3 KB received (including the founding readModel
+        // snapshot returned on POST /auth/register for #3424); keep about 3%
+        // and 10% headroom, which covers that pass's read-only sync.
         total: 15,
-        bodyBytes: { request: 385_000, response: 27_500 },
+        bodyBytes: { request: 385_000, response: 30_500 },
         byRequest: {
           "GET /auth/device-states/:userId": 0,
           "PUT /auth/device-state": 0,
@@ -232,11 +232,13 @@ test(
       },
       mutations: [{ method: "POST", path: /^\/organizations$/u, count: 1 }],
       budget: {
-        // Provisioning primes the new organization's policy locally, so
-        // activation runs in 5 calls (~267.4 KB sent with ML-KEM-1024 wraps
-        // and ML-DSA-87 signed content-key bundles, 13.8 KB received).
+        // Provisioning primes the new organization's policy locally and returns
+        // the founding readModel snapshot (~4.8 KB, #3424); until the client
+        // consumes response.readModel in the next slice, activation also runs
+        // GET /read-model (18.7 KB received total, returning to ~15 KB / 4 calls
+        // once client persistence lands).
         total: 5,
-        bodyBytes: { request: 275_000, response: 15_000 },
+        bodyBytes: { request: 275_000, response: 20_500 },
         byRequest: {
           "GET /principals/organization/:organizationId/policy": 0,
           "GET /principals/group/:groupId/policy": 0,
