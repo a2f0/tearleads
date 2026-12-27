@@ -115,7 +115,7 @@ fn org_policy_warm_state_machine_transitions() {
 fn warmer_controller_backoff_grows_and_rejects_stale_passes() {
     let mut warmer = ActiveOrgPolicyWarmer::default();
     warmer.want("org-a");
-    assert_eq!(warmer.next_due(|_| true), Some(("org-a", 0)));
+    assert_eq!(warmer.next_due(0, |_| true), Some(("org-a", 0)));
 
     // Retry 1: 10s; Retry 2: 20s; Retry 3: 40s; Retry 4: capped at 60s.
     for (now_ms, expected_due) in [
@@ -126,13 +126,13 @@ fn warmer_controller_backoff_grows_and_rejects_stale_passes() {
     ] {
         let pass = warmer.start();
         assert!(warmer.finish("org-a", pass, &PolicyWarmOutcome::Retry, now_ms));
-        assert_eq!(warmer.next_due(|_| true), Some(("org-a", expected_due)));
+        assert_eq!(warmer.next_due(0, |_| true), Some(("org-a", expected_due)));
     }
 
     // Stale pass finishing after start_over must be ignored without marking settled.
     let stale_pass = warmer.start();
     warmer.start_over("org-a");
-    assert_eq!(warmer.next_due(|_| true), Some(("org-a", 0)));
+    assert_eq!(warmer.next_due(0, |_| true), Some(("org-a", 0)));
     assert!(!warmer.finish(
         "org-a",
         stale_pass,
@@ -143,11 +143,11 @@ fn warmer_controller_backoff_grows_and_rejects_stale_passes() {
         140_000,
     ));
     assert!(!warmer.is_settled("org-a", "stale-hash", 0));
-    assert_eq!(warmer.next_due(|_| true), Some(("org-a", 0)));
+    assert_eq!(warmer.next_due(0, |_| true), Some(("org-a", 0)));
 
     // Switching target clears settlement and resets to Due immediately.
     warmer.want("org-b");
-    assert_eq!(warmer.next_due(|_| true), Some(("org-b", 0)));
+    assert_eq!(warmer.next_due(0, |_| true), Some(("org-b", 0)));
 
     // Stale pass from org-a cannot finish org-b.
     let pass_b = warmer.start();
@@ -178,14 +178,14 @@ fn warmer_controller_backoff_grows_and_rejects_stale_passes() {
         },
         150_000,
     ));
-    assert_eq!(warmer.next_due(|_| true), None);
+    assert_eq!(warmer.next_due(0, |_| true), None);
     assert!(warmer.is_settled("org-b", "h2", 0));
     assert!(!warmer.is_settled("org-b", "h3", 0));
 
     // Pre-flight rest transitions into exponential backoff instead of Idle.
     warmer.want("org-b");
     warmer.rest("org-b", 200_000);
-    assert_eq!(warmer.next_due(|_| true), Some(("org-b", 210_000)));
+    assert_eq!(warmer.next_due(0, |_| true), Some(("org-b", 210_000)));
 }
 
 pub(crate) fn acknowledged_runtime(org_id: &str) -> WasmSyncRuntime {

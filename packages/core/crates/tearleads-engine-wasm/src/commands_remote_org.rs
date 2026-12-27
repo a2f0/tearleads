@@ -71,6 +71,7 @@ impl WasmSyncRuntime {
             sent_at_epoch: Some(self.trust_epoch()),
             background: false,
             bg_attempts: 0,
+            bg_revocation: false,
         }));
         self.start_foreground_http(
             PendingHttpOp::RemoteWorkflow(Box::new(op)),
@@ -89,6 +90,7 @@ impl WasmSyncRuntime {
         host: &H,
         organization_id: String,
         prior_attempts: u32,
+        revocation: bool,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
@@ -105,6 +107,7 @@ impl WasmSyncRuntime {
                         self.schedule_bg_org_read_model_retry(
                             &organization_id,
                             prior_attempts,
+                            revocation,
                             now_ms,
                         );
                     }
@@ -116,7 +119,12 @@ impl WasmSyncRuntime {
             Ok(req) => req,
             Err(err) => {
                 if crate::sync_org_realtime::is_retryable_bg_sync_error(&err) {
-                    self.schedule_bg_org_read_model_retry(&organization_id, prior_attempts, now_ms);
+                    self.schedule_bg_org_read_model_retry(
+                        &organization_id,
+                        prior_attempts,
+                        revocation,
+                        now_ms,
+                    );
                 }
                 return;
             }
@@ -134,6 +142,7 @@ impl WasmSyncRuntime {
             sent_at_epoch: Some(self.trust_epoch()),
             background: true,
             bg_attempts: prior_attempts,
+            bg_revocation: revocation,
         }));
         self.schedule_remote_http(op, request, effects);
     }
@@ -172,9 +181,11 @@ impl WasmSyncRuntime {
         match apply_org_read_model_page(host, &mut st, page_result, overtaken) {
             OrgReadModelPageOutcome::FetchNext(path_and_query) => {
                 if is_bg
-                    && self
+                    && (self
                         .engine
                         .is_organization_sync_blocked(&st.organization_id)
+                        || (!st.bg_revocation
+                            && self.active_organization_id() != Some(st.organization_id.as_str())))
                 {
                     return None;
                 }
@@ -196,6 +207,7 @@ impl WasmSyncRuntime {
                                 self.schedule_bg_org_read_model_retry(
                                     &st.organization_id,
                                     st.bg_attempts,
+                                    st.bg_revocation,
                                     host.now_ms(),
                                 );
                             }
@@ -227,6 +239,7 @@ impl WasmSyncRuntime {
                     self.schedule_bg_org_read_model_retry(
                         &st.organization_id,
                         st.bg_attempts,
+                        st.bg_revocation,
                         host.now_ms(),
                     );
                 } else if is_bg {

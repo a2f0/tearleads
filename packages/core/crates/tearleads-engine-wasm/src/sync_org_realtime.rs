@@ -38,18 +38,31 @@ pub(crate) fn is_retryable_bg_sync_error(err: &SyncError) -> bool {
 pub(crate) enum OrgReadModelSyncState {
     /// Ready to run immediately (`Some(cursor)` skips if already applied locally;
     /// `None` forces reconciliation, e.g. revocation or interrupted retry).
-    Due { expected_cursor: Option<String> },
+    Due {
+        expected_cursor: Option<String>,
+        revocation: bool,
+    },
     /// Waiting out exponential backoff (`10s -> 20s -> 40s -> 60s`) after a
     /// retryable background failure.
-    Resting { retry_at_ms: u64, attempts: u32 },
+    Resting {
+        retry_at_ms: u64,
+        attempts: u32,
+        revocation: bool,
+    },
 }
 
 /// Typed events driving [`OrgReadModelSyncState`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OrgReadModelSyncEvent {
-    Hint { expected_cursor: Option<String> },
+    Hint {
+        expected_cursor: Option<String>,
+    },
     Urgent,
-    Failed { prior_attempts: u32, now_ms: u64 },
+    Failed {
+        prior_attempts: u32,
+        now_ms: u64,
+        revocation: bool,
+    },
 }
 
 impl OrgReadModelSyncState {
@@ -58,10 +71,12 @@ impl OrgReadModelSyncState {
         match event {
             OrgReadModelSyncEvent::Urgent => Self::Due {
                 expected_cursor: None,
+                revocation: true,
             },
             OrgReadModelSyncEvent::Hint { expected_cursor } => match current {
                 Some(Self::Due {
                     expected_cursor: existing,
+                    revocation,
                 }) => {
                     let merged = match (existing, expected_cursor) {
                         (None, _) | (_, None) => None,
@@ -69,18 +84,44 @@ impl OrgReadModelSyncState {
                     };
                     Self::Due {
                         expected_cursor: merged,
+                        revocation,
                     }
                 }
                 // Any fresh hint clears Resting backoff so commits/revocations run now.
-                None | Some(Self::Resting { .. }) => Self::Due { expected_cursor },
+                Some(Self::Resting { revocation, .. }) => Self::Due {
+                    expected_cursor: if revocation { None } else { expected_cursor },
+                    revocation,
+                },
+                None => Self::Due {
+                    expected_cursor,
+                    revocation: false,
+                },
             },
             OrgReadModelSyncEvent::Failed {
                 prior_attempts,
                 now_ms,
+                revocation,
             } => match current {
                 // Keep a newer Due hint that arrived while the failed pass was in flight.
-                Some(due @ Self::Due { .. }) => due,
+                Some(Self::Due {
+                    expected_cursor,
+                    revocation: existing_revocation,
+                }) => Self::Due {
+                    expected_cursor: if existing_revocation || revocation {
+                        None
+                    } else {
+                        expected_cursor
+                    },
+                    revocation: existing_revocation || revocation,
+                },
                 None | Some(Self::Resting { .. }) => {
+                    let existing_revocation = matches!(
+                        current,
+                        Some(Self::Resting {
+                            revocation: true,
+                            ..
+                        })
+                    );
                     let attempts = prior_attempts.saturating_add(1);
                     let delay = BG_ORG_SYNC_BASE_RETRY_MS
                         .saturating_mul(1 << attempts.saturating_sub(1).min(8))
@@ -88,6 +129,7 @@ impl OrgReadModelSyncState {
                     Self::Resting {
                         retry_at_ms: now_ms.saturating_add(delay),
                         attempts,
+                        revocation: existing_revocation || revocation,
                     }
                 }
             },
@@ -98,6 +140,12 @@ impl OrgReadModelSyncState {
         match self {
             Self::Due { .. } => true,
             Self::Resting { retry_at_ms, .. } => *retry_at_ms <= now_ms,
+        }
+    }
+
+    const fn is_revocation(&self) -> bool {
+        match self {
+            Self::Due { revocation, .. } | Self::Resting { revocation, .. } => *revocation,
         }
     }
 }
@@ -125,13 +173,20 @@ impl OrgReadModelSyncQueue {
         let _ = self.entries.insert(org_id.to_owned(), next);
     }
 
-    pub(crate) fn rest(&mut self, org_id: &str, prior_attempts: u32, now_ms: u64) {
+    pub(crate) fn rest(
+        &mut self,
+        org_id: &str,
+        prior_attempts: u32,
+        revocation: bool,
+        now_ms: u64,
+    ) {
         let prev = self.entries.remove(org_id);
         let next = OrgReadModelSyncState::transition(
             prev,
             OrgReadModelSyncEvent::Failed {
                 prior_attempts,
                 now_ms,
+                revocation,
             },
         );
         let _ = self.entries.insert(org_id.to_owned(), next);
@@ -139,6 +194,16 @@ impl OrgReadModelSyncQueue {
 
     pub(crate) fn clear_org(&mut self, org_id: &str) {
         let _ = self.entries.remove(org_id);
+    }
+
+    pub(crate) fn clear_non_revocation_org(&mut self, org_id: &str) {
+        if self
+            .entries
+            .get(org_id)
+            .is_some_and(|state| !state.is_revocation())
+        {
+            let _ = self.entries.remove(org_id);
+        }
     }
 
     /// Clears backoff after a settled read without dropping a newer `Due` hint.
@@ -167,10 +232,17 @@ impl OrgReadModelSyncQueue {
             .collect()
     }
 
-    pub(crate) fn take_org(&mut self, org_id: &str) -> Option<(Option<String>, u32)> {
+    pub(crate) fn take_org(&mut self, org_id: &str) -> Option<(Option<String>, u32, bool)> {
         match self.entries.remove(org_id)? {
-            OrgReadModelSyncState::Due { expected_cursor } => Some((expected_cursor, 0)),
-            OrgReadModelSyncState::Resting { attempts, .. } => Some((None, attempts)),
+            OrgReadModelSyncState::Due {
+                expected_cursor,
+                revocation,
+            } => Some((expected_cursor, 0, revocation)),
+            OrgReadModelSyncState::Resting {
+                attempts,
+                revocation,
+                ..
+            } => Some((None, attempts, revocation)),
         }
     }
 
@@ -308,7 +380,7 @@ impl WasmSyncRuntime {
             .map(str::to_owned);
         if desired != target {
             if let Some(ref old_org) = desired {
-                self.org_read_model_syncs.clear_org(old_org);
+                self.org_read_model_syncs.clear_non_revocation_org(old_org);
                 self.checks.org_policy_warm.clear_org(old_org);
             }
             self.sync_declared_organization(host, target.as_deref(), effects);
@@ -316,18 +388,23 @@ impl WasmSyncRuntime {
     }
 
     /// Schedules an exponential-backoff retry (`10s -> 20s -> 40s -> 60s`) for a
-    /// failed background read-model sync.
+    /// failed background read-model sync. Foreign (non-active) organizations are
+    /// dropped unless the pass was triggered by an access revocation.
     pub(crate) fn schedule_bg_org_read_model_retry(
         &mut self,
         organization_id: &str,
         prior_attempts: u32,
+        revocation: bool,
         now_ms: u64,
     ) {
         if self.engine.is_organization_sync_blocked(organization_id) {
             return;
         }
+        if !revocation && self.active_organization_id() != Some(organization_id) {
+            return;
+        }
         self.org_read_model_syncs
-            .rest(organization_id, prior_attempts, now_ms);
+            .rest(organization_id, prior_attempts, revocation, now_ms);
     }
 
     /// Earliest future retry deadline for a failed background read-model sync.

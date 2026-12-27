@@ -278,7 +278,8 @@ fn unpinned_signer_records_no_incident_and_wakes_on_trust_commit() {
     };
     assert_eq!(report.warm, Some(expected.clone()));
 
-    // Settling Unpinned holds off retries at the same trust epoch, then wakes on trust commit.
+    // Settling Unpinned holds off retries at the same trust epoch, then wakes once
+    // a background lane calls executor.note_trust_commit() (bypassing rt.note_trust_commit()).
     rt.checks.org_policy_warm.want(ORG_ID);
     let pass = rt.checks.org_policy_warm.start();
     assert!(
@@ -292,8 +293,18 @@ fn unpinned_signer_records_no_incident_and_wakes_on_trust_commit() {
             .org_policy_warm
             .is_settled(ORG_ID, &org.state_hash, epoch)
     );
-    rt.note_trust_commit();
+    rt.executor.as_mut().unwrap().note_trust_commit();
     assert_eq!(rt.org_policy_warm_wakeup_ms(), Some(0));
+    let mut effects = Vec::new();
+    rt.start_due_org_policy_warm(&host, 10_000, &mut effects);
+    assert!(
+        effects.iter().any(|fx| matches!(
+            fx,
+            tearleads_client::execution::HostEffect::SendHttp { request, .. }
+                if request.url.contains("/principals/organization/")
+        )),
+        "start_due_org_policy_warm must re-arm and start after executor.note_trust_commit()"
+    );
 }
 
 #[test]

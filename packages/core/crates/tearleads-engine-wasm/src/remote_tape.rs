@@ -207,6 +207,8 @@ pub(crate) struct OrgReadModelSyncOpState {
     pub(crate) background: bool,
     /// Prior failed background attempts carried into this pass for backoff growth.
     pub(crate) bg_attempts: u32,
+    /// Whether this background pass was triggered by access revocation (retried even after switch).
+    pub(crate) bg_revocation: bool,
 }
 
 /// What [`crate::sync_runtime::WasmSyncRuntime`] needs to start a remote workflow.

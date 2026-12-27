@@ -152,12 +152,14 @@ impl WasmSyncRuntime {
                 .find(|org_id| rt.admits_background(BackgroundPass::Other, Some(org_id), now_ms))
         };
         while let Some(org_id) = next_org(self) {
-            let Some((expected_cursor, prior_attempts)) =
+            let Some((expected_cursor, prior_attempts, revocation)) =
                 self.org_read_model_syncs.take_org(&org_id)
             else {
                 continue;
             };
-            if self.engine.is_organization_sync_blocked(&org_id) {
+            if self.engine.is_organization_sync_blocked(&org_id)
+                || (!revocation && self.active_organization_id() != Some(org_id.as_str()))
+            {
                 continue;
             }
             if let (Some(cursor), Some(uid)) = (
@@ -180,6 +182,7 @@ impl WasmSyncRuntime {
                 host,
                 org_id,
                 prior_attempts,
+                revocation,
                 now_ms,
                 effects,
             );

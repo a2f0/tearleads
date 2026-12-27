@@ -286,9 +286,23 @@ impl ActiveOrgPolicyWarmer {
         true
     }
 
-    pub(super) fn next_due(&self, is_admitted: impl Fn(&str) -> bool) -> Option<(&str, u64)> {
+    pub(super) fn next_due(
+        &self,
+        trust_epoch: u64,
+        is_admitted: impl Fn(&str) -> bool,
+    ) -> Option<(&str, u64)> {
         let org_id = self.target_org_id.as_deref()?;
-        let at_ms = self.status.due_at_ms()?;
-        is_admitted(org_id).then_some((org_id, at_ms))
+        if !is_admitted(org_id) {
+            return None;
+        }
+        if let Some(at_ms) = self.status.due_at_ms() {
+            return Some((org_id, at_ms));
+        }
+        let unpinned_stale = matches!(self.status, OrgPolicyWarmStatus::Idle)
+            && self
+                .settled_org_state
+                .as_ref()
+                .is_some_and(|(o, _, ep)| o == org_id && ep.is_some_and(|e| e != trust_epoch));
+        unpinned_stale.then_some((org_id, 0))
     }
 }

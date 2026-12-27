@@ -152,7 +152,8 @@ fn org_read_model_sync_state_machine_transitions() {
     assert_eq!(
         due,
         OrgReadModelSyncState::Due {
-            expected_cursor: Some("cur-1".to_owned())
+            expected_cursor: Some("cur-1".to_owned()),
+            revocation: false,
         }
     );
     let rest1 = OrgReadModelSyncState::transition(
@@ -160,13 +161,15 @@ fn org_read_model_sync_state_machine_transitions() {
         OrgReadModelSyncEvent::Failed {
             prior_attempts: 0,
             now_ms: 10_000,
+            revocation: false,
         },
     );
     assert_eq!(
         rest1,
         OrgReadModelSyncState::Resting {
             retry_at_ms: 20_000,
-            attempts: 1
+            attempts: 1,
+            revocation: false,
         }
     );
     let rest2 = OrgReadModelSyncState::transition(
@@ -174,19 +177,22 @@ fn org_read_model_sync_state_machine_transitions() {
         OrgReadModelSyncEvent::Failed {
             prior_attempts: 1,
             now_ms: 20_000,
+            revocation: false,
         },
     );
     assert_eq!(
         rest2,
         OrgReadModelSyncState::Resting {
             retry_at_ms: 40_000,
-            attempts: 2
+            attempts: 2,
+            revocation: false,
         }
     );
     assert_eq!(
         OrgReadModelSyncState::transition(Some(rest2), OrgReadModelSyncEvent::Urgent),
         OrgReadModelSyncState::Due {
-            expected_cursor: None
+            expected_cursor: None,
+            revocation: true,
         }
     );
     assert_eq!(
@@ -194,7 +200,8 @@ fn org_read_model_sync_state_machine_transitions() {
             Some(due.clone()),
             OrgReadModelSyncEvent::Failed {
                 prior_attempts: 0,
-                now_ms: 50_000
+                now_ms: 50_000,
+                revocation: false,
             }
         ),
         due
@@ -327,15 +334,43 @@ fn dummy_executor(org_id: &str) -> tearleads_engine::sync::executor::DefaultSync
 fn switching_active_org_clears_old_org_resting_retry() {
     let mut h = BgOrgHarness::new("org-a", Some("cur-1"));
     let mut fx = Vec::new();
-    h.rt.sync_declared_organization(&h.host, Some("org-a"), &mut fx);
-    h.rt.schedule_bg_org_read_model_retry("org-a", 0, h.host.now_ms());
+    h.rt.install_credentials(&h.host, dummy_executor("org-a"), &mut fx);
+    h.rt.schedule_bg_org_read_model_retry("org-a", 0, false, h.host.now_ms());
     assert!(h.rt.org_read_model_retry_wakeup_ms().is_some());
 
-    // Switch active organization A -> B and reconcile: old org's Resting retry must be cleared.
-    h.rt.executor = Some(dummy_executor("org-b"));
+    // Real org switch via install_credentials must clear org-a's Resting retry.
     fx.clear();
-    h.rt.reconcile_declared_organization(&h.host, &mut fx);
+    h.rt.install_credentials(&h.host, dummy_executor("org-b"), &mut fx);
     assert_eq!(h.rt.org_read_model_retry_wakeup_ms(), None);
+}
+
+#[test]
+fn inflight_bg_read_model_503_after_org_switch_does_not_rearm_retry() {
+    let mut h = BgOrgHarness::new("org-a", Some("cur-1"));
+    let mut fx = Vec::new();
+    h.rt.install_credentials(&h.host, dummy_executor("org-a"), &mut fx);
+    h.rt.org_read_model_syncs
+        .enqueue_hint("org-a", Some("cur-2".to_owned()));
+    let req_id = h.step_reqs()[0].0;
+
+    // Switch active org A -> B while A's background read-model GET is in flight.
+    fx.clear();
+    h.rt.install_credentials(&h.host, dummy_executor("org-b"), &mut fx);
+    let _ = h.deliver(req_id, http_503_response());
+    assert_eq!(
+        h.rt.org_read_model_retry_wakeup_ms(),
+        None,
+        "stale 503 for inactive org-a must not re-arm background retries"
+    );
+
+    // A revocation pass for org-a still retries even after switching to org-b.
+    h.rt.org_read_model_syncs.enqueue_urgent("org-a");
+    let rev_req_id = h.step_reqs()[0].0;
+    let _ = h.deliver(rev_req_id, http_503_response());
+    assert!(
+        h.rt.org_read_model_retry_wakeup_ms().is_some(),
+        "revocation 503 must still schedule retry after org switch"
+    );
 }
 
 #[test]

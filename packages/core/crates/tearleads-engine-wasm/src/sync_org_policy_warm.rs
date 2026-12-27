@@ -73,7 +73,9 @@ impl WasmSyncRuntime {
         let active_org = self.active_organization_id()?;
         self.checks
             .org_policy_warm
-            .next_due(|id| id == active_org && !self.engine.is_organization_sync_blocked(id))
+            .next_due(self.trust_epoch(), |id| {
+                id == active_org && !self.engine.is_organization_sync_blocked(id)
+            })
     }
 
     /// Wakeup deadline for retry backoff of active-organization policy warming.
@@ -90,6 +92,9 @@ impl WasmSyncRuntime {
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
+        self.checks
+            .org_policy_warm
+            .on_trust_epoch_advanced(self.trust_epoch());
         if !self.is_realtime_acknowledged() || !self.is_shared_rotation_quiet(now_ms) {
             return;
         }
