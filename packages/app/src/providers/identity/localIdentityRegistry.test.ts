@@ -6,6 +6,7 @@ import {
 import { createTestIdentityRepository } from "../../../test/helpers/providers/identityTestFixtures";
 import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 import { hasOtherLocalIdentityNamespaceRegistries } from "./localIdentityPersistence";
+import { LocalIdentityRepository } from "./localIdentityRegistry";
 
 async function createRootKeyPackage(
   createdAt: string,
@@ -208,6 +209,36 @@ test("remove and upsert reject instead of erasing saved identities when the keyr
   expect(
     loaded.identities.map((identity) => identity.signingFingerprint),
   ).toEqual([identityA.signingFingerprint, identityB.signingFingerprint]);
+});
+
+test("remove distinguishes locked keyring from missing keyring manifest when envelope exists", async () => {
+  const { keyring, memoryStorage, scope } = createTestIdentityRepository({
+    namespace: "registry-lock-vs-missing-test",
+  });
+  if (!memoryStorage) throw new Error("Expected memory storage.");
+  const { identityA } = await createRootPair();
+  const makeRepo = (isLocked: boolean) =>
+    new LocalIdentityRepository({
+      identityKeys: testEngineIdentityKeys,
+      isKeyringLocked: () => isLocked,
+      keyring,
+      scope,
+      storage: memoryStorage,
+      storageKey: "identities",
+    });
+  await makeRepo(false).upsert(identityA);
+  const originalLoad = keyring.loadSession.bind(keyring);
+  keyring.loadSession = async () => null;
+  try {
+    await expect(
+      makeRepo(true).remove(identityA.signingFingerprint),
+    ).rejects.toThrow("registry is locked; unlock");
+    await expect(
+      makeRepo(false).remove(identityA.signingFingerprint),
+    ).rejects.toThrow("key is missing; use Reset Device");
+  } finally {
+    keyring.loadSession = originalLoad;
+  }
 });
 
 test("hasOtherLocalIdentityNamespaceRegistries detects sibling namespaces without matching the current namespace", () => {

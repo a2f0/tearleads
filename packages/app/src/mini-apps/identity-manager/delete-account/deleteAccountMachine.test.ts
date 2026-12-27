@@ -299,6 +299,9 @@ test("outcome-unknown stays locked, ignores sign-out, and preserves notice when 
   expect(unknown.status).toBe("outcome-unknown");
   expect(isDeleteAccountLocked(unknown)).toBe(true);
   expect(run([{ type: "signed-out" }], unknown)).toBe(unknown);
+  expect(
+    run([{ message: "Switch failed.", type: "switch-target-failed" }], unknown),
+  ).toMatchObject({ message: "Switch failed.", status: "outcome-unknown" });
 
   expect(
     run(

@@ -64,6 +64,7 @@ export function hasOtherLocalIdentityNamespaceRegistries(
 export function useLocalIdentityPersistence(input: {
   readonly createLocalKeyring: (() => LocalKeyring) | undefined;
   readonly identityKeys: Pick<EngineIdentityKeys, "checkPackage">;
+  readonly isKeyringLocked?: (() => boolean) | undefined;
   readonly namespace: string | null;
 }): LocalIdentityRepository | null {
   const localIdentityStorage = useMemo(
@@ -88,6 +89,7 @@ export function useLocalIdentityPersistence(input: {
 
     return new LocalIdentityRepository({
       identityKeys: input.identityKeys,
+      isKeyringLocked: input.isKeyringLocked,
       keyring: localIdentityKeyring,
       scope: localIdentityScope(input.namespace),
       storage: localIdentityStorage,
@@ -95,6 +97,7 @@ export function useLocalIdentityPersistence(input: {
     });
   }, [
     input.identityKeys,
+    input.isKeyringLocked,
     input.namespace,
     localIdentityKeyring,
     localIdentityStorage,

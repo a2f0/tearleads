@@ -399,6 +399,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
   const localPersistence = useLocalIdentityPersistence({
     createLocalKeyring: localKeyringLock.createLocalKeyring,
     identityKeys: hostConfig.engineIdentityKeys,
+    isKeyringLocked: localKeyringLock.isLockedNow,
     namespace: activeNamespace,
   });
   const localSessionPersistence = useLocalCryptoSessionPersistence({

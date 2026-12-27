@@ -36,6 +36,7 @@ interface LocalIdentityRegistry {
 
 interface LocalIdentityRepositoryOptions {
   readonly identityKeys: Pick<EngineIdentityKeys, "checkPackage">;
+  readonly isKeyringLocked?: (() => boolean) | undefined;
   readonly keyring: LocalKeyring;
   readonly scope: LocalKeyringScope;
   readonly storage: LocalIdentityStorage;
@@ -376,6 +377,17 @@ export class LocalIdentityRepository {
     const session = await this.options.keyring.loadSession(this.options.scope);
     if (!session) {
       if (mode === "write") {
+        const locked = this.options.isKeyringLocked?.();
+        if (locked === true) {
+          throw new Error(
+            "Local identity registry is locked; unlock before modifying saved identities.",
+          );
+        }
+        if (locked === false) {
+          throw new Error(
+            "Local identity registry key is missing; use Reset Device to clear stale local identity data.",
+          );
+        }
         throw new Error(
           "Local identity registry is locked or unavailable; cannot modify saved identities.",
         );

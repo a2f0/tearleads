@@ -363,18 +363,18 @@ function useStartFreshAction(input: {
   readonly store: DeleteAccountStore;
 }) {
   const { onDismissToGeneral, onStartFresh, store } = input;
-  const hostConfig = useOptionalAppHostConfig();
   const identity = useIdentity();
   const tearleads = useTearleads();
   return useCallback(() => {
     const current = store.snapshot;
     if (current.status !== "deleted" || !current.wasLastIdentity) return;
+    // Pass null to reject if ANY persisted namespace registry exists on this
+    // origin — including one written in the current namespace by another tab
+    // after deletion removed the old key.
     if (
       tearleads.identity.signingFingerprint !== null ||
       identity.localIdentities.length > 0 ||
-      hasOtherLocalIdentityNamespaceRegistries(
-        hostConfig?.localIdentityNamespace ?? null,
-      )
+      hasOtherLocalIdentityNamespaceRegistries(null)
     ) {
       store.dispatch({ type: "reset" });
       onDismissToGeneral();
@@ -390,7 +390,6 @@ function useStartFreshAction(input: {
       });
     }
   }, [
-    hostConfig?.localIdentityNamespace,
     identity.localIdentities.length,
     onDismissToGeneral,
     onStartFresh,
@@ -438,9 +437,16 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
   const switchToTargetIdentity = useCallback(async () => {
     const current = store.snapshot;
     if (current.status !== "outcome-unknown") return;
-    await identity.switchIdentity(current.signingFingerprint, {
+    const switched = await identity.switchIdentity(current.signingFingerprint, {
       allowDuringAccountDeletion: true,
     });
+    if (!switched) {
+      store.dispatch({
+        message:
+          "Could not switch back to the account being deleted. Try again or reload the app.",
+        type: "switch-target-failed",
+      });
+    }
   }, [identity, store]);
   const dismissToGeneral = useCallback(() => {
     store.dispatch({ type: "reset" });

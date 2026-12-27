@@ -140,6 +140,7 @@ export type DeleteAccountEvent =
       readonly requestId: number;
       readonly type: "check-outcome-inconclusive";
     }
+  | { readonly message: string; readonly type: "switch-target-failed" }
   | {
       readonly requestId: number;
       readonly type: "local-cleanup-succeeded";
@@ -164,10 +165,10 @@ export function canProceedWithAccountDeletion(
   deletionStatus: AccountDeletionStatus,
   acknowledgedNativeSubscription: boolean,
 ): boolean {
-  if (!deletionStatus.canDelete) return false;
   return (
-    !deletionStatus.personalBilling.hasActiveNativeSubscription ||
-    acknowledgedNativeSubscription
+    deletionStatus.canDelete &&
+    (!deletionStatus.personalBilling.hasActiveNativeSubscription ||
+      acknowledgedNativeSubscription)
   );
 }
 
@@ -359,11 +360,14 @@ function transitionOutcomeCheck(
         | "check-outcome-confirmed-deleted"
         | "check-outcome-inconclusive"
         | "check-outcome-started"
-        | "check-outcome-still-alive";
+        | "check-outcome-still-alive"
+        | "switch-target-failed";
     }
   >,
 ): DeleteAccountState {
   if (state.status !== "outcome-unknown") return state;
+  if (event.type === "switch-target-failed")
+    return { ...state, message: event.message };
   if (event.type === "check-outcome-started") {
     return state.checkingRequestId === null
       ? { ...state, checkingRequestId: event.requestId }
@@ -430,10 +434,6 @@ function transitionViewHidden(state: DeleteAccountState): DeleteAccountState {
     : state;
 }
 
-function assertNeverEvent(event: never): never {
-  throw new Error(`Unhandled delete-account event: ${JSON.stringify(event)}`);
-}
-
 export function transitionDeleteAccount(
   state: DeleteAccountState,
   event: DeleteAccountEvent,
@@ -472,6 +472,7 @@ export function transitionDeleteAccount(
     case "check-outcome-confirmed-deleted":
     case "check-outcome-still-alive":
     case "check-outcome-inconclusive":
+    case "switch-target-failed":
       return transitionOutcomeCheck(state, event);
     case "local-cleanup-succeeded":
     case "local-cleanup-failed":
@@ -491,7 +492,9 @@ export function transitionDeleteAccount(
         : state;
     case "reset":
       return state.status === "deleted" ? INITIAL_DELETE_ACCOUNT_STATE : state;
-    default:
-      return assertNeverEvent(event);
+    default: {
+      const unhandled: never = event;
+      throw new Error(`Unhandled delete-account event: ${String(unhandled)}`);
+    }
   }
 }

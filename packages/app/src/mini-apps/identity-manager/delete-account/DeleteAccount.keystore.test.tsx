@@ -1,11 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   createIdentityKeyPackage,
   createLocalKeyring,
   createMemoryLocalKeyringManifestStore,
   createMemoryWrappingKeyKeystore,
 } from "@tearleads/client-sdk";
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { createDeferred } from "../../../../test/helpers/deferred";
 import {
   authenticateDeleteAccountSession,
@@ -16,12 +16,21 @@ import {
   renderToggleableDeleteAccountRuntime,
 } from "../../../../test/helpers/deleteAccountTestHarness";
 import { createFakeIndexedDb } from "../../../../test/helpers/fakeIndexedDb";
-import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identityManagerTestRuntime";
+import {
+  cleanupIdentityManagerTestEnvironment,
+  createIdentityManagerHostConfig,
+  IdentityManagerTestRuntime,
+  TestWebSocket,
+} from "../../../../test/helpers/identityManagerTestRuntime";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { testEngineIdentityKeys } from "../../../../test/helpers/testEngineIdentityKeys";
+import * as deviceReset from "../../../providers/device-reset/deviceReset";
+import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { LocalIdentityRepository } from "../../../providers/identity/localIdentityRegistry";
+import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import { localIdentityScope } from "../../../providers/local-keyring/localKeyringScopes";
+import { IdentityManagerPinCodeSection } from "../panels/IdentityManagerPinCodeSection";
 import { getOrCreateDeleteAccountStore } from "./deleteAccountRuntime";
 
 afterEach(async () => {
@@ -304,5 +313,98 @@ test("Retrying local cleanup after clearAllKeyringSessions fails still clears ma
     expect(ctx.view.getByRole("button", { name: "Start fresh" })).toBeTruthy();
   } finally {
     ctx.restore();
+  }
+});
+
+test("Start fresh refuses device reset if another tab created an identity in the same namespace", async () => {
+  const ns = "delete-account-cross-tab-test";
+  const ctx = await startNativeKeystoreDeletion({ localIdentityNamespace: ns });
+  const resetSpy = spyOn(deviceReset, "requestDeviceReset").mockImplementation(
+    () => {},
+  );
+  try {
+    await ctx.submitDelete();
+    await waitFor(() =>
+      expect(
+        ctx.view.getByRole("button", { name: "Start fresh" }),
+      ).toBeTruthy(),
+    );
+    // Simulate another tab persisting a newly created identity in the same namespace.
+    localStorage.setItem(
+      `tearleads.local-identity-registry:${ns}`,
+      "other-tab-envelope",
+    );
+    fireEvent.click(ctx.view.getByRole("button", { name: "Start fresh" }));
+    expect(resetSpy).not.toHaveBeenCalled();
+    expect(ctx.view.queryByText("Account permanently deleted")).toBeNull();
+  } finally {
+    resetSpy.mockRestore();
+    ctx.restore();
+  }
+});
+
+test("PIN Lock disables set/clear during account deletion lock while keeping unlock available", async () => {
+  const originalIndexedDB = globalThis.indexedDB;
+  const hadIndexedDB = "indexedDB" in globalThis;
+  const originalWebSocket = globalThis.WebSocket;
+  Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
+  Reflect.set(globalThis, "WebSocket", TestWebSocket);
+  const handles: {
+    identity: ReturnType<typeof useIdentity> | null;
+    lock: ReturnType<typeof useLocalKeyringLock> | null;
+  } = { identity: null, lock: null };
+  function PinProbe() {
+    handles.identity = useIdentity();
+    handles.lock = useLocalKeyringLock();
+    return null;
+  }
+  try {
+    const hostConfig = createIdentityManagerHostConfig({
+      browserManagedKeyring: true,
+    }).withOverrides({
+      localIdentityNamespace: "delete-account-pin-lock-test",
+    });
+    const view = render(
+      <IdentityManagerTestRuntime
+        hostConfig={hostConfig}
+        onTearleadsReady={() => {}}
+      >
+        <PinProbe />
+        <IdentityManagerPinCodeSection locked />
+      </IdentityManagerTestRuntime>,
+    );
+    await waitFor(() => expect(handles.lock?.canManagePinCode).toBe(true));
+    await act(async () => {
+      expect(await handles.identity?.generateKey()).toBe(true);
+    });
+    await act(async () => {
+      expect(await handles.lock?.setPinCode("824913")).toBe(true);
+    });
+    expect(
+      view.getByText(/Finish account deletion cleanup before changing PIN/u),
+    ).toBeTruthy();
+    expect(
+      (view.getByRole("button", { name: "Change PIN" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (view.getByRole("button", { name: "Clear PIN" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    act(() => {
+      expect(handles.lock?.lock()).toBe(true);
+    });
+    expect(
+      (
+        (await view.findByRole("button", {
+          name: "Unlock",
+        })) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  } finally {
+    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+    if (hadIndexedDB) Reflect.set(globalThis, "indexedDB", originalIndexedDB);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
   }
 });
