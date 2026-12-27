@@ -212,9 +212,24 @@ function checkCliArtifact(pkgRoot: string): void {
   verifyArtifacts([resolve(targetDir, "release-native", cliBinaryName())]);
 }
 
+const ENGINE_SYNC_TEST_FILTER = "sync::";
+
 /** The parts that CI runs side by side. Together they are the whole check. */
 const PARTS = new Map<string, (pkgRoot: string) => void>([
-  ["engine-tests", (pkgRoot) => testCrates(pkgRoot, [ENGINE_CRATE])],
+  [
+    "engine-sync-tests",
+    (pkgRoot) =>
+      testCrates(pkgRoot, [ENGINE_CRATE], ["--", ENGINE_SYNC_TEST_FILTER]),
+  ],
+  [
+    "engine-other-tests",
+    (pkgRoot) =>
+      testCrates(
+        pkgRoot,
+        [ENGINE_CRATE],
+        ["--", "--skip", ENGINE_SYNC_TEST_FILTER],
+      ),
+  ],
   [
     "engine-wasm-tests",
     (pkgRoot) =>
@@ -234,6 +249,8 @@ const PARTS = new Map<string, (pkgRoot: string) => void>([
   ["cli-artifact", checkCliArtifact],
 ]);
 
+const ENGINE_TEST_PARTS = ["engine-sync-tests", "engine-other-tests"] as const;
+
 const ARTIFACT_PARTS = [
   "wasm-artifacts",
   "native-artifact",
@@ -242,9 +259,11 @@ const ARTIFACT_PARTS = [
 
 function expandParts(names: readonly string[]): readonly string[] {
   if (names.length === 0) return [...PARTS.keys()];
-  return names.flatMap((name) =>
-    name === "artifacts" ? ARTIFACT_PARTS : [name],
-  );
+  return names.flatMap((name) => {
+    if (name === "engine-tests") return ENGINE_TEST_PARTS;
+    if (name === "artifacts") return ARTIFACT_PARTS;
+    return [name];
+  });
 }
 
 function main(names: readonly string[]): void {
@@ -253,7 +272,7 @@ function main(names: readonly string[]): void {
     const check = PARTS.get(name);
     if (!check) {
       throw new Error(
-        `Unknown part ${name}. Known: ${[...PARTS.keys(), "artifacts"].join(", ")}`,
+        `Unknown part ${name}. Known: ${[...PARTS.keys(), "engine-tests", "artifacts"].join(", ")}`,
       );
     }
     return check;
