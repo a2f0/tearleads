@@ -3,7 +3,11 @@ import {
   assertCompletedTurboRun,
   plannedTurboTasks,
 } from "../../testing/turboRunEvidence";
-import { completedTurboFixture, turboFixture } from "./turboEvidence.testUtils";
+import {
+  completedTurboFixture,
+  parsePositivePid,
+  turboFixture,
+} from "./turboEvidence.testUtils";
 
 function completeSummary() {
   return {
@@ -118,6 +122,13 @@ test("task arguments after the separator reach the task unchanged", async () => 
   }
 }, 20_000);
 
+test("parsePositivePid rejects empty, zero, and negative values that would signal the test process group", () => {
+  expect(parsePositivePid("42\n")).toBe(42);
+  for (const invalid of ["", "   ", "0", "-1", "12.5", "abc"]) {
+    expect(() => parsePositivePid(invalid)).toThrow(/positive integer PID/);
+  }
+});
+
 test.skipIf(process.platform === "win32")(
   "an interrupted Turbo binary returning zero cannot pass verification",
   async () => {
@@ -126,7 +137,7 @@ test.skipIf(process.platform === "win32")(
     const finished = completedTurboFixture(child);
     let binaryPid: number | undefined;
     try {
-      binaryPid = Number(await f.waitFor("turbo-pid"));
+      binaryPid = parsePositivePid(await f.waitFor("turbo-pid"));
       await f.waitFor("started");
       process.kill(binaryPid, "SIGINT");
       const result = await finished;
@@ -135,7 +146,7 @@ test.skipIf(process.platform === "win32")(
       expect(result.output).toContain("[turbo-verification]");
     } finally {
       if (child.exitCode === null) {
-        if (binaryPid) process.kill(binaryPid, "SIGTERM");
+        if (binaryPid && binaryPid > 0) process.kill(binaryPid, "SIGTERM");
         child.kill();
         await finished;
       }
