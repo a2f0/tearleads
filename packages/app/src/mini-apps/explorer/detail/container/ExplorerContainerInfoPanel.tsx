@@ -109,8 +109,10 @@ function ExplorerContainerInfoSharingSections(params: {
   return (
     <>
       <ExplorerContainerInfoPrincipalGrantsSection
+        canChangeGrantPermission={params.shareDraft.canChangeGrantPermission}
         containerNamesById={params.containerNamesById}
         remoteInfo={params.remoteInfo}
+        onChangeGrantPermission={params.shareDraft.onChangeGrantPermission}
         onOpenGrant={params.onOpenGrant}
         resolveUserLabel={params.resolveUserLabel}
       />
@@ -255,29 +257,77 @@ function ExplorerContainerInfoTabPanel(params: {
   );
 }
 
-export function ExplorerContainerInfoPanel(
-  params: ExplorerContainerInfoPanelProps,
-) {
+function ExplorerContainerInfoFrame(params: {
+  panel: ExplorerContainerInfoPanelProps;
+  state: ReturnType<typeof useExplorerContainerInfoPanelState>;
+  tabIdPrefix: string;
+}) {
+  const { panel, state, tabIdPrefix } = params;
   const {
     activeTab,
     containerInfo,
     containerInfoError,
-    handleShare,
     handleShareWithPeer,
     isLoadingContainerInfo,
     isSubmitting,
-    panelError,
     setActiveTab,
     setPanelError,
     shareDraft,
-  } = useExplorerContainerInfoPanelState(params);
+  } = state;
+
+  return (
+    <div className="explorer-info-frame" hidden={isSubmitting}>
+      <div className="explorer-info">
+        <ExplorerContainerInfoTabs
+          activeTab={activeTab}
+          idPrefix={tabIdPrefix}
+          setActiveTab={setActiveTab}
+        />
+        <ContainerInfoRemoteStatus
+          containerInfo={containerInfo}
+          containerInfoError={containerInfoError}
+          isLoadingContainerInfo={isLoadingContainerInfo}
+        />
+        <ExplorerContainerInfoTabPanel
+          activeTab={activeTab}
+          canManageIcon={panel.canManageIcon}
+          containerIcon={panel.containerIcon}
+          containerId={panel.containerId}
+          containerInfo={containerInfo}
+          containerInfoError={containerInfoError}
+          containerNamesById={panel.containerNamesById}
+          canShareContainer={panel.canShareContainer}
+          canShareWithPeer={panel.canShareWithPeer}
+          idPrefix={tabIdPrefix}
+          isLoadingContainerInfo={isLoadingContainerInfo}
+          isSubmitting={isSubmitting}
+          onOpenGrant={panel.onOpenGrant}
+          onShareWithPeer={handleShareWithPeer}
+          online={panel.online}
+          peerUserId={panel.peerUserId}
+          primaryDocumentSettings={panel.primaryDocumentSettings}
+          resolveUserLabel={panel.resolveUserLabel}
+          setContainerIcon={panel.setContainerIcon}
+          setPanelError={setPanelError}
+          shareDraft={shareDraft}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function ExplorerContainerInfoPanel(
+  params: ExplorerContainerInfoPanelProps,
+) {
+  const state = useExplorerContainerInfoPanelState(params);
   const tabIdPrefix = useId();
+  const { isSubmitting, shareDraft, submitState } = state;
 
   return (
     <MiniAppFormPanel
       className="explorer-detail explorer-detail--container-info"
       key={params.containerId}
-      onSubmit={handleShare}
+      onSubmit={state.handleShare}
       scroll
     >
       <ExplorerContainerInfoHeader
@@ -285,47 +335,17 @@ export function ExplorerContainerInfoPanel(
         containerId={params.containerId}
         containerName={params.containerName}
       />
-      {isSubmitting ? <ExplorerContainerInfoSharingProgress /> : null}
+      {submitState.status === "submitting" ? (
+        <ExplorerContainerInfoSharingProgress mode={submitState.mode} />
+      ) : null}
       {/* Keep the General field's save owner mounted during sharing. */}
-      <div className="explorer-info-frame" hidden={isSubmitting}>
-        <div className="explorer-info">
-          <ExplorerContainerInfoTabs
-            activeTab={activeTab}
-            idPrefix={tabIdPrefix}
-            setActiveTab={setActiveTab}
-          />
-          <ContainerInfoRemoteStatus
-            containerInfo={containerInfo}
-            containerInfoError={containerInfoError}
-            isLoadingContainerInfo={isLoadingContainerInfo}
-          />
-          <ExplorerContainerInfoTabPanel
-            activeTab={activeTab}
-            canManageIcon={params.canManageIcon}
-            containerIcon={params.containerIcon}
-            containerId={params.containerId}
-            containerInfo={containerInfo}
-            containerInfoError={containerInfoError}
-            containerNamesById={params.containerNamesById}
-            canShareContainer={params.canShareContainer}
-            canShareWithPeer={params.canShareWithPeer}
-            idPrefix={tabIdPrefix}
-            isLoadingContainerInfo={isLoadingContainerInfo}
-            isSubmitting={isSubmitting}
-            onOpenGrant={params.onOpenGrant}
-            onShareWithPeer={handleShareWithPeer}
-            online={params.online}
-            peerUserId={params.peerUserId}
-            primaryDocumentSettings={params.primaryDocumentSettings}
-            resolveUserLabel={params.resolveUserLabel}
-            setContainerIcon={params.setContainerIcon}
-            setPanelError={setPanelError}
-            shareDraft={shareDraft}
-          />
-        </div>
-      </div>
-      {panelError ? (
-        <MiniAppStatus tone="error">{panelError}</MiniAppStatus>
+      <ExplorerContainerInfoFrame
+        panel={params}
+        state={state}
+        tabIdPrefix={tabIdPrefix}
+      />
+      {state.panelError ? (
+        <MiniAppStatus tone="error">{state.panelError}</MiniAppStatus>
       ) : null}
       <ExplorerContainerInfoActions
         draftShareRecipientId={
@@ -333,13 +353,15 @@ export function ExplorerContainerInfoPanel(
             ? shareDraft.groupId
             : shareDraft.userId
         }
-        isLoadingContainerInfo={isLoadingContainerInfo}
+        isLoadingContainerInfo={state.isLoadingContainerInfo}
         isSubmitting={isSubmitting}
+        isUnchangedGrant={shareDraft.isUnchangedGrant}
+        isUpdatingGrant={shareDraft.isUpdatingGrant}
         showShareButton={
           !isSubmitting &&
           params.canShareContainer &&
-          activeTab === "sharing" &&
-          Boolean(containerInfo?.remoteInfo)
+          state.activeTab === "sharing" &&
+          Boolean(state.containerInfo?.remoteInfo)
         }
       />
     </MiniAppFormPanel>

@@ -107,7 +107,6 @@ test("projection repaint replaces groups and authoritative purge without reloadi
       ),
     ).toEqual(["Admins", "Writers"]);
   });
-  act(() => view.result.current.setDraftShareGroupId("group-2"));
   view.rerender({ projection: readModel(), revision: 1, scope });
   await waitFor(() => {
     expect(
@@ -116,18 +115,16 @@ test("projection repaint replaces groups and authoritative purge without reloadi
       ),
     ).toEqual(["Admins", "Authors"]);
   });
-  expect(view.result.current.draftShareGroupId).toBe("group-2");
   expect(loadCount).toBe(1);
 
   view.rerender({ projection: null, revision: 2, scope });
   await waitFor(() => {
     expect(view.result.current.containerInfo?.remoteInfo?.groups).toEqual([]);
-    expect(view.result.current.draftShareGroupId).toBe("");
   });
   expect(loadCount).toBe(1);
 });
 
-test("revision-zero exact-scope transition hides stale container presentation and resets drafts", async () => {
+test("revision-zero exact-scope transition hides stale container presentation", async () => {
   const firstScope = {};
   const secondScope = {};
   let resolveSecondLoad: (info: ContainerInfo) => void = () => undefined;
@@ -145,11 +142,9 @@ test("revision-zero exact-scope transition hides stale container presentation an
   await waitFor(() => {
     expect(view.result.current.containerInfo?.remoteInfo).not.toBeNull();
   });
-  act(() => view.result.current.setDraftShareGroupId("group-2"));
 
   view.rerender({ projection: null, revision: 0, scope: secondScope });
   expect(view.result.current.containerInfo).toBeNull();
-  expect(view.result.current.draftShareGroupId).toBe("");
 
   await waitFor(() => expect(loadCount).toBe(2));
   const secondInfo = containerInfo();
@@ -173,7 +168,6 @@ test("revision-zero exact-scope transition hides stale container presentation an
 
   view.rerender({ projection: null, revision: 0, scope: null });
   expect(view.result.current.containerInfo).toBeNull();
-  expect(view.result.current.draftShareGroupId).toBe("");
   await act(async () => Promise.resolve());
   expect(loadCount).toBe(2);
 });
@@ -342,7 +336,6 @@ test("container info shows before its group names arrive", async () => {
   });
   expect(view.result.current.isLoadingContainerInfo).toBe(false);
   expect(groupNames()).toEqual([]);
-  expect(view.result.current.draftShareGroupId).toBe("");
 
   await act(async () => loads[0]?.resolve([group("group-2", "Writers")]));
   expect(groupNames()).toEqual(["Writers"]);
