@@ -2,6 +2,7 @@ import type {
   ContainerContentsStore,
   DeviceFirstContainerContents,
   EngineClient,
+  Session,
   SessionContext,
   Tearleads,
 } from "@tearleads/client-sdk";
@@ -10,6 +11,7 @@ import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
+import { addEngineDeviceSignIn } from "./engineDeviceAuthFacade";
 import {
   createDeviceStorage,
   type EngineDeviceStorage,
@@ -103,10 +105,15 @@ export class Device {
     options: WorldOptions = {},
   ) {
     const device = await Device.open(origin, label, keys, options);
-    if (!(await device.sdk.session.login())) {
+    if (!(await device.addDeviceSignIn())) {
       throw new Error(`${label} could not log in`);
     }
     return device;
+  }
+
+  /** Explicit root-key sign-in that adds this install as a new device. */
+  addDeviceSignIn(twoFactor?: Parameters<Session["login"]>[1]) {
+    return addEngineDeviceSignIn(this.engine, this.sdk, this.origin, twoFactor);
   }
 
   /** An install that has not signed in, with its own empty local database. */

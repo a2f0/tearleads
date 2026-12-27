@@ -142,8 +142,8 @@ test("organization two-factor enforcement holds queued edits until TOTP enrollme
   const freshDevice = await world.openBlankDevice("bob-2fa-fresh");
   try {
     await freshDevice.sdk.identity.setKeyPairs(bob.keys);
-    const refusal = await freshDevice.sdk.session
-      .login()
+    const refusal = await freshDevice
+      .addDeviceSignIn()
       .catch((error: unknown) => error);
     expect(refusal).toBeInstanceOf(TwoFactorLoginError);
     expect((refusal as TwoFactorLoginError).code).toBe("two_factor_required");
@@ -151,7 +151,7 @@ test("organization two-factor enforcement holds queued edits until TOTP enrollme
     const [recoveryCode] = recoveryCodes;
     if (!recoveryCode) throw new Error("Expected at least one recovery code");
     expect(
-      await freshDevice.sdk.session.login(undefined, {
+      await freshDevice.addDeviceSignIn({
         code: recoveryCode,
         method: "recovery_code",
         rememberDevice: false,

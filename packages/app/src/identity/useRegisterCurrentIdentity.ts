@@ -218,7 +218,11 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
       if (tearleads.identity.snapshot !== identitySnapshot) return false;
       if (!response || response === "awaiting-agreement") return false;
       if ("status" in response) {
-        return signBackIn(tearleads, login, identitySnapshot);
+        return signBackIn(
+          tearleads,
+          () => login({ addDevice: recovered }),
+          identitySnapshot,
+        );
       }
 
       return loginWithChallenge(response.challenge);
@@ -233,6 +237,7 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
       login,
       loginWithChallenge,
       peerLabel,
+      recovered,
       tearleads,
     ],
   );

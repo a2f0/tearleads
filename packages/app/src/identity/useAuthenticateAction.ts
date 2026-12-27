@@ -21,6 +21,7 @@ import {
   DEVICE_UNKNOWN_MESSAGE,
   holdsDeviceKeyOnly,
 } from "./autoAuthentication";
+import { useAutoProvisioningStatus } from "./autoProvisioningStatus";
 import {
   IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE,
   isIdentityAcknowledgmentMismatch,
@@ -191,6 +192,7 @@ function authenticationResultEvent(
  */
 export function useAuthenticateAction(): AuthenticateAction {
   const { lacksDeviceKeys, login, loginWithSecondFactor } = useCryptoSession();
+  const { recovered = false } = useAutoProvisioningStatus();
   const { logError } = useLog();
   const tearleads = useTearleads();
   const signInRefusal = useTearleadsExternalValue(
@@ -199,6 +201,9 @@ export function useAuthenticateAction(): AuthenticateAction {
   );
   // A sign-in can find it before the page has read it.
   const addsDevice = lacksDeviceKeys || signInRefusal === "device_unknown";
+  // Entering the recovery phrase already asked to add this install, even if
+  // the automatic sign-in failed offline or stopped for a second factor.
+  const allowAddDevice = addsDevice || recovered;
   const [state, dispatch] = useReducer(
     transitionAuthenticateAction,
     INITIAL_AUTHENTICATE_ACTION_STATE,
@@ -215,9 +220,13 @@ export function useAuthenticateAction(): AuthenticateAction {
       };
       try {
         const authenticated = twoFactor
-          ? await loginWithSecondFactor(twoFactor, { addDevice: addsDevice })
-          : await login({ addDevice: addsDevice });
-        finish(authenticationResultEvent(authenticated, tearleads, addsDevice));
+          ? await loginWithSecondFactor(twoFactor, {
+              addDevice: allowAddDevice,
+            })
+          : await login({ addDevice: allowAddDevice });
+        finish(
+          authenticationResultEvent(authenticated, tearleads, allowAddDevice),
+        );
         return authenticated;
       } catch (caught: unknown) {
         const refusal = twoFactorRefusal(caught);
@@ -256,7 +265,7 @@ export function useAuthenticateAction(): AuthenticateAction {
         return false;
       }
     },
-    [addsDevice, login, loginWithSecondFactor, logError, tearleads],
+    [allowAddDevice, login, loginWithSecondFactor, logError, tearleads],
   );
 
   const clearError = useCallback(() => {

@@ -43,6 +43,21 @@ export {
 } from "./engineDeviceSecondaryFacades";
 export type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
 
+/** Explicit root-key sign-in for blank/fresh test installs adding a device. */
+export async function addEngineDeviceSignIn(
+  engine: EngineAuthFacadeDeps["engine"],
+  shell: Tearleads,
+  origin: string,
+  twoFactor?: Parameters<Session["login"]>[1],
+): Promise<boolean> {
+  const ok = await loginViaEngine(engine, shell, origin, {
+    addDevice: true,
+    twoFactor,
+  });
+  if (ok) await syncLiveEngineCredentials(engine, shell, origin);
+  return ok;
+}
+
 function createSyncAfterAuth(deps: EngineAuthFacadeDeps): () => Promise<void> {
   const { engine, origin, shell } = deps;
   return () => syncLiveEngineCredentials(engine, shell, origin);
@@ -80,13 +95,8 @@ function createSessionAuthActions(
     async login(
       challengeHex?: string,
       twoFactor?: Parameters<Session["login"]>[1],
-      options?: { readonly addDevice?: boolean | undefined },
     ) {
       const ok = await loginViaEngine(engine, shell, origin, {
-        // Harness `session.login()` represents an explicit sign-in (fresh root
-        // installs enroll unless a test passes `addDevice: false`; removed
-        // devices still refuse with `device_removed`).
-        addDevice: options?.addDevice ?? true,
         challengeHex,
         twoFactor,
       });

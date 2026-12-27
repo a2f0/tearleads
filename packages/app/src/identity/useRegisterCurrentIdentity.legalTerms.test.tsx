@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import { type Tearleads, TwoFactorLoginError } from "@tearleads/client-sdk";
 import { LEGAL_TERMS_VERSION } from "@tearleads/validators/legalTerms";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
@@ -21,6 +21,7 @@ import {
   createLegalTermsAgreementStore,
   LegalTermsAgreementContext,
 } from "./legalTermsAgreement";
+import { useAuthenticateAction } from "./useAuthenticateAction";
 import { useRegisterCurrentIdentity } from "./useRegisterCurrentIdentity";
 
 afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -62,6 +63,7 @@ async function renderRegistration(options: { recovered?: boolean } = {}) {
   );
   const view = renderHook(
     () => ({
+      auth: useAuthenticateAction(),
       identity: useIdentity(),
       registration: useRegisterCurrentIdentity(),
     }),
@@ -80,11 +82,26 @@ async function renderRegistration(options: { recovered?: boolean } = {}) {
   return { agreement, sdk, view };
 }
 
-test("without an agreement, a key this device already binds signs back in, and any other waits", async () => {
+async function withRegistration(
+  options: { recovered?: boolean },
+  run: (ctx: Awaited<ReturnType<typeof renderRegistration>>) => Promise<void>,
+) {
   const originalWebSocket = globalThis.WebSocket;
   Reflect.set(globalThis, "WebSocket", TestWebSocket);
   try {
-    const { view } = await renderRegistration();
+    const ctx = await renderRegistration(options);
+    try {
+      await run(ctx);
+    } finally {
+      ctx.view.unmount();
+    }
+  } finally {
+    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+  }
+}
+
+test("without an agreement, a key this device already binds signs back in, and any other waits", async () => {
+  await withRegistration({}, async ({ view }) => {
     // A key made here has no account, so Register asks first.
     expect(view.result.current.registration.legalTermsRequired).toBe(true);
     const register = spyOn(engineWorkflows, "registerViaEngine");
@@ -110,25 +127,18 @@ test("without an agreement, a key this device already binds signs back in, and a
         ).toBe(true);
       });
       expect(login).toHaveBeenCalledTimes(1);
+      expect(login.mock.calls[0]?.[3]).toMatchObject({ addDevice: false });
       expect(register).not.toHaveBeenCalled();
     } finally {
       boundUserId.mockRestore();
       login.mockRestore();
       register.mockRestore();
     }
-    view.unmount();
-  } finally {
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  }
+  });
 }, 15_000);
 
 test("Register asks a recovered identity for the agreement, then registers with it, signing in to an account it already has", async () => {
-  const originalWebSocket = globalThis.WebSocket;
-  Reflect.set(globalThis, "WebSocket", TestWebSocket);
-  try {
-    const { agreement, view } = await renderRegistration({
-      recovered: true,
-    });
+  await withRegistration({ recovered: true }, async ({ agreement, view }) => {
     // It may never have registered (created offline), so Register asks.
     expect(view.result.current.registration.legalTermsRequired).toBe(true);
     // The account it already has answers the registration as a duplicate.
@@ -161,12 +171,47 @@ test("Register asks a recovered identity for the agreement, then registers with 
         acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
       });
       expect(login).toHaveBeenCalledTimes(1);
+      expect(login.mock.calls[0]?.[3]).toMatchObject({ addDevice: true });
     } finally {
       login.mockRestore();
       register.mockRestore();
     }
-    view.unmount();
-  } finally {
-    Reflect.set(globalThis, "WebSocket", originalWebSocket);
-  }
+  });
+}, 15_000);
+
+test("a recovered identity passes addDevice on a manual Login click after a 2FA prompt or failure", async () => {
+  await withRegistration({ recovered: true }, async ({ view }) => {
+    const login = spyOn(engineWorkflows, "loginViaEngine").mockImplementation(
+      async (_client, _tearleads, _url, options) => {
+        if (!options?.twoFactor) {
+          throw new TwoFactorLoginError("two_factor_required");
+        }
+        return true;
+      },
+    );
+    try {
+      expect(view.result.current.auth.addDeviceLabel).toBeNull();
+      await act(async () => {
+        expect(await view.result.current.auth.authenticate()).toBe(false);
+      });
+      expect(view.result.current.auth.twoFactorPrompt).toBe(
+        "two_factor_required",
+      );
+      await act(async () => {
+        expect(
+          await view.result.current.auth.authenticate({
+            code: "123456",
+            method: "totp",
+            rememberDevice: false,
+          }),
+        ).toBe(true);
+      });
+      expect(login.mock.calls.map((call) => call[3]?.addDevice)).toEqual([
+        true,
+        true,
+      ]);
+    } finally {
+      login.mockRestore();
+    }
+  });
 }, 15_000);

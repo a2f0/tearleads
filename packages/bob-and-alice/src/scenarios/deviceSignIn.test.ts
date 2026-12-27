@@ -328,7 +328,7 @@ async function withFailedEnrollmentDevice(
       input.body,
     );
     await device.sdk.identity.setKeyPairs(alice.keys);
-    expect(await device.sdk.session.login()).toBe(true);
+    expect(await device.addDeviceSignIn()).toBe(true);
     expect(attempts()).toBe(1);
     await run(device, attempts);
   } finally {
@@ -439,3 +439,23 @@ test("a failed initial enrollment retries in the same session, and a permanent r
 
   expectNoSecurityIncidents(world);
 }, 240_000);
+
+test("a blank install with the root key refuses silent login with device_unknown until explicitly added", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const blank = await world.openBlankDevice("alice-wiped");
+  try {
+    await blank.sdk.identity.setKeyPairs(alice.keys);
+    const before = blank.transport.history.length;
+    expect(await blank.sdk.session.login()).toBe(false);
+    expect(blank.sdk.session.snapshot.signInRefusal).toBe("device_unknown");
+    expect(blank.transport.history.slice(before)).toEqual([]);
+
+    expect(await blank.addDeviceSignIn()).toBe(true);
+    expect(blank.sdk.session.snapshot.signInRefusal).toBeNull();
+    expect((await blank.sdk.devices.list()).length).toBe(2);
+  } finally {
+    blank.dispose();
+  }
+  expectNoSecurityIncidents(world);
+}, 180_000);
