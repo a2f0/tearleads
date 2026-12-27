@@ -78,12 +78,15 @@ function isContainerOrDocumentRequest(url: string): boolean {
   return /^\/(?:containers|documents)(?:\/|$)/u.test(requestPath(url));
 }
 
-// The roster profile documents of the organization's members, as the
-// latest directory snapshot the peer read of it lists them.
-function readRosterProfileDocumentIds(input: {
+// The roster profile documents and custom groups of the founder organization,
+// as the latest snapshot the peer read of it lists them.
+function readFounderOrganizationTargets(input: {
   organizationId: string;
   peerAuthorization: string;
-}): string[] {
+}): {
+  readonly customGroupIds: string[];
+  readonly profileDocumentIds: string[];
+} {
   const readModelPath = `/organizations/${input.organizationId}/read-model`;
   for (const request of listProxiedApiRequests().toReversed()) {
     if (
@@ -99,13 +102,20 @@ function readRosterProfileDocumentIds(input: {
       isOrganizationReadModelResponse(readModel),
       "Expected an organization read model.",
     );
-    const directory = readModel.lanes.directory;
-    if (!directory) continue;
-    return directory.users.flatMap((user) =>
-      user.profileDocumentId ? [user.profileDocumentId] : [],
-    );
+    const { directory, groups } = readModel.lanes;
+    if (!directory || !groups) continue;
+    return {
+      customGroupIds: groups.groups.flatMap((group) =>
+        group.isBuiltin ? [] : [group.groupId],
+      ),
+      profileDocumentIds: directory.users.flatMap((user) =>
+        user.profileDocumentId ? [user.profileDocumentId] : [],
+      ),
+    };
   }
-  throw new Error("Peer did not read the founder organization's directory.");
+  throw new Error(
+    "Peer did not read the founder organization's directory and groups.",
+  );
 }
 
 // A completed pull of the document: on its own, or within a batch.
@@ -222,14 +232,18 @@ async function switchMountedOrgManagerToForeignOrganization(input: {
     POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
   );
   // Org Manager and background discovery each open the foreign roster's
-  // profiles after the roster loads. Under load the local database work
-  // before each first pull can outlast the quiet window below, which then
-  // lands the pulls in the mutation budget. Wait for both members' pulls.
-  const profileDocumentIds = readRosterProfileDocumentIds({
-    organizationId: input.founderOrganizationId,
-    peerAuthorization: input.peerAuthorization,
-  });
+  // profiles after the roster loads, and background group-name sync reads the
+  // initial custom-group policy (which opens its label container once). Under
+  // load or while an exclusive drain lease holds back background passes, either
+  // can outlast the 500ms quiet window below and land in the mutation budget.
+  const { customGroupIds, profileDocumentIds } = readFounderOrganizationTargets(
+    {
+      organizationId: input.founderOrganizationId,
+      peerAuthorization: input.peerAuthorization,
+    },
+  );
   expect(profileDocumentIds).toHaveLength(2);
+  expect(customGroupIds).toHaveLength(1);
   await waitForCondition(
     () =>
       profileDocumentIds.every((documentId) =>
@@ -238,6 +252,16 @@ async function switchMountedOrgManagerToForeignOrganization(input: {
     "Peer did not pull the founder organization's roster profiles.",
     POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
   );
+  for (const customGroupId of customGroupIds) {
+    await waitForPeerGetRequest({
+      failureMessage:
+        "Peer Org Manager did not read the custom group's initial policy.",
+      path: `/principals/group/${customGroupId}/policy`,
+      peerAuthorization: input.peerAuthorization,
+      requireOkStatus: true,
+      startIndex: switchRequestStartIndex,
+    });
+  }
   await waitForNetworkQuietWindow();
 }
 
