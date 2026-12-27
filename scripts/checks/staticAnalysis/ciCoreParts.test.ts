@@ -112,10 +112,35 @@ test("one job tests the bindings and the live API on the core that CI built", as
   ]) {
     expect(steps.indexOf(command), command).toBeGreaterThan(restored);
   }
-  const { build } = (await read("core-wasm.yml")).jobs;
-  expect(build?.steps?.map(({ run }) => run)).toContain(
-    "bunx --no-install turbo run build --filter=@tearleads/core",
-  );
+  const { build } = (await read("core-wasm.yml")).jobs as {
+    build?: {
+      strategy?: {
+        matrix?: { include?: { tasks: string; artifact: string }[] };
+      };
+      steps?: { run?: string }[];
+    };
+  };
+  const matrixParts = build?.strategy?.matrix?.include ?? [];
+  expect(
+    matrixParts.flatMap(({ tasks }) => tasks.split(" ")).toSorted(),
+  ).toEqual([
+    "build:engine-wasm:app",
+    "build:engine-wasm:dev",
+    "build:native",
+    "build:wasm",
+  ]);
+  expect(matrixParts.map(({ artifact }) => artifact).toSorted()).toEqual([
+    "tearleads-core-wasm-app",
+    "tearleads-core-wasm-dev",
+    "tearleads-core-wasm-native",
+  ]);
+  expect(
+    build?.steps?.some(({ run }) =>
+      run?.includes(
+        "bunx --no-install turbo run $CORE_TASKS --filter=@tearleads/core",
+      ),
+    ),
+  ).toBe(true);
 });
 
 /** Some files outside packages/core are read by its Rust code. */

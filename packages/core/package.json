@@ -32,6 +32,8 @@
     "build": "bash ./scripts/buildWasm.sh && bash ./scripts/buildEngineWasm.sh && bash ./scripts/buildNative.sh",
     "build:cli-rust": "sh -c 'if [ -n \"${TEARLEADS_CORE_OSS:-}\" ]; then exec cargo build --locked --profile release-native -p tearleads-cli --no-default-features; else exec cargo build --locked --profile release-native -p tearleads-cli; fi'",
     "build:engine-wasm": "bash ./scripts/buildEngineWasm.sh",
+    "build:engine-wasm:app": "bash ./scripts/buildEngineWasm.sh app",
+    "build:engine-wasm:dev": "bash ./scripts/buildEngineWasm.sh dev",
     "build:mobile:android": "bash ./scripts/buildMobileNative.sh android",
     "build:mobile:ios": "bash ./scripts/buildMobileNative.sh ios",
     "build:native": "bash ./scripts/buildNative.sh",

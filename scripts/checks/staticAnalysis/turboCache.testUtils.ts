@@ -28,6 +28,9 @@ export function cacheFixture() {
       [
         join(root, "node_modules/.bin/turbo"),
         "run",
+        "build:wasm",
+        "build:engine-wasm:app",
+        "build:engine-wasm:dev",
         "build:native",
         "test",
         "test:postgres-concurrency",
