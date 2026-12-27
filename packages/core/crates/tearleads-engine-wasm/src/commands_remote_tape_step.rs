@@ -1,4 +1,5 @@
-//! Tape-replay HTTP step delivery and savepoint execution on `WasmSyncRuntime`.
+//! Tape-replay HTTP step delivery and transactional savepoint execution for
+//! remote workflows on `WasmSyncRuntime`.
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
@@ -21,7 +22,7 @@ use crate::commands_remote_rotation_marker::{
     read_yield_precommit, refuse_unmarked_request, restore_precommit_for_replay,
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
-use crate::remote_operations::incident_operation;
+pub(crate) use crate::remote_operations::record_workflow_keying_incident;
 use crate::remote_secrets::{RemoteResultMeta, apply_held_citations_delta};
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
@@ -31,6 +32,7 @@ use crate::remote_tape::{
 use crate::sync_effects::{StepHttpPort, TapePhase};
 use crate::sync_runtime::WasmSyncRuntime;
 
+/// The body of the newest answer that arrived.
 fn last_ok_body(completed: &[RecordedHttpStep]) -> Option<Zeroizing<Vec<u8>>> {
     completed
         .iter()
@@ -39,9 +41,11 @@ fn last_ok_body(completed: &[RecordedHttpStep]) -> Option<Zeroizing<Vec<u8>>> {
         .map(|r| Zeroizing::new(r.body.clone()))
 }
 
+/// Whether what a run has stored ahead of its requests may have been refused.
 fn has_failed(step: &RemoteStepOutcome, auth: Option<&AuthRuntimeScratch>) -> bool {
     match step {
         RemoteStepOutcome::Yield(_) => false,
+        // A sign-in stands without its enrollment.
         RemoteStepOutcome::Finished { ok: true, .. } => {
             auth.is_some_and(AuthRuntimeScratch::lacks_enrollment)
         }
@@ -463,6 +467,8 @@ fn finish_tape_phase<S: StoragePort + ?Sized>(
     }
 }
 
+/// The slices that showed a folder until a change of it found that it is refused, or
+/// this install as signed in until one found that its device was removed.
 fn refusal_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
     match (spec, err) {
         (
@@ -472,26 +478,6 @@ fn refusal_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
         (_, SyncError::OwnDevice(OwnDeviceFault::Removed { .. })) => vec!["runtime"],
         _ => Vec::new(),
     }
-}
-
-/// Records a keying refusal of a remote workflow as a security incident.
-pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    spec: &RemoteTapeSpec,
-    err: &SyncError,
-    now_iso: &str,
-) {
-    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        incident_operation(spec.operation_name()),
-        "principal",
-        None,
-        None,
-        err,
-        now_iso,
-    );
 }
 
 #[cfg(test)]

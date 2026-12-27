@@ -224,6 +224,7 @@ impl HttpPort for StepHttpPort {
 
     fn replay_recite_snapshot(&mut self) -> Option<ReciteCandidateSnapshot> {
         let Self::Tape {
+            phase: TapePhase::Replaying { .. },
             recite_snapshots,
             recite_cursor,
             ..
@@ -238,6 +239,7 @@ impl HttpPort for StepHttpPort {
 
     fn record_recite_snapshot(&mut self, snapshot: ReciteCandidateSnapshot) {
         if let Self::Tape {
+            phase: TapePhase::Replaying { .. },
             recite_snapshots,
             recite_cursor,
             ..
@@ -345,5 +347,35 @@ mod tests {
         );
         assert!(short.send(&c).is_err());
         assert_eq!(short.remaining_step_budget(), Some(0));
+    }
+
+    #[test]
+    fn recite_snapshot_ignored_once_tape_has_captured_or_diverged() {
+        let [a, b] = ["/a", "/b"].map(|url| request(HttpMethod::Get, url));
+        let snap = ReciteCandidateSnapshot {
+            candidates: vec![(
+                "ctr-1".to_owned(),
+                vec!["ctr-0".to_owned(), "ctr-1".to_owned()],
+            )],
+            unsynced_structural_ids: Vec::new(),
+        };
+        // Captured phase must neither record nor replay snapshots.
+        let mut captured = StepHttpPort::tape_with_recite(Vec::new(), vec![snap.clone()]);
+        assert!(captured.send(&a).is_err());
+        assert_eq!(captured.replay_recite_snapshot(), None);
+        captured.record_recite_snapshot(snap.clone());
+        let (_, recorded, phase) = captured.into_tape_parts_with_recite();
+        assert!(matches!(phase, TapePhase::Captured(_)));
+        assert_eq!(recorded.len(), 1);
+
+        // Diverged phase must likewise ignore record/replay calls.
+        let mut diverged =
+            StepHttpPort::tape_with_recite(vec![answer(&a, 200)], vec![snap.clone()]);
+        assert!(diverged.send(&b).is_err());
+        assert_eq!(diverged.replay_recite_snapshot(), None);
+        diverged.record_recite_snapshot(snap);
+        let (_, recorded, phase) = diverged.into_tape_parts_with_recite();
+        assert!(matches!(phase, TapePhase::Diverged));
+        assert_eq!(recorded.len(), 1);
     }
 }

@@ -4,9 +4,11 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
@@ -283,6 +285,21 @@ impl Shared {
             verified_at: NOW_ISO.to_owned(),
         };
         write_verified_manifest_bundles(&mut storage, &[verified], NOW_ISO).unwrap();
+    }
+    pub(super) fn assert_recited_and_move_intent_kept(&self, recited_ids: &[&str], moved_id: &str) {
+        let mut storage = HostStoragePort::new(&self.groups.host);
+        for &cid in recited_ids {
+            let cp = get_access_manifest_checkpoint(&mut storage, "container", ORG_ID, cid)
+                .unwrap()
+                .unwrap();
+            assert_eq!(cp.epoch, 2, "{cid} recite must persist");
+        }
+        assert!(
+            get_local_intent(&mut storage, LocalIntentLane::ContainerMove, moved_id)
+                .unwrap()
+                .is_some(),
+            "queued local move intent must survive committed workflow"
+        );
     }
 }
 

@@ -3,8 +3,6 @@
 
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::incidents::list_security_incidents;
-use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::LocalIntentLane;
 
 use super::person_share::BELOW_ID;
 use super::*;
@@ -265,19 +263,7 @@ fn a_local_move_between_recites_does_not_abort_a_committed_revoke() {
     );
     let done = deliver_json(host, state, id2, 200, &ack2);
     assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
-    let mut storage = HostStoragePort::new(host);
-    for cid in [BELOW_ID, BELOW_TWO_ID] {
-        let cp = get_access_manifest_checkpoint(&mut storage, "container", ORG_ID, cid)
-            .unwrap()
-            .unwrap();
-        assert_eq!(cp.epoch, 2, "{cid} recite must persist");
-    }
-    assert!(
-        get_local_intent(&mut storage, LocalIntentLane::ContainerMove, BELOW_ID)
-            .unwrap()
-            .is_some(),
-        "queued local move intent must survive committed revoke"
-    );
+    shared.assert_recited_and_move_intent_kept(&[BELOW_ID, BELOW_TWO_ID], BELOW_ID);
 }
 
 #[test]

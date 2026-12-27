@@ -2,10 +2,8 @@
 //! a person share workflow.
 
 use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
-use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
@@ -66,21 +64,24 @@ fn apply_rekey_to_projection(proj: &mut Value, req: &Value, ack: &Value) {
         history.extend(prev_hist.iter().cloned());
     }
     proj["path"][idx] = next_bundle.clone();
-    proj["containerKeks"][idx] = json!({
-        "containerId": req["event"]["objectId"],
-        "accessManifestHash": next_bundle["manifestHash"],
-        "containerKeyEpoch": ack["containerKek"]["containerKeyEpoch"],
-        "containerKeyEpochId": ack["containerKek"]["containerKeyEpochId"],
-        "containerManifestHistory": history,
-        "keyEpoch": req["keyEpoch"],
-        "keyEpochHash": ack["containerKek"]["keyEpochHash"],
-        "keyring": req["keyring"],
-        "keyringHash": ack["containerKek"]["keyringHash"],
-        "keyTargetHash": ack["containerKek"]["keyTargetHash"],
-        "parentContainerKeyEpochId": ack["containerKek"]["parentContainerKeyEpochId"],
-        "recipientTargets": Value::Null,
-        "wraps": req["wraps"],
-    });
+    let mut kek = proj["containerKeks"][idx].clone();
+    kek["accessManifestHash"] = next_bundle["manifestHash"].clone();
+    kek["containerManifestHistory"] = Value::Array(history);
+    kek["keyEpoch"] = req["keyEpoch"].clone();
+    kek["keyring"] = req["keyring"].clone();
+    kek["recipientTargets"] = Value::Null;
+    kek["wraps"] = req["wraps"].clone();
+    for field in [
+        "containerKeyEpoch",
+        "containerKeyEpochId",
+        "keyEpochHash",
+        "keyringHash",
+        "keyTargetHash",
+        "parentContainerKeyEpochId",
+    ] {
+        kek[field] = ack["containerKek"][field].clone();
+    }
+    proj["containerKeks"][idx] = kek;
 }
 
 const MID_ID: &str = "aaaa0001-1111-4111-8111-111111111111";
@@ -192,17 +193,5 @@ fn a_local_move_between_repair_recites_does_not_abort_a_share() {
         moved_during_recite,
         "expected repair recite pass to reach SIB2: {next}"
     );
-    let mut storage = HostStoragePort::new(&shared.groups.host);
-    for cid in [SIB1_ID, SIB2_ID] {
-        let cp = get_access_manifest_checkpoint(&mut storage, "container", ORG_ID, cid)
-            .unwrap()
-            .unwrap();
-        assert_eq!(cp.epoch, 2, "{cid} repair recite must persist");
-    }
-    assert!(
-        get_local_intent(&mut storage, LocalIntentLane::ContainerMove, SIB1_ID)
-            .unwrap()
-            .is_some(),
-        "queued local move intent must survive committed share"
-    );
+    shared.assert_recited_and_move_intent_kept(&[SIB1_ID, SIB2_ID], SIB1_ID);
 }
