@@ -5,31 +5,82 @@ const root = `${import.meta.dir}/../../..`;
 interface Step {
   name?: string;
   run?: string;
-  with?: { path?: string };
+  uses?: string;
+  with?: {
+    path?: string;
+    name?: string;
+    pattern?: string;
+    "merge-multiple"?: boolean;
+  };
+}
+
+interface CoreWasmPart {
+  name: string;
+  tasks: string;
+  artifact: string;
+  verify: string;
 }
 
 interface Workflow {
-  jobs: { build?: { steps?: Step[] } };
+  jobs: {
+    build?: {
+      strategy?: { matrix?: { include?: CoreWasmPart[] } };
+      steps?: Step[];
+    };
+  };
 }
 
-test("the core artifact is uploaded only with the native library the app suite loads", async () => {
+test("the core artifacts include the native library and restore verifies every slice", async () => {
   const workflow = Bun.YAML.parse(
     await Bun.file(`${root}/.github/workflows/core-wasm.yml`).text(),
   ) as Workflow;
-  const steps = workflow.jobs.build?.steps ?? [];
-  const indexOf = (name: string) => steps.findIndex((s) => s.name === name);
-  const build = indexOf("Build @tearleads/core WASM");
-  const guard = indexOf("Require the native library in the artifact");
-  const upload = indexOf("Upload @tearleads/core WASM artifact");
-  expect(build).toBeGreaterThan(-1);
-  // A cached build restores `pkg/**` instead of running the native build, so
-  // the library is checked on disk, after the build and before the upload.
-  expect(guard).toBeGreaterThan(build);
-  expect(upload).toBeGreaterThan(guard);
-  expect(steps[guard]?.run).toBe(
+  const parts = workflow.jobs.build?.strategy?.matrix?.include ?? [];
+  expect(parts.map((part) => part.name).toSorted()).toEqual([
+    "engine-dev",
+    "native",
+    "wasm-app",
+  ]);
+  const nativePart = parts.find((part) => part.name === "native");
+  expect(nativePart?.tasks).toBe("build:native");
+  expect(nativePart?.verify).toBe(
     "test -s packages/core/pkg/native/libtearleads_native.so",
   );
+  expect(nativePart?.artifact).toBe("tearleads-core-wasm-native");
+
+  const steps = workflow.jobs.build?.steps ?? [];
+  const indexOf = (name: string) => steps.findIndex((s) => s.name === name);
+  const build = indexOf("Build @tearleads/core");
+  const guard = indexOf("Require built @tearleads/core artifacts");
+  const upload = indexOf("Upload @tearleads/core artifact");
+  expect(build).toBeGreaterThan(-1);
+  // A cached build restores `pkg/**` instead of running cargo, so outputs are
+  // checked on disk after the build and before the upload.
+  expect(guard).toBeGreaterThan(build);
+  expect(upload).toBeGreaterThan(guard);
+  expect(steps[guard]?.run).toBe("$" + "{{ matrix.verify }}");
   expect(steps[upload]?.with?.path).toBe("packages/core/pkg");
+
+  const action = Bun.YAML.parse(
+    await Bun.file(`${root}/.github/actions/use-core-wasm/action.yml`).text(),
+  ) as { runs?: { steps?: Step[] } };
+  const actionSteps = action.runs?.steps ?? [];
+  const download = actionSteps.find(({ uses }) =>
+    uses?.startsWith("actions/download-artifact@"),
+  );
+  expect(download?.with?.pattern).toBe("$" + "{{ inputs.artifact }}-*");
+  expect(download?.with?.["merge-multiple"]).toBe(true);
+  const restoreGuard = actionSteps.find(
+    ({ name }) => name === "Require restored @tearleads/core artifacts",
+  );
+  expect(restoreGuard?.run).toContain(
+    'test -s "$CORE_PKG_PATH/native/libtearleads_native.so"',
+  );
+  expect(restoreGuard?.run).toContain(
+    'test -s "$CORE_PKG_PATH/engine/tearleads_engine_wasm.wasm"',
+  );
+  expect(restoreGuard?.run).toContain(
+    'test -s "$CORE_PKG_PATH/engine-dev/tearleads_engine_wasm.wasm"',
+  );
 
   // The app suite's preload stops the run when the library is missing or
   // older than its Rust/Protobuf/ABI sources, so no engine test falls back to

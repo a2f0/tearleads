@@ -24,6 +24,91 @@
         "TEARLEADS_CORE_USE_PREBUILT_WASM"
       ]
     },
+    "build:wasm": {
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!README.md",
+        "!src/**",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!test-timings.json",
+        "$TURBO_ROOT$/.mise.toml",
+        "$TURBO_ROOT$/mise.lock"
+      ],
+      "env": [
+        "RUSTFLAGS",
+        "TEARLEADS_CORE_OSS",
+        "TEARLEADS_CORE_USE_PREBUILT_WASM",
+        "TEARLEADS_PAGE_WASM_MAX_GZIP_BYTES",
+        "TEARLEADS_WASM_MAX_GZIP_BYTES"
+      ],
+      "passThroughEnv": [
+        "CARGO_HOME",
+        "CARGO_TARGET_DIR",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN"
+      ],
+      "outputs": [
+        "pkg/inline.js",
+        "pkg/syncGlue.js",
+        "pkg/tearleads_wasm.js",
+        "pkg/tearleads_wasm_bg.wasm",
+        "pkg/page/**"
+      ]
+    },
+    "build:engine-wasm:app": {
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!README.md",
+        "!src/**",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!test-timings.json",
+        "$TURBO_ROOT$/.mise.toml",
+        "$TURBO_ROOT$/mise.lock"
+      ],
+      "env": [
+        "RUSTFLAGS",
+        "TEARLEADS_CORE_OSS",
+        "TEARLEADS_CORE_USE_PREBUILT_WASM",
+        "TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES"
+      ],
+      "passThroughEnv": [
+        "CARGO_HOME",
+        "CARGO_TARGET_DIR",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN"
+      ],
+      "outputs": ["pkg/engine/**"]
+    },
+    "build:engine-wasm:dev": {
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!README.md",
+        "!src/**",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!test-timings.json",
+        "$TURBO_ROOT$/.mise.toml",
+        "$TURBO_ROOT$/mise.lock"
+      ],
+      "env": [
+        "RUSTFLAGS",
+        "TEARLEADS_CORE_OSS",
+        "TEARLEADS_CORE_USE_PREBUILT_WASM",
+        "TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES"
+      ],
+      "passThroughEnv": [
+        "CARGO_HOME",
+        "CARGO_TARGET_DIR",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN"
+      ],
+      "outputs": ["pkg/engine-dev/**"]
+    },
     "build:native": {
       "dependsOn": [],
       "inputs": [

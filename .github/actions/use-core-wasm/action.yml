@@ -1,9 +1,9 @@
 name: Download @tearleads/core WASM
-description: Restore the built @tearleads/core WASM package and skip Rust rebuilds.
+description: Restore the built @tearleads/core WASM and native artifacts and skip Rust rebuilds.
 
 inputs:
   artifact:
-    description: Workflow artifact name containing packages/core/pkg
+    description: Workflow artifact name prefix containing packages/core/pkg slices
     required: false
     default: tearleads-core-wasm
   path:
@@ -14,11 +14,23 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Download @tearleads/core WASM
+    - name: Download @tearleads/core artifacts
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        name: ${{ inputs.artifact }}
+        pattern: ${{ inputs.artifact }}-*
+        merge-multiple: true
         path: ${{ inputs.path }}
+
+    - name: Require restored @tearleads/core artifacts
+      shell: bash
+      env:
+        CORE_PKG_PATH: ${{ inputs.path }}
+      run: |
+        test -s "$CORE_PKG_PATH/inline.js"
+        test -s "$CORE_PKG_PATH/page/inline.js"
+        test -s "$CORE_PKG_PATH/engine/tearleads_engine_wasm.wasm"
+        test -s "$CORE_PKG_PATH/engine-dev/tearleads_engine_wasm.wasm"
+        test -s "$CORE_PKG_PATH/native/libtearleads_native.so"
 
     - name: Use prebuilt @tearleads/core WASM
       shell: bash

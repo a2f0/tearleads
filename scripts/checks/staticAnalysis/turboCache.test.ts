@@ -17,7 +17,11 @@ const native = [
   "app-capacitor#test:native-ios-ci",
 ] as const;
 const [android, ios] = native;
+const coreWasm = "@tearleads/core#build:wasm";
+const coreEngineApp = "@tearleads/core#build:engine-wasm:app";
+const coreEngineDev = "@tearleads/core#build:engine-wasm:dev";
 const coreNative = "@tearleads/core#build:native";
+const coreBins = [coreWasm, coreEngineApp, coreEngineDev, coreNative] as const;
 const softReset = "//#test:soft-reset";
 
 test("website source and its version bump preserve unrelated task hashes", () => {
@@ -104,28 +108,28 @@ test.each([
   ],
   [
     "packages/core/crates/tearleads-native/src/lib.rs",
-    [coreNative, windows],
+    [...coreBins, windows],
     [softReset, models, ios, "website#test"],
   ],
   [
     "packages/core/scripts/buildNative.sh",
-    [coreNative, windows],
+    [...coreBins, windows],
     [models, ios, "website#test"],
   ],
   [
     "packages/core/src/native.ts",
     [windows, "@tearleads/core#build"],
-    [coreNative, models, ios, "website#test"],
+    [...coreBins, models, ios, "website#test"],
   ],
   [
     "packages/core/README.md",
     [windows],
-    [coreNative, models, ios, "website#test"],
+    [...coreBins, models, ios, "website#test"],
   ],
   [
     "packages/core/src/native.test.ts",
     [windows],
-    [coreNative, "@tearleads/core#build", models, ios, "website#test"],
+    [...coreBins, "@tearleads/core#build", models, ios, "website#test"],
   ],
   ["packages/app/src/index.tsx", [windows], [coreNative, models, postgres]],
   // chaos-monkey runs bob-and-alice's harness from source. bob-and-alice has
@@ -154,7 +158,7 @@ test.each([
     ["@tearleads/bob-and-alice#test", "@tearleads/chaos-monkey#test"],
     [
       "@tearleads/core#build",
-      coreNative,
+      ...coreBins,
       "@tearleads/api#test",
       postgres,
       models,
@@ -235,7 +239,7 @@ test.each([
       postgres,
       softReset,
       "@tearleads/core#build",
-      coreNative,
+      ...coreBins,
     ],
     [windows, ios],
   ],
@@ -314,9 +318,9 @@ test.each([
 test.each([
   ["CI_POSTGRES_IMAGE", [postgres]],
   ["ImageVersion", [windows, ...native, coreNative]],
-  ["RUSTFLAGS", [coreNative]],
+  ["RUSTFLAGS", [...coreBins]],
   ["TEARLEADS_CORE_REQUIRE_NATIVE", [coreNative]],
-  ["TEARLEADS_CORE_USE_PREBUILT_WASM", [coreNative]],
+  ["TEARLEADS_CORE_USE_PREBUILT_WASM", [...coreBins]],
   ["DEVELOPER_DIR", [ios]],
   ["TLC_JAVA_RUNTIME", [models, negative]],
   // Shards share every input but the shard, so without it a passing shard's
@@ -328,6 +332,23 @@ test.each([
     expect(repo.changed({ [name]: "different-runtime" })).toEqual(
       required.toSorted(),
     );
+  } finally {
+    repo.close();
+  }
+});
+
+test.each([
+  ["TEARLEADS_WASM_MAX_GZIP_BYTES", coreWasm],
+  ["TEARLEADS_PAGE_WASM_MAX_GZIP_BYTES", coreWasm],
+  ["TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES", coreEngineApp],
+  ["TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES", coreEngineDev],
+])("budget env %s invalidates only its core slice", (name, expected) => {
+  const repo = cacheFixture();
+  try {
+    const changedBins = repo
+      .changed({ [name]: "different-budget" })
+      .filter((id) => (coreBins as readonly string[]).includes(id));
+    expect(changedBins).toEqual([expected]);
   } finally {
     repo.close();
   }
