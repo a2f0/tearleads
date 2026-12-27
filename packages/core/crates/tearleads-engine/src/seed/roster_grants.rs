@@ -11,8 +11,7 @@ use zeroize::Zeroizing;
 use crate::admin::group_metadata::encrypt_group_metadata;
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
-    AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput,
-    OrgDirectorySuccessorInput, build_add_group_member_policy, build_initial_group_policy,
+    InitialGroupPolicyInput, OrgDirectorySuccessorInput, build_initial_group_policy,
     build_organization_directory_successor_policy,
 };
 use crate::admin::policy_types::{
@@ -31,9 +30,9 @@ use crate::sync::validate_path_segment;
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
+use super::roster_admins::add_member_to_group_policy;
 use super::roster_rematerialize::{
-    RosterRematContext, commit_group_policy_with_rematerialization,
-    merge_group_policies_with_named, snapshot_to_policy_ref,
+    RosterRematContext, merge_group_policies_with_named, snapshot_to_policy_ref,
 };
 use super::spec::{SeedFolderAccess, SeedFolderGrant, SeedFolderGrantSubject};
 
@@ -65,55 +64,21 @@ where
             continue;
         }
         validate_path_segment(&snapshot.head.principal_id, "groupId")?;
-        let current_targets = collect_projection_targets(
-            &snapshot.projection,
-            &ctx.known_member_targets,
-            ctx.owner_encryption_target,
-        )?;
         let target_proj = m.to_member_projection(ctx.identity_trust_domain);
         let target_enc = m.to_encryption_target();
-        let prev_key_epoch = snapshot.head.key_epoch;
-        let mut signed = build_add_group_member_policy(
-            rng,
-            &ctx.signer,
-            &AddGroupMemberInput {
-                context: GroupPolicyUpdateContext {
-                    current: &snapshot,
-                    external_authority: Some(&ctx.admin_group_head),
-                    signed_at: ctx.signed_at,
-                    container_mutations: None,
-                },
-                target_member: &target_proj,
-                target_encryption: &target_enc,
-                current_member_targets: &current_targets,
-                signer_encryption_secret_key: ctx.owner_encryption_secret_key,
-            },
-        )?;
-        let pk_b64 = extract_encapsulation_public_key(&signed.request_json)?;
-        let next_envs = extract_member_envelopes(&signed.request_json)?;
-        let mut next_snap = snapshot.clone();
-        next_snap.head = signed.head.clone();
-        next_snap.encapsulation_public_key.clone_from(&pk_b64);
-        next_snap.projection.push(target_proj.clone());
-        let next_ref = snapshot_to_policy_ref(&next_snap);
-        let grants = snapshot.grants.clone();
-        let _ = commit_group_policy_with_rematerialization(
+        let external_authority = ctx.admin_group_head.clone();
+        snapshot = add_member_to_group_policy(
             client,
             remat_opt.as_deref_mut(),
             crypto,
             rng,
-            &snapshot.head.principal_id,
-            prev_key_epoch,
-            &next_ref,
-            &grants,
-            None,
-            &mut signed,
+            &snapshot,
+            Some(&external_authority),
+            &target_proj,
+            &target_enc,
+            false,
             ctx,
         )?;
-        snapshot.encapsulation_public_key = pk_b64;
-        snapshot.member_envelopes = next_envs;
-        snapshot.head = signed.head;
-        snapshot.projection.push(target_proj);
         report.custom_group_additions += 1;
     }
     ctx.existing_custom_groups

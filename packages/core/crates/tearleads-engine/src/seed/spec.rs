@@ -90,7 +90,7 @@ pub struct SeedManifestEntry {
 /// Verified Continuity assets returned by [`load_continuity_assets`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedContinuityAssets {
-    /// Parsed and validated schema-v9 seed specification.
+    /// Parsed and validated schema-v10 seed specification.
     pub spec: SeedSpec,
     /// Verified manifest entries used to validate subsequent attachment reads.
     pub manifest_entries: Vec<SeedManifestEntry>,

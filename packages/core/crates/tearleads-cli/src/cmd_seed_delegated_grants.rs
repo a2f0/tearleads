@@ -40,14 +40,21 @@ pub(crate) struct DelegatedGrantsReport {
     pub(crate) user_grants: usize,
 }
 
+/// Owner account coordinates needed to sign into co-admin sessions and verify
+/// the owning organization.
+#[derive(Clone, Copy)]
+pub(crate) struct DelegatedOwnerRef<'a> {
+    pub(crate) user_id: &'a str,
+    pub(crate) signing_fp: &'a str,
+    pub(crate) org_id: &'a str,
+    pub(crate) signing_sk: &'a [u8],
+}
+
 /// Owner-side context needed to provision co-admin delegated grants.
 pub(crate) struct DelegatedGrantsScope<'a> {
     pub(crate) target: TargetName,
     pub(crate) api_origin: &'a str,
-    pub(crate) owner_user_id: &'a str,
-    pub(crate) owner_signing_fp: &'a str,
-    pub(crate) owner_org_id: &'a str,
-    pub(crate) owner_signing_sk: &'a [u8],
+    pub(crate) owner: DelegatedOwnerRef<'a>,
     pub(crate) org_metadata_container_id: &'a str,
     pub(crate) roster_profile_container_id: &'a str,
     pub(crate) pre_existing_grants: &'a [OrgContainerGrantRow],
@@ -91,10 +98,12 @@ pub(crate) fn maybe_apply_delegated_admin_grants<
     let scope = DelegatedGrantsScope {
         target: params.target,
         api_origin: params.api_origin,
-        owner_user_id: &account.author.signer_user_id,
-        owner_signing_fp: &params.derived.signing_fingerprint,
-        owner_org_id: &account.author.organization_id,
-        owner_signing_sk: &params.derived.keys.signing_secret_key,
+        owner: DelegatedOwnerRef {
+            user_id: &account.author.signer_user_id,
+            signing_fp: &params.derived.signing_fingerprint,
+            org_id: &account.author.organization_id,
+            signing_sk: &params.derived.keys.signing_secret_key,
+        },
         org_metadata_container_id: meta_cid,
         roster_profile_container_id: profile_cid,
         pre_existing_grants: &online.pre_existing_grants,
@@ -168,7 +177,7 @@ pub(crate) fn apply_delegated_admin_grants<F: HttpPortFactory, I: CliIo>(
             idx + 1,
             tasks.len()
         ));
-        let recovery_key = derive_member_recovery_key(scope.owner_signing_sk, &admin_contact_id)?;
+        let recovery_key = derive_member_recovery_key(scope.owner.signing_sk, &admin_contact_id)?;
         let admin_derived = derive_identity_from_phrase(&recovery_key)?;
         let sub = run_co_admin_delegated_grants(
             http_factory,
@@ -312,7 +321,7 @@ pub(crate) fn bootstrap_co_admin_session<H: HttpPort + ?Sized, K: ClockPort + ?S
     let mut peer_seed = [0_u8; 32];
     rng.fill_bytes(&mut peer_seed)
         .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let org_id = scope.owner_org_id;
+    let org_id = scope.owner.org_id;
     let mut session = CliSyncSession::bootstrap(
         store.db_mut(),
         client,
@@ -327,9 +336,9 @@ pub(crate) fn bootstrap_co_admin_session<H: HttpPort + ?Sized, K: ClockPort + ?S
         store.db_mut(),
         client,
         org_id,
-        scope.owner_user_id,
-        &format!("signing-key:{}", scope.owner_signing_fp),
-        scope.owner_signing_fp,
+        scope.owner.user_id,
+        &format!("signing-key:{}", scope.owner.signing_fp),
+        scope.owner.signing_fp,
         now_iso,
     )?;
     sync_principal_and_unwrap(

@@ -137,7 +137,7 @@ fn prepare_co_admin_org_state<
     tasks: &[PendingDelegatedGrant],
     now_iso: &str,
 ) -> Result<CoAdminOrgState, CliError> {
-    let org_id = scope.owner_org_id;
+    let org_id = scope.owner.org_id;
     let (directory_users, group_members, existing_grants) = match reconcile_organization_read_model(
         store.db_mut(),
         admin_client,
@@ -239,7 +239,7 @@ fn unwrap_co_admin_target_containers<H: HttpPort + ?Sized, K: ClockPort + ?Sized
     tasks: &[PendingDelegatedGrant],
     now_iso: &str,
 ) -> Result<BTreeMap<String, Value>, CliError> {
-    let org_id = scope.owner_org_id;
+    let org_id = scope.owner.org_id;
     let mut containers_to_unwrap: BTreeSet<String> = BTreeSet::new();
     for task in tasks {
         let _ = containers_to_unwrap.insert(task.folder_id.clone());
@@ -301,7 +301,7 @@ fn apply_co_admin_grant_tasks<
     tasks: &[PendingDelegatedGrant],
     now_iso: &str,
 ) -> Result<DelegatedGrantsReport, CliError> {
-    let org_id = scope.owner_org_id;
+    let org_id = scope.owner.org_id;
     let admin_projection = build_projection_member(
         scope.api_origin,
         admin_user_id,

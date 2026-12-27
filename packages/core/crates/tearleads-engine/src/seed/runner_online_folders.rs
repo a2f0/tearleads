@@ -290,15 +290,15 @@ where
             input.mutation_ctx.group_policies,
             group_policies_by_name,
         );
-        let mut remat = RosterRematContext {
+        let mut remat = RosterRematContext::new(
             storage,
             sync_client,
-            held: held_citations,
-            mutation_ctx: &input.mutation_ctx,
-            group_policies: &mut remat_policies,
-            container_projections: &mut input.container_projections,
-            known_keks: &mut input.known_keks,
-        };
+            held_citations,
+            &input.mutation_ctx,
+            &mut remat_policies,
+            &mut input.container_projections,
+            &mut input.known_keks,
+        );
         let added = grant_folder_groups_with_policy_commit(
             admin_client,
             &mut remat,

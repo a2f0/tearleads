@@ -115,6 +115,14 @@ impl OrganizationDirectory {
             existing_cp,
             resumed,
         )?;
+        Self::from_head_and_bundle(organization_id, head, bundle)
+    }
+
+    fn from_head_and_bundle(
+        organization_id: &str,
+        head: VerifiedPrincipalPolicyHead,
+        bundle: &Value,
+    ) -> Result<Self, SyncError> {
         let of_another = || {
             unauthorized(format!(
                 "the policy served for organization {organization_id} is of another principal"
@@ -247,19 +255,17 @@ impl OrganizationAdmins {
         let cur = org_bundle
             .get("currentState")
             .ok_or_else(|| SyncError::protocol("organization bundle missing currentState"))?;
-        let of_another = || {
-            unauthorized(format!(
-                "the policy served for organization {organization_id} is of another principal"
-            ))
-        };
-        if cur.get("principalType").and_then(Value::as_str) != Some("organization")
-            || cur.get("principalId").and_then(Value::as_str) != Some(organization_id)
-        {
-            return Err(of_another());
-        }
         let head = VerifiedPrincipalPolicyHead {
-            principal_type: "organization".to_owned(),
-            principal_id: organization_id.to_owned(),
+            principal_type: cur
+                .get("principalType")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            principal_id: cur
+                .get("principalId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
             version: cur
                 .get("version")
                 .and_then(Value::as_u64)
@@ -281,23 +287,9 @@ impl OrganizationAdmins {
                 .ok_or_else(|| SyncError::protocol("organization policy missing stateHash"))?
                 .to_owned(),
         };
-        let payload = org_bundle
-            .pointer("/currentPayload/ciphertext")
-            .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::protocol("organization policy missing its directory"))?;
-        let descriptor = parse_organization_authority_descriptor(payload)?;
-        if descriptor.organization_id != organization_id {
-            return Err(of_another());
-        }
-        let admins_ref = descriptor
-            .group_heads
-            .into_iter()
-            .find(|h| h.principal_id == descriptor.admin_group_id)
-            .ok_or_else(|| SyncError::protocol("organization policy names no Admins head"))?;
-        let admins_head = expected(admins_ref);
-        let founder_user_id = first_signer(org_bundle)
-            .ok_or_else(|| SyncError::protocol("organization policy names no founder"))?
-            .to_owned();
+        let directory =
+            OrganizationDirectory::from_head_and_bundle(organization_id, head, org_bundle)?;
+        let admins_head = &directory.admins;
         let admins_cur = admins_bundle
             .get("currentState")
             .ok_or_else(|| SyncError::protocol("Admins bundle missing currentState"))?;
@@ -324,11 +316,6 @@ impl OrganizationAdmins {
                 admins_head.principal_id, admins_head.version
             )));
         }
-        let directory = OrganizationDirectory {
-            head,
-            founder_user_id,
-            admins: admins_head,
-        };
         Self::of_verified(directory, admins_bundle)
     }
 

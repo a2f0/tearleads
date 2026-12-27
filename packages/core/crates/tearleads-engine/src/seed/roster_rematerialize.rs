@@ -48,6 +48,34 @@ where
     pub(super) known_keks: &'a mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 }
 
+impl<'a, 'b, 'm, S, H, K> RosterRematContext<'a, 'b, 'm, S, H, K>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        storage: &'a mut S,
+        sync_client: &'a mut SyncHttpClient<'b, H, K>,
+        held: &'a mut HeldProjectionCitations,
+        mutation_ctx: &'a ContainerMutationContext<'m>,
+        group_policies: &'a mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+        container_projections: &'a mut BTreeMap<String, Value>,
+        known_keks: &'a mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    ) -> Self {
+        Self {
+            storage,
+            sync_client,
+            held,
+            mutation_ctx,
+            group_policies,
+            container_projections,
+            known_keks,
+        }
+    }
+}
+
 struct PlannedRematMutation {
     container_id: String,
     head: ContainerMutationPlanHead,
@@ -226,6 +254,25 @@ pub(super) fn merge_group_policies(
     merged
 }
 
+pub(super) fn build_remat_verify_ctx<'a>(
+    base: &'a ContainerMutationContext<'a>,
+    merged_users: &'a tearleads_core::canonical::StringMap<
+        crate::sync::mutations::UserEncryptionTarget,
+    >,
+    merged_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+) -> ContainerMutationContext<'a> {
+    ContainerMutationContext {
+        author: base.author,
+        caller_keys: base.caller_keys,
+        user_targets: merged_users,
+        user_chain_histories: base.user_chain_histories,
+        group_policies: merged_policies,
+        unread_groups: None,
+        signer_public_keys: base.signer_public_keys,
+        now_iso: base.now_iso,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn plan_rematerialization_batch<S, H, K, C, R>(
     remat: &mut RosterRematContext<'_, '_, '_, S, H, K>,
@@ -246,16 +293,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let verify_ctx = ContainerMutationContext {
-        author: remat.mutation_ctx.author,
-        caller_keys: remat.mutation_ctx.caller_keys,
-        user_targets: merged_users,
-        user_chain_histories: remat.mutation_ctx.user_chain_histories,
-        group_policies: merged_policies,
-        unread_groups: None,
-        signer_public_keys: remat.mutation_ctx.signer_public_keys,
-        now_iso: remat.mutation_ctx.now_iso,
-    };
+    let verify_ctx = build_remat_verify_ctx(remat.mutation_ctx, merged_users, merged_policies);
     let mut targets: Vec<(usize, String, String, Value)> = Vec::with_capacity(grants.len());
     for grant in grants {
         let proj = current_container_projection(
@@ -397,16 +435,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let verify_ctx = ContainerMutationContext {
-        author: remat.mutation_ctx.author,
-        caller_keys: remat.mutation_ctx.caller_keys,
-        user_targets: merged_users,
-        user_chain_histories: remat.mutation_ctx.user_chain_histories,
-        group_policies: merged_policies,
-        unread_groups: None,
-        signer_public_keys: remat.mutation_ctx.signer_public_keys,
-        now_iso: remat.mutation_ctx.now_iso,
-    };
+    let verify_ctx = build_remat_verify_ctx(remat.mutation_ctx, merged_users, merged_policies);
     if planned.is_empty() {
         return Ok(());
     }

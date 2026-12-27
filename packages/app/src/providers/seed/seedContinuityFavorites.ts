@@ -148,7 +148,7 @@ async function collectFolderFavoriteTargets(
 
 /**
  * Collects deterministic local favorite targets (`container` and `document`)
- * declared with `favorite: true` in a Continuity schema-v9 `SeedSpec`.
+ * declared with `favorite: true` in a Continuity schema-v10 `SeedSpec`.
  */
 export async function collectContinuityFavoriteTargets(input: {
   readonly datasetSha256: string;

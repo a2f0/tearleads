@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use tearleads_client::repos::org_read_model::{OrgContainerGrantRow, OrgContainerGrantSubject};
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::seed::documents::ContinuityFolder;
-use tearleads_engine::seed::roster::{RegisteredSeedMember, RosterSeedReport};
+use tearleads_engine::seed::roster::RosterSeedReport;
 use tearleads_engine::seed::runner::SeedContinuityOnlineReport;
 use tearleads_engine::seed::spec::{SeedFolderAccess, SeedFolderGrant, SeedFolderGrantSubject};
 use tearleads_engine::sync::mutations::GroupPrincipalPolicyRef;
@@ -14,7 +14,8 @@ use tearleads_host::targets::TargetName;
 use crate::args::GlobalOptions;
 use crate::cmd_seed_additions::{MemberAdditionsReport, OrderedAuthorTasks, PendingMemberTask};
 use crate::cmd_seed_delegated_grants::{
-    DelegatedGrantsScope, PendingDelegatedGrant, collect_pending_delegated_grants,
+    DelegatedGrantsScope, DelegatedOwnerRef, PendingDelegatedGrant,
+    collect_pending_delegated_grants,
 };
 use crate::cmd_seed_report::{SeedRunSummary, report_seed_summary};
 use crate::cmd_seed_v9::SeedV9Report;
@@ -54,13 +55,26 @@ fn ordered_author_tasks_preserves_first_seen_order_and_groups_repeats() {
     );
 }
 
+fn empty_folder(name: &str, grants: Vec<SeedFolderGrant>) -> ContinuityFolder {
+    ContinuityFolder {
+        name: name.to_owned(),
+        icon: None,
+        favorite: false,
+        grants,
+        notes: Vec::new(),
+        files: Vec::new(),
+        calendars: Vec::new(),
+        linked_documents: Vec::new(),
+        primary_document: None,
+        folders: Vec::new(),
+    }
+}
+
 fn sample_delegated_folders() -> Vec<ContinuityFolder> {
     vec![
-        ContinuityFolder {
-            name: "Pepper".to_owned(),
-            icon: None,
-            favorite: false,
-            grants: vec![
+        empty_folder(
+            "Pepper",
+            vec![
                 SeedFolderGrant::group("Family", SeedFolderAccess::Write),
                 SeedFolderGrant {
                     subject: SeedFolderGrantSubject::Group("Neighbors".to_owned()),
@@ -68,29 +82,15 @@ fn sample_delegated_folders() -> Vec<ContinuityFolder> {
                     granted_by: Some("daniel-okafor".to_owned()),
                 },
             ],
-            notes: Vec::new(),
-            files: Vec::new(),
-            calendars: Vec::new(),
-            linked_documents: Vec::new(),
-            primary_document: None,
-            folders: Vec::new(),
-        },
-        ContinuityFolder {
-            name: "Porch Workshop".to_owned(),
-            icon: None,
-            favorite: false,
-            grants: vec![SeedFolderGrant {
+        ),
+        empty_folder(
+            "Porch Workshop",
+            vec![SeedFolderGrant {
                 subject: SeedFolderGrantSubject::User("sam-whitfield".to_owned()),
                 access: SeedFolderAccess::Write,
                 granted_by: Some("daniel-okafor".to_owned()),
             }],
-            notes: Vec::new(),
-            files: Vec::new(),
-            calendars: Vec::new(),
-            linked_documents: Vec::new(),
-            primary_document: None,
-            folders: Vec::new(),
-        },
+        ),
     ]
 }
 
@@ -98,37 +98,26 @@ fn sample_delegated_folders() -> Vec<ContinuityFolder> {
 fn collect_pending_delegated_grants_filters_existing_and_preserves_order() {
     let folders = sample_delegated_folders();
     let existing = vec![OrgContainerGrantRow {
-        organization_id: "org-1".to_owned(),
-        container_id: "ctr-pepper".to_owned(),
         subject: OrgContainerGrantSubject::Group {
             id: "grp-neighbors".to_owned(),
         },
-        sort_order: 0,
         access_level: "read".to_owned(),
-        created_at: "2026-04-01T00:00:00.000Z".to_owned(),
+        container_id: "ctr-pepper".to_owned(),
+        organization_id: "org-1".to_owned(),
+        parent_id: Some("ctr-root".to_owned()),
+        metadata_access_state_hash: "h".to_owned(),
+        metadata_access_epoch: 1,
+        metadata_document_id: None,
+        sort_order: 0,
         depth: 1,
         is_builtin: false,
-        metadata_access_epoch: 1,
-        metadata_access_state_hash: "h".to_owned(),
-        metadata_document_id: None,
-        parent_id: Some("ctr-root".to_owned()),
+        created_at: "2026-04-01T00:00:00.000Z".to_owned(),
         updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
     }];
+    let mut sam = crate::cmd_seed_external_shares::tests::sample_member(1);
+    sam.user_id = "u-sam".to_owned();
     let mut members = BTreeMap::new();
-    let _ = members.insert(
-        "sam-whitfield".to_owned(),
-        RegisteredSeedMember {
-            created: false,
-            user_id: "u-sam".to_owned(),
-            organization_id: "org-sam".to_owned(),
-            device_id: "dev-sam".to_owned(),
-            signing_public_key: vec![1; 32],
-            encapsulation_public_key: vec![2; 32],
-            user_encryption_public_key: vec![3; 32],
-            user_device_state_hash: "a".repeat(64),
-            user_key_epoch: 1,
-        },
-    );
+    let _ = members.insert("sam-whitfield".to_owned(), sam);
     let mut group_policies = StringMap::new();
     let _ = group_policies.insert(
         "Neighbors".to_owned(),
@@ -151,10 +140,12 @@ fn collect_pending_delegated_grants_filters_existing_and_preserves_order() {
     let scope = DelegatedGrantsScope {
         target: TargetName::Development,
         api_origin: "http://127.0.0.1:8787",
-        owner_user_id: "u-maya",
-        owner_signing_fp: "fp-maya",
-        owner_org_id: "org-1",
-        owner_signing_sk: &[0_u8; 32],
+        owner: DelegatedOwnerRef {
+            user_id: "u-maya",
+            signing_fp: "fp-maya",
+            org_id: "org-1",
+            signing_sk: &[0_u8; 32],
+        },
         org_metadata_container_id: "ctr-meta",
         roster_profile_container_id: "ctr-roster",
         pre_existing_grants: &existing,
@@ -311,10 +302,29 @@ fn sample_org_and_admins_bundles(
     (org_bundle, admins_bundle)
 }
 
+fn single_state_admins_bundle(
+    version: u64,
+    state_hash: &str,
+    admins_fp: &str,
+    signer: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "previousStates": [],
+        "currentState": {
+            "principalType": "group",
+            "principalId": "grp-admins",
+            "version": version,
+            "keyEpoch": 1,
+            "stateHash": state_hash,
+            "keyFingerprint": admins_fp,
+            "signerUserId": signer
+        },
+        "currentProjection": [{ "userId": signer, "role": "admin" }]
+    })
+}
+
 #[test]
 fn verified_org_admins_for_group_checks_directory_head_and_founder() {
-    use serde_json::json;
-
     use crate::online_sync_keys::CliSyncSession;
     use crate::online_sync_policy::verified_org_admins_for_group;
 
@@ -342,23 +352,28 @@ fn verified_org_admins_for_group_checks_directory_head_and_founder() {
             .is_some()
     );
 
-    // Tampered Admins founder must be refused.
-    let bad_founder_bundle = json!({
-        "previousStates": [],
-        "currentState": {
-            "principalType": "group",
-            "principalId": "grp-admins",
-            "version": 2,
-            "keyEpoch": 1,
-            "stateHash": admins_hash,
-            "keyFingerprint": admins_fp,
-            "signerUserId": "u-eve"
-        },
-        "currentProjection": [{ "userId": "u-eve", "role": "admin" }]
-    });
-    session.verified_policy_bundles.insert(
-        ("group".to_owned(), "grp-admins".to_owned()),
-        bad_founder_bundle,
-    );
-    assert!(verified_org_admins_for_group(&session, "org-1", "group", "grp-family").is_err());
+    let bad_hash = "f".repeat(64);
+    let invalid_cases = [
+        (
+            single_state_admins_bundle(2, &admins_hash, &admins_fp, "u-eve"),
+            "was not founded by the organization's founder",
+        ),
+        (
+            single_state_admins_bundle(2, &bad_hash, &admins_fp, "u-founder"),
+            "does not hold directory head version 2",
+        ),
+        (
+            single_state_admins_bundle(1, &admins_hash, &admins_fp, "u-founder"),
+            "does not hold directory head version 2",
+        ),
+    ];
+    for (bundle, expected_msg) in invalid_cases {
+        session
+            .verified_policy_bundles
+            .insert(("group".to_owned(), "grp-admins".to_owned()), bundle);
+        let err = verified_org_admins_for_group(&session, "org-1", "group", "grp-family")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(expected_msg), "unexpected error: {err}");
+    }
 }

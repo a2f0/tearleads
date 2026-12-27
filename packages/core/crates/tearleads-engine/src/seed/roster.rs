@@ -15,9 +15,6 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::admin::group_metadata::GroupMetadataKey;
 use crate::admin::http::AdminHttpClient;
-use crate::admin::policy_mutations_ops::{
-    AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
-};
 use crate::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, PrincipalHeadRef,
     PrincipalProjectionEntry, PrincipalSigner,
@@ -26,8 +23,8 @@ use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::validate_path_segment;
 
 use super::SeedError;
-use super::deterministic::derive_member_recovery_key;
 use super::documents::ContinuityGroup;
+use super::roster_admins::{add_member_to_group_policy, ensure_contact_registered_and_admitted};
 pub use super::roster_admins::{
     folder_user_grant_already_held, grant_folder_user_online,
     member_target_to_user_encryption_target, projection_already_grants_user,
@@ -35,14 +32,9 @@ pub use super::roster_admins::{
 pub use super::roster_commit::{
     admit_member_to_roster_online, grant_folder_group_with_policy_commit_online,
 };
-use super::roster_grants::{
-    collect_projection_targets, ensure_custom_group_with_members, extract_encapsulation_public_key,
-    extract_member_envelopes,
-};
+use super::roster_grants::ensure_custom_group_with_members;
 pub use super::roster_grants::{folder_grant_already_held, grant_folder_groups};
-use super::roster_rematerialize::{
-    RosterRematContext, commit_group_policy_with_rematerialization, snapshot_to_policy_ref,
-};
+use super::roster_rematerialize::RosterRematContext;
 
 /// Registered member identity returned by [`MemberRegistrar::register_member`].
 #[derive(Clone, PartialEq, Eq)]
@@ -345,30 +337,16 @@ where
     for group in groups {
         let mut group_member_refs = Vec::with_capacity(group.members.len());
         for member in &group.members {
-            let registered = if let Some(existing) =
-                report.registered_members.get(&member.contact_id)
-            {
-                existing.clone()
-            } else {
-                let recovery_key =
-                    derive_member_recovery_key(ctx.owner_signing_private_key, &member.contact_id)?;
-                let reg = registrar.register_member(&recovery_key)?;
-                admit_member_to_roster(
-                    client,
-                    remat_opt.as_deref_mut(),
-                    crypto,
-                    rng,
-                    &reg,
-                    ctx,
-                    &mut report,
-                )?;
-                ctx.known_member_targets
-                    .insert(reg.user_id.clone(), reg.to_encryption_target());
-                report
-                    .registered_members
-                    .insert(member.contact_id.clone(), reg.clone());
-                reg
-            };
+            let registered = ensure_contact_registered_and_admitted(
+                client,
+                remat_opt.as_deref_mut(),
+                crypto,
+                rng,
+                registrar,
+                &member.contact_id,
+                ctx,
+                &mut report,
+            )?;
             group_member_refs.push(registered);
         }
 
@@ -422,56 +400,24 @@ where
     } = plan
     {
         validate_path_segment(&member_group_id, "memberGroupId")?;
-        let current_targets = collect_projection_targets(
-            &ctx.member_group_policy.projection,
-            &ctx.known_member_targets,
-            ctx.owner_encryption_target,
-        )?;
         let target_proj = member.to_member_projection(ctx.identity_trust_domain);
         let target_enc = member.to_encryption_target();
-        let prev_key_epoch = ctx.member_group_policy.head.key_epoch;
-        let mut signed = build_add_group_member_policy(
-            rng,
-            &ctx.signer,
-            &AddGroupMemberInput {
-                context: GroupPolicyUpdateContext {
-                    current: &ctx.member_group_policy,
-                    external_authority: Some(&ctx.admin_group_head),
-                    signed_at: ctx.signed_at,
-                    container_mutations: None,
-                },
-                target_member: &target_proj,
-                target_encryption: &target_enc,
-                current_member_targets: &current_targets,
-                signer_encryption_secret_key: ctx.owner_encryption_secret_key,
-            },
-        )?;
-        let next_pk = extract_encapsulation_public_key(&signed.request_json)?;
-        let next_envs = extract_member_envelopes(&signed.request_json)?;
-        let mut next_snap = ctx.member_group_policy.clone();
-        next_snap.head = signed.head.clone();
-        next_snap.encapsulation_public_key.clone_from(&next_pk);
-        next_snap.projection.push(target_proj.clone());
-        let next_ref = snapshot_to_policy_ref(&next_snap);
-        let grants = ctx.member_group_policy.grants.clone();
-        let _ = commit_group_policy_with_rematerialization(
+        let current_snap = ctx.member_group_policy.clone();
+        let external_authority = ctx.admin_group_head.clone();
+        let next_snap = add_member_to_group_policy(
             client,
             remat_opt,
             crypto,
             rng,
-            &member_group_id,
-            prev_key_epoch,
-            &next_ref,
-            &grants,
-            None,
-            &mut signed,
+            &current_snap,
+            Some(&external_authority),
+            &target_proj,
+            &target_enc,
+            false,
             ctx,
         )?;
-        let next_state_hash = signed.head.state_hash.clone();
-        ctx.member_group_policy.head = signed.head;
-        ctx.member_group_policy.encapsulation_public_key = next_pk;
-        ctx.member_group_policy.member_envelopes = next_envs;
-        ctx.member_group_policy.projection.push(target_proj);
+        let next_state_hash = next_snap.head.state_hash.clone();
+        ctx.member_group_policy = next_snap;
         let sort_order = i64::try_from(ctx.group_members.len()).unwrap_or(i64::MAX);
         ctx.group_members.push(OrgGroupMemberRow {
             organization_id: ctx.organization_id.to_owned(),

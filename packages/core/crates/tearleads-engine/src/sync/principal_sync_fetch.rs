@@ -18,6 +18,10 @@ use super::principal_sync::{
 };
 use super::{SyncError, is_sha256_hex, validate_path_segment};
 
+#[cfg(test)]
+#[path = "principal_sync_authority_tests.rs"]
+mod authority_tests;
+
 /// Parameters for [`sync_principal_policy_with_resolver`].
 #[derive(Debug, Clone, Copy)]
 pub struct PrincipalPolicyResolveSyncRequest<'a> {

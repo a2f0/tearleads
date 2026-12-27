@@ -20,7 +20,7 @@ use super::roster::{
     provision_roster_groups_with_remat,
 };
 use super::roster_admins::{
-    collect_roster_members, ensure_roster_members_admitted, promote_admins_online,
+    collect_roster_members, ensure_contact_registered_and_admitted, promote_admins_online,
 };
 use super::roster_profiles::seed_roster_profiles_online;
 use super::roster_rematerialize::RosterRematContext;
@@ -137,15 +137,15 @@ where
         groups.len()
     ));
     let mut report = {
-        let mut remat = RosterRematContext {
+        let mut remat = RosterRematContext::new(
             storage,
             sync_client,
-            held: held_citations,
-            mutation_ctx: &input.mutation_ctx,
-            group_policies: merged_group_policies,
-            container_projections: &mut input.container_projections,
-            known_keks: &mut input.known_keks,
-        };
+            held_citations,
+            &input.mutation_ctx,
+            merged_group_policies,
+            &mut input.container_projections,
+            &mut input.known_keks,
+        );
         let mut report = provision_roster_groups_with_remat(
             admin_client,
             Some(&mut remat),
@@ -155,16 +155,19 @@ where
             &groups,
             roster_ctx,
         )?;
-        ensure_roster_members_admitted(
-            admin_client,
-            Some(&mut remat),
-            crypto,
-            rng,
-            registrar,
-            &roster_members,
-            roster_ctx,
-            &mut report,
-        )?;
+        for member in &roster_members {
+            let _ = ensure_contact_registered_and_admitted(
+                admin_client,
+                Some(&mut remat),
+                crypto,
+                rng,
+                registrar,
+                &member.contact_id,
+                roster_ctx,
+                &mut report,
+            )?;
+        }
+        report.members = report.registered_members.len();
         report
     };
     seed_roster_profiles_online(
@@ -186,15 +189,15 @@ where
     )?;
     if !assets.spec.admins.is_empty() {
         let refreshed_cids = {
-            let mut remat = RosterRematContext {
+            let mut remat = RosterRematContext::new(
                 storage,
                 sync_client,
-                held: held_citations,
-                mutation_ctx: &input.mutation_ctx,
-                group_policies: merged_group_policies,
-                container_projections: &mut input.container_projections,
-                known_keks: &mut input.known_keks,
-            };
+                held_citations,
+                &input.mutation_ctx,
+                merged_group_policies,
+                &mut input.container_projections,
+                &mut input.known_keks,
+            );
             promote_admins_online(
                 admin_client,
                 Some(&mut remat),

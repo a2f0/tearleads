@@ -156,21 +156,21 @@ fn schema_v10_rejects_malformed_user_grants_admins_and_delegation() {
 #[test]
 fn direct_user_grant_idempotency_and_upgrade_checks_match_access_levels() {
     let existing = vec![OrgContainerGrantRow {
-        organization_id: "org-1".to_owned(),
-        container_id: "ctr-1".to_owned(),
         subject: OrgContainerGrantSubject::User {
             id: "u-sam".to_owned(),
             signing_key_fingerprint: None,
         },
-        sort_order: 0,
         access_level: "read".to_owned(),
-        created_at: "2026-04-01T00:00:00.000Z".to_owned(),
+        container_id: "ctr-1".to_owned(),
+        organization_id: "org-1".to_owned(),
+        parent_id: Some("ctr-root".to_owned()),
+        metadata_access_state_hash: "h1".to_owned(),
+        metadata_access_epoch: 1,
+        metadata_document_id: None,
+        sort_order: 0,
         depth: 1,
         is_builtin: false,
-        metadata_access_epoch: 1,
-        metadata_access_state_hash: "h1".to_owned(),
-        metadata_document_id: None,
-        parent_id: Some("ctr-root".to_owned()),
+        created_at: "2026-04-01T00:00:00.000Z".to_owned(),
         updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
     }];
     assert!(folder_user_grant_already_held(
@@ -237,13 +237,28 @@ fn build_v10_online_seed_source() -> MemoryAssetSource {
     source
 }
 
-#[test]
-fn online_seeding_promotes_admins_provisions_direct_user_grants_and_skips_delegated() {
-    let dir = TempTestDir::new("seed-online-v10");
-    let mut db = open_chacha_db(&dir, "online-v10.db", 51);
+pub(super) struct OnlineSeedHarnessOutput {
+    pub(super) report: super::runner::SeedContinuityOnlineReport,
+    pub(super) registrar_calls: usize,
+    pub(super) admin_policies: BTreeMap<String, Vec<Value>>,
+    pub(super) server: StrictOnlineServer,
+    pub(super) meta_kek: [u8; 32],
+}
+
+pub(super) fn run_online_roster_seed_harness(
+    dir_name: &str,
+    db_file: &str,
+    db_seed: u8,
+    rng_seed: u8,
+    owner_key: [u8; 32],
+    registrar_seed: u8,
+    mut source: MemoryAssetSource,
+) -> OnlineSeedHarnessOutput {
+    let dir = TempTestDir::new(dir_name);
+    let mut db = open_chacha_db(&dir, db_file, db_seed);
     let mut blobs = MemoryBlobStore::new();
     let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(73);
+    let mut rng = TestRng(rng_seed);
     let clock = FixedClock(1_775_001_600_000);
     let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
@@ -261,7 +276,7 @@ fn online_seeding_promotes_admins_provisions_direct_user_grants_and_skips_delega
         &signer_keys,
     );
     let (owner_proj, owner_enc_target) = owner_roster_entries(&alice);
-    let (owner_key, meta_kek) = ([8_u8; 32], [9_u8; 32]);
+    let meta_kek = [9_u8; 32];
     let group_meta_key = GroupMetadataKey {
         organization_id: "org-1",
         container_id: "ctr-root",
@@ -297,10 +312,9 @@ fn online_seeding_promotes_admins_provisions_direct_user_grants_and_skips_delega
     });
     let mut sync_client = authed_mock_client(&mut sync_http, &clock);
     let mut registrar = FakeRegistrar {
-        rng: TestRng(109),
+        rng: TestRng(registrar_seed),
         calls: Vec::new(),
     };
-    let mut source = build_v10_online_seed_source();
     let mut held = HeldProjectionCitations::default();
 
     let report = seed_continuity_online(
@@ -329,7 +343,28 @@ fn online_seeding_promotes_admins_provisions_direct_user_grants_and_skips_delega
         Some((&mut admin_client, &mut registrar, &mut roster_ctx)),
     )
     .unwrap();
-    assert_v10_online_report(report, srv.borrow().share_count, &admin_policies.borrow());
+
+    OnlineSeedHarnessOutput {
+        report,
+        registrar_calls: registrar.calls.len(),
+        admin_policies: admin_policies.into_inner(),
+        server: srv.into_inner(),
+        meta_kek,
+    }
+}
+
+#[test]
+fn online_seeding_promotes_admins_provisions_direct_user_grants_and_skips_delegated() {
+    let out = run_online_roster_seed_harness(
+        "seed-online-v10",
+        "online-v10.db",
+        51,
+        73,
+        [8_u8; 32],
+        109,
+        build_v10_online_seed_source(),
+    );
+    assert_v10_online_report(out.report, out.server.share_count, &out.admin_policies);
 }
 
 fn assert_v10_online_report(

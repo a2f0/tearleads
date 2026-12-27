@@ -120,15 +120,15 @@ where
 {
     validate_path_segment(ctx.organization_id, "organizationId")?;
     let mut group_policies = mutation_ctx.group_policies.clone();
-    let mut remat = RosterRematContext {
+    let mut remat = RosterRematContext::new(
         storage,
         sync_client,
         held,
         mutation_ctx,
-        group_policies: &mut group_policies,
+        &mut group_policies,
         container_projections,
         known_keks,
-    };
+    );
     let mut report = RosterSeedReport::default();
     admit_member_to_roster(
         admin_client,
@@ -178,15 +178,15 @@ where
 {
     let mut group_policies =
         merge_group_policies_with_named(mutation_ctx.group_policies, group_policies_by_name);
-    let mut remat = RosterRematContext {
+    let mut remat = RosterRematContext::new(
         storage,
         sync_client,
         held,
         mutation_ctx,
-        group_policies: &mut group_policies,
+        &mut group_policies,
         container_projections,
         known_keks,
-    };
+    );
     let grant = SeedFolderGrant::group(group_name, access);
     let added = grant_folder_groups_with_policy_commit(
         admin_client,

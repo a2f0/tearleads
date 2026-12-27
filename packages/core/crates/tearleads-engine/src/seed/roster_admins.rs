@@ -16,7 +16,10 @@ use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
 };
-use crate::admin::policy_types::MemberEncryptionTarget;
+use crate::admin::policy_types::{
+    CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, PrincipalHeadRef,
+    PrincipalProjectionEntry,
+};
 use crate::sync::hex_lower;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
@@ -30,15 +33,16 @@ use super::SeedError;
 use super::deterministic::derive_member_recovery_key;
 use super::documents::ContinuityGroupMember;
 use super::roster::{
-    MemberRegistrar, RosterProvisioningContext, RosterSeedReport, admit_member_to_roster,
+    MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport,
+    admit_member_to_roster,
 };
 use super::roster_grants::{
     collect_projection_targets, extract_encapsulation_public_key, extract_member_envelopes,
     folder_subject_grant_already_held, projection_already_grants_subject,
 };
 use super::roster_rematerialize::{
-    RosterRematContext, commit_group_policy_with_rematerialization, merge_group_policies_for_ctx,
-    pin_roster_group_owners, snapshot_to_policy_ref,
+    RosterRematContext, build_remat_verify_ctx, commit_group_policy_with_rematerialization,
+    merge_group_policies_for_ctx, pin_roster_group_owners, snapshot_to_policy_ref,
 };
 use super::spec::{SeedFolder, SeedFolderAccess, SeedFolderGrantSubject, SeedSpec};
 
@@ -101,20 +105,20 @@ fn collect_folder_user_grant_ids(
     Ok(())
 }
 
-/// Ensures every member in `members` is registered and admitted onto the
-/// organization roster (`Members` group), populating `report.registered_members`
+/// Ensures `contact_id` has a registered account and is admitted onto the
+/// organization roster (`Members` group), caching the registration in `report`
 /// and `ctx.known_member_targets`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn ensure_roster_members_admitted<S, HS, H, K, C, R, M>(
+pub(super) fn ensure_contact_registered_and_admitted<S, HS, H, K, C, R, M>(
     client: &mut AdminHttpClient<'_, H, K>,
-    mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
+    remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,
     registrar: &mut M,
-    members: &[ContinuityGroupMember],
+    contact_id: &str,
     ctx: &mut RosterProvisioningContext<'_>,
     report: &mut RosterSeedReport,
-) -> Result<(), SeedError>
+) -> Result<RegisteredSeedMember, SeedError>
 where
     S: StoragePort + ?Sized,
     HS: HttpPort + ?Sized,
@@ -124,30 +128,18 @@ where
     R: RngPort + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
-    for member in members {
-        if report.registered_members.contains_key(&member.contact_id) {
-            continue;
-        }
-        let recovery_key =
-            derive_member_recovery_key(ctx.owner_signing_private_key, &member.contact_id)?;
-        let reg = registrar.register_member(&recovery_key)?;
-        admit_member_to_roster(
-            client,
-            remat_opt.as_deref_mut(),
-            crypto,
-            rng,
-            &reg,
-            ctx,
-            report,
-        )?;
-        ctx.known_member_targets
-            .insert(reg.user_id.clone(), reg.to_encryption_target());
-        report
-            .registered_members
-            .insert(member.contact_id.clone(), reg);
+    if let Some(existing) = report.registered_members.get(contact_id) {
+        return Ok(existing.clone());
     }
-    report.members = report.registered_members.len();
-    Ok(())
+    let recovery_key = derive_member_recovery_key(ctx.owner_signing_private_key, contact_id)?;
+    let reg = registrar.register_member(&recovery_key)?;
+    admit_member_to_roster(client, remat_opt, crypto, rng, &reg, ctx, report)?;
+    ctx.known_member_targets
+        .insert(reg.user_id.clone(), reg.to_encryption_target());
+    report
+        .registered_members
+        .insert(contact_id.to_owned(), reg.clone());
+    Ok(reg)
 }
 
 /// Promotes each contact ID in `admin_contact_ids` into the organization's
@@ -191,60 +183,29 @@ where
         on_progress(&format!("promote organization admin: {admin_contact_id}"));
         let admin_group_id = ctx.admin_group_id.to_owned();
         validate_path_segment(&admin_group_id, "adminGroupId")?;
-        let current_targets = collect_projection_targets(
-            &ctx.admin_group_policy.projection,
-            &ctx.known_member_targets,
-            ctx.owner_encryption_target,
-        )?;
-        let target_proj = member.to_admin_projection(ctx.identity_trust_domain);
-        let target_enc = member.to_encryption_target();
-        let prev_key_epoch = ctx.admin_group_policy.head.key_epoch;
-        let mut signed = build_add_group_member_policy(
-            rng,
-            &ctx.signer,
-            &AddGroupMemberInput {
-                context: GroupPolicyUpdateContext {
-                    current: &ctx.admin_group_policy,
-                    // Direct group admins (founder is admin of Admins) must not cite externalAuthority.
-                    external_authority: None,
-                    signed_at: ctx.signed_at,
-                    container_mutations: None,
-                },
-                target_member: &target_proj,
-                target_encryption: &target_enc,
-                current_member_targets: &current_targets,
-                signer_encryption_secret_key: ctx.owner_encryption_secret_key,
-            },
-        )?;
-        let next_pk = extract_encapsulation_public_key(&signed.request_json)?;
-        let next_envs = extract_member_envelopes(&signed.request_json)?;
-        let mut next_snap = ctx.admin_group_policy.clone();
-        next_snap.head = signed.head.clone();
-        next_snap.encapsulation_public_key.clone_from(&next_pk);
-        next_snap.member_envelopes.clone_from(&next_envs);
-        next_snap.projection.push(target_proj.clone());
-        let next_ref = snapshot_to_policy_ref(&next_snap);
-        let grants = ctx.admin_group_policy.grants.clone();
-        for g in &grants {
+        let current_snap = ctx.admin_group_policy.clone();
+        for g in &current_snap.grants {
             if !refreshed_container_ids.contains(&g.container_id) {
                 refreshed_container_ids.push(g.container_id.clone());
             }
         }
-        let _ = commit_group_policy_with_rematerialization(
+        let target_proj = member.to_admin_projection(ctx.identity_trust_domain);
+        let target_enc = member.to_encryption_target();
+        // Direct group admins (founder is admin of Admins) must not cite externalAuthority.
+        let next_snap = add_member_to_group_policy(
             client,
             remat_opt.as_deref_mut(),
             crypto,
             rng,
-            &admin_group_id,
-            prev_key_epoch,
-            &next_ref,
-            &grants,
-            Some(&next_snap.projection),
-            &mut signed,
+            &current_snap,
+            None,
+            &target_proj,
+            &target_enc,
+            true,
             ctx,
         )?;
-        let next_state_hash = signed.head.state_hash.clone();
-        ctx.admin_group_head = signed.head.clone();
+        let next_state_hash = next_snap.head.state_hash.clone();
+        ctx.admin_group_head = next_snap.head.clone();
         ctx.admin_group_policy = next_snap;
         let sort_order = i64::try_from(ctx.group_members.len()).unwrap_or(i64::MAX);
         ctx.group_members.push(OrgGroupMemberRow {
@@ -258,6 +219,75 @@ where
         report.admins_promoted += 1;
     }
     Ok(refreshed_container_ids)
+}
+
+/// Signs an add-member group policy successor, rematerializes all grants held
+/// by `current`, commits `{ groupPolicy, organizationPolicy }`, and returns
+/// the updated [`CurrentPrincipalPolicySnapshot`].
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_member_to_group_policy<S, HS, H, K, C, R>(
+    client: &mut AdminHttpClient<'_, H, K>,
+    remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
+    crypto: &C,
+    rng: &mut R,
+    current: &CurrentPrincipalPolicySnapshot,
+    external_authority: Option<&PrincipalHeadRef>,
+    target_proj: &PrincipalProjectionEntry,
+    target_enc: &MemberEncryptionTarget,
+    mirror_in_org_policy: bool,
+    ctx: &mut RosterProvisioningContext<'_>,
+) -> Result<CurrentPrincipalPolicySnapshot, SeedError>
+where
+    S: StoragePort + ?Sized,
+    HS: HttpPort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let current_targets = collect_projection_targets(
+        &current.projection,
+        &ctx.known_member_targets,
+        ctx.owner_encryption_target,
+    )?;
+    let prev_key_epoch = current.head.key_epoch;
+    let mut signed = build_add_group_member_policy(
+        rng,
+        &ctx.signer,
+        &AddGroupMemberInput {
+            context: GroupPolicyUpdateContext {
+                current,
+                external_authority,
+                signed_at: ctx.signed_at,
+                container_mutations: None,
+            },
+            target_member: target_proj,
+            target_encryption: target_enc,
+            current_member_targets: &current_targets,
+            signer_encryption_secret_key: ctx.owner_encryption_secret_key,
+        },
+    )?;
+    let mut next_snap = current.clone();
+    next_snap.head = signed.head.clone();
+    next_snap.encapsulation_public_key = extract_encapsulation_public_key(&signed.request_json)?;
+    next_snap.member_envelopes = extract_member_envelopes(&signed.request_json)?;
+    next_snap.projection.push(target_proj.clone());
+    let next_ref = snapshot_to_policy_ref(&next_snap);
+    let org_proj = mirror_in_org_policy.then_some(next_snap.projection.as_slice());
+    let _ = commit_group_policy_with_rematerialization(
+        client,
+        remat_opt,
+        crypto,
+        rng,
+        &current.head.principal_id,
+        prev_key_epoch,
+        &next_ref,
+        &current.grants,
+        org_proj,
+        &mut signed,
+        ctx,
+    )?;
+    Ok(next_snap)
 }
 
 /// Converts a [`MemberEncryptionTarget`] into a [`UserEncryptionTarget`] for
@@ -363,16 +393,8 @@ where
     let mut merged_user_targets =
         merge_user_targets(mutation_ctx.user_targets, &roster_ctx.known_member_targets);
     let _ = merged_user_targets.insert(recipient.user_id.clone(), recipient.clone());
-    let effective_ctx = ContainerMutationContext {
-        author: mutation_ctx.author,
-        caller_keys: mutation_ctx.caller_keys,
-        user_targets: &merged_user_targets,
-        user_chain_histories: mutation_ctx.user_chain_histories,
-        group_policies: &merged_policies,
-        unread_groups: None,
-        signer_public_keys: mutation_ctx.signer_public_keys,
-        now_iso: mutation_ctx.now_iso,
-    };
+    let effective_ctx =
+        build_remat_verify_ctx(mutation_ctx, &merged_user_targets, &merged_policies);
     let share_recipient = ContainerShareRecipient::User {
         target: recipient,
         access_level: access.as_str(),
