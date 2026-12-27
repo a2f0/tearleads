@@ -20,12 +20,12 @@ and live-API tests, and Terraform checks when their paths change.
 
 ![Tearleads CI workflow structure: Build core (3 parallel slices in core-wasm.yml) fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional binding tests and native builds; Detect required checks gates conditional Rust and WASM core, core bindings and live API, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
 
-The Rust/WASM core checks are eight jobs from one matrix in
+The Rust/WASM core checks are ten jobs from one matrix in
 [`core.yml`](../../.github/workflows/core.yml), because one job for all of them
 took 36 minutes: lint, the engine's tests, the `engine-wasm` tests, and the
-other crates' tests, then the tests in three parts and the builds once more
-without the billing feature. They run only when the core, or a file outside it
-that its Rust code reads, has changed.
+other crates' tests, then the tests in three parts and the WASM, native, and
+CLI builds once more without the billing feature. They run only when the core,
+or a file outside it that its Rust code reads, has changed.
 
 `Test core bindings and live API`
 ([`core-bindings.yml`](../../.github/workflows/core-bindings.yml)) also runs when

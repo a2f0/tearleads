@@ -55,9 +55,15 @@ jobs:
             cache: core-test
             restore-only: true
             run: bun run --cwd packages/core check:oss-billing other-tests
-          - name: Build and scan without billing
-            cache: core-build-oss
-            run: bun run --cwd packages/core check:oss-billing artifacts
+          - name: Build and scan WASM without billing
+            cache: core-build-oss-wasm
+            run: bun run --cwd packages/core check:oss-billing wasm-artifacts
+          - name: Build and scan native without billing
+            cache: core-build-oss-native
+            run: bun run --cwd packages/core check:oss-billing native-artifact
+          - name: Build and scan CLI without billing
+            cache: core-build-oss-cli
+            run: bun run --cwd packages/core check:oss-billing cli-artifact
 
     steps:
       - name: Checkout

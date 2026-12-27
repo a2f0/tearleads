@@ -69,7 +69,9 @@ test("the parts of the core workflow together test every crate", async () => {
     "check:oss-billing engine-tests",
     "check:oss-billing engine-wasm-tests",
     "check:oss-billing other-tests",
-    "check:oss-billing artifacts",
+    "check:oss-billing wasm-artifacts",
+    "check:oss-billing native-artifact",
+    "check:oss-billing cli-artifact",
   ]) {
     expect(commands).toContain(`bun run --cwd packages/core ${script}`);
   }

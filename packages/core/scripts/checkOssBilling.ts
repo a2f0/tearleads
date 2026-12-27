@@ -142,11 +142,15 @@ function testCrates(
   ]);
 }
 
-function checkArtifacts(pkgRoot: string): void {
+function resolveTargetDir(pkgRoot: string): string {
   const { CARGO_TARGET_DIR } = process.env;
-  const targetDir = CARGO_TARGET_DIR
+  return CARGO_TARGET_DIR
     ? resolve(CARGO_TARGET_DIR)
     : resolve(pkgRoot, "target");
+}
+
+function checkWasmArtifacts(pkgRoot: string): void {
+  const targetDir = resolveTargetDir(pkgRoot);
 
   runCargo(pkgRoot, [
     "build",
@@ -168,6 +172,16 @@ function checkArtifacts(pkgRoot: string): void {
     "-p",
     "tearleads-engine-wasm",
   ]);
+
+  verifyArtifacts([
+    resolve(targetDir, "wasm32-unknown-unknown/release/tearleads_wasm.wasm"),
+    resolve(targetDir, "wasm32-wasip1/release/tearleads_engine_wasm.wasm"),
+  ]);
+}
+
+function checkNativeArtifact(pkgRoot: string): void {
+  const targetDir = resolveTargetDir(pkgRoot);
+
   runCargo(pkgRoot, [
     "build",
     "--locked",
@@ -177,6 +191,13 @@ function checkArtifacts(pkgRoot: string): void {
     "-p",
     "tearleads-native",
   ]);
+
+  verifyArtifacts([resolve(targetDir, "release-native", nativeLibraryName())]);
+}
+
+function checkCliArtifact(pkgRoot: string): void {
+  const targetDir = resolveTargetDir(pkgRoot);
+
   runCargo(pkgRoot, [
     "build",
     "--locked",
@@ -187,12 +208,7 @@ function checkArtifacts(pkgRoot: string): void {
     "tearleads-cli",
   ]);
 
-  verifyArtifacts([
-    resolve(targetDir, "wasm32-unknown-unknown/release/tearleads_wasm.wasm"),
-    resolve(targetDir, "wasm32-wasip1/release/tearleads_engine_wasm.wasm"),
-    resolve(targetDir, "release-native", nativeLibraryName()),
-    resolve(targetDir, "release-native", cliBinaryName()),
-  ]);
+  verifyArtifacts([resolve(targetDir, "release-native", cliBinaryName())]);
 }
 
 /** The parts that CI runs side by side. Together they are the whole check. */
@@ -211,18 +227,36 @@ const PARTS = new Map<string, (pkgRoot: string) => void>([
         OSS_CRATES.filter((name) => !SPLIT_CRATES.has(name)),
       ),
   ],
-  ["artifacts", checkArtifacts],
+  ["wasm-artifacts", checkWasmArtifacts],
+  ["native-artifact", checkNativeArtifact],
+  ["cli-artifact", checkCliArtifact],
 ]);
+
+const ARTIFACT_PARTS = [
+  "wasm-artifacts",
+  "native-artifact",
+  "cli-artifact",
+] as const;
+
+function expandParts(names: readonly string[]): readonly string[] {
+  if (names.length === 0) return [...PARTS.keys()];
+  return names.flatMap((name) =>
+    name === "artifacts" ? ARTIFACT_PARTS : [name],
+  );
+}
 
 function main(names: readonly string[]): void {
   const pkgRoot = resolve(import.meta.dir, "..");
-  for (const name of names.length > 0 ? names : PARTS.keys()) {
+  const checks = expandParts(names).map((name) => {
     const check = PARTS.get(name);
     if (!check) {
       throw new Error(
-        `Unknown part ${name}. Known: ${[...PARTS.keys()].join(", ")}`,
+        `Unknown part ${name}. Known: ${[...PARTS.keys(), "artifacts"].join(", ")}`,
       );
     }
+    return check;
+  });
+  for (const check of checks) {
     check(pkgRoot);
   }
 }
