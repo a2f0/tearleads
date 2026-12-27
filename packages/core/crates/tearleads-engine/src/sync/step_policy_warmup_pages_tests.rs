@@ -23,14 +23,14 @@ use super::step_policy_warmup::BundleTargetKind;
 use super::step_policy_warmup_pages::{PolicyPage, PolicyRead};
 
 /// An organization whose policy has many states, and a device that is new to it.
-struct LongOrganization {
-    world: SignedByAnAdmin,
+pub(super) struct LongOrganization {
+    pub(super) world: SignedByAnAdmin,
     /// The states after the first two.
-    later: Vec<SignedPrincipalPolicyOutput>,
+    pub(super) later: Vec<SignedPrincipalPolicyOutput>,
 }
 
 impl LongOrganization {
-    fn new(versions: usize) -> Self {
+    pub(super) fn new(versions: usize) -> Self {
         let world = SignedByAnAdmin::new("policy-pages");
         let later = Vec::new();
         let mut organization = Self { world, later };
@@ -38,7 +38,7 @@ impl LongOrganization {
         organization
     }
 
-    fn grow_to(&mut self, versions: usize) {
+    pub(super) fn grow_to(&mut self, versions: usize) {
         let install = &self.world.install;
         let alice = &install.founder;
         while self.later.len() + 2 < versions {
@@ -55,7 +55,7 @@ impl LongOrganization {
 
     /// The app starts again and reads the folder. Returns where each request for
     /// the organization's policy started.
-    fn read_after_a_restart(&mut self) -> Vec<usize> {
+    pub(super) fn read_after_a_restart(&mut self) -> Vec<usize> {
         let install = &mut self.world.install;
         install.restart();
         install.read_folder();
@@ -64,7 +64,7 @@ impl LongOrganization {
         cursors(install, "organization", ORG_ID)
     }
 
-    fn stored_versions(&mut self) -> Option<usize> {
+    pub(super) fn stored_versions(&mut self) -> Option<usize> {
         let db = &mut self.world.install.db;
         let stored = get_current_principal_policy_bundle(db, "organization", ORG_ID).unwrap()?;
         let previous: Vec<Value> = serde_json::from_str(&stored.previous_states_json).unwrap();
@@ -73,7 +73,7 @@ impl LongOrganization {
 }
 
 /// The states after which the server was asked to go on. Forgets the requests.
-fn cursors(install: &mut Install, principal_type: &str, id: &str) -> Vec<usize> {
+pub(super) fn cursors(install: &mut Install, principal_type: &str, id: &str) -> Vec<usize> {
     let path = format!("/principals/{principal_type}/{id}/policy");
     let asked = std::mem::take(&mut install.server.requests);
     asked

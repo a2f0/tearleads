@@ -437,8 +437,8 @@ impl VerifiedReadStep for PolicyHistoryReadStep {
                         Some(Err(SyncError::HttpStatus(http))) if http.status == 400
                     )
                 {
-                    let mut fresh_state = HistoryWalkState::new();
-                    fresh_state.replaces_rejected_prefix = walk.state.replaces_rejected_prefix;
+                    let fresh_state =
+                        HistoryWalkState::with_base(walk.state.prefix_base.reset_to_genesis());
                     let fresh = Box::new(Walk {
                         checkpoint: walk.checkpoint,
                         state: fresh_state,

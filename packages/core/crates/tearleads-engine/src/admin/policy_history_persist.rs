@@ -331,8 +331,8 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
             node_rows: &node_rows,
             stage: stage.as_ref(),
             prefix: &prefix,
-            persisted_leaf_count: walk.persisted_leaf_count,
-            replaces_rejected_prefix: walk.replaces_rejected_prefix,
+            persisted_leaf_count: walk.prefix_base.persisted_leaves(),
+            replaces_rejected_prefix: walk.prefix_base.replaces_rejected(),
             stored_bundle: stored_bundle.as_ref(),
         },
     )?;
@@ -372,11 +372,10 @@ fn build_history_index_rows(
     scope_id: &str,
     organization_id: &str,
 ) -> Result<(Vec<PrincipalHistoryEntry>, Vec<PrincipalHistoryProofNode>), SyncError> {
-    let start = if walk.replaces_rejected_prefix {
-        0
-    } else {
-        walk.persisted_leaf_count.min(walk.leaf_entries.len())
-    };
+    let start = walk
+        .prefix_base
+        .persisted_leaves()
+        .min(walk.leaf_entries.len());
     let entry_rows: Vec<PrincipalHistoryEntry> = walk
         .leaf_entries
         .iter()

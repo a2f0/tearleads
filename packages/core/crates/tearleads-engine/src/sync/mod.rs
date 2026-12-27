@@ -370,6 +370,8 @@ mod step_policy_warmup_founders;
 mod step_policy_warmup_pages;
 #[cfg(test)]
 mod step_policy_warmup_pages_tests;
+#[cfg(test)]
+mod step_policy_warmup_resume_tests;
 mod step_policy_warmup_verify;
 mod step_projection;
 /// Monotonic projection checkpoint enforcement and security incident recording.

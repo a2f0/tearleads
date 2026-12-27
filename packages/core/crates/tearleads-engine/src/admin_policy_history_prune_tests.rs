@@ -5,12 +5,15 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin::group_commit::directory_member_identity;
 use crate::admin::policy_history::{
-    PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource,
-    load_verified_principal_history_entry,
+    PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, PrincipalHistoryFetchRequest,
+    fetch_and_verify_principal_policy_history, load_verified_principal_history_entry,
 };
+use crate::admin::policy_mutations_grants::build_set_group_container_grant_policy;
+use crate::admin::policy_mutations_ops::GroupPolicyUpdateContext;
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
 use crate::admin_policy_history_resume_security_tests::{
     build_three_version_org_chain_for, fetch_org_unpinned, wire_org_bundle,
@@ -19,12 +22,13 @@ use crate::admin_policy_history_resume_tests::{
     NOW_EPOCH_MS, count_rows, fetch_group_pinned, signer_key,
 };
 use crate::admin_policy_history_tests::{
-    ALICE, BOB, GROUP_ID, ORG_ID, SIGNED_AT, build_three_version_group_chain, chain_entry,
-    wire_state,
+    ALICE, BOB, GROUP_ID, ORG_ID, SIGNED_AT, admin_client, build_three_version_group_chain,
+    chain_entry, wire_state,
 };
-use crate::admin_policy_tests::TestIdentityKeys;
+use crate::admin_policy_tests::{TestIdentityKeys, snapshot_from_output};
+use crate::sync::SyncError;
 use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
-use crate::sync_transport_tests::json_resp;
+use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 fn wire_group_bundle(
@@ -209,6 +213,154 @@ fn resumed_walk_rewrites_all_entries_if_cache_cleared_in_flight() {
     };
     assert_eq!(sum.tree_size, 3);
     assert_eq!(count_rows(&mut db, "principal_history_entries"), 3);
+    for head in [&g1.head, &g2.head, &g3.head] {
+        let _ = load_verified_principal_history_entry(&mut db, head, None, None).unwrap();
+    }
+}
+
+fn build_forked_group_v3(
+    rng: &mut TestRng,
+    alice: &TestIdentityKeys,
+    g1: &SignedPrincipalPolicyOutput,
+) -> SignedPrincipalPolicyOutput {
+    let s1 = snapshot_from_output(g1, vec![alice.projection("admin")], Vec::new());
+    let g2_fork = build_set_group_container_grant_policy(
+        rng,
+        &alice.signer(),
+        &GroupPolicyUpdateContext {
+            current: &s1,
+            external_authority: None,
+            signed_at: SIGNED_AT,
+            container_mutations: None,
+        },
+        "ctr-fork",
+        "read",
+    )
+    .unwrap();
+    let s2_fork = snapshot_from_output(
+        &g2_fork,
+        vec![alice.projection("admin")],
+        vec![crate::admin::policy_types::PrincipalGrantEntry {
+            container_id: "ctr-fork".to_owned(),
+            access_level: "read".to_owned(),
+        }],
+    );
+    build_set_group_container_grant_policy(
+        rng,
+        &alice.signer(),
+        &GroupPolicyUpdateContext {
+            current: &s2_fork,
+            external_authority: None,
+            signed_at: SIGNED_AT,
+            container_mutations: None,
+        },
+        "ctr-fork",
+        "write",
+    )
+    .unwrap()
+}
+
+fn fetch_group_unpinned(
+    db: &mut impl StoragePort,
+    clock: &FixedClock,
+    responses: Vec<tearleads_client::ports::HttpResponse>,
+    signers: &[crate::sync::principal_sync::PrincipalPolicySignerKey],
+    now_epoch_ms: i64,
+) -> (
+    Result<crate::admin::policy_history::VerifiedPrincipalHistorySummary, SyncError>,
+    Vec<String>,
+) {
+    let mut http = ScriptedHttp::new(responses);
+    let mut client = admin_client(&mut http, clock);
+    let res = fetch_and_verify_principal_policy_history(
+        db,
+        &mut client,
+        &PrincipalHistoryFetchRequest {
+            organization_id: ORG_ID,
+            principal_type: "group",
+            principal_id: GROUP_ID,
+            pinned_state_hash: None,
+            signers,
+            external_authority: None,
+            expected_references: &[],
+            now_iso: SIGNED_AT,
+            now_epoch_ms,
+            stage_id: None,
+        },
+    );
+    drop(client);
+    (res, http.seen.into_iter().map(|r| r.url).collect())
+}
+
+#[test]
+fn unpinned_multipage_advanced_head_resumes_at_prefix_and_refuses_fork() {
+    let dir = TempTestDir::new("admin-hist-unpinned-advance");
+    let mut db = open_chacha_db(&dir, "advance.db", 80);
+    let clock = FixedClock(1_765_000_000_000);
+    let mut rng = TestRng(0xAB);
+    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
+    let bob = TestIdentityKeys::generate(&mut rng, BOB);
+    let (g1, g2, g3) = build_three_version_group_chain(&mut rng, &alice, &bob);
+    let signers = [signer_key(ALICE, &alice)];
+
+    let page_of =
+        |head: &SignedPrincipalPolicyOutput, prev: &[Value], after: u64, next: Option<u64>| {
+            json!({
+                "currentState": wire_state(head),
+                "currentProjection": head.request_json["projection"],
+                "currentGrants": head.request_json["grants"],
+                "previousStates": prev,
+                "historyPage": { "afterVersion": after, "nextAfterVersion": next },
+            })
+        };
+    let _ = fetch_group_pinned(
+        &mut db,
+        &clock,
+        vec![json_resp(200, &page_of(&g2, &[chain_entry(&g1)], 0, None))],
+        &g2.head.state_hash,
+        &signers,
+        NOW_EPOCH_MS,
+    )
+    .0
+    .unwrap();
+
+    // 1. Fork after page 1: page 1 overlaps on v1 with head at forked v3' whose
+    //    prevStateHash does NOT chain from local v2.
+    let g3_fork = build_forked_group_v3(&mut rng, &alice, &g1);
+    let (fork_res, fork_urls) = fetch_group_unpinned(
+        &mut db,
+        &clock,
+        vec![
+            json_resp(200, &page_of(&g3_fork, &[chain_entry(&g1)], 0, Some(1))),
+            json_resp(200, &page_of(&g3_fork, &[], 2, None)),
+        ],
+        &signers,
+        NOW_EPOCH_MS + 1000,
+    );
+    assert_eq!(fork_urls.len(), 2);
+    assert!(fork_urls[1].contains("afterVersion=2"));
+    assert!(matches!(
+        fork_res.unwrap_err(),
+        SyncError::Keying(ref r)
+            if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::StalePredecessor)
+    ));
+
+    // 2. Honest multi-page advance: page 1 carries [v1] with nextAfterVersion=1
+    //    and head v3 -> RequestNextPage jumps straight to afterVersion=2.
+    let (ok_res, ok_urls) = fetch_group_unpinned(
+        &mut db,
+        &clock,
+        vec![
+            json_resp(200, &page_of(&g3, &[chain_entry(&g1)], 0, Some(1))),
+            json_resp(200, &page_of(&g3, &[], 2, None)),
+        ],
+        &signers,
+        NOW_EPOCH_MS + 2000,
+    );
+    let sum = ok_res.unwrap();
+    assert_eq!(ok_urls.len(), 2);
+    assert!(ok_urls[1].contains("afterVersion=2"));
+    assert_eq!(sum.tree_size, 3);
     for head in [&g1.head, &g2.head, &g3.head] {
         let _ = load_verified_principal_history_entry(&mut db, head, None, None).unwrap();
     }

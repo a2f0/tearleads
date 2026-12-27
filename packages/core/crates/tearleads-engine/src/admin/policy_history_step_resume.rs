@@ -16,7 +16,7 @@ use super::policy_history_resume::{
 };
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use super::policy_history_walk::{
-    HistoryWalkState, VerifiedPageSlice, extract_state_hash, validate_principal_kind,
+    HistoryWalkState, PrefixBase, VerifiedPageSlice, extract_state_hash, validate_principal_kind,
 };
 use super::wire::push_query_param;
 use crate::sync::{SyncError, artifact_from_json, is_sha256_hex, validate_path_segment};
@@ -159,14 +159,14 @@ pub(super) fn plan_walk_start<S: StoragePort + ?Sized>(
             expected_references: &read.expected_references,
         },
     )?;
-    let fresh = |replaces: bool| {
-        let mut state = HistoryWalkState::new();
-        state.replaces_rejected_prefix = replaces;
-        PlannedWalkStart {
-            state,
-            after_version: 0,
-            resume_mode: WalkResumeMode::Fresh,
-        }
+    let fresh = |replaces: bool| PlannedWalkStart {
+        state: HistoryWalkState::with_base(if replaces {
+            PrefixBase::ReplaceRejected
+        } else {
+            PrefixBase::Fresh
+        }),
+        after_version: 0,
+        resume_mode: WalkResumeMode::Fresh,
     };
     let ResumeHistoryOutcome::Valid(resumed) = outcome else {
         return Ok(fresh(matches!(outcome, ResumeHistoryOutcome::Rejected)));
@@ -255,9 +255,7 @@ pub(super) fn apply_page_one_resume(
                     page.entries = page.entries.split_off(k);
                     *resume_mode = WalkResumeMode::ResumedDelta { from_version };
                 } else {
-                    let replaces = state.replaces_rejected_prefix;
-                    *state = HistoryWalkState::new();
-                    state.replaces_rejected_prefix = replaces;
+                    *state = HistoryWalkState::with_base(state.prefix_base.reset_to_genesis());
                     *after_version = 0;
                 }
             } else {

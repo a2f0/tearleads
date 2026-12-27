@@ -255,7 +255,7 @@ fn verify_delta_entries_for_bundle(
         .map(|s| s.signing_public_key.clone())
         .collect();
     let mut obligations = Obligations::new();
-    let _accepted = read_artifacts(
+    let page_result = read_artifacts(
         [
             (Some(&prev_art), "previous"),
             (Some(&auth_art), "latestAuthority"),
@@ -303,6 +303,10 @@ fn verify_delta_entries_for_bundle(
                 HistoryPageFailure::Refused(r) => r.refusal,
             })
         },
-    )??;
-    verify_obligations(&obligations)
+    )?;
+    // Settle ML-DSA-87 signature obligations BEFORE returning inner checkpoint/
+    // structural refusals, matching `verify_principal_policy_bundle_json`.
+    verify_obligations(&obligations)?;
+    let _accepted = page_result?;
+    Ok(())
 }

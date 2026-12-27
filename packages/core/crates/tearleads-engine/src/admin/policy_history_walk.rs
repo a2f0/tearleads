@@ -34,27 +34,60 @@ impl Restarts {
     };
 }
 
+/// Closed local-prefix origin for one [`HistoryWalkState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PrefixBase {
+    /// Walking from genesis with no existing damaged prefix to overwrite.
+    Fresh,
+    /// Walking from genesis to overwrite an existing damaged or legacy v1 prefix.
+    ReplaceRejected,
+    /// Resumed from a cryptographically verified local format-v2 prefix holding `leaves` entries.
+    Resumed { leaves: usize },
+}
+
+impl PrefixBase {
+    pub(super) const fn replaces_rejected(self) -> bool {
+        matches!(self, Self::ReplaceRejected)
+    }
+
+    pub(super) const fn persisted_leaves(self) -> usize {
+        match self {
+            Self::Resumed { leaves } => leaves,
+            Self::Fresh | Self::ReplaceRejected => 0,
+        }
+    }
+
+    /// Resets to a fresh walk from genesis while preserving whether a damaged
+    /// prefix row must be overwritten on commit.
+    pub(super) const fn reset_to_genesis(self) -> Self {
+        match self {
+            Self::ReplaceRejected => Self::ReplaceRejected,
+            Self::Fresh | Self::Resumed { .. } => Self::Fresh,
+        }
+    }
+}
+
 pub(super) struct HistoryWalkState {
     pub(super) previous_entry: Option<Value>,
     pub(super) latest_authority: Option<Value>,
     pub(super) index: HistoryIndex,
     pub(super) leaf_entries: Vec<(String, Value)>,
-    /// Number of leading entries in `leaf_entries` already persisted in SQLite.
-    pub(super) persisted_leaf_count: usize,
-    /// Whether an existing damaged or v1 prefix row should be overwritten on commit.
-    pub(super) replaces_rejected_prefix: bool,
+    pub(super) prefix_base: PrefixBase,
     pub(super) pages_fetched: usize,
 }
 
 impl HistoryWalkState {
     pub(super) fn new() -> Self {
+        Self::with_base(PrefixBase::Fresh)
+    }
+
+    pub(super) fn with_base(prefix_base: PrefixBase) -> Self {
         Self {
             previous_entry: None,
             latest_authority: None,
             index: HistoryIndex::default(),
             leaf_entries: Vec::new(),
-            persisted_leaf_count: 0,
-            replaces_rejected_prefix: false,
+            prefix_base,
             pages_fetched: 0,
         }
     }
@@ -62,15 +95,14 @@ impl HistoryWalkState {
     pub(super) fn resumed_from(
         resumed: super::policy_history_resume::ResumedVerifiedHistory,
     ) -> Self {
-        let persisted_leaf_count = resumed.leaf_entries.len();
+        let leaves = resumed.leaf_entries.len();
         let previous_entry = resumed.leaf_entries.last().map(|(_, entry)| entry.clone());
         Self {
             previous_entry,
             latest_authority: resumed.latest_authority,
             index: HistoryIndex::of(resumed.frontier),
             leaf_entries: resumed.leaf_entries,
-            persisted_leaf_count,
-            replaces_rejected_prefix: false,
+            prefix_base: PrefixBase::Resumed { leaves },
             pages_fetched: 0,
         }
     }

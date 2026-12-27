@@ -26,6 +26,10 @@ use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
+/// Upper bound on cached prefix versions eligible for local expansion, so a
+/// crafted row cannot cause excessive pre-allocation before node verification.
+const MAX_RESUMABLE_HISTORY_VERSIONS: u64 = 100_000;
+
 /// Cryptographically verified local history prefix ready for incremental
 /// continuation from `after_version = version`.
 #[derive(Debug, Clone)]
@@ -82,7 +86,8 @@ pub(crate) fn try_resume_verified_history<S: StoragePort + ?Sized>(
     let Some(progress) = parse_history_prefix_progress_v2(&prefix.progress) else {
         return Ok(ResumeHistoryOutcome::Rejected);
     };
-    if u64::try_from(prefix.version).ok() != Some(progress.version)
+    if progress.version > MAX_RESUMABLE_HISTORY_VERSIONS
+        || u64::try_from(prefix.version).ok() != Some(progress.version)
         || prefix.root_hash.as_deref() != Some(progress.root_hash.as_str())
     {
         return Ok(ResumeHistoryOutcome::Rejected);
