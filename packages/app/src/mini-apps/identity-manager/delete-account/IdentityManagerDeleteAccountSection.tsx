@@ -1,0 +1,172 @@
+import type { PropsWithChildren } from "react";
+import {
+  MiniAppButton,
+  MiniAppSection,
+  MiniAppSectionHeading,
+  MiniAppStatus,
+  MiniAppToolbar,
+} from "../../../components/mini-app/MiniAppLayout";
+import type { useIdentityManager } from "../IdentityManagerController";
+import { IdentityManagerSignInGate } from "../panels/IdentityManagerSignInGate";
+import "./DeleteAccount.css";
+import { DeleteAccountConfirmationDialog } from "./DeleteAccountConfirmationDialog";
+import { DeleteAccountReadyView } from "./DeleteAccountReadyView";
+import {
+  DeleteAccountLocalCleanupFailedView,
+  DeleteAccountReceiptView,
+} from "./DeleteAccountReceiptView";
+import type { DeleteAccountFlow } from "./useDeleteAccountFlow";
+
+const TITLE = "Delete Account";
+
+function DeleteAccountSectionFrame({ children }: PropsWithChildren) {
+  return (
+    <MiniAppSection>
+      <MiniAppSectionHeading>
+        <h2>{TITLE}</h2>
+      </MiniAppSectionHeading>
+      {children}
+    </MiniAppSection>
+  );
+}
+
+function DeleteAccountReadyOrDeletingBody({
+  flow,
+}: {
+  readonly flow: DeleteAccountFlow;
+}) {
+  const { state } = flow;
+  if (state.status !== "ready" && state.status !== "deleting") {
+    return null;
+  }
+  const confirmationOpen =
+    state.status === "deleting" || state.confirmationOpen;
+  const inlineError =
+    state.status === "ready" && !state.confirmationOpen
+      ? state.actionError
+      : null;
+  const dialogError =
+    state.status === "ready" && state.confirmationOpen
+      ? state.actionError
+      : null;
+
+  return (
+    <>
+      <DeleteAccountReadyView
+        acknowledgedNativeSubscription={state.acknowledgedNativeSubscription}
+        actionError={inlineError}
+        deletionStatus={state.deletionStatus}
+        managementError={flow.managementError}
+        managementUrl={flow.managementUrl}
+        onOpenConfirmation={flow.openConfirmation}
+        onOpenManageSubscription={flow.openManageSubscription}
+        onRefresh={() => void flow.refreshStatus()}
+        onToggleNativeAcknowledgement={flow.setNativeAcknowledgement}
+      />
+      <DeleteAccountConfirmationDialog
+        acknowledgeActiveNativeSubscription={
+          state.acknowledgedNativeSubscription
+        }
+        busy={state.status === "deleting"}
+        error={dialogError}
+        isOpen={confirmationOpen}
+        onCancel={flow.closeConfirmation}
+        onConfirm={(input) => void flow.confirmDelete(input)}
+        requiresTwoFactor={state.deletionStatus.requiresTwoFactor}
+        willCancelStripeSubscription={
+          state.deletionStatus.personalBilling.canCancelDirectly
+        }
+      />
+    </>
+  );
+}
+
+export function IdentityManagerDeleteAccountSection({
+  flow,
+  model,
+}: {
+  readonly flow: DeleteAccountFlow;
+  readonly model: ReturnType<typeof useIdentityManager>;
+}) {
+  const { state } = flow;
+  switch (state.status) {
+    case "deleted":
+      return (
+        <DeleteAccountSectionFrame>
+          <DeleteAccountReceiptView
+            onDismissToGeneral={flow.dismissToGeneral}
+            onStartFresh={flow.startFresh}
+            result={state.result}
+            warnings={state.warnings}
+            wasLastIdentity={state.wasLastIdentity}
+          />
+        </DeleteAccountSectionFrame>
+      );
+    case "local-cleanup-failed":
+      return (
+        <DeleteAccountSectionFrame>
+          <DeleteAccountLocalCleanupFailedView
+            message={state.message}
+            onRetry={flow.retryLocalCleanup}
+          />
+        </DeleteAccountSectionFrame>
+      );
+    case "cleaning-local":
+      return (
+        <DeleteAccountSectionFrame>
+          <MiniAppStatus busy>
+            Account deleted on the server. Removing local keys and data from
+            this device...
+          </MiniAppStatus>
+        </DeleteAccountSectionFrame>
+      );
+    case "signed-out":
+      if (!model.canManageSessions) {
+        return (
+          <IdentityManagerSignInGate
+            message="Log in with your identity or recovery key to review and permanently delete your account."
+            model={model}
+            title={TITLE}
+          />
+        );
+      }
+      return (
+        <DeleteAccountSectionFrame>
+          <MiniAppStatus busy>
+            Loading account deletion details...
+          </MiniAppStatus>
+        </DeleteAccountSectionFrame>
+      );
+    case "loading-status":
+      return (
+        <DeleteAccountSectionFrame>
+          <MiniAppStatus busy>
+            Loading account deletion details...
+          </MiniAppStatus>
+        </DeleteAccountSectionFrame>
+      );
+    case "load-error":
+      return (
+        <DeleteAccountSectionFrame>
+          <MiniAppStatus role="alert" tone="error">
+            {state.message}
+          </MiniAppStatus>
+          <MiniAppToolbar wrap>
+            <MiniAppButton
+              onClick={() => void flow.refreshStatus()}
+              type="button"
+            >
+              Try again
+            </MiniAppButton>
+          </MiniAppToolbar>
+        </DeleteAccountSectionFrame>
+      );
+    case "ready":
+    case "deleting":
+      return (
+        <DeleteAccountSectionFrame>
+          <DeleteAccountReadyOrDeletingBody flow={flow} />
+        </DeleteAccountSectionFrame>
+      );
+  }
+}

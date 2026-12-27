@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { legalContactDetails } from "@tearleads/ui/legal";
 import { LEGAL_DOCUMENT_URLS } from "@tearleads/validators/legalTerms";
 import { MiniAppRouteSegmentsProvider } from "@tearleads/windowing";
@@ -7,6 +7,7 @@ import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { TELEMETRY_CONSENT_STORAGE_KEY } from "../../host/telemetryConsent";
 import { LEGAL_TERMS_EFFECTIVE_DATE } from "../../identity/accountBootstrapPhase";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
+import * as MiniAppBus from "../shared/bus/bus";
 import { SettingsApp } from "./SettingsApp";
 
 afterEach(() => {
@@ -115,4 +116,36 @@ test("General settings exposes persistent Legal & Support links", () => {
   expect(group.textContent).toContain(
     `Terms effective ${LEGAL_TERMS_EFFECTIVE_DATE}`,
   );
+  // Outside a MiniAppBusProvider, the Account section stays omitted cleanly.
+  expect(view.queryByRole("button", { name: "Delete account" })).toBeNull();
+});
+
+test("General settings opens Identity Manager Delete Account when inside a mini-app bus", () => {
+  const opened: unknown[] = [];
+  const busSpy = spyOn(
+    MiniAppBus,
+    "useOptionalMiniAppBusActions",
+  ).mockReturnValue({
+    openMiniApp: (request) => {
+      opened.push(request);
+    },
+    sendMiniAppMessage: () => {},
+  });
+
+  try {
+    const { view } = renderSettings();
+    const accountGroup = view.getByRole("group", { name: "Account" });
+    const deleteButton = view.getByRole("button", { name: "Delete account" });
+    expect(accountGroup.contains(deleteButton)).toBe(true);
+
+    fireEvent.click(deleteButton);
+    expect(opened).toEqual([
+      {
+        appId: "identity-manager",
+        pathSegments: ["delete-account"],
+      },
+    ]);
+  } finally {
+    busSpy.mockRestore();
+  }
 });

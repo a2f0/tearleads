@@ -46,6 +46,7 @@ function footerGroups(appUrl: string): readonly FooterGroup[] {
       heading: "Account and legal",
       links: [
         { href: "/manage-subscription/", label: "Manage subscription" },
+        { href: "/delete-account/", label: "Delete account" },
         { href: "/privacy-policy/", label: "Privacy Policy" },
         { href: "/terms-of-service/", label: "Terms of Service" },
       ],

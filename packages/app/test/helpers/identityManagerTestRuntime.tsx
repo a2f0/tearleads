@@ -1,5 +1,6 @@
 import type { Tearleads } from "@tearleads/client-sdk";
-import { cleanup } from "@testing-library/react";
+import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
+import { act, cleanup } from "@testing-library/react";
 import { type PropsWithChildren, useEffect } from "react";
 import {
   APP_HOST_PROFILES,
@@ -95,6 +96,32 @@ export function IdentityManagerTestRuntime({
       </AppRuntimeProvider>
     </DeveloperModeProvider>
   );
+}
+
+export async function seedAuthenticatedIdentity(
+  tearleads: Tearleads,
+  overrides: {
+    readonly authToken?: string;
+    readonly containerId?: string;
+    readonly organizationId?: string;
+    readonly signingFingerprint?: string;
+    readonly userId?: string;
+  } = {},
+): Promise<void> {
+  await act(async () => {
+    await tearleads.identity.setKeyPairs({
+      encapsulationKeyPair: null,
+      signingFingerprint: overrides.signingFingerprint ?? "a".repeat(64),
+      signingKeyPair: generateSigningSeedAndKeyPair(),
+    });
+    tearleads.session.setContext({
+      authToken: overrides.authToken ?? "test-auth-token",
+      containerId: overrides.containerId ?? "container-1",
+      isAuthenticated: true,
+      organizationId: overrides.organizationId ?? "org-personal-1",
+      userId: overrides.userId ?? "user-1",
+    });
+  });
 }
 
 export async function cleanupIdentityManagerTestEnvironment(): Promise<void> {

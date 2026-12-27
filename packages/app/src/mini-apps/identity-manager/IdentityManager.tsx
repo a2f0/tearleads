@@ -1,5 +1,5 @@
 import { useCompactRoutedMode } from "@tearleads/windowing";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AccountBootstrapProgressPanel } from "../../components/identity/AccountBootstrapProgressPanel";
 import { RecoveryKeyBackupConfirmation } from "../../components/identity/recovery-key/RecoveryKeyBackupConfirmation";
 import {
@@ -11,6 +11,11 @@ import { LogoutConfirmationDialog } from "../../components/shared/LogoutConfirma
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
 import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
 import "./IdentityManager.css";
+import { IdentityManagerDeleteAccountSection } from "./delete-account/IdentityManagerDeleteAccountSection";
+import {
+  type DeleteAccountFlow,
+  useDeleteAccountFlow,
+} from "./delete-account/useDeleteAccountFlow";
 import { IdentityManagerDevicesSection } from "./devices/IdentityManagerDevicesSection";
 import { useIdentityManager } from "./IdentityManagerController";
 import { useIdentityManagerSidebarPanel } from "./IdentityManagerSidebar";
@@ -62,10 +67,12 @@ function ActiveSessionsSection({
 }
 
 function IdentityManagerSectionContent({
+  deleteAccount,
   model,
   onOpenSessionDetail,
   view,
 }: {
+  deleteAccount: DeleteAccountFlow;
   model: IdentityManagerModel;
   onOpenSessionDetail: (sessionId: string) => void;
   view: Exclude<IdentityManagerView, "menu">;
@@ -99,6 +106,12 @@ function IdentityManagerSectionContent({
     return <IdentityManagerLocalDataSection />;
   }
 
+  if (view === "delete-account") {
+    return (
+      <IdentityManagerDeleteAccountSection flow={deleteAccount} model={model} />
+    );
+  }
+
   if (view === "active-sessions") {
     return (
       <ActiveSessionsSection
@@ -111,16 +124,53 @@ function IdentityManagerSectionContent({
   return <IdentityManagerGeneralSection model={model} />;
 }
 
-function IdentityManagerLayout(model: IdentityManagerModel) {
+function IdentityManagerDialogs({
+  model,
+}: {
+  readonly model: IdentityManagerModel;
+}) {
   const {
-    canManageSessions,
     identityMutations,
-    identitySwitcher,
     isDestroyKeyPackageDialogOpen,
     logoutBusy,
     logoutDialog,
     logoutWipesLocalData,
     onConfirmLogout,
+  } = model;
+
+  return (
+    <>
+      {isDestroyKeyPackageDialogOpen && (
+        <DestroyKeyPackageConfirmationDialog
+          busy={identityMutations.destroying}
+          error={identityMutations.destroyError}
+          isOpen={isDestroyKeyPackageDialogOpen}
+          onCancel={identityMutations.closeDestroyKeyPackageDialog}
+          onConfirm={identityMutations.confirmDestroyKeyPackage}
+        />
+      )}
+      {logoutDialog.isOpen && (
+        // Mount only while open so the dialog's keep-local-data checkbox resets
+        // to its safe default (checked) on every open — a cancelled "wipe"
+        // choice must not silently persist into the next logout.
+        <LogoutConfirmationDialog
+          alwaysWipesLocalData={logoutWipesLocalData}
+          busy={logoutBusy}
+          isOpen={logoutDialog.isOpen}
+          onCancel={logoutDialog.closeLogoutDialog}
+          onConfirm={onConfirmLogout}
+        />
+      )}
+    </>
+  );
+}
+
+function IdentityManagerLayout(model: IdentityManagerModel) {
+  const {
+    canManageSessions,
+    identityMutations,
+    identitySwitcher,
+    logoutDialog,
     sessionList,
     sessionMutations,
   } = model;
@@ -148,9 +198,25 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
     }
   }, [canManageSessions, hasSelectedSession, selectedSessionId, view]);
 
+  const clearSessions = useCallback(
+    () => sessionList.setSessions([]),
+    [sessionList.setSessions],
+  );
+  const dismissDeleteAccountToGeneral = useCallback(
+    () => route.setView("general"),
+    [route.setView],
+  );
+  const deleteAccount = useDeleteAccountFlow({
+    canManageSessions,
+    clearSessions,
+    isActiveView: view === "delete-account",
+    onDismissToGeneral: dismissDeleteAccountToGeneral,
+  });
+
   useIdentityManagerSidebarPanel({ setView: route.setView, view });
   useIdentityManagerLogoutAction({
     disabled:
+      deleteAccount.busy ||
       model.identity.identityTransitionInFlight ||
       identityMutations.identityBusy !== null ||
       sessionMutations.mutatingSessionId !== null,
@@ -160,7 +226,13 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
 
   return (
     <MiniAppRoot className="identity-manager">
-      <IdentitySwitcher switcher={identitySwitcher} />
+      <IdentitySwitcher
+        switcher={
+          deleteAccount.busy
+            ? { ...identitySwitcher, busy: true }
+            : identitySwitcher
+        }
+      />
       <div className="identity-manager-main">
         {model.logoutNotice && (
           <MiniAppStatus role="alert" tone="error">
@@ -178,33 +250,14 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
           <IdentityManagerMenu setView={route.setView} />
         ) : (
           <IdentityManagerSectionContent
+            deleteAccount={deleteAccount}
             model={model}
             onOpenSessionDetail={setSelectedSessionId}
             view={view}
           />
         )}
       </div>
-      {isDestroyKeyPackageDialogOpen && (
-        <DestroyKeyPackageConfirmationDialog
-          busy={identityMutations.destroying}
-          error={identityMutations.destroyError}
-          isOpen={isDestroyKeyPackageDialogOpen}
-          onCancel={identityMutations.closeDestroyKeyPackageDialog}
-          onConfirm={identityMutations.confirmDestroyKeyPackage}
-        />
-      )}
-      {logoutDialog.isOpen && (
-        // Mount only while open so the dialog's keep-local-data checkbox resets
-        // to its safe default (checked) on every open — a cancelled "wipe"
-        // choice must not silently persist into the next logout.
-        <LogoutConfirmationDialog
-          alwaysWipesLocalData={logoutWipesLocalData}
-          busy={logoutBusy}
-          isOpen={logoutDialog.isOpen}
-          onCancel={logoutDialog.closeLogoutDialog}
-          onConfirm={onConfirmLogout}
-        />
-      )}
+      <IdentityManagerDialogs model={model} />
     </MiniAppRoot>
   );
 }

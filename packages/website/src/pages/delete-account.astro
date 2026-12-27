@@ -1,0 +1,149 @@
+---
+import PageHeader from "../components/PageHeader.astro";
+import { appUrl } from "../config";
+import Layout from "../layouts/Layout.astro";
+import { legalDetails } from "../legal";
+import "../styles/install.css";
+
+const supportEmail =
+  import.meta.env.PUBLIC_SUPPORT_EMAIL_ENABLED === "true"
+    ? "support@tearleads.com"
+    : legalDetails.email;
+const deleteAccountAppUrl = `${appUrl}/app/identity-manager/delete-account`;
+const appHost = new URL(appUrl).host;
+---
+
+<Layout
+  title="Delete account | Tearleads"
+  description="Permanently delete your Tearleads account, personal organization data, sessions, and local keys from the app or on the web."
+>
+  <div class="site-page site-page--narrow install-page">
+    <PageHeader
+      title="Delete your Tearleads account"
+      lede="Permanently delete your Tearleads account directly inside the app or through the web app. Deletion requires authenticating with your identity or recovery key."
+    >
+      <nav slot="before" class="site-breadcrumb" aria-label="Breadcrumb">
+        <ol role="list">
+          <li><a href="/">Home</a></li>
+          <li><a href="/privacy-policy/">Privacy Policy</a></li>
+          <li aria-current="page">Delete account</li>
+        </ol>
+      </nav>
+      <div class="account-portal">
+        <div class="site-actions">
+          <a
+            class="site-button site-button--primary"
+            href={deleteAccountAppUrl}
+          >
+            Open Tearleads to delete account
+          </a>
+        </div>
+        <p class="site-meta">{appHost}/app/identity-manager/delete-account</p>
+      </div>
+    </PageHeader>
+
+    <section
+      class="account-section"
+      id="how-to-delete"
+      aria-labelledby="how-to-delete-title"
+    >
+      <h2 id="how-to-delete-title">How to delete your account</h2>
+      <ol class="site-steps install-steps">
+        <li>
+          <p class="site-step-title">Sign in with your identity</p>
+          <p>
+            Open Tearleads using the button above (or in the iOS, Android, or
+            desktop app). If you are on a new browser or device, restore your
+            identity with your recovery key and log in.
+          </p>
+        </li>
+        <li>
+          <p class="site-step-title">Open Delete Account</p>
+          <p>
+            Go to <strong>Identity Manager → Delete Account</strong> (or{" "}
+            <strong>Settings → Account → Delete account</strong>).
+          </p>
+        </li>
+        <li>
+          <p class="site-step-title">Review blockers and confirm</p>
+          <p>
+            If you are the sole administrator of a shared organization with
+            other active members or active billing, transfer administration or
+            remove other members in Org Manager first. Enter your two-factor
+            code if enabled, acknowledge any active App Store or Google Play
+            subscription notice, and type the confirmation phrase to permanently
+            delete your account.
+          </p>
+        </li>
+      </ol>
+    </section>
+
+    <section
+      class="account-section"
+      id="what-is-deleted"
+      aria-labelledby="what-is-deleted-title"
+    >
+      <h2 id="what-is-deleted-title">What is deleted and what is retained</h2>
+      <ul class="account-list" role="list">
+        <li>
+          <strong>Deleted immediately:</strong> your personal organization’s
+          synced folders, documents, and encrypted files; active server
+          sessions; two-factor authentication secrets and recovery codes;
+          encrypted device key envelopes; and the local keys, database, and
+          stored files for that identity on the device where you confirm
+          deletion.
+        </li>
+        <li>
+          <strong>Shared organizations:</strong> your membership is removed from
+          shared organizations you can leave. Any unbilled shared organization
+          where you are the sole remaining member is purged.
+        </li>
+        <li>
+          <strong>Retained for integrity and legal compliance:</strong> a
+          deleted-account tombstone and public signing key fingerprints remain
+          so shared organizations can continue verifying historical signatures
+          and your fingerprint cannot be reused. A platform deletion audit
+          record and any billing or financial records required by law also
+          remain.
+        </li>
+        <li>
+          <strong>Storage cleanup grace period:</strong> purged encrypted blobs
+          are physically removed from object storage after the normal retention
+          grace period.
+        </li>
+      </ul>
+      <a class="site-link account-terms" href="/privacy-policy/#retention">
+        Retention and deletion policy<span aria-hidden="true"> →</span>
+      </a>
+    </section>
+
+    <section
+      class="account-section"
+      id="subscriptions"
+      aria-labelledby="subscriptions-title"
+    >
+      <h2 id="subscriptions-title">Subscriptions and support</h2>
+      <ul class="account-list" role="list">
+        <li>
+          <strong>Web subscriptions (Stripe):</strong> active web subscriptions
+          owned by your account are automatically scheduled to cancel at the end
+          of the current billing period before deletion completes. You can also{" "}
+          <a href="/manage-subscription/">manage a web subscription</a>{" "}
+          separately.
+        </li>
+        <li>
+          <strong>App Store and Google Play subscriptions:</strong> store
+          subscriptions are billed by Apple or Google. Deleting your Tearleads
+          account does not cancel store billing—cancel in your App Store or
+          Google Play subscription settings to stop renewals.
+        </li>
+        <li>
+          <strong>Need help?</strong> If you no longer have access to your keys
+          or have questions about a deletion request, email{" "}
+          <a href={`mailto:${supportEmail}`}>{supportEmail}</a>. We will never
+          ask you to send your private keys or recovery phrase.
+        </li>
+      </ul>
+    </section>
+  </div>
+</Layout>

@@ -6,7 +6,8 @@ export type IdentityManagerView =
   | "two-factor"
   | "devices"
   | "active-sessions"
-  | "local-data";
+  | "local-data"
+  | "delete-account";
 
 export function parseIdentityManagerRouteSegments(
   pathSegments: ReadonlyArray<string>,
@@ -20,7 +21,8 @@ export function parseIdentityManagerRouteSegments(
     view === "two-factor" ||
     view === "devices" ||
     view === "active-sessions" ||
-    view === "local-data"
+    view === "local-data" ||
+    view === "delete-account"
   ) {
     return view;
   }

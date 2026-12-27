@@ -124,6 +124,14 @@ export function useMiniAppBusActions() {
   return context;
 }
 
+/**
+ * Like `useMiniAppBusActions`, but returns `null` when rendered outside a
+ * `MiniAppBusProvider` (for example in isolated unit tests).
+ */
+export function useOptionalMiniAppBusActions(): MiniAppBusActions | null {
+  return useContext(MiniAppBusActionsContext);
+}
+
 function usePendingMiniAppMessages(
   store: MiniAppBusStore | null,
   appId: MiniAppId,

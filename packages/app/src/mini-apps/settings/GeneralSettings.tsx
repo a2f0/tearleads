@@ -4,6 +4,7 @@ import {
 } from "@tearleads/windowing";
 import { TelemetryConsentSwitch } from "../../components/shared/TelemetryConsentSwitch";
 import { useLayoutChoice } from "../../navigation/useLayoutChoice";
+import { AccountSettings } from "./AccountSettings";
 import { IconPackSettings } from "./IconPackSettings";
 import { LegalSupportSettings } from "./LegalSupportSettings";
 import { StartScreenSettings } from "./StartScreenSettings";
@@ -25,6 +26,7 @@ export function GeneralSettings() {
       )}
       <StartScreenSettings />
       <IconPackSettings />
+      <AccountSettings />
       <LegalSupportSettings />
     </>
   );
