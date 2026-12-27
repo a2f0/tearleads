@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
@@ -65,6 +66,7 @@ pub(crate) struct CliSyncSession {
     pub(crate) own_latest_encryption_secret_key: Option<Zeroizing<Vec<u8>>>,
     pub(crate) principal_policy_snapshots:
         BTreeMap<(String, String), CurrentPrincipalPolicySnapshot>,
+    pub(crate) verified_policy_bundles: BTreeMap<(String, String), Value>,
     refreshed_user_chains: BTreeSet<(String, String)>,
     pub(crate) recovered_kek_history_containers: BTreeSet<String>,
 }
@@ -101,6 +103,7 @@ impl CliSyncSession {
             own_epoch1_encryption_secret_key: None,
             own_latest_encryption_secret_key: None,
             principal_policy_snapshots: BTreeMap::new(),
+            verified_policy_bundles: BTreeMap::new(),
             refreshed_user_chains: BTreeSet::new(),
             recovered_kek_history_containers: BTreeSet::new(),
         }
@@ -220,6 +223,7 @@ impl CliSyncSession {
             own_epoch1_encryption_secret_key,
             own_latest_encryption_secret_key,
             principal_policy_snapshots: BTreeMap::new(),
+            verified_policy_bundles: BTreeMap::new(),
             refreshed_user_chains: BTreeSet::new(),
             recovered_kek_history_containers: BTreeSet::new(),
         })

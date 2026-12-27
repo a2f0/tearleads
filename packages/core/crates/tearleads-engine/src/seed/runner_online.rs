@@ -23,7 +23,8 @@ use super::container_metadata::{
 };
 use super::documents::{continuity_documents, continuity_folders};
 use super::roster::{MemberRegistrar, RosterProvisioningContext, RosterSeedReport};
-use super::roster_rematerialize::pin_roster_group_owners;
+use super::roster_admins::merge_user_targets;
+use super::roster_rematerialize::{merge_group_policies_for_ctx, pin_roster_group_owners};
 use super::runner_online_folders::seed_folders_online;
 use super::runner_online_owner::seed_owner_contact_online;
 use super::runner_online_steps::{
@@ -108,8 +109,10 @@ pub struct SeedContinuityOnlineReport {
     pub folder_files_seeded: usize,
     /// Folder calendars seeded (excluding skipped/left-alone subtrees).
     pub folder_calendars_seeded: usize,
-    /// Group grants created via `share_container`.
+    /// Group grants created via `share_container` / group policy commit.
     pub grants_created: usize,
+    /// Direct individual-user grants created via `share_container`.
+    pub user_grants_created: usize,
     /// Optional roster provisioning report when `--roster` was enabled.
     pub roster: Option<RosterSeedReport>,
 }
@@ -169,6 +172,8 @@ where
 
     let mut group_policies_by_name: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> =
         tearleads_core::canonical::StringMap::new();
+    let mut merged_group_policies = input.mutation_ctx.group_policies.clone();
+    let mut merged_user_targets = input.mutation_ctx.user_targets.clone();
     let roster_report = if let Some((admin_client, registrar, roster_ctx)) = roster_opt.as_mut() {
         let r = seed_roster_online(
             storage,
@@ -183,15 +188,24 @@ where
             &assets,
             roster_ctx,
             &mut input,
+            &mut merged_group_policies,
             &timestamp_iso,
             on_progress,
         )?;
         pin_roster_group_owners(storage, roster_ctx)?;
         group_policies_by_name = r.group_policies_by_name.clone();
+        merged_group_policies = merge_group_policies_for_ctx(&merged_group_policies, roster_ctx);
+        merged_user_targets = merge_user_targets(
+            input.mutation_ctx.user_targets,
+            &roster_ctx.known_member_targets,
+        )?;
         Some(r)
     } else {
         None
     };
+
+    let mut effective_input =
+        rebind_online_input(input, &merged_group_policies, &merged_user_targets);
 
     on_progress("seed Contacts container");
     let contacts_container_id = ensure_contacts_container_online(
@@ -200,7 +214,7 @@ where
         crypto,
         rng,
         held_citations,
-        &mut input,
+        &mut effective_input,
     )?;
 
     let mut report = SeedContinuityOnlineReport {
@@ -223,13 +237,43 @@ where
         &reference_date,
         &mut group_policies_by_name,
         roster_opt.as_mut(),
-        &mut input,
+        &mut effective_input,
         &timestamp_iso,
         &mut report,
         on_progress,
     )?;
 
     Ok(report)
+}
+
+fn rebind_online_input<'a>(
+    input: SeedContinuityOnlineInput<'a>,
+    group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
+    user_targets: &'a StringMap<crate::sync::mutations::UserEncryptionTarget>,
+) -> SeedContinuityOnlineInput<'a> {
+    SeedContinuityOnlineInput {
+        organization_id: input.organization_id,
+        root_id: input.root_id,
+        root_projection: input.root_projection,
+        signing_private_key: input.signing_private_key,
+        epoch1_user_encryption_secret_key: input.epoch1_user_encryption_secret_key,
+        mutation_ctx: ContainerMutationContext {
+            author: input.mutation_ctx.author,
+            caller_keys: input.mutation_ctx.caller_keys,
+            user_targets,
+            user_chain_histories: input.mutation_ctx.user_chain_histories,
+            group_policies,
+            unread_groups: input.mutation_ctx.unread_groups,
+            signer_public_keys: input.mutation_ctx.signer_public_keys,
+            now_iso: input.mutation_ctx.now_iso,
+        },
+        container_projections: input.container_projections,
+        known_keks: input.known_keks,
+        existing_grants: input.existing_grants,
+        reference_date: input.reference_date,
+        owner_self_contact_local_id: input.owner_self_contact_local_id,
+        owner_encapsulation_public_key_b64: input.owner_encapsulation_public_key_b64,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

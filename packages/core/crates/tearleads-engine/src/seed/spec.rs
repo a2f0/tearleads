@@ -1,4 +1,4 @@
-//! Continuity schema v9 dataset types, manifest verification, and
+//! Continuity schema v10 dataset types, manifest verification, and
 //! target-neutral [`SeedAssetSource`] trait (no `std::fs` dependency so both
 //! `wasm32` browsers and native CLI hosts share one asset loader).
 
@@ -10,7 +10,7 @@ use super::ordered_json::{OrderedFields, OrderedJson};
 pub use super::spec_load::{load_continuity_assets, parse_seed_spec_json, verify_and_read_asset};
 
 /// Supported Continuity seed specification schema version.
-pub const CONTINUITY_SCHEMA_VERSION: u32 = 9;
+pub const CONTINUITY_SCHEMA_VERSION: u32 = 10;
 
 /// Target-neutral byte reader for Continuity genesis assets (`manifest.json`,
 /// `tearleads/seed.json`, `tearleads/expectations.json`, and fixture files).
@@ -90,7 +90,7 @@ pub struct SeedManifestEntry {
 /// Verified Continuity assets returned by [`load_continuity_assets`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedContinuityAssets {
-    /// Parsed and validated schema-v9 seed specification.
+    /// Parsed and validated schema-v10 seed specification.
     pub spec: SeedSpec,
     /// Verified manifest entries used to validate subsequent attachment reads.
     pub manifest_entries: Vec<SeedManifestEntry>,
@@ -259,13 +259,36 @@ impl SeedFolderAccess {
     }
 }
 
-/// Explicit group grant declared on a folder.
+/// Subject targeted by an explicit folder grant (group name or user contact ID).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeedFolderGrantSubject {
+    /// Organization group name from `spec.groups`.
+    Group(String),
+    /// Individual roster contact ID from `spec.contacts`.
+    User(String),
+}
+
+/// Explicit group or individual-user grant declared on a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeedFolderGrant {
-    /// Group name from `spec.groups`.
-    pub group: String,
+    /// Target group name or individual user contact ID.
+    pub subject: SeedFolderGrantSubject,
     /// Granted access level.
     pub access: SeedFolderAccess,
+    /// Optional co-admin contact ID (in `spec.admins`) provisioning this grant.
+    pub granted_by: Option<String>,
+}
+
+impl SeedFolderGrant {
+    /// Constructs a group folder grant provisioned by the organization owner.
+    #[must_use]
+    pub fn group(name: impl Into<String>, access: SeedFolderAccess) -> Self {
+        Self {
+            subject: SeedFolderGrantSubject::Group(name.into()),
+            access,
+            granted_by: None,
+        }
+    }
 }
 
 /// Relative date specification for seeded calendar events (`SeedCalendarDateSpec`).
@@ -411,10 +434,10 @@ pub struct SeedExternalShare {
     pub folders: Vec<SeedExternalShareFolder>,
 }
 
-/// Top-level Continuity schema-v9 seed specification (`SeedSpec`).
+/// Top-level Continuity schema-v10 seed specification (`SeedSpec`).
 #[derive(Clone, PartialEq)]
 pub struct SeedSpec {
-    /// Must be `9`.
+    /// Must be `10`.
     pub schema_version: u32,
     /// Identity BIP-39 seed phrase for the seeded account (zeroized on drop).
     pub identity_seed_phrase: Zeroizing<String>,
@@ -430,6 +453,8 @@ pub struct SeedSpec {
     pub files: Vec<SeedFile>,
     /// Organization groups provisioned when `--roster` is requested.
     pub groups: Vec<SeedGroup>,
+    /// Contact IDs promoted to organization co-admins alongside the owner (`--roster`).
+    pub admins: Vec<String>,
     /// Top-level folders created under the personal root.
     pub folders: Vec<SeedFolder>,
     /// Optional soft-deleted items placed in Trash.
@@ -449,6 +474,7 @@ impl std::fmt::Debug for SeedSpec {
             .field("notes", &self.notes)
             .field("files", &self.files)
             .field("groups", &self.groups)
+            .field("admins", &self.admins)
             .field("folders", &self.folders)
             .field("trash", &self.trash)
             .field("external_shares", &self.external_shares)

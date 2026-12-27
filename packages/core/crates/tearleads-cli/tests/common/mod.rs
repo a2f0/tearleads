@@ -21,7 +21,7 @@ pub(crate) fn write_live_seed_dataset(dir: &Path, seed_phrase: &str) {
     fs::write(dir.join("tearleads/avatar-bob.png"), TINY_PNG).expect("write avatar");
 
     let seed = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": seed_phrase,
         "organizationName": "Live Seed Household",
         "owner": {
@@ -47,6 +47,28 @@ pub(crate) fn write_live_seed_dataset(dir: &Path, seed_phrase: &str) {
                     "firstName": "Bob",
                     "lastName": "Builder"
                 }
+            },
+            {
+                "id": "dan-admin",
+                "avatar": {
+                    "file": "avatar-bob.png",
+                    "mimeType": "image/png"
+                },
+                "fields": {
+                    "firstName": "Dan",
+                    "lastName": "Admin"
+                }
+            },
+            {
+                "id": "carol-carpenter",
+                "avatar": {
+                    "file": "avatar-bob.png",
+                    "mimeType": "image/png"
+                },
+                "fields": {
+                    "firstName": "Carol",
+                    "lastName": "Carpenter"
+                }
             }
         ],
         "files": [
@@ -60,9 +82,10 @@ pub(crate) fn write_live_seed_dataset(dir: &Path, seed_phrase: &str) {
         "groups": [
             {
                 "name": "Family",
-                "members": ["bob-builder"]
+                "members": ["bob-builder", "dan-admin"]
             }
         ],
+        "admins": ["dan-admin"],
         "folders": [
             {
                 "name": "Family",
@@ -131,10 +154,50 @@ pub(crate) fn write_live_seed_dataset(dir: &Path, seed_phrase: &str) {
                 "grants": [
                     {
                         "group": "Family",
-                        "access": "write"
+                        "access": "write",
+                        "grantedBy": "dan-admin"
                     }
                 ],
                 "notes": [],
+                "files": []
+            },
+            {
+                "name": "Porch Workshop",
+                "icon": "theme:wrench",
+                "grants": [
+                    {
+                        "user": "carol-carpenter",
+                        "access": "write",
+                        "grantedBy": "dan-admin"
+                    }
+                ],
+                "notes": [
+                    {
+                        "text": "Porch millwork\n- Owner started cut list",
+                        "additions": [
+                            {
+                                "author": "carol-carpenter",
+                                "text": "- Carol added cedar rail dimensions"
+                            }
+                        ]
+                    }
+                ],
+                "files": []
+            },
+            {
+                "name": "Gravel Routes",
+                "icon": "theme:push-pin",
+                "grants": [
+                    {
+                        "user": "bob-builder",
+                        "access": "read"
+                    }
+                ],
+                "notes": [
+                    {
+                        "text": "Saturday loop\nRead-only direct user share."
+                    }
+                ],
                 "files": []
             }
         ],

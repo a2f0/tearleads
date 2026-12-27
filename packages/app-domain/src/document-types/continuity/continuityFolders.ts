@@ -12,7 +12,7 @@ import {
 import type {
   SeedFileAddition,
   SeedFolder,
-  SeedFolderAccess,
+  SeedFolderGrant,
   SeedNoteAddition,
   SeedSpec,
 } from "./seedTypes";
@@ -45,10 +45,7 @@ export interface ContinuityFolder {
   readonly name: string;
   readonly icon?: string | undefined;
   readonly favorite?: true | undefined;
-  readonly grants: readonly {
-    readonly group: string;
-    readonly access: SeedFolderAccess;
-  }[];
+  readonly grants: readonly SeedFolderGrant[];
   readonly notes: readonly ContinuityFolderNote[];
   readonly files: readonly ContinuityFolderFile[];
   readonly calendars: readonly ContinuityFolderCalendar[];

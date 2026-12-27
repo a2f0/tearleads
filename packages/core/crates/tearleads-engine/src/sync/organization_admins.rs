@@ -115,6 +115,14 @@ impl OrganizationDirectory {
             existing_cp,
             resumed,
         )?;
+        Self::from_head_and_bundle(organization_id, head, bundle)
+    }
+
+    fn from_head_and_bundle(
+        organization_id: &str,
+        head: VerifiedPrincipalPolicyHead,
+        bundle: &Value,
+    ) -> Result<Self, SyncError> {
         let of_another = || {
             unauthorized(format!(
                 "the policy served for organization {organization_id} is of another principal"
@@ -212,7 +220,7 @@ impl OrganizationDirectory {
 ///
 /// Nothing else can vouch for a signer from outside a group.
 #[derive(Debug)]
-pub(super) struct OrganizationAdmins {
+pub struct OrganizationAdmins {
     directory: OrganizationDirectory,
     history: Value,
 }
@@ -230,6 +238,101 @@ impl OrganizationAdmins {
         Ok(Self { directory, history })
     }
 
+    /// Reconstructs [`OrganizationAdmins`] from an already-verified organization
+    /// policy bundle and its already-verified `Admins` group policy bundle,
+    /// re-checking organization ownership, founder continuity, and that the
+    /// `Admins` bundle holds the exact head recorded in the organization's
+    /// authority descriptor.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if either bundle is malformed, mismatched, or fails
+    /// founder or directory-head binding checks.
+    pub fn from_verified_bundles(
+        organization_id: &str,
+        org_bundle: &Value,
+        admins_bundle: &Value,
+    ) -> Result<Self, SyncError> {
+        let cur = org_bundle
+            .get("currentState")
+            .ok_or_else(|| SyncError::protocol("organization bundle missing currentState"))?;
+        let head = VerifiedPrincipalPolicyHead {
+            principal_type: cur
+                .get("principalType")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            principal_id: cur
+                .get("principalId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            version: cur
+                .get("version")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| SyncError::protocol("organization policy missing version"))?,
+            key_epoch: cur
+                .get("keyEpoch")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| SyncError::protocol("organization policy missing keyEpoch"))?,
+            key_fingerprint: cur
+                .get("keyFingerprint")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| SyncError::protocol("organization policy missing keyFingerprint"))?
+                .to_owned(),
+            state_hash: cur
+                .get("stateHash")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| SyncError::protocol("organization policy missing stateHash"))?
+                .to_owned(),
+        };
+        let directory =
+            OrganizationDirectory::from_head_and_bundle(organization_id, head, org_bundle)?;
+        let admins_head = &directory.admins;
+        let admins_cur = admins_bundle
+            .get("currentState")
+            .ok_or_else(|| SyncError::protocol("Admins bundle missing currentState"))?;
+        if admins_cur.get("principalType").and_then(Value::as_str) != Some("group")
+            || admins_cur.get("principalId").and_then(Value::as_str)
+                != Some(admins_head.principal_id.as_str())
+        {
+            return Err(unauthorized(format!(
+                "Admins bundle is not for group {}",
+                admins_head.principal_id
+            )));
+        }
+        let holds_head = states(admins_bundle).any(|st| {
+            st.get("version").and_then(Value::as_u64) == Some(admins_head.version)
+                && st.get("keyEpoch").and_then(Value::as_u64) == Some(admins_head.key_epoch)
+                && st.get("stateHash").and_then(Value::as_str)
+                    == Some(admins_head.state_hash.as_str())
+                && st.get("keyFingerprint").and_then(Value::as_str)
+                    == Some(admins_head.key_fingerprint.as_str())
+        });
+        if !holds_head {
+            return Err(unauthorized(format!(
+                "Admins bundle {} does not hold directory head version {}",
+                admins_head.principal_id, admins_head.version
+            )));
+        }
+        Self::of_verified(directory, admins_bundle)
+    }
+
+    /// Checks any `externalAuthority` citations in `bundle` for `group_id`
+    /// against this verified organization directory.
+    pub(super) fn check_group_bundle_citation(
+        &self,
+        group_id: &str,
+        bundle: &Value,
+    ) -> Result<(), SyncError> {
+        if let Some(cited) = CitedAuthority::of(group_id, bundle)? {
+            self.directory.check_citation(group_id, &cited, bundle)?;
+            self.directory.check_current(group_id, &cited)?;
+        }
+        Ok(())
+    }
+
     /// The directory that names the group.
     pub(super) const fn directory(&self) -> &OrganizationDirectory {
         &self.directory
@@ -239,6 +342,65 @@ impl OrganizationAdmins {
     pub(super) const fn history(&self) -> &Value {
         &self.history
     }
+}
+
+/// For each state in `bundle` (`previousStates` then `currentState`), resolves
+/// the state's signer `userId` and the `identityBundleFingerprint` committed
+/// for that signer in the authorizing projection (the cited `Admins` state when
+/// `externalAuthority` is present, otherwise the prior state's projection, or
+/// the initial state's own projection for v1).
+pub(super) fn expected_bundle_signer_identities<'a>(
+    bundle: &'a Value,
+    admins: Option<&'a OrganizationAdmins>,
+) -> Vec<(&'a Value, &'a str, Option<&'a str>)> {
+    let mut entries: Vec<(&Value, Option<&Value>)> = bundle
+        .get("previousStates")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some((e.get("state")?, e.get("projection"))))
+        .collect();
+    if let Some(cur_state) = bundle.get("currentState") {
+        entries.push((cur_state, bundle.get("currentProjection")));
+    }
+    let mut out = Vec::with_capacity(entries.len());
+    for (idx, (state, proj)) in entries.iter().enumerate() {
+        let Some(uid) = state.get("signerUserId").and_then(Value::as_str) else {
+            continue;
+        };
+        let auth_proj = if let Some(ea) = state
+            .get("externalAuthority")
+            .filter(|value| value.is_object())
+        {
+            let ea_hash = ea.get("stateHash").and_then(Value::as_str);
+            let ea_ver = ea.get("version").and_then(Value::as_u64);
+            admins
+                .and_then(|a| a.history().get("states"))
+                .and_then(Value::as_array)
+                .and_then(|states| {
+                    states.iter().find(|entry| {
+                        entry.pointer("/head/stateHash").and_then(Value::as_str) == ea_hash
+                            && entry.pointer("/head/version").and_then(Value::as_u64) == ea_ver
+                    })
+                })
+                .and_then(|entry| entry.get("projection"))
+        } else if idx > 0 {
+            entries.get(idx - 1).and_then(|(_, prev)| *prev)
+        } else {
+            *proj
+        };
+        let expected_fp = auth_proj
+            .and_then(Value::as_array)
+            .and_then(|members| {
+                members
+                    .iter()
+                    .find(|m| m.get("userId").and_then(Value::as_str) == Some(uid))
+            })
+            .and_then(|m| m.get("identityBundleFingerprint"))
+            .and_then(Value::as_str);
+        out.push((*state, uid, expected_fp));
+    }
+    out
 }
 
 fn expected(head: PrincipalHeadRef) -> ExpectedPrincipalHead {

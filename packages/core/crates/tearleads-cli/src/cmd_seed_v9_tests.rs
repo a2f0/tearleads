@@ -37,7 +37,7 @@ use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv};
 pub(crate) fn write_v9_cli_dataset(dir: &Path) -> Result<(), CliError> {
     fs::create_dir_all(dir.join("tearleads"))?;
     let seed = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "organizationName": "Reyes-Okafor Household",
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "owner": {
@@ -139,7 +139,7 @@ pub(crate) fn write_v9_cli_dataset(dir: &Path) -> Result<(), CliError> {
 fn write_minimal_bootstrap_dataset(dir: &Path) -> Result<(), CliError> {
     fs::create_dir_all(dir.join("tearleads"))?;
     let seed = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "contacts": [],
         "notes": [],

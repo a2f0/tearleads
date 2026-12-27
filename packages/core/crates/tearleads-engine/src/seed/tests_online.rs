@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::identity_pins::{IdentityPinProvenance, VerifiedUserIdentity};
-use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
@@ -17,24 +16,18 @@ use crate::admin::policy_types::{
     PrincipalProjectionEntry, PrincipalSigner, encode_organization_authority_descriptor,
     parse_organization_authority_descriptor,
 };
-use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
 use crate::sync::http::SessionContext;
-use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
-};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
+use crate::sync_container_test_helpers::{UserActor, ack_from_mutation_request, status_resp};
+use crate::test_support::{FixedClock, TestRng};
 
 use super::roster::RosterProvisioningContext;
-use super::runner::{
-    SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,
-};
+use super::runner::SeedContinuityOnlineReport;
 use super::tests_idempotency::{child_projection_from_create, updated_projection_from_mutation};
-use super::tests_metadata_recovery::{FakeRegistrar, make_policy_snapshot};
+use super::tests_metadata_recovery::make_policy_snapshot;
 use super::tests_online_resume::{
     doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
 };
@@ -64,14 +57,15 @@ pub(super) fn make_roster_ctx<'a>(
         owner_proj,
         owner_enc_target,
     );
-    let admin_head = PrincipalHeadRef {
-        principal_type: "group".to_owned(),
-        principal_id: "grp-admins".to_owned(),
-        version: 1,
-        key_epoch: 1,
-        state_hash: hex_lower(&sha256_bytes(b"admins-v1")),
-        key_fingerprint: hex_lower(&sha256_bytes(b"admins-key")),
-    };
+    let admin_snap = make_policy_snapshot(
+        rng,
+        "group",
+        "grp-admins",
+        "{\"name\":\"Admins\"}",
+        owner_proj,
+        owner_enc_target,
+    );
+    let admin_head = admin_snap.head.clone();
     // Include an unlisted pre-existing group head to verify directory successor preserves it.
     let unlisted_head = PrincipalHeadRef {
         principal_type: "group".to_owned(),
@@ -128,6 +122,7 @@ pub(super) fn make_roster_ctx<'a>(
         },
         admin_group_id: "grp-admins",
         admin_group_head: admin_head,
+        admin_group_policy: admin_snap,
         member_group_id: "grp-members",
         organization_policy: org_policy,
         member_group_policy: member_snap,
@@ -141,10 +136,10 @@ pub(super) fn make_roster_ctx<'a>(
     }
 }
 
-struct StrictOnlineServer {
-    projections: BTreeMap<String, Value>,
-    share_count: usize,
-    shared_doc_cites_latest_manifest: bool,
+pub(super) struct StrictOnlineServer {
+    pub(super) projections: BTreeMap<String, Value>,
+    pub(super) share_count: usize,
+    pub(super) shared_doc_cites_latest_manifest: bool,
 }
 
 fn assert_online_roster_and_manifest_invariants(
@@ -270,109 +265,32 @@ pub(super) fn make_admin_client<'a, H: tearleads_client::ports::HttpPort>(
 
 #[test]
 fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
-    let dir = TempTestDir::new("seed-online-full");
-    let mut db = open_chacha_db(&dir, "online.db", 31);
-    let mut blobs = MemoryBlobStore::new();
-    let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(41);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    seed_container(&mut db, "ctr-root", "org-1", None, true);
-
-    let caller_keys = alice.caller_keys();
-    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&alice]);
-    let mutation_ctx = make_ctx(
-        &alice,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
+    let out = super::tests_v10::run_online_roster_seed_harness(
+        "seed-online-full",
+        "online.db",
+        31,
+        41,
+        [5_u8; 32],
+        99,
+        build_multi_member_multi_grant_source(),
     );
-    let (owner_proj, owner_enc_target) = owner_roster_entries(&alice);
-    let (owner_key, meta_kek) = ([5_u8; 32], [9_u8; 32]);
     let group_meta_key = GroupMetadataKey {
         organization_id: "org-1",
         container_id: "ctr-root",
         container_key_epoch_id: "epoch-root-1",
-        key_material: &meta_kek,
+        key_material: &out.meta_kek,
     };
-    let mut roster_ctx = make_roster_ctx(
-        &mut rng,
-        &alice,
-        &owner_key,
-        &owner_proj,
-        &owner_enc_target,
-        group_meta_key,
-    );
-
-    let roster = make_root_plan(&mut rng, "org-1", "ctr-roster", &alice);
-    let initial_projs = BTreeMap::from([
-        ("ctr-root".to_owned(), root.writer_projection.clone()),
-        ("ctr-roster".to_owned(), roster.writer_projection),
-    ]);
-    let srv = RefCell::new(StrictOnlineServer {
-        projections: initial_projs.clone(),
-        share_count: 0,
-        shared_doc_cites_latest_manifest: false,
-    });
-    let admin_policies: RefCell<BTreeMap<String, Vec<Value>>> = RefCell::new(BTreeMap::new());
-    let mut admin_http = DynamicMockHttp::new(|req: &HttpRequest| {
-        handle_admin_policy_http(req, &srv, &admin_policies)
-    });
-    let mut admin_client = make_admin_client(&mut admin_http, &clock);
-
-    let mut sync_http = DynamicMockHttp::new(|req: &HttpRequest| {
-        handle_online_seed_http(req, &mut srv.borrow_mut())
-    });
-    let mut sync_client = authed_mock_client(&mut sync_http, &clock);
-    let mut registrar = FakeRegistrar {
-        rng: TestRng(99),
-        calls: Vec::new(),
-    };
-    let mut source = build_multi_member_multi_grant_source();
-    let mut held = HeldProjectionCitations::default();
-
-    let report = seed_continuity_online(
-        &mut db,
-        &mut blobs,
-        &mut sync_client,
-        &crypto,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        SeedContinuityOnlineInput {
-            organization_id: "org-1",
-            root_id: "ctr-root",
-            root_projection: root.writer_projection,
-            signing_private_key: &owner_key,
-            epoch1_user_encryption_secret_key: &alice.kem_sk,
-            mutation_ctx,
-            container_projections: initial_projs,
-            known_keks: StringMap::new(),
-            existing_grants: Vec::new(),
-            reference_date: Some("2026-04-01"),
-            owner_self_contact_local_id: None,
-            owner_encapsulation_public_key_b64: None,
-        },
-        Some((&mut admin_client, &mut registrar, &mut roster_ctx)),
-    )
-    .unwrap();
-
     assert_online_roster_and_manifest_invariants(
-        report,
-        registrar.calls.len(),
-        &admin_policies.borrow(),
-        &srv.borrow(),
-        crypto,
+        out.report,
+        out.registrar_calls,
+        &out.admin_policies,
+        &out.server,
+        PureRustBulkCrypto,
         &group_meta_key,
     );
 }
 
-fn handle_admin_policy_http(
+pub(super) fn handle_admin_policy_http(
     req: &HttpRequest,
     srv: &RefCell<StrictOnlineServer>,
     admin_policies: &RefCell<BTreeMap<String, Vec<Value>>>,
@@ -406,7 +324,10 @@ fn handle_admin_policy_http(
     }
 }
 
-fn handle_online_seed_http(req: &HttpRequest, srv: &mut StrictOnlineServer) -> HttpResponse {
+pub(super) fn handle_online_seed_http(
+    req: &HttpRequest,
+    srv: &mut StrictOnlineServer,
+) -> HttpResponse {
     if req.url.ends_with("/containers/writer-projections/query") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let cid = body["containerIds"][0].as_str().unwrap();

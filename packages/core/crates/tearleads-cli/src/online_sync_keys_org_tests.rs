@@ -10,12 +10,13 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::Value;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::org_identity_pins::get_org_observed_identity_pin;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::admin::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
@@ -33,8 +34,8 @@ use crate::cmd_seed_roster::load_roster_recipient_checkpoints;
 use crate::error::CliError;
 use crate::online_sync_keys::CliSyncSession;
 use crate::online_sync_keys_tests::{
-    D1_ID, NOW_ISO, PEER_UID, ScriptedHttp, TEST_ORIGIN, build_three_step_chain,
-    make_authed_client, peer_routes,
+    D1_ID, NOW_ISO, PEER_UID, ScriptedHttp, TEST_ORIGIN, ThreeStepChainFixture,
+    build_three_step_chain, make_authed_client, peer_routes,
 };
 use crate::online_sync_orgs::sync_principal_and_unwrap;
 use crate::online_sync_orgs_tests::sign_policy_bundle_for_org;
@@ -132,30 +133,31 @@ fn resolve_signer_key_isolates_org_observed_identities_across_orgs() {
     );
 }
 
+fn sign_d1_org(
+    org_id: &str,
+    version: u64,
+    fx: &ThreeStepChainFixture,
+    kem: &[u8],
+) -> (Value, Value, String) {
+    sign_policy_bundle_for_org(
+        org_id,
+        version,
+        None,
+        (&fx.signer(D1_ID, 0), (&fx.d1_pk, &fx.d1_sk)),
+        &fx.identity_bundle_fp,
+        kem,
+        None,
+    )
+}
+
 #[test]
 fn sync_principal_and_unwrap_isolates_org_observed_identities_across_orgs() {
     let fx_evil = build_three_step_chain(0x71);
     let fx_good = build_three_step_chain(0x81);
     let (evil_kem, _) = ml_kem1024_keygen(&[0x91; 64]).unwrap();
     let (good_kem, _) = ml_kem1024_keygen(&[0x92; 64]).unwrap();
-    let (evil_bundle, _, evil_hash) = sign_policy_bundle_for_org(
-        ORG_EVIL,
-        1,
-        None,
-        &fx_evil.signer(D1_ID, 0),
-        (&fx_evil.d1_pk, &fx_evil.d1_sk),
-        &evil_kem,
-        None,
-    );
-    let (good_bundle, _, good_hash) = sign_policy_bundle_for_org(
-        ORG_GOOD,
-        1,
-        None,
-        &fx_good.signer(D1_ID, 0),
-        (&fx_good.d1_pk, &fx_good.d1_sk),
-        &good_kem,
-        None,
-    );
+    let (evil_bundle, _, evil_hash) = sign_d1_org(ORG_EVIL, 1, &fx_evil, &evil_kem);
+    let (good_bundle, _, good_hash) = sign_d1_org(ORG_GOOD, 1, &fx_good, &good_kem);
 
     let mut store = NativeAccountStore::open_ephemeral(
         TargetName::Development,
@@ -209,15 +211,7 @@ fn sync_principal_and_unwrap_isolates_org_observed_identities_across_orgs() {
     }
 
     // 3. A policy for `org-evil` forged with `org-good`'s signer key must still be refused.
-    let (forged_evil_v2, _, _) = sign_policy_bundle_for_org(
-        ORG_EVIL,
-        2,
-        None,
-        &fx_good.signer(D1_ID, 0),
-        (&fx_good.d1_pk, &fx_good.d1_sk),
-        &evil_kem,
-        None,
-    );
+    let (forged_evil_v2, _, _) = sign_d1_org(ORG_EVIL, 2, &fx_good, &evil_kem);
     let mut http_forged = ScriptedHttp::ok_routes(BTreeMap::from([
         (
             format!("/principals/organization/{ORG_EVIL}/policy"),
@@ -294,18 +288,7 @@ fn add_group_member_rotates_group_with_org_observed_outdated_member() {
     let (group_kem_pk, _) = ml_kem1024_keygen(&[0xb2; 64]).unwrap();
     let (carol_sig_pk, _) = ml_dsa87_keygen(&[0xb3; 32]).unwrap();
     let (carol_enc_pk, _) = ml_kem1024_keygen(&[0xb4; 64]).unwrap();
-    let member_root_enc = decode_canonical_base64(
-        fx_member.identity_resp["encapsulationPublicKey"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    let member_bundle_fp = user_identity_bundle_fingerprint(
-        TEST_ORIGIN,
-        PEER_UID,
-        &fx_member.root_pk,
-        &member_root_enc,
-    );
+    let member_bundle_fp = fx_member.identity_bundle_fp.clone();
     let carol_uid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
     let carol_sig_fp = hex_lower(&sha256_bytes(&carol_sig_pk));
     let carol_enc_fp = hex_lower(&sha256_bytes(&carol_enc_pk));

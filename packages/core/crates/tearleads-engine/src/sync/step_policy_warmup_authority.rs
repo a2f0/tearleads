@@ -14,7 +14,9 @@ use super::executor_peer_collect::collect_missing_policy_bundle_signer_users;
 use super::executor_principal_signers::{ReferencedGroupTarget, resolve_policy_signers_for_bundle};
 use super::executor_principals::StagedPolicyCheckpoint;
 use super::mutations::projection_signers::Named;
-use super::organization_admins::{CitedAuthority, OrganizationAdmins, OrganizationDirectory};
+use super::organization_admins::{
+    CitedAuthority, OrganizationAdmins, OrganizationDirectory, expected_bundle_signer_identities,
+};
 use super::principal_sync::PrincipalPolicySignerKey;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_policy_warmup::{BundleTargetKind, GroupPolicyWarmupStep, PendingChildPolicy};
@@ -210,20 +212,7 @@ impl GroupPolicyWarmupStep {
         if self.held.is_empty() && self.staged.policy_signers.is_empty() {
             return Ok(());
         }
-        let mut entries: Vec<(&Value, Option<&Value>)> = bundle
-            .get("previousStates")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| Some((e.get("state")?, e.get("projection"))))
-            .collect();
-        if let Some(cur_state) = bundle.get("currentState") {
-            entries.push((cur_state, bundle.get("currentProjection")));
-        }
-        for (idx, (state, proj)) in entries.iter().enumerate() {
-            let Some(uid) = state.get("signerUserId").and_then(Value::as_str) else {
-                continue;
-            };
+        for (_, uid, expected_fp) in expected_bundle_signer_identities(bundle, admins) {
             let Some(person) = self.held.get_in(Some(organization_id), uid).or_else(|| {
                 self.staged
                     .policy_signers
@@ -231,36 +220,6 @@ impl GroupPolicyWarmupStep {
             }) else {
                 continue;
             };
-            let auth_proj = if let Some(ea) = state
-                .get("externalAuthority")
-                .filter(|value| value.is_object())
-            {
-                let ea_hash = ea.get("stateHash").and_then(Value::as_str);
-                let ea_ver = ea.get("version").and_then(Value::as_u64);
-                admins
-                    .and_then(|a| a.history().get("states"))
-                    .and_then(Value::as_array)
-                    .and_then(|states| {
-                        states.iter().find(|entry| {
-                            entry.pointer("/head/stateHash").and_then(Value::as_str) == ea_hash
-                                && entry.pointer("/head/version").and_then(Value::as_u64) == ea_ver
-                        })
-                    })
-                    .and_then(|entry| entry.get("projection"))
-            } else if idx > 0 {
-                entries.get(idx - 1).and_then(|(_, prev)| *prev)
-            } else {
-                *proj
-            };
-            let expected_fp = auth_proj
-                .and_then(Value::as_array)
-                .and_then(|members| {
-                    members
-                        .iter()
-                        .find(|m| m.get("userId").and_then(Value::as_str) == Some(uid))
-                })
-                .and_then(|m| m.get("identityBundleFingerprint"))
-                .and_then(Value::as_str);
             if !expected_fp.is_some_and(|fp| person.matches(Named::Identity(fp))) {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::HashMismatch,

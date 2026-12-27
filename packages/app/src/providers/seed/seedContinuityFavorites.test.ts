@@ -56,7 +56,7 @@ const SPEC: SeedSpec = {
   ],
   identitySeedPhrase: "test phrase",
   notes: [{ favorite: true, text: "Root fav note" }],
-  schemaVersion: 9,
+  schemaVersion: 10,
 };
 
 describe("seedContinuityFavorites", () => {
@@ -99,7 +99,7 @@ describe("seedContinuityFavorites", () => {
         folders: [{ favorite: true, name: "Family", notes: [] }],
         identitySeedPhrase: "test phrase",
         notes: [{ favorite: true, text: "Golden note" }],
-        schemaVersion: 9,
+        schemaVersion: 10,
       },
     });
     expect(targets).toEqual([

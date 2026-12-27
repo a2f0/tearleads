@@ -1,5 +1,5 @@
 //! Folder, grant, collaborative addition, and linked/primary document
-//! validation for Continuity schema v9 (`validateSeedFolders.ts`).
+//! validation for Continuity schema v10 (`validateSeedFolders.ts`).
 
 use tearleads_core::canonical::{StringMap, StringSet};
 
@@ -10,38 +10,90 @@ use super::validate::{
 };
 use super::validate_calendar::valid_seed_calendars;
 
+pub(super) struct FolderValidationScope<'a> {
+    pub(super) groups: &'a [OrderedJson],
+    pub(super) named_contact_ids: &'a StringSet,
+    pub(super) owner_id: Option<&'a str>,
+    pub(super) admin_ids: &'a StringSet,
+    pub(super) linkable_ids: &'a StringSet,
+    pub(super) known_assignee_ids: &'a StringSet,
+}
+
+pub(super) fn collect_string_array(val: Option<&OrderedJson>) -> StringSet {
+    let mut set = StringSet::new();
+    if let Some(arr) = val.and_then(OrderedJson::as_array) {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                set.insert(s.to_owned());
+            }
+        }
+    }
+    set
+}
+
+pub(super) fn collect_grouped_contact_ids(groups_slice: &[OrderedJson]) -> StringSet {
+    let mut ids = StringSet::new();
+    for group in groups_slice {
+        for cid in collect_string_array(group.get("members")) {
+            ids.insert(cid);
+        }
+    }
+    ids
+}
+
+pub(super) fn valid_admins(
+    admins: Option<&OrderedJson>,
+    named_contact_ids: &StringSet,
+    owner_id: Option<&str>,
+) -> bool {
+    let Some(val) = admins else {
+        return true;
+    };
+    let Some(arr) = val.as_array() else {
+        return false;
+    };
+    if arr.is_empty() {
+        return false;
+    }
+    let mut seen = StringSet::new();
+    for item in arr {
+        let Some(cid) = item.as_str() else {
+            return false;
+        };
+        if owner_id == Some(cid) || !named_contact_ids.contains(cid) || !seen.insert(cid.to_owned())
+        {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn valid_seed_folders(
     folders: Option<&OrderedJson>,
-    groups: &[OrderedJson],
-    linkable_ids: &StringSet,
-    known_assignee_ids: &StringSet,
+    scope: &FolderValidationScope<'_>,
 ) -> bool {
     let mut group_names: StringSet = StringSet::new();
-    for g in groups {
+    for g in scope.groups {
         if let Some(name) = g.get("name").and_then(OrderedJson::as_str) {
             group_names.insert(name.to_owned());
         }
     }
-    valid_folder_level(
-        folders,
-        groups,
-        &group_names,
-        &StringSet::new(),
-        linkable_ids,
-        known_assignee_ids,
-    )
+    valid_folder_level(folders, scope, &group_names, &StringSet::new())
 }
 
 fn folder_writers(grants: &[OrderedJson], groups: &[OrderedJson]) -> StringSet {
     let mut writing_groups: StringSet = StringSet::new();
+    let mut authors: StringSet = StringSet::new();
     for grant in grants {
-        if grant.get("access").and_then(OrderedJson::as_str) == Some("write")
-            && let Some(gname) = grant.get("group").and_then(OrderedJson::as_str)
-        {
+        if grant.get("access").and_then(OrderedJson::as_str) != Some("write") {
+            continue;
+        }
+        if let Some(gname) = grant.get("group").and_then(OrderedJson::as_str) {
             writing_groups.insert(gname.to_owned());
+        } else if let Some(user_id) = grant.get("user").and_then(OrderedJson::as_str) {
+            authors.insert(user_id.to_owned());
         }
     }
-    let mut authors: StringSet = StringSet::new();
     for group in groups {
         if let Some(name) = group.get("name").and_then(OrderedJson::as_str)
             && writing_groups.contains(name)
@@ -57,26 +109,59 @@ fn folder_writers(grants: &[OrderedJson], groups: &[OrderedJson]) -> StringSet {
     authors
 }
 
-fn valid_grants(grants: Option<&OrderedJson>, group_names: &StringSet) -> bool {
+fn valid_grants(
+    grants: Option<&OrderedJson>,
+    group_names: &StringSet,
+    scope: &FolderValidationScope<'_>,
+) -> bool {
     let Some(val) = grants else {
         return true;
     };
     let Some(arr) = val.as_array() else {
         return false;
     };
-    let mut seen: StringSet = StringSet::new();
+    let mut seen_groups: StringSet = StringSet::new();
+    let mut seen_users: StringSet = StringSet::new();
     for grant in arr {
-        let Some(group) = grant.get("group").and_then(OrderedJson::as_str) else {
+        if grant.as_object().is_none() {
             return false;
-        };
+        }
         let Some(access) = grant.get("access").and_then(OrderedJson::as_str) else {
             return false;
         };
-        if !group_names.contains(group)
-            || !matches!(access, "read" | "write")
-            || !seen.insert(group.to_owned())
-        {
+        if !matches!(access, "read" | "write") {
             return false;
+        }
+        let has_group = grant.get("group").is_some();
+        let has_user = grant.get("user").is_some();
+        if has_group == has_user {
+            return false;
+        }
+        if has_group {
+            let Some(group) = grant.get("group").and_then(OrderedJson::as_str) else {
+                return false;
+            };
+            if !group_names.contains(group) || !seen_groups.insert(group.to_owned()) {
+                return false;
+            }
+        } else {
+            let Some(user) = grant.get("user").and_then(OrderedJson::as_str) else {
+                return false;
+            };
+            if scope.owner_id == Some(user)
+                || !scope.named_contact_ids.contains(user)
+                || !seen_users.insert(user.to_owned())
+            {
+                return false;
+            }
+        }
+        if let Some(granted_by_val) = grant.get("grantedBy") {
+            let Some(admin_id) = granted_by_val.as_str() else {
+                return false;
+            };
+            if !scope.admin_ids.contains(admin_id) {
+                return false;
+            }
         }
     }
     true
@@ -195,11 +280,9 @@ fn valid_folder_files(
 
 fn valid_folder_level(
     folders: Option<&OrderedJson>,
-    groups: &[OrderedJson],
+    scope: &FolderValidationScope<'_>,
     group_names: &StringSet,
     inherited_authors: &StringSet,
-    linkable_ids: &StringSet,
-    known_assignee_ids: &StringSet,
 ) -> bool {
     let Some(val) = folders else {
         return true;
@@ -226,29 +309,22 @@ fn valid_folder_level(
             || !valid_linked_and_primary_documents(
                 folder.get("linkedDocuments"),
                 folder.get("primaryDocument"),
-                linkable_ids,
+                scope.linkable_ids,
             )
-            || !valid_grants(folder.get("grants"), group_names)
+            || !valid_grants(folder.get("grants"), group_names, scope)
         {
             return false;
         }
         let mut authors = inherited_authors.clone();
         if let Some(grants_arr) = folder.get("grants").and_then(OrderedJson::as_array) {
-            for writer in folder_writers(grants_arr, groups) {
+            for writer in folder_writers(grants_arr, scope.groups) {
                 authors.insert(writer);
             }
         }
         if !valid_folder_notes(folder.get("notes"), &authors)
-            || !valid_folder_files(folder.get("files"), &authors, known_assignee_ids)
+            || !valid_folder_files(folder.get("files"), &authors, scope.known_assignee_ids)
             || !valid_seed_calendars(folder.get("calendars"), &authors)
-            || !valid_folder_level(
-                folder.get("folders"),
-                groups,
-                group_names,
-                &authors,
-                linkable_ids,
-                known_assignee_ids,
-            )
+            || !valid_folder_level(folder.get("folders"), scope, group_names, &authors)
         {
             return false;
         }

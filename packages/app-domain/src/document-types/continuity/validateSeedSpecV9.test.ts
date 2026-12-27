@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { validateSeedSpec } from "./validateSeedSpec";
 
 const seed = {
-  schemaVersion: 9,
+  schemaVersion: 10,
   identitySeedPhrase: "validated by the SDK",
 };
 
@@ -311,4 +311,120 @@ test("v9 normalization resolves calendar exdates, repeatUntil, additions, and to
     dueDate: "2026-04-02",
     parentId: "row-uuid-1",
   });
+});
+
+test("schema v10 validates direct user grants, co-admins, and delegated grantedBy", () => {
+  const contacts = [
+    { id: "daniel", fields: { firstName: "Daniel", lastName: "Okafor" } },
+    { id: "sam", fields: { firstName: "Sam", lastName: "Whitfield" } },
+    { id: "marcus", fields: { firstName: "Marcus", lastName: "Bell" } },
+    { id: "nameless", fields: { firstName: "OnlyFirst" } },
+  ];
+  const valid = {
+    ...seed,
+    owner: { id: "maya", fields: { firstName: "Maya", lastName: "Reyes" } },
+    contacts,
+    groups: [{ name: "Family", members: ["daniel"] }],
+    admins: ["daniel"],
+    folders: [
+      {
+        name: "Workshop",
+        grants: [
+          { group: "Family", access: "read", grantedBy: "daniel" },
+          { user: "sam", access: "write", grantedBy: "daniel" },
+        ],
+        notes: [
+          {
+            text: "Millwork\n- Maya",
+            additions: [{ author: "sam", text: "- Sam" }],
+          },
+        ],
+        folders: [
+          {
+            name: "Plans",
+            notes: [
+              {
+                text: "Cut list\n- Maya",
+                additions: [{ author: "sam", text: "- Sam nested" }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        name: "Routes",
+        grants: [{ user: "marcus", access: "read" }],
+      },
+    ],
+  };
+  expect(() => validateSeedSpec(valid)).not.toThrow();
+
+  for (const invalid of [
+    { ...valid, admins: [] },
+    { ...valid, admins: ["daniel", "daniel"] },
+    { ...valid, admins: ["maya"] },
+    { ...valid, admins: ["ghost"] },
+    { ...valid, admins: ["nameless"] },
+    {
+      ...valid,
+      folders: [
+        {
+          name: "Bad",
+          grants: [{ group: "Family", user: "sam", access: "read" }],
+        },
+      ],
+    },
+    {
+      ...valid,
+      folders: [{ name: "Bad", grants: [{ access: "read" }] }],
+    },
+    {
+      ...valid,
+      folders: [{ name: "Bad", grants: [{ user: "maya", access: "read" }] }],
+    },
+    {
+      ...valid,
+      folders: [
+        { name: "Bad", grants: [{ user: "nameless", access: "read" }] },
+      ],
+    },
+    {
+      ...valid,
+      folders: [
+        {
+          name: "Bad",
+          grants: [
+            { user: "sam", access: "read" },
+            { user: "sam", access: "write" },
+          ],
+        },
+      ],
+    },
+    {
+      ...valid,
+      folders: [
+        {
+          name: "Bad",
+          grants: [{ user: "sam", access: "read", grantedBy: "marcus" }],
+        },
+      ],
+    },
+    {
+      ...valid,
+      folders: [
+        {
+          name: "ReadOnly",
+          grants: [{ user: "marcus", access: "read" }],
+          notes: [
+            {
+              text: "Locked",
+              additions: [{ author: "marcus", text: "- Denied" }],
+            },
+          ],
+        },
+      ],
+    },
+  ]) {
+    expect(() => validateSeedSpec(invalid)).toThrow();
+  }
 });

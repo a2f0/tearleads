@@ -1,4 +1,4 @@
-//! Strict Continuity schema v9 specification validator matching
+//! Strict Continuity schema v10 specification validator matching
 //! `validateSeedSpec.ts` and `validateSeedFolders.ts` rule-for-rule.
 
 use tearleads_client::projectors::{ALL_REGISTERED_DOCUMENT_KINDS, avatar_gallery_slot};
@@ -8,7 +8,10 @@ use super::SeedError;
 use super::ordered_json::OrderedJson;
 use super::todo_resolve::valid_todo_list_file_rows;
 use super::validate_calendar::valid_seed_calendars;
-use super::validate_folders::valid_seed_folders;
+use super::validate_folders::{
+    FolderValidationScope, collect_grouped_contact_ids, collect_string_array, valid_admins,
+    valid_seed_folders,
+};
 
 /// Document kinds allowed to carry structured `rows` in a Continuity seed spec.
 pub(crate) const ROW_KINDS: &[&str] = &[
@@ -43,7 +46,7 @@ pub fn photo_gallery_slot_id(kind: &str) -> Option<&'static str> {
     avatar_gallery_slot(kind)
 }
 
-/// Validates a parsed [`OrderedJson`] value against the Continuity schema v9
+/// Validates a parsed [`OrderedJson`] value against the Continuity schema v10
 /// specification.
 ///
 /// # Errors
@@ -57,13 +60,13 @@ pub fn validate_seed_spec_json(value: &OrderedJson) -> Result<(), SeedError> {
     let schema_ok = value
         .get("schemaVersion")
         .and_then(OrderedJson::as_exact_i64)
-        == Some(9);
+        == Some(10);
     let phrase_ok = value
         .get("identitySeedPhrase")
         .is_some_and(is_non_empty_string);
     if !schema_ok || !phrase_ok {
         return Err(SeedError::InvalidSpec(
-            "Unsupported or invalid Continuity seed: expected schemaVersion 9 and an identity seed phrase"
+            "Unsupported or invalid Continuity seed: expected schemaVersion 10 and an identity seed phrase"
                 .to_owned(),
         ));
     }
@@ -96,38 +99,40 @@ pub fn validate_seed_spec_json(value: &OrderedJson) -> Result<(), SeedError> {
         ));
     }
 
+    let owner_id = owner
+        .and_then(|o| o.get("id"))
+        .and_then(OrderedJson::as_str)
+        .filter(|s| !s.is_empty());
     let groups_val = value.get("groups");
-    if !valid_groups(groups_val, &named_contact_ids) {
+    let admins_val = value.get("admins");
+    if !valid_groups(groups_val, &named_contact_ids)
+        || !valid_admins(admins_val, &named_contact_ids, owner_id)
+    {
         return Err(SeedError::InvalidSpec(
-            "Invalid seed contact ids or groups".to_owned(),
+            "Invalid seed contact ids, groups, or admins".to_owned(),
         ));
     }
     let groups_slice = groups_val.and_then(OrderedJson::as_array).unwrap_or(&[]);
+    let admin_ids = collect_string_array(admins_val);
     let Some(linkable_ids) = collect_linkable_ids(value) else {
         return Err(SeedError::InvalidSpec(
             "Duplicate Continuity seed symbolic document id".to_owned(),
         ));
     };
-    if !valid_seed_folders(
-        value.get("folders"),
-        groups_slice,
-        &linkable_ids,
-        &known_assignee_ids,
-    ) {
+    let folder_scope = FolderValidationScope {
+        groups: groups_slice,
+        named_contact_ids: &named_contact_ids,
+        owner_id,
+        admin_ids: &admin_ids,
+        linkable_ids: &linkable_ids,
+        known_assignee_ids: &known_assignee_ids,
+    };
+    if !valid_seed_folders(value.get("folders"), &folder_scope) {
         return Err(SeedError::InvalidSpec(
             "Invalid seed folders, grants, files, calendars, or notes".to_owned(),
         ));
     }
-    let mut grouped_contact_ids: StringSet = StringSet::new();
-    for group in groups_slice {
-        if let Some(members) = group.get("members").and_then(OrderedJson::as_array) {
-            for member in members {
-                if let Some(cid) = member.as_str() {
-                    grouped_contact_ids.insert(cid.to_owned());
-                }
-            }
-        }
-    }
+    let grouped_contact_ids = collect_grouped_contact_ids(groups_slice);
     if !valid_trash(value.get("trash"), &known_assignee_ids)
         || !valid_external_shares(value.get("externalShares"), &grouped_contact_ids)
     {

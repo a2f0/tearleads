@@ -15,7 +15,9 @@ use super::device_chain::{
     SyncedUserDeviceChain, device_chain_page_path, finalize_device_chain_sync,
     parse_device_chain_page,
 };
-use super::executor_peer_warmup::lookup_stored_pin;
+use super::executor_peer_warmup::{
+    chain_matches_in_scope, lookup_stored_pin, trusted_user_chain_in_scope,
+};
 use super::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
 
 /// Trust scope of a resolved user root identity pin.
@@ -226,17 +228,6 @@ impl DeviceChainSyncStep {
         }
     }
 
-    fn lacks_scope_history(
-        &self,
-        exec: &super::executor::DefaultSyncLaneExecutor,
-        scope: &PinScope,
-    ) -> bool {
-        self.target.starting_chain.is_some()
-            && exec
-                .trusted_user_chain_in_exact_scope(scope.as_org(), &self.target.user_id)
-                .is_none()
-    }
-
     pub(super) const fn target(&self) -> &DeviceChainTarget {
         &self.target
     }
@@ -316,6 +307,15 @@ pub(super) fn refuse_withheld_chain(
 #[path = "device_chain_step_scope_tests.rs"]
 mod scope_tests;
 
+fn get_chain_request<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    path: &str,
+) -> Result<ChainSyncProgress, SyncError> {
+    deps.env
+        .build_json_request(HttpMethod::Get, path, None, true)
+        .map(ChainSyncProgress::NeedHttp)
+}
+
 impl DeviceChainSyncStep {
     /// Runs one step for background sync, which other operations may overlap.
     pub(super) fn step_with_deps<P: StepPorts>(
@@ -323,7 +323,7 @@ impl DeviceChainSyncStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<ChainSyncProgress, SyncError> {
-        let mut incoming = incoming.map(decode_step_json_response);
+        let incoming = incoming.map(decode_step_json_response);
         if self.has_no_chain(incoming.as_ref())? {
             let sig_fp = hex_lower(&sha256_bytes(&self.target.root_signing_public_key));
             let rec_fp = hex_lower(&sha256_bytes(&self.target.root_recovery_public_key));
@@ -337,31 +337,31 @@ impl DeviceChainSyncStep {
             )?;
             return Ok(ChainSyncProgress::NoChain(pin_scope));
         }
-        let (prep, pages) = loop {
-            if self.pages.is_none()
-                && self.target.starting_chain.is_some()
-                && let Ok(prep) = self.prepare(deps.storage, deps.env.api_origin)
-                && self.lacks_scope_history(deps.exec, &prep.pin_scope)
-            {
-                self.target.starting_chain = None;
-            }
-            let (prep, pages) =
-                match self.fetch(deps.storage, deps.env.api_origin, incoming.take())? {
-                    VerifiedReadProgress::Get(path) => {
-                        return deps
-                            .env
-                            .build_json_request(HttpMethod::Get, &path, None, true)
-                            .map(ChainSyncProgress::NeedHttp);
-                    }
-                    VerifiedReadProgress::Done(fetched) => fetched,
-                };
-            if self.lacks_scope_history(deps.exec, &prep.pin_scope) {
-                self.target.starting_chain = None;
-                self.pages = None;
-                continue;
-            }
-            break (prep, pages);
+        if self.pages.is_none()
+            && let Some(start) = &self.target.starting_chain
+            && let Ok(prep) = self.prepare(deps.storage, deps.env.api_origin)
+            && !chain_matches_in_scope(deps.exec, &prep.pin_scope, &self.target.user_id, start)
+        {
+            self.target.starting_chain =
+                trusted_user_chain_in_scope(deps.exec, &prep.pin_scope, &self.target.user_id)
+                    .cloned();
+        }
+        let (prep, pages) = match self.fetch(deps.storage, deps.env.api_origin, incoming)? {
+            VerifiedReadProgress::Get(path) => return get_chain_request(deps, &path),
+            VerifiedReadProgress::Done(fetched) => fetched,
         };
+        if let Some(start) = &self.target.starting_chain
+            && !chain_matches_in_scope(deps.exec, &prep.pin_scope, &self.target.user_id, start)
+            && self.restarts < MAX_VERIFIED_READ_RESTARTS
+        {
+            self.target.starting_chain =
+                trusted_user_chain_in_scope(deps.exec, &prep.pin_scope, &self.target.user_id)
+                    .cloned();
+            self.restarts += 1;
+            let fresh = self.prepare(deps.storage, deps.env.api_origin)?;
+            let path = self.begin(fresh);
+            return get_chain_request(deps, &path);
+        }
         if pages.links.is_empty() && self.target.starting_chain.is_none() {
             refuse_no_chain(&prep)?;
             return Ok(ChainSyncProgress::NoChain(prep.pin_scope));
@@ -426,11 +426,22 @@ impl DeviceChainSyncStep {
             return Ok(VerifiedReadProgress::Get(path));
         }
         let current = self.prepare(storage, api_origin)?;
+        let scope_changed = current.pin_scope != prep.pin_scope;
         self.is_overtaken =
             !same_chain_checkpoint(current.stored_cp.as_ref(), prep.stored_cp.as_ref());
-        if self.is_overtaken && self.restarts < MAX_VERIFIED_READ_RESTARTS {
+        if (self.is_overtaken || (scope_changed && self.target.starting_chain.is_some()))
+            && self.restarts < MAX_VERIFIED_READ_RESTARTS
+        {
+            if scope_changed {
+                self.target.starting_chain = None;
+            }
             self.restarts += 1;
-            return Ok(VerifiedReadProgress::Get(self.begin(current)));
+            let next = if scope_changed {
+                self.prepare(storage, api_origin)?
+            } else {
+                current
+            };
+            return Ok(VerifiedReadProgress::Get(self.begin(next)));
         }
         Ok(VerifiedReadProgress::Done((current, pager.fetched)))
     }

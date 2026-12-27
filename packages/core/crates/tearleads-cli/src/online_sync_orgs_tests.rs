@@ -46,32 +46,31 @@ fn sign_policy_bundle(
     prev: Option<(&str, &Value)>,
     signer_device_id: &str,
     signer_keys: (&[u8], &[u8]),
+    fx: &ThreeStepChainFixture,
     principal_kem_pub: &[u8],
-) -> (Value, Value, String) {
-    sign_policy_bundle_with_payload(
-        version,
-        prev,
-        signer_device_id,
-        signer_keys,
-        principal_kem_pub,
-        None,
-    )
-}
-
-fn sign_policy_bundle_with_payload(
-    version: u64,
-    prev: Option<(&str, &Value)>,
-    signer_device_id: &str,
-    signer_keys: (&[u8], &[u8]),
-    principal_kem_pub: &[u8],
-    payload_override: Option<String>,
 ) -> (Value, Value, String) {
     sign_policy_bundle_for_org(
         ORG_ID,
         version,
         prev,
-        signer_device_id,
-        signer_keys,
+        (signer_device_id, signer_keys),
+        &fx.identity_bundle_fp,
+        principal_kem_pub,
+        None,
+    )
+}
+
+fn sign_v1_d1(
+    fx: &ThreeStepChainFixture,
+    principal_kem_pub: &[u8],
+    payload_override: Option<String>,
+) -> (Value, Value, String) {
+    sign_policy_bundle_for_org(
+        ORG_ID,
+        1,
+        None,
+        (&fx.signer(D1_ID, 0), (&fx.d1_pk, &fx.d1_sk)),
+        &fx.identity_bundle_fp,
         principal_kem_pub,
         payload_override,
     )
@@ -81,15 +80,15 @@ pub(crate) fn sign_policy_bundle_for_org(
     org_id: &str,
     version: u64,
     prev: Option<(&str, &Value)>,
-    signer_device_id: &str,
-    signer_keys: (&[u8], &[u8]),
+    (signer_device_id, signer_keys): (&str, (&[u8], &[u8])),
+    identity_bundle_fp: &str,
     principal_kem_pub: &[u8],
     payload_override: Option<String>,
 ) -> (Value, Value, String) {
     let signer_fp = hex_lower(&sha256_bytes(signer_keys.0));
     let key_fp = hex_lower(&sha256_bytes(principal_kem_pub));
     let projection = json!([{
-        "userId": PEER_UID, "role": "admin", "identityBundleFingerprint": "a".repeat(64),
+        "userId": PEER_UID, "role": "admin", "identityBundleFingerprint": identity_bundle_fp,
     }]);
     let grants = json!([]);
     let envelopes = json!([{
@@ -222,9 +221,10 @@ fn sync_principal_and_unwrap_verifies_device_signed_policy_and_refuses_removed_o
     let (org_kem_v2, _) = ml_kem1024_keygen(&[0x72; 64]).unwrap();
     let d1 = (fx.d1_pk.as_slice(), fx.d1_sk.as_slice());
     let d2 = (fx.d2_pk.as_slice(), fx.d2_sk.as_slice());
-    let v1 = |did: &str, kp| sign_policy_bundle(1, None, did, kp, &org_kem_v1);
-    let v2 =
-        |p: (&str, &Value), did: &str, kp| sign_policy_bundle(2, Some(p), did, kp, &org_kem_v2);
+    let v1 = |did: &str, kp| sign_policy_bundle(1, None, did, kp, &fx, &org_kem_v1);
+    let v2 = |p: (&str, &Value), did: &str, kp| {
+        sign_policy_bundle(2, Some(p), did, kp, &fx, &org_kem_v2)
+    };
 
     // 1. Valid multi-version policy: v1 signed by d1@h1 (before removal), v2 by d2@h2.
     let (_, v1_prev, v1_hash) = v1(&fx.signer(D1_ID, 0), d1);
@@ -264,8 +264,7 @@ fn sync_principal_and_unwrap_verifies_device_signed_policy_and_refuses_removed_o
 fn sync_principal_and_unwrap_surfaces_peer_404_instead_of_treating_policy_as_absent() {
     let fx = build_three_step_chain(0x37);
     let (org_kem_v1, _) = ml_kem1024_keygen(&[0x77; 64]).unwrap();
-    let d1 = (fx.d1_pk.as_slice(), fx.d1_sk.as_slice());
-    let (bundle, _, _) = sign_policy_bundle(1, None, &fx.signer(D1_ID, 0), d1, &org_kem_v1);
+    let (bundle, _, _) = sign_v1_d1(&fx, &org_kem_v1, None);
     let policy_route = format!("/principals/organization/{ORG_ID}/policy");
 
     // 1. Policy GET returns 200, but peer `/auth/device-states/{peer}` returns 404:
@@ -305,7 +304,7 @@ fn sync_principal_and_unwrap_refreshes_prewarmed_peer_chain_for_newer_device_pol
     let (org_kem_v1, _) = ml_kem1024_keygen(&[0x7B; 64]).unwrap();
     let d2 = (fx.d2_pk.as_slice(), fx.d2_sk.as_slice());
     let (bundle, _, state_hash) =
-        sign_policy_bundle(1, None, &fx.signer(D2_ID, 1), d2, &org_kem_v1);
+        sign_policy_bundle(1, None, &fx.signer(D2_ID, 1), d2, &fx, &org_kem_v1);
     let dev_route = format!("/auth/device-states/{PEER_UID}");
     let mut store =
         NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
@@ -367,9 +366,7 @@ fn sync_principal_and_unwrap_refreshes_prewarmed_peer_chain_for_newer_device_pol
 fn sync_principal_and_unwrap_refetches_unconditionally_when_checkpoint_lacks_cached_bundle() {
     let fx = build_three_step_chain(0x41);
     let (org_kem_v1, _) = ml_kem1024_keygen(&[0x81; 64]).unwrap();
-    let d1 = (fx.d1_pk.as_slice(), fx.d1_sk.as_slice());
-    let (bundle, _, state_hash) =
-        sign_policy_bundle(1, None, &fx.signer(D1_ID, 0), d1, &org_kem_v1);
+    let (bundle, _, state_hash) = sign_v1_d1(&fx, &org_kem_v1, None);
     let mut store =
         NativeAccountStore::open_ephemeral(TargetName::Development, &fx.root_fp, 1_775_520_000_000)
             .unwrap();
@@ -429,7 +426,6 @@ fn sync_principal_and_unwrap_refetches_unconditionally_when_checkpoint_lacks_cac
 fn sync_principal_and_unwrap_with_refusals_keeps_org_when_one_group_head_fails() {
     let fx = build_three_step_chain(0x52);
     let (org_kem_v1, _) = ml_kem1024_keygen(&[0x91; 64]).unwrap();
-    let d1 = (fx.d1_pk.as_slice(), fx.d1_sk.as_slice());
     let desc_json = json!({
         "version": 2,
         "organizationId": ORG_ID,
@@ -449,14 +445,7 @@ fn sync_principal_and_unwrap_with_refusals_keeps_org_when_one_group_head_fails()
         ],
     });
     let desc_b64 = encode_canonical_base64(desc_json.to_string().as_bytes());
-    let (bundle, _, _) = sign_policy_bundle_with_payload(
-        1,
-        None,
-        &fx.signer(D1_ID, 0),
-        d1,
-        &org_kem_v1,
-        Some(desc_b64),
-    );
+    let (bundle, _, _) = sign_v1_d1(&fx, &org_kem_v1, Some(desc_b64));
 
     let mut routes = ok_peer_routes(&fx);
     let _ = routes.insert(
