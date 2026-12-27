@@ -140,52 +140,74 @@ impl AuthorityFixture {
     }
 }
 
-fn sync_group_with_authority(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    server: &mut MockRosterHttp,
-    group_id: &str,
-    org_admins: &OrganizationAdmins,
-    signers: &[PrincipalPolicySignerKey],
-) -> Result<PrincipalPolicySyncOutcome, SyncError> {
-    let mut client = authed_mock_client(server, &CLOCK);
-    let req = PrincipalPolicyResolveSyncRequest {
-        organization_id: ORG_ID,
-        principal_type: "group",
-        principal_id: group_id,
-        expected_reference: None,
-        force_unconditional: true,
-        now_iso: NOW_ISO,
-    };
-    sync_principal_policy_with_authority_and_resolver(
-        db,
-        &mut client,
-        &req,
-        Some(org_admins),
-        |_, _, _| Ok::<_, SyncError>(signers.to_vec()),
-    )
+struct AuthorityTestEnv {
+    f: AuthorityFixture,
+    _dir: TempTestDir,
+    db: tearleads_sqlite::NativeSqliteConnection,
+    server: MockRosterHttp,
+    org_admins: OrganizationAdmins,
+}
+
+impl AuthorityTestEnv {
+    fn open(seed: u8, name: &str, db_seed: u8, record_admins_v2: bool) -> Self {
+        let f = AuthorityFixture::new(seed);
+        let dir = TempTestDir::new(name);
+        let mut db = open_chacha_db(&dir, "engine.db", db_seed);
+        let mut server = MockRosterHttp::new();
+        let org_admins = f.verify_org_admins(&mut db, &mut server, record_admins_v2);
+        Self {
+            f,
+            _dir: dir,
+            db,
+            server,
+            org_admins,
+        }
+    }
+
+    fn sync_group(
+        &mut self,
+        group_id: &str,
+        signers: &[PrincipalPolicySignerKey],
+    ) -> Result<PrincipalPolicySyncOutcome, SyncError> {
+        let mut client = authed_mock_client(&mut self.server, &CLOCK);
+        let req = PrincipalPolicyResolveSyncRequest {
+            organization_id: ORG_ID,
+            principal_type: "group",
+            principal_id: group_id,
+            expected_reference: None,
+            force_unconditional: true,
+            now_iso: NOW_ISO,
+        };
+        sync_principal_policy_with_authority_and_resolver(
+            &mut self.db,
+            &mut client,
+            &req,
+            Some(&self.org_admins),
+            |_, _, _| Ok::<_, SyncError>(signers.to_vec()),
+        )
+    }
+    fn register_carol_members_update(&mut self) {
+        let members_v2 = signed_from_outside(
+            &self.f.members_v1,
+            &self.f.alice,
+            &self.f.carol,
+            &self.f.admins_v2.head,
+            &self.f.dave,
+        );
+        self.server
+            .register_policy("group", MEMBER_GRP, &[&self.f.members_v1, &members_v2]);
+    }
 }
 
 #[test]
 fn accepts_group_state_signed_by_co_admin_citing_verified_admins() {
-    let f = AuthorityFixture::new(101);
-    let dir = TempTestDir::new("policy-auth-accept");
-    let mut db = open_chacha_db(&dir, "engine.db", 0x31);
-    let mut server = MockRosterHttp::new();
-    let org_admins = f.verify_org_admins(&mut db, &mut server, true);
+    let mut env = AuthorityTestEnv::open(101, "policy-auth-accept", 0x31, true);
+    env.register_carol_members_update();
 
-    let members_v2 = signed_from_outside(
-        &f.members_v1,
-        &f.alice,
-        &f.carol,
-        &f.admins_v2.head,
-        &f.dave,
-    );
-    server.register_policy("group", MEMBER_GRP, &[&f.members_v1, &members_v2]);
-
-    let signers = signer_keys(&[&f.alice, &f.carol]);
-    let outcome =
-        sync_group_with_authority(&mut db, &mut server, MEMBER_GRP, &org_admins, &signers).unwrap();
-    let PrincipalPolicySyncOutcome::Updated { head, .. } = outcome else {
+    let signers = signer_keys(&[&env.f.alice, &env.f.carol]);
+    let PrincipalPolicySyncOutcome::Updated { head, .. } =
+        env.sync_group(MEMBER_GRP, &signers).unwrap()
+    else {
         panic!("expected Updated outcome");
     };
     assert_eq!(head.version, 2);
@@ -193,44 +215,32 @@ fn accepts_group_state_signed_by_co_admin_citing_verified_admins() {
 
 #[test]
 fn refuses_group_citing_non_admins_group() {
-    let f = AuthorityFixture::new(102);
-    let dir = TempTestDir::new("policy-auth-foreign");
-    let mut db = open_chacha_db(&dir, "engine.db", 0x32);
-    let mut server = MockRosterHttp::new();
-    let org_admins = f.verify_org_admins(&mut db, &mut server, true);
-
+    let mut env = AuthorityTestEnv::open(102, "policy-auth-foreign", 0x32, true);
     let mut rng = TestRng(103);
-    let foreign = init_group(&mut rng, &f.eve.root_signer(), FOREIGN, &f.eve);
-    let forged = signed_from_outside(&f.members_v1, &f.alice, &f.eve, &foreign.head, &f.eve);
-    server.register_policy("group", MEMBER_GRP, &[&f.members_v1, &forged]);
+    let foreign = init_group(&mut rng, &env.f.eve.root_signer(), FOREIGN, &env.f.eve);
+    let forged = signed_from_outside(
+        &env.f.members_v1,
+        &env.f.alice,
+        &env.f.eve,
+        &foreign.head,
+        &env.f.eve,
+    );
+    env.server
+        .register_policy("group", MEMBER_GRP, &[&env.f.members_v1, &forged]);
 
-    let signers = signer_keys(&[&f.alice, &f.eve]);
-    let err = sync_group_with_authority(&mut db, &mut server, MEMBER_GRP, &org_admins, &signers)
-        .unwrap_err();
+    let signers = signer_keys(&[&env.f.alice, &env.f.eve]);
+    let err = env.sync_group(MEMBER_GRP, &signers).unwrap_err();
     assert_unauthorized_contains(err, "but the organization's Admins group is");
 }
 
 #[test]
 fn refuses_group_citing_newer_admins_version_than_directory_records() {
-    let f = AuthorityFixture::new(104);
-    let dir = TempTestDir::new("policy-auth-stale-dir");
-    let mut db = open_chacha_db(&dir, "engine.db", 0x33);
-    let mut server = MockRosterHttp::new();
     // Directory only records Admins v1, even though Admins bundle has v2 (with carol).
-    let org_admins = f.verify_org_admins(&mut db, &mut server, false);
+    let mut env = AuthorityTestEnv::open(104, "policy-auth-stale-dir", 0x33, false);
+    env.register_carol_members_update();
 
-    let members_v2 = signed_from_outside(
-        &f.members_v1,
-        &f.alice,
-        &f.carol,
-        &f.admins_v2.head,
-        &f.dave,
-    );
-    server.register_policy("group", MEMBER_GRP, &[&f.members_v1, &members_v2]);
-
-    let signers = signer_keys(&[&f.alice, &f.carol]);
-    let err = sync_group_with_authority(&mut db, &mut server, MEMBER_GRP, &org_admins, &signers)
-        .unwrap_err();
+    let signers = signer_keys(&[&env.f.alice, &env.f.carol]);
+    let err = env.sync_group(MEMBER_GRP, &signers).unwrap_err();
     assert_unauthorized_contains(
         err,
         "cites version 2 of Admins, but the organization records version 1",
@@ -239,21 +249,22 @@ fn refuses_group_citing_newer_admins_version_than_directory_records() {
 
 #[test]
 fn refuses_citing_group_whose_uncited_first_state_is_not_org_founder() {
-    let f = AuthorityFixture::new(105);
-    let dir = TempTestDir::new("policy-auth-wrong-founder");
-    let mut db = open_chacha_db(&dir, "engine.db", 0x34);
-    let mut server = MockRosterHttp::new();
-    let org_admins = f.verify_org_admins(&mut db, &mut server, true);
-
+    let mut env = AuthorityTestEnv::open(105, "policy-auth-wrong-founder", 0x34, true);
     // Eve (not Alice, the org founder) creates SPOOF_GRP v1 without externalAuthority,
     // and Carol (a real Admins co-admin) signs v2 citing verified Admins v2.
     let mut rng = TestRng(106);
-    let spoof_v1 = init_group(&mut rng, &f.eve.root_signer(), SPOOF_GRP, &f.eve);
-    let spoof_v2 = signed_from_outside(&spoof_v1, &f.eve, &f.carol, &f.admins_v2.head, &f.dave);
-    server.register_policy("group", SPOOF_GRP, &[&spoof_v1, &spoof_v2]);
+    let spoof_v1 = init_group(&mut rng, &env.f.eve.root_signer(), SPOOF_GRP, &env.f.eve);
+    let spoof_v2 = signed_from_outside(
+        &spoof_v1,
+        &env.f.eve,
+        &env.f.carol,
+        &env.f.admins_v2.head,
+        &env.f.dave,
+    );
+    env.server
+        .register_policy("group", SPOOF_GRP, &[&spoof_v1, &spoof_v2]);
 
-    let signers = signer_keys(&[&f.alice, &f.carol, &f.eve]);
-    let err = sync_group_with_authority(&mut db, &mut server, SPOOF_GRP, &org_admins, &signers)
-        .unwrap_err();
+    let signers = signer_keys(&[&env.f.alice, &env.f.carol, &env.f.eve]);
+    let err = env.sync_group(SPOOF_GRP, &signers).unwrap_err();
     assert_unauthorized_contains(err, "was not founded by the organization's founder");
 }
