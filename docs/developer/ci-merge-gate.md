@@ -107,8 +107,9 @@ static checks still run in `Lint`. Local
 still execute TLC.
 
 The `Web E2E (...)` jobs run the app-web Playwright suite in Chromium and the
-themed control tests in Firefox and WebKit across four duration-balanced shards
-(`--shard=1/4` through `4/4`) passed to the app-web `e2e` Turbo task.
+`@themed-control` and `@cross-browser` tests in Firefox and WebKit across four
+duration-balanced shards (`--shard=1/4` through `4/4`) passed to the app-web
+`e2e` Turbo task.
 [`runE2e.ts`](../../packages/app-web/scripts/runE2e.ts) and
 [`e2eShards.ts`](../../packages/app-web/scripts/e2eShards.ts) partition the
 suite from
