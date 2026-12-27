@@ -165,17 +165,35 @@ fn persist_organization_bootstrap_rows<S: StoragePort + ?Sized>(
     persist_containers(tx, input)?;
     persist_profile_documents(tx, input)?;
     if let Some(rm) = input.read_model {
-        let _ = run_in_savepoint(tx, "persist_provisioned_rm", |sp| {
-            let res = apply_provisioned_read_model_snapshot(
+        let mut keying_err: Option<SyncError> = None;
+        let sp_res = run_in_savepoint(tx, "persist_provisioned_rm", |sp| {
+            match apply_provisioned_read_model_snapshot(
                 sp,
                 input.organization_id,
                 input.founder_user_id,
                 rm,
                 input.now_iso,
-            );
-            res.map(|_| ())
-                .map_err(|e| tearleads_client::repos::RepoError::Conflict(e.to_string()))
+            ) {
+                Ok(_) => Ok(()),
+                Err(err @ SyncError::Keying(_)) => {
+                    keying_err = Some(err);
+                    Err(tearleads_client::repos::RepoError::Conflict(
+                        "provisioned read-model keying refusal".to_owned(),
+                    ))
+                }
+                Err(err) => Err(tearleads_client::repos::RepoError::Conflict(
+                    err.to_string(),
+                )),
+            }
         });
+        if let Some(err) = keying_err {
+            return Err(err);
+        }
+        if let Err(err @ tearleads_client::repos::RepoError::SavepointRollbackFailed { .. }) =
+            sp_res
+        {
+            return Err(err.into());
+        }
     }
     Ok(())
 }

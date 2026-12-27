@@ -314,8 +314,9 @@ acknowledged cursors match, the client sends zero
 `GET /organizations/:organizationId/read-model` requests; otherwise it enqueues
 one delta or snapshot catch-up. A paused active organization is never declared
 and sends no organization read-model or background policy requests until
-resumed. Foreign organizations stay demand-scoped (declared only while Org
-Manager is mounted on them, restoring the active organization on unmount).
+resumed. Foreign organizations stay demand-scoped: they are declared only when
+a read-model sync targets that organization, and switching the active
+organization declares the new active organization.
 
 After the active organization's read model settles, a low-priority warmer
 ([`sync_org_policy_warm.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_org_policy_warm.rs))

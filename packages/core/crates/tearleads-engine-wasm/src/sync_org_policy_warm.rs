@@ -6,14 +6,14 @@
 //! | State | Event | Next State |
 //! | --- | --- | --- |
 //! | `Idle` | `Changed` | `Due` |
-//! | `Due` | `Started { pass }` | `Warming { pass, again: false }` |
-//! | `Warming { pass, .. }` | `Changed` | `Warming { pass, again: true }` |
+//! | `Due` | `Started { pass }` | `Warming { pass, again: false, attempts: 0 }` |
+//! | `Warming { pass, .. }` | `Changed` | `Warming { pass, again: true, attempts }` |
 //! | `Warming { pass, .. }` | `Interrupted { pass }` (matching) | `Due` |
-//! | `Warming { pass, again: true }` | `Finished { pass, .. }` (matching) | `Due` |
-//! | `Warming { pass, again: false }` | `Finished { pass, retry_at_ms: Some(t), attempts }` | `Resting { retry_at_ms: t, attempts }` |
-//! | `Warming { pass, again: false }` | `Finished { pass, retry_at_ms: None, .. }` | `Idle` |
+//! | `Warming { pass, again: true, .. }` | `Finished { pass, .. }` (matching) | `Due` |
+//! | `Warming { pass, again: false, .. }` | `Finished { pass, retry_at_ms: Some(t), attempts }` | `Resting { retry_at_ms: t, attempts }` |
+//! | `Warming { pass, again: false, .. }` | `Finished { pass, retry_at_ms: None, .. }` | `Idle` |
 //! | `Resting { .. }` | `Changed` | `Due` |
-//! | `Resting { .. }` | `Started { pass }` | `Warming { pass, again: false }` |
+//! | `Resting { attempts, .. }` | `Started { pass }` | `Warming { pass, again: false, attempts }` |
 //! | Any | `Cleared` | `Idle` |
 //! | Any | `Interrupted` / `Finished` with non-matching `pass` | unchanged |
 //!
@@ -54,8 +54,13 @@ pub(crate) enum OrgPolicyWarmStatus {
     Idle,
     /// Active organization may have unwarmed policy history or directories.
     Due,
-    /// Background warm pass `pass` is running; `again` records a change mid-pass.
-    Warming { pass: u64, again: bool },
+    /// Background warm pass `pass` is running; `again` records a change mid-pass
+    /// and `attempts` carries prior consecutive retry count across `Resting -> Warming`.
+    Warming {
+        pass: u64,
+        again: bool,
+        attempts: u32,
+    },
     /// Transient failure backoff until `retry_at_ms`.
     Resting { retry_at_ms: u64, attempts: u32 },
 }
@@ -85,10 +90,18 @@ impl OrgPolicyWarmStatus {
         match event {
             OrgPolicyWarmEvent::Cleared => Self::Idle,
             OrgPolicyWarmEvent::Changed => match self {
-                Self::Warming { pass, .. } => Self::Warming { pass, again: true },
+                Self::Warming { pass, attempts, .. } => Self::Warming {
+                    pass,
+                    again: true,
+                    attempts,
+                },
                 Self::Idle | Self::Due | Self::Resting { .. } => Self::Due,
             },
-            OrgPolicyWarmEvent::Started { pass } => Self::Warming { pass, again: false },
+            OrgPolicyWarmEvent::Started { pass } => Self::Warming {
+                pass,
+                again: false,
+                attempts: self.attempts(),
+            },
             OrgPolicyWarmEvent::Interrupted { pass } if self.is_warming(pass) => Self::Due,
             OrgPolicyWarmEvent::Finished {
                 pass,
@@ -114,8 +127,8 @@ impl OrgPolicyWarmStatus {
 
     const fn attempts(self) -> u32 {
         match self {
-            Self::Resting { attempts, .. } => attempts,
-            Self::Idle | Self::Due | Self::Warming { .. } => 0,
+            Self::Resting { attempts, .. } | Self::Warming { attempts, .. } => attempts,
+            Self::Idle | Self::Due => 0,
         }
     }
 
@@ -175,7 +188,10 @@ impl ActiveOrgPolicyWarmer {
             self.settled_org_state = None;
         }
         if self.target_org_id.as_deref() == Some(organization_id) {
-            self.status = OrgPolicyWarmStatus::Due;
+            self.status = self
+                .status
+                .next(OrgPolicyWarmEvent::Cleared)
+                .next(OrgPolicyWarmEvent::Changed);
         }
     }
 
@@ -229,15 +245,26 @@ impl ActiveOrgPolicyWarmer {
         }
     }
 
+    /// Records a transient pre-flight failure (e.g. SQLite `Busy`) into exponential backoff.
+    fn rest(&mut self, organization_id: &str, now_ms: u64) {
+        if self.target_org_id.as_deref() != Some(organization_id) {
+            return;
+        }
+        let pass = self.start();
+        let _ = self.finish(organization_id, pass, &PolicyWarmOutcome::Retry, now_ms);
+    }
+
+    /// Completes pass `pass` for `organization_id`. Returns `true` iff `pass`
+    /// was the active warming pass for the current target organization.
     pub(crate) fn finish(
         &mut self,
         organization_id: &str,
         pass: u64,
         outcome: &PolicyWarmOutcome,
         now_ms: u64,
-    ) {
-        if self.target_org_id.as_deref() != Some(organization_id) {
-            return;
+    ) -> bool {
+        if self.target_org_id.as_deref() != Some(organization_id) || !self.status.is_warming(pass) {
+            return false;
         }
         match outcome {
             PolicyWarmOutcome::Settled { org_state_hash, .. } => {
@@ -262,6 +289,7 @@ impl ActiveOrgPolicyWarmer {
                 });
             }
         }
+        true
     }
 
     fn next_due(&self, is_admitted: impl Fn(&str) -> bool) -> Option<(&str, u64)> {
@@ -376,7 +404,7 @@ impl WasmSyncRuntime {
                 self.start_organization_check(host, check, org_id, now_ms, effects);
             }
             Err(_) => {
-                self.checks.org_policy_warm.mark_settled_idle(&org_id, None);
+                self.checks.org_policy_warm.rest(&org_id, now_ms);
             }
         }
     }

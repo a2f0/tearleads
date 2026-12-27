@@ -417,44 +417,40 @@ pub fn build_founding_principal_policies<R: RngPort + ?Sized>(
 /// `organization_policy_directories` rows into `tx`.
 ///
 /// # Errors
-/// Returns [`SyncError`] on serialization or SQLite storage failure.
+/// Returns [`SyncError`] on serialization, checkpoint/bundle SQLite failure, or
+/// if the nested best-effort history-index savepoint fails to roll back.
 pub fn persist_founding_principal_policies<S: StoragePort + ?Sized>(
     tx: &mut S,
-    organization_id: &str,
+    org_id: &str,
     policies: &[&BuiltPrincipalPolicy],
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let to_json = |value: &Value| {
-        serde_json::to_string(value)
+    let to_json = |v: &Value| {
+        serde_json::to_string(v)
             .map_err(|err| SyncError::Protocol(format!("failed to serialize policy JSON: {err}")))
     };
-    for policy in policies {
-        let _ = pin_principal_policy_owner(
-            tx,
-            &policy.principal_type,
-            &policy.principal_id,
-            organization_id,
-        )?;
+    for p in policies {
+        let _ = pin_principal_policy_owner(tx, &p.principal_type, &p.principal_id, org_id)?;
         let _ = advance_principal_policy_checkpoint(
             tx,
-            &policy.principal_type,
-            &policy.principal_id,
-            organization_id,
+            &p.principal_type,
+            &p.principal_id,
+            org_id,
             1,
-            &policy.state_hash,
+            &p.state_hash,
             now_iso,
         )?;
         let bundle = PrincipalPolicyBundle {
-            principal_type: policy.principal_type.clone(),
-            principal_id: policy.principal_id.clone(),
-            state_hash: policy.state_hash.clone(),
+            principal_type: p.principal_type.clone(),
+            principal_id: p.principal_id.clone(),
+            state_hash: p.state_hash.clone(),
             is_current: true,
             identity_bundle_format: 1,
-            current_state_json: to_json(&policy.state_json)?,
-            current_payload_json: to_json(&policy.payload_json)?,
-            current_projection_json: to_json(&policy.projection_json)?,
-            current_grants_json: to_json(&policy.grants_json)?,
-            current_member_envelopes_json: to_json(&policy.member_envelopes_json)?,
+            current_state_json: to_json(&p.state_json)?,
+            current_payload_json: to_json(&p.payload_json)?,
+            current_projection_json: to_json(&p.projection_json)?,
+            current_grants_json: to_json(&p.grants_json)?,
+            current_member_envelopes_json: to_json(&p.member_envelopes_json)?,
             previous_states_json: "[]".to_owned(),
             updated_at: now_iso.to_owned(),
         };
@@ -463,38 +459,39 @@ pub fn persist_founding_principal_policies<S: StoragePort + ?Sized>(
             &bundle,
             1,
             None,
-            Some((1, policy.state_hash.as_str())),
+            Some((1, p.state_hash.as_str())),
             &[],
         )?;
         let entry = json_obj! {
-            "state": &policy.state_json,
-            "projection": &policy.projection_json,
-            "grants": &policy.grants_json,
+            "state": &p.state_json,
+            "projection": &p.projection_json,
+            "grants": &p.grants_json,
         };
         let current_bundle = json_obj! {
-            "currentState": &policy.state_json,
-            "currentProjection": &policy.projection_json,
-            "currentGrants": &policy.grants_json,
-            "currentPayload": &policy.payload_json,
-            "currentMemberEnvelopes": &policy.member_envelopes_json,
+            "currentState": &p.state_json,
+            "currentProjection": &p.projection_json,
+            "currentGrants": &p.grants_json,
+            "currentPayload": &p.payload_json,
+            "currentMemberEnvelopes": &p.member_envelopes_json,
         };
-        let payload_ciphertext = policy
-            .payload_json
-            .get("ciphertext")
-            .and_then(Value::as_str);
-        let _ = run_in_savepoint(tx, "persist_reg_policy_idx", |sp| {
-            let idx = PersistPolicyHistoryIndexInput {
-                organization_id,
-                principal_type: &policy.principal_type,
-                principal_id: &policy.principal_id,
-                entries: std::slice::from_ref(&entry),
-                current_bundle: Some(&current_bundle),
-                current_payload_ciphertext: payload_ciphertext,
-                force_full_rewrite: false,
-            };
-            persist_verified_policy_history_index(sp, &idx)
-                .map_err(|e| tearleads_client::repos::RepoError::Conflict(e.to_string()))
-        });
+        let payload_ct = p.payload_json.get("ciphertext").and_then(Value::as_str);
+        if let Err(err @ tearleads_client::repos::RepoError::SavepointRollbackFailed { .. }) =
+            run_in_savepoint(tx, "persist_reg_policy_idx", |sp| {
+                let idx = PersistPolicyHistoryIndexInput {
+                    organization_id: org_id,
+                    principal_type: &p.principal_type,
+                    principal_id: &p.principal_id,
+                    entries: std::slice::from_ref(&entry),
+                    current_bundle: Some(&current_bundle),
+                    current_payload_ciphertext: payload_ct,
+                    force_full_rewrite: false,
+                };
+                persist_verified_policy_history_index(sp, &idx)
+                    .map_err(|e| tearleads_client::repos::RepoError::Conflict(e.to_string()))
+            })
+        {
+            return Err(err.into());
+        }
     }
     Ok(())
 }

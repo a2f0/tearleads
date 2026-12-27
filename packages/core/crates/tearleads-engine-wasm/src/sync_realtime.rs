@@ -189,7 +189,7 @@ impl WasmSyncRuntime {
         );
         let names = min_opt_u64(
             self.group_names_wakeup_ms().filter(|&t| keep(t)),
-            self.org_policy_warm_wakeup_ms().filter(|&t| keep(t)),
+            self.org_policy_warm_wakeup_ms().filter(|&t| t > now_ms),
         );
         // One that is due waits for the work in flight, and starts with its answer.
         let session_user = self.engine.session().map(|s| s.user_id.as_str());

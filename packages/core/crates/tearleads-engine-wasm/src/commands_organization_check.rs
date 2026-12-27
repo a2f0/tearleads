@@ -358,16 +358,19 @@ impl WasmSyncRuntime {
     ) {
         if let OrganizationCheck::OrgPolicyWarm { pass } = run.check {
             let effective = outcome.cloned().unwrap_or(PolicyWarmOutcome::Retry);
-            self.checks
-                .org_policy_warm
-                .finish(&run.organization_id, pass, &effective, now_ms);
-            if matches!(
-                effective,
-                PolicyWarmOutcome::Settled {
-                    want_group_names: true,
-                    ..
-                }
-            ) {
+            let accepted =
+                self.checks
+                    .org_policy_warm
+                    .finish(&run.organization_id, pass, &effective, now_ms);
+            if accepted
+                && matches!(
+                    effective,
+                    PolicyWarmOutcome::Settled {
+                        want_group_names: true,
+                        ..
+                    }
+                )
+            {
                 self.checks.group_names.want(&run.organization_id);
             }
         }
