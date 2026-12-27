@@ -1,0 +1,223 @@
+//! Resumable best-effort descendant re-citation sub-step for
+//! [`super::step_repair::RepairDocumentAncestorsStep`].
+
+use std::collections::VecDeque;
+
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
+use tearleads_core::canonical::{StringMap, StringSet};
+
+use super::SyncError;
+use super::mutations::ContainerRecitePlan;
+use super::mutations::wire_types::{MAX_RECITES_PER_PASS, classify_container_mutation_http_error};
+use super::mutations::workflows_move_recite::{
+    build_pinned_descendant_recite_projection, collect_pinned_descendant_recite_candidates,
+    commit_best_effort_recite_ack, is_ignorable_recite_http_error, plan_best_effort_recite,
+};
+use super::step_http::{
+    StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
+    require_incoming_response,
+};
+use super::step_projection_checkpoints::record_keying_security_incident;
+
+struct OrgReciteBatch {
+    organization_id: String,
+    ancestor_ids: Vec<String>,
+    candidates: VecDeque<(String, Vec<String>)>,
+    attempted: usize,
+}
+
+struct InFlightRecite {
+    organization_id: String,
+    first_ancestor_id: String,
+    plan: ContainerRecitePlan,
+}
+
+/// Resumable sub-step signing locally pinned descendants under repaired
+/// containers shallowest-first (up to [`MAX_RECITES_PER_PASS`] per org),
+/// isolating every non-fatal failure so the parent repair still succeeds.
+pub(super) struct ReciteDescendantsStep {
+    batches: VecDeque<OrgReciteBatch>,
+    in_flight: Option<InFlightRecite>,
+    recited_ids: StringSet,
+}
+
+impl ReciteDescendantsStep {
+    pub(super) fn start<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        changes: Vec<(String, String)>,
+        skip_subtree: Option<&str>,
+    ) -> Result<Option<Self>, SyncError> {
+        let mut by_org: StringMap<Vec<String>> = StringMap::new();
+        for (org_id, cid) in changes {
+            if let Some(list) = by_org.get_or_insert_default(&org_id)
+                && !list.iter().any(|existing| existing == &cid)
+            {
+                list.push(cid);
+            }
+        }
+        let mut batches = VecDeque::new();
+        for (organization_id, ancestor_ids) in by_org.into_sorted_vec() {
+            let candidates = collect_pinned_descendant_recite_candidates(
+                storage,
+                &organization_id,
+                &ancestor_ids,
+                skip_subtree,
+            )?;
+            if !candidates.is_empty() {
+                batches.push_back(OrgReciteBatch {
+                    organization_id,
+                    ancestor_ids,
+                    candidates: candidates.into(),
+                    attempted: 0,
+                });
+            }
+        }
+        if batches.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            batches,
+            in_flight: None,
+            recited_ids: StringSet::new(),
+        }))
+    }
+
+    pub(super) fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<StringSet>, SyncError> {
+        if let Some(in_flight) = self.in_flight.take() {
+            self.handle_response(deps, in_flight, incoming.take())?;
+        }
+        while let Some(batch) = self.batches.front_mut() {
+            if batch.attempted >= MAX_RECITES_PER_PASS {
+                let _ = self.batches.pop_front();
+                continue;
+            }
+            let Some((cid, path_ids)) = batch.candidates.pop_front() else {
+                let _ = self.batches.pop_front();
+                continue;
+            };
+            let org_id = batch.organization_id.clone();
+            let first_ancestor_id = batch.ancestor_ids.first().cloned().unwrap_or_default();
+            match Self::prepare_request(deps, &org_id, &cid, &path_ids) {
+                Ok(Some((plan, req))) => {
+                    batch.attempted += 1;
+                    self.in_flight = Some(InFlightRecite {
+                        organization_id: org_id,
+                        first_ancestor_id,
+                        plan,
+                    });
+                    return Ok(SyncStepProgress::NeedHttp(req));
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    Self::record_and_drop_batch(deps, &org_id, &first_ancestor_id, &err);
+                    let _ = self.batches.pop_front();
+                }
+            }
+        }
+        Ok(SyncStepProgress::Done(std::mem::take(
+            &mut self.recited_ids,
+        )))
+    }
+
+    fn handle_response<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        in_flight: InFlightRecite,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<(), SyncError> {
+        let raw = require_incoming_response(incoming, "recite_descendant_post")?;
+        let parsed = decode_step_json_response(raw).map_err(classify_container_mutation_http_error);
+        match parsed {
+            Ok(resp) => {
+                match commit_best_effort_recite_ack(
+                    deps.storage,
+                    &in_flight.plan,
+                    &resp,
+                    deps.env.now_iso,
+                ) {
+                    Ok(persisted) => {
+                        if persisted {
+                            deps.exec.note_trust_commit();
+                        }
+                        let cid = in_flight.plan.head.container_id;
+                        deps.exec.remove_verified_container_projection(&cid);
+                        let _ = self.recited_ids.insert(cid);
+                    }
+                    Err(err) => {
+                        Self::record_and_drop_batch(
+                            deps,
+                            &in_flight.organization_id,
+                            &in_flight.first_ancestor_id,
+                            &err,
+                        );
+                        let _ = self.batches.pop_front();
+                    }
+                }
+            }
+            Err(err) if is_ignorable_recite_http_error(&err) => {}
+            Err(err) => {
+                Self::record_and_drop_batch(
+                    deps,
+                    &in_flight.organization_id,
+                    &in_flight.first_ancestor_id,
+                    &err,
+                );
+                let _ = self.batches.pop_front();
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_request<P: StepPorts>(
+        deps: &mut StepRuntimeDeps<'_, P>,
+        organization_id: &str,
+        cid: &str,
+        path_ids: &[String],
+    ) -> Result<Option<(ContainerRecitePlan, HttpRequest)>, SyncError> {
+        let Some(synth) = build_pinned_descendant_recite_projection(
+            deps.storage,
+            organization_id,
+            cid,
+            path_ids,
+        )?
+        else {
+            return Ok(None);
+        };
+        let author = deps.exec.author_for_organization(organization_id);
+        let Some((endpoint, plan)) =
+            deps.exec
+                .with_org_mutation_context(&author, deps.env.now_iso, |ctx, _| {
+                    plan_best_effort_recite(deps.rng, &synth, ctx)
+                })?
+        else {
+            return Ok(None);
+        };
+        let req =
+            deps.env
+                .build_json_request(HttpMethod::Post, &endpoint, Some(&plan.request), true)?;
+        Ok(Some((plan, req)))
+    }
+
+    fn record_and_drop_batch<P: StepPorts>(
+        deps: &mut StepRuntimeDeps<'_, P>,
+        organization_id: &str,
+        first_ancestor_id: &str,
+        err: &SyncError,
+    ) {
+        let object_id = (!first_ancestor_id.is_empty()).then_some(first_ancestor_id);
+        record_keying_security_incident(
+            deps.storage,
+            Some(deps.env.api_origin),
+            "container.recite",
+            "container",
+            object_id,
+            Some(organization_id),
+            err,
+            deps.env.now_iso,
+        );
+    }
+}

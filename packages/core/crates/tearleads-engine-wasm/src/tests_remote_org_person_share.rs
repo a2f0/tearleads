@@ -227,11 +227,11 @@ fn a_share_that_is_sent_again_keeps_what_was_learned_in_the_meantime() {
 }
 
 /// A folder in the container.
-const BELOW_ID: &str = "88888888-8888-4888-8888-888888888888";
+pub(super) const BELOW_ID: &str = "88888888-8888-4888-8888-888888888888";
 
 impl Shared {
     /// This device holds [`BELOW_ID`] and has verified it.
-    fn hold_a_folder_below(&self) {
+    pub(super) fn hold_a_folder_below(&self) {
         let above = Some((CONTAINER_ID, &self.groups.container));
         self.hold_below(above);
     }
@@ -241,6 +241,12 @@ impl Shared {
         let host = &self.groups.host;
         let alice = live_actor(&self.groups.fx.alice, ORG_ID);
         let below = container(host, BELOW_ID, above, None, &alice);
+        self.pin_below(&below);
+    }
+
+    /// Stores [`BELOW_ID`] in [`CONTAINER_ID`] with its verified manifest pin.
+    pub(super) fn pin_below(&self, below: &ContainerFixture) {
+        let host = &self.groups.host;
         store_folder(host, CONTAINER_ID, None, None);
         store_folder(host, BELOW_ID, Some(CONTAINER_ID), None);
         let mut storage = HostStoragePort::new(host);

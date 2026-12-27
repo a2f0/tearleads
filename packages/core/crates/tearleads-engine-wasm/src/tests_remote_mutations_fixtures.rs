@@ -172,6 +172,28 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
     })
 }
 
+/// The server's acknowledgement of a `container.recite` in `prev_state`.
+pub(crate) fn build_recite_ack(req: &Value, prev_state: &Value, forge_digest: bool) -> Value {
+    let full = bundle_after(req, prev_state);
+    let digest = if forge_digest {
+        "00".repeat(32)
+    } else {
+        compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap())
+            .unwrap()
+    };
+    json!({
+        "bundleDigest": digest,
+        "containerId": req["event"]["objectId"],
+        "organizationId": req["event"]["organizationId"],
+        "parentId": full["state"]["parentContainerId"],
+        "systemSlot": full["state"]["systemSlot"],
+        "manifestHead": { "epoch": full["state"]["epoch"], "manifestHash": full["manifestHash"] },
+        "eventHash": full["event"]["eventHash"],
+        "createdAt": "2026-04-01T00:00:00.000Z",
+        "updatedAt": "2026-04-01T00:00:00.000Z",
+    })
+}
+
 /// `folder` as a device holds it, at the end of `path`.
 pub(crate) fn full_projection(folder: &ContainerFixture, path: &[&ContainerFixture]) -> Value {
     let mut projection = folder.proj_wire.clone();

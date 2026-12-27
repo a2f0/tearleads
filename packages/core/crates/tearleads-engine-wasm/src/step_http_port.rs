@@ -2,10 +2,9 @@
 //! engine function asks for and hands it answers that already arrived.
 
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
-use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::{STEP_HTTP_YIELD_MARKER, SyncError};
 
 use crate::remote_tape::{RecordedHttpStep, http_request_digest, is_mutating_http_request};
-use crate::sync_effects::STEP_HTTP_YIELD_MARKER;
 
 /// Explicit phase state machine for [`StepHttpPort::Tape`].
 #[derive(Debug)]
@@ -108,7 +107,7 @@ impl StepHttpPort {
 /// Whether `err` only says that a request has no answer yet. The run then ends, and is
 /// repeated with that answer.
 pub(crate) fn lacks_an_answer(err: &SyncError) -> bool {
-    matches!(err, SyncError::Port(PortError::Io(text)) if text == STEP_HTTP_YIELD_MARKER)
+    err.is_step_http_yield()
 }
 
 impl HttpPort for StepHttpPort {

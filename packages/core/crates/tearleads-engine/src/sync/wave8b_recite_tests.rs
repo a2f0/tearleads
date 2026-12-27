@@ -8,7 +8,7 @@
     clippy::too_many_lines
 )]
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
@@ -19,24 +19,19 @@ use tearleads_client::repos::verified_manifests::{
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
-use tearleads_core::keying::read_artifact;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
 use crate::test_support::{FixedClock, TestRng};
 
 use super::document_sync_types::WriterKeyIdentity;
-use super::mutations::{
-    ContainerMutationContext, derive_container_manifest_from_state, recite_held_pinned_descendants,
-};
+use super::mutations::{ContainerMutationContext, recite_held_pinned_descendants};
 use super::projections_citations::{
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
-    to_served_access_manifest_bundle,
 };
+use super::recite_wiring_tests::recite_ack_for;
 use super::step_machine_attach_security_tests::SEC_ENV;
 use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture};
-use super::{artifact_from_json, hex_lower};
 
 #[test]
 fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_fetch() {
@@ -129,48 +124,8 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
             .nth(1)
             .unwrap()
             .trim_end_matches("/recite");
-        let ev_art = artifact_from_json(&body["event"]).unwrap();
-        let ev_hash = read_artifact(Some(&ev_art), "ev", |v| {
-            let ev = AccessEvent::normalize(v)?;
-            Ok::<_, tearleads_core::keying::KeyingRefusal>(hex_lower(&access_event_hash(&ev)?))
-        })
-        .unwrap()
-        .unwrap();
         let prev_b = full_by_cid.get(cid).unwrap();
-        let prev_st = &prev_b["state"];
-        let epoch = prev_b["manifest"]["epoch"].as_u64().unwrap() + 1;
-        let derived = derive_container_manifest_from_state(&json!({
-            "version": 1, "containerId": cid, "organizationId": org_id, "epoch": epoch,
-            "previousManifestHash": prev_b["manifestHash"], "eventHash": ev_hash,
-            "parentContainerId": prev_st["parentContainerId"],
-            "parentManifestHash": prev_st["parentManifestHash"],
-            "metadataDocumentId": prev_st["metadataDocumentId"],
-            "systemSlot": prev_st["systemSlot"],
-            "containerKeyEpochId": prev_st["containerKeyEpochId"],
-            "containerKeyPublicKey": prev_st["containerKeyPublicKey"],
-            "directGrants": prev_st["directGrants"],
-            "referencedPrincipalHeads": prev_st["referencedPrincipalHeads"],
-            "referencedUserDeviceHeads": prev_st["referencedUserDeviceHeads"],
-        }))
-        .unwrap();
-        let served = to_served_access_manifest_bundle(&json!({
-            "event": { "body": body["body"], "event": body["event"], "eventHash": ev_hash },
-            "manifest": derived.manifest, "manifestHash": derived.manifest_hash,
-            "state": derived.state,
-        }))
-        .unwrap();
-        let digest = compute_access_manifest_bundle_digest(&served).unwrap();
-        let resp = json!({
-            "bundleDigest": digest,
-            "containerId": cid,
-            "organizationId": org_id,
-            "parentId": prev_st["parentContainerId"],
-            "systemSlot": Value::Null,
-            "manifestHead": { "epoch": epoch, "manifestHash": body["expectedManifestHash"] },
-            "eventHash": ev_hash,
-            "createdAt": SEC_ENV.now_iso,
-            "updatedAt": SEC_ENV.now_iso,
-        });
+        let resp = recite_ack_for(&body, prev_b, SEC_ENV.now_iso, false);
         HttpResponse {
             status: 200,
             headers: vec![HttpHeader {

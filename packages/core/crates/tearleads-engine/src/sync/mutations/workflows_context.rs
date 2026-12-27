@@ -11,7 +11,8 @@ use zeroize::Zeroizing;
 use super::super::SyncError;
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use super::super::http::SyncHttpClient;
-use super::super::projections_wire::HeldProjectionCitations;
+use super::super::projections::query_container_writer_projections;
+use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 use super::super::recipient_checkpoints::RecipientCheckpoints;
 use super::super::refused_folder::explain_refused_folder;
 use super::super::root_founders::Founders;
@@ -19,7 +20,6 @@ use super::super::step_projection_checkpoints::{
     accept_container_projection, container_projection_is_current,
 };
 use super::super::vouched_users::accept_signed_document;
-use super::ancestor_repair::fetch_single_container_projection;
 use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::plan_helpers::read_projection_leaf;
 use super::plan_rekey::ContainerRotationPlanInput;
@@ -164,4 +164,56 @@ impl fmt::Debug for ContainerMutationContext<'_> {
             .field("now_iso", &self.now_iso)
             .finish()
     }
+}
+
+/// Fetches one container and accepts it, like
+/// [`accept_container_projection`].
+pub(crate) fn fetch_single_container_projection<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+    ctx: &ContainerMutationContext<'_>,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let projection = query_single_container_projection(client, held, container_id)?;
+    ctx.accept(storage, &projection)?;
+    Ok(projection)
+}
+
+/// Fetches one container. Nothing has verified the answer.
+pub(crate) fn query_single_container_projection<H, K>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+) -> Result<Value, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let ids = [container_id.to_owned()];
+    for item in query_container_writer_projections(client, &ids, held)?.results {
+        match item {
+            DecodedContainerProjectionItem::Projection {
+                container_id: cid,
+                projection,
+                ..
+            } if cid == container_id => return Ok(projection),
+            DecodedContainerProjectionItem::Failure {
+                container_id: cid,
+                failure,
+                ..
+            } if cid == container_id => {
+                return Err(failure.into());
+            }
+            _ => {}
+        }
+    }
+    Err(SyncError::Protocol(format!(
+        "container writer projection query omitted {container_id}"
+    )))
 }

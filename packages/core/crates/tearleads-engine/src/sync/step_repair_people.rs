@@ -151,6 +151,7 @@ impl RepairPhase {
             | Self::NextTarget
             | Self::InspectTarget(_)
             | Self::RefreshTarget { .. }
+            | Self::ReciteDescendants(_)
             | Self::RefreshDocumentProjection(_) => OnFailure::Stop,
         }
     }

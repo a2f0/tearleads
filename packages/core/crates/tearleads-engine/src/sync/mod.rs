@@ -256,6 +256,8 @@ mod realtime_hints;
 mod realtime_interest;
 pub mod recipient_checkpoints;
 #[cfg(test)]
+mod recite_wiring_tests;
+#[cfg(test)]
 mod refused_extras_tests;
 #[cfg(test)]
 mod refused_moves_tests;
@@ -403,6 +405,9 @@ mod step_repair_inspect;
 mod step_repair_overtaken_tests;
 mod step_repair_people;
 mod step_repair_post;
+mod step_repair_recite;
+#[cfg(test)]
+mod step_repair_recite_tests;
 #[cfg(test)]
 mod step_repair_stale_tests;
 mod step_repair_targets;
@@ -434,7 +439,7 @@ mod wave8b_security_tests;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
 pub mod ws_codec;
 
-pub use self::error::{OwnDeviceFault, SyncError};
+pub use self::error::{OwnDeviceFault, STEP_HTTP_YIELD_MARKER, SyncError};
 mod primitives;
 /// Refused folder moves: what wakes them, and what makes them out of date.
 pub mod refused_moves;

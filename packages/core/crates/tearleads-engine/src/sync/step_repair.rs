@@ -10,7 +10,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
-use super::mutations::ContainerRotationPlan;
+use super::mutations::{ContainerRotationAck, ContainerRotationPlan};
 use super::people_with_newer_keys::{Question, SpentOnKeys};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
@@ -19,6 +19,7 @@ use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, RecipientReads, RecipientRefreshStep,
 };
 use super::step_repair_people::{Level, NeededBy, PeopleForAKey, read_target};
+use super::step_repair_recite::ReciteDescendantsStep;
 use super::step_repair_targets::{RepairStepError, has_outdated_folders};
 use super::verified_read::RollbackCheck;
 
@@ -142,6 +143,7 @@ pub(super) enum RepairPhase {
         target: Box<TargetRepairState>,
         sub: Box<FetchVerifiedProjectionStep>,
     },
+    ReciteDescendants(Box<ReciteDescendantsStep>),
     RefreshDocumentProjection(Box<FetchVerifiedProjectionStep>),
 }
 
@@ -160,6 +162,12 @@ pub(super) struct RepairDocumentAncestorsStep {
     pub(super) targets: VecDeque<(String, NeededBy)>,
     pub(super) visited_targets: StringSet,
     repaired_containers: Vec<String>,
+    /// `(organization_id, container_id)` pairs mutated during this repair pass
+    /// (primary + carried rekeys), drained once into [`RepairPhase::ReciteDescendants`].
+    pub(super) repaired_changes: Vec<(String, String)>,
+    /// Optional subtree root excluded from best-effort descendant recitation
+    /// when the caller is about to mutate and recite that container itself.
+    pub(super) skip_recite_subtree: Option<String>,
     /// Policies read again because the server refused a request over them.
     pub(super) policy_reads: RecipientReads,
     /// Judges the folders that a rekey carries. Other steps fetch the rest.
@@ -213,6 +221,14 @@ impl RepairDocumentAncestorsStep {
         Self::at(read_target(container_id, NeededBy::TheWrite))
     }
 
+    /// Defers best-effort recitation of `container_id`'s own subtree when the
+    /// caller is about to submit a follow-up mutation + recite on that folder.
+    #[must_use]
+    pub(super) fn skip_recite_subtree(mut self, container_id: String) -> Self {
+        self.skip_recite_subtree = Some(container_id);
+        self
+    }
+
     fn at(phase: RepairPhase) -> Self {
         Self {
             document_id: None,
@@ -222,6 +238,8 @@ impl RepairDocumentAncestorsStep {
             targets: VecDeque::new(),
             visited_targets: StringSet::new(),
             repaired_containers: Vec::new(),
+            repaired_changes: Vec::new(),
+            skip_recite_subtree: None,
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
             tried: StringSet::new(),
@@ -262,7 +280,9 @@ impl RepairDocumentAncestorsStep {
             self.rollback.settle();
         }
         self.rollback.pause(deps.exec.trust_commit_epoch());
-        if matches!(progress, Ok(SyncStepProgress::NeedHttp(_))) {
+        if matches!(progress, Ok(SyncStepProgress::NeedHttp(_)))
+            && !matches!(self.phase, RepairPhase::ReciteDescendants(_))
+        {
             self.spent = self.spent.after_request();
         }
         progress
@@ -390,6 +410,17 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         let Some((cid, needed_by)) = self.targets.pop_front() else {
+            if !self.repaired_changes.is_empty() {
+                let changes = std::mem::take(&mut self.repaired_changes);
+                if let Some(recite) = ReciteDescendantsStep::start(
+                    deps.storage,
+                    changes,
+                    self.skip_recite_subtree.as_deref(),
+                )? {
+                    self.phase = RepairPhase::ReciteDescendants(Box::new(recite));
+                    return Ok(None);
+                }
+            }
             if let Some(document_id) = &self.document_id
                 && !self.document_is_current(deps)?
             {
@@ -422,6 +453,18 @@ impl RepairDocumentAncestorsStep {
         let _ = self.tried.insert(cid.to_owned());
         if !self.repaired_containers.iter().any(|c| c == cid) {
             self.repaired_containers.push(cid.to_owned());
+        }
+    }
+
+    /// Records every container mutated by `ack` (primary + carried rekeys) so
+    /// their locally pinned descendants are recited once repair completes.
+    pub(super) fn record_repaired_ack(&mut self, ack: &ContainerRotationAck) {
+        self.record_repaired(&ack.primary.container_id);
+        for item in std::iter::once(&ack.primary).chain(ack.carried_rekeys.iter()) {
+            let pair = (item.organization_id.clone(), item.container_id.clone());
+            if !self.repaired_changes.contains(&pair) {
+                self.repaired_changes.push(pair);
+            }
         }
     }
 }

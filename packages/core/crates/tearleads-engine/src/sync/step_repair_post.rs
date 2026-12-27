@@ -66,6 +66,28 @@ impl RepairDocumentAncestorsStep {
             RepairPhase::RefreshTarget { target, sub } => Ok(self
                 .step_refresh_target(deps, target, sub, incoming, warmed_users)?
                 .map(SyncStepProgress::NeedHttp)),
+            RepairPhase::ReciteDescendants(mut sub) => match sub.step(deps, incoming)? {
+                SyncStepProgress::NeedHttp(req) => {
+                    self.phase = RepairPhase::ReciteDescendants(sub);
+                    Ok(Some(SyncStepProgress::NeedHttp(req)))
+                }
+                SyncStepProgress::Done(recited_ids) => {
+                    if self.document_id.is_none()
+                        && let Some(cid) = self
+                            .result
+                            .as_ref()
+                            .and_then(|proj| proj.get("containerId").and_then(Value::as_str))
+                        && recited_ids.contains(cid)
+                    {
+                        self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
+                            FetchVerifiedProjectionStep::container(cid.to_owned()),
+                        ));
+                        return Ok(None);
+                    }
+                    self.phase = RepairPhase::NextTarget;
+                    Ok(None)
+                }
+            },
             RepairPhase::RefreshDocumentProjection(sub) => Ok(Some(
                 self.step_refresh_doc_projection(deps, sub, incoming, warmed_users)?,
             )),
@@ -87,7 +109,9 @@ impl RepairDocumentAncestorsStep {
             }
             SyncStepProgress::Done(refreshed) => {
                 self.require_own_name(&refreshed)?;
-                self.did_refetch_document = true;
+                if self.document_id.is_some() {
+                    self.did_refetch_document = true;
+                }
                 Ok(SyncStepProgress::Done(refreshed))
             }
         }

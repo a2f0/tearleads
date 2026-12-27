@@ -60,6 +60,7 @@ mod workflows_delete_tests;
 mod workflows_move;
 /// Imperative HTTP + SQLite container move, replay-move, and recite workflows.
 pub mod workflows_move_recite;
+mod workflows_recite_pinned;
 /// Recipient KEK wrapping, KEK path unwrapping, and author path access verification.
 pub mod wraps;
 mod wraps_access;
@@ -75,9 +76,6 @@ pub use self::ack_verify::{
 };
 pub use self::ancestor_repair::{
     carries_direct_grant, projection_with_current_ancestors, repair_document_ancestors_standalone,
-};
-pub(crate) use self::ancestor_repair::{
-    fetch_single_container_projection, query_single_container_projection,
 };
 pub use self::author::{
     AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
@@ -122,6 +120,9 @@ pub use self::plan_share::{
     ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
 };
 pub use self::purge_limits::purge_request_limit;
+pub(crate) use self::workflows_context::{
+    fetch_single_container_projection, query_single_container_projection,
+};
 // Checks signatures only. Callers outside `sync` get
 // `step_projection_checkpoints::accept_container_projection` instead.
 pub(crate) use self::projection_verify::missing_projection_signer;
@@ -147,7 +148,8 @@ pub use self::workflows::{
 };
 pub use self::workflows_move_recite::{
     MovedContainerOutcome, move_container, recite_container, recite_held_descendants,
-    recite_held_pinned_descendants, replay_move_container,
+    recite_held_pinned_descendants, recite_pinned_descendants_best_effort, replay_move_container,
+    rotation_changed_ids,
 };
 pub use self::wraps::{
     CallerUnwrapKeys, assert_author_access_on_projection,

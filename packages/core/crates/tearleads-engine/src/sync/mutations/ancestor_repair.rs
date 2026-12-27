@@ -10,13 +10,15 @@ use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
-use super::super::projections::query_container_writer_projections;
-use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use super::super::projections_wire::HeldProjectionCitations;
 use super::plan_helpers::read_projection_leaf;
 use super::stale_document_folders::StaleDocumentFolders;
 use super::stale_levels::{StaleLevels, report_older_group_keys};
 use super::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
 use super::workflows::{ContainerMutationContext, rekey_container};
+pub(crate) use super::workflows_context::fetch_single_container_projection;
+use super::workflows_move_recite::rotation_changed_ids;
+use super::workflows_recite_pinned::recite_and_refresh_repaired;
 
 /// Returns `true` when the leaf container in `projection` carries at least one
 /// direct grant (`carriesDirectGrant` in `shareAncestorRepair.ts`).
@@ -128,6 +130,17 @@ enum RepairPurpose {
     Wrap,
     /// Giving the folder itself a new key, so only those above must be current.
     Rekey,
+    /// Renewing the folder and its path immediately before rotating the folder itself.
+    RenewForRotation,
+}
+
+impl RepairPurpose {
+    const fn skip_subtree(self, container_id: &str) -> Option<&str> {
+        match self {
+            Self::Wrap => None,
+            Self::Share | Self::Rekey | Self::RenewForRotation => Some(container_id),
+        }
+    }
 }
 
 /// How [`projection_for_rotation`] treats the leaf folder itself.
@@ -162,17 +175,24 @@ where
     R: RngPort + ?Sized,
 {
     if leaf == RotationLeaf::RenewLeaf {
-        return Ok(projection_for_wrapping(
+        let stale = StaleLevels::of(storage, &projection, ctx.group_policies)?;
+        if stale.container_ids.is_empty() {
+            return Ok(projection);
+        }
+        let cid = read_projection_leaf(&projection)?.container_id.to_owned();
+        return repair_held_projection(
             storage,
             client,
             crypto,
             rng,
             held,
-            &projection,
+            &cid,
+            projection.into_owned(),
+            RepairPurpose::RenewForRotation,
             ctx,
             known_keks,
-        )?
-        .map_or(projection, Cow::Owned));
+        )
+        .map(Cow::Owned);
     }
     let cid = read_projection_leaf(&projection)?.container_id.to_owned();
     let stale = StaleLevels::of(storage, &projection, ctx.group_policies)?;
@@ -287,14 +307,18 @@ where
 {
     let mut repaired_set = StringSet::new();
     let mut repaired_order = Vec::new();
+    let mut changed_ids = Vec::new();
+    let mut completed = false;
 
     for _ in 0..MAX_CONTAINER_PATH_LENGTH {
         let stale = StaleLevels::of(storage, &projection, ctx.group_policies)?;
         let Some(stale_level_id) = stale.container_ids.into_iter().next() else {
-            return Ok((projection, repaired_order));
+            completed = true;
+            break;
         };
         if purpose == RepairPurpose::Rekey && stale_level_id == container_id {
-            return Ok((projection, repaired_order));
+            completed = true;
+            break;
         }
         if !repaired_set.insert(stale_level_id.clone()) {
             return Err(SyncError::Protocol(format!(
@@ -316,7 +340,10 @@ where
             match fetch_single_container_projection(storage, client, held, &stale_level_id, ctx) {
                 Ok(p) => p,
                 Err(err) if is_fetch_inaccessible_error(&err) => match inaccessible_policy {
-                    InaccessiblePolicy::ServerDecides => return Ok((projection, repaired_order)),
+                    InaccessiblePolicy::ServerDecides => {
+                        completed = true;
+                        break;
+                    }
                     InaccessiblePolicy::Refuse => {
                         return Err(SyncError::ContainerKekRepairInaccessible {
                             container_id: stale_level_id,
@@ -339,13 +366,17 @@ where
             known_keks,
         );
         match rekey_res {
-            Ok(_) => {
+            Ok(rotated) => {
                 repaired_order.push(stale_level_id);
+                extend_unique(&mut changed_ids, rotation_changed_ids(&rotated.ack));
                 projection =
                     fetch_single_container_projection(storage, client, held, container_id, ctx)?;
             }
             Err(err) if is_rekey_inaccessible_error(&err) => match inaccessible_policy {
-                InaccessiblePolicy::ServerDecides => return Ok((projection, repaired_order)),
+                InaccessiblePolicy::ServerDecides => {
+                    completed = true;
+                    break;
+                }
                 InaccessiblePolicy::Refuse => {
                     return Err(SyncError::ContainerKekRepairInaccessible {
                         container_id: stale_level_id,
@@ -355,10 +386,31 @@ where
             Err(err) => return Err(err),
         }
     }
+    if !completed {
+        return Err(SyncError::Protocol(format!(
+            "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"
+        )));
+    }
+    projection = recite_and_refresh_repaired(
+        storage,
+        client,
+        rng,
+        held,
+        container_id,
+        projection,
+        &changed_ids,
+        purpose.skip_subtree(container_id),
+        ctx,
+    )?;
+    Ok((projection, repaired_order))
+}
 
-    Err(SyncError::Protocol(format!(
-        "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"
-    )))
+fn extend_unique(dst: &mut Vec<String>, ids: Vec<String>) {
+    for cid in ids {
+        if !dst.iter().any(|existing| existing == &cid) {
+            dst.push(cid);
+        }
+    }
 }
 
 /// Repairs the paths of the folders that a document is in, and of
@@ -426,58 +478,6 @@ where
         }
     }
     Ok(repaired)
-}
-
-/// Fetches one container and accepts it, like
-/// [`accept_container_projection`](super::super::step_projection_checkpoints::accept_container_projection).
-pub(crate) fn fetch_single_container_projection<S, H, K>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    held: &mut HeldProjectionCitations,
-    container_id: &str,
-    ctx: &ContainerMutationContext<'_>,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let projection = query_single_container_projection(client, held, container_id)?;
-    ctx.accept(storage, &projection)?;
-    Ok(projection)
-}
-
-/// Fetches one container. Nothing has verified the answer.
-pub(crate) fn query_single_container_projection<H, K>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    held: &mut HeldProjectionCitations,
-    container_id: &str,
-) -> Result<Value, SyncError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let ids = [container_id.to_owned()];
-    for item in query_container_writer_projections(client, &ids, held)?.results {
-        match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id: cid,
-                projection,
-                ..
-            } if cid == container_id => return Ok(projection),
-            DecodedContainerProjectionItem::Failure {
-                container_id: cid,
-                failure,
-                ..
-            } if cid == container_id => {
-                return Err(failure.into());
-            }
-            _ => {}
-        }
-    }
-    Err(SyncError::Protocol(format!(
-        "container writer projection query omitted {container_id}"
-    )))
 }
 
 pub(crate) fn is_fetch_inaccessible_error(err: &SyncError) -> bool {
