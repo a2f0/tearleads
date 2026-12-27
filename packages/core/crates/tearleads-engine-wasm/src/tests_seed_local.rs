@@ -30,7 +30,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 pub(crate) fn minimal_continuity_assets() -> Value {
     let seed_json = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "contacts": [
             {

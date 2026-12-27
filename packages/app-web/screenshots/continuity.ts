@@ -107,11 +107,15 @@ export interface FolderNoteExpectation {
   favorite?: boolean;
 }
 
+export type FolderGrantExpectation =
+  | { group: string; access: string; grantedBy?: string }
+  | { user: string; access: string; grantedBy?: string };
+
 export interface FolderExpectation {
   name: string;
   icon?: string;
   favorite?: boolean;
-  grants: ReadonlyArray<{ group: string; access: string }>;
+  grants: ReadonlyArray<FolderGrantExpectation>;
   notes: FolderNoteExpectation[];
   files?: FolderFileExpectation[];
   calendars?: FolderCalendarExpectation[];
@@ -177,6 +181,8 @@ export const seedExpectations = JSON.parse(
   bloodPressure: TrackerExpectation;
   /** Each group's name and its members' roster names (`firstName lastName`). */
   groups: ReadonlyArray<{ name: string; members: readonly string[] }>;
+  /** Roster names of organization co-admins alongside the owner. */
+  admins?: readonly string[];
   passcodes: PasscodeExpectation[];
   folders: readonly FolderExpectation[];
   favorites: FavoritesExpectation;
@@ -282,11 +288,32 @@ const foundPrimaryDocumentFolder = findPrimaryDocumentFolder(
   seedExpectations.folders,
 );
 
+function collectAllGrants(
+  folders: readonly FolderExpectation[],
+): FolderGrantExpectation[] {
+  return folders.flatMap((folder) => [
+    ...folder.grants,
+    ...collectAllGrants(folder.folders ?? []),
+  ]);
+}
+
+const allFolderGrants = collectAllGrants(seedExpectations.folders);
+const directUserGrants = allFolderGrants.filter(
+  (grant): grant is Extract<FolderGrantExpectation, { user: string }> =>
+    "user" in grant,
+);
+const delegatedGrants = allFolderGrants.filter((grant) =>
+  Boolean(grant.grantedBy),
+);
+
 if (
-  seedExpectations.schemaVersion !== 9 ||
+  seedExpectations.schemaVersion !== 10 ||
   !seedExpectations.organizationName ||
   !seedExpectations.owner?.displayName ||
   seedExpectations.owner.photoCount === 0 ||
+  (seedExpectations.admins?.length ?? 0) === 0 ||
+  directUserGrants.length < 2 ||
+  delegatedGrants.length < 2 ||
   seedExpectations.favorites.folders.length === 0 ||
   seedExpectations.favorites.documents.length === 0 ||
   seedExpectations.trash.notes.length === 0 ||

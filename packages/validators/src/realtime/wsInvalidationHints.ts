@@ -84,6 +84,17 @@ export const WsUserRegisteredHintSchema = z.object({
   fingerprint: z.string().min(1).optional(),
 });
 
+// Lossy, untrusted wake-up hint that `userId` opened a newer device key epoch.
+// Strictly audience-scoped server-side to active co-members across shared
+// organizations and sockets holding verified interest covering a container
+// where `userId` holds an active direct grant. Clients never trust `keyEpoch`
+// directly; they use it only to schedule a verified device-chain read.
+export const WsUserKeyEpochChangedHintSchema = z.object({
+  type: z.literal("user_key_epoch_changed"),
+  userId: z.string().min(1),
+  keyEpoch: z.number().int().positive(),
+});
+
 export const WsInvalidationHintSchema = z.discriminatedUnion("type", [
   WsDocumentUpdateCreatedHintSchema,
   WsDocumentMutationCreatedHintSchema,
@@ -93,6 +104,7 @@ export const WsInvalidationHintSchema = z.discriminatedUnion("type", [
   WsSharedWithYouHintSchema,
   WsOrganizationMembershipsChangedHintSchema,
   WsUserRegisteredHintSchema,
+  WsUserKeyEpochChangedHintSchema,
 ]);
 
 export type WsInvalidationHint = z.infer<typeof WsInvalidationHintSchema>;

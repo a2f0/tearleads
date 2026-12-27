@@ -285,6 +285,36 @@ impl Device {
         let sent = self.requests[before..].iter();
         sent.filter(|path| path.starts_with(&asked)).count()
     }
+    fn send_bob_hint(&mut self, key_epoch: u32) {
+        let frame = json!({
+            "text": json!({
+                "type": "user_key_epoch_changed",
+                "userId": BOB_ID,
+                "keyEpoch": key_epoch,
+            })
+            .to_string(),
+        });
+        let _ = self.call("syncOnWsFrame", &frame);
+    }
+
+    fn queue_note(&mut self, local_id: &str) {
+        let save = json!({
+            "localId": local_id, "containerId": CTR_ID, "organizationId": ORG_ID,
+            "documentKind": "note", "title": local_id, "text": local_id,
+            "runtimePeerSeed": RUNTIME_SEED,
+        });
+        let _ = self.call("saveDocument", &save);
+    }
+
+    fn finish_create_and_count_documents(&mut self, step: Value) -> usize {
+        let before = self.requests.len();
+        let _ = self.go_on(step);
+        self.run();
+        self.requests[before..]
+            .iter()
+            .filter(|path| *path == "/documents")
+            .count()
+    }
 }
 
 /// Bob may have removed a device since the connection was lost, and nobody would tell.
@@ -350,4 +380,110 @@ fn a_new_note_is_made_once_however_often_it_is_edited() {
     let made = sent.iter().filter(|path| *path == "/documents").count();
     let edits = sent.iter().filter(|path| path.ends_with("/sync")).count();
     assert_eq!((made, edits), (1, 2), "{sent:?}");
+}
+
+/// A realtime `user_key_epoch_changed` hint wakes the next pre-write chain read
+/// without disconnecting or reading the org directory, and a forged hint causes
+/// at most one verified read for that number.
+#[test]
+fn user_key_epoch_hint_wakes_pre_write_check_and_bounds_forged_epochs() {
+    let mut device = Device::new();
+    // Initial write asks Bob and caches his epoch-2 verified chain on the connection.
+    assert_eq!(device.write(Write::Edit), 0, "first text already asked");
+    assert_eq!(device.write(Write::Edit), 0);
+
+    // Server sends a forged hint (epoch 999) while Bob's verified chain stays at epoch 2.
+    device.send_bob_hint(999);
+    // Next write verifies Bob's chain ONCE and sees epoch 2 (no rotation to 999).
+    assert_eq!(device.write(Write::Edit), 1, "{:?}", device.requests);
+    // Subsequent writes and duplicate forged hints trigger ZERO additional reads.
+    assert_eq!(device.write(Write::Edit), 0, "{:?}", device.requests);
+    device.send_bob_hint(999);
+    assert_eq!(device.write(Write::Edit), 0, "{:?}", device.requests);
+
+    // Disconnecting clears hinted epochs cleanly.
+    device.lose_connection();
+    assert!(
+        device
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .hinted_user_key_epochs
+            .is_empty()
+    );
+}
+
+/// A `user_key_epoch_changed` hint arriving while a tape-replayed write
+/// (`NewNote`) is mid-flight must not make that write's replay diverge, and
+/// must still wake the very next write once the in-flight write finishes.
+#[test]
+fn mid_flight_key_epoch_hint_does_not_diverge_in_flight_write_and_wakes_next_write() {
+    let mut device = Device::new();
+    device.takes_new_notes = true;
+    assert_eq!(device.write(Write::Edit), 0);
+
+    device.queue_note("mid-flight-hint-note");
+    let step = device.call("syncStep", &json!({}));
+    assert!(
+        find_http_effect(&step).is_some(),
+        "expected in-flight HTTP request for NewNote: {step}"
+    );
+
+    // Deliver a forged key-epoch hint WHILE the write tape is in flight.
+    device.send_bob_hint(999);
+
+    // Complete the in-flight write: it must NOT diverge and must create the doc.
+    assert_eq!(device.finish_create_and_count_documents(step), 1);
+
+    // Once committed, the live hint wakes the very next write ONCE.
+    assert_eq!(device.write(Write::Edit), 1, "{:?}", device.requests);
+    assert_eq!(device.write(Write::Edit), 0, "{:?}", device.requests);
+}
+
+/// Closing the WebSocket while a hinted write is mid-flight must not clear the
+/// in-flight tape's snapshot and cause replay divergence.
+#[test]
+fn mid_flight_ws_close_does_not_diverge_hinted_write() {
+    let mut device = Device::new();
+    device.takes_new_notes = true;
+    assert_eq!(device.write(Write::Edit), 0);
+
+    // Arm a hint BEFORE starting the write so the tape asks for Bob's chain.
+    device.send_bob_hint(999);
+    device.queue_note("mid-flight-close-note");
+
+    // Advance past writer-projections/query until the hinted device-state read yields.
+    let mut step = device.call("syncStep", &json!({}));
+    let asked_bob = format!("/auth/device-states/{BOB_ID}");
+    for _ in 0..4 {
+        let (_, _, url, _) = find_http_effect(&step).expect("expected HTTP effect");
+        if url.contains(&asked_bob) {
+            break;
+        }
+        let eff = step["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "sendHttp")
+            .cloned()
+            .unwrap();
+        step = device.answer(&eff);
+    }
+    let (_, _, url, _) = find_http_effect(&step).expect("expected hinted device-state read");
+    assert!(url.contains(&asked_bob), "expected {asked_bob}, got {url}");
+
+    // Disconnect WS mid-flight (clearing live hinted epochs) before answering Bob's chain.
+    device.stays_disconnected = true;
+    device.disconnect();
+    assert!(
+        device
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .hinted_user_key_epochs
+            .is_empty()
+    );
+    assert_eq!(device.finish_create_and_count_documents(step), 1);
 }

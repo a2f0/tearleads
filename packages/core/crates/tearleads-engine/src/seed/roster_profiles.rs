@@ -15,7 +15,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::deterministic::derive_stable_document_id;
-use super::documents::{ContinuityGroup, ContinuityGroupMember, SeedDocument};
+use super::documents::{ContinuityGroupMember, SeedDocument};
 use super::ordered_json::OrderedFields;
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
@@ -75,7 +75,7 @@ pub(super) fn seed_roster_profiles_online<S, B, H, HA, C, R, K, A>(
     asset_source: &mut A,
     held_citations: &mut HeldProjectionCitations,
     assets: &LoadedContinuityAssets,
-    groups: &[ContinuityGroup],
+    roster_members: &[ContinuityGroupMember],
     ctx: &RosterProvisioningContext<'_>,
     input: &mut SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
@@ -93,7 +93,7 @@ where
     A: SeedAssetSource + ?Sized,
 {
     let mut visited = StringSet::new();
-    for member in groups.iter().flat_map(|group| &group.members) {
+    for member in roster_members {
         if !visited.insert_str(member.contact_id.as_str()) {
             continue;
         }

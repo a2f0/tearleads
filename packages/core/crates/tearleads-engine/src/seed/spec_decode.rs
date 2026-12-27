@@ -404,33 +404,23 @@ pub(super) fn decode_seed_spec(root: &OrderedJson) -> Result<SeedSpec, SeedError
             });
         }
     }
+    let admins = root
+        .get("admins")
+        .and_then(OrderedJson::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(OrderedJson::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut folders = Vec::new();
     if let Some(arr) = root.get("folders").and_then(OrderedJson::as_array) {
         for folder in arr {
             folders.push(decode_folder(folder)?);
         }
     }
-    let trash = match root.get("trash") {
-        Some(t) => {
-            let mut t_notes = Vec::new();
-            if let Some(n_arr) = t.get("notes").and_then(OrderedJson::as_array) {
-                for n in n_arr {
-                    t_notes.push(decode_note(n)?);
-                }
-            }
-            let mut t_files = Vec::new();
-            if let Some(f_arr) = t.get("files").and_then(OrderedJson::as_array) {
-                for f in f_arr {
-                    t_files.push(decode_file(f)?);
-                }
-            }
-            Some(SeedTrash {
-                notes: t_notes,
-                files: t_files,
-            })
-        }
-        None => None,
-    };
+    let trash = decode_trash_opt(root.get("trash"))?;
     let external_shares = decode_external_shares(root.get("externalShares"))?;
     Ok(SeedSpec {
         schema_version: CONTINUITY_SCHEMA_VERSION,
@@ -441,10 +431,30 @@ pub(super) fn decode_seed_spec(root: &OrderedJson) -> Result<SeedSpec, SeedError
         notes,
         files,
         groups,
+        admins,
         folders,
         trash,
         external_shares,
     })
+}
+
+fn decode_trash_opt(value: Option<&OrderedJson>) -> Result<Option<SeedTrash>, SeedError> {
+    let Some(t) = value else {
+        return Ok(None);
+    };
+    let mut notes = Vec::new();
+    if let Some(n_arr) = t.get("notes").and_then(OrderedJson::as_array) {
+        for n in n_arr {
+            notes.push(decode_note(n)?);
+        }
+    }
+    let mut files = Vec::new();
+    if let Some(f_arr) = t.get("files").and_then(OrderedJson::as_array) {
+        for f in f_arr {
+            files.push(decode_file(f)?);
+        }
+    }
+    Ok(Some(SeedTrash { notes, files }))
 }
 
 pub(super) fn parse_manifest_entries(

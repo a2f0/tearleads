@@ -4,17 +4,16 @@
 use std::time::Duration;
 
 use tearleads_client::ports::ClockPort;
-use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::derive_member_recovery_key;
 use tearleads_engine::seed::external_shares::seed_external_share_folders_online;
 use tearleads_engine::seed::roster::{
     MemberRegistrar, RegisteredSeedMember, admit_member_to_roster_online,
+    member_target_to_user_encryption_target,
 };
 use tearleads_engine::seed::runner::SeedContinuityOnlineInput;
 use tearleads_engine::seed::spec::SeedExternalShare;
-use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::UserEncryptionTarget;
 use tearleads_host::account_store::NativeAccountStore;
@@ -96,22 +95,8 @@ fn build_owner_as_registered_member(
 fn build_owner_user_encryption_target(
     member: &RegisteredSeedMember,
 ) -> Result<UserEncryptionTarget, CliError> {
-    let user_key_epoch = u32::try_from(member.user_key_epoch)
-        .ok()
-        .filter(|&epoch| epoch > 0)
-        .ok_or_else(|| {
-            CliError::Runtime(format!(
-                "Invalid owner user_key_epoch {} for externalShares.",
-                member.user_key_epoch
-            ))
-        })?;
-    Ok(UserEncryptionTarget {
-        user_id: member.user_id.clone(),
-        user_device_state_hash: member.user_device_state_hash.clone(),
-        user_key_epoch,
-        public_key: member.user_encryption_public_key.clone(),
-        key_fingerprint: hex_lower(&sha256_bytes(&member.user_encryption_public_key)),
-    })
+    member_target_to_user_encryption_target(&member.to_encryption_target())
+        .map_err(|err| CliError::Runtime(err.to_string()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -370,10 +355,12 @@ fn admit_owner_and_seed_peer_folders<F: HttpPortFactory>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use tearleads_core::hash::sha256_bytes;
+    use tearleads_engine::sync::hex_lower;
 
-    fn sample_member(user_key_epoch: u64) -> RegisteredSeedMember {
+    pub(crate) fn sample_member(user_key_epoch: u64) -> RegisteredSeedMember {
         RegisteredSeedMember {
             created: false,
             user_id: "user-maya".to_owned(),

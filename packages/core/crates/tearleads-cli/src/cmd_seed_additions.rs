@@ -52,6 +52,7 @@ pub(crate) struct MemberAdditionsScope<'a> {
     pub(crate) reference_date: &'a str,
     pub(crate) owner_contact_id: Option<&'a str>,
     pub(crate) member_user_ids_by_contact_id: &'a StringMap<String>,
+    pub(crate) admin_user_ids: &'a [String],
 }
 
 pub(crate) enum PendingMemberTask {
@@ -430,6 +431,19 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
                     scope.owner_org_id,
                     &now_iso,
                 )?;
+                for uid in scope
+                    .admin_user_ids
+                    .iter()
+                    .filter(|u| *u != &auth.session.user_id)
+                {
+                    session.ensure_user_chain_resolved(
+                        store.db_mut(),
+                        client,
+                        scope.owner_org_id,
+                        uid,
+                        &now_iso,
+                    )?;
+                }
                 let mut notes_done = 0_usize;
                 let mut files_done = 0_usize;
                 for task in tasks {
@@ -457,43 +471,4 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
             res
         },
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ordered_author_tasks_preserves_first_seen_order_and_groups_repeats() {
-        let task = |text: &str| PendingMemberTask::Note {
-            local_id: "loc-1".to_owned(),
-            document_id: "doc-1".to_owned(),
-            text: text.to_owned(),
-        };
-        let mut grouped = OrderedAuthorTasks::default();
-        assert!(grouped.is_empty());
-        for (author, line) in [
-            ("rosa-reyes", "- Rosa"),
-            ("carlos-reyes", "- Carlos 1"),
-            ("daniel-okafor", "- Daniel"),
-            ("theo-reyes", "- Theo"),
-            ("carlos-reyes", "- Carlos 2"),
-        ] {
-            grouped.push(author, task(line));
-        }
-        assert_eq!(grouped.len(), 4);
-        let entries: Vec<(String, usize)> = grouped
-            .into_iter()
-            .map(|(author, tasks)| (author, tasks.len()))
-            .collect();
-        assert_eq!(
-            entries,
-            vec![
-                ("rosa-reyes".to_owned(), 1),
-                ("carlos-reyes".to_owned(), 2),
-                ("daniel-okafor".to_owned(), 1),
-                ("theo-reyes".to_owned(), 1),
-            ]
-        );
-    }
 }

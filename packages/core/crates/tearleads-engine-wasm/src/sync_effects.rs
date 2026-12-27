@@ -9,6 +9,7 @@ use tearleads_client::execution::HostEffect;
 #[cfg(test)]
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
 use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
+use tearleads_core::canonical::StringMap;
 #[cfg(test)]
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::containers::DocumentLaneBatchEntry;
@@ -94,6 +95,9 @@ pub(crate) struct IntentReplayOpState {
     pub(crate) initial_doc_projection_cache: Option<(String, Option<Value>)>,
     pub(crate) initial_cache_eviction_epoch: u64,
     pub(crate) initial_create_adopt_hydrated: bool,
+    /// Key-epoch hints snapshotted when the intent replay started so mid-flight
+    /// WS frames or disconnects cannot make replay diverge.
+    pub(crate) initial_hinted_user_key_epochs: StringMap<u32>,
 }
 
 /// Closed state of one in-flight async HTTP operation driven by JS `fetch`.

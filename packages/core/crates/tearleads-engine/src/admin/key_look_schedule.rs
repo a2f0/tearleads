@@ -352,7 +352,11 @@ fn known_newer_keys<S: StoragePort + ?Sized>(
             if current > wrapped {
                 let _ = reasons.insert(format!("{user_id}:{current}"));
             }
-            let named = named_epochs.get(user_id).copied().unwrap_or(0);
+            let named = named_epochs
+                .get(user_id)
+                .copied()
+                .unwrap_or(0)
+                .max(executor.hinted_user_key_epoch(user_id).map_or(0, u64::from));
             // Also if the install knows that key: the next session has to read it first.
             if named > wrapped {
                 let _ = reasons.insert(format!("{user_id}{NAMED_BY_SERVER}:{named}"));
@@ -361,3 +365,7 @@ fn known_newer_keys<S: StoragePort + ?Sized>(
     }
     Ok(reasons)
 }
+
+#[cfg(test)]
+#[path = "key_look_hint_tests.rs"]
+mod hint_tests;

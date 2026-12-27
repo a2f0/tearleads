@@ -140,6 +140,9 @@ pub(crate) struct WasmSyncRuntime {
     /// Rotating `(app_kind, local_id)` cursor for paging `reconcile_lost_ops = 1`
     /// startup scans so blocked documents cannot starve relayable ones.
     pub(crate) lost_ops_reconcile_cursor: Option<(String, String)>,
+    /// Untrusted realtime `user_key_epoch_changed` hints observed on the active
+    /// connection (`user_id -> max hinted key_epoch`), cleared on disconnect.
+    pub(crate) hinted_user_key_epochs: StringMap<u32>,
 }
 
 impl WasmSyncRuntime {
@@ -188,6 +191,7 @@ impl WasmSyncRuntime {
             first_request_since_restore: 0,
             attempted_root_proof_backfills: std::cell::RefCell::new(StringSet::new()),
             lost_ops_reconcile_cursor: None,
+            hinted_user_key_epochs: StringMap::new(),
         }
     }
 
@@ -243,6 +247,7 @@ impl WasmSyncRuntime {
             self.claimed_role_ids.clear();
             let _ = self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
+            self.hinted_user_key_epochs.clear();
             self.checks.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();
@@ -309,6 +314,18 @@ impl WasmSyncRuntime {
     pub(crate) fn transition_root_refresh(&mut self, event: RootListingRefreshEvent) {
         let prev = std::mem::take(&mut self.root_listing_refresh);
         self.root_listing_refresh = transition_root_listing_refresh(prev, event);
+    }
+
+    pub(crate) fn record_hinted_user_key_epoch(&mut self, user_id: &str, key_epoch: u32) -> bool {
+        tearleads_engine::sync::executor::insert_hinted_user_key_epoch(
+            &mut self.hinted_user_key_epochs,
+            user_id,
+            key_epoch,
+        )
+    }
+
+    pub(crate) fn clear_hinted_user_key_epochs(&mut self) {
+        self.hinted_user_key_epochs.clear();
     }
 
     pub(crate) fn take_primary_doc_cache_dirty(&mut self) -> bool {

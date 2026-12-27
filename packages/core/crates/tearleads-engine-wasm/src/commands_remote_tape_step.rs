@@ -283,17 +283,19 @@ impl WasmSyncRuntime {
         step_result
     }
 
-    /// The executor, with what it held when the workflow began if that is pinned.
+    /// The executor, with what it held when the workflow began.
     fn executor_for_step(&self, input: &TapeStepInput<'_>) -> Option<DefaultSyncLaneExecutor> {
         let mut executor = self.executor.clone()?;
         if let Some(pinned) = input.pinned {
             executor.restore_pinned_projections(pinned);
         }
+        if let Some(hinted) = input.hinted_user_key_epochs {
+            executor.replace_hinted_user_key_epochs(hinted.clone());
+        }
         Some(executor)
     }
 
-    /// Clears prefetched doc caches when any prior HTTP step may have committed,
-    /// returning whether any step may have committed.
+    /// Clears prefetched doc caches when any prior HTTP step may have committed.
     pub(crate) fn clear_prefetched_doc_caches_if_committed(
         &mut self,
         completed: &[RecordedHttpStep],
@@ -307,9 +309,7 @@ impl WasmSyncRuntime {
         wrote
     }
 
-    /// Drops the held folders if the workflow failed after it may have written. The server has
-    /// newer ones then. This device verified them and forgot them again, so an older copy
-    /// would pass for the newest.
+    /// Drops held folders when a workflow failed after it may have written.
     fn drop_copies_after_undone_write(
         &mut self,
         step_result: &RemoteStepOutcome,
@@ -351,6 +351,7 @@ impl WasmSyncRuntime {
                     if let Some(pinned) = input.pinned {
                         executor.release_pinned_projections(pinned);
                     }
+                    executor.replace_hinted_user_key_epochs(self.hinted_user_key_epochs.clone());
                     self.executor = Some(executor);
                 }
                 if let Some(initial) = input.initial_held {

@@ -41,16 +41,16 @@ use crate::test_support::TestRng;
 const ORIGIN: &str = "https://api.tearleads.test";
 const ORG: &str = "org-team";
 const NOW_ISO: &str = "2026-04-02T12:00:00.000Z";
-const NOW_MS: i64 = 1_775_100_000_000;
+pub(crate) const NOW_MS: i64 = 1_775_100_000_000;
 
 /// Alice's install. She administers the organization, and Bob is a member.
-struct Install {
+pub(crate) struct Install {
     db: NativeSqliteConnection,
-    session: DefaultSyncLaneExecutor,
+    pub(crate) session: DefaultSyncLaneExecutor,
 }
 
 impl Install {
-    fn new(members: &[&str], admins: &[&str]) -> Self {
+    pub(crate) fn new(members: &[&str], admins: &[&str]) -> Self {
         let mut db = NativeSqliteConnection::open_memory().unwrap();
         ensure_full_database_schema(&mut db, NOW_MS).unwrap();
         let _ = apply_org_read_model_response(&mut db, &directory(members, admins)).unwrap();
@@ -179,20 +179,20 @@ impl Install {
         .unwrap()
     }
 
-    fn begin(&mut self, now_ms: i64) -> Option<KeyLookFacts> {
+    pub(crate) fn begin(&mut self, now_ms: i64) -> Option<KeyLookFacts> {
         match self.start(ORG, now_ms) {
             KeyLookStart::Due(facts) => Some(facts),
             KeyLookStart::NotDue { .. } => None,
         }
     }
 
-    fn record(&mut self, facts: KeyLookFacts, state: &KeyLookState, now_ms: i64) {
+    pub(crate) fn record(&mut self, facts: KeyLookFacts, state: &KeyLookState, now_ms: i64) {
         let (db, session) = (&mut self.db, &self.session);
         record_finished_key_look(db, session, ORIGIN, ORG, "alice", facts, state, now_ms).unwrap();
     }
 
     /// Looks, finds nothing to do, and records it.
-    fn look(&mut self, now_ms: i64) {
+    pub(crate) fn look(&mut self, now_ms: i64) {
         let facts = self.begin(now_ms).unwrap();
         self.record(facts, &KeyLookState::Finished, now_ms);
     }

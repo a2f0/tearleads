@@ -15,6 +15,8 @@ mod cmd_register;
 mod cmd_seed;
 mod cmd_seed_additions;
 mod cmd_seed_additions_doc;
+mod cmd_seed_delegated_grants;
+mod cmd_seed_delegated_session;
 mod cmd_seed_external_shares;
 mod cmd_seed_refusals;
 mod cmd_seed_refusals_remote;
@@ -88,6 +90,8 @@ mod cmd_register_tests;
 mod cmd_seed_contacts_slot_tests;
 #[cfg(test)]
 mod cmd_seed_tests;
+#[cfg(test)]
+mod cmd_seed_v10_tests;
 #[cfg(test)]
 mod cmd_seed_v9_pull_tests;
 #[cfg(test)]

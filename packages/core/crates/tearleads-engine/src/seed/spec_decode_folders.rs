@@ -4,7 +4,7 @@ use super::SeedError;
 use super::ordered_json::OrderedJson;
 use super::spec::{
     SeedExternalShare, SeedExternalShareFolder, SeedFileAddition, SeedFolder, SeedFolderAccess,
-    SeedFolderFile, SeedFolderGrant, SeedFolderNote, SeedNoteAddition,
+    SeedFolderFile, SeedFolderGrant, SeedFolderGrantSubject, SeedFolderNote, SeedNoteAddition,
 };
 use super::spec_decode::{
     decode_attachments_opt, decode_calendars_opt, decode_file, decode_note, decode_optional_rows,
@@ -88,11 +88,18 @@ pub(super) fn decode_folder(value: &OrderedJson) -> Result<SeedFolder, SeedError
     let mut grants = Vec::new();
     if let Some(arr) = value.get("grants").and_then(OrderedJson::as_array) {
         for g in arr {
-            let group = g
-                .get("group")
-                .and_then(OrderedJson::as_str)
-                .ok_or_else(|| SeedError::InvalidSpec("grant missing group".to_owned()))?
-                .to_owned();
+            let subject = match (
+                g.get("group").and_then(OrderedJson::as_str),
+                g.get("user").and_then(OrderedJson::as_str),
+            ) {
+                (Some(group), None) => SeedFolderGrantSubject::Group(group.to_owned()),
+                (None, Some(user)) => SeedFolderGrantSubject::User(user.to_owned()),
+                _ => {
+                    return Err(SeedError::InvalidSpec(
+                        "folder grant must specify exactly one of group or user".to_owned(),
+                    ));
+                }
+            };
             let access = match g.get("access").and_then(OrderedJson::as_str) {
                 Some("read") => SeedFolderAccess::Read,
                 Some("write") => SeedFolderAccess::Write,
@@ -102,7 +109,15 @@ pub(super) fn decode_folder(value: &OrderedJson) -> Result<SeedFolder, SeedError
                     ));
                 }
             };
-            grants.push(SeedFolderGrant { group, access });
+            let granted_by = g
+                .get("grantedBy")
+                .and_then(OrderedJson::as_str)
+                .map(str::to_owned);
+            grants.push(SeedFolderGrant {
+                subject,
+                access,
+                granted_by,
+            });
         }
     }
     let notes = decode_folder_notes(value.get("notes"))?;

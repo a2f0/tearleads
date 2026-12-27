@@ -1,6 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
+  accessManifestContainerGrantProjection,
+  accessManifestHeads,
+  containers,
   organizationReadModelHeads,
   userDeviceStates,
 } from "@tearleads/api-shared/schema";
@@ -23,6 +26,7 @@ import {
   commitDeviceChange,
 } from "../../../test/helpers/userDeviceChain";
 import { createRouteApp } from "../../routeApp";
+import { resolveUserKeyEpochHintAudience } from "../../workflows/organizations/memberKeyEpochChange";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -83,10 +87,7 @@ test("a member's new key changes the directory of each of their organizations", 
   expect(listedKeyEpoch(ownDelta.lanes.directory, member)).toBe(2);
 });
 
-test("connected members are told of the new key, and not of an added device", async () => {
-  const { admin, member, organizationId, ownOrganizationId } =
-    await organizationWithMember();
-  const before = await loadOrganizationReadModelSnapshot(admin, organizationId);
+function createDeviceStateRecorder(member: TestUser) {
   const events: Record<string, unknown>[] = [];
   const app = createRouteApp({
     publish: async (event) => {
@@ -107,6 +108,14 @@ test("connected members are told of the new key, and not of an added device", as
     });
     expect(response.status).toBe(200);
   };
+  return { commit, events };
+}
+
+test("connected members are told of the new key, and not of an added device", async () => {
+  const { admin, member, organizationId, ownOrganizationId } =
+    await organizationWithMember();
+  const before = await loadOrganizationReadModelSnapshot(admin, organizationId);
+  const { commit, events } = createDeviceStateRecorder(member);
 
   await commit({
     add: generateUserDeviceKeys(),
@@ -117,19 +126,129 @@ test("connected members are told of the new key, and not of an added device", as
   expect(unchanged.lanes).toEqual({});
 
   await commit({ ...removal(member), signedAt: "2026-04-08T00:01:00.000Z" });
-  const told = events.map((event) => ({
-    organizationId: Reflect.get(event, "organizationId"),
-    recipientUserIds: Reflect.get(event, "recipientUserIds"),
-    type: Reflect.get(event, "type"),
-  }));
+  const orgHints = events
+    .filter(
+      (event) =>
+        Reflect.get(event, "type") === "organization_read_model_changed",
+    )
+    .map((event) => ({
+      organizationId: Reflect.get(event, "organizationId"),
+      recipientUserIds: Reflect.get(event, "recipientUserIds"),
+      type: Reflect.get(event, "type"),
+    }));
   const hintFor = (id: string, recipients: readonly TestUser[]) => ({
     organizationId: id,
     recipientUserIds: recipients.map(({ userId }) => userId).sort(),
     type: "organization_read_model_changed",
   });
-  expect(told).toHaveLength(2);
-  expect(told).toContainEqual(hintFor(organizationId, [admin, member]));
-  expect(told).toContainEqual(hintFor(ownOrganizationId, [member]));
+  expect(orgHints).toHaveLength(2);
+  expect(orgHints).toContainEqual(hintFor(organizationId, [admin, member]));
+  expect(orgHints).toContainEqual(hintFor(ownOrganizationId, [member]));
+
+  const keyEpochHints = events.filter(
+    (event) => Reflect.get(event, "type") === "user_key_epoch_changed",
+  );
+  expect(keyEpochHints).toHaveLength(1);
+  expect(keyEpochHints[0]).toMatchObject({
+    keyEpoch: 2,
+    recipientUserIds: [admin.userId, member.userId].sort(),
+    type: "user_key_epoch_changed",
+    userId: member.userId,
+  });
+  expect(Reflect.get(keyEpochHints[0] ?? {}, "origin")).toMatchObject({
+    userId: member.userId,
+  });
+});
+
+async function seedDirectGrantContainer(input: {
+  readonly manifestHash: string;
+  readonly memberUserId: string;
+  readonly organizationId: string;
+  readonly parentId: string;
+}): Promise<string> {
+  const containerId = crypto.randomUUID();
+  await Promise.all([
+    db.insert(containers).values({
+      depth: 1,
+      id: containerId,
+      organizationId: input.organizationId,
+      parentId: input.parentId,
+    }),
+    db.insert(accessManifestHeads).values({
+      epoch: 1,
+      manifestHash: input.manifestHash,
+      objectId: containerId,
+      objectKind: "container",
+      organizationId: input.organizationId,
+    }),
+    db.insert(accessManifestContainerGrantProjection).values({
+      accessLevel: "read",
+      containerId,
+      manifestHash: input.manifestHash,
+      subjectId: input.memberUserId,
+      subjectType: "user",
+    }),
+  ]);
+  return containerId;
+}
+
+test("user_key_epoch_changed includes live direct-grant container paths and excludes removed org members", async () => {
+  const { admin, member, organizationId } = await organizationWithMember();
+  const outsider = createTestUser();
+  const outsiderOrgId = await registerAndAuthenticateWithOrganization(outsider);
+  // Remove member from admin's organization so admin is no longer an org co-member.
+  await removeMemberGroupUser({
+    actor: admin,
+    memberUserId: member.userId,
+    organizationId,
+  });
+  // Seed a live direct user grant for `member` on a child container under outsider's root.
+  const [outsiderRoot] = await db
+    .select({ id: containers.id })
+    .from(containers)
+    .where(eq(containers.organizationId, outsiderOrgId))
+    .limit(1);
+  invariant(outsiderRoot, "expected outsider root container");
+  const childId = await seedDirectGrantContainer({
+    manifestHash: "a".repeat(64),
+    memberUserId: member.userId,
+    organizationId: outsiderOrgId,
+    parentId: outsiderRoot.id,
+  });
+
+  const { commit, events } = createDeviceStateRecorder(member);
+  await commit(removal(member));
+
+  const keyEpochHint = events.find(
+    (event) => Reflect.get(event, "type") === "user_key_epoch_changed",
+  );
+  expect(keyEpochHint).toMatchObject({
+    containerIds: [childId],
+    containerPaths: { [childId]: [outsiderRoot.id, childId] },
+    keyEpoch: 2,
+    recipientUserIds: [member.userId],
+    type: "user_key_epoch_changed",
+    userId: member.userId,
+  });
+  // Removed organization's admin is NOT in recipientUserIds.
+  expect(Reflect.get(keyEpochHint ?? {}, "recipientUserIds")).not.toContain(
+    admin.userId,
+  );
+
+  // When live direct grants exceed the cap, audience resolution caps the list and warns.
+  await seedDirectGrantContainer({
+    manifestHash: "b".repeat(64),
+    memberUserId: member.userId,
+    organizationId: outsiderOrgId,
+    parentId: outsiderRoot.id,
+  });
+  const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+  cleanups.push(() => warnSpy.mockRestore());
+  const capped = await resolveUserKeyEpochHintAudience(db, member.userId, {
+    maxContainers: 1,
+  });
+  expect(capped.containerIds).toHaveLength(1);
+  expect(warnSpy).toHaveBeenCalledTimes(1);
 });
 
 test("a removed member's new key changes nothing in that organization", async () => {

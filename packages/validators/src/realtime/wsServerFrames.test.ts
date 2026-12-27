@@ -69,6 +69,7 @@ const invalidationHints: WsServerMessage[] = [
   { containerIds: [C1], type: "container_children_changed" },
   { type: "shared_with_you", userId: "user-1" },
   { fingerprint: "fp", type: "user_registered", userId: "user-1" },
+  { keyEpoch: 2, type: "user_key_epoch_changed", userId: "user-1" },
 ];
 
 test("every server frame round-trips through the shared serializer", () => {
@@ -147,6 +148,15 @@ test("malformed and unknown server frames fail closed", () => {
       }),
     ),
   ).toBeNull();
+  // Key-epoch hints require a positive integer epoch and non-empty userId.
+  for (const invalid of [
+    { keyEpoch: 0, type: "user_key_epoch_changed", userId: "user-1" },
+    { keyEpoch: -1, type: "user_key_epoch_changed", userId: "user-1" },
+    { keyEpoch: 1.5, type: "user_key_epoch_changed", userId: "user-1" },
+    { keyEpoch: 2, type: "user_key_epoch_changed", userId: "" },
+  ]) {
+    expect(parseWsServerMessage(JSON.stringify(invalid))).toBeNull();
+  }
 });
 
 test("child-list refresh hints require at least one nonempty parent id", () => {

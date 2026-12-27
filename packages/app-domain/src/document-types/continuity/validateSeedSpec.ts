@@ -335,11 +335,25 @@ function collectGroupedContactIds(groupList: readonly unknown[]): Set<unknown> {
   return ids;
 }
 
+function validAdmins(
+  admins: unknown,
+  namedContactIds: ReadonlySet<unknown>,
+  ownerId: string | undefined,
+): boolean {
+  if (admins === undefined) return true;
+  return (
+    Array.isArray(admins) &&
+    admins.length > 0 &&
+    distinct(admins) &&
+    admins.every((admin) => admin !== ownerId && namedContactIds.has(admin))
+  );
+}
+
 function validateSeedHeader(value: Record<string, unknown>): void {
   const { identitySeedPhrase, organizationName, schemaVersion } = value;
-  if (schemaVersion !== 9 || !nonEmptyString(identitySeedPhrase))
+  if (schemaVersion !== 10 || !nonEmptyString(identitySeedPhrase))
     throw new Error(
-      "Unsupported or invalid Continuity seed: expected schemaVersion 9 and an identity seed phrase",
+      "Unsupported or invalid Continuity seed: expected schemaVersion 10 and an identity seed phrase",
     );
   if (
     organizationName !== undefined &&
@@ -360,6 +374,7 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
   if (!record(value)) throw new Error("Invalid Continuity seed object");
   validateSeedHeader(value);
   const {
+    admins,
     contacts,
     externalShares,
     files,
@@ -396,18 +411,26 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
       )
       .map(({ id }) => id),
   );
-  if (!distinct(contactIds) || !validGroups(groups, namedContactIds))
-    throw new Error("Invalid seed contact ids or groups");
+  if (
+    !distinct(contactIds) ||
+    !validGroups(groups, namedContactIds) ||
+    !validAdmins(admins, namedContactIds, ownerId)
+  )
+    throw new Error("Invalid seed contact ids, groups, or admins");
   const groupList = Array.isArray(groups) ? groups : [];
+  const adminIds = new Set<unknown>(Array.isArray(admins) ? admins : []);
   const linkableIds = collectLinkableIds(value);
   if (!linkableIds) {
     throw new Error("Duplicate Continuity seed symbolic document id");
   }
   if (
     !validSeedFolders(folders, groupList, {
+      adminIds,
       attachment,
       file: (file) => validSeedFile(file, knownAssigneeIds),
       linkableIds,
+      namedContactIds,
+      ownerId,
       rows: (kind) => ROW_KINDS.has(String(kind)),
       todoRows: (rows, additions) =>
         validTodoListFileRows(rows, additions, knownAssigneeIds),

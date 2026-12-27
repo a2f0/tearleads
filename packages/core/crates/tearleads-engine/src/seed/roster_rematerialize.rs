@@ -10,7 +10,8 @@ use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_types::{
-    CurrentPrincipalPolicySnapshot, PrincipalGrantEntry, SignedPrincipalPolicyOutput,
+    CurrentPrincipalPolicySnapshot, PrincipalGrantEntry, PrincipalProjectionEntry,
+    SignedPrincipalPolicyOutput,
 };
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -26,6 +27,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use super::SeedError;
 use super::held_containers::current_container_projection;
 use super::roster::RosterProvisioningContext;
+use super::roster_admins::merge_user_targets;
 use super::roster_commit::commit_group_policy_with_org_successor;
 
 /// Live sync/storage context used to rematerialize stale container grants
@@ -40,8 +42,38 @@ where
     pub(super) sync_client: &'a mut SyncHttpClient<'b, H, K>,
     pub(super) held: &'a mut HeldProjectionCitations,
     pub(super) mutation_ctx: &'a ContainerMutationContext<'m>,
+    pub(super) group_policies:
+        &'a mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     pub(super) container_projections: &'a mut BTreeMap<String, Value>,
     pub(super) known_keks: &'a mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+}
+
+impl<'a, 'b, 'm, S, H, K> RosterRematContext<'a, 'b, 'm, S, H, K>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        storage: &'a mut S,
+        sync_client: &'a mut SyncHttpClient<'b, H, K>,
+        held: &'a mut HeldProjectionCitations,
+        mutation_ctx: &'a ContainerMutationContext<'m>,
+        group_policies: &'a mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+        container_projections: &'a mut BTreeMap<String, Value>,
+        known_keks: &'a mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    ) -> Self {
+        Self {
+            storage,
+            sync_client,
+            held,
+            mutation_ctx,
+            group_policies,
+            container_projections,
+            known_keks,
+        }
+    }
 }
 
 struct PlannedRematMutation {
@@ -83,7 +115,7 @@ pub(super) fn pin_roster_group_owners<S: StoragePort + ?Sized>(
     ctx: &RosterProvisioningContext<'_>,
 ) -> Result<(), SeedError> {
     let custom = ctx.existing_custom_groups.values();
-    for group in custom.chain([&ctx.member_group_policy]) {
+    for group in custom.chain([&ctx.admin_group_policy, &ctx.member_group_policy]) {
         let group_id = &group.head.principal_id;
         let _ = pin_principal_policy_owner(storage, "group", group_id, ctx.organization_id)
             .map_err(SyncError::from)?;
@@ -105,6 +137,7 @@ pub(super) fn commit_group_policy_with_rematerialization<S, H, HA, K, C, R>(
     prev_key_epoch: u64,
     next_policy_ref: &GroupPrincipalPolicyRef,
     grants: &[PrincipalGrantEntry],
+    next_admin_projection: Option<&[PrincipalProjectionEntry]>,
     signed_group: &mut SignedPrincipalPolicyOutput,
     ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<Value, SeedError>
@@ -119,7 +152,9 @@ where
     let (planned, merged_policies) = if !grants.is_empty()
         && let Some(remat) = remat_opt.as_deref_mut()
     {
-        let merged = merge_group_policies(remat.mutation_ctx.group_policies, ctx, next_policy_ref);
+        let merged = merge_group_policies(remat.group_policies, ctx, next_policy_ref);
+        let merged_users =
+            merge_user_targets(remat.mutation_ctx.user_targets, &ctx.known_member_targets)?;
         pin_roster_group_owners(remat.storage, ctx)?;
         let (planned, requests) = plan_rematerialization_batch(
             remat,
@@ -129,6 +164,7 @@ where
             next_policy_ref,
             grants,
             &merged,
+            &merged_users,
         )?;
         if let Some(obj) = signed_group.request_json.as_object_mut() {
             let _ = obj.insert("containerMutations".to_owned(), Value::Array(requests));
@@ -138,38 +174,103 @@ where
         (Vec::new(), None)
     };
 
-    let resp =
-        commit_group_policy_with_org_successor(admin_client, rng, group_id, signed_group, ctx)?;
+    let resp = commit_group_policy_with_org_successor(
+        admin_client,
+        rng,
+        group_id,
+        next_admin_projection,
+        signed_group,
+        ctx,
+    )?;
 
-    if !planned.is_empty()
-        && let Some(remat) = remat_opt
-    {
-        let merged = merged_policies.unwrap_or_else(|| {
-            merge_group_policies(remat.mutation_ctx.group_policies, ctx, next_policy_ref)
-        });
-        acknowledge_rematerialized_mutations(remat, &resp, &planned, &merged)?;
+    if let Some(remat) = remat_opt {
+        let merged = merged_policies
+            .unwrap_or_else(|| merge_group_policies(remat.group_policies, ctx, next_policy_ref));
+        *remat.group_policies = merged;
+        if !planned.is_empty() {
+            let merged_users =
+                merge_user_targets(remat.mutation_ctx.user_targets, &ctx.known_member_targets)?;
+            let policies_snapshot = remat.group_policies.clone();
+            acknowledge_rematerialized_mutations(
+                remat,
+                &resp,
+                &planned,
+                &policies_snapshot,
+                &merged_users,
+            )?;
+        }
     }
     Ok(resp)
 }
 
-fn merge_group_policies(
+/// Inserts `policy_ref` into `map`, merging with any earlier verified state for
+/// the same principal so referenced-version replay keeps all `historical_heads`.
+pub(super) fn insert_merged_policy_ref(
+    map: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    policy_ref: GroupPrincipalPolicyRef,
+) {
+    let key = policy_ref.principal_id.clone();
+    if let Some(prev) = map.remove(&key) {
+        let _ = map.insert(key, policy_ref.merged_with(prev));
+    } else {
+        let _ = map.insert(key, policy_ref);
+    }
+}
+
+pub(super) fn merge_group_policies_for_ctx(
+    base: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    ctx: &RosterProvisioningContext<'_>,
+) -> tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> {
+    let mut merged = base.clone();
+    insert_merged_policy_ref(&mut merged, snapshot_to_policy_ref(&ctx.admin_group_policy));
+    insert_merged_policy_ref(
+        &mut merged,
+        snapshot_to_policy_ref(&ctx.member_group_policy),
+    );
+    for snap in ctx.existing_custom_groups.values() {
+        insert_merged_policy_ref(&mut merged, snapshot_to_policy_ref(snap));
+    }
+    merged
+}
+
+pub(super) fn merge_group_policies_with_named(
+    base: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    by_name: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+) -> tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> {
+    let mut merged = base.clone();
+    for policy_ref in by_name.values() {
+        insert_merged_policy_ref(&mut merged, policy_ref.clone());
+    }
+    merged
+}
+
+pub(super) fn merge_group_policies(
     base: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     ctx: &RosterProvisioningContext<'_>,
     next_policy_ref: &GroupPrincipalPolicyRef,
 ) -> tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef> {
-    let mut merged = base.clone();
-    let _ = merged.insert(
-        ctx.member_group_policy.head.principal_id.clone(),
-        snapshot_to_policy_ref(&ctx.member_group_policy),
-    );
-    for snap in ctx.existing_custom_groups.values() {
-        let _ = merged.insert(snap.head.principal_id.clone(), snapshot_to_policy_ref(snap));
-    }
-    let _ = merged.insert(
-        next_policy_ref.principal_id.clone(),
-        next_policy_ref.clone(),
-    );
+    let mut merged = merge_group_policies_for_ctx(base, ctx);
+    insert_merged_policy_ref(&mut merged, next_policy_ref.clone());
     merged
+}
+
+pub(super) fn build_remat_verify_ctx<'a>(
+    base: &'a ContainerMutationContext<'a>,
+    merged_users: &'a tearleads_core::canonical::StringMap<
+        crate::sync::mutations::UserEncryptionTarget,
+    >,
+    merged_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+) -> ContainerMutationContext<'a> {
+    ContainerMutationContext {
+        author: base.author,
+        caller_keys: base.caller_keys,
+        user_targets: merged_users,
+        user_chain_histories: base.user_chain_histories,
+        group_policies: merged_policies,
+        unread_groups: None,
+        signer_public_keys: base.signer_public_keys,
+        now_iso: base.now_iso,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -181,6 +282,9 @@ fn plan_rematerialization_batch<S, H, K, C, R>(
     next_policy_ref: &GroupPrincipalPolicyRef,
     grants: &[PrincipalGrantEntry],
     merged_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    merged_users: &tearleads_core::canonical::StringMap<
+        crate::sync::mutations::UserEncryptionTarget,
+    >,
 ) -> Result<(Vec<PlannedRematMutation>, Vec<Value>), SeedError>
 where
     S: StoragePort + ?Sized,
@@ -189,16 +293,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let verify_ctx = ContainerMutationContext {
-        author: remat.mutation_ctx.author,
-        caller_keys: remat.mutation_ctx.caller_keys,
-        user_targets: remat.mutation_ctx.user_targets,
-        user_chain_histories: remat.mutation_ctx.user_chain_histories,
-        group_policies: merged_policies,
-        unread_groups: None,
-        signer_public_keys: remat.mutation_ctx.signer_public_keys,
-        now_iso: remat.mutation_ctx.now_iso,
-    };
+    let verify_ctx = build_remat_verify_ctx(remat.mutation_ctx, merged_users, merged_policies);
     let mut targets: Vec<(usize, String, String, Value)> = Vec::with_capacity(grants.len());
     for grant in grants {
         let proj = current_container_projection(
@@ -265,7 +360,7 @@ where
                     keyring_entries_override: None,
                     author: remat.mutation_ctx.author,
                     caller_keys: remat.mutation_ctx.caller_keys,
-                    user_targets: remat.mutation_ctx.user_targets,
+                    user_targets: merged_users,
                     group_policies: merged_policies,
                     checkpoints: &checkpoints,
                     known_keks: &temp_keks,
@@ -331,22 +426,16 @@ fn acknowledge_rematerialized_mutations<S, H, K>(
     response: &Value,
     planned: &[PlannedRematMutation],
     merged_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    merged_users: &tearleads_core::canonical::StringMap<
+        crate::sync::mutations::UserEncryptionTarget,
+    >,
 ) -> Result<(), SeedError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let verify_ctx = ContainerMutationContext {
-        author: remat.mutation_ctx.author,
-        caller_keys: remat.mutation_ctx.caller_keys,
-        user_targets: remat.mutation_ctx.user_targets,
-        user_chain_histories: remat.mutation_ctx.user_chain_histories,
-        group_policies: merged_policies,
-        unread_groups: None,
-        signer_public_keys: remat.mutation_ctx.signer_public_keys,
-        now_iso: remat.mutation_ctx.now_iso,
-    };
+    let verify_ctx = build_remat_verify_ctx(remat.mutation_ctx, merged_users, merged_policies);
     if planned.is_empty() {
         return Ok(());
     }

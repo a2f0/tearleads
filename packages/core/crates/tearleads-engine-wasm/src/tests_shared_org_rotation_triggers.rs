@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
+use tearleads_client::repos::key_looks::{OrganizationKeyLook, save_organization_key_look};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1::{
@@ -13,7 +14,7 @@ use super::runtime_tests::{
     CAROL, CLUB_ORG, TEAM_ORG, connect_with_orgs, deliver_memberships, drain_root_crawl, pause_org,
     read_system_monitor_refusals, reopen_fresh_sync, seed_cached_refusals, seed_due_org,
 };
-use crate::host_bridge::EngineHostCallbacks;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::dispatch_engine_proto_with_state;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
 use crate::tests_remote_pairing_fixtures::{
@@ -49,12 +50,57 @@ fn pin_link_identity(install: &mut Install, user_id: &str) {
     let _ = SetIdentityAccountBindingResponse::decode(bytes.as_slice()).unwrap();
 }
 
-#[test]
-fn pausing_in_flight_look_drops_it_ignores_late_answer_and_unblocks_sync() {
+pub(super) fn enrolled_sync_install() -> (RootKeys, MockAuthServer, Install) {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let mut laptop = Install::enroll(&mut server, &keys);
     reopen_fresh_sync(&mut laptop);
+    (keys, server, laptop)
+}
+
+pub(super) fn send_key_epoch_hint(inst: &mut Install, user_id: &str, epoch: u32) {
+    let frame = json!({
+        "text": json!({ "type": "user_key_epoch_changed", "userId": user_id, "keyEpoch": epoch })
+            .to_string(),
+    });
+    let _ = call_ok(&inst.host, &mut inst.state, "syncOnWsFrame", &frame);
+}
+
+pub(super) fn shared_rotation_due_at(inst: &Install) -> Option<u64> {
+    inst.state
+        .sync
+        .as_ref()
+        .unwrap()
+        .shared_org_rotation
+        .due_at_ms_for(Some(TEST_USER_ID), true, true)
+}
+
+pub(super) fn advance_and_expect_device_state_look(
+    laptop: &mut Install,
+    advance_ms: u64,
+    context: &str,
+) {
+    laptop.host.advance_ms(advance_ms);
+    let stepped = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let req = pending(&stepped).unwrap_or_else(|| panic!("{context}: {stepped}"));
+    assert!(req.url.contains("/auth/device-states/"), "{}", req.url);
+}
+
+pub(super) fn connect_settled_org(
+    laptop: &mut Install,
+    org_id: &str,
+    refusals: &serde_json::Value,
+) {
+    let now = laptop.host.now_ms();
+    seed_cached_refusals(&laptop.host, org_id, now, refusals);
+    connect_with_orgs(laptop, &[(org_id, false)]);
+    laptop.host.advance_ms(50);
+    let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+}
+
+#[test]
+fn pausing_in_flight_look_drops_it_ignores_late_answer_and_unblocks_sync() {
+    let (_keys, _server, mut laptop) = enrolled_sync_install();
 
     // CLUB_ORG sorts before TEAM_ORG, so CLUB_ORG starts first over HTTP while TEAM_ORG waits.
     seed_due_org(&laptop.host, CLUB_ORG);
@@ -121,10 +167,7 @@ fn pausing_in_flight_look_drops_it_ignores_late_answer_and_unblocks_sync() {
 
 #[test]
 fn offline_interrupts_in_flight_look_and_retries_after_reconnect() {
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let mut laptop = Install::enroll(&mut server, &keys);
-    reopen_fresh_sync(&mut laptop);
+    let (_keys, _server, mut laptop) = enrolled_sync_install();
     seed_due_org(&laptop.host, TEAM_ORG);
     connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
 
@@ -187,14 +230,10 @@ fn offline_interrupts_in_flight_look_and_retries_after_reconnect() {
         let _ = drain_root_crawl(&mut laptop, after_ack);
     }
 
-    laptop.host.advance_ms(250);
-    let retried = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
-    let retry_req = pending(&retried)
-        .unwrap_or_else(|| panic!("interrupted look must retry after reconnect: {retried}"));
-    assert!(
-        retry_req.url.contains("/auth/device-states/"),
-        "{}",
-        retry_req.url
+    advance_and_expect_device_state_look(
+        &mut laptop,
+        250,
+        "interrupted look must retry after reconnect",
     );
 }
 
@@ -207,72 +246,33 @@ fn leaving_and_verified_pin_and_removal_drive_shared_org_rotation() {
     let mut laptop = Install::enroll(&mut server, &keys);
     reopen_fresh_sync(&mut laptop);
 
-    let now = laptop.host.now_ms();
-    seed_cached_refusals(
-        &laptop.host,
+    connect_settled_org(
+        &mut laptop,
         TEAM_ORG,
-        now,
         &json!([{ "groupId": "grp-1", "userId": CAROL, "reason": "unverified" }]),
     );
-    connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
-
-    // First look settles synchronously via cached idle refusals (repeat = None => nothing due).
-    laptop.host.advance_ms(50);
-    let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
     assert_eq!(
         read_system_monitor_refusals(&laptop.host, &mut laptop.state).len(),
         1
     );
-    assert_eq!(
-        laptop
-            .state
-            .sync
-            .as_ref()
-            .unwrap()
-            .shared_org_rotation
-            .due_at_ms_for(Some(TEST_USER_ID), true, true),
-        None
-    );
+    assert_eq!(shared_rotation_due_at(&laptop), None);
 
     // Pinning a verified Link identity wakes shared-org rotation (scheduled at last + min_interval).
     pin_link_identity(&mut laptop, CAROL);
     assert!(
-        laptop
-            .state
-            .sync
-            .as_ref()
-            .unwrap()
-            .shared_org_rotation
-            .due_at_ms_for(Some(TEST_USER_ID), true, true)
-            .is_some(),
+        shared_rotation_due_at(&laptop).is_some(),
         "verified identity pin must arm shared-org rotation"
     );
 
     // Run that follow-up (settled again), then remove another device -> must wake shared orgs!
     laptop.host.advance_ms(250);
     let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
-    assert_eq!(
-        laptop
-            .state
-            .sync
-            .as_ref()
-            .unwrap()
-            .shared_org_rotation
-            .due_at_ms_for(Some(TEST_USER_ID), true, true),
-        None
-    );
+    assert_eq!(shared_rotation_due_at(&laptop), None);
     let removed = laptop.start_removal(&keys, &phone_id);
     let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, removed);
     assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
     assert!(
-        laptop
-            .state
-            .sync
-            .as_ref()
-            .unwrap()
-            .shared_org_rotation
-            .due_at_ms_for(Some(TEST_USER_ID), true, true)
-            .is_some(),
+        shared_rotation_due_at(&laptop).is_some(),
         "RemoveDevice must wake shared-org rotation"
     );
 
@@ -293,10 +293,7 @@ fn leaving_and_verified_pin_and_removal_drive_shared_org_rotation() {
 
 #[test]
 fn quiet_shared_org_look_does_not_drain_while_foreground_read_is_in_flight() {
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let mut laptop = Install::enroll(&mut server, &keys);
-    reopen_fresh_sync(&mut laptop);
+    let (_keys, _server, mut laptop) = enrolled_sync_install();
 
     seed_due_org(&laptop.host, TEAM_ORG);
     connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
@@ -376,5 +373,78 @@ fn quiet_shared_org_look_does_not_drain_while_foreground_read_is_in_flight() {
         overdue_look.url.contains("/auth/device-states/"),
         "{}",
         overdue_look.url
+    );
+}
+
+#[test]
+fn user_key_epoch_hint_wakes_only_orgs_listing_user_and_deduplicates() {
+    let (_keys, _server, mut laptop) = enrolled_sync_install();
+
+    // TEAM_ORG lists CAROL at epoch 1; CLUB_ORG does not. Both have fresh looks.
+    seed_due_org(&laptop.host, TEAM_ORG);
+    let now = laptop.host.now_ms();
+    save_organization_key_look(
+        &mut HostStoragePort::new(&laptop.host),
+        TEAM_ORG,
+        TEST_USER_ID,
+        &OrganizationKeyLook {
+            looked_at_ms: i64::try_from(now).unwrap(),
+            feed_cursor: "cur-1".to_owned(),
+            reasons_json: "[]".to_owned(),
+            refusals_json: "[]".to_owned(),
+            refused_times: 0,
+        },
+    )
+    .unwrap();
+    seed_cached_refusals(&laptop.host, CLUB_ORG, now, &json!([]));
+    connect_with_orgs(&mut laptop, &[(CLUB_ORG, false), (TEAM_ORG, false)]);
+
+    laptop.host.advance_ms(50);
+    let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    assert_eq!(shared_rotation_due_at(&laptop), None);
+
+    // Equal epoch (1) does not wake any org.
+    send_key_epoch_hint(&mut laptop, CAROL, 1);
+    assert_eq!(shared_rotation_due_at(&laptop), None);
+
+    // Advancing epoch (2) wakes TEAM_ORG without any org read-model hint.
+    send_key_epoch_hint(&mut laptop, CAROL, 2);
+    assert_eq!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .hinted_user_key_epochs
+            .get(CAROL),
+        Some(&2)
+    );
+    assert!(
+        shared_rotation_due_at(&laptop).is_some(),
+        "hint must arm TEAM_ORG look"
+    );
+
+    // Duplicate epoch 2 is ignored after TEAM_ORG's look runs; CLUB_ORG is untouched.
+    laptop.host.advance_ms(250);
+    let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    assert_eq!(shared_rotation_due_at(&laptop), None);
+    send_key_epoch_hint(&mut laptop, CAROL, 2);
+    assert_eq!(shared_rotation_due_at(&laptop), None);
+
+    // Going offline clears hinted epochs.
+    let _ = call_ok(
+        &laptop.host,
+        &mut laptop.state,
+        "syncSetOnline",
+        &json!({ "online": false }),
+    );
+    assert!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .hinted_user_key_epochs
+            .is_empty()
     );
 }

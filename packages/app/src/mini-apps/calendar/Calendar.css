@@ -149,6 +149,50 @@
   gap: var(--space-xs);
 }
 
+.calendar-sidebar-section-actions,
+.calendar-modal-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.calendar-import-summary {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--border);
+  border-radius: var(--app-radius-control);
+  font-size: var(--font-size-xs);
+}
+
+.calendar-import-summary-line {
+  margin: 0;
+}
+
+.calendar-import-warnings {
+  margin: 0;
+  padding-inline-start: var(--space-md);
+  opacity: var(--opacity-muted);
+}
+
+.calendar-recurring-scope {
+  justify-self: start;
+  margin: 0;
+}
+
+.calendar-recurring-delete-choices {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.calendar-recurring-delete-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
 .calendar-sidebar-heading {
   font-size: var(--font-size-xs);
   font-weight: 700;

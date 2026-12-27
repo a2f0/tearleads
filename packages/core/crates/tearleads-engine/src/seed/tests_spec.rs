@@ -22,7 +22,7 @@ use super::spec::{
 
 fn sample_seed_json() -> String {
     json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "contacts": [
             {
@@ -178,7 +178,7 @@ pub(super) fn build_sample_continuity_source() -> MemoryAssetSource {
 fn loads_valid_continuity_assets_and_projects_documents_folders_and_groups() {
     let mut source = build_sample_continuity_source();
     let loaded = load_continuity_assets(&mut source).unwrap();
-    assert_eq!(loaded.spec.schema_version, 9);
+    assert_eq!(loaded.spec.schema_version, 10);
     assert_eq!(loaded.dataset_sha256.len(), 64);
     let spec_dbg = format!("{:?}", loaded.spec);
     assert!(spec_dbg.contains("<redacted>"));
@@ -229,59 +229,59 @@ fn malformed_specs_are_strictly_rejected() {
         ),
         (
             "empty identitySeedPhrase",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"","contacts":[],"notes":[],"files":[]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"","contacts":[],"notes":[],"files":[]}"#,
         ),
         (
             "whitespace-only group name",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[],"groups":[{"name":"   ","members":[]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[],"groups":[{"name":"   ","members":[]}]}"#,
         ),
         (
             "unknown file kind",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[{"kind":"bogus"}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[{"kind":"bogus"}]}"#,
         ),
         (
             "path traversal attachment",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[{"kind":"pdf","attachments":[{"file":"../secret.pdf","mimeType":"application/pdf"}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[{"kind":"pdf","attachments":[{"file":"../secret.pdf","mimeType":"application/pdf"}]}]}"#,
         ),
         (
             "rows on non-row kind",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[{"kind":"passport","rows":[{"a":"b"}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[{"kind":"passport","rows":[{"a":"b"}]}]}"#,
         ),
         (
             "text on non-text kind",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[{"kind":"passport","text":"nope"}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[{"kind":"passport","text":"nope"}]}"#,
         ),
         (
             "avatar on non-gallery kind",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[{"kind":"passport","attachments":[{"file":"p.jpg","mimeType":"image/jpeg","slot":"passport-image","avatar":true}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[{"kind":"passport","attachments":[{"file":"p.jpg","mimeType":"image/jpeg","slot":"passport-image","avatar":true}]}]}"#,
         ),
         (
             "built-in group name",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"notes":[],"files":[],"groups":[{"name":"Admins","members":["a"]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"notes":[],"files":[],"groups":[{"name":"Admins","members":["a"]}]}"#,
         ),
         (
             "nameless group member",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A"}}],"notes":[],"files":[],"groups":[{"name":"Team","members":["a"]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A"}}],"notes":[],"files":[],"groups":[{"name":"Team","members":["a"]}]}"#,
         ),
         (
             "non-writer folder note addition",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"notes":[],"files":[],"groups":[{"name":"Viewers","members":["a"]}],"folders":[{"name":"Docs","grants":[{"group":"Viewers","access":"read"}],"notes":[{"text":"Hi","additions":[{"author":"a","text":"nope"}]}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"notes":[],"files":[],"groups":[{"name":"Viewers","members":["a"]}],"folders":[{"name":"Docs","grants":[{"group":"Viewers","access":"read"}],"notes":[{"text":"Hi","additions":[{"author":"a","text":"nope"}]}]}]}"#,
         ),
         (
             "duplicate note addition author",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"notes":[],"files":[],"groups":[{"name":"Writers","members":["a"]}],"folders":[{"name":"Docs","grants":[{"group":"Writers","access":"write"}],"notes":[{"text":"Hi","additions":[{"author":"a","text":"one"},{"author":"a","text":"two"}]}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"notes":[],"files":[],"groups":[{"name":"Writers","members":["a"]}],"folders":[{"name":"Docs","grants":[{"group":"Writers","access":"write"}],"notes":[{"text":"Hi","additions":[{"author":"a","text":"one"},{"author":"a","text":"two"}]}]}]}"#,
         ),
         (
             "non-fresh file addition field value",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"notes":[],"files":[],"groups":[{"name":"Writers","members":["a"]}],"folders":[{"name":"Docs","grants":[{"group":"Writers","access":"write"}],"files":[{"kind":"todo_list","fields":{"title":"Same"},"additions":[{"author":"a","fields":{"title":"Same"}}]}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"notes":[],"files":[],"groups":[{"name":"Writers","members":["a"]}],"folders":[{"name":"Docs","grants":[{"group":"Writers","access":"write"}],"files":[{"kind":"todo_list","fields":{"title":"Same"},"additions":[{"author":"a","fields":{"title":"Same"}}]}]}]}"#,
         ),
         (
             "invalid calendar color",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[],"folders":[{"name":"Cal","calendars":[{"name":"C","color":"magenta","timeZone":"UTC","events":[]}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[],"folders":[{"name":"Cal","calendars":[{"name":"C","color":"magenta","timeZone":"UTC","events":[]}]}]}"#,
         ),
         (
             "invalid calendar repeat",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[],"folders":[{"name":"Cal","calendars":[{"name":"C","color":"blue","timeZone":"UTC","events":[{"title":"E","start":{"kind":"offsetDays","days":1},"repeat":"hourly"}]}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[],"folders":[{"name":"Cal","calendars":[{"name":"C","color":"blue","timeZone":"UTC","events":[{"title":"E","start":{"kind":"offsetDays","days":1},"repeat":"hourly"}]}]}]}"#,
         ),
     ];
 

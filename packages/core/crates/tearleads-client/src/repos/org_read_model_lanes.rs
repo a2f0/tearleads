@@ -11,9 +11,37 @@ use super::org_read_model_types::{
     OrgReadModelMode,
 };
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64_bind, opt_text_bind,
-    req_i64, req_text,
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, opt_i64_bind,
+    opt_text_bind, req_i64, req_text,
 };
+
+/// Lists `(organization_id, user_key_epoch)` for every locally synced
+/// organization whose `organization_read_model_directory_users` contains
+/// `user_id` as an active or inactive roster entry.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_organizations_with_directory_user<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    user_id: &str,
+) -> Result<Vec<(String, Option<i64>)>, RepoError> {
+    let table = "organization_read_model_directory_users";
+    let res = exec_sql(
+        storage,
+        r#"SELECT organization_id, user_key_epoch
+           FROM "organization_read_model_directory_users"
+           WHERE user_id = ?1
+           ORDER BY organization_id ASC"#,
+        vec![SqlValue::Text(user_id.to_owned())],
+    )?;
+    let mut out = Vec::with_capacity(res.rows.len());
+    for row in &res.rows {
+        let org_id = req_text(row, table, "organization_id")?;
+        let epoch = opt_i64(row, table, "user_key_epoch")?;
+        out.push((org_id, epoch));
+    }
+    Ok(out)
+}
 
 /// The key epochs that the directory of `organization_id` names for those of `user_ids` whom
 /// it lists. The server says them, and nobody signed them.

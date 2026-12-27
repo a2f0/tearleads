@@ -308,6 +308,7 @@ impl WasmSyncRuntime {
             recite_snapshots: Vec::new(),
             initial_held_citations,
             pinned_projections,
+            hinted_user_key_epochs: self.hinted_user_key_epochs.clone(),
             precommit_replay: crate::commands_remote_rotation_marker::TapePrecommitReplay::default(
             ),
             has_recorded_refusal: false,

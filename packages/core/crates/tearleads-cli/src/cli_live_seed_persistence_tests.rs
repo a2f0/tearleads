@@ -51,7 +51,7 @@ use crate::trace::Tracer;
 fn write_collab_seed_dataset(dir: &std::path::Path, seed_phrase: &str) {
     fs::create_dir_all(dir.join("tearleads")).expect("mkdir tearleads");
     let seed = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": seed_phrase,
         "contacts": [{"id": "bob-builder", "fields": {"firstName": "Bob", "lastName": "Builder"}}],
         "files": [],
