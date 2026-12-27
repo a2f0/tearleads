@@ -163,7 +163,7 @@ pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
                 && it.bundle.state_hash == cp.state_hash
         });
         if let Some(history) = history {
-            store_verified_policy(tx, &history.bundle, cp.version)?;
+            store_verified_policy(tx, &cp.organization_id, &history.bundle, cp.version)?;
             persist_policy_bundle_history_index(
                 tx,
                 &cp.organization_id,

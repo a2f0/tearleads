@@ -5323,7 +5323,7 @@
       "name": "organization_policy_directories",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_history.rs",
-      "description": "Verified immutable organization directory payloads keyed by the signed\norganization policy version and state hash. Every reader re-checks\n`payload_ciphertext_hash` against the signed policy state's\n`payloadCiphertextHash` before trusting `ciphertext`.",
+      "description": "Verified immutable organization directory payloads keyed by the signed\norganization policy version and state hash. Readers must re-check\n`payload_ciphertext_hash` against the verified `principal_history_entries`\nstate's `payloadCiphertextHash` before trusting `ciphertext`.",
       "columns": [
         {
           "name": "organization_id",

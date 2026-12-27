@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::principal_history::{
     OrganizationPolicyDirectoryRow, PrincipalHistoryEntry, PrincipalHistoryPrefix,
     PrincipalHistoryProofNode, get_principal_history_prefix, save_principal_history_prefix,
@@ -19,6 +20,7 @@ use tearleads_core::keying::read_artifact;
 use tearleads_core::transparency::digest_from_hex;
 
 use super::policy_history::principal_history_scope_id;
+use super::policy_history_bundle::encode_prefix_current_json;
 use super::policy_history_resume::{
     encode_history_prefix_progress_v2, parse_history_prefix_progress_v2,
 };
@@ -247,32 +249,6 @@ pub(crate) fn persist_organization_directory_if_applicable<S: StoragePort + ?Siz
     Ok(())
 }
 
-/// Encodes `principal_history_prefixes.current_json` in the canonical format
-/// indexed by `principal_history_prefixes_key_fingerprint_idx`.
-pub(crate) fn encode_prefix_current_json(
-    head: &super::policy_types::PrincipalHeadRef,
-    current_bundle: Option<&Value>,
-) -> Result<String, SyncError> {
-    match current_bundle {
-        Some(bundle) => {
-            let mut normalized = bundle.clone();
-            if let Some(obj) = normalized.as_object_mut()
-                && let Some(env_array) = obj
-                    .get("currentMemberEnvelopes")
-                    .and_then(|v| v.get("envelopes"))
-                    .filter(|v| v.is_array())
-                    .cloned()
-            {
-                obj.insert("currentMemberEnvelopes".to_owned(), env_array);
-            }
-            serde_json::to_string(&normalized)
-                .map_err(|e| SyncError::Protocol(format!("serialize currentBundle failed: {e}")))
-        }
-        None => serde_json::to_string(&head.to_json())
-            .map_err(|e| SyncError::Protocol(format!("serialize head failed: {e}"))),
-    }
-}
-
 enum IndexWritePlan {
     SkipAll,
     UpdatePrefixMetadataOnly {
@@ -412,4 +388,92 @@ pub(crate) fn persist_policy_bundle_history_index<S: StoragePort + ?Sized>(
             force_full_rewrite,
         },
     )
+}
+
+/// Writes `principal_history_entries` and `principal_history_nodes` inside the
+/// active savepoint. For resumed walks, verifies that the stored prefix still
+/// covers `persisted_leaf_count` (guarding against an in-flight policy cache
+/// clear); if the prefix is missing or changed, rewrites all entries and nodes.
+/// Returns the effective `replaces_rejected_prefix` flag for saving the prefix.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn write_resumed_or_full_history_index_rows<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    scope_id: &str,
+    organization_id: &str,
+    entries: &[(String, Value)],
+    delta_entry_rows: &[PrincipalHistoryEntry],
+    delta_node_rows: &[PrincipalHistoryProofNode],
+    persisted_leaf_count: usize,
+    replaces_rejected_prefix: bool,
+) -> Result<bool, RepoError> {
+    let base_intact = if persisted_leaf_count > 0 && !replaces_rejected_prefix {
+        prefix_covers_resumed_base(tx, scope_id, organization_id, entries, persisted_leaf_count)?
+    } else {
+        true
+    };
+    if base_intact {
+        write_principal_history_entries(tx, delta_entry_rows)?;
+        write_principal_history_nodes(tx, scope_id, organization_id, delta_node_rows, &[])?;
+        return Ok(replaces_rejected_prefix);
+    }
+    let mut full_entries = Vec::with_capacity(entries.len());
+    let mut full_index = HistoryIndex::default();
+    for (leaf_hash, entry) in entries {
+        if let Some(digest) = digest_from_hex(leaf_hash) {
+            full_index.append(digest);
+        }
+        full_entries.push(PrincipalHistoryEntry {
+            scope_id: scope_id.to_owned(),
+            organization_id: organization_id.to_owned(),
+            leaf_hash: leaf_hash.clone(),
+            identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
+            entry_json: serde_json::to_string(entry)
+                .map_err(|e| RepoError::Conflict(format!("serialize history entry: {e}")))?,
+        });
+    }
+    let _ = full_index.root();
+    let full_nodes: Vec<PrincipalHistoryProofNode> = full_index
+        .nodes()
+        .iter()
+        .map(|n| PrincipalHistoryProofNode {
+            hash: hex_lower(&n.hash),
+            left_hash: hex_lower(&n.left),
+            right_hash: hex_lower(&n.right),
+        })
+        .collect();
+    write_principal_history_entries(tx, &full_entries)?;
+    write_principal_history_nodes(tx, scope_id, organization_id, &full_nodes, &[])?;
+    Ok(true)
+}
+
+fn prefix_covers_resumed_base<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    scope_id: &str,
+    organization_id: &str,
+    entries: &[(String, Value)],
+    persisted_leaf_count: usize,
+) -> Result<bool, RepoError> {
+    let Some(existing) = get_principal_history_prefix(tx, scope_id)? else {
+        return Ok(false);
+    };
+    if existing.organization_id != organization_id {
+        return Ok(false);
+    }
+    let Some(parsed) = parse_history_prefix_progress_v2(&existing.progress) else {
+        return Ok(false);
+    };
+    let Ok(expected_ver) = u64::try_from(persisted_leaf_count) else {
+        return Ok(false);
+    };
+    if parsed.version < expected_ver {
+        return Ok(false);
+    }
+    if parsed.version == expected_ver
+        && entries
+            .get(persisted_leaf_count - 1)
+            .is_none_or(|(leaf_hash, _)| *leaf_hash != parsed.last_leaf_hash)
+    {
+        return Ok(false);
+    }
+    Ok(true)
 }

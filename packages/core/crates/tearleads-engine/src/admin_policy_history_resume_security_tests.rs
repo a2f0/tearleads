@@ -282,7 +282,7 @@ fn register_user_persists_v2_history_prefix_and_organization_directory() {
     assert_eq!(dirs[0].version, 1);
 }
 
-fn wire_org_bundle(
+pub(crate) fn wire_org_bundle(
     out: &SignedPrincipalPolicyOutput,
     previous: &[Value],
     after_version: u64,
@@ -313,16 +313,17 @@ fn wire_org_bundle(
     })
 }
 
-fn build_three_version_org_chain(
+pub(crate) fn build_three_version_org_chain_for(
     rng: &mut TestRng,
     alice: &TestIdentityKeys,
-    bob: &TestIdentityKeys,
+    g1: &SignedPrincipalPolicyOutput,
+    g2: &SignedPrincipalPolicyOutput,
+    g3: &SignedPrincipalPolicyOutput,
 ) -> (
     SignedPrincipalPolicyOutput,
     SignedPrincipalPolicyOutput,
     SignedPrincipalPolicyOutput,
 ) {
-    let (g1, g2, g3) = build_three_version_group_chain(rng, alice, bob);
     let m1 = build_initial_group_policy(
         rng,
         &alice.signer(),
@@ -363,7 +364,7 @@ fn build_three_version_org_chain(
         &alice.signer(),
         &OrgDirectorySuccessorInput {
             current: &snap1,
-            next_descriptor: &desc(&g2),
+            next_descriptor: &desc(g2),
             admin_projection: &[alice.projection("admin")],
             admin_targets: &[alice.target(1)],
             signer_encryption_secret_key: Some(&alice.kem_sk),
@@ -377,7 +378,7 @@ fn build_three_version_org_chain(
         &alice.signer(),
         &OrgDirectorySuccessorInput {
             current: &snap2,
-            next_descriptor: &desc(&g3),
+            next_descriptor: &desc(g3),
             admin_projection: &[alice.projection("admin")],
             admin_targets: &[alice.target(1)],
             signer_encryption_secret_key: Some(&alice.kem_sk),
@@ -388,7 +389,7 @@ fn build_three_version_org_chain(
     (o1, o2, o3)
 }
 
-fn fetch_org_unpinned(
+pub(crate) fn fetch_org_unpinned(
     db: &mut impl StoragePort,
     clock: &FixedClock,
     responses: Vec<HttpResponse>,
@@ -428,7 +429,8 @@ fn unpinned_multipage_unchanged_head_refuses_forged_current_state_and_prunes_bun
     let mut rng = TestRng(0xA7);
     let alice = TestIdentityKeys::generate(&mut rng, ALICE);
     let bob = TestIdentityKeys::generate(&mut rng, BOB);
-    let (o1, o2, o3) = build_three_version_org_chain(&mut rng, &alice, &bob);
+    let (g1, g2, g3) = build_three_version_group_chain(&mut rng, &alice, &bob);
+    let (o1, o2, o3) = build_three_version_org_chain_for(&mut rng, &alice, &g1, &g2, &g3);
     let signers = [signer_key(ALICE, &alice)];
 
     // 1. Advance org history v1 -> v2 -> v3 and confirm superseded bundles are pruned.

@@ -207,9 +207,9 @@ const PRINCIPAL_KEY_ENVELOPE_ARCHIVE: TableDefinition = TableDefinition {
 };
 
 /// Verified immutable organization directory payloads keyed by the signed
-/// organization policy version and state hash. Every reader re-checks
-/// `payload_ciphertext_hash` against the signed policy state's
-/// `payloadCiphertextHash` before trusting `ciphertext`.
+/// organization policy version and state hash. Readers must re-check
+/// `payload_ciphertext_hash` against the verified `principal_history_entries`
+/// state's `payloadCiphertextHash` before trusting `ciphertext`.
 ///
 /// Columns:
 /// - `organization_id`: Organization the directory payload belongs to.

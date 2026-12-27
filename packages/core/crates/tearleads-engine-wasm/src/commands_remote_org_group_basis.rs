@@ -166,6 +166,18 @@ fn read_policies<H: EngineHostCallbacks>(
     })
 }
 
+/// Outcome of checking whether the organization checkpoint moved during a
+/// pre-submission refresh while holding a read [`ChangeBasis`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OrgBasisCheck {
+    /// Organization checkpoint still matches the basis (or basis is unread).
+    Unchanged,
+    /// Organization checkpoint moved and the basis was reset to re-plan.
+    Reset,
+    /// Organization checkpoint moved, but `MAX_CONFLICTS` retries are exhausted.
+    Exhausted,
+}
+
 impl ChangeBasis {
     pub(crate) const NOTHING_READ: Self = Self::Unread {
         conflicts: 0,
@@ -205,20 +217,20 @@ impl ChangeBasis {
         true
     }
 
-    /// Resets a read basis when another step (such as refreshing a stale group's
-    /// policy) has already advanced the organization's verified checkpoint past
-    /// `state_hash`.
-    pub(crate) fn start_over_if_organization_moved<S: StoragePort + ?Sized>(
+    /// Resets a read basis when a pre-submission refresh (such as refreshing a
+    /// stale group's policy) advanced the organization's verified checkpoint
+    /// past `state_hash`.
+    pub(crate) fn reset_if_organization_moved<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         organization_id: &str,
-    ) -> Result<bool, SyncError> {
+    ) -> Result<OrgBasisCheck, SyncError> {
         let Self::Read {
             conflicts,
             state_hash,
         } = self
         else {
-            return Ok(false);
+            return Ok(OrgBasisCheck::Unchanged);
         };
         let moved = match get_principal_policy_checkpoint(storage, "organization", organization_id)?
             .map(|row| row.pin)
@@ -229,14 +241,17 @@ impl ChangeBasis {
             }) => current != *state_hash,
             _ => false,
         };
-        if !moved || *conflicts >= MAX_CONFLICTS {
-            return Ok(false);
+        if !moved {
+            return Ok(OrgBasisCheck::Unchanged);
+        }
+        if *conflicts >= MAX_CONFLICTS {
+            return Ok(OrgBasisCheck::Exhausted);
         }
         *self = Self::Unread {
             conflicts: *conflicts + 1,
             refused_on: None,
         };
-        Ok(true)
+        Ok(OrgBasisCheck::Reset)
     }
 
     /// Whether to read everything again after `err`, with which [`Self::settle`] ended. The
@@ -333,7 +348,14 @@ impl ChangeBasis {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
+    use tearleads_client::repos::checkpoints::{
+        advance_principal_policy_checkpoint, pin_principal_policy_owner,
+    };
+    use tearleads_client::schema::ensure_all_client_tables;
+    use tearleads_sqlite::NativeSqliteConnection;
+
     use super::*;
 
     #[test]
@@ -345,5 +367,70 @@ mod tests {
         ] {
             assert_eq!(may_read_another(read, sent), expected, "{read} {sent}");
         }
+    }
+
+    #[test]
+    fn reset_if_organization_moved_handles_unchanged_moved_and_conflict_limit() {
+        let mut db = NativeSqliteConnection::open_memory().unwrap();
+        ensure_all_client_tables(&mut db, 1_765_000_000_000).unwrap();
+        let org_id = "11111111-1111-4111-8111-111111111111";
+        let hash_v1 = "a".repeat(64);
+        let hash_v2 = "b".repeat(64);
+        let _ = pin_principal_policy_owner(&mut db, "organization", org_id, org_id).unwrap();
+        let _ = advance_principal_policy_checkpoint(
+            &mut db,
+            "organization",
+            org_id,
+            org_id,
+            1,
+            &hash_v1,
+            "2026-04-01T00:00:00.000Z",
+        )
+        .unwrap();
+
+        // 1. Unchanged: checkpoint still matches basis.state_hash.
+        let mut basis = ChangeBasis::Read {
+            conflicts: 0,
+            state_hash: hash_v1.clone(),
+        };
+        assert_eq!(
+            basis.reset_if_organization_moved(&mut db, org_id).unwrap(),
+            OrgBasisCheck::Unchanged
+        );
+        assert_eq!(basis.state_hash().unwrap(), hash_v1);
+
+        // 2. Moved: checkpoint advances to hash_v2 -> resets basis to Unread with conflicts + 1.
+        let _ = advance_principal_policy_checkpoint(
+            &mut db,
+            "organization",
+            org_id,
+            org_id,
+            2,
+            &hash_v2,
+            "2026-04-01T00:01:00.000Z",
+        )
+        .unwrap();
+        assert_eq!(
+            basis.reset_if_organization_moved(&mut db, org_id).unwrap(),
+            OrgBasisCheck::Reset
+        );
+        assert!(matches!(
+            basis,
+            ChangeBasis::Unread {
+                conflicts: 1,
+                refused_on: None
+            }
+        ));
+
+        // 3. Conflict limit: moved while at MAX_CONFLICTS -> Exhausted without mutating basis.
+        let mut maxed = ChangeBasis::Read {
+            conflicts: MAX_CONFLICTS,
+            state_hash: hash_v1.clone(),
+        };
+        assert_eq!(
+            maxed.reset_if_organization_moved(&mut db, org_id).unwrap(),
+            OrgBasisCheck::Exhausted
+        );
+        assert_eq!(maxed.state_hash().unwrap(), hash_v1);
     }
 }

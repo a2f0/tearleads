@@ -5,6 +5,7 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
+pub use super::policy_history_bundle::prune_superseded_policy_bundles_for_org;
 pub use super::policy_history_index_write::{
     PersistPolicyHistoryIndexInput, persist_verified_policy_history_index,
 };

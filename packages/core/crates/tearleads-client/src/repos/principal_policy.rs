@@ -358,7 +358,8 @@ pub fn delete_principal_policy_bundle<S: StoragePort + ?Sized>(
 }
 
 /// Deletes superseded (`is_current = 0`) bundles for `(principal_type, principal_id)`
-/// that are not referenced by `principal_policy_bundle_references`, preventing
+/// that are neither `keep_state_hash` (e.g. still cited by the held organization
+/// directory) nor referenced by `principal_policy_bundle_references`, preventing
 /// quadratic SQLite growth from duplicated `previous_states_json` across versions.
 ///
 /// # Errors
@@ -367,6 +368,7 @@ pub fn prune_superseded_principal_policy_bundles<S: StoragePort + ?Sized>(
     storage: &mut S,
     principal_type: &str,
     principal_id: &str,
+    keep_state_hash: Option<&str>,
 ) -> Result<(), RepoError> {
     let _ = exec_sql(
         storage,
@@ -374,6 +376,7 @@ pub fn prune_superseded_principal_policy_bundles<S: StoragePort + ?Sized>(
            WHERE principal_type = ?1
              AND principal_id = ?2
              AND is_current = 0
+             AND (?3 IS NULL OR state_hash != ?3)
              AND NOT EXISTS (
                SELECT 1 FROM "principal_policy_bundle_references" ref
                WHERE ref.principal_type = principal_policy_bundles.principal_type
@@ -383,6 +386,7 @@ pub fn prune_superseded_principal_policy_bundles<S: StoragePort + ?Sized>(
         vec![
             SqlValue::Text(principal_type.to_owned()),
             SqlValue::Text(principal_id.to_owned()),
+            keep_state_hash.map_or(SqlValue::Null, |hash| SqlValue::Text(hash.to_owned())),
         ],
     )?;
     Ok(())

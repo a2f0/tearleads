@@ -59,6 +59,9 @@ pub fn write_organization_policy_directories<S: StoragePort + ?Sized>(
 /// Reads cached organization directory rows for `organization_id` within
 /// `[min_version, max_version]`, ordered by ascending `version`, `state_hash`.
 ///
+/// Callers must re-verify each row's `ciphertext` digest against the verified
+/// `principal_history_entries` state's `payloadCiphertextHash` before trusting it.
+///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
 pub fn read_organization_policy_directories_range<S: StoragePort + ?Sized>(

@@ -9,11 +9,10 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::principal_history::{
     PrincipalHistoryEntry, PrincipalHistoryPrefix, PrincipalHistoryProofNode,
     PrincipalHistoryStage, save_principal_history_prefix, save_principal_history_stage,
-    write_principal_history_entries, write_principal_history_nodes,
 };
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, delete_principal_policy_bundle, load_current_and_retained_bundles,
-    prune_superseded_principal_policy_bundles, save_current_principal_policy_bundle,
+    save_current_principal_policy_bundle,
 };
 use tearleads_client::repos::restored_checkpoints::{
     VerifiedState, compare_with_restored_checkpoints,
@@ -25,11 +24,12 @@ use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
 };
 use super::policy_history_bundle::{
-    extract_projection_member_user_ids, verify_and_build_current_bundle, whole_history_of,
+    encode_prefix_current_json, extract_projection_member_user_ids,
+    prune_superseded_policy_bundles_for_org, verify_and_build_current_bundle, whole_history_of,
 };
 use super::policy_history_directory::directory_in;
 use super::policy_history_index_write::{
-    encode_prefix_current_json, persist_organization_directory_if_applicable,
+    persist_organization_directory_if_applicable, write_resumed_or_full_history_index_rows,
 };
 use super::policy_history_resume::encode_history_prefix_progress_v2;
 use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
@@ -65,6 +65,7 @@ struct HistoryPersistPayload<'a> {
     node_rows: &'a [PrincipalHistoryProofNode],
     stage: Option<&'a PrincipalHistoryStage>,
     prefix: &'a PrincipalHistoryPrefix,
+    persisted_leaf_count: usize,
     replaces_rejected_prefix: bool,
     stored_bundle: Option<&'a PrincipalPolicyBundle>,
 }
@@ -174,6 +175,7 @@ fn build_stored_policy_bundle(
 /// place of a damaged one.
 pub(crate) fn store_verified_policy<S: StoragePort + ?Sized>(
     tx: &mut S,
+    organization_id: &str,
     policy: &PrincipalPolicyBundle,
     version: i64,
 ) -> Result<(), RepoError> {
@@ -190,7 +192,12 @@ pub(crate) fn store_verified_policy<S: StoragePort + ?Sized>(
         let checkpoint = Some((version, hash.as_str()));
         let _ = save_current_principal_policy_bundle(tx, policy, version, None, checkpoint, &[])?;
     }
-    prune_superseded_principal_policy_bundles(tx, &policy.principal_type, &policy.principal_id)?;
+    prune_superseded_policy_bundles_for_org(
+        tx,
+        organization_id,
+        &policy.principal_type,
+        &policy.principal_id,
+    )?;
     Ok(())
 }
 
@@ -214,13 +221,20 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
         for person in ctx.held_signers {
             person.store_verified_in(tx)?;
         }
-        write_principal_history_entries(tx, payload.entry_rows)?;
-        write_principal_history_nodes(tx, scope_id, ctx.organization_id, payload.node_rows, &[])?;
+        let replaces = write_resumed_or_full_history_index_rows(
+            tx,
+            scope_id,
+            ctx.organization_id,
+            payload.entries,
+            payload.entry_rows,
+            payload.node_rows,
+            payload.persisted_leaf_count,
+            payload.replaces_rejected_prefix,
+        )?;
         if let Some(stage_row) = payload.stage {
             save_principal_history_stage(tx, stage_row, None)?;
         }
-        let _saved =
-            save_principal_history_prefix(tx, payload.prefix, payload.replaces_rejected_prefix)?;
+        let _saved = save_principal_history_prefix(tx, payload.prefix, replaces)?;
         let verified = VerifiedState {
             object_kind: ctx.principal_type,
             object_id: ctx.principal_id,
@@ -234,7 +248,7 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
             hash_at_version(payload.entries, version)
         })?;
         if let Some(bundle_row) = payload.stored_bundle {
-            store_verified_policy(tx, bundle_row, version_i64)?;
+            store_verified_policy(tx, ctx.organization_id, bundle_row, version_i64)?;
         }
         let payload_ciphertext = ctx
             .current_payload
@@ -317,6 +331,7 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
             node_rows: &node_rows,
             stage: stage.as_ref(),
             prefix: &prefix,
+            persisted_leaf_count: walk.persisted_leaf_count,
             replaces_rejected_prefix: walk.replaces_rejected_prefix,
             stored_bundle: stored_bundle.as_ref(),
         },
