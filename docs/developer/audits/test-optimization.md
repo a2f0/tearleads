@@ -11,8 +11,9 @@ off. Re-measure before acting on any of it.
 
 CI runs the API, app, client SDK, bob-and-alice, and CLI suites in their own
 `Test (...)` jobs; see [CI and merge requirements](../ci-merge-gate.md). The
-bob-and-alice shards take the longest, about 410 s of cases for each of their
-four workers, before the app with 190 s and the API with 150 s for each of two.
+bob-and-alice shards take the longest, about 160 to 180 s of cases for each of
+their four workers across four shards, before the app with 165 s and the API
+with 145 s for each of two.
 SDK savings alone rarely shorten CI. The app suite runs its files in two workers,
 each running one test at a time (`--max-concurrency=1`), so its case sums
 approximate twice its elapsed time.
@@ -167,11 +168,11 @@ Some of that cost is deliberate:
   either way, measured while the API also ran on SQLite). Plain `--parallel`
   implies `--isolate` and cost about 2.4 times the CPU for the SDK, 1.5 times
   for the app, and 2 times for the API (880 s wall).
-- **Split the long suites across CI runners.** On CI, the API and app suites
-  run in three Bun shards each and the bob-and-alice suite in two, so no job
-  carries a whole long suite. (The Bun CLI ran in five shards before moving to
-  native Rust in `tearleads-cli`, and the client SDK in two until its suite
-  shrank; see
+- **Split the long suites across CI runners.** On CI, the API suite runs in
+  three Bun shards, the app suite in two, and the bob-and-alice suite in four,
+  so no job carries a whole long suite. (The Bun CLI ran in five shards before
+  moving to native Rust in `tearleads-cli`, and the client SDK in two until its
+  suite shrank; see
   [balancing shards](#balance-shards-by-measured-time).) The old Bun
   CLI suite (33 files, about 15-19 minutes serially on CI) used to run inside
   `Build and test` and was the whole critical path of that job. Its shards ran
@@ -282,28 +283,30 @@ sum. Refresh after adding or removing slow files, when the shards' times drift
 apart, or before changing a suite's shard count; restore a table you did not
 mean to change, since each refresh moves files between shards.
 
-The app, API, client SDK, and bob-and-alice tables come from three runs on
-`main` (51535272509, 51599222836, and 51588683646), the nightly one among them.
-Four bob-and-alice files changed or were added right after, so their times come
-from the runs of those pull requests: `sharedRotationManyFolders` and
-`trashPurgeLeftovers` from 51603735123, `restoredBackupKeepsReaders` and
-`restoredBackupSendsNoMoves` from 51599608381. Costed by those tables, the
+The app, API, and client SDK tables come from three runs on `main`
+(51535272509, 51599222836, and 51588683646), the nightly one among them. The
+bob-and-alice table
+([`test-timings.json`](../../../packages/bob-and-alice/test-timings.json)) was
+refreshed from four later CI runs (52148767674, 52137237584, 52137106209, and
+nightly 51914956262; 110 files timed, 0 untimed). Costed by those tables, the
 round-robin and timed cuts give these shard case sums:
 
 | Suite | Round-robin (s) | Timed (s) |
 | --- | --- | --- |
-| app | 389, 277, 430 | 356, 363, 378 |
+| app | 329, 339 | 334, 334 |
 | API | 259, 325, 292 | 288, 295, 294 |
-| bob-and-alice | 1683, 1588 | 1632, 1640 |
+| bob-and-alice | 941, 672, 592, 457 | 634, 648, 674, 706 |
 
-Two bob-and-alice shards are still enough, although the files sum to 3,272 s, up
-from 1,873 s. In run 51607323069 their jobs took 443 and 343 s, and the longest
-job, the Rust core, 2,153 s.
+Once the Rust core checks were split into 14 parallel jobs and Web E2E expanded
+to six shards, `Test (bob-and-alice 1/3)` held the critical path at 5.2 to
+5.3 min (`887 s` of cases on shard `1/3` vs `737 s` and `857 s` on shards
+`2/3` and `3/3`). Moving bob-and-alice to four shards with the refreshed table
+brings its 2,662 s of cases to 634–706 s per shard.
 
-The 32 `DualPaneProvider` files of the app took 290 s, the slowest 38 s. The cut
-put 12 of them in the middle shard and 20 in the last one. Nine of those files,
-the slowest among them, are gone since: cheaper tests of the engine, the SDK, and
-the app check the same rules.
+The 32 `DualPaneProvider` files of the app took 290 s, the slowest 38 s. Under
+the earlier three-shard layout, the cut put 12 of them in the middle shard and
+20 in the last one. Nine of those files, the slowest among them, are gone since:
+cheaper tests of the engine, the SDK, and the app check the same rules.
 
 The client SDK suite runs whole. Its 166 files sum to 23 s of cases. When it had
 94 files and 9 s, it was still cut in two, and in two nightly runs each of its
