@@ -8,7 +8,11 @@ import Tearleads.Transparency.Proof.Consistency
 import Tearleads.Transparency.Proof.ConsistencySound
 import Tearleads.Transparency.Proof.Checkpoints
 import Tearleads.Access.PathAccess
+import Tearleads.Access.PathIntegrity
 import Tearleads.Access.CheckpointLineage
+import Tearleads.Access.LineageFloor
+import Tearleads.Access.LineageFloorProofs
+import Tearleads.Access.VectorsPathLineage
 import Tearleads.Access.Vectors
 import Tearleads.Canonical.Ordering
 import Tearleads.Backup.Anchors

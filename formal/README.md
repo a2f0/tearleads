@@ -37,9 +37,11 @@ cryptographic verification, database constraints, or integration tests.
   dependencies, zero proof escapes, and an independent
   `leanchecker-paranoid` kernel check. Committed JSON fixtures under
   [`lean/vectors/`](./lean/vectors/) replay `transparency.json` and
-  `access.json` through both `cargo test` in `@tearleads/core` and
-  `test:protocol-conformance` in `@tearleads/crypto`, and replay
-  `backup_anchors.json` (35 cases), `sync_adoption.json` (61 cases), and
+  `access.json` (`pathAccess`, `pathIntegrity`, `checkpoint`, `lineage`) through
+  both `cargo test` in `@tearleads/core` and `test:protocol-conformance` in
+  `@tearleads/crypto`, replay the `#2167` lineage-floor sections of
+  `access.json` (19 cases) through `tearleads-engine` under `cargo test`, and
+  replay `backup_anchors.json` (35 cases), `sync_adoption.json` (61 cases), and
   `sync_http_slots.json` (988 cases) directly through Rust in
   [`lean_backup_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs),
   [`lean_sync_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_sync_vectors.rs),

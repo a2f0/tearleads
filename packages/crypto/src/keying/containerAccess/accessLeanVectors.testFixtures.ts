@@ -4,6 +4,7 @@ import { bytesToHex } from "../../primitives/hex";
 import { makeVerifiedAccessEvent } from "../access/accessEventTypes";
 import {
   type ContainerAccessLevel,
+  type ContainerDirectGrant,
   makeVerifiedContainerAccessManifest,
   type VerifiedContainerAccessManifest,
 } from "./containerAccessTypes";
@@ -53,8 +54,26 @@ export interface LineageVector {
   readonly expect: string;
 }
 
+export interface PathNodeVector {
+  readonly containerId: number;
+  readonly orgId: number;
+  readonly manifestHash: number;
+  readonly parentContainerId: number | null;
+  readonly parentManifestHash: number | null;
+  readonly grants: readonly DirectGrantVector[];
+}
+
+export interface PathIntegrityVector {
+  readonly label: string;
+  readonly path: readonly PathNodeVector[];
+  readonly minimum: ContainerAccessLevel;
+  readonly expectIntegrity: string;
+  readonly expectRequire: string;
+}
+
 export interface AccessVectorFixture {
   readonly pathAccess: readonly PathAccessVector[];
+  readonly pathIntegrity: readonly PathIntegrityVector[];
   readonly checkpoint: readonly CheckpointVector[];
   readonly lineage: readonly LineageVector[];
 }
@@ -80,23 +99,33 @@ export function leanHash(tag: number): string {
 
 export function makeContainerManifest(input: {
   readonly containerId: string;
-  readonly epoch: number;
+  readonly organizationId?: string;
+  readonly epoch?: number;
   readonly eventId: string;
-  readonly eventType: "container.create" | "container.rekey";
+  readonly eventType?: "container.create" | "container.rekey";
   readonly manifestHash: string;
   readonly eventHash: string;
-  readonly previousManifestHash: string | null;
-  readonly parentContainerId: string | null;
-  readonly parentManifestHash: string | null;
-  readonly dependencyManifestHashes: string[];
-  readonly containerKeyEpochId: string | null;
+  readonly previousManifestHash?: string | null;
+  readonly parentContainerId?: string | null;
+  readonly parentManifestHash?: string | null;
+  readonly dependencyManifestHashes?: string[];
+  readonly containerKeyEpochId?: string | null;
+  readonly directGrants?: readonly ContainerDirectGrant[];
   readonly placeholderHash: string;
 }): VerifiedContainerAccessManifest {
+  const organizationId = input.organizationId ?? "org-1";
+  const epoch = input.epoch ?? 1;
+  const eventType = input.eventType ?? "container.create";
+  const previousManifestHash = input.previousManifestHash ?? null;
+  const parentContainerId = input.parentContainerId ?? null;
+  const parentManifestHash = input.parentManifestHash ?? null;
+  const dependencyManifestHashes = input.dependencyManifestHashes ?? [];
+  const containerKeyEpochId = input.containerKeyEpochId ?? null;
   const shared = {
     version: 1 as const,
-    organizationId: "org-1",
-    epoch: input.epoch,
-    previousManifestHash: input.previousManifestHash,
+    organizationId,
+    epoch,
+    previousManifestHash,
     eventHash: input.eventHash,
     referencedPrincipalHeads: [],
     referencedUserDeviceHeads: [],
@@ -107,12 +136,12 @@ export function makeContainerManifest(input: {
     event: {
       version: 1,
       eventId: input.eventId,
-      eventType: input.eventType,
+      eventType,
       objectKind: "container",
       objectId: input.containerId,
-      organizationId: "org-1",
-      previousManifestHash: input.previousManifestHash,
-      dependencyManifestHashes: input.dependencyManifestHashes,
+      organizationId,
+      previousManifestHash,
+      dependencyManifestHashes,
       bodyHash: input.placeholderHash,
       signerUserId: TARGET_USER,
       signerDeviceId: "device-1",
@@ -127,8 +156,8 @@ export function makeContainerManifest(input: {
     checkpoint: {
       objectKind: "container",
       objectId: input.containerId,
-      organizationId: "org-1",
-      epoch: input.epoch,
+      organizationId,
+      epoch,
       manifestHash: input.manifestHash,
     },
     manifest: {
@@ -142,13 +171,13 @@ export function makeContainerManifest(input: {
     state: {
       ...shared,
       containerId: input.containerId,
-      parentContainerId: input.parentContainerId,
-      parentManifestHash: input.parentManifestHash,
+      parentContainerId,
+      parentManifestHash,
       metadataDocumentId: `doc-${input.containerId}`,
       systemSlot: null,
-      containerKeyEpochId: input.containerKeyEpochId,
-      containerKeyPublicKey: input.containerKeyEpochId === null ? null : KEY_1,
-      directGrants: [],
+      containerKeyEpochId,
+      containerKeyPublicKey: containerKeyEpochId === null ? null : KEY_1,
+      directGrants: [...(input.directGrants ?? [])],
     },
   });
 }

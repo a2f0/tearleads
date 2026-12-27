@@ -1,5 +1,6 @@
 import Tearleads.Access.PathAccess
 import Tearleads.Access.CheckpointLineage
+import Tearleads.Access.VectorsPathLineage
 
 /-!
 # Access-algebra vector export (Gate F4 of #2682)
@@ -166,8 +167,13 @@ def fixture : String :=
   "from formal/lean (lake exe access-vectors); do not edit.\",\n" ++
   s!"  \"lean\": \"{Lean.versionString}\",\n" ++
   s!"  \"pathAccess\": {rowsJson (pathAccessCases.map PathAccessCase.json)},\n" ++
+  s!"  \"pathIntegrity\": {rowsJson (pathIntegrityCases.map PathIntegrityCase.json)},\n" ++
   s!"  \"checkpoint\": {rowsJson (checkpointCases.map CheckpointCase.json)},\n" ++
-  s!"  \"lineage\": {rowsJson (lineageCases.map LineageCase.json)}\n" ++
+  s!"  \"lineage\": {rowsJson (lineageCases.map LineageCase.json)},\n" ++
+  s!"  \"floorMemo\": {rowsJson (floorMemo.map verifiedNodeJson)},\n" ++
+  s!"  \"citedAncestorRegression\": {rowsJson (citedRegressionCases.map CitedRegressionCase.json)},\n" ++
+  s!"  \"servedAncestorDescent\": {rowsJson (servedDescentCases.map ServedDescentCase.json)},\n" ++
+  s!"  \"documentFloors\": {rowsJson (documentFloorCases.map DocumentFloorCase.json)}\n" ++
   "}\n"
 
 end Tearleads.Access.Vectors

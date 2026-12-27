@@ -22,8 +22,10 @@ tests fit together.
 | `*.lean` in [`formal/lean/Tearleads/Transparency/Proof/`](Tearleads/Transparency/Proof/) | Core F3 proofs and checkpoint-wrapper proofs ([`Proof/Checkpoints.lean`](Tearleads/Transparency/Proof/Checkpoints.lean)) |
 | [`Tearleads/Transparency/Vectors.lean`](Tearleads/Transparency/Vectors.lean) | The cases in [`vectors/transparency.json`](vectors/transparency.json) |
 | [`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean) | [`resolve_container_path_user_access_level`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), [`reconcile_root_membership_and_effective_access`](../../packages/core/crates/tearleads-client/src/repos/container_access.rs), [`recompute_documents_effective_access_for_server_ids`](../../packages/core/crates/tearleads-client/src/repos/container_access_docs.rs), and [`resolveContainerStatePathUserAccessLevel`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) |
+| [`Tearleads/Access/PathIntegrity.lean`](Tearleads/Access/PathIntegrity.lean) | [`assert_container_path_integrity`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), [`require_container_path_user_access`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), [`assertContainerPathIntegrity`](../../packages/crypto/src/keying/containerAccess/containerParentAuthority.ts), and [`requireContainerPathUserAccess`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) |
 | [`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) | [`check_access_manifest_local_checkpoint`](../../packages/core/crates/tearleads-core/src/keying/container/access/checkpoint.rs), [`verifyAccessManifestLocalCheckpoint`](../../packages/crypto/src/keying/access/checkpoints.ts), and [`lineage.rs`](../../packages/core/crates/tearleads-core/src/keying/container/kek/lineage.rs) |
-| [`Tearleads/Access/Vectors.lean`](Tearleads/Access/Vectors.lean) | The cases in [`vectors/access.json`](vectors/access.json) |
+| [`Tearleads/Access/LineageFloor.lean`](Tearleads/Access/LineageFloor.lean) and [`Tearleads/Access/LineageFloorProofs.lean`](Tearleads/Access/LineageFloorProofs.lean) | `#2167` lineage floors and ancestor non-regression in [`cited_paths_floors.rs`](../../packages/core/crates/tearleads-engine/src/sync/cited_paths_floors.rs) and [`projection_citations.rs`](../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_citations.rs) |
+| [`Tearleads/Access/Vectors.lean`](Tearleads/Access/Vectors.lean) and [`Tearleads/Access/VectorsPathLineage.lean`](Tearleads/Access/VectorsPathLineage.lean) | The cases in [`vectors/access.json`](vectors/access.json) |
 | [`Tearleads/Canonical/Ordering.lean`](Tearleads/Canonical/Ordering.lean) | [`utf16_rank`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs) and [`compare_canonical_strings`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs) |
 | [`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) | `.tbu` restore merges in [`anchors.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors.rs), [`anchors_pins.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs), and [`anchors_terminal.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_terminal.rs) |
 | [`Tearleads/Backup/Vectors.lean`](Tearleads/Backup/Vectors.lean) | The cases in [`vectors/backup_anchors.json`](vectors/backup_anchors.json) |
@@ -79,10 +81,12 @@ hash they read "or a collision exists".
 
 ### Access, checkpoint, and lineage algebra (Gate F4 of #2682)
 
-[`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean) and
-[`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean)
+[`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean),
+[`Tearleads/Access/PathIntegrity.lean`](Tearleads/Access/PathIntegrity.lean),
+[`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean),
+and [`Tearleads/Access/LineageFloor.lean`](Tearleads/Access/LineageFloor.lean)
 prove the Gate F4 invariants over arbitrary path lengths, predecessor chains,
-and key-epoch histories:
+verified manifest graphs, and key-epoch histories:
 
 | Theorem | Statement | Module |
 | --- | --- | --- |
@@ -91,16 +95,21 @@ and key-epoch histories:
 | `resolveDocumentAccess_append`, `resolveDocumentAccess_monotone_grant` | Linked-document effective access is additive across server-accepted linked containers and monotone under grant additions | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
 | `resolvePathAccess_monotone_grant` | Adding grants to any container along a path cannot lower effective access | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
 | `ancestor_revoke_removes_access` | Revoking grants on an ancestor prefix removes access unless a descendant re-grants (`ancestor_revoke_no_access_iff`) | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
+| `checkPathIntegrity_{sound,complete,nonRoot_refused,f1_ancestor_advancement}`, `walkPathIntegrity_org_before_contiguity`, `requirePathAccess_*` | Root origin, single-org isolation, acyclicity, parent-ID contiguity, exact refusal precedence (`missing_dependency` / `object_mismatch` / `unauthorized`), and unbounded F1 parent-hash advancement invariance | [`PathIntegrity.lean`](Tearleads/Access/PathIntegrity.lean) |
 | `descends_refl`, `descends_trans`, `descends_antisymm` | Verified checkpoint descendancy (`DescendsFrom`) forms a partial order | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
 | `verifyLocalCheckpoint_accepted_descends` | Every manifest accepted by `verifyLocalCheckpoint` descends from the local checkpoint | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
 | `rollback_always_refused` | Any manifest below the local checkpoint epoch is refused with `rollback` | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
 | `same_epoch_equivocation_refused` | A conflicting hash at the local checkpoint epoch is refused with `equivocation` | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
 | `no_same_epoch_fork` | Distinct indices in an accepted checkpoint chain never share an epoch | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
 | `lineage_non_latest_reuse_refused` | Returning to any previously seen KEK epoch other than the latest is refused with `key_epoch_reuse` | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
+| `descendsFromMemo_{sound,complete}`, `descendsFromWalk_{older,cycle}_false`, `lineage_same_epoch_fork_impossible`, `lineage_floor_chain_transitivity`, `served_ancestor_covers_historical_floor`, `unbounded_f1_honest_ancestor_advancement_accepted`, `document_floor_*` | `#2167` lineage-floor graph walk soundness, completeness, cycle refusal, same-epoch fork impossibility, arbitrary-length chain transitivity, served-ancestor coverage, and unbounded F1 honest ancestor advancement | [`LineageFloorProofs.lean`](Tearleads/Access/LineageFloorProofs.lean) |
 
-Every Gate F4 theorem uses `#guard_msgs` on `#print axioms` and stays strictly
-constructive (at most `[propext, Quot.sound]`, zero `Classical.choice` or
-`sorryAx`).
+Every Gate F4 theorem pins its axioms with `#guard_msgs` on `#print axioms`
+(strictly constructive `[propext, Quot.sound]` across `PathAccess`,
+`PathIntegrity`, `CheckpointLineage`, and all soundness/refusal theorems in
+`LineageFloor`; `descendsFromMemo_complete` and
+`unbounded_f1_honest_ancestor_advancement_accepted` additionally use Lean's
+standard `Classical.choice` via `omega`; zero `sorryAx`).
 
 ### Canonical UTF-16 ordering and backup security-anchor merges
 
@@ -253,19 +262,30 @@ makes both fail at the `honest 5 → 6` case.
 
 `lake exe access-vectors` prints
 [`vectors/access.json`](vectors/access.json), covering path-access resolution
-(all four outcomes: `null`, `read`, `write`, `admin`), local checkpoint
-verification (`ok`, `object_mismatch`, `rollback`, `equivocation`,
-`stale_predecessor`), and KEK lineage epoch-reuse (`ok`, `key_epoch_reuse`):
+(`null`, `read`, `write`, `admin`), path topology and required-access guards
+(`ok`, `missing_dependency`, `object_mismatch`, `unauthorized`), local
+checkpoint verification (`ok`, `object_mismatch`, `rollback`, `equivocation`,
+`stale_predecessor`), KEK lineage epoch-reuse (`ok`, `key_epoch_reuse`), and
+`#2167` lineage floors (`citedAncestorRegression`, `servedAncestorDescent`,
+`documentFloors`):
 
 - [`lean_vectors.rs`](../../packages/core/crates/tearleads-core/src/keying/container/lean_vectors.rs)
-  replays all three sections through the Rust core (`resolve_container_path_user_access_level`,
+  replays `pathAccess`, `pathIntegrity`, `checkpoint`, and `lineage` through
+  the Rust core (`resolve_container_path_user_access_level`,
+  `assert_container_path_integrity`, `require_container_path_user_access`,
   `check_access_manifest_local_checkpoint`, and `kek/lineage.rs`).
 - [`accessLeanVectors.test.ts`](../../packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts)
-  replays all three sections through `@tearleads/crypto`
-  (`resolveContainerStatePathUserAccessLevel`,
+  replays `pathAccess`, `pathIntegrity`, `checkpoint`, and `lineage` through
+  `@tearleads/crypto` (`resolveContainerStatePathUserAccessLevel`,
+  `assertContainerPathIntegrity`, `requireContainerPathUserAccess`,
   `verifyAccessManifestLocalCheckpoint`, and `verifyContainerKekState` with
   `allowHistoricalParentEpoch: true`). It runs in `test:protocol-conformance`
   and the crypto package tests.
+- [`lean_lineage_vectors.rs`](../../packages/core/crates/tearleads-engine/src/sync/mutations/lean_lineage_vectors.rs)
+  replays `citedAncestorRegression` (8 cases), `servedAncestorDescent` (6 cases),
+  and `documentFloors` (5 cases) directly through `tearleads-engine`'s
+  `projection_citations.rs` and `cited_paths_floors.rs` under `cargo test`
+  (Rust only).
 
 `lake exe backup-anchor-vectors` prints
 [`vectors/backup_anchors.json`](vectors/backup_anchors.json), containing 35
@@ -420,8 +440,9 @@ and
   production code on bounded inputs: sizes through 32 leaves plus mutations
   through 16 leaves and 24 checkpoint-wrapper cases (`checkpointConsistency`
   and `checkpointInclusion`) for transparency (Rust and TypeScript), 11
-  path-access, 11 checkpoint, and 7 KEK lineage cases for Gate F4 access
-  algebra (Rust and TypeScript), 35 canonical-ordering and `.tbu` v19 backup
+  path-access, 15 path-integrity, 11 checkpoint, and 7 KEK lineage cases (Rust
+  and TypeScript) plus 19 `#2167` lineage-floor cases (Rust `tearleads-engine`)
+  for Gate F4 access algebra, 35 canonical-ordering and `.tbu` v19 backup
   security-anchor cases (Rust only), 61 sync create-adoption,
   reconciliation-target, and system-slot fold cases (Rust only), and 988 HTTP
   slot and workflow admission cases (Rust only). A production divergence that

@@ -15,10 +15,14 @@ use tearleads_proto::v1 as proto;
 use super::access::{
     AccessManifestCheckpointPath, AccessManifestLink, Cited, check_access_manifest_local_checkpoint,
 };
-use super::grants::{ContainerPath, resolve_container_path_user_access_level};
+use super::grants::{
+    ContainerPath, assert_container_path_integrity, require_container_path_user_access,
+    resolve_container_path_user_access_level,
+};
 use super::kek::check_historical_lineage;
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
+use crate::keying::enums::ContainerAccessLevel;
 use crate::keying::{KeyingRefusalKind, read_artifacts};
 
 const FIXTURE: &str = include_str!("../../../../../../../formal/lean/vectors/access.json");
@@ -83,21 +87,40 @@ impl OwnedLink {
     }
 }
 
+fn section_cases(section: &str) -> Vec<Value> {
+    let fixture: Value = serde_json::from_str(FIXTURE).expect("valid Lean access fixture JSON");
+    let cases = fixture[section]
+        .as_array()
+        .expect("section array in fixture")
+        .clone();
+    assert_ne!(cases.len(), 0, "{section} Lean vectors must not be empty");
+    cases
+}
+
+fn direct_grants_json(grants: &Value) -> Vec<Value> {
+    grants
+        .as_array()
+        .expect("grants array")
+        .iter()
+        .map(|grant| {
+            let reaches = grant["reaches"].as_bool().expect("reaches bool");
+            let level = grant["level"].as_str().expect("level str");
+            json!({
+                "subjectType": "user",
+                "subjectId": if reaches { TARGET_USER } else { OTHER_USER },
+                "accessLevel": level,
+            })
+        })
+        .collect()
+}
+
 #[test]
 fn lean_path_access_vectors_match_rust_resolver() {
-    let fixture: Value = serde_json::from_str(FIXTURE).expect("valid Lean access fixture JSON");
-    let cases = fixture["pathAccess"]
-        .as_array()
-        .expect("pathAccess array in fixture");
-    assert!(
-        !cases.is_empty(),
-        "pathAccess Lean vectors must not be empty"
-    );
-
+    let cases = section_cases("pathAccess");
     let mut seen_outcomes = BTreeSet::new();
     let user_artifact = artifact(&json!(TARGET_USER));
 
-    for case in cases {
+    for case in &cases {
         let label = case["label"].as_str().expect("case label");
         let path_nodes = case["path"].as_array().expect("case path");
         let expected = case["expect"].as_str();
@@ -110,20 +133,7 @@ fn lean_path_access_vectors_match_rust_resolver() {
         for (depth, grants) in path_nodes.iter().enumerate() {
             let container_id = format!("container-{depth}");
             let manifest_hash = lean_hash(u64::try_from(depth + 1).unwrap());
-            let direct_grants: Vec<Value> = grants
-                .as_array()
-                .expect("grants array")
-                .iter()
-                .map(|grant| {
-                    let reaches = grant["reaches"].as_bool().expect("reaches bool");
-                    let level = grant["level"].as_str().expect("level str");
-                    json!({
-                        "subjectType": "user",
-                        "subjectId": if reaches { TARGET_USER } else { OTHER_USER },
-                        "accessLevel": level,
-                    })
-                })
-                .collect();
+            let direct_grants = direct_grants_json(grants);
 
             // `ContainerPathEntry::level` is omitted (`undefined`) so `ContainerPath::read`
             // evaluates `directGrants`.
@@ -185,18 +195,10 @@ fn lean_path_access_vectors_match_rust_resolver() {
 
 #[test]
 fn lean_checkpoint_vectors_match_rust_verifier() {
-    let fixture: Value = serde_json::from_str(FIXTURE).expect("valid Lean access fixture JSON");
-    let cases = fixture["checkpoint"]
-        .as_array()
-        .expect("checkpoint array in fixture");
-    assert!(
-        !cases.is_empty(),
-        "checkpoint Lean vectors must not be empty"
-    );
-
+    let cases = section_cases("checkpoint");
     let mut seen_outcomes = BTreeSet::new();
 
-    for case in cases {
+    for case in &cases {
         let label = case["label"].as_str().expect("case label");
         let expected = case["expect"].as_str().expect("expect str");
         seen_outcomes.insert(expected.to_owned());
@@ -255,15 +257,10 @@ fn lean_checkpoint_vectors_match_rust_verifier() {
 
 #[test]
 fn lean_lineage_vectors_match_rust_kek_lineage_verifier() {
-    let fixture: Value = serde_json::from_str(FIXTURE).expect("valid Lean access fixture JSON");
-    let cases = fixture["lineage"]
-        .as_array()
-        .expect("lineage array in fixture");
-    assert!(!cases.is_empty(), "lineage Lean vectors must not be empty");
-
+    let cases = section_cases("lineage");
     let mut seen_outcomes = BTreeSet::new();
 
-    for case in cases {
+    for case in &cases {
         let label = case["label"].as_str().expect("case label");
         let expected = case["expect"].as_str().expect("expect str");
         seen_outcomes.insert(expected.to_owned());
@@ -359,5 +356,98 @@ fn lean_lineage_vectors_match_rust_kek_lineage_verifier() {
     assert_eq!(
         seen_outcomes,
         BTreeSet::from(["ok".to_owned(), "key_epoch_reuse".to_owned()])
+    );
+}
+
+fn path_integrity_entry(node: &Value) -> Value {
+    let parent_id = node["parentContainerId"]
+        .as_u64()
+        .map(|id| format!("container-{id}"));
+    let parent_hash = node["parentManifestHash"].as_u64().map(lean_hash);
+    json!({
+        "manifestHash": lean_hash(node["manifestHash"].as_u64().expect("manifestHash")),
+        "state": {
+            "containerId": format!("container-{}", node["containerId"].as_u64().expect("containerId")),
+            "organizationId": format!("org-{}", node["orgId"].as_u64().expect("orgId")),
+            "parentContainerId": parent_id,
+            "parentManifestHash": parent_hash,
+            "systemSlot": null,
+            "directGrants": direct_grants_json(&node["grants"]),
+        },
+        "principals": [],
+    })
+}
+
+#[test]
+fn lean_path_integrity_vectors_match_rust_guards() {
+    let cases = section_cases("pathIntegrity");
+    let mut seen_integrity = BTreeSet::new();
+    let mut seen_require = BTreeSet::new();
+    let user_artifact = artifact(&json!(TARGET_USER));
+
+    for case in &cases {
+        let label = case["label"].as_str().expect("case label");
+        let expected_integrity = case["expectIntegrity"].as_str().expect("expectIntegrity");
+        let expected_require = case["expectRequire"].as_str().expect("expectRequire");
+        let minimum = ContainerAccessLevel::parse(case["minimum"].as_str().expect("minimum"))
+            .expect("valid access level");
+        seen_integrity.insert(expected_integrity.to_owned());
+        seen_require.insert(expected_require.to_owned());
+
+        let entries: Vec<Value> = case["path"]
+            .as_array()
+            .expect("path array")
+            .iter()
+            .map(path_integrity_entry)
+            .collect();
+
+        let path_artifact = artifact(&Value::Array(entries));
+        let (integrity_code, require_code) = read_artifacts(
+            [
+                (Some(&path_artifact), "path"),
+                (Some(&user_artifact), "userId"),
+            ],
+            |[path_value, user_value]| {
+                let path = ContainerPath::read(path_value)?;
+                let integrity = assert_container_path_integrity(path.entries(), "lean");
+                let required = require_container_path_user_access(
+                    path.entries(),
+                    "lean",
+                    minimum,
+                    user_value,
+                    None,
+                );
+                Ok((outcome_code(&integrity), outcome_code(&required)))
+            },
+        )
+        .expect("artifact decode")
+        .expect("path read");
+
+        assert_eq!(
+            integrity_code, expected_integrity,
+            "pathIntegrity `{label}` integrity outcome diverged from Lean model"
+        );
+        assert_eq!(
+            require_code, expected_require,
+            "pathIntegrity `{label}` require outcome diverged from Lean model"
+        );
+    }
+
+    assert_eq!(
+        seen_integrity,
+        BTreeSet::from([
+            "ok".to_owned(),
+            "missing_dependency".to_owned(),
+            "object_mismatch".to_owned(),
+        ])
+    );
+    assert_eq!(
+        seen_require,
+        BTreeSet::from([
+            "ok".to_owned(),
+            "missing_dependency".to_owned(),
+            "object_mismatch".to_owned(),
+            "unauthorized".to_owned(),
+        ])
     );
 }
