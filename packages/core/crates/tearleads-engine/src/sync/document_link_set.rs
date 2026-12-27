@@ -338,6 +338,9 @@ where
             Err(conflict) if conflict.is_http_status(409) => {
                 attempts.start_over(ports.exec, conflict)?;
             }
+            Err(bad_req) if doc_from_cache && bad_req.is_http_status(400) => {
+                attempts.read_again(ports.exec);
+            }
             done => return done,
         }
     }

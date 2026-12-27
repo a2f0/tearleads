@@ -23,7 +23,8 @@ use super::step_doc::{
 };
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_pull_dek::key_pin::{
-    audit_pinned_content_key_rewind, cached_projection_lags_pin, record_content_key_rewind_incident,
+    audit_pinned_content_key_rewind, cached_projection_lags_pin, read_bundle_commitment,
+    record_content_key_rewind_incident,
 };
 use super::step_doc_purge::is_authoritative_doc_not_found;
 use super::step_doc_push::RewindAuditState;
@@ -201,6 +202,23 @@ impl DocumentSyncStepMachine {
                             return Err(SyncError::Protocol(format!(
                                 "server refused contentKeyEpoch {old_epoch} as ahead without reporting an older epoch"
                             )));
+                        }
+                    }
+                    ProjectionRefreshKind::CommitmentMismatch {
+                        old_epoch,
+                        old_commitment,
+                        original_error,
+                    } => {
+                        let fresh_epoch = read_bundle_epoch(&refreshed)?;
+                        let fresh_comm = refreshed
+                            .get("contentKeyBundle")
+                            .and_then(read_bundle_commitment)
+                            .unwrap_or("");
+                        if fresh_epoch != old_epoch || fresh_comm != old_commitment {
+                            self.doc_projection = Some(refreshed);
+                            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+                        } else {
+                            return Err(*original_error);
                         }
                     }
                     ProjectionRefreshKind::ConflictThenPull => {

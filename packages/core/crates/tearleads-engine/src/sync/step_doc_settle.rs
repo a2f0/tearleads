@@ -234,6 +234,32 @@ impl DocumentSyncStepMachine {
     }
 
     #[inline(never)]
+    fn maybe_refresh_on_uncoded_400<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        meta: &PendingPushMeta,
+        settled: Result<DocumentPushOutcome, SyncError>,
+    ) -> Result<Option<DocumentPushOutcome>, SyncError> {
+        match settled {
+            Err(SyncError::HttpStatus(http))
+                if http.status == 400
+                    && http.code.is_none()
+                    && meta.healed.is_none()
+                    && self.budget.commitment_refresh_retries == 0 =>
+            {
+                deps.exec.remove_verified_doc_projection(&self.document_id);
+                self.budget.commitment_refresh_retries = 1;
+                self.enter_refresh(ProjectionRefreshKind::CommitmentMismatch {
+                    old_epoch: meta.base_projection_epoch,
+                    old_commitment: meta.base_projection_commitment.clone(),
+                    original_error: Box::new(SyncError::HttpStatus(http)),
+                });
+                Ok(None)
+            }
+            other => self.unless_refused(other),
+        }
+    }
+
     pub(super) fn handle_push_response<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -249,7 +275,7 @@ impl DocumentSyncStepMachine {
             &meta,
             raw,
         );
-        let Some(outcome) = self.unless_refused(settled)? else {
+        let Some(outcome) = self.maybe_refresh_on_uncoded_400(deps, &meta, settled)? else {
             return Ok(());
         };
         if let Some(ref healed) = meta.healed

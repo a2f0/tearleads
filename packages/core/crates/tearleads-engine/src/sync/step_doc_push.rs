@@ -26,6 +26,7 @@ use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::step_doc::{DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState};
+use super::step_doc_pull_dek::key_pin::read_bundle_commitment;
 use super::step_doc_pull_dek::unwrap_current_projection_dek;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 
@@ -59,6 +60,13 @@ impl RewindAuditState {
             recorded: Some((pinned_epoch, server_epoch)),
         };
     }
+
+    pub(super) const fn has_recorded_rewind(&self) -> bool {
+        matches!(
+            *self,
+            Self::Idle { recorded: Some(_) } | Self::PendingLiveAudit { recorded: Some(_) }
+        )
+    }
 }
 
 #[derive(Default, Debug)]
@@ -66,6 +74,7 @@ pub(super) struct PushLoopBudget {
     pub(super) rekey_passes: u32,
     pub(super) stale_retries: u32,
     pub(super) epoch_ahead_retried: bool,
+    pub(super) commitment_refresh_retries: u32,
     pub(super) rewind_audit: RewindAuditState,
     pub(super) rebase_retries: u32,
     pub(super) conflict_retries: u32,
@@ -77,6 +86,7 @@ pub(super) struct PushLoopBudget {
 pub(super) struct PendingPushMeta {
     pub(super) push_frontier: DocumentPullFrontier,
     pub(super) base_projection_epoch: u32,
+    pub(super) base_projection_commitment: String,
     pub(super) sent_cursor: Option<String>,
     pub(super) sent_meta: Vec<SentUpdateMeta>,
     pub(super) sent_start_vvs: Vec<String>,
@@ -256,6 +266,11 @@ fn encrypt_and_build_push_request<P: StepPorts>(
     let stale = StaleDocumentFolders::of(deps.storage, proj, deps.exec.group_policies())?;
     assert_linked_folder_keys_current(proj, stale)?;
     let base_projection_epoch = read_bundle_epoch(proj)?;
+    let base_projection_commitment = proj
+        .get("contentKeyBundle")
+        .and_then(read_bundle_commitment)
+        .unwrap_or("")
+        .to_owned();
     let doc_org_id = extract_doc_org_id(proj)?;
     let auth_refs = build_authorizing_path_refs(proj)?;
     let dep_hashes = collect_authorizing_manifest_hashes(proj)?;
@@ -306,6 +321,7 @@ fn encrypt_and_build_push_request<P: StepPorts>(
     let meta = PendingPushMeta {
         push_frontier,
         base_projection_epoch,
+        base_projection_commitment,
         sent_cursor,
         sent_meta,
         sent_start_vvs,

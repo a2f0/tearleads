@@ -336,6 +336,16 @@ impl WasmSyncRuntime {
     ) {
         self.note_held_writes(HeldWrites::of_document(doc_op));
         let mut storage = HostStoragePort::new(host);
+        if doc_op.machine.recorded_content_key_rewind()
+            && !matches!(
+                doc_op.machine.pass_outcome(),
+                DocumentSyncPassOutcome::DeletionChecked(_)
+            )
+        {
+            effects.push(HostEffect::InvalidateSlices {
+                slice_keys: vec!["system-monitor".to_owned()],
+            });
+        }
         match doc_op.machine.pass_outcome() {
             DocumentSyncPassOutcome::TerminallyPurged => {}
             DocumentSyncPassOutcome::DeletionChecked(outcome) => {

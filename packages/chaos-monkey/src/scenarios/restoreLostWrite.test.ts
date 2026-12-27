@@ -266,6 +266,81 @@ test("a peer that already pulled a restore-dropped epoch-2 edit refreshes to the
   expect(incidentCodes(aliceSecond)).toEqual([]);
 }, 120_000);
 
+// An offline peer that already cached the restore-dropped epoch-2 projection
+// and queues a text edit before any pull hits a 400 commitment mismatch once
+// it reconnects after the writer re-healed `1 -> 2'`. Evicting its cached
+// projection, verifying the fresh writer-signed `2'` bundle, and retrying once
+// lets the offline edit land and converge with zero incidents on the peer.
+test("an offline peer with a cached dropped epoch-2 projection recovers a queued edit after writer re-heal", async () => {
+  const currentWorld = await World.create();
+  world = currentWorld;
+  const peerState: {
+    device: Awaited<ReturnType<typeof currentWorld.newDevice>> | null;
+    store: Awaited<ReturnType<typeof readDocument>>;
+  } = { device: null, store: null };
+  const { alice, document, aliceDevice } = await setupRestoredDekRotation(
+    currentWorld,
+    {
+      beforeSnapshot: async (s) => {
+        const peer = await currentWorld.newDevice(s.alice);
+        expect(await readText(peer, currentWorld.documentRef(s.document))).toBe(
+          "seed\n",
+        );
+        peerState.device = peer;
+      },
+      beforeRestore: async (s) => {
+        if (!peerState.device) throw new Error("Expected peer device");
+        const store = await readDocument(
+          peerState.device,
+          currentWorld.documentRef(s.document),
+        );
+        if (!store) throw peerState.device.failure("cannot open peer document");
+        expect(store.getSnapshot().text).toBe("seed\nrekeyed lost\n");
+        peerState.store = store;
+        // Go offline BEFORE restore & re-heal so the peer keeps its cached
+        // dropped epoch-2 projection and misses all realtime invalidations.
+        peerState.device.setOnline(false);
+      },
+    },
+  );
+  if (!peerState.device || !peerState.store) {
+    throw new Error("Expected offline peer store");
+  }
+  const aliceSecond = peerState.device;
+  const peerStore = peerState.store;
+
+  // Writer re-heals epoch 1 -> 2' with a fresh random DEK while peer is offline.
+  await currentWorld.editDocument(
+    alice,
+    document,
+    "seed\nrekeyed lost\nafter restore\n",
+  );
+
+  // Offline peer edits directly against its cached epoch-2 projection before
+  // any pull, then reconnects.
+  await peerStore.setText("seed\nrekeyed lost\noffline peer edit\n");
+  aliceSecond.setOnline(true);
+  await aliceSecond.idle();
+  await aliceDevice.idle();
+
+  const freshAlice = await currentWorld.newDevice(alice);
+  const merged = await readText(freshAlice, currentWorld.documentRef(document));
+  expect(merged).toContain("rekeyed lost");
+  expect(merged).toContain("after restore");
+  expect(merged).toContain("offline peer edit");
+  expect(await readText(aliceDevice, currentWorld.documentRef(document))).toBe(
+    merged,
+  );
+  expect(await readText(aliceSecond, currentWorld.documentRef(document))).toBe(
+    merged,
+  );
+  expect(incidentCodes(aliceSecond)).toEqual([]);
+  expect(incidentCodes(aliceDevice)).toEqual([
+    "rollback document.content_key_rewind",
+  ]);
+  expect(incidentCodes(freshAlice)).toEqual([]);
+}, 120_000);
+
 // When a post-restore stale-heal push commits `1 -> 2'` on the server but the
 // HTTP response is lost before local settlement, the restarted writer accepts
 // its writer-signed epoch-2 replacement bundle on retry and converges cleanly.

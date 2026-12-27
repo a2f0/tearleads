@@ -54,10 +54,17 @@ pub(super) enum PullFinishAction {
     ReplaceDamagedName(Box<SyncError>),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(super) enum ProjectionRefreshKind {
     StateStale,
-    EpochAhead { old_epoch: u32 },
+    EpochAhead {
+        old_epoch: u32,
+    },
+    CommitmentMismatch {
+        old_epoch: u32,
+        old_commitment: String,
+        original_error: Box<SyncError>,
+    },
     ConflictThenPull,
     After409DescendantRepair,
 }
@@ -165,6 +172,12 @@ impl DocumentSyncStepMachine {
             budget: PushLoopBudget::default(),
             phase: DocSyncPhase::Init,
         }
+    }
+
+    /// Returns `true` when this pass recorded a `document.content_key_rewind` incident.
+    #[must_use]
+    pub const fn recorded_content_key_rewind(&self) -> bool {
+        self.budget.rewind_audit.has_recorded_rewind()
     }
 
     /// Returns `true` when this pass completed a pull drain (even if it ended

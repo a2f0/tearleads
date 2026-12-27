@@ -61,7 +61,9 @@ impl WasmSyncRuntime {
                 } else if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND {
                     effects.push(live_sync_invalidation_effect());
                 }
-                if doc_op.machine.checked_doubtful_deletion() {
+                if doc_op.machine.checked_doubtful_deletion()
+                    || doc_op.machine.recorded_content_key_rewind()
+                {
                     effects.push(HostEffect::InvalidateSlices {
                         slice_keys: vec!["system-monitor".to_owned()],
                     });

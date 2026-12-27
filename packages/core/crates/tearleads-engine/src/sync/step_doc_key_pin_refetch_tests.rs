@@ -344,10 +344,89 @@ fn live_epoch2_then_state_stale_refetch_epoch1_audits_rewind() {
 
     // Another live refetch of the same rewound epoch in the same pass must not
     // double-count the incident.
+    assert!(machine.recorded_content_key_rewind());
     machine.doc_projection = Some(doc_projection_with_bundle(&bundle_json(1, "1")));
     with_step_deps(&mut exec, &mut db, |deps| {
         machine.budget.rewind_audit.note_live_projection();
         machine.audit_pending_live_rewind(deps).unwrap();
     });
     assert_single_rewind_incident(&mut db);
+}
+
+#[test]
+fn commitment_mismatch_refresh_retries_on_change_and_surfaces_original_400_if_unchanged() {
+    let (mut exec, _epoch2, epoch1_batch) = signed_epoch1_doc_fixture();
+    let dir = TempTestDir::new("key-pin-comm-mismatch");
+    let mut db = open_chacha_db(&dir, "pin.db", 0x56);
+    seed_ref_doc(&mut db, &bundle_json(2, "a"));
+
+    let orig_400 = || {
+        SyncError::http_status(
+            400,
+            None,
+            "Document update envelope does not commit to its epoch's content key".to_owned(),
+            None,
+            None,
+        )
+    };
+
+    // Case 1: refreshed live projection differs from what was pushed -> retries Fresh.
+    let mut m1 = DocumentSyncStepMachine::new("documents", "loc-1", REF_DOC_ID);
+    with_step_deps(&mut exec, &mut db, |deps| {
+        let kind = ProjectionRefreshKind::CommitmentMismatch {
+            old_epoch: 2,
+            old_commitment: "a".repeat(64),
+            original_error: Box::new(orig_400()),
+        };
+        let sub = Box::new(FetchVerifiedProjectionStep::document(REF_DOC_ID));
+        assert!(
+            m1.step_refresh_projection(deps, kind, sub, None)
+                .unwrap()
+                .is_some()
+        );
+        let DocSyncPhase::RefreshProjection { kind, sub } =
+            std::mem::replace(&mut m1.phase, DocSyncPhase::Done)
+        else {
+            panic!("expected RefreshProjection");
+        };
+        assert!(
+            m1.step_refresh_projection(deps, kind, sub, Some(Ok(json_ok_http(&epoch1_batch))))
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            m1.phase,
+            DocSyncPhase::StartPass(PassEntry::Fresh)
+        ));
+    });
+
+    // Case 2: refreshed live projection has the exact same `(epoch, commitment)` ->
+    // returns the original 400 without retrying.
+    let mut m2 = DocumentSyncStepMachine::new("documents", "loc-1", REF_DOC_ID);
+    let epoch1_comm =
+        read_bundle_commitment(&m1.doc_projection.as_ref().unwrap()["contentKeyBundle"])
+            .unwrap()
+            .to_owned();
+    with_step_deps(&mut exec, &mut db, |deps| {
+        let kind = ProjectionRefreshKind::CommitmentMismatch {
+            old_epoch: 1,
+            old_commitment: epoch1_comm,
+            original_error: Box::new(orig_400()),
+        };
+        let sub = Box::new(FetchVerifiedProjectionStep::document(REF_DOC_ID));
+        assert!(
+            m2.step_refresh_projection(deps, kind, sub, None)
+                .unwrap()
+                .is_some()
+        );
+        let DocSyncPhase::RefreshProjection { kind, sub } =
+            std::mem::replace(&mut m2.phase, DocSyncPhase::Done)
+        else {
+            panic!("expected RefreshProjection");
+        };
+        let err = m2
+            .step_refresh_projection(deps, kind, sub, Some(Ok(json_ok_http(&epoch1_batch))))
+            .unwrap_err();
+        assert!(matches!(err, SyncError::HttpStatus(ref h) if h.status == 400));
+    });
 }
