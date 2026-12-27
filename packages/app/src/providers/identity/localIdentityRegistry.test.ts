@@ -170,3 +170,41 @@ test("local identity registry refuses to save mismatched keys or phrases", async
   expect(memoryStorage?.values.has("identities")).toBe(false);
   expect((await repository.load()).identities).toEqual([]);
 });
+
+test("remove and upsert reject instead of erasing saved identities when the keyring session is locked or unavailable", async () => {
+  const { keyring, memoryStorage, repository } = createTestIdentityRepository({
+    namespace: "registry-locked-write-test",
+  });
+  const { identityA, identityB } = await createRootPair();
+  const identityC = await createRootKeyPackage("2026-01-03T00:00:00.000Z");
+
+  await repository.upsert(identityA);
+  await repository.upsert(identityB);
+  const savedEnvelope = memoryStorage?.values.get("identities");
+  expect(savedEnvelope).toBeTruthy();
+
+  const originalLoadSession = keyring.loadSession.bind(keyring);
+  keyring.loadSession = async () => null;
+  try {
+    await expect(
+      repository.remove(identityA.signingFingerprint),
+    ).rejects.toThrow("locked or unavailable");
+    expect(memoryStorage?.values.get("identities")).toBe(savedEnvelope);
+
+    await expect(repository.upsert(identityC)).rejects.toThrow(
+      "locked or unavailable",
+    );
+    expect(memoryStorage?.values.get("identities")).toBe(savedEnvelope);
+
+    await expect(
+      repository.setActive(identityA.signingFingerprint),
+    ).rejects.toThrow("locked or unavailable");
+  } finally {
+    keyring.loadSession = originalLoadSession;
+  }
+
+  const loaded = await repository.load();
+  expect(
+    loaded.identities.map((identity) => identity.signingFingerprint),
+  ).toEqual([identityA.signingFingerprint, identityB.signingFingerprint]);
+});

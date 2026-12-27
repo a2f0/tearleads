@@ -277,7 +277,7 @@ export class LocalIdentityRepository {
     signingFingerprint: string,
   ): Promise<readonly LocalIdentitySummary[]> {
     return this.enqueue(async () => {
-      const registry = await this.readRegistry();
+      const registry = await this.readRegistry("write");
       if (
         !registry.identities.some(
           (identity) => identity.signingFingerprint === signingFingerprint,
@@ -299,7 +299,7 @@ export class LocalIdentityRepository {
   ): Promise<readonly LocalIdentitySummary[]> {
     return this.enqueue(async () => {
       const verified = await this.options.identityKeys.checkPackage(keyPackage);
-      const registry = await this.readRegistry();
+      const registry = await this.readRegistry("write");
       const existingIndex = registry.identities.findIndex(
         (identity) =>
           identity.signingFingerprint === verified.signingFingerprint,
@@ -331,7 +331,7 @@ export class LocalIdentityRepository {
 
   remove(signingFingerprint: string): Promise<readonly LocalIdentitySummary[]> {
     return this.enqueue(async () => {
-      const registry = await this.readRegistry();
+      const registry = await this.readRegistry("write");
       const identities = registry.identities.filter(
         (identity) => identity.signingFingerprint !== signingFingerprint,
       );
@@ -363,7 +363,9 @@ export class LocalIdentityRepository {
     return result;
   }
 
-  private async readRegistry(): Promise<LocalIdentityRegistry> {
+  private async readRegistry(
+    mode: "read" | "write" = "read",
+  ): Promise<LocalIdentityRegistry> {
     const serializedEnvelope = this.options.storage.getItem(
       this.options.storageKey,
     );
@@ -373,6 +375,11 @@ export class LocalIdentityRepository {
 
     const session = await this.options.keyring.loadSession(this.options.scope);
     if (!session) {
+      if (mode === "write") {
+        throw new Error(
+          "Local identity registry is locked or unavailable; cannot modify saved identities.",
+        );
+      }
       return EMPTY_REGISTRY;
     }
     try {

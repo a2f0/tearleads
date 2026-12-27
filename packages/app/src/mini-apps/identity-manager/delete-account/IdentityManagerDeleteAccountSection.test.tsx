@@ -3,18 +3,26 @@ import { TwoFactorLoginError } from "@tearleads/client-sdk";
 import { AccountDeletionRequestError } from "@tearleads/client-sdk/engine-workflows";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { createDeferred } from "../../../../test/helpers/deferred";
 import {
   BASE_ACCOUNT_DELETION_STATUS,
+  BASE_DELETE_ACCOUNT_RESULT,
   openAndSubmitAccountDeletion,
   renderDeleteAccountHarness,
+  renderToggleableDeleteAccountRuntime,
   stubNativeManagementUrl,
 } from "../../../../test/helpers/deleteAccountTestHarness";
-import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identityManagerTestRuntime";
+import { createFakeIndexedDb } from "../../../../test/helpers/fakeIndexedDb";
+import {
+  cleanupIdentityManagerTestEnvironment,
+  seedAuthenticatedIdentity,
+} from "../../../../test/helpers/identityManagerTestRuntime";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import type { OpenSubscriptionManagementFn } from "../../../host/AppHostConfig";
 import { SignInDatabaseUnavailableError } from "../../../providers/crypto/CryptoSessionProvider";
 import * as MiniAppBus from "../../shared/bus/bus";
+import { getOrCreateDeleteAccountStore } from "./deleteAccountErrors";
 
 afterEach(async () => {
   await cleanupIdentityManagerTestEnvironment();
@@ -282,5 +290,160 @@ test("Leaving Delete Account and returning refetches fresh preflight status", as
     });
   } finally {
     restore();
+  }
+});
+
+test("Closing and reopening Identity Manager clears ready state, checkbox, and dialog while refetching status", async () => {
+  let statusCalls = 0;
+  const { restore, tearleads, view } =
+    await renderToggleableDeleteAccountRuntime({
+      workflows: {
+        getAccountDeletionStatus: async () => {
+          statusCalls += 1;
+          return {
+            ...BASE_ACCOUNT_DELETION_STATUS,
+            personalBilling: {
+              canCancelDirectly: false,
+              currentPeriodEndsAt: "2027-02-01T00:00:00.000Z",
+              hasActiveNativeSubscription: true,
+              status: "active",
+              subscriptionSource: "native",
+            },
+          };
+        },
+      },
+    });
+  const restoreManagementUrl = stubNativeManagementUrl(tearleads);
+
+  try {
+    await seedAuthenticatedIdentity(tearleads);
+    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+    const checkbox = (await view.findByRole("checkbox", {
+      name: /I understand I must cancel my App Store or Google Play subscription separately/u,
+    })) as HTMLInputElement;
+    fireEvent.click(checkbox);
+    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+    expect(view.getByRole("dialog")).toBeTruthy();
+
+    fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
+    expect(view.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
+    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+    await waitFor(() => expect(statusCalls).toBeGreaterThanOrEqual(2));
+    const reopenedCheckbox = (await view.findByRole("checkbox", {
+      name: /I understand I must cancel my App Store or Google Play subscription separately/u,
+    })) as HTMLInputElement;
+    expect(reopenedCheckbox.checked).toBe(false);
+    expect(view.queryByRole("dialog")).toBeNull();
+  } finally {
+    restoreManagementUrl();
+    restore();
+  }
+});
+
+test("Locking the keyring mid-delete while Identity Manager unmounts preserves other identities and skips clearNativeCache on retry", async () => {
+  const originalIndexedDB = globalThis.indexedDB;
+  const hadIndexedDB = "indexedDB" in globalThis;
+  Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
+
+  let clearNativeCacheCalls = 0;
+  const deleteGate = createDeferred<typeof BASE_DELETE_ACCOUNT_RESULT>();
+  const { identityRef, lockRef, restore, tearleads, view } =
+    await renderToggleableDeleteAccountRuntime({
+      browserManagedKeyring: true,
+      clearNativeCache: async () => {
+        clearNativeCacheCalls += 1;
+      },
+      localIdentityNamespace: "delete-account-mid-lock-test",
+      workflows: {
+        deleteAccount: async (sdk) => {
+          const result = await deleteGate.promise;
+          sdk.session.setContext({ authToken: null, isAuthenticated: false });
+          return result;
+        },
+        getAccountDeletionStatus: async () => BASE_ACCOUNT_DELETION_STATUS,
+      },
+    });
+
+  try {
+    await act(async () => {
+      expect(await identityRef.current?.generateKey()).toBe(true);
+    });
+    const fingerprintB = tearleads.identity.signingFingerprint;
+    if (!fingerprintB) throw new Error("Expected fingerprintB.");
+    await act(async () => {
+      expect(await identityRef.current?.createIdentity()).toBe(true);
+    });
+    expect(tearleads.identity.signingFingerprint).not.toBe(fingerprintB);
+    await waitFor(() => {
+      expect(identityRef.current?.localIdentities).toHaveLength(2);
+    });
+
+    await act(async () => {
+      expect(await lockRef.current?.setPinCode("824913")).toBe(true);
+    });
+    act(() => {
+      tearleads.session.setContext({
+        authToken: "test-auth-token",
+        containerId: "container-1",
+        isAuthenticated: true,
+        organizationId: "org-personal-1",
+        userId: "user-1",
+      });
+    });
+
+    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+    await openAndSubmitAccountDeletion(view);
+
+    // Simulate locking the pane and unmounting Identity Manager behind the
+    // unlock gate while DELETE /auth/account is still in flight.
+    act(() => {
+      expect(lockRef.current?.lock()).toBe(true);
+    });
+    fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
+    await waitFor(() => {
+      expect(lockRef.current?.isLocked).toBe(true);
+    });
+
+    deleteGate.resolve(BASE_DELETE_ACCOUNT_RESULT);
+    await waitFor(() => {
+      expect(getOrCreateDeleteAccountStore(tearleads).snapshot.status).toBe(
+        "local-cleanup-failed",
+      );
+    });
+    expect(clearNativeCacheCalls).toBe(0);
+
+    await act(async () => {
+      expect(await lockRef.current?.unlock("824913")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(identityRef.current?.localIdentityRestoreSettled).toBe(true);
+      expect(identityRef.current?.localIdentities).toHaveLength(2);
+    });
+
+    fireEvent.click(view.getByRole("button", { name: "Toggle Manager" }));
+    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+    expect(
+      await view.findByText("Account deleted — finish local cleanup"),
+    ).toBeTruthy();
+
+    fireEvent.click(view.getByRole("button", { name: "Retry local cleanup" }));
+    await waitFor(() => {
+      expect(view.getByText("Account permanently deleted")).toBeTruthy();
+    });
+    expect(clearNativeCacheCalls).toBe(0);
+    expect(view.queryByRole("button", { name: "Start fresh" })).toBeNull();
+    expect(
+      identityRef.current?.localIdentities.map((i) => i.signingFingerprint),
+    ).toEqual([fingerprintB]);
+  } finally {
+    deleteGate.resolve(BASE_DELETE_ACCOUNT_RESULT);
+    restore();
+    if (hadIndexedDB) {
+      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
+    } else {
+      Reflect.deleteProperty(globalThis, "indexedDB");
+    }
   }
 });

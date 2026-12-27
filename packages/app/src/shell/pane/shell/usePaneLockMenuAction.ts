@@ -1,15 +1,19 @@
 import { useCallback } from "react";
 
 import { useDatabase } from "../../../providers/db/DatabaseProvider";
+import { useAccountDeletionLocked } from "../../../providers/identity/accountDeletionLock";
 import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 
 export function usePaneLockMenuAction(onClose: () => void) {
   const { clearWorker } = useDatabase();
+  const accountDeletionLocked = useAccountDeletionLocked();
   const localKeyringLock = useLocalKeyringLock();
   const tearleads = useTearleads();
   const canLockPane =
-    localKeyringLock.pinCodeEnabled && !localKeyringLock.isLocked;
+    localKeyringLock.pinCodeEnabled &&
+    !localKeyringLock.isLocked &&
+    !accountDeletionLocked;
 
   const lockPane = useCallback(async () => {
     if (!canLockPane || !localKeyringLock.lock()) {

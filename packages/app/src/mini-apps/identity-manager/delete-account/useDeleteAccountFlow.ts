@@ -29,6 +29,23 @@ import {
   shouldLoadDeleteAccountStatus,
 } from "./deleteAccountMachine";
 
+const LOCAL_CLEANUP_FALLBACK_ERROR =
+  "Your account was permanently deleted on the server, but local data cleanup on this device did not finish. Retry local cleanup to remove remaining keys and files.";
+
+function isConfirmedLastIdentity(
+  wipedFingerprint: string,
+  activeFingerprint: string | null,
+  identities: readonly LocalIdentitySummary[],
+  settledAndUnlocked: boolean,
+): boolean {
+  if (!settledAndUnlocked) return false;
+  if (activeFingerprint !== null && activeFingerprint !== wipedFingerprint)
+    return false;
+  return !identities.some(
+    (item) => item.signingFingerprint !== wipedFingerprint,
+  );
+}
+
 function useLocalWipeExecutor(input: {
   readonly clearSessions: () => void;
   readonly store: DeleteAccountStore;
@@ -57,31 +74,30 @@ function useLocalWipeExecutor(input: {
       readonly signingFingerprint: string;
     }) => {
       const bgController = hostConfig?.backgroundSyncController;
-      const canConfirmLastIdentity = (
-        remainingFromPersistence: readonly LocalIdentitySummary[] | null,
-      ) => {
-        const reg = liveRegistryRef.current;
-        if (!reg.restoreSettled || reg.keyringLocked) return false;
-        const activeFp = tearleads.identity.signingFingerprint;
-        if (activeFp !== null && activeFp !== wipe.signingFingerprint) {
-          return false;
-        }
-        const identities = remainingFromPersistence ?? reg.identities;
-        return !identities.some(
-          (item) => item.signingFingerprint !== wipe.signingFingerprint,
-        );
-      };
+      const isKeyringLocked = () =>
+        localKeyringLock.isLockedNow?.() ??
+        liveRegistryRef.current.keyringLocked;
       try {
         const { warnings, wasLastIdentity } = await runLocalAccountWipe({
-          canConfirmLastIdentity,
+          canConfirmLastIdentity: (remainingFromPersistence) =>
+            isConfirmedLastIdentity(
+              wipe.signingFingerprint,
+              tearleads.identity.signingFingerprint,
+              remainingFromPersistence ?? liveRegistryRef.current.identities,
+              liveRegistryRef.current.restoreSettled && !isKeyringLocked(),
+            ),
           clearBackgroundSyncProfile: bgController
             ? () => bgController.clearProfile()
             : undefined,
           clearNativeCache: hostConfig?.clearNativeCache,
           clearSessions,
           destroyKey: identity.destroyKey,
+          isKeyringLocked,
           logError,
           purchases,
+          requirePersistenceRemovalForLastIdentity: Boolean(
+            hostConfig?.localIdentityNamespace,
+          ),
           signingFingerprint: wipe.signingFingerprint,
         });
         log("Account deleted and local data wiped");
@@ -96,7 +112,7 @@ function useLocalWipeExecutor(input: {
         const message =
           error instanceof Error && error.message.length > 0
             ? error.message
-            : "Your account was permanently deleted on the server, but local data cleanup on this device did not finish. Retry local cleanup to remove remaining keys and files.";
+            : LOCAL_CLEANUP_FALLBACK_ERROR;
         store.dispatch({
           message,
           requestId: wipe.requestId,
@@ -108,6 +124,7 @@ function useLocalWipeExecutor(input: {
       clearSessions,
       hostConfig,
       identity.destroyKey,
+      localKeyringLock,
       log,
       logError,
       purchases,
@@ -188,6 +205,13 @@ function useDeleteAccountLoader(input: {
     store,
   ]);
 
+  useEffect(
+    () => () => {
+      store.dispatch({ type: "view-hidden" });
+    },
+    [store],
+  );
+
   return loadStatus;
 }
 
@@ -266,18 +290,14 @@ function beginOutcomeCheck(store: DeleteAccountStore) {
   if (
     current.status !== "outcome-unknown" ||
     current.checkingRequestId !== null
-  ) {
+  )
     return null;
-  }
   const requestId = store.nextRequestId();
   const started = store.dispatch({ requestId, type: "check-outcome-started" });
-  if (
-    started.status !== "outcome-unknown" ||
-    started.checkingRequestId !== requestId
-  ) {
-    return null;
-  }
-  return { current, requestId };
+  return started.status === "outcome-unknown" &&
+    started.checkingRequestId === requestId
+    ? { current, requestId }
+    : null;
 }
 
 function useUnknownOutcomeChecker(input: {
@@ -295,26 +315,23 @@ function useUnknownOutcomeChecker(input: {
     const started = beginOutcomeCheck(store);
     if (!started) return;
     const { current, requestId } = started;
-    const isTargetActive = () =>
-      tearleads.identity.signingFingerprint === current.signingFingerprint;
-    if (!isTargetActive()) {
+    const abortIfTargetChanged = () => {
+      if (
+        tearleads.identity.signingFingerprint === current.signingFingerprint
+      ) {
+        return false;
+      }
       markOutcomeInconclusive(
         store,
         requestId,
         IDENTITY_CHANGED_OUTCOME_MESSAGE,
       );
-      return;
-    }
+      return true;
+    };
+    if (abortIfTargetChanged()) return;
     try {
       const authenticated = await login({ addDevice: false });
-      if (!isTargetActive()) {
-        markOutcomeInconclusive(
-          store,
-          requestId,
-          IDENTITY_CHANGED_OUTCOME_MESSAGE,
-        );
-        return;
-      }
+      if (abortIfTargetChanged()) return;
       if (!authenticated) {
         markOutcomeInconclusive(
           store,
@@ -331,14 +348,7 @@ function useUnknownOutcomeChecker(input: {
         tearleads,
       });
     } catch (error: unknown) {
-      if (!isTargetActive()) {
-        markOutcomeInconclusive(
-          store,
-          requestId,
-          IDENTITY_CHANGED_OUTCOME_MESSAGE,
-        );
-        return;
-      }
+      if (abortIfTargetChanged()) return;
       await handleOutcomeCheckError({
         deletionStatus: current.deletionStatus,
         error,
@@ -423,7 +433,9 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
   const switchToTargetIdentity = useCallback(async () => {
     const current = store.snapshot;
     if (current.status !== "outcome-unknown") return;
-    await identity.switchIdentity(current.signingFingerprint);
+    await identity.switchIdentity(current.signingFingerprint, {
+      allowDuringAccountDeletion: true,
+    });
   }, [identity, store]);
 
   const resetAndNavigate = useCallback(

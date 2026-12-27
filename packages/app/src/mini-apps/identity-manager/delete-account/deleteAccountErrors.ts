@@ -230,8 +230,10 @@ export interface LocalAccountWipeInput {
     signingFingerprint: string,
     options?: DestroyKeyOptions,
   ) => Promise<boolean>;
+  readonly isKeyringLocked: () => boolean;
   readonly logError: (message: string, error: unknown) => void;
   readonly purchases: PurchasesCapability | null;
+  readonly requirePersistenceRemovalForLastIdentity: boolean;
   readonly signingFingerprint: string;
 }
 
@@ -240,13 +242,15 @@ export interface LocalAccountWipeResult {
   readonly wasLastIdentity: boolean;
 }
 
-export async function runLocalAccountWipe(
-  input: LocalAccountWipeInput,
-): Promise<LocalAccountWipeResult> {
-  const warnings: string[] = [];
-  input.clearSessions();
+const KEYCHAIN_LOCKED_WIPE_ERROR =
+  "Local keychain is locked. Unlock to finish removing local keys and data from this device.";
 
-  if (input.canConfirmLastIdentity(null) && input.clearBackgroundSyncProfile) {
+async function runPreDestroyNativeCleanup(
+  input: LocalAccountWipeInput,
+  warnings: string[],
+): Promise<void> {
+  if (!input.canConfirmLastIdentity(null)) return;
+  if (input.clearBackgroundSyncProfile) {
     try {
       await input.clearBackgroundSyncProfile();
     } catch (error: unknown) {
@@ -256,8 +260,7 @@ export async function runLocalAccountWipe(
       );
     }
   }
-
-  if (input.canConfirmLastIdentity(null) && input.purchases) {
+  if (input.purchases) {
     try {
       await resetPurchasesBounded(input.purchases);
     } catch (error: unknown) {
@@ -267,9 +270,21 @@ export async function runLocalAccountWipe(
       );
     }
   }
+}
+
+export async function runLocalAccountWipe(
+  input: LocalAccountWipeInput,
+): Promise<LocalAccountWipeResult> {
+  if (input.isKeyringLocked()) {
+    throw new Error(KEYCHAIN_LOCKED_WIPE_ERROR);
+  }
+  const warnings: string[] = [];
+  input.clearSessions();
+  await runPreDestroyNativeCleanup(input, warnings);
 
   let remainingFromPersistence: readonly LocalIdentitySummary[] | null = null;
   const destroyed = await input.destroyKey(input.signingFingerprint, {
+    allowDuringAccountDeletion: true,
     onRemainingIdentities: (identities) => {
       remainingFromPersistence = identities;
     },
@@ -283,9 +298,12 @@ export async function runLocalAccountWipe(
   // Decide whether this was the last identity from the authoritative post-remove
   // registry returned by localPersistence.remove() (and settled unlocked state):
   // clearNativeCache wipes all engines and keystores on Capacitor and Electrobun.
-  const wasLastIdentity = input.canConfirmLastIdentity(
-    remainingFromPersistence,
-  );
+  const canConfirm =
+    !input.isKeyringLocked() &&
+    (!input.requirePersistenceRemovalForLastIdentity ||
+      remainingFromPersistence !== null);
+  const wasLastIdentity =
+    canConfirm && input.canConfirmLastIdentity(remainingFromPersistence);
   if (wasLastIdentity && input.clearNativeCache) {
     try {
       await input.clearNativeCache();

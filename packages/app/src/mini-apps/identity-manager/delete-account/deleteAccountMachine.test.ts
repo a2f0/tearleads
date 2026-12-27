@@ -99,12 +99,22 @@ test("happy path transitions from signed-out through loading, ready, deleting, c
   expect(shouldLoadDeleteAccountStatus(ready, FP)).toBe(false);
   expect(shouldLoadDeleteAccountStatus(ready, "fp-other")).toBe(true);
 
+  const openReady = run([{ type: "open-confirmation" }], ready);
+  expect(
+    run(
+      [
+        {
+          requestId: 2,
+          signingFingerprint: "fp-other",
+          type: "delete-started",
+        },
+      ],
+      openReady,
+    ),
+  ).toBe(openReady);
   const deleting = run(
-    [
-      { type: "open-confirmation" },
-      { requestId: 2, signingFingerprint: FP, type: "delete-started" },
-    ],
-    ready,
+    [{ requestId: 2, signingFingerprint: FP, type: "delete-started" }],
+    openReady,
   );
   expect(deleting.status).toBe("deleting");
   expect(isDeleteAccountLocked(deleting)).toBe(true);
@@ -471,18 +481,12 @@ test("runtime-scoped delete-account store preserves pending cleanup across remou
   const runtimeA = {} as Parameters<typeof getOrCreateDeleteAccountStore>[0];
   const runtimeB = {} as Parameters<typeof getOrCreateDeleteAccountStore>[0];
   const storeA1 = getOrCreateDeleteAccountStore(runtimeA);
-  for (const event of [
+  const events: readonly DeleteAccountEvent[] = [
     ...TO_DELETING_EVENTS,
-    { requestId: 2, result: DELETE_RESULT, type: "delete-succeeded" } as const,
-    {
-      message: "Partial failure",
-      requestId: 2,
-      type: "local-cleanup-failed",
-    } as const,
-  ]) {
-    storeA1.dispatch(event);
-  }
-
+    { requestId: 2, result: DELETE_RESULT, type: "delete-succeeded" },
+    { message: "Partial failure", requestId: 2, type: "local-cleanup-failed" },
+  ];
+  for (const event of events) storeA1.dispatch(event);
   expect(getOrCreateDeleteAccountStore(runtimeA).snapshot.status).toBe(
     "local-cleanup-failed",
   );

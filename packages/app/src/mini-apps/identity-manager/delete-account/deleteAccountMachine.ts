@@ -281,13 +281,18 @@ function transitionReadyCommand(
   if (event.type === "open-confirmation") {
     return { ...state, actionError: null, confirmationOpen: true };
   }
-  if (!state.confirmationOpen) return state;
+  if (
+    !state.confirmationOpen ||
+    state.signingFingerprint !== event.signingFingerprint
+  ) {
+    return state;
+  }
   return {
     acknowledgedNativeSubscription: state.acknowledgedNativeSubscription,
     deletionStatus: state.deletionStatus,
     requestId: event.requestId,
     signedOutDuringDelete: false,
-    signingFingerprint: event.signingFingerprint,
+    signingFingerprint: state.signingFingerprint,
     status: "deleting",
   };
 }

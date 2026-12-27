@@ -21,6 +21,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useEffect, useState } from "react";
 import type {
   AppHostConfig,
   BackgroundSyncController,
@@ -29,6 +30,7 @@ import type {
 import { DELETE_ACCOUNT_CONFIRMATION_PHRASE } from "../../src/mini-apps/identity-manager/delete-account/DeleteAccountConfirmationDialog";
 import { IdentityManager } from "../../src/mini-apps/identity-manager/IdentityManager";
 import { useIdentity } from "../../src/providers/identity/IdentityProvider";
+import { useLocalKeyringLock } from "../../src/providers/local-keyring/LocalKeyringLockProvider";
 import {
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
@@ -141,6 +143,146 @@ export function stubNativeManagementUrl(
   return () => {
     tearleads.organizations.loadBillingManagementUrl = original;
     spy.mockRestore();
+  };
+}
+
+function DeleteAccountRuntimeProbes({
+  onIdentity,
+  onLock,
+}: {
+  readonly onIdentity: (identity: ReturnType<typeof useIdentity>) => void;
+  readonly onLock: (lock: ReturnType<typeof useLocalKeyringLock>) => void;
+}) {
+  const identity = useIdentity();
+  const lock = useLocalKeyringLock();
+  useEffect(() => {
+    onIdentity(identity);
+    onLock(lock);
+  }, [identity, lock, onIdentity, onLock]);
+  return null;
+}
+
+function ToggleableIdentityManager() {
+  const [mounted, setMounted] = useState(true);
+  return (
+    <>
+      <button onClick={() => setMounted((open) => !open)} type="button">
+        Toggle Manager
+      </button>
+      {mounted && (
+        <WindowMenuProvider>
+          <IdentityManager />
+        </WindowMenuProvider>
+      )}
+    </>
+  );
+}
+
+function installWorkflowSpies(
+  workflows: DeleteAccountWorkflowMocks | undefined,
+): Array<{ mockRestore(): void }> {
+  const spies: Array<{ mockRestore(): void }> = [];
+  if (workflows?.getAccountDeletionStatus) {
+    spies.push(
+      spyOn(engineWorkflows, "getAccountDeletionStatus").mockImplementation(
+        workflows.getAccountDeletionStatus,
+      ),
+    );
+  }
+  if (workflows?.deleteAccount) {
+    spies.push(
+      spyOn(engineWorkflows, "deleteAccount").mockImplementation(
+        workflows.deleteAccount,
+      ),
+    );
+  }
+  if (workflows?.loginViaEngine) {
+    spies.push(
+      spyOn(engineWorkflows, "loginViaEngine").mockImplementation(
+        workflows.loginViaEngine,
+      ),
+    );
+  }
+  return spies;
+}
+
+export interface ToggleableDeleteAccountRuntimeResult {
+  readonly identityRef: { current: ReturnType<typeof useIdentity> | null };
+  readonly lockRef: { current: ReturnType<typeof useLocalKeyringLock> | null };
+  readonly restore: () => void;
+  readonly tearleads: Tearleads;
+  readonly view: RenderResult;
+}
+
+export async function renderToggleableDeleteAccountRuntime(options: {
+  readonly browserManagedKeyring?: boolean;
+  readonly clearNativeCache?: () => Promise<void>;
+  readonly localIdentityNamespace?: string;
+  readonly workflows?: DeleteAccountWorkflowMocks;
+}): Promise<ToggleableDeleteAccountRuntimeResult> {
+  const originalWebSocket = globalThis.WebSocket;
+  Reflect.set(globalThis, "WebSocket", TestWebSocket);
+  const hostConfig = createIdentityManagerHostConfig({
+    ...(options.browserManagedKeyring ? { browserManagedKeyring: true } : {}),
+  }).withOverrides({
+    ...(options.clearNativeCache
+      ? { clearNativeCache: options.clearNativeCache }
+      : {}),
+    ...(options.localIdentityNamespace
+      ? { localIdentityNamespace: options.localIdentityNamespace }
+      : {}),
+  });
+  const tearleadsRef: { current: Tearleads | null } = { current: null };
+  const identityRef: { current: ReturnType<typeof useIdentity> | null } = {
+    current: null,
+  };
+  const lockRef: { current: ReturnType<typeof useLocalKeyringLock> | null } = {
+    current: null,
+  };
+  const spies: Array<{ mockRestore(): void }> = [
+    spyOn(engineWorkflows, "listEngineSessions").mockResolvedValue([]),
+    ...installWorkflowSpies(options.workflows),
+  ];
+
+  const view = render(
+    <IdentityManagerTestRuntime
+      hostConfig={hostConfig}
+      onTearleadsReady={(sdk) => {
+        tearleadsRef.current = sdk;
+      }}
+    >
+      <DeleteAccountRuntimeProbes
+        onIdentity={(next) => {
+          identityRef.current = next;
+        }}
+        onLock={(next) => {
+          lockRef.current = next;
+        }}
+      />
+      <ToggleableIdentityManager />
+    </IdentityManagerTestRuntime>,
+  );
+
+  await waitFor(() => {
+    expect(tearleadsRef.current).toBeTruthy();
+    if (options.browserManagedKeyring) {
+      expect(lockRef.current?.canManagePinCode).toBe(true);
+    }
+  });
+  const tearleads = tearleadsRef.current;
+  if (!tearleads) throw new Error("Expected Tearleads SDK to be ready.");
+  spies.push(
+    spyOn(tearleads, "requestWebSocketTicket").mockResolvedValue(null),
+  );
+  return {
+    identityRef,
+    lockRef,
+    restore: () => {
+      for (const spy of spies) spy.mockRestore();
+      Reflect.set(globalThis, "WebSocket", originalWebSocket);
+    },
+    tearleads,
+    view,
   };
 }
 
@@ -262,28 +404,7 @@ export async function renderDeleteAccountHarness(
     tearleads,
     "requestWebSocketTicket",
   ).mockResolvedValue(null);
-  const workflowSpies: Array<{ mockRestore(): void }> = [];
-  if (options.workflows?.getAccountDeletionStatus) {
-    workflowSpies.push(
-      spyOn(engineWorkflows, "getAccountDeletionStatus").mockImplementation(
-        options.workflows.getAccountDeletionStatus,
-      ),
-    );
-  }
-  if (options.workflows?.deleteAccount) {
-    workflowSpies.push(
-      spyOn(engineWorkflows, "deleteAccount").mockImplementation(
-        options.workflows.deleteAccount,
-      ),
-    );
-  }
-  if (options.workflows?.loginViaEngine) {
-    workflowSpies.push(
-      spyOn(engineWorkflows, "loginViaEngine").mockImplementation(
-        options.workflows.loginViaEngine,
-      ),
-    );
-  }
+  const workflowSpies = installWorkflowSpies(options.workflows);
 
   if (options.authenticated !== false) {
     if (options.persistIdentity) {
