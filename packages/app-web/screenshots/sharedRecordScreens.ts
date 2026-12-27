@@ -170,8 +170,13 @@ function todoItems(record: SharedRecordExpectation) {
 }
 
 async function expectTodoItems(scope: Scope): Promise<void> {
+  const page = pageOf(scope);
   for (const { author, completed, text } of todoItems(TODO_LIST)) {
-    const item = scope.locator("li[data-item-id]").filter({ hasText: text });
+    // Match each item's own line (not its outer <li>, which encloses nested
+    // subtasks) so subtask titles and completions never leak into parents.
+    const item = scope.locator(".todo-item-line").filter({
+      has: page.locator(".todo-item-title", { hasText: exactly(text) }),
+    });
     await expect(item).toHaveCount(1, { timeout: 30_000 });
     const completion = item.locator(".todo-item-completion");
     if (!completed) {
