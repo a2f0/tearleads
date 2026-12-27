@@ -1,25 +1,21 @@
 import { resolveCalendarColorId } from "@tearleads/app-domain/document-types/calendar/calendarColors";
-import {
-  CALENDAR_DOCUMENT_KIND,
-  readCalendarFieldValues,
-} from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
+import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
 import type { CalendarSourceRow } from "@tearleads/client-sdk";
+import { type Dispatch, useCallback, useEffect, useRef, useState } from "react";
 import {
-  type Dispatch,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
-import { ArrowSquareOutIcon } from "../../../components/icons/themedIcons";
+  ArrowSquareOutIcon,
+  DownloadSimpleIcon,
+} from "../../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppModalBackdrop,
   MiniAppModalPanel,
-  MiniAppSelect,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
+import { exportCalendarToIcsFile } from "../../../document-types/calendar/calendarIcsExport";
+import { useCalendarDocument } from "../../../document-types/calendar/useCalendarDocument";
+import { useFileSaver } from "../../../providers/file-saver/FileSaverProvider";
+import { useLog } from "../../../providers/logging/LogProvider";
 import {
   DocumentsProvider,
   useDocument,
@@ -31,6 +27,10 @@ import type {
   CalendarModalState,
   CalendarWritableModalPhase,
 } from "../model/calendarModalMachine";
+import {
+  CalendarCreateFolderSelect,
+  useCreateCalendarFolderSelection,
+} from "./CalendarCreateFolderSelect";
 import {
   CalendarMetadataForm,
   type CalendarMetadataWriter,
@@ -55,138 +55,6 @@ function CalendarMetadataTargetBridge(params: {
     });
   }, [canWrite, folderId, onWriterChange, ready, setStructuredFields]);
   return null;
-}
-
-function defaultFolderSelectionId(
-  defaultFolderId: string | null,
-  folderOptions: ReadonlyArray<ContainerSelectOption>,
-): string {
-  return (
-    (defaultFolderId &&
-      folderOptions.find((option) => option.id === defaultFolderId)?.id) ??
-    folderOptions[0]?.id ??
-    ""
-  );
-}
-
-function useCreateCalendarFolderSelection(
-  defaultFolderId: string | null,
-  folderOptions: ReadonlyArray<ContainerSelectOption>,
-) {
-  const [selection, setSelection] = useState<{
-    readonly folderId: string;
-    readonly localIdsByFolder: Readonly<Record<string, string>>;
-  }>(() => {
-    const initialFolderId = defaultFolderSelectionId(
-      defaultFolderId,
-      folderOptions,
-    );
-    return {
-      folderId: initialFolderId,
-      localIdsByFolder: initialFolderId
-        ? { [initialFolderId]: crypto.randomUUID() }
-        : {},
-    };
-  });
-
-  useEffect(() => {
-    if (selection.folderId !== "" || folderOptions.length === 0) return;
-    const nextFolderId = defaultFolderSelectionId(
-      defaultFolderId,
-      folderOptions,
-    );
-    if (!nextFolderId) return;
-    setSelection((prev) =>
-      prev.folderId !== ""
-        ? prev
-        : {
-            folderId: nextFolderId,
-            localIdsByFolder: prev.localIdsByFolder[nextFolderId]
-              ? prev.localIdsByFolder
-              : {
-                  ...prev.localIdsByFolder,
-                  [nextFolderId]: crypto.randomUUID(),
-                },
-          },
-    );
-  }, [defaultFolderId, folderOptions, selection.folderId]);
-
-  const selectedFolderId =
-    selection.folderId === ""
-      ? null
-      : (folderOptions.find((option) => option.id === selection.folderId)?.id ??
-        null);
-  const missingSelectedFolder =
-    selection.folderId !== "" &&
-    selectedFolderId === null &&
-    folderOptions.length > 0;
-  const localId = selectedFolderId
-    ? (selection.localIdsByFolder[selectedFolderId] ?? null)
-    : null;
-
-  const selectFolder = useCallback((nextFolderId: string) => {
-    setSelection((prev) => ({
-      folderId: nextFolderId,
-      localIdsByFolder: prev.localIdsByFolder[nextFolderId]
-        ? prev.localIdsByFolder
-        : {
-            ...prev.localIdsByFolder,
-            [nextFolderId]: crypto.randomUUID(),
-          },
-    }));
-  }, []);
-
-  return {
-    hasSelectedFolder: selection.folderId !== "",
-    localId,
-    missingSelectedFolder,
-    selectedFolderId,
-    selectFolder,
-  };
-}
-
-function CalendarCreateFolderSelect(params: {
-  readonly disabled: boolean;
-  readonly folderOptions: ReadonlyArray<ContainerSelectOption>;
-  readonly missingSelectedFolder: boolean;
-  readonly onChange: (folderId: string) => void;
-  readonly value: string;
-}) {
-  const { disabled, folderOptions, missingSelectedFolder, onChange, value } =
-    params;
-  const folderSelectId = useId();
-  return (
-    <div className="calendar-event-form-field">
-      <label className="calendar-event-form-field" htmlFor={folderSelectId}>
-        <span>Folder</span>
-        <MiniAppSelect
-          disabled={disabled}
-          id={folderSelectId}
-          onChange={(event) => onChange(event.target.value)}
-          value={value}
-        >
-          {missingSelectedFolder ? (
-            <option disabled value="">
-              Choose a folder…
-            </option>
-          ) : null}
-          {folderOptions.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.secondaryLabel
-                ? `${option.label} (${option.secondaryLabel})`
-                : option.label}
-            </option>
-          ))}
-        </MiniAppSelect>
-      </label>
-      {missingSelectedFolder ? (
-        <p className="calendar-event-form-error" role="alert">
-          The selected folder is no longer writable. Choose another folder to
-          continue.
-        </p>
-      ) : null}
-    </div>
-  );
 }
 
 function CalendarCreateModal(params: {
@@ -291,6 +159,54 @@ function CalendarCreateModal(params: {
   );
 }
 
+function useEditCalendarIcsExport(
+  calendar: ReturnType<typeof useCalendarDocument>,
+  fallbackTitle: string,
+) {
+  const fileSaver = useFileSaver();
+  const { logError } = useLog();
+  const [exportState, setExportState] = useState<
+    | { readonly status: "idle" }
+    | { readonly status: "exporting" }
+    | { readonly message: string; readonly status: "error" }
+  >({ status: "idle" });
+  const exportingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const exportIcs = useCallback(async () => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    setExportState({ status: "exporting" });
+    try {
+      await exportCalendarToIcsFile(fileSaver, {
+        calendarName: calendar.fields.calendarName || fallbackTitle,
+        description: calendar.fields.description,
+        events: calendar.events,
+        timeZone: calendar.fields.timeZone,
+      });
+      if (mountedRef.current) setExportState({ status: "idle" });
+    } catch (error) {
+      logError("Calendar: failed to export .ics file.", error);
+      if (mountedRef.current) {
+        setExportState({
+          message: "Could not export calendar. Please try again.",
+          status: "error",
+        });
+      }
+    } finally {
+      exportingRef.current = false;
+    }
+  }, [calendar.events, calendar.fields, fallbackTitle, fileSaver, logError]);
+
+  return { exportIcs, exportState };
+}
+
 function CalendarEditFormInsideProvider(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly nextModalOpId: () => number;
@@ -301,12 +217,17 @@ function CalendarEditFormInsideProvider(params: {
   const { dispatchModal, nextModalOpId, onOpenInExplorer, phase, source } =
     params;
   const document = useDocument();
+  const calendar = useCalendarDocument();
+  const { exportIcs, exportState } = useEditCalendarIcsExport(
+    calendar,
+    source.title,
+  );
 
   if (!document.ready) {
     return <p className="calendar-modal-loading">Loading calendar…</p>;
   }
 
-  const live = readCalendarFieldValues(document.structuredFields);
+  const live = calendar.fields;
   const writer: CalendarMetadataWriter = {
     canWrite: document.canWrite,
     ready: document.ready,
@@ -317,36 +238,59 @@ function CalendarEditFormInsideProvider(params: {
   };
 
   return (
-    <CalendarMetadataForm
-      dispatchModal={dispatchModal}
-      initialDraft={{
-        calendarName: live.calendarName,
-        color: resolveCalendarColorId(live.color),
-        description: live.description,
-        timeZone: live.timeZone,
-      }}
-      isCreate={false}
-      nextModalOpId={nextModalOpId}
-      phase={phase}
-      submitLabel="Save Calendar"
-      title={CALENDAR_LABELS.editCalendarAction}
-      titleAction={
-        <MiniAppButton
-          disabled={phase.status === "saving"}
-          onClick={() => {
-            dispatchModal({ type: "close" });
-            onOpenInExplorer(source.containerId, source.localId);
-          }}
-          type="button"
-          variant="ghost"
-          withIcon
-        >
-          <ArrowSquareOutIcon aria-hidden size={14} />
-          {CALENDAR_LABELS.openInExplorer}
-        </MiniAppButton>
-      }
-      writer={writer}
-    />
+    <>
+      <CalendarMetadataForm
+        dispatchModal={dispatchModal}
+        initialDraft={{
+          calendarName: live.calendarName,
+          color: resolveCalendarColorId(live.color),
+          description: live.description,
+          timeZone: live.timeZone,
+        }}
+        isCreate={false}
+        nextModalOpId={nextModalOpId}
+        phase={phase}
+        submitLabel="Save Calendar"
+        title={CALENDAR_LABELS.editCalendarAction}
+        titleAction={
+          <div className="calendar-modal-header-actions">
+            <MiniAppButton
+              disabled={
+                phase.status === "saving" || exportState.status === "exporting"
+              }
+              onClick={() => {
+                void exportIcs();
+              }}
+              type="button"
+              variant="ghost"
+              withIcon
+            >
+              <DownloadSimpleIcon aria-hidden size={14} />
+              {CALENDAR_LABELS.exportIcsAction}
+            </MiniAppButton>
+            <MiniAppButton
+              disabled={phase.status === "saving"}
+              onClick={() => {
+                dispatchModal({ type: "close" });
+                onOpenInExplorer(source.containerId, source.localId);
+              }}
+              type="button"
+              variant="ghost"
+              withIcon
+            >
+              <ArrowSquareOutIcon aria-hidden size={14} />
+              {CALENDAR_LABELS.openInExplorer}
+            </MiniAppButton>
+          </div>
+        }
+        writer={writer}
+      />
+      {exportState.status === "error" ? (
+        <p className="calendar-event-form-error" role="alert">
+          {exportState.message}
+        </p>
+      ) : null}
+    </>
   );
 }
 

@@ -8,7 +8,10 @@ import {
 } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
 import { localTodayIso } from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
 import { useEffect, useMemo, useReducer, useRef } from "react";
-import { MiniAppButton } from "../../components/mini-app/MiniAppLayout";
+import {
+  MiniAppButton,
+  MiniAppStatus,
+} from "../../components/mini-app/MiniAppLayout";
 import { useAppNavigationActions } from "../../navigation/AppNavigationProvider";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import {
@@ -30,6 +33,7 @@ import {
 } from "./calendarDocumentMachine";
 import { formatCalendarEventSchedule } from "./calendarEventFormat";
 import { useCalendarDocument } from "./useCalendarDocument";
+import { useCalendarDocumentIcsTransfer } from "./useCalendarDocumentIcsTransfer";
 import "./CalendarDocument.css";
 
 function CalendarEventRow(params: {
@@ -233,6 +237,7 @@ function CalendarCreateEventSection(params: {
 function useCalendarDocumentBodyState(initialEditing: boolean | undefined) {
   const calendar = useCalendarDocument();
   const { canWrite, events, fields, ready } = calendar;
+  const icsTransfer = useCalendarDocumentIcsTransfer(calendar);
   const [isEditingMetadata, , toggleMetadataEditing] =
     useStructuredDocumentEditing(canWrite, initialEditing);
   useStructuredDocumentEditAction({
@@ -246,18 +251,38 @@ function useCalendarDocumentBodyState(initialEditing: boolean | undefined) {
     events,
   );
   return {
-    colorCssVar: resolveCalendarColorCssVar(fields.color),
     calendar,
+    colorCssVar: resolveCalendarColorCssVar(fields.color),
     deleteTarget:
       view.status === "confirming-delete"
         ? events.find((event) => event.id === view.eventId)
         : undefined,
     dispatch,
+    icsTransfer,
     isEditingMetadata,
     nextRequestId,
     today: localTodayIso(),
     view,
   };
+}
+
+function CalendarTransferNotice({
+  transfer,
+}: {
+  readonly transfer: ReturnType<
+    typeof useCalendarDocumentIcsTransfer
+  >["transfer"];
+}) {
+  if (transfer.status !== "notice") return null;
+  return (
+    <MiniAppStatus
+      as="div"
+      role={transfer.tone === "error" ? "alert" : "status"}
+      tone={transfer.tone === "error" ? "error" : "muted"}
+    >
+      {transfer.message}
+    </MiniAppStatus>
+  );
 }
 
 function CalendarDocumentBody(params: {
@@ -266,10 +291,11 @@ function CalendarDocumentBody(params: {
 }) {
   const { openMiniApp } = useAppNavigationActions();
   const {
-    colorCssVar,
     calendar,
+    colorCssVar,
     deleteTarget,
     dispatch,
+    icsTransfer,
     isEditingMetadata,
     nextRequestId,
     today,
@@ -289,9 +315,13 @@ function CalendarDocumentBody(params: {
         canWrite={canWrite}
         creating={view.status === "creating"}
         eventCount={events.length}
+        exporting={icsTransfer.transfer.status === "exporting"}
+        importing={icsTransfer.transfer.status === "importing"}
         onCreate={() =>
           dispatch({ requestId: nextRequestId(), type: "create-opened" })
         }
+        onExportIcs={() => void icsTransfer.exportIcs()}
+        onImportIcsFile={(file) => void icsTransfer.importIcsFile(file)}
         onOpenInCalendar={() =>
           openMiniApp({
             appId: "calendar",
@@ -300,6 +330,7 @@ function CalendarDocumentBody(params: {
         }
         ready={ready}
       />
+      <CalendarTransferNotice transfer={icsTransfer.transfer} />
       {view.status === "creating" ? (
         <CalendarCreateEventSection
           disabled={!ready || !canWrite}

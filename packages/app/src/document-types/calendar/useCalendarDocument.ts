@@ -15,6 +15,21 @@ import { useCallback, useMemo } from "react";
 import { useLog } from "../../providers/logging/LogProvider";
 import { useDocument } from "../../stores/documents/DocumentsProvider";
 
+async function addCalendarEventBatch(
+  canWrite: boolean,
+  drafts: ReadonlyArray<CalendarEventDraft>,
+  writeOne: (draft: CalendarEventDraft) => Promise<boolean>,
+): Promise<{ readonly failed: number; readonly imported: number }> {
+  if (!canWrite) return { failed: drafts.length, imported: 0 };
+  let imported = 0;
+  let failed = 0;
+  for (const draft of drafts) {
+    if (await writeOne(draft)) imported += 1;
+    else failed += 1;
+  }
+  return { failed, imported };
+}
+
 export function useCalendarDocument() {
   const document = useDocument();
   const { addRow, canWrite, removeRow, setStructuredFields, updateRowFields } =
@@ -25,7 +40,6 @@ export function useCalendarDocument() {
     () => readCalendarFieldValues(document.structuredFields),
     [document.structuredFields],
   );
-
   const events = useMemo(
     () =>
       document.rows.map(readCalendarEventFromRow).sort(compareCalendarEvents),
@@ -39,9 +53,7 @@ export function useCalendarDocument() {
         await action();
         return true;
       } catch (error) {
-        if (!isDatabaseUnavailableError(error)) {
-          logError(context, error);
-        }
+        if (!isDatabaseUnavailableError(error)) logError(context, error);
         return false;
       }
     },
@@ -67,16 +79,26 @@ export function useCalendarDocument() {
     [addRow, runWrite],
   );
 
+  const addEvents = useCallback(
+    (drafts: ReadonlyArray<CalendarEventDraft>) =>
+      addCalendarEventBatch(canWrite, drafts, (draft) =>
+        runWrite(
+          () => addRow(calendarEventDraftToRowFields(draft)),
+          "Failed to import calendar event",
+        ),
+      ),
+    [addRow, canWrite, runWrite],
+  );
+
   const updateEvent = useCallback(
     (id: string, previous: CalendarEventDraft, next: CalendarEventDraft) => {
       const patch = diffCalendarEventRowFields(previous, next);
-      if (Object.keys(patch).length === 0) {
-        return Promise.resolve(true);
-      }
-      return runWrite(
-        () => updateRowFields(id, patch),
-        "Failed to update calendar event",
-      );
+      return Object.keys(patch).length === 0
+        ? Promise.resolve(true)
+        : runWrite(
+            () => updateRowFields(id, patch),
+            "Failed to update calendar event",
+          );
     },
     [runWrite, updateRowFields],
   );
@@ -89,6 +111,7 @@ export function useCalendarDocument() {
 
   return {
     addEvent,
+    addEvents,
     canWrite,
     events,
     fields,

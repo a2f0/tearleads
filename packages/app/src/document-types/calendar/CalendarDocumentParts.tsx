@@ -7,7 +7,12 @@ import {
   type CalendarDocumentFields,
 } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
 import { type FormEvent, useId, useRef, useState } from "react";
-import { CalendarIcon, PlusIcon } from "../../components/icons/themedIcons";
+import {
+  CalendarIcon,
+  DownloadSimpleIcon,
+  PlusIcon,
+  UploadSimpleIcon,
+} from "../../components/icons/themedIcons";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -95,12 +100,27 @@ export function CalendarDocumentToolbar(params: {
   canWrite: boolean;
   creating: boolean;
   eventCount: number;
+  exporting?: boolean | undefined;
+  importing?: boolean | undefined;
   onCreate: () => void;
+  onExportIcs: () => void;
+  onImportIcsFile?: ((file: File) => void) | undefined;
   onOpenInCalendar: () => void;
   ready: boolean;
 }) {
-  const { canWrite, creating, eventCount, onCreate, onOpenInCalendar, ready } =
-    params;
+  const {
+    canWrite,
+    creating,
+    eventCount,
+    exporting = false,
+    importing = false,
+    onCreate,
+    onExportIcs,
+    onImportIcsFile,
+    onOpenInCalendar,
+    ready,
+  } = params;
+  const fileInputRef = useRef<HTMLInputElement>(null);
   return (
     <div className="calendar-doc-toolbar">
       <span className="calendar-doc-count">
@@ -116,9 +136,46 @@ export function CalendarDocumentToolbar(params: {
           <CalendarIcon aria-hidden size={16} />
           Open in Calendar
         </MiniAppButton>
+        <MiniAppButton
+          disabled={!ready || exporting}
+          onClick={onExportIcs}
+          type="button"
+          variant="ghost"
+          withIcon
+        >
+          <DownloadSimpleIcon aria-hidden size={16} />
+          Export .ics
+        </MiniAppButton>
+        {canWrite && onImportIcsFile ? (
+          <>
+            <input
+              accept=".ics,text/calendar"
+              aria-label="Import .ics file"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) onImportIcsFile(file);
+              }}
+              ref={fileInputRef}
+              type="file"
+            />
+            <MiniAppButton
+              disabled={!ready || importing}
+              loading={importing}
+              onClick={() => fileInputRef.current?.click()}
+              type="button"
+              variant="ghost"
+              withIcon
+            >
+              <UploadSimpleIcon aria-hidden size={16} />
+              Import .ics
+            </MiniAppButton>
+          </>
+        ) : null}
         {canWrite ? (
           <MiniAppButton
-            disabled={!ready || creating}
+            disabled={!ready || creating || importing}
             onClick={onCreate}
             type="button"
             withIcon
