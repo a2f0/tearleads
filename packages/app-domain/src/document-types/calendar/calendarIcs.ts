@@ -225,6 +225,7 @@ function convertRawVevent(
     raw.dtStart.params,
     fallbackTimeZone,
     warnings,
+    Boolean(raw.rrule),
   );
   if (!start) {
     warnings.push(`Skipped event "${label}" with invalid DTSTART.`);
@@ -264,19 +265,29 @@ function convertRawVevent(
   return draft;
 }
 
+function collectMasterTimeZonesByUid(
+  rawEvents: ReadonlyArray<RawVevent>,
+): Map<string, string> {
+  const masterTzByUid = new Map<string, string>();
+  for (const raw of rawEvents) {
+    if (raw.recurrenceId || raw.uid.length === 0 || !raw.dtStart) continue;
+    const tz =
+      raw.rrule && raw.dtStart.value.trim().endsWith("Z")
+        ? "UTC"
+        : normalizeIanaTimeZone(raw.dtStart.params.get("TZID"));
+    if (tz.length > 0 && !masterTzByUid.has(raw.uid)) {
+      masterTzByUid.set(raw.uid, tz);
+    }
+  }
+  return masterTzByUid;
+}
+
 function collectOverrideDatesByUid(
   rawEvents: ReadonlyArray<RawVevent>,
   fallbackTimeZone: string,
   warnings: string[],
 ): Map<string, string[]> {
-  const masterTzByUid = new Map<string, string>();
-  for (const raw of rawEvents) {
-    if (raw.recurrenceId || raw.uid.length === 0 || !raw.dtStart) continue;
-    const tz = normalizeIanaTimeZone(raw.dtStart.params.get("TZID"));
-    if (tz.length > 0 && !masterTzByUid.has(raw.uid)) {
-      masterTzByUid.set(raw.uid, tz);
-    }
-  }
+  const masterTzByUid = collectMasterTimeZonesByUid(rawEvents);
   const overrides = new Map<string, string[]>();
   for (const raw of rawEvents) {
     if (!raw.recurrenceId || raw.uid.length === 0) continue;

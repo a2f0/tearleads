@@ -14,7 +14,7 @@ export interface CalendarImportWriter {
   readonly ready: boolean;
   readonly saveCalendarMetadata: (
     patch: Record<string, string>,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 }
 
 export interface ImportRetryState {
@@ -22,7 +22,7 @@ export interface ImportRetryState {
   readonly createdNewCalendar: boolean;
   readonly failedDrafts: ReadonlyArray<CalendarEventDraft>;
   readonly importedSoFar: number;
-  readonly targetKeyId: string;
+  readonly targetLocalId: string;
 }
 
 export interface ImportProviderTarget {
@@ -34,9 +34,9 @@ export interface ImportProviderTarget {
 
 export function buildImportProgressKey(
   fileRawText: string,
-  targetKeyId: string,
+  targetLocalId: string,
 ): string {
-  return `${targetKeyId}::${fileRawText}`;
+  return `${targetLocalId}::${fileRawText}`;
 }
 
 function formatPartialFailureMessage(
@@ -71,16 +71,28 @@ async function syncNewCalendarMetadata(params: {
     };
   }
   if (!params.createdNewCalendar) {
-    await params.writer.saveCalendarMetadata({
+    const saved = await params.writer.saveCalendarMetadata({
       calendarName: trimmedName,
       color: "blue",
       description: params.parsedIcs.description,
       timeZone: params.parsedIcs.timeZone,
     });
+    if (!saved) {
+      throw new Error(
+        "Could not save calendar settings. Check write permissions and try again.",
+      );
+    }
     return { createdCalendarName: trimmedName, createdNewCalendar: true };
   }
   if (trimmedName.length > 0 && trimmedName !== params.createdCalendarName) {
-    await params.writer.saveCalendarMetadata({ calendarName: trimmedName });
+    const saved = await params.writer.saveCalendarMetadata({
+      calendarName: trimmedName,
+    });
+    if (!saved) {
+      throw new Error(
+        "Could not update calendar name. Check write permissions and try again.",
+      );
+    }
     return { createdCalendarName: trimmedName, createdNewCalendar: true };
   }
   return {
@@ -107,7 +119,7 @@ async function runImportAttempt(params: {
     }
 > {
   const activeRetry =
-    params.retryState?.targetKeyId === params.target.keyId
+    params.retryState?.targetLocalId === params.target.localId
       ? params.retryState
       : null;
   const metadata = await syncNewCalendarMetadata({
@@ -139,7 +151,7 @@ async function runImportAttempt(params: {
         createdNewCalendar: metadata.createdNewCalendar,
         failedDrafts,
         importedSoFar,
-        targetKeyId: params.target.keyId,
+        targetLocalId: params.target.localId,
       },
       ok: false,
     };

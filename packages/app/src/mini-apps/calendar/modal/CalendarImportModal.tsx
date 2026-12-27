@@ -1,5 +1,5 @@
 import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
-import { useCallback, useEffect, useId, useRef } from "react";
+import { useCallback, useContext, useEffect, useId, useRef } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -10,6 +10,7 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import { useCalendarDocument } from "../../../document-types/calendar/useCalendarDocument";
 import {
+  DocumentContext,
   DocumentsProvider,
   useDocument,
 } from "../../../stores/documents/DocumentsProvider";
@@ -32,6 +33,7 @@ function CalendarImportWriterBridge(params: {
   ) => void;
 }) {
   const { keyId, onWriterChange } = params;
+  const store = useContext(DocumentContext);
   const document = useDocument();
   const calendar = useCalendarDocument();
   const { setStructuredFields } = document;
@@ -40,8 +42,19 @@ function CalendarImportWriterBridge(params: {
       addEvents: calendar.addEvents,
       canWrite: calendar.canWrite,
       ready: calendar.ready,
-      saveCalendarMetadata: (patch) =>
-        setStructuredFields(CALENDAR_DOCUMENT_KIND, patch).then(() => {}),
+      saveCalendarMetadata: async (patch) => {
+        if (!calendar.canWrite || !store) return false;
+        await setStructuredFields(CALENDAR_DOCUMENT_KIND, patch);
+        const snap = store.getSnapshot();
+        return (
+          snap.canWrite &&
+          snap.unsaved === undefined &&
+          Object.entries(patch).every(
+            ([key, value]) =>
+              value === "" || snap.structuredFields[key] === value,
+          )
+        );
+      },
     });
   }, [
     calendar.addEvents,
@@ -50,6 +63,7 @@ function CalendarImportWriterBridge(params: {
     keyId,
     onWriterChange,
     setStructuredFields,
+    store,
   ]);
   return null;
 }

@@ -120,6 +120,7 @@ describe("performCalendarImport partial failure retry", () => {
       ready: true,
       saveCalendarMetadata: async (patch) => {
         metadataPatches.push(patch);
+        return true;
       },
     };
 
@@ -174,7 +175,7 @@ describe("performCalendarImport partial failure retry", () => {
       createdNewCalendar: true,
       failedDrafts: [eventTwo],
       importedSoFar: 2,
-      targetKeyId: "new:loc-1",
+      targetLocalId: "loc-1",
     });
 
     // Attempt 2 (Retry after renaming calendar): patches calendarName and writes ONLY Event Two.
@@ -208,6 +209,63 @@ describe("performCalendarImport partial failure retry", () => {
       { opId: 2, type: "begin-save" },
       { opId: 2, type: "save-succeeded" },
     ]);
+  });
+
+  test("refused calendar metadata write does not mark calendar created or advance events", async () => {
+    const parsedIcs = parseIcsCalendar(THREE_EVENTS_ICS);
+    let addEventsCalls = 0;
+    let saveMetadataAttempts = 0;
+    const state: {
+      retry: ImportRetryState | null;
+      submitError: string | null;
+    } = { retry: null, submitError: null };
+    const writer: CalendarImportWriter = {
+      addEvents: async (drafts) => {
+        addEventsCalls += 1;
+        return { failedDrafts: [], imported: drafts.length };
+      },
+      canWrite: true,
+      ready: true,
+      saveCalendarMetadata: async () => {
+        saveMetadataAttempts += 1;
+        return saveMetadataAttempts > 1;
+      },
+    };
+    const common = {
+      dispatchModal: () => {},
+      effectiveMode: "new" as const,
+      hiddenCalendarSet: new Set<string>(),
+      logError: () => {},
+      mountedRef: { current: true },
+      newCalendarName: "Team",
+      nextModalOpId: () => 1,
+      onRevealCalendar: () => {},
+      parsedIcs,
+      setRetryState: (next: ImportRetryState | null) => {
+        state.retry = next;
+      },
+      setSubmitError: (msg: string | null) => {
+        state.submitError = msg;
+      },
+      target: {
+        containerId: "folder-1",
+        documentId: null,
+        keyId: "new:loc-2",
+        localId: "loc-2",
+      },
+      writer,
+    };
+
+    await performCalendarImport({ ...common, retryState: state.retry });
+    expect(addEventsCalls).toBe(0);
+    expect(state.retry).toBeNull();
+    expect(String(state.submitError)).toContain("Could not save calendar");
+
+    // Retry saves metadata once it succeeds and imports all 3 events.
+    await performCalendarImport({ ...common, retryState: state.retry });
+    expect(saveMetadataAttempts).toBe(2);
+    expect(addEventsCalls).toBe(1);
+    expect(state.submitError).toBeNull();
   });
 });
 
@@ -313,7 +371,7 @@ describe("useCalendarImportController retry persistence", () => {
           },
           canWrite: true,
           ready: true,
-          saveCalendarMetadata: async () => {},
+          saveCalendarMetadata: async () => true,
         });
       }, [handleWriterChange, targetKeyId, targetLocalId]);
 

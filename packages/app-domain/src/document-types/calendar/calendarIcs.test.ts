@@ -133,17 +133,17 @@ describe("calendarIcs", () => {
       startTime: "09:00",
       timeZone: "America/New_York",
     });
-    // UTC event converts into calendar X-WR-TIMEZONE (America/New_York EDT = UTC-4).
+    // Recurring UTC event preserves UTC so RRULE days and DST stay exact on round-trip.
     expect(parsed.events[3]).toMatchObject({
       allDay: false,
       endDate: "2026-08-01",
-      endTime: "12:00",
+      endTime: "16:00",
       repeat: "monthly",
       repeatInterval: 2,
       repeatUntil: "2027-02-01",
       startDate: "2026-08-01",
-      startTime: "11:00",
-      timeZone: "America/New_York",
+      startTime: "15:00",
+      timeZone: "UTC",
     });
   });
 

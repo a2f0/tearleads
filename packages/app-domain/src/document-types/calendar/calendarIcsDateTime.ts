@@ -194,6 +194,7 @@ export function parseIcsDateOrDateTime(
   params: ReadonlyMap<string, string>,
   fallbackTimeZone: string,
   warnings: string[],
+  preserveUtc = false,
 ): ParsedIcsDatePoint | null {
   const value = rawValue.trim();
   const valueType = (params.get("VALUE") ?? "").toUpperCase();
@@ -220,6 +221,9 @@ export function parseIcsDateOrDateTime(
   }
 
   if (dtMatch[7] === "Z") {
+    if (preserveUtc) {
+      return { allDay: false, date: isoDate, time: clockTime, timeZone: "UTC" };
+    }
     return parseUtcDateTimePoint(
       dtMatch,
       isoDate,

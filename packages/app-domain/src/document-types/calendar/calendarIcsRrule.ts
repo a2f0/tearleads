@@ -16,6 +16,7 @@ export interface ParsedIcsRrule {
 }
 
 const WEEKDAYS_SET = new Set(["MO", "TU", "WE", "TH", "FR"]);
+const VALID_WEEKDAY_SET = new Set(["SU", "MO", "TU", "WE", "TH", "FR", "SA"]);
 const ICAL_WEEKDAY_BY_UTC_DAY = [
   "SU",
   "MO",
@@ -60,9 +61,14 @@ function computeUntilFromCount(
   startDate: string,
   interval: number,
   count: number,
+  weeklyByDayCount: number,
 ): string {
   if (count <= 1) return startDate;
-  const steps = count - 1;
+  const effectiveCount =
+    repeat === "weekly" && weeklyByDayCount > 1
+      ? Math.ceil(count / weeklyByDayCount)
+      : count;
+  const steps = Math.max(0, effectiveCount - 1);
   switch (repeat) {
     case "":
       return "";
@@ -95,26 +101,41 @@ function parseByDayTokens(byDayRaw: string | undefined): string[] {
     .filter((token) => token.length > 0);
 }
 
-function resolveDailyOrWeeklyRepeat(params: {
+interface RruleMapParams {
   readonly byDayRaw: string | undefined;
-  readonly freq: "DAILY" | "WEEKLY";
+  readonly freq: string;
   readonly interval: number;
   readonly startDate: string;
   readonly tearleadsWeekdayInterval: number | null;
   readonly warnings: string[];
-}): { readonly interval: number; readonly repeat: DocumentCalendarRecurrence } {
+}
+
+interface MappedRrule {
+  readonly interval: number;
+  readonly repeat: DocumentCalendarRecurrence;
+  readonly weeklyByDayCount: number;
+}
+
+function resolveDailyOrWeeklyRepeat(
+  params: RruleMapParams & { readonly freq: "DAILY" | "WEEKLY" },
+): MappedRrule {
   const days = parseByDayTokens(params.byDayRaw);
   if (params.tearleadsWeekdayInterval !== null && isExactWeekdaysList(days)) {
-    return { interval: params.tearleadsWeekdayInterval, repeat: "weekdays" };
+    return {
+      interval: params.tearleadsWeekdayInterval,
+      repeat: "weekdays",
+      weeklyByDayCount: 1,
+    };
   }
   if (days.length === 0) {
     return {
       interval: params.interval,
       repeat: params.freq === "DAILY" ? "daily" : "weekly",
+      weeklyByDayCount: 1,
     };
   }
   if (isExactWeekdaysList(days) && params.interval === 1) {
-    return { interval: 1, repeat: "weekdays" };
+    return { interval: 1, repeat: "weekdays", weeklyByDayCount: 1 };
   }
   if (params.freq === "WEEKLY" && days.length === 1) {
     const startCode =
@@ -124,26 +145,22 @@ function resolveDailyOrWeeklyRepeat(params: {
         `Simplified weekly recurrence (BYDAY=${params.byDayRaw}) to match start date weekday.`,
       );
     }
-    return { interval: params.interval, repeat: "weekly" };
+    return { interval: params.interval, repeat: "weekly", weeklyByDayCount: 1 };
   }
   const fallback = params.freq === "DAILY" ? "daily" : "weekly";
+  const weeklyByDayCount =
+    params.freq === "WEEKLY"
+      ? Math.max(1, new Set(days.filter((d) => VALID_WEEKDAY_SET.has(d))).size)
+      : 1;
   params.warnings.push(
     `Simplified ${fallback} recurrence (BYDAY=${params.byDayRaw}, INTERVAL=${params.interval}) to ${fallback}.`,
   );
-  return { interval: params.interval, repeat: fallback };
+  return { interval: params.interval, repeat: fallback, weeklyByDayCount };
 }
 
-function mapRruleFrequencyAndInterval(params: {
-  readonly byDayRaw: string | undefined;
-  readonly freq: string;
-  readonly interval: number;
-  readonly startDate: string;
-  readonly tearleadsWeekdayInterval: number | null;
-  readonly warnings: string[];
-}): {
-  readonly interval: number;
-  readonly repeat: DocumentCalendarRecurrence;
-} | null {
+function mapRruleFrequencyAndInterval(
+  params: RruleMapParams,
+): MappedRrule | null {
   if (params.freq === "DAILY" || params.freq === "WEEKLY") {
     return resolveDailyOrWeeklyRepeat({ ...params, freq: params.freq });
   }
@@ -154,7 +171,7 @@ function mapRruleFrequencyAndInterval(params: {
         `Simplified recurrence rule with BYDAY=${params.byDayRaw} to ${repeat}.`,
       );
     }
-    return { interval: params.interval, repeat };
+    return { interval: params.interval, repeat, weeklyByDayCount: 1 };
   }
   params.warnings.push(
     `Unsupported recurrence frequency "${params.freq}" skipped.`,
@@ -222,6 +239,7 @@ function resolveRruleUntil(params: {
   readonly startDate: string;
   readonly startTime: string;
   readonly warnings: string[];
+  readonly weeklyByDayCount: number;
 }): string {
   const rawUntil = params.parts.get("UNTIL");
   if (rawUntil) {
@@ -242,6 +260,7 @@ function resolveRruleUntil(params: {
         params.startDate,
         params.repeatInterval,
         count,
+        params.weeklyByDayCount,
       );
 }
 
@@ -268,6 +287,14 @@ export function parseIcsRrule(params: {
   if (!mapped) {
     return { repeat: "", repeatInterval: 1, repeatUntil: "", warnings };
   }
+  if (mapped.repeat === "monthly") {
+    const startDay = Number(params.startDate.slice(8, 10));
+    if (startDay >= 29) {
+      warnings.push(
+        `Monthly recurrence starting on day ${startDay} will clamp to the last day of shorter months instead of skipping them.`,
+      );
+    }
+  }
   for (const unsupported of UNSUPPORTED_RRULE_PARTS) {
     if (parts.has(unsupported)) {
       warnings.push(
@@ -284,6 +311,7 @@ export function parseIcsRrule(params: {
     startDate: params.startDate,
     startTime: params.startTime ?? "",
     warnings,
+    weeklyByDayCount: mapped.weeklyByDayCount,
   });
   return {
     repeat: mapped.repeat,

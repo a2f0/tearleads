@@ -58,57 +58,55 @@ describe("calendarIcs RRULE, DST, and timezone edge cases", () => {
   });
 
   test("handles BYDAY outside WEEKLY, mismatched weekly BYDAY, all-day/early/invalid UNTIL, cross-TZ DTEND, and adversarial COUNT without stalling", () => {
-    const ics = [
-      "BEGIN:VCALENDAR",
-      "VERSION:2.0",
-      "X-WR-TIMEZONE:America/New_York",
-      "BEGIN:VEVENT",
-      "DTSTART;VALUE=DATE:20260504",
-      "RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR",
-      "SUMMARY:Daily Weekdays",
-      "END:VEVENT",
-      "BEGIN:VEVENT",
-      "DTSTART;VALUE=DATE:20260512",
-      "RRULE:FREQ=MONTHLY;BYDAY=2TU",
-      "SUMMARY:Second Tuesday",
-      "END:VEVENT",
-      "BEGIN:VEVENT",
-      "DTSTART;VALUE=DATE:20260504",
-      "RRULE:FREQ=WEEKLY;BYDAY=WE",
-      "SUMMARY:Wrong Weekday",
-      "END:VEVENT",
-      "BEGIN:VEVENT",
-      "DTSTART;VALUE=DATE:20260504",
-      "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR",
-      "SUMMARY:Biweekly Weekdays",
-      "END:VEVENT",
-      "BEGIN:VEVENT",
-      "DTSTART;VALUE=DATE:20260901",
-      "RRULE:FREQ=DAILY;UNTIL=20260901T000000Z",
-      "SUMMARY:All Day Utc Until",
-      "END:VEVENT",
-      "BEGIN:VEVENT",
-      "DTSTART;VALUE=DATE:20260910",
-      "RRULE:FREQ=DAILY;UNTIL=20260901",
-      "SUMMARY:Early Until",
-      "END:VEVENT",
-      "BEGIN:VEVENT",
-      "DTSTART;VALUE=DATE:20260910",
-      "RRULE:FREQ=DAILY;UNTIL=NOTADATE",
-      "SUMMARY:Broken Until",
-      "END:VEVENT",
-      "BEGIN:VEVENT",
-      "DTSTART;VALUE=DATE:20260504",
-      "RRULE:FREQ=WEEKLY;INTERVAL=999;BYDAY=MO,TU,WE,TH,FR;COUNT=5000",
-      "SUMMARY:Huge Count",
-      "END:VEVENT",
-      "BEGIN:VEVENT",
-      "DTSTART;TZID=America/New_York:20260701T090000",
-      "DTEND;TZID=America/Los_Angeles:20260701T120000",
-      "SUMMARY:JFK to LAX",
-      "END:VEVENT",
-      "END:VCALENDAR",
-    ].join("\r\n");
+    const ics = `BEGIN:VCALENDAR
+VERSION:2.0
+X-WR-TIMEZONE:America/New_York
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260504
+RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR
+SUMMARY:Daily Weekdays
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260512
+RRULE:FREQ=MONTHLY;BYDAY=2TU
+SUMMARY:Second Tuesday
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260504
+RRULE:FREQ=WEEKLY;BYDAY=WE
+SUMMARY:Wrong Weekday
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260504
+RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR
+SUMMARY:Biweekly Weekdays
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260901
+RRULE:FREQ=DAILY;UNTIL=20260901T000000Z
+SUMMARY:All Day Utc Until
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260910
+RRULE:FREQ=DAILY;UNTIL=20260901
+SUMMARY:Early Until
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260910
+RRULE:FREQ=DAILY;UNTIL=NOTADATE
+SUMMARY:Broken Until
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260504
+RRULE:FREQ=WEEKLY;INTERVAL=999;BYDAY=MO,TU,WE,TH,FR;COUNT=5000
+SUMMARY:Huge Count
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;TZID=America/New_York:20260701T090000
+DTEND;TZID=America/Los_Angeles:20260701T120000
+SUMMARY:JFK to LAX
+END:VEVENT
+END:VCALENDAR`.replace(/\n/gu, "\r\n");
 
     const parsed = parseIcsCalendar(ics);
     expect(parsed.events).toHaveLength(9);
@@ -182,32 +180,118 @@ describe("calendarIcs RRULE, DST, and timezone edge cases", () => {
     const parsedSydney = parseIcsCalendar(sydneyIcs);
     expect(parsedSydney.events[0]?.repeatUntil).toBe("2026-04-04");
 
-    const edgeIcs = [
-      "BEGIN:VCALENDAR",
-      "VERSION:2.0",
-      "BEGIN:VEVENT",
-      "UID:ny-series@example.com",
-      "DTSTART;TZID=America/New_York:20260701T090000",
-      "DTEND;TZID=America/New_York:20260701T100000",
-      "RRULE:FREQ=DAILY;UNTIL=20260710T125959Z",
-      "EXDATE;TZID=Asia/Tokyo:20260704T010000",
-      "RDATE;VALUE=DATE:20260715",
-      "SUMMARY:NY Daily",
-      "END:VEVENT",
-      "BEGIN:VEVENT",
-      "UID:ny-series@example.com",
-      "RECURRENCE-ID;TZID=Asia/Tokyo:20260706T010000",
-      "DTSTART;TZID=America/New_York:20260705T140000",
-      "DTEND;TZID=America/New_York:20260705T150000",
-      "SUMMARY:NY Daily Moved",
-      "END:VEVENT",
-      "END:VCALENDAR",
-    ].join("\r\n");
+    const edgeIcs = `BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:ny-series@example.com
+DTSTART;TZID=America/New_York:20260701T090000
+DTEND;TZID=America/New_York:20260701T100000
+RRULE:FREQ=DAILY;UNTIL=20260710T125959Z
+EXDATE;TZID=Asia/Tokyo:20260704T010000
+RDATE;VALUE=DATE:20260715
+SUMMARY:NY Daily
+END:VEVENT
+BEGIN:VEVENT
+UID:ny-series@example.com
+RECURRENCE-ID;TZID=Asia/Tokyo:20260706T010000
+DTSTART;TZID=America/New_York:20260705T140000
+DTEND;TZID=America/New_York:20260705T150000
+SUMMARY:NY Daily Moved
+END:VEVENT
+END:VCALENDAR`.replace(/\n/gu, "\r\n");
     const parsedEdge = parseIcsCalendar(edgeIcs);
     expect(parsedEdge.events[0]).toMatchObject({
       exdates: ["2026-07-03", "2026-07-05"],
       repeatUntil: "2026-07-09",
     });
     expect(parsedEdge.warnings.some((w) => w.includes("RDATE"))).toBe(true);
+  });
+
+  test("preserves UTC on recurring events, exports multi-day timed events without endTime, scales multi-day BYDAY COUNT, and warns on monthly day 29-31", () => {
+    // 1) Recurring UTC event in America/New_York calendar keeps UTC (no Sunday weekday shift),
+    //    while a one-off UTC event still converts to calendar timezone.
+    const utcIcs = `BEGIN:VCALENDAR
+VERSION:2.0
+X-WR-TIMEZONE:America/New_York
+BEGIN:VEVENT
+UID:utc-weekdays@example.com
+DTSTART:20260706T020000Z
+DTEND:20260706T030000Z
+RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR
+SUMMARY:UTC Weekday Series
+END:VEVENT
+BEGIN:VEVENT
+UID:utc-oneoff@example.com
+DTSTART:20260706T150000Z
+DTEND:20260706T160000Z
+SUMMARY:UTC One-Off
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260504
+RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=12
+SUMMARY:MWF 12 Sessions
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20260131
+RRULE:FREQ=MONTHLY;COUNT=3
+SUMMARY:Month End Billing
+END:VEVENT
+END:VCALENDAR`.replace(/\n/gu, "\r\n");
+    const parsed = parseIcsCalendar(utcIcs);
+    expect(parsed.events[0]).toMatchObject({
+      endDate: "2026-07-06",
+      endTime: "03:00",
+      repeat: "weekdays",
+      startDate: "2026-07-06",
+      startTime: "02:00",
+      timeZone: "UTC",
+    });
+    expect(parsed.events[1]).toMatchObject({
+      endTime: "12:00",
+      startTime: "11:00",
+      timeZone: "America/New_York",
+    });
+    expect(parsed.events[2]).toMatchObject({
+      repeat: "weekly",
+      repeatUntil: "2026-05-25",
+    });
+    expect(parsed.warnings.some((w) => w.includes("day 31"))).toBe(true);
+
+    // 4) Exporting timed multi-day event without endTime emits DTEND 23:59 + warning and preserves span on round-trip;
+    //    exporting monthly day-31 recurrence also warns.
+    const serialized = serializeCalendarToIcsWithWarnings({
+      dtStamp: FIXED_STAMP,
+      events: [
+        makeEvent({
+          allDay: false,
+          endDate: "2026-08-05",
+          endTime: "",
+          id: "multi-no-end",
+          startDate: "2026-08-02",
+          startTime: "09:00",
+          timeZone: "America/New_York",
+          title: "Conference Trip",
+        }),
+        makeEvent({
+          id: "month-31",
+          repeat: "monthly",
+          startDate: "2026-01-31",
+          title: "Monthly Rent",
+        }),
+      ],
+      timeZone: "America/New_York",
+    });
+    expect(
+      serialized.warnings.some((w) => w.includes("without an end time")),
+    ).toBe(true);
+    expect(serialized.warnings.some((w) => w.includes("day 31"))).toBe(true);
+    const roundTripped = parseIcsCalendar(serialized.icsText);
+    const trip = roundTripped.events.find((e) => e.title === "Conference Trip");
+    expect(trip).toMatchObject({
+      endDate: "2026-08-05",
+      endTime: "23:59",
+      startDate: "2026-08-02",
+      startTime: "09:00",
+    });
   });
 });

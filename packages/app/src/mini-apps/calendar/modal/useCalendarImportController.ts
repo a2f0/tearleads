@@ -324,7 +324,7 @@ export function useCalendarImportController(params: CalendarImportModalProps) {
 
   const progressKey =
     fileState.status === "loaded" && dest.providerTarget
-      ? buildImportProgressKey(fileState.rawText, dest.providerTarget.keyId)
+      ? buildImportProgressKey(fileState.rawText, dest.providerTarget.localId)
       : null;
   const { activeRetry, updateActiveRetry } = useImportRetryStore(progressKey);
 

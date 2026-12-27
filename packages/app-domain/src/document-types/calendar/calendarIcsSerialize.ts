@@ -121,9 +121,16 @@ function formatEventRrule(
     case "weekly":
       parts.push("FREQ=WEEKLY");
       break;
-    case "monthly":
+    case "monthly": {
       parts.push("FREQ=MONTHLY");
+      const startDay = Number(event.startDate.slice(8, 10));
+      if (startDay >= 29) {
+        warnings.push(
+          `Event "${event.title || "Untitled event"}" repeats monthly on day ${startDay}; other calendar apps may skip shorter months instead of clamping to the last day.`,
+        );
+      }
       break;
+    }
     case "yearly":
       parts.push("FREQ=YEARLY");
       break;
@@ -169,6 +176,7 @@ function appendEventDateLines(
   event: CalendarEventRecord,
   endDate: string,
   eventTz: string,
+  warnings: string[],
 ): void {
   if (event.allDay) {
     lines.push(`DTSTART;VALUE=DATE:${formatIcsDateCompact(event.startDate)}`);
@@ -182,6 +190,11 @@ function appendEventDateLines(
   );
   if (event.endTime.length > 0) {
     lines.push(formatTimedProperty("DTEND", endDate, event.endTime, eventTz));
+  } else if (endDate > event.startDate) {
+    lines.push(formatTimedProperty("DTEND", endDate, "23:59", eventTz));
+    warnings.push(
+      `Event "${event.title || "Untitled event"}" spans multiple days without an end time; exported DTEND as 23:59 on ${endDate}.`,
+    );
   }
 }
 
@@ -205,7 +218,7 @@ function appendVeventLines(
     `UID:${event.id}@${uidDomain}`,
     `DTSTAMP:${dtStamp}`,
   );
-  appendEventDateLines(lines, event, endDate, eventTz);
+  appendEventDateLines(lines, event, endDate, eventTz, warnings);
   lines.push(`SUMMARY:${escapeIcsText(event.title || "Untitled event")}`);
   if (event.location.trim().length > 0) {
     lines.push(`LOCATION:${escapeIcsText(event.location.trim())}`);
