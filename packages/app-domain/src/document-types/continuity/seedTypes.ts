@@ -76,9 +76,9 @@ export interface SeedGroup {
   readonly members: readonly string[];
 }
 
-/** A line a group member appends to a folder note, signed in as themselves. */
+/** A line a member with write access appends to a folder note, signed in as themselves. */
 export interface SeedNoteAddition {
-  /** The member's contact `id`; a group that can write must include them. */
+  /** The member's contact `id`; must have write access via a group or direct user grant. */
   readonly author: string;
   readonly text: string;
 }
@@ -89,12 +89,12 @@ export interface SeedFolderNote extends SeedNote {
 }
 
 /**
- * What a group member changes in a folder file, signed in as themselves: the
- * structured fields they set and the rows they append. A later addition may
- * overwrite a field, but no field returns to a value it held before.
+ * What a member with write access changes in a folder file, signed in as
+ * themselves: the structured fields they set and the rows they append. A later
+ * addition may overwrite a field, but no field returns to a value it held before.
  */
 export interface SeedFileAddition {
-  /** The member's contact `id`; a group that can write must include them. */
+  /** The member's contact `id`; must have write access via a group or direct user grant. */
   readonly author: string;
   readonly fields?: Readonly<Record<string, string>>;
   readonly rows?: readonly Readonly<Record<string, string>>[];
@@ -106,6 +106,25 @@ export interface SeedFolderFile extends SeedFile {
 }
 
 export type SeedFolderAccess = "read" | "write";
+
+/**
+ * Access granted on a folder to either an organization group (`group` name) or
+ * an individual roster user (`user` contact ID). Optional `grantedBy` names a
+ * co-admin in `spec.admins` who provisions the grant under their own account.
+ */
+export type SeedFolderGrant =
+  | {
+      readonly group: string;
+      readonly user?: never;
+      readonly access: SeedFolderAccess;
+      readonly grantedBy?: string;
+    }
+  | {
+      readonly user: string;
+      readonly group?: never;
+      readonly access: SeedFolderAccess;
+      readonly grantedBy?: string;
+    };
 
 export type SeedCalendarColor =
   "blue" | "green" | "amber" | "red" | "purple" | "teal" | "pink" | "slate";
@@ -145,7 +164,7 @@ export interface SeedCalendarEvent {
   readonly repeatUntil?: SeedCalendarDateSpec;
 }
 
-/** Events a group member adds to a shared calendar under their own account. */
+/** Events a member with write access adds to a shared calendar under their own account. */
 export interface SeedCalendarAddition {
   readonly author: string;
   readonly events: readonly SeedCalendarEvent[];
@@ -160,17 +179,14 @@ export interface SeedCalendar {
   readonly additions?: readonly SeedCalendarAddition[];
 }
 
-/** A folder under the account root, opened to the dataset's groups. */
+/** A folder under the account root, shared with groups or individual users. */
 export interface SeedFolder {
   readonly name: string;
   /** Optional Tearleads theme icon ID (`theme:<icon-name>`). */
   readonly icon?: string;
   readonly favorite?: true;
-  /** Seeded with the groups (`tearleads seed --roster`). */
-  readonly grants?: readonly {
-    readonly group: string;
-    readonly access: SeedFolderAccess;
-  }[];
+  /** Seeded with the roster (`tearleads seed --roster`). */
+  readonly grants?: readonly SeedFolderGrant[];
   readonly notes?: readonly SeedFolderNote[];
   readonly files?: readonly SeedFolderFile[];
   readonly calendars?: readonly SeedCalendar[];
@@ -206,7 +222,7 @@ export interface SeedExternalShare {
 }
 
 export interface SeedSpec {
-  readonly schemaVersion: 9;
+  readonly schemaVersion: 10;
   /**
    * Fixed BIP39 seed phrase of the account the screenshot run seeds and signs
    * in as. Its deterministic signing key makes the Contacts system slot,
@@ -224,7 +240,9 @@ export interface SeedSpec {
   readonly files?: readonly SeedFile[];
   /** Seeded only on request (`tearleads seed --roster`). */
   readonly groups?: readonly SeedGroup[];
-  /** Created under the root; grants and additions need the groups. */
+  /** Contact IDs promoted to organization admins alongside the owner (`--roster`). */
+  readonly admins?: readonly string[];
+  /** Created under the root; grants and additions need `--roster`. */
   readonly folders?: readonly SeedFolder[];
   /** Soft-deleted items placed in the organization's Trash container. */
   readonly trash?: SeedTrash;

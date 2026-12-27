@@ -105,7 +105,7 @@ fn v9_showcase_folders_json() -> Value {
 
 pub(super) fn build_v9_showcase_source() -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "organizationName": "Reyes-Okafor Household",
         "owner": {
@@ -155,7 +155,7 @@ pub(super) fn build_v9_showcase_source() -> MemoryAssetSource {
     let rosa = b"PNG-ROSA-AVATAR".to_vec();
     let dinner = b"JPG-FAMILY-DINNER".to_vec();
     let mark = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec();
-    let expectations = r#"{"schemaVersion":9}"#.to_owned();
+    let expectations = r#"{"schemaVersion":10}"#.to_owned();
     let manifest = json!({
         "files": [
             { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": seed_digest_str(&seed_json) },
@@ -359,43 +359,43 @@ fn schema_v9_validation_rejects_invalid_v9_fields() {
     let invalid_cases: &[(&str, &str)] = &[
         (
             "empty organizationName",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","organizationName":"  "}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","organizationName":"  "}"#,
         ),
         (
             "invalid folder icon",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","folders":[{"name":"F","icon":"bad-icon"}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","folders":[{"name":"F","icon":"bad-icon"}]}"#,
         ),
         (
             "primaryDocument not in linkedDocuments",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"folders":[{"name":"F","linkedDocuments":[],"primaryDocument":"a"}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"folders":[{"name":"F","linkedDocuments":[],"primaryDocument":"a"}]}"#,
         ),
         (
             "unknown linkedDocuments id",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","folders":[{"name":"F","linkedDocuments":["missing"]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","folders":[{"name":"F","linkedDocuments":["missing"]}]}"#,
         ),
         (
             "non-writer calendar addition",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"groups":[{"name":"V","members":["a"]}],"folders":[{"name":"F","grants":[{"group":"V","access":"read"}],"calendars":[{"name":"C","color":"blue","timeZone":"UTC","events":[{"title":"E","start":{"kind":"offsetDays","days":0}}],"additions":[{"author":"a","events":[{"title":"E2","start":{"kind":"offsetDays","days":1}}]}]}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"groups":[{"name":"V","members":["a"]}],"folders":[{"name":"F","grants":[{"group":"V","access":"read"}],"calendars":[{"name":"C","color":"blue","timeZone":"UTC","events":[{"title":"E","start":{"kind":"offsetDays","days":0}}],"additions":[{"author":"a","events":[{"title":"E2","start":{"kind":"offsetDays","days":1}}]}]}]}]}"#,
         ),
         (
             "externalShare owner not in groups",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"externalShares":[{"owner":"a","organizationName":"Org","folders":[{"name":"Shared","access":"read"}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"externalShares":[{"owner":"a","organizationName":"Org","folders":[{"name":"Shared","access":"read"}]}]}"#,
         ),
         (
             "duplicate symbolic document id",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","notes":[{"id":"dup","text":"A"},{"id":"dup","text":"B"}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","notes":[{"id":"dup","text":"A"},{"id":"dup","text":"B"}]}"#,
         ),
         (
             "invalid todo dueOffsetDays",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","files":[{"kind":"todo_list","fields":{"title":"T"},"attachments":[],"rows":[{"title":"X","dueOffsetDays":"soon"}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","files":[{"kind":"todo_list","fields":{"title":"T"},"attachments":[],"rows":[{"title":"X","dueOffsetDays":"soon"}]}]}"#,
         ),
         (
             "unknown todo parentRef",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","files":[{"kind":"todo_list","fields":{"title":"T"},"attachments":[],"rows":[{"title":"X","parentRef":"missing"}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","files":[{"kind":"todo_list","fields":{"title":"T"},"attachments":[],"rows":[{"title":"X","parentRef":"missing"}]}]}"#,
         ),
         (
             "unknown todo assigneeContact",
-            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","files":[{"kind":"todo_list","fields":{"title":"T"},"attachments":[],"rows":[{"title":"X","assigneeContact":"stranger"}]}]}"#,
+            r#"{"schemaVersion":10,"identitySeedPhrase":"ok","files":[{"kind":"todo_list","fields":{"title":"T"},"attachments":[],"rows":[{"title":"X","assigneeContact":"stranger"}]}]}"#,
         ),
     ];
     for (label, raw) in invalid_cases {

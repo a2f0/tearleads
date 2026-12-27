@@ -32,7 +32,7 @@ test("folder notes, files, and calendars are keyed by folder and position, with 
   expect(
     continuityFolders(
       {
-        schemaVersion: 9,
+        schemaVersion: 10,
         identitySeedPhrase: "phrase",
         folders: [
           { name: "Empty" },
@@ -174,7 +174,7 @@ test("folder notes, files, and calendars are keyed by folder and position, with 
 
 test("nested folders carry hierarchical document keys", () => {
   const [family] = continuityFolders({
-    schemaVersion: 9,
+    schemaVersion: 10,
     identitySeedPhrase: "phrase",
     folders: [
       {
@@ -214,7 +214,7 @@ test("nested folders carry hierarchical document keys", () => {
 
 test("a folder file keeps each member's additions apart from the owner's document", () => {
   const [folder] = continuityFolders({
-    schemaVersion: 9,
+    schemaVersion: 10,
     identitySeedPhrase: "phrase",
     folders: [
       {

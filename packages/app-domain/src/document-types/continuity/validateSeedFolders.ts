@@ -9,43 +9,80 @@ import { validSeedCalendars } from "./validateSeedCalendars";
 
 const FOLDER_ACCESS = new Set(["read", "write"]);
 
-/** The contact ids of the groups a folder lets write, by group name. */
+/** Contact ids a folder lets write via either a writing group or a direct user grant. */
 function writers(
   grants: readonly unknown[],
   groups: readonly unknown[],
 ): Set<unknown> {
-  const writing = new Set(
-    grants.flatMap((grant) => {
-      if (!record(grant)) return [];
-      const { access, group } = grant;
-      return access === "write" ? [group] : [];
-    }),
-  );
-  return new Set(
-    groups.flatMap((group) => {
+  const writingGroups = new Set<unknown>();
+  const writingUsers = new Set<unknown>();
+  for (const grant of grants) {
+    if (!record(grant)) continue;
+    const { access, group, user } = grant;
+    if (access !== "write") continue;
+    if (group !== undefined) {
+      writingGroups.add(group);
+    } else if (user !== undefined) {
+      writingUsers.add(user);
+    }
+  }
+  return new Set([
+    ...writingUsers,
+    ...groups.flatMap((group) => {
       if (!record(group)) return [];
       const { name, members } = group;
-      return writing.has(name) && Array.isArray(members) ? members : [];
+      return writingGroups.has(name) && Array.isArray(members) ? members : [];
     }),
+  ]);
+}
+
+function validGrantEntry(
+  grant: unknown,
+  groupNames: ReadonlySet<unknown>,
+  seenGroups: Set<unknown>,
+  seenUsers: Set<unknown>,
+  rules: SeedFileRules,
+) {
+  if (!record(grant)) return false;
+  const { access, grantedBy, group, user } = grant;
+  if (!FOLDER_ACCESS.has(String(access))) return false;
+  const hasGroup = group !== undefined;
+  if (hasGroup === (user !== undefined)) return false;
+  if (grantedBy !== undefined && !rules.adminIds?.has(grantedBy)) return false;
+  if (hasGroup) {
+    if (!groupNames.has(group) || seenGroups.has(group)) return false;
+    seenGroups.add(group);
+    return true;
+  }
+  if (
+    user === rules.ownerId ||
+    !rules.namedContactIds?.has(user) ||
+    seenUsers.has(user)
+  ) {
+    return false;
+  }
+  seenUsers.add(user);
+  return true;
+}
+
+function validGrants(
+  grants: unknown,
+  groupNames: ReadonlySet<unknown>,
+  rules: SeedFileRules,
+) {
+  if (grants === undefined) return true;
+  if (!Array.isArray(grants)) return false;
+  const seenGroups = new Set<unknown>();
+  const seenUsers = new Set<unknown>();
+  return grants.every((grant) =>
+    validGrantEntry(grant, groupNames, seenGroups, seenUsers, rules),
   );
 }
 
-function validGrants(grants: unknown, groupNames: ReadonlySet<unknown>) {
-  return (
-    optionalArray(grants, (grant) => {
-      if (!record(grant)) return false;
-      const { group, access } = grant;
-      return groupNames.has(group) && FOLDER_ACCESS.has(String(access));
-    }) &&
-    (!Array.isArray(grants) ||
-      distinct(grants.map(({ group }: { group?: unknown }) => group)))
-  );
-}
-
-// A note's additions are written by members of a group that can write in its
-// folder, so an addition by anyone else would fail only after the owner's
-// writes; reject it before the seed writes anything. Each member adds one
-// line, which is one change in the note's history.
+// A note's additions are written by someone with write access in its folder
+// (via a writing group or a direct user grant), so an addition by anyone else
+// would fail only after the owner's writes; reject it before the seed writes
+// anything. Each member adds one line, which is one change in the note's history.
 function validNotes(
   notes: unknown,
   authors: ReadonlySet<unknown>,
@@ -73,14 +110,20 @@ function validNotes(
   });
 }
 
-/** What the folder check needs to know about a file's kind. */
+/** What the folder check needs to know about a file's kind and roster members. */
 interface SeedFileRules {
+  /** Contact IDs declared in `spec.admins` eligible for `grant.grantedBy`. */
+  readonly adminIds?: ReadonlySet<unknown> | undefined;
   /** Whether an attachment entry on a note or file is valid. */
   readonly attachment: (value: unknown) => boolean;
   /** Whether the file itself, apart from its additions, is valid. */
   readonly file: (value: unknown) => boolean;
   /** Known symbolic document/contact IDs that may be referenced in `linkedDocuments`. */
   readonly linkableIds?: ReadonlySet<unknown> | undefined;
+  /** Named contact IDs eligible for direct `{ user }` folder grants. */
+  readonly namedContactIds?: ReadonlySet<unknown> | undefined;
+  /** Owner contact ID (forbidden as direct user grant recipient). */
+  readonly ownerId?: string | undefined;
   /** Whether a file of this kind has rows. */
   readonly rows: (kind: unknown) => boolean;
   /** Optional `todo_list` row & addition validator (`id`, `parentRef`, `assigneeContact`, `dueOffsetDays`). */
@@ -226,7 +269,7 @@ function validFolderLevel(
           primaryDocument,
           rules.linkableIds,
         ) &&
-        validGrants(grants, groupNames) &&
+        validGrants(grants, groupNames, rules) &&
         validNotes(notes, authors, rules) &&
         validFiles(files, authors, rules) &&
         validSeedCalendars(calendars, authors) &&

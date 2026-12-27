@@ -11,8 +11,7 @@ use zeroize::Zeroizing;
 use crate::admin::group_metadata::encrypt_group_metadata;
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
-    AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput,
-    OrgDirectorySuccessorInput, build_add_group_member_policy, build_initial_group_policy,
+    InitialGroupPolicyInput, OrgDirectorySuccessorInput, build_initial_group_policy,
     build_organization_directory_successor_policy,
 };
 use crate::admin::policy_types::{
@@ -31,10 +30,11 @@ use crate::sync::validate_path_segment;
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
+use super::roster_admins::add_member_to_group_policy;
 use super::roster_rematerialize::{
-    RosterRematContext, commit_group_policy_with_rematerialization, snapshot_to_policy_ref,
+    RosterRematContext, merge_group_policies_with_named, snapshot_to_policy_ref,
 };
-use super::spec::{SeedFolderAccess, SeedFolderGrant};
+use super::spec::{SeedFolderAccess, SeedFolderGrant, SeedFolderGrantSubject};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ensure_custom_group_with_members<S, HS, H, K, C, R>(
@@ -64,54 +64,21 @@ where
             continue;
         }
         validate_path_segment(&snapshot.head.principal_id, "groupId")?;
-        let current_targets = collect_projection_targets(
-            &snapshot.projection,
-            &ctx.known_member_targets,
-            ctx.owner_encryption_target,
-        )?;
         let target_proj = m.to_member_projection(ctx.identity_trust_domain);
         let target_enc = m.to_encryption_target();
-        let prev_key_epoch = snapshot.head.key_epoch;
-        let mut signed = build_add_group_member_policy(
-            rng,
-            &ctx.signer,
-            &AddGroupMemberInput {
-                context: GroupPolicyUpdateContext {
-                    current: &snapshot,
-                    external_authority: Some(&ctx.admin_group_head),
-                    signed_at: ctx.signed_at,
-                    container_mutations: None,
-                },
-                target_member: &target_proj,
-                target_encryption: &target_enc,
-                current_member_targets: &current_targets,
-                signer_encryption_secret_key: ctx.owner_encryption_secret_key,
-            },
-        )?;
-        let pk_b64 = extract_encapsulation_public_key(&signed.request_json)?;
-        let next_envs = extract_member_envelopes(&signed.request_json)?;
-        let mut next_snap = snapshot.clone();
-        next_snap.head = signed.head.clone();
-        next_snap.encapsulation_public_key.clone_from(&pk_b64);
-        next_snap.projection.push(target_proj.clone());
-        let next_ref = snapshot_to_policy_ref(&next_snap);
-        let grants = snapshot.grants.clone();
-        let _ = commit_group_policy_with_rematerialization(
+        let external_authority = ctx.admin_group_head.clone();
+        snapshot = add_member_to_group_policy(
             client,
             remat_opt.as_deref_mut(),
             crypto,
             rng,
-            &snapshot.head.principal_id,
-            prev_key_epoch,
-            &next_ref,
-            &grants,
-            &mut signed,
+            &snapshot,
+            Some(&external_authority),
+            &target_proj,
+            &target_enc,
+            false,
             ctx,
         )?;
-        snapshot.encapsulation_public_key = pk_b64;
-        snapshot.member_envelopes = next_envs;
-        snapshot.head = signed.head;
-        snapshot.projection.push(target_proj);
         report.custom_group_additions += 1;
     }
     ctx.existing_custom_groups
@@ -342,10 +309,20 @@ pub fn folder_grant_already_held(
     group_id: &str,
     access: SeedFolderAccess,
 ) -> bool {
+    folder_subject_grant_already_held(existing_grants, folder_id, "group", group_id, access)
+}
+
+pub(super) fn folder_subject_grant_already_held(
+    existing_grants: &[OrgContainerGrantRow],
+    folder_id: &str,
+    subject_type: &str,
+    subject_id: &str,
+    access: SeedFolderAccess,
+) -> bool {
     existing_grants.iter().any(|g| {
         g.container_id == folder_id
-            && g.subject.subject_type() == "group"
-            && g.subject.subject_id() == group_id
+            && g.subject.subject_type() == subject_type
+            && g.subject.subject_id() == subject_id
             && match g.access_level.as_str() {
                 "admin" => true,
                 "write" => matches!(access, SeedFolderAccess::Read | SeedFolderAccess::Write),
@@ -385,10 +362,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut merged_policies = mutation_ctx.group_policies.clone();
-    for policy_ref in group_policies_by_name.values() {
-        merged_policies.insert(policy_ref.principal_id.clone(), policy_ref.clone());
-    }
+    let merged_policies =
+        merge_group_policies_with_named(mutation_ctx.group_policies, group_policies_by_name);
     let effective_ctx = ContainerMutationContext {
         author: mutation_ctx.author,
         caller_keys: mutation_ctx.caller_keys,
@@ -402,10 +377,12 @@ where
 
     let mut granted = 0_usize;
     for grant in grants {
-        let Some(policy_ref) = group_policies_by_name.get(&grant.group) else {
+        let SeedFolderGrantSubject::Group(ref group_name) = grant.subject else {
+            continue;
+        };
+        let Some(policy_ref) = group_policies_by_name.get(group_name) else {
             return Err(SeedError::InvalidSpec(format!(
-                "The group {} does not exist.",
-                grant.group
+                "The group {group_name} does not exist."
             )));
         };
         if folder_grant_already_held(
@@ -444,9 +421,10 @@ where
     Ok(granted)
 }
 
-pub(super) fn projection_already_grants_group(
+pub(super) fn projection_already_grants_subject(
     folder_projection: &Value,
-    group_id: &str,
+    subject_type: &str,
+    subject_id: &str,
     access: SeedFolderAccess,
 ) -> bool {
     folder_projection
@@ -458,8 +436,8 @@ pub(super) fn projection_already_grants_group(
         .and_then(Value::as_array)
         .is_some_and(|grants| {
             grants.iter().any(|g| {
-                g.get("subjectType").and_then(Value::as_str) == Some("group")
-                    && g.get("subjectId").and_then(Value::as_str) == Some(group_id)
+                g.get("subjectType").and_then(Value::as_str) == Some(subject_type)
+                    && g.get("subjectId").and_then(Value::as_str) == Some(subject_id)
                     && match g.get("accessLevel").and_then(Value::as_str) {
                         Some("admin") => true,
                         Some("write") => {
@@ -470,4 +448,12 @@ pub(super) fn projection_already_grants_group(
                     }
             })
         })
+}
+
+pub(super) fn projection_already_grants_group(
+    folder_projection: &Value,
+    group_id: &str,
+    access: SeedFolderAccess,
+) -> bool {
+    projection_already_grants_subject(folder_projection, "group", group_id, access)
 }

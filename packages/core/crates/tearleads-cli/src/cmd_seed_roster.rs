@@ -7,7 +7,7 @@ use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::repos::org_read_model::{
     OrgContainerGrantRow, OrgDirectoryUserRow, OrgGroupMemberRow,
 };
-use tearleads_engine::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
+use tearleads_engine::admin::group_metadata::GroupMetadataKey;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, reconcile_organization_read_model,
@@ -21,18 +21,27 @@ use tearleads_engine::auth::derive_organization_system_slot;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::derive_organization_roster_profile_system_slot;
 use tearleads_engine::seed::roster::RosterProvisioningContext;
+use tearleads_engine::seed::runner::{
+    SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
+};
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_host::account_store::NativeAccountStore;
+use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use zeroize::Zeroizing;
 
+use crate::cmd_seed::SeedSessionParams;
+use crate::cmd_seed_delegated_grants::collect_existing_custom_groups;
 use crate::error::CliError;
-use crate::io_ctx::DerivedIdentity;
+use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory};
 use crate::online_sync_keys::CliSyncSession;
+use crate::seed_assets::FsSeedAssetSource;
+use crate::seed_registrar::CliMemberRegistrar;
 use crate::sync_transfer::PersonalAccountContext;
-use crate::trace::Tracer;
+use crate::trace::{Tracer, TracingHttpPort};
 
-const ORG_METADATA_SLOT_NAMESPACE: &str = "tearleads.organization-metadata";
+pub(crate) const ORG_METADATA_SLOT_NAMESPACE: &str = "tearleads.organization-metadata";
 
 /// Owned roster state prepared before borrowing [`RosterProvisioningContext`].
 pub(crate) struct PreparedRosterState {
@@ -40,6 +49,7 @@ pub(crate) struct PreparedRosterState {
     pub(crate) owner_encryption_target: MemberEncryptionTarget,
     pub(crate) admin_group_id: String,
     pub(crate) admin_group_head: PrincipalHeadRef,
+    pub(crate) admin_group_policy: CurrentPrincipalPolicySnapshot,
     pub(crate) member_group_id: String,
     pub(crate) organization_policy: CurrentPrincipalPolicySnapshot,
     pub(crate) member_group_policy: CurrentPrincipalPolicySnapshot,
@@ -85,6 +95,7 @@ impl PreparedRosterState {
             owner_encryption_target: &self.owner_encryption_target,
             admin_group_id: &self.admin_group_id,
             admin_group_head: self.admin_group_head.clone(),
+            admin_group_policy: self.admin_group_policy.clone(),
             member_group_id: &self.member_group_id,
             organization_policy: self.organization_policy.clone(),
             member_group_policy: self.member_group_policy.clone(),
@@ -115,7 +126,7 @@ pub(crate) fn load_roster_recipient_checkpoints<
     RecipientCheckpoints::load_with_identities_for_org(storage, organization_id)
 }
 
-fn require_policy_snapshot(
+pub(crate) fn require_policy_snapshot(
     sync: &CliSyncSession,
     kind: &str,
     id: &str,
@@ -207,6 +218,7 @@ where
             &organization_id,
             &owner_user_id,
             &organization_policy,
+            &admin_snap,
             &member_group_policy,
             &existing_custom_groups,
             now_iso,
@@ -232,7 +244,8 @@ where
         owner_projection,
         owner_encryption_target,
         admin_group_id: descriptor.admin_group_id,
-        admin_group_head: admin_snap.head,
+        admin_group_head: admin_snap.head.clone(),
+        admin_group_policy: admin_snap,
         member_group_id: descriptor.member_group_id,
         organization_policy,
         member_group_policy,
@@ -331,49 +344,15 @@ where
     Ok((meta_ctr_id, epoch_id, kek.clone()))
 }
 
-fn collect_existing_custom_groups(
-    descriptor: &tearleads_engine::admin::policy_types::OrganizationAuthorityDescriptor,
-    organization_id: &str,
-    group_meta_container_id: &str,
-    sync: &CliSyncSession,
-) -> BTreeMap<String, CurrentPrincipalPolicySnapshot> {
-    let crypto = PureRustBulkCrypto;
-    let mut existing_custom_groups = BTreeMap::new();
-    for head in &descriptor.group_heads {
-        if head.principal_id == descriptor.admin_group_id
-            || head.principal_id == descriptor.member_group_id
-        {
-            continue;
-        }
-        let Some(snap) = sync
-            .principal_policy_snapshots
-            .get(&("group".to_owned(), head.principal_id.clone()))
-            .cloned()
-        else {
-            continue;
-        };
-        if let Some(name) = try_decrypt_custom_group_name(
-            crypto,
-            organization_id,
-            group_meta_container_id,
-            sync,
-            &head.principal_id,
-            &snap.payload_ciphertext,
-        ) {
-            let _ = existing_custom_groups.insert(name, snap);
-        }
-    }
-    existing_custom_groups
-}
-
 #[allow(clippy::too_many_arguments)]
-fn resolve_existing_member_targets<S, H, K>(
+pub(crate) fn resolve_existing_member_targets<S, H, K>(
     sync: &mut CliSyncSession,
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     organization_id: &str,
     owner_user_id: &str,
     organization_policy: &CurrentPrincipalPolicySnapshot,
+    admin_group_policy: &CurrentPrincipalPolicySnapshot,
     member_group_policy: &CurrentPrincipalPolicySnapshot,
     existing_custom_groups: &BTreeMap<String, CurrentPrincipalPolicySnapshot>,
     now_iso: &str,
@@ -387,6 +366,7 @@ where
     for entry in organization_policy
         .projection
         .iter()
+        .chain(admin_group_policy.projection.iter())
         .chain(member_group_policy.projection.iter())
         .chain(
             existing_custom_groups
@@ -404,24 +384,86 @@ where
     Ok(())
 }
 
-fn try_decrypt_custom_group_name(
-    crypto: PureRustBulkCrypto,
-    organization_id: &str,
-    meta_container_id: &str,
-    sync: &CliSyncSession,
-    group_id: &str,
-    payload: &str,
-) -> Option<String> {
-    for (epoch_id, kek) in sync.executor.known_container_keks() {
-        let key = GroupMetadataKey {
-            organization_id,
-            container_id: meta_container_id,
-            container_key_epoch_id: epoch_id,
-            key_material: kek,
-        };
-        if let Ok(name) = decrypt_group_metadata(&crypto, &key, group_id, payload) {
-            return Some(name);
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
+    store: &mut NativeAccountStore,
+    client: &mut SyncHttpClient<'_, TracingHttpPort<F::Port>, NativeClock>,
+    admin_client: &mut AdminHttpClient<'_, TracingHttpPort<F::Port>, NativeClock>,
+    admin_clock: NativeClock,
+    rng: &mut NativeRng,
+    asset_source: &mut FsSeedAssetSource,
+    held_citations: &mut HeldProjectionCitations,
+    online_input: SeedContinuityOnlineInput<'_>,
+    prepared_roster: Option<&PreparedRosterState>,
+    account: &PersonalAccountContext,
+    params: &SeedSessionParams<'_>,
+    http_factory: &F,
+    tracer: &Tracer,
+    inner_io: &mut I,
+) -> Result<SeedContinuityOnlineReport, CliError> {
+    let crypto = PureRustBulkCrypto;
+    let mut registrar = CliMemberRegistrar::new(
+        http_factory,
+        params.target,
+        params.api_origin,
+        params.accept_terms,
+        tracer,
+        inner_io,
+    );
+    let seed_result = tracer.span("seed Continuity dataset", || {
+        let (db, blobs) = store.split_mut();
+        let mut on_progress = |message: &str| tracer.event(message);
+        if let Some(prepared) = prepared_roster {
+            let mut roster_ctx = prepared.as_context(
+                &account.author.organization_id,
+                params.api_origin,
+                account,
+                params.derived,
+                load_roster_recipient_checkpoints(db, &account.author.organization_id)?,
+                params.now_iso,
+            );
+            seed_continuity_online_with_progress(
+                db,
+                blobs,
+                client,
+                &crypto,
+                rng,
+                &admin_clock,
+                asset_source,
+                held_citations,
+                online_input,
+                Some((admin_client, &mut registrar, &mut roster_ctx)),
+                &mut on_progress,
+            )
+        } else {
+            type NoRoster<'r, F2, I2> = (
+                &'r mut AdminHttpClient<
+                    'r,
+                    TracingHttpPort<<F2 as HttpPortFactory>::Port>,
+                    NativeClock,
+                >,
+                &'r mut CliMemberRegistrar<'r, F2, I2>,
+                &'r mut RosterProvisioningContext<'r>,
+            );
+            seed_continuity_online_with_progress(
+                db,
+                blobs,
+                client,
+                &crypto,
+                rng,
+                &admin_clock,
+                asset_source,
+                held_citations,
+                online_input,
+                None::<NoRoster<'_, F, I>>,
+                &mut on_progress,
+            )
         }
+    });
+    match seed_result {
+        Ok(r) => Ok(r),
+        Err(err) => Err(registrar
+            .take_deferred_error()
+            .unwrap_or_else(|| CliError::from(err))),
     }
-    None
 }

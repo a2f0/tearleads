@@ -2,7 +2,7 @@
 //! (`selectTargetOrganizations` parity), and principal policy synchronization
 //! for [`crate::online_sync`].
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_client::repos::principal_policy::{
@@ -13,14 +13,15 @@ use tearleads_engine::admin::policy_types::parse_organization_authority_descript
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySyncOutcome;
 use tearleads_engine::sync::{
-    PrincipalPolicyResolveSyncRequest, SyncError, sync_principal_policy_with_resolver,
+    PrincipalPolicyResolveSyncRequest, SyncError, sync_principal_policy_with_authority_and_resolver,
 };
 
 use crate::error::CliError;
 use crate::online_sync_keys::CliSyncSession;
 use crate::online_sync_policy::{
-    collect_policy_bundle_signer_refs, json_array_field_str, json_field_str,
-    json_member_envelopes_str, parse_policy_snapshot,
+    cached_bundle_to_json, collect_policy_bundle_signer_refs, json_array_field_str, json_field_str,
+    json_member_envelopes_str, ordered_org_group_ids, parse_policy_snapshot,
+    verified_org_admins_for_group,
 };
 use crate::online_sync_refusals::{RefusedItemKind, RefusedSyncItem, cli_err_is_item_refusal};
 
@@ -290,6 +291,10 @@ fn ingest_policy_bundle(
             .executor
             .ingest_verified_group_policy_bundle(principal_id, bundle)?;
     }
+    let _ = session.verified_policy_bundles.insert(
+        (principal_type.to_owned(), principal_id.to_owned()),
+        bundle.clone(),
+    );
     if let Some(state_val) = bundle.get("currentState")
         && let Some(snap) = parse_policy_snapshot(
             state_val,
@@ -315,24 +320,8 @@ fn hydrate_cached_principal_policy<S: StoragePort + ?Sized>(
 ) -> Result<(), CliError> {
     if let Some(cached) =
         get_current_principal_policy_bundle(storage, principal_type, principal_id)?
-        && let Ok(mut state_val) = serde_json::from_str::<Value>(&cached.current_state_json)
+        && let Some(bundle) = cached_bundle_to_json(&cached)
     {
-        if let Some(obj) = state_val.as_object_mut()
-            && !obj.contains_key("stateHash")
-        {
-            let _ = obj.insert(
-                "stateHash".to_owned(),
-                Value::String(cached.state_hash.clone()),
-            );
-        }
-        let bundle = json!({
-            "currentState": state_val,
-            "currentPayload": serde_json::from_str::<Value>(&cached.current_payload_json).unwrap_or(Value::Null),
-            "currentProjection": serde_json::from_str::<Value>(&cached.current_projection_json).unwrap_or_else(|_| json!([])),
-            "currentGrants": serde_json::from_str::<Value>(&cached.current_grants_json).unwrap_or_else(|_| json!([])),
-            "currentMemberEnvelopes": serde_json::from_str::<Value>(&cached.current_member_envelopes_json).unwrap_or_else(|_| json!([])),
-            "previousStates": serde_json::from_str::<Value>(&cached.previous_states_json).unwrap_or_else(|_| json!([])),
-        });
         ingest_policy_bundle(
             session,
             principal_type,
@@ -364,14 +353,14 @@ where
         .cloned()
         && let Ok(desc) = parse_organization_authority_descriptor(&org_snap.payload_ciphertext)
     {
-        for group_head in desc.group_heads {
+        for group_id in ordered_org_group_ids(&desc) {
             match sync_principal_and_unwrap_with_refusals(
                 session,
                 storage,
                 client,
                 organization_id,
                 "group",
-                &group_head.principal_id,
+                &group_id,
                 now_iso,
                 None,
             ) {
@@ -380,7 +369,7 @@ where
                     if let Some(refused) = refused_items.as_deref_mut() {
                         refused.push(RefusedSyncItem {
                             kind: RefusedItemKind::Group,
-                            id: group_head.principal_id,
+                            id: group_id,
                             reason: err.to_string(),
                         });
                     } else {
@@ -437,10 +426,13 @@ where
         force_unconditional: !has_matching_cached_bundle,
         now_iso,
     };
-    match sync_principal_policy_with_resolver(
+    let org_admins =
+        verified_org_admins_for_group(session, organization_id, principal_type, principal_id)?;
+    match sync_principal_policy_with_authority_and_resolver(
         storage,
         client,
         &req,
+        org_admins.as_ref(),
         |storage, client, bundle| -> Result<_, PolicySyncStepError> {
             resolve_policy_bundle_signer_chains(
                 session,

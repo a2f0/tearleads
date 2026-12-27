@@ -36,8 +36,16 @@ pub(crate) fn report_seed_summary<I: CliIo>(
     )))?;
 
     if let Some(ref roster) = summary.report.roster {
+        let admin_note = if roster.admins_promoted > 0 {
+            format!(
+                " ({} promoted to admin)",
+                plural(roster.admins_promoted, "member", None)
+            )
+        } else {
+            String::new()
+        };
         io.write_stdout_line(&printable(&format!(
-            "Seeded {} roster members in {}.",
+            "Seeded {} roster members in {}{admin_note}.",
             roster.members,
             plural(roster.groups, "group", None)
         )))?;
@@ -60,6 +68,11 @@ pub(crate) fn report_seed_summary<I: CliIo>(
             parts.push(plural(
                 summary.report.grants_created,
                 "new group grant",
+                None,
+            ));
+            parts.push(plural(
+                summary.report.user_grants_created,
+                "new user grant",
                 None,
             ));
             parts.push(plural(

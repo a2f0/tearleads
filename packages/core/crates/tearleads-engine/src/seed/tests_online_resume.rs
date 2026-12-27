@@ -35,7 +35,7 @@ use super::tests_metadata_guards::NoRoster;
 
 pub(super) fn build_mini_online_source() -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "contacts": [
             { "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } }

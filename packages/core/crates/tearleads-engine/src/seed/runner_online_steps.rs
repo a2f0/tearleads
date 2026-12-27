@@ -6,6 +6,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
@@ -17,6 +18,9 @@ use super::documents::{
 use super::roster::{
     MemberRegistrar, RosterProvisioningContext, RosterSeedReport,
     provision_roster_groups_with_remat,
+};
+use super::roster_admins::{
+    collect_roster_members, ensure_contact_registered_and_admitted, promote_admins_online,
 };
 use super::roster_profiles::seed_roster_profiles_online;
 use super::roster_rematerialize::RosterRematContext;
@@ -110,6 +114,7 @@ pub(super) fn seed_roster_online<S, B, H, HA, C, R, K, A, M>(
     assets: &LoadedContinuityAssets,
     roster_ctx: &mut RosterProvisioningContext<'_>,
     input: &mut SeedContinuityOnlineInput<'_>,
+    merged_group_policies: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     timestamp_iso: &str,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<RosterSeedReport, SeedError>
@@ -125,24 +130,46 @@ where
     M: MemberRegistrar + ?Sized,
 {
     let groups = continuity_groups(&assets.spec)?;
-    on_progress(&format!("seed roster: {} group(s)", groups.len()));
-    let mut remat = RosterRematContext {
-        storage,
-        sync_client,
-        held: held_citations,
-        mutation_ctx: &input.mutation_ctx,
-        container_projections: &mut input.container_projections,
-        known_keks: &mut input.known_keks,
+    let roster_members = collect_roster_members(&assets.spec)?;
+    on_progress(&format!(
+        "seed roster: {} member(s) across {} group(s)",
+        roster_members.len(),
+        groups.len()
+    ));
+    let mut report = {
+        let mut remat = RosterRematContext::new(
+            storage,
+            sync_client,
+            held_citations,
+            &input.mutation_ctx,
+            merged_group_policies,
+            &mut input.container_projections,
+            &mut input.known_keks,
+        );
+        let mut report = provision_roster_groups_with_remat(
+            admin_client,
+            Some(&mut remat),
+            crypto,
+            rng,
+            registrar,
+            &groups,
+            roster_ctx,
+        )?;
+        for member in &roster_members {
+            let _ = ensure_contact_registered_and_admitted(
+                admin_client,
+                Some(&mut remat),
+                crypto,
+                rng,
+                registrar,
+                &member.contact_id,
+                roster_ctx,
+                &mut report,
+            )?;
+        }
+        report.members = report.registered_members.len();
+        report
     };
-    let mut report = provision_roster_groups_with_remat(
-        admin_client,
-        Some(&mut remat),
-        crypto,
-        rng,
-        registrar,
-        &groups,
-        roster_ctx,
-    )?;
     seed_roster_profiles_online(
         storage,
         blob_store,
@@ -153,13 +180,45 @@ where
         asset_source,
         held_citations,
         assets,
-        &groups,
+        &roster_members,
         roster_ctx,
         input,
         timestamp_iso,
         &mut report,
         on_progress,
     )?;
+    if !assets.spec.admins.is_empty() {
+        let refreshed_cids = {
+            let mut remat = RosterRematContext::new(
+                storage,
+                sync_client,
+                held_citations,
+                &input.mutation_ctx,
+                merged_group_policies,
+                &mut input.container_projections,
+                &mut input.known_keks,
+            );
+            promote_admins_online(
+                admin_client,
+                Some(&mut remat),
+                crypto,
+                rng,
+                &assets.spec.admins,
+                roster_ctx,
+                &mut report,
+                on_progress,
+            )?
+        };
+        if report.admins_promoted > 0 {
+            if let Some(updated_root) = input.container_projections.get(input.root_id).cloned() {
+                input.root_projection = updated_root;
+            }
+            let root_id = input.root_id;
+            input
+                .container_projections
+                .retain(|cid, _| cid == root_id || refreshed_cids.iter().any(|r| r == cid));
+        }
+    }
     Ok(report)
 }
 

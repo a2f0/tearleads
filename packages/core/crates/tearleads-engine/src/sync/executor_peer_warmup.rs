@@ -16,7 +16,7 @@ use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::device_chain_step::{
-    ChainSyncProgress, DeviceChainPager, DeviceChainSyncStep, DeviceChainTarget,
+    ChainSyncProgress, DeviceChainPager, DeviceChainSyncStep, DeviceChainTarget, PinScope,
 };
 use super::executor::{DefaultSyncLaneExecutor, scoped_user_key};
 use super::held_people::HeldPeople;
@@ -202,7 +202,14 @@ impl PeerChainWarmupStep {
         )?;
         let (root_sig, root_rec) = decode_pin_public_keys(&pin)?;
         register_root_signer_keys(deps.exec, pin_scope.as_org(), &user_id, &root_sig)?;
-        self.phase = sync_device_chain(deps.exec, organization_id, user_id, root_sig, root_rec);
+        self.phase = sync_device_chain(
+            deps.exec,
+            organization_id,
+            &pin_scope,
+            user_id,
+            root_sig,
+            root_rec,
+        );
         Ok(None)
     }
 
@@ -223,7 +230,7 @@ impl PeerChainWarmupStep {
                     if !attempted_users.insert(key) {
                         continue;
                     }
-                    if let Some((pin, _)) = lookup_stored_pin(
+                    if let Some((pin, pin_scope)) = lookup_stored_pin(
                         deps.storage,
                         deps.env.api_origin,
                         organization_id.as_deref(),
@@ -233,6 +240,7 @@ impl PeerChainWarmupStep {
                         self.phase = sync_device_chain(
                             deps.exec,
                             organization_id,
+                            &pin_scope,
                             user_id,
                             root_sig,
                             root_rec,
@@ -398,16 +406,36 @@ impl PeerChainWarmupStep {
     }
 }
 
+/// Verified device-chain snapshot stored strictly in `scope` alongside its
+/// history (never falling back from global to org-observed scope).
+#[must_use]
+pub(super) fn trusted_user_chain_in_scope<'a>(
+    exec: &'a DefaultSyncLaneExecutor,
+    scope: &PinScope,
+    user_id: &str,
+) -> Option<&'a tearleads_core::keying::device::progress::UserDeviceChain> {
+    let (histories, chains) = match scope {
+        PinScope::Global => (&exec.trusted_chain_histories, &exec.trusted_user_chains),
+        PinScope::Org(org_id) => {
+            let s = exec.org_user_trust.get(org_id)?;
+            (&s.trusted_chain_histories, &s.trusted_user_chains)
+        }
+    };
+    histories
+        .contains_key(user_id)
+        .then(|| chains.get(user_id))
+        .flatten()
+}
+
 fn sync_device_chain(
     exec: &DefaultSyncLaneExecutor,
     organization_id: Option<String>,
+    pin_scope: &PinScope,
     user_id: String,
     root_signing_pk: Vec<u8>,
     root_recovery_pk: Vec<u8>,
 ) -> PeerWarmupPhase {
-    let starting_chain = exec
-        .trusted_user_chain_for_org(organization_id.as_deref(), &user_id)
-        .cloned();
+    let starting_chain = trusted_user_chain_in_scope(exec, pin_scope, &user_id).cloned();
     let chain = DeviceChainSyncStep::new(DeviceChainTarget {
         organization_id,
         user_id,

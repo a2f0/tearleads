@@ -452,12 +452,14 @@ pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;
 pub use self::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
+pub use self::organization_admins::OrganizationAdmins;
 pub(crate) use self::primitives::artifact_undefined;
 pub use self::primitives::{
     MAX_SAFE_JS_INTEGER, artifact_from_json, f64_to_u64, validate_path_segment, verify_obligations,
 };
 pub use self::principal_sync_fetch::{
-    PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
+    PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_authority_and_resolver,
+    sync_principal_policy_with_resolver,
 };
 pub use self::served_organization::check_known_organization;
 pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};

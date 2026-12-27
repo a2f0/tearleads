@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::envelopes::{
     normalize_user_key_envelopes, user_key_envelopes_hash,
@@ -88,6 +89,7 @@ impl HttpPort for ScriptedHttp {
 pub(crate) struct ThreeStepChainFixture {
     pub(crate) root_pk: Vec<u8>,
     pub(crate) root_fp: String,
+    pub(crate) identity_bundle_fp: String,
     pub(crate) d1_pk: Vec<u8>,
     pub(crate) d1_sk: Vec<u8>,
     pub(crate) d1_fp: String,
@@ -144,6 +146,8 @@ pub(crate) fn build_three_step_chain(seed: u8) -> ThreeStepChainFixture {
 
     let root_fp = hex_lower(&sha256_bytes(&root_pub));
     let root_rec_fp = hex_lower(&sha256_bytes(&root_kem_pub));
+    let identity_bundle_fp =
+        user_identity_bundle_fingerprint(TEST_ORIGIN, PEER_UID, &root_pub, &root_kem_pub);
     let first_fp = hex_lower(&sha256_bytes(&first_pub));
     let first_kem_fp = hex_lower(&sha256_bytes(&first_kem_pub));
     let second_fp = hex_lower(&sha256_bytes(&second_pub));
@@ -249,6 +253,7 @@ pub(crate) fn build_three_step_chain(seed: u8) -> ThreeStepChainFixture {
     ThreeStepChainFixture {
         root_pk: root_pub,
         root_fp,
+        identity_bundle_fp,
         d1_pk: first_pub,
         d1_sk: first_priv,
         d1_fp: first_fp,

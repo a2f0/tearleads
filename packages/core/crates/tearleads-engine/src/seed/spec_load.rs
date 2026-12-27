@@ -11,7 +11,7 @@ use super::spec::{
 use super::spec_decode::{decode_seed_spec, parse_manifest_entries};
 use super::validate::{is_valid_asset_name, validate_seed_spec_json};
 
-/// Parses and validates a Continuity schema-v9 `seed.json` UTF-8 string.
+/// Parses and validates a Continuity schema-v10 `seed.json` UTF-8 string.
 ///
 /// # Errors
 /// Returns [`SeedError::InvalidSpec`] on malformed JSON or any schema/semantic violation.

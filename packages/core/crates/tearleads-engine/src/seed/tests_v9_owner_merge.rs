@@ -30,7 +30,7 @@ pub(super) fn build_owner_rows_source(
     email: &str,
 ) -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "owner": {
             "id": "maya-reyes",
@@ -44,7 +44,7 @@ pub(super) fn build_owner_rows_source(
     let maya = vec![0x89, b'P', b'N', b'G', 1, 2, 3, 4];
     let p1 = vec![0xFF, 0xD8, 0xFF, 0xE0, 5, 6, 7, 8];
     let p2 = vec![0xFF, 0xD8, 0xFF, 0xE0, 9, 10, 11, 12];
-    let expectations = r#"{"schemaVersion":9}"#.to_owned();
+    let expectations = r#"{"schemaVersion":10}"#.to_owned();
     let manifest = json!({
         "files": [
             { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": seed_digest_str(&seed_json) },
@@ -306,7 +306,7 @@ fn local_seed_owner_merge_second_device_changed_tag_respects_synced_photo_remova
 
 fn calendar_date_only_source() -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 9,
+        "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "contacts": [{ "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Reyes" } }],
         "groups": [{ "name": "Family", "members": ["rosa"] }],
@@ -326,7 +326,7 @@ fn calendar_date_only_source() -> MemoryAssetSource {
         }]
     })
     .to_string();
-    let expectations = r#"{"schemaVersion":9}"#.to_owned();
+    let expectations = r#"{"schemaVersion":10}"#.to_owned();
     let manifest = json!({
         "files": [
             { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": seed_digest_str(&seed_json) },
