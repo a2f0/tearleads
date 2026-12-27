@@ -9,11 +9,12 @@ CONSTANTS MaxPath, MaxLeaf, ServerHonest,
           RequireProof, ServeProofToLaterAdmin,
           BindLeafHead, RefuseCitationRegression,
           RefuseOlderPath, RefuseSignerRevokedSince,
-          KeepUnconfirmedGrant
+          KeepUnconfirmedGrant, BindDeviceStateHash
 ASSUME /\ MaxPath \in Nat \ {0} /\ MaxLeaf \in Nat \ {0}
        /\ {ServerHonest, RequireProof, ServeProofToLaterAdmin, BindLeafHead,
            RefuseCitationRegression, RefuseOlderPath,
-           RefuseSignerRevokedSince, KeepUnconfirmedGrant} \subseteq BOOLEAN
+           RefuseSignerRevokedSince, KeepUnconfirmedGrant,
+           BindDeviceStateHash} \subseteq BOOLEAN
 
 VARIABLES path,         \* newest state of the folder above
           revokedAt,    \* first state of it without "late"; 0 while there is none
@@ -28,8 +29,9 @@ vars == <<path, revokedAt, leaf, deletion, pinnedPath, pinnedLeaf,
           readAtDeletion, change, accepted, grantDropped, refusedHonest>>
 
 Signers == {"late", "other"}
-NoProof == [signer |-> "none", head |-> 0, cites |-> 0]
-Proofs == [signer: Signers, head: 1..MaxLeaf, cites: 1..MaxPath]
+NoProof == [signer |-> "none", head |-> 0, cites |-> 0, deviceState |-> "none"]
+Proofs == [signer: Signers, head: 1..MaxLeaf, cites: 1..MaxPath,
+           deviceState: {"valid", "forged"}]
 Live == deletion = NoProof
 
 AdminAt(signer, state) ==
@@ -61,7 +63,8 @@ RewriteLeaf ==
 (* The honest API commits a deletion only against both current states. *)
 DeleteLeaf(signer) ==
   /\ Live /\ AdminAt(signer, path)
-  /\ deletion' = [signer |-> signer, head |-> Len(leaf), cites |-> path]
+  /\ deletion' = [signer |-> signer, head |-> Len(leaf), cites |-> path,
+                  deviceState |-> "valid"]
   /\ UNCHANGED <<path, revokedAt, leaf, pinnedPath, pinnedLeaf,
                   readAtDeletion, change, accepted, grantDropped, refusedHonest>>
 
@@ -88,6 +91,7 @@ Acceptable(proof) ==
   /\ RefuseCitationRegression => proof.cites >= leaf[proof.head]
   /\ RefuseOlderPath => proof.cites >= pinnedPath
   /\ RefuseSignerRevokedSince => ~KnownRevokedSince(proof)
+  /\ BindDeviceStateHash => proof.deviceState = "valid"
 
 LeaveOut(proof) ==
   /\ change' = "leftOut" /\ accepted' = proof
@@ -159,6 +163,11 @@ RevokedSignerNeedsUnseenLeaf ==
 DroppedGrantNeedsUnseenRevocation ==
   (grantDropped /\ accepted.signer = "late" /\ revokedAt # 0)
     => pinnedPath < revokedAt
+
+(* An accepted deletion proof binds the signer device to a valid state_hash *)
+(* rather than falling back to a bare device_id key.                        *)
+AcceptedProofBindsDeviceState ==
+  change = "leftOut" => accepted.deviceState = "valid"
 
 (* No deletion and no later change of the folder above stops the change. *)
 ChangeCompletes == <>(change # "pending")

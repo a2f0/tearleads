@@ -21,6 +21,7 @@ may lose that access. The signer `other` keeps it.
 | `Signed` | [`verify_container_deletion`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify_deletion.rs) |
 | `KnownRevokedSince` / `RefuseSignerRevokedSince` | what [`still_allows`](../../../packages/core/crates/tearleads-engine/src/sync/purge_path.rs) does for a document purge, and what [`compare_deletion`](../../../packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs) must not do: a later state of a folder above is no reason to refuse |
 | `grantDropped` | [`livePrincipalContainerGrants`](../../../packages/api/src/workflows/principals/principalContainerGrants.ts) accepts a policy without the grant of a deleted container; [`signer_is_still_admin`](../../../packages/core/crates/tearleads-engine/src/sync/projections/deletion_standing.rs) decides whether the client drops it |
+| `BindDeviceStateHash` / `AcceptedProofBindsDeviceState` | [`resolve_signer_pk`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify.rs) and [`TrustedUserChainHistory.resolve_device_citation`](../../../packages/core/crates/tearleads-engine/src/sync/executor_chains.rs) bind active device signers to the cited chain state hash instead of falling back to a bare device ID |
 
 ## Properties
 
@@ -36,9 +37,11 @@ out has a deletion signed by an admin at the states it cites.
 can do together: they can hide a live folder only from a device that has seen no
 state of it from after the revocation. `DroppedGrantNeedsUnseenRevocation` holds
 as well: a device that knows of the revocation leaves the folder out but keeps
-the grant, so the user hears of it. In the model a pinned state says who has
-access. A real checkpoint holds only its hash, and the design treats a device
-that cannot tell like one that knows of a revocation.
+the grant, so the user hears of it. `AcceptedProofBindsDeviceState` ensures
+every accepted deletion proof binds its device signer to a valid `state_hash`
+rather than falling back to a bare `device_id` (#4527). In the model a pinned
+state says who has access. A real checkpoint holds only its hash, and the design
+treats a device that cannot tell like one that knows of a revocation.
 
 [`SignedContainerDeletion.cfg`](./SignedContainerDeletion.cfg) has an honest
 server and explores 14,890 generated and 5,880 distinct states.
@@ -65,6 +68,9 @@ Each control flips one constant in
 - `BindLeafHead = FALSE` and `RefuseCitationRegression = FALSE` each violate
   `RevokedSignerNeedsUnseenLeaf`.
 - `KeepUnconfirmedGrant = FALSE` violates `DroppedGrantNeedsUnseenRevocation`.
+- `BindDeviceStateHash = FALSE` violates `AcceptedProofBindsDeviceState`:
+  falling back to a bare `device_id` lookup without binding the active device to
+  its cited `state_hash` lets a forged device state pass verification (#4527).
 
 ## Boundary
 

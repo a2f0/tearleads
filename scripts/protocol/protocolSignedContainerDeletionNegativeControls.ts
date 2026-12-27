@@ -63,4 +63,12 @@ export const SIGNED_CONTAINER_DELETION_NEGATIVE_CONTROLS: readonly NegativeContr
       expect: { kind: "invariant", name: "DroppedGrantNeedsUnseenRevocation" },
       why: "A device that knows that the signer has lost access must not remove the folder's grant from the group's signed policy.",
     },
+    {
+      id: "folder-deletion-bare-device-id-fallback",
+      module: MODULE,
+      config: ADVERSARY,
+      constants: { BindDeviceStateHash: "FALSE" },
+      expect: { kind: "invariant", name: "AcceptedProofBindsDeviceState" },
+      why: "Accepting a deletion proof through bare device_id fallback without binding the active device to its cited state_hash admits a forged device state (#4527).",
+    },
   ];

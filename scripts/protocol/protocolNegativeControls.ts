@@ -24,6 +24,7 @@ import { HISTORY_NEGATIVE_CONTROLS } from "./protocolHistoryNegativeControls";
 import { MEMBER_IDENTITY_NEGATIVE_CONTROLS } from "./protocolMemberIdentityNegativeControls";
 import { MEMBERSHIP_REVISION_NEGATIVE_CONTROLS } from "./protocolMembershipRevisionNegativeControls";
 import { METADATA_LISTING_NEGATIVE_CONTROLS } from "./protocolMetadataListingNegativeControls";
+import { modelNegativeControls } from "./protocolNegativeControlConfig";
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 import { NO_BRICK_NEGATIVE_CONTROLS } from "./protocolNoBrickNegativeControls";
 import { ORGANIZATION_DIRECTORY_KEY_NEGATIVE_CONTROLS } from "./protocolOrganizationDirectoryKeyNegativeControls";
@@ -273,38 +274,17 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "action", name: "AcknowledgmentsNeverChange" },
     why: "A dishonest auth response rebinds a previously acknowledged signing identity to another user ID (#2266).",
   },
-  {
-    id: "reboot-rebinds-durable-signing-identity",
-    module: "formal/tla/local-trust/DurableIdentityBinding.tla",
-    config: "formal/tla/local-trust/DurableIdentityBinding.cfg",
-    constants: { CheckReverseBinding: "FALSE" },
-    expect: { kind: "invariant", name: "SigningFingerprintsHaveOneUser" },
-    why: "A fresh session accepts a second user for an already pinned signing fingerprint after losing volatile acknowledgments (#2329).",
-  },
-  {
-    id: "login-replaces-pinned-identity",
-    module: "formal/tla/local-trust/DurableIdentityBinding.tla",
-    config: "formal/tla/local-trust/DurableIdentityBinding.cfg",
-    constants: { CheckPinCompare: "FALSE" },
-    expect: { kind: "action", name: "PinsNeverChange" },
-    why: "A login presenting another signing key for a pinned user must not replace the pin.",
-  },
-  {
-    id: "admission-accepts-observed-pin",
-    module: "formal/tla/local-trust/DurableIdentityBinding.tla",
-    config: "formal/tla/local-trust/DurableIdentityBinding.cfg",
-    constants: { CheckAdmissionProvenance: "FALSE" },
-    expect: { kind: "invariant", name: "AdmittedUsersAreLinked" },
-    why: "Admission must not accept a pin observed from the server in place of an identity link (#2695).",
-  },
-  {
-    id: "observed-lowers-linked-pin",
-    module: "formal/tla/local-trust/DurableIdentityBinding.tla",
-    config: "formal/tla/local-trust/DurableIdentityBinding.cfg",
-    constants: { RaiseProvenanceOnly: "FALSE" },
-    expect: { kind: "action", name: "ProvenanceOnlyRises" },
-    why: "A later server answer must not demote a linked or self pin to observed (#2695).",
-  },
+  ...modelNegativeControls(
+    "formal/tla/local-trust/DurableIdentityBinding",
+    `
+    reboot-rebinds-durable-signing-identity | CheckReverseBinding=FALSE | SigningFingerprintsHaveOneUser | A fresh session accepts a second user for an already pinned signing fingerprint after losing volatile acknowledgments (#2329).
+    org-observed-rebinds-signing-fingerprint | CheckReverseBinding=FALSE | OrgObservedFingerprintsHaveOneUser | An organization-observed pin must not bind a signing fingerprint already held by another user in the same trust domain (#4527).
+    login-replaces-pinned-identity | CheckPinCompare=FALSE | action:PinsNeverChange | A login presenting another signing key for a pinned user must not replace the pin.
+    admission-accepts-observed-pin | CheckAdmissionProvenance=FALSE | AdmittedUsersAreLinked | Admission must not accept a pin observed from the server in place of an identity link (#2695).
+    observed-lowers-linked-pin | RaiseProvenanceOnly=FALSE | action:ProvenanceOnlyRises | A later server answer must not demote a linked or self pin to observed (#2695).
+    unverified-warmup-pins-org-identity | HoldBeforeVerify=FALSE | OrgObservedPinsAreVerified | Warmup must hold fetched identities until verified before pinning (#4527).
+    `,
+  ),
   {
     id: "login-finishes-under-switched-identity",
     module: "formal/tla/local-trust/UnacknowledgedInput.tla",
