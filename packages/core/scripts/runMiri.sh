@@ -30,30 +30,42 @@ if [ -n "$MIRI_TARGET_DIR" ]; then
   COMMON_FLAGS+=(--target-dir "$MIRI_TARGET_DIR")
 fi
 
+run_miri_test() {
+  local miri_flags="$1"
+  shift
+  local output status
+  set +e
+  output="$(MIRIFLAGS="$miri_flags" cargo +"$MIRI_TOOLCHAIN" miri test "${COMMON_FLAGS[@]}" "$@" 2>&1)"
+  status=$?
+  set -e
+  printf '%s\n' "$output"
+  if [ "$status" -ne 0 ]; then
+    return "$status"
+  fi
+  if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed;' <<< "$output"; then
+    echo "error: Miri filter matched zero passing tests: $*" >&2
+    return 1
+  fi
+}
+
 echo "Running Miri (${MIRI_TOOLCHAIN}) on ABI and zeroizing-buffer modules"
 
 echo "=== [1/3] Miri: tearleads-wasm raw ABI (strict provenance) ==="
-MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-symbolic-alignment-check" \
-  cargo +"$MIRI_TOOLCHAIN" miri test "${COMMON_FLAGS[@]}" \
+run_miri_test "-Zmiri-strict-provenance -Zmiri-symbolic-alignment-check" \
   -p tearleads-wasm --lib raw_wasm_abi
 
 echo "=== [2/3] Miri: tearleads-engine-wasm ABI buffers (strict provenance) ==="
-MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-symbolic-alignment-check" \
-  cargo +"$MIRI_TOOLCHAIN" miri test "${COMMON_FLAGS[@]}" \
+run_miri_test "-Zmiri-strict-provenance -Zmiri-symbolic-alignment-check" \
   -p tearleads-engine-wasm --lib wasm_abi::tests
 
 echo "=== [3/3] Miri: tearleads-native buffer & pure-Rust C ABI ==="
-MIRIFLAGS="-Zmiri-permissive-provenance -Zmiri-symbolic-alignment-check" \
-  cargo +"$MIRI_TOOLCHAIN" miri test "${COMMON_FLAGS[@]}" \
+run_miri_test "-Zmiri-permissive-provenance -Zmiri-symbolic-alignment-check" \
   -p tearleads-native --lib buffer::tests
-MIRIFLAGS="-Zmiri-permissive-provenance -Zmiri-symbolic-alignment-check" \
-  cargo +"$MIRI_TOOLCHAIN" miri test "${COMMON_FLAGS[@]}" \
+run_miri_test "-Zmiri-permissive-provenance -Zmiri-symbolic-alignment-check" \
   -p tearleads-native --lib c_abi_dispatch_rpc
-MIRIFLAGS="-Zmiri-permissive-provenance -Zmiri-symbolic-alignment-check" \
-  cargo +"$MIRI_TOOLCHAIN" miri test "${COMMON_FLAGS[@]}" \
+run_miri_test "-Zmiri-permissive-provenance -Zmiri-symbolic-alignment-check" \
   -p tearleads-native --lib c_abi_aead
-MIRIFLAGS="-Zmiri-permissive-provenance -Zmiri-symbolic-alignment-check" \
-  cargo +"$MIRI_TOOLCHAIN" miri test "${COMMON_FLAGS[@]}" \
+run_miri_test "-Zmiri-permissive-provenance -Zmiri-symbolic-alignment-check" \
   -p tearleads-native --lib c_abi_backup_chunk
 
 echo "Miri checks passed."

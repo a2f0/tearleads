@@ -117,6 +117,23 @@ cleanup_tmp_dirs() {
 }
 trap cleanup_tmp_dirs EXIT
 
+# Run a cargo test command and fail if the filter matches zero passing tests.
+run_checked_cargo_test() {
+  local output status
+  set +e
+  output="$("$@" 2>&1)"
+  status=$?
+  set -e
+  printf '%s\n' "$output"
+  if [ "$status" -ne 0 ]; then
+    return "$status"
+  fi
+  if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed;' <<< "$output"; then
+    echo "error: cargo test filter matched zero passing tests: $*" >&2
+    return 1
+  fi
+}
+
 # Check whether clang's -fsanitize=address emits the same ASan ABI version check
 # symbol exported by rustc's bundled ASan runtime. When they match (e.g. matching
 # LLVM on Linux), C code in cargo builds gets both ASan and UBSan; otherwise C
@@ -150,20 +167,25 @@ run_asan() {
     c_san_flags="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
   fi
   echo "=== ASan + UBSan (${SANITIZER_TOOLCHAIN}, ${HOST_TARGET}, CC=${CLANG_BIN}, C=${c_san_flags}) ==="
-  local sqlite_asan_opts="halt_on_error=1:abort_on_error=1"
-  local native_asan_opts="halt_on_error=1:abort_on_error=1:detect_leaks=0"
+  local strict_asan_opts="halt_on_error=1:abort_on_error=1"
   if [ "$OS_NAME" = "Darwin" ]; then
-    sqlite_asan_opts="${sqlite_asan_opts}:detect_leaks=0"
+    strict_asan_opts="${strict_asan_opts}:detect_leaks=0"
   else
-    sqlite_asan_opts="${sqlite_asan_opts}:detect_leaks=1"
+    strict_asan_opts="${strict_asan_opts}:detect_leaks=1"
   fi
+  # `tearleads-native`'s `sync::` tests spawn detached mock HTTP/WS server
+  # threads (`sync/mock_server.rs`, `sync/tests.rs`) that outlive individual
+  # test functions until process exit, so LSan is disabled on the full
+  # `tearleads-native --lib` run while `buffer::tests` runs with LSan enabled
+  # on Linux (and Miri also enforces leak freedom on the pure-Rust ABI suites).
+  local native_full_asan_opts="halt_on_error=1:abort_on_error=1:detect_leaks=0"
 
   CC="$CLANG_BIN" \
   CFLAGS="$c_san_flags" \
-  ASAN_OPTIONS="$sqlite_asan_opts" \
+  ASAN_OPTIONS="$strict_asan_opts" \
   UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
   RUSTFLAGS="-Zsanitizer=address -Clinker=$CLANG_BIN" \
-    cargo +"$SANITIZER_TOOLCHAIN" test \
+    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
       --manifest-path "$PKG_ROOT/Cargo.toml" \
       --target "$HOST_TARGET" \
       --target-dir "$target_dir" \
@@ -171,10 +193,21 @@ run_asan() {
 
   CC="$CLANG_BIN" \
   CFLAGS="$c_san_flags" \
-  ASAN_OPTIONS="$native_asan_opts" \
+  ASAN_OPTIONS="$strict_asan_opts" \
   UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
   RUSTFLAGS="-Zsanitizer=address -Clinker=$CLANG_BIN" \
-    cargo +"$SANITIZER_TOOLCHAIN" test \
+    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
+      --manifest-path "$PKG_ROOT/Cargo.toml" \
+      --target "$HOST_TARGET" \
+      --target-dir "$target_dir" \
+      -p tearleads-native --lib buffer::tests
+
+  CC="$CLANG_BIN" \
+  CFLAGS="$c_san_flags" \
+  ASAN_OPTIONS="$native_full_asan_opts" \
+  UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
+  RUSTFLAGS="-Zsanitizer=address -Clinker=$CLANG_BIN" \
+    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
       --manifest-path "$PKG_ROOT/Cargo.toml" \
       --target "$HOST_TARGET" \
       --target-dir "$target_dir" \
@@ -183,6 +216,8 @@ run_asan() {
 
 run_jni() {
   local java_home jni_os target_dir work_dir bin_path lib_dir lib_ext
+  local cargo_cflags="" cargo_rustflags=""
+  local -a extra_link_flags=()
   java_home="$(resolve_java_home)"
   case "$OS_NAME" in
     Darwin)
@@ -206,47 +241,35 @@ run_jni() {
 
   if clang_matches_rustc_asan; then
     target_dir="${SANITIZER_TARGET_DIR:-$PKG_ROOT/target/san-asan}"
-    lib_dir="$target_dir/$HOST_TARGET/debug"
-    CC="$CLANG_BIN" \
-    CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
-    RUSTFLAGS="-Zsanitizer=address -Clinker=$CLANG_BIN" \
-      cargo +"$SANITIZER_TOOLCHAIN" build \
-        --manifest-path "$PKG_ROOT/Cargo.toml" \
-        --target "$HOST_TARGET" \
-        --target-dir "$target_dir" \
-        -p tearleads-native
-    "$CLANG_BIN" -std=c11 -Wall -Wextra -Werror \
-      -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all \
-      -I"$java_home/include" \
-      -I"$java_home/include/$jni_os" \
-      -I"$PKG_ROOT/include" \
-      "$PKG_ROOT/mobile/android/tearleads_jni.c" \
-      "$PKG_ROOT/mobile/android/tearleads_jni_test.c" \
-      -L"$lib_dir" -ltearleads_native \
-      -Wl,-rpath,"$lib_dir" \
-      -Wl,-rpath,"$RUST_LIB_DIR" \
-      -o "$bin_path"
+    cargo_cflags="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+    cargo_rustflags="-Zsanitizer=address -Clinker=$CLANG_BIN"
+    extra_link_flags=("-Wl,-rpath,$RUST_LIB_DIR")
   else
     target_dir="${SANITIZER_JNI_TARGET_DIR:-${SANITIZER_TARGET_DIR:+${SANITIZER_TARGET_DIR}-jni}}"
     target_dir="${target_dir:-$PKG_ROOT/target/san-jni}"
-    lib_dir="$target_dir/$HOST_TARGET/debug"
-    CC="$CLANG_BIN" \
-      cargo +"$SANITIZER_TOOLCHAIN" build \
-        --manifest-path "$PKG_ROOT/Cargo.toml" \
-        --target "$HOST_TARGET" \
-        --target-dir "$target_dir" \
-        -p tearleads-native
-    "$CLANG_BIN" -std=c11 -Wall -Wextra -Werror \
-      -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all \
-      -I"$java_home/include" \
-      -I"$java_home/include/$jni_os" \
-      -I"$PKG_ROOT/include" \
-      "$PKG_ROOT/mobile/android/tearleads_jni.c" \
-      "$PKG_ROOT/mobile/android/tearleads_jni_test.c" \
-      -L"$lib_dir" -ltearleads_native \
-      -Wl,-rpath,"$lib_dir" \
-      -o "$bin_path"
   fi
+  lib_dir="$target_dir/$HOST_TARGET/debug"
+
+  CC="$CLANG_BIN" \
+  CFLAGS="$cargo_cflags" \
+  RUSTFLAGS="$cargo_rustflags" \
+    cargo +"$SANITIZER_TOOLCHAIN" build \
+      --manifest-path "$PKG_ROOT/Cargo.toml" \
+      --target "$HOST_TARGET" \
+      --target-dir "$target_dir" \
+      -p tearleads-native
+
+  "$CLANG_BIN" -std=c11 -Wall -Wextra -Werror \
+    -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all \
+    -I"$java_home/include" \
+    -I"$java_home/include/$jni_os" \
+    -I"$PKG_ROOT/include" \
+    "$PKG_ROOT/mobile/android/tearleads_jni.c" \
+    "$PKG_ROOT/mobile/android/tearleads_jni_test.c" \
+    -L"$lib_dir" -ltearleads_native \
+    -Wl,-rpath,"$lib_dir" \
+    "${extra_link_flags[@]+"${extra_link_flags[@]}"}" \
+    -o "$bin_path"
 
   if [ ! -f "$lib_dir/libtearleads_native.$lib_ext" ]; then
     echo "error: expected built library at $lib_dir/libtearleads_native.$lib_ext" >&2
@@ -266,12 +289,14 @@ run_jni() {
 
 run_tsan() {
   local target_dir="${SANITIZER_TARGET_DIR:-$PKG_ROOT/target/san-tsan}"
-  echo "=== TSan (${SANITIZER_TOOLCHAIN}, ${HOST_TARGET}, CC=${CLANG_BIN}) ==="
+  local c_tsan_flags="-fsanitize=thread -fno-omit-frame-pointer"
+  echo "=== TSan (${SANITIZER_TOOLCHAIN}, ${HOST_TARGET}, CC=${CLANG_BIN}, C=${c_tsan_flags}) ==="
 
   CC="$CLANG_BIN" \
+  CFLAGS="$c_tsan_flags" \
   TSAN_OPTIONS="halt_on_error=1" \
   RUSTFLAGS="-Zsanitizer=thread -Clinker=$CLANG_BIN" \
-    cargo +"$SANITIZER_TOOLCHAIN" test \
+    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
       -Zbuild-std=std,panic_unwind \
       --manifest-path "$PKG_ROOT/Cargo.toml" \
       --target "$HOST_TARGET" \
@@ -279,9 +304,10 @@ run_tsan() {
       -p tearleads-sqlite --lib thread_tests
 
   CC="$CLANG_BIN" \
+  CFLAGS="$c_tsan_flags" \
   TSAN_OPTIONS="halt_on_error=1" \
   RUSTFLAGS="-Zsanitizer=thread -Clinker=$CLANG_BIN" \
-    cargo +"$SANITIZER_TOOLCHAIN" test \
+    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
       -Zbuild-std=std,panic_unwind \
       --manifest-path "$PKG_ROOT/Cargo.toml" \
       --target "$HOST_TARGET" \

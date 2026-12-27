@@ -177,7 +177,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
-          if printf '%s\n' "$changed" | grep -Eq '^(packages/core/crates/tearleads-(sqlite|native|wasm|engine-wasm|bench)/|packages/core/mobile/android/|packages/core/include/tearleads_native\.h$|packages/core/native-abi\.json$|packages/core/Cargo\.(toml|lock)$|packages/core/scripts/run(Miri|Sanitizers)\.sh$|\.github/workflows/kani-and-fuzz\.yml$)'; then
+          if grep -Eq '^(packages/core/crates/tearleads-(sqlite|native|wasm|engine-wasm|ffi|host)/|packages/core/mobile/android/|packages/core/include/tearleads_native\.h$|packages/core/native-abi\.json$|packages/core/Cargo\.(toml|lock)$|packages/core/scripts/run(Miri|Sanitizers)\.sh$|\.github/workflows/kani-and-fuzz\.yml$)' <<< "$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"

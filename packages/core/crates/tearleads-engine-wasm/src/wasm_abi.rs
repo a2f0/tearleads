@@ -1,8 +1,8 @@
 //! Minimal `wasm32` C ABI exports (6 symbols) and synchronous Dedicated Worker
 //! host imports (5 `tearleads_host` symbols), mirroring `tearleads-wasm` with
 //! zero `wasm-bindgen` glue. Pure-Rust buffer helpers are compiled under
-//! `#[cfg(test)]` as well so host tests and Miri verify raw-pointer ownership
-//! and zeroization invariants.
+//! `#[cfg(test)]` as well so host tests and Miri verify raw-pointer ownership,
+//! aliasing, and strict-provenance invariants across allocation and free paths.
 
 #[cfg(target_arch = "wasm32")]
 use core::cell::RefCell;
@@ -262,7 +262,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn engine_wasm_abi_buffers_round_trip_and_zeroize_under_miri() {
+    fn engine_wasm_abi_buffers_round_trip_under_miri() {
         assert!(alloc_abi_buffer(0).is_null());
         assert_eq!(unsafe { take_owned_abi_buffer(ptr::null_mut(), 8) }, b"");
         assert_eq!(unsafe { take_owned_abi_buffer(ptr::null_mut(), 0) }, b"");

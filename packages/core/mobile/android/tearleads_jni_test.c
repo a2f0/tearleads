@@ -3,8 +3,9 @@
  *
  * Compiles tearleads_jni.c verbatim against the JDK's real <jni.h> and links
  * against an ASan+UBSan-instrumented libtearleads_native, verifying JNI memory
- * ownership, Get/ReleaseByteArrayElements pairing, key zeroization paths,
- * error sanitization, OOM/null-return cleanup, and full engine lifecycle.
+ * ownership, Get/ReleaseByteArrayElements pairing, persistent-open error and
+ * cleanup paths, error sanitization, OOM/null-return cleanup, and full engine
+ * lifecycle.
  */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
