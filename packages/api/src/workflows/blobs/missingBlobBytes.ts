@@ -12,9 +12,26 @@ import {
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { uniqueSortedStrings } from "../../utils/array";
+import { isSerializationFailure } from "../../utils/databaseErrors";
 import { resolveMissingContainerAncestorPaths } from "../containers/containerAncestorPaths";
 
 const MISSING_BLOB_RENOTIFY_INTERVAL_MS = 5_000;
+const MAX_SERIALIZATION_RETRIES = 3;
+
+async function withSerializationRetry<T>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await work();
+    } catch (error) {
+      if (
+        attempt >= MAX_SERIALIZATION_RETRIES ||
+        !isSerializationFailure(error)
+      ) {
+        throw error;
+      }
+    }
+  }
+}
 
 export interface MissingBlobRepairNotification {
   readonly containerIds: readonly string[];
@@ -134,39 +151,48 @@ export async function runMarkBlobBytesMissingWorkflow(
       (options.renotifyAfterMs ?? MISSING_BLOB_RENOTIFY_INTERVAL_MS),
   );
 
-  return db.transaction(async (tx) => {
-    const activeBindings = await tx
-      .select({ documentId: attachmentBindings.documentId })
-      .from(attachmentBindings)
-      .where(
-        and(
-          eq(attachmentBindings.blobId, blobId),
-          isNull(attachmentBindings.detachedAt),
-        ),
+  // Commit the single-row `blobs` mark before touching documents/containers so
+  // this workflow never holds a `blobs` row lock while acquiring `documents`
+  // and `containers` locks (preventing deadlocks with binds/detaches carrying
+  // `containerRekeys` and link rewraps that lock containers before blobs).
+  const documentIds = await withSerializationRetry(() =>
+    db.transaction(async (tx) => {
+      const activeBindings = await tx
+        .select({ documentId: attachmentBindings.documentId })
+        .from(attachmentBindings)
+        .where(
+          and(
+            eq(attachmentBindings.blobId, blobId),
+            isNull(attachmentBindings.detachedAt),
+          ),
+        );
+      const ids = uniqueSortedStrings(
+        activeBindings.map((row) => row.documentId),
       );
-    const documentIds = uniqueSortedStrings(
-      activeBindings.map((row) => row.documentId),
-    );
-    if (documentIds.length === 0) {
-      return [];
-    }
+      if (ids.length === 0) {
+        return null;
+      }
 
-    const [marked] = await tx
-      .update(blobs)
-      .set({ bytesMissingAt: now })
-      .where(
-        and(
-          eq(blobs.id, blobId),
-          or(isNull(blobs.bytesMissingAt), lt(blobs.bytesMissingAt, cutoff)),
-        ),
-      )
-      .returning({ id: blobs.id });
-    if (!marked) {
-      return [];
-    }
+      const [marked] = await tx
+        .update(blobs)
+        .set({ bytesMissingAt: now })
+        .where(
+          and(
+            eq(blobs.id, blobId),
+            or(isNull(blobs.bytesMissingAt), lt(blobs.bytesMissingAt, cutoff)),
+          ),
+        )
+        .returning({ id: blobs.id });
+      return marked ? ids : null;
+    }),
+  );
+  if (!documentIds) {
+    return [];
+  }
 
-    return touchAndBuildNotifications(tx, documentIds, now);
-  });
+  return withSerializationRetry(() =>
+    db.transaction((tx) => touchAndBuildNotifications(tx, documentIds, now)),
+  );
 }
 
 /**

@@ -312,8 +312,9 @@ Blob reads use:
   device that holds local plaintext whose SHA-256 matches the document's
   `slot.content_sha256` and holds verified write access **MAY** upload freshly
   encrypted bytes under current container KEKs and bind a replacement
-  `bindingId` citing the broken binding as `previousBindingId` (at most once
-  per `(slotId, bindingId, contentSha256)` per session; read-only holders skip
+  `bindingId` citing the broken binding as `previousBindingId` (at most one
+  settled attempt per `(slotId, bindingId, contentSha256)` per session, keeping
+  transient/2FA/billing failures retryable; read-only holders skip
   without recording a refusal, and losing a concurrent repair race on `409`
   settles cleanly). Typed verification failures report to the security
   reporter; database closure and projection-generation cancellation still abort
