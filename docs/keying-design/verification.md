@@ -6,7 +6,10 @@ Part of the [keying design](../keying-design.md).
 
 Signed manifests prevent unauthorized mutation but do not alone prove
 latest-state freshness. The protocol uses local monotonic checkpoints first,
-with an optional transparency log for cross-client append-only proofs.
+with an optional transparency log for cross-client append-only proofs. For the
+accepted Option A architecture (forward-compatible toward Option B) and Gate 2–3
+wire, witnessing, and Rust client-engine decisions, see the
+[transparency architecture ADR](./transparency-adr.md).
 
 Minimum:
 
