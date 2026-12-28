@@ -67,12 +67,18 @@ update aside. The tables and the decisions were ported
 and at `5eb6eb47f` nothing wrote them.
 
 **Fixed:** [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs)
-claims ended-lifetime windows before pulls, sets `maxPageUpdates: 1` while
-isolating suspect updates, wraps [`judge_and_apply_pulled_document_page_in_window`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs)
-in durable `Read` windows that close atomically with each page commit, wraps
+and [`document_loro_lifetime.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_lifetime.rs)
+claim ended-lifetime windows before pulls (passing ended-hidden and ended-failed
+markers through `ClaimOrphanContext`), default hosts without hidden-exit
+attribution to `LoroWindowPolicy::IsolateOnly` (and CLI runs to
+`LoroWindowPolicy::Disabled`), set `maxPageUpdates: 1` (with a 4,096-page
+isolating pull ceiling) while isolating suspect updates, wrap
+[`judge_and_apply_pulled_document_page_in_window`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs)
+in durable `Read` windows that close atomically with each page commit, wrap
 [`VerifyDocumentHistoryStepMachine`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)
-pages in non-counting `History` windows (skipping isolating scopes), and clears
-Loro crash state on remote reset in [`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs).
+pages in non-counting `History` windows (claiming orphans, skipping isolating
+scopes and final `loro_runtime` voids, and closing on error), and clear Loro
+crash state on remote reset in [`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs).
 
 ### Folders below a changed folder are not signed again
 

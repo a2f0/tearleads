@@ -8,6 +8,7 @@ use loro::LoroDoc;
 use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::document_runtime::LoroWindowKind;
+use tearleads_client::repos::verdicts::{DocumentVoidStage, list_recorded_import_voids};
 
 use crate::crdt::{encode_base64, export_full_history_snapshot};
 use crate::editing::{
@@ -16,7 +17,8 @@ use crate::editing::{
 
 use super::SyncError;
 use super::document_loro_isolation::{
-    close_loro_window, open_loro_window, read_isolating_page_limit,
+    claim_foreign_loro_windows_for_exec, close_loro_window, open_loro_window,
+    read_isolating_page_limit,
 };
 use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_pull_judge::{
@@ -81,6 +83,58 @@ pub(super) fn build_raw_pull_frontier(
     })
 }
 
+struct OpenedVerifyHistoryWindow {
+    known_final_runtime_voids: tearleads_core::canonical::StringMap<DocumentVoidStage>,
+    window: Option<(super::document_loro_isolation::OwnedLoroWindowScope, bool)>,
+}
+
+fn open_verify_history_window<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    doc: &PulledDocScope<'_>,
+    updates: &[super::document_sync_wire::DocumentSyncUpdateWire],
+) -> Result<OpenedVerifyHistoryWindow, SyncError> {
+    let known_final_runtime_voids = tearleads_core::canonical::StringMap::from_pairs(
+        list_recorded_import_voids(
+            deps.storage,
+            doc.app_kind,
+            doc.local_id,
+            DOCUMENT_VERDICT_JUDGE,
+        )?
+        .into_iter()
+        .filter(|v| v.stage == DocumentVoidStage::LoroRuntime && v.is_final())
+        .map(|v| (v.update_id, v.stage)),
+    );
+    let page_update_ids: Vec<String> = updates
+        .iter()
+        .filter(|u| !known_final_runtime_voids.contains_key(u.id.as_str()))
+        .map(|u| u.id.clone())
+        .collect();
+    let window = match deps.exec.begin_loro_history_window(deps.env.now_ms) {
+        Some(scope) => match open_loro_window(
+            deps.storage,
+            doc.app_kind,
+            doc.local_id,
+            doc.document_id,
+            scope.as_ref(),
+            LoroWindowKind::History,
+            &page_update_ids,
+            DOCUMENT_VERDICT_JUDGE,
+            deps.env.now_iso,
+        ) {
+            Ok(written) => Some((scope, written)),
+            Err(err) => {
+                deps.exec.end_loro_window();
+                return Err(err.into());
+            }
+        },
+        None => None,
+    };
+    Ok(OpenedVerifyHistoryWindow {
+        known_final_runtime_voids,
+        window,
+    })
+}
+
 /// Judges a page, and returns what to ask for next.
 ///
 /// If some updates were put off, that is the same page once more. The others are not judged again,
@@ -111,20 +165,10 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         deps.exec.group_policies(),
     )?;
     let base_snapshot = export_full_history_snapshot(&state.signed)?;
-    let empty_voids = tearleads_core::canonical::StringMap::new();
-    let page_update_ids: Vec<String> = page.response.updates.iter().map(|u| u.id.clone()).collect();
-    let window_scope = deps.exec.begin_loro_history_window(deps.env.now_ms);
-    let opened = open_loro_window(
-        deps.storage,
-        doc.app_kind,
-        doc.local_id,
-        doc.document_id,
-        window_scope.as_ref(),
-        LoroWindowKind::History,
-        &page_update_ids,
-        DOCUMENT_VERDICT_JUDGE,
-        deps.env.now_iso,
-    )?;
+    let OpenedVerifyHistoryWindow {
+        known_final_runtime_voids,
+        window,
+    } = open_verify_history_window(deps, doc, &page.response.updates)?;
     let writer_public_keys = state
         .held
         .effective_signers_for_org(deps.exec, Some(&organization_id));
@@ -140,22 +184,19 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
             deks: recovered_deks,
             writer_public_keys: &writer_public_keys,
             document_authorizations: &auths,
-            known_final_voids: &empty_voids,
+            known_final_voids: &known_final_runtime_voids,
             rebuild_budget_bytes: state
                 .rebuild_budget_bytes
                 .unwrap_or(DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES),
         },
     );
     drop(writer_public_keys);
-    if opened {
-        let _ = close_loro_window(
-            deps.storage,
-            doc.app_kind,
-            doc.local_id,
-            window_scope.as_ref(),
-        );
+    if let Some((scope, opened)) = window {
+        if opened {
+            let _ = close_loro_window(deps.storage, doc.app_kind, doc.local_id, scope.as_ref());
+        }
+        deps.exec.end_loro_window();
     }
-    deps.exec.end_loro_window();
     let judged = judged_res?;
     state.signed = judged.scratch;
     let judged_count = page.response.updates.len() - judged.deferred_ids.len();
@@ -339,12 +380,27 @@ impl VerifyDocumentHistoryStepMachine {
         })
     }
 
-    fn unavailable_if_isolating<S: StoragePort + ?Sized>(
+    fn unavailable_if_isolating<P: StepPorts>(
         &self,
-        storage: &mut S,
+        deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
-        if read_isolating_page_limit(storage, &self.app_kind, &self.local_id, &self.document_id)?
-            .is_none()
+        let _ = claim_foreign_loro_windows_for_exec(
+            deps.exec,
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            DOCUMENT_VERDICT_JUDGE,
+            deps.env.now_ms,
+            deps.env.now_iso,
+        )?;
+        if read_isolating_page_limit(
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+        )?
+        .is_none()
         {
             return Ok(None);
         }
@@ -371,7 +427,7 @@ impl VerifyDocumentHistoryStepMachine {
             match std::mem::replace(&mut self.phase, VerifyPhase::Done) {
                 VerifyPhase::FetchProjection(mut sub) => {
                     if incoming.is_none()
-                        && let Some(done) = self.unavailable_if_isolating(deps.storage)?
+                        && let Some(done) = self.unavailable_if_isolating(deps)?
                     {
                         return Ok(done);
                     }
@@ -381,7 +437,7 @@ impl VerifyDocumentHistoryStepMachine {
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
                         SyncStepProgress::Done(proj) => {
-                            if let Some(done) = self.unavailable_if_isolating(deps.storage)? {
+                            if let Some(done) = self.unavailable_if_isolating(deps)? {
                                 return Ok(done);
                             }
                             self.phase =

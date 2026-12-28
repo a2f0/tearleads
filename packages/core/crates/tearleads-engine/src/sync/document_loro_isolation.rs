@@ -2,8 +2,6 @@
 //! isolation for document sync pulls and raw history verification
 //! (`formal/tla/document-sync/VoidUpdateProgress.tla`, `#3194`).
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::document_runtime::{
     DocumentLoroWindow, LoroWindowKind as RepoWindowKind, delete_own_loro_window,
@@ -16,53 +14,42 @@ use tearleads_client::subsystems::loro::{
     LoroIsolation, LoroWindowKind as JudgeWindowKind, OrphanVerdict, judge_orphan_window,
     transition_loro_isolation,
 };
+use tearleads_core::canonical::StringSet;
 
+use super::SyncError;
+pub(super) use super::document_loro_lifetime::{LoroLifetimeState, OwnedLoroWindowScope};
+pub use super::document_loro_lifetime::{
+    LoroLifetimeStatus, LoroReadWindowScope, LoroWindowPolicy,
+};
+use super::document_sync_wire::DocumentPullFrontier;
 use super::executor::DefaultSyncLaneExecutor;
-
-static NEXT_LORO_LIFETIME_SEQ: AtomicU64 = AtomicU64::new(1);
 
 const LORO_CRASH_ATTEMPT_MESSAGE: &str = "Loro process terminated while reading update";
 
-/// Per-process Loro lifetime & open-window tracking held by
-/// [`DefaultSyncLaneExecutor`].
-#[derive(Debug, Clone, Default)]
-pub(super) struct LoroLifetimeState {
-    lifetime_id: Option<String>,
-    next_window_seq: u64,
-    open_windows: u32,
-    failed_in_lifetime: bool,
-}
+/// Default per-sync pull page ceiling (`MAX_PULL_PAGES_PER_SYNC`).
+pub(super) const MAX_PULL_PAGES_PER_SYNC: u32 = 64;
+/// Single-update isolating sync page ceiling (`64 * 64 = 4,096` updates,
+/// matching the normal 64-page x 64-update sync budget).
+pub(super) const MAX_ISOLATING_PULL_PAGES_PER_SYNC: u32 = MAX_PULL_PAGES_PER_SYNC * 64;
 
-/// Borrowed descriptor of one active Loro window in a process lifetime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LoroReadWindowScope<'a> {
-    /// Process/worker lifetime ID stored in `document_loro_windows.lifetime_id`.
-    pub lifetime_id: &'a str,
-    /// Unique window ID within `lifetime_id` stored in `document_loro_windows.window_id`.
-    pub window_id: &'a str,
-    /// `true` when this lifetime has met no prior failure and has no other open
-    /// window, so a single-update crash counts an attempt toward that update.
-    pub counts: bool,
-}
-
-/// Owned descriptor returned by [`DefaultSyncLaneExecutor::begin_loro_read_window`]
-/// and [`DefaultSyncLaneExecutor::begin_loro_history_window`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct OwnedLoroWindowScope {
-    lifetime_id: String,
-    window_id: String,
-    counts: bool,
-}
-
-impl OwnedLoroWindowScope {
-    #[must_use]
-    pub(super) fn as_ref(&self) -> LoroReadWindowScope<'_> {
-        LoroReadWindowScope {
-            lifetime_id: &self.lifetime_id,
-            window_id: &self.window_id,
-            counts: self.counts,
-        }
+/// Returns the per-sync pull page cap for a normal or isolating pull.
+#[must_use]
+pub(super) const fn max_pull_pages_for(is_isolating: bool) -> u32 {
+    if is_isolating {
+        MAX_ISOLATING_PULL_PAGES_PER_SYNC
+    } else {
+        MAX_PULL_PAGES_PER_SYNC
     }
+}
+
+/// Context describing ended lifetimes known to have closed while hidden
+/// (`HiddenKill`) or after an earlier runtime failure (`failedInLife`).
+#[derive(Debug, Clone, Copy)]
+pub struct ClaimOrphanContext<'a> {
+    /// Lifetimes that had already met a runtime failure before terminating.
+    pub ended_failed_lifetimes: &'a StringSet,
+    /// Lifetimes that ended while the app was hidden or closing cleanly.
+    pub ended_hidden_lifetimes: &'a StringSet,
 }
 
 /// Summary of ended-lifetime windows claimed for one `(app_kind, local_id)` scope.
@@ -72,79 +59,8 @@ pub struct ClaimedOrphanSummary {
     pub counted_attempts: Vec<(String, i64)>,
     /// Number of foreign windows whose updates were added to `document_loro_isolation`.
     pub isolated_windows: usize,
-    /// Number of foreign windows discarded (history, mismatched judge/doc, or empty).
+    /// Number of foreign windows discarded (history, hidden, mismatched judge/doc, or empty).
     pub discarded_windows: usize,
-}
-
-impl DefaultSyncLaneExecutor {
-    /// Configures an explicit Loro crash-window `lifetime_id` for this executor
-    /// (builder helper useful in tests and deterministic simulations).
-    #[must_use]
-    pub fn with_loro_lifetime_id(mut self, lifetime_id: impl Into<String>) -> Self {
-        self.set_loro_lifetime_id(lifetime_id);
-        self
-    }
-
-    /// Sets this executor's Loro crash-window `lifetime_id`.
-    pub fn set_loro_lifetime_id(&mut self, lifetime_id: impl Into<String>) {
-        let id = lifetime_id.into();
-        if !id.is_empty() {
-            self.loro_lifetime.lifetime_id = Some(id);
-        }
-    }
-
-    /// Returns this executor's current Loro crash-window `lifetime_id`, if assigned.
-    #[must_use]
-    pub fn loro_lifetime_id(&self) -> Option<&str> {
-        self.loro_lifetime.lifetime_id.as_deref()
-    }
-
-    pub(super) fn carry_over_loro_lifetime_from(&mut self, prev: &Self) {
-        if self.loro_lifetime.lifetime_id.is_none()
-            && let Some(ref prev_id) = prev.loro_lifetime.lifetime_id
-        {
-            self.loro_lifetime.lifetime_id = Some(prev_id.clone());
-            self.loro_lifetime.next_window_seq = prev.loro_lifetime.next_window_seq;
-            self.loro_lifetime.failed_in_lifetime = prev.loro_lifetime.failed_in_lifetime;
-        }
-    }
-
-    pub(super) fn ensure_loro_lifetime_id(&mut self, now_ms: u64) -> String {
-        if let Some(ref existing) = self.loro_lifetime.lifetime_id {
-            return existing.clone();
-        }
-        let seq = NEXT_LORO_LIFETIME_SEQ.fetch_add(1, Ordering::Relaxed);
-        let fresh = format!("life-{now_ms}-{seq}");
-        self.loro_lifetime.lifetime_id = Some(fresh.clone());
-        fresh
-    }
-
-    fn begin_loro_window(&mut self, now_ms: u64, allow_count: bool) -> OwnedLoroWindowScope {
-        let lifetime_id = self.ensure_loro_lifetime_id(now_ms);
-        self.loro_lifetime.next_window_seq = self.loro_lifetime.next_window_seq.saturating_add(1);
-        let window_id = format!("w-{}", self.loro_lifetime.next_window_seq);
-        let counts = allow_count
-            && !self.loro_lifetime.failed_in_lifetime
-            && self.loro_lifetime.open_windows == 0;
-        self.loro_lifetime.open_windows = self.loro_lifetime.open_windows.saturating_add(1);
-        OwnedLoroWindowScope {
-            lifetime_id,
-            window_id,
-            counts,
-        }
-    }
-
-    pub(super) fn begin_loro_read_window(&mut self, now_ms: u64) -> OwnedLoroWindowScope {
-        self.begin_loro_window(now_ms, true)
-    }
-
-    pub(super) fn begin_loro_history_window(&mut self, now_ms: u64) -> OwnedLoroWindowScope {
-        self.begin_loro_window(now_ms, false)
-    }
-
-    pub(super) fn end_loro_window(&mut self) {
-        self.loro_lifetime.open_windows = self.loro_lifetime.open_windows.saturating_sub(1);
-    }
 }
 
 fn encode_update_id_list(ids: &[String]) -> String {
@@ -214,14 +130,14 @@ fn save_loro_isolation<S: StoragePort + ?Sized>(
 }
 
 /// Atomically claims all orphaned `document_loro_windows` rows for
-/// `(app_kind, local_id)` belonging to ended lifetimes (`lifetime_id != own_lifetime_id`),
-/// classifying each through [`judge_orphan_window`], recording `loro_runtime`
-/// attempts or updating `document_loro_isolation`, and CAS-deleting the claimed
-/// rows inside one savepoint.
+/// `(app_kind, local_id)` belonging to ended lifetimes (`lifetime_id != own_lifetime_id`)
+/// using `ctx` for ended-hidden (`HiddenKill`) and ended-failed (`failedInLife`)
+/// classification through [`judge_orphan_window`].
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn claim_foreign_loro_windows<S: StoragePort + ?Sized>(
+#[allow(clippy::too_many_arguments)]
+pub fn claim_foreign_loro_windows_with_context<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
@@ -229,6 +145,7 @@ pub fn claim_foreign_loro_windows<S: StoragePort + ?Sized>(
     own_lifetime_id: &str,
     judge: &str,
     now_iso: &str,
+    ctx: &ClaimOrphanContext<'_>,
 ) -> Result<ClaimedOrphanSummary, RepoError> {
     run_in_savepoint(storage, "claim_foreign_loro_windows", |tx| {
         let foreign = list_foreign_loro_windows(tx, app_kind, local_id, own_lifetime_id)?;
@@ -238,6 +155,12 @@ pub fn claim_foreign_loro_windows<S: StoragePort + ?Sized>(
         }
         for win in foreign {
             let update_ids = parse_update_id_list(&win.update_ids);
+            let ended_failed = ctx
+                .ended_failed_lifetimes
+                .contains(win.lifetime_id.as_str());
+            let ended_hidden = ctx
+                .ended_hidden_lifetimes
+                .contains(win.lifetime_id.as_str());
             let verdict = judge_orphan_window(
                 win.counts,
                 &win.document_id,
@@ -245,8 +168,8 @@ pub fn claim_foreign_loro_windows<S: StoragePort + ?Sized>(
                 to_judge_kind(win.kind),
                 &update_ids,
                 document_id,
-                false,
-                false,
+                ended_failed,
+                ended_hidden,
                 judge,
             );
             match verdict {
@@ -282,6 +205,74 @@ pub fn claim_foreign_loro_windows<S: StoragePort + ?Sized>(
         }
         Ok(summary)
     })
+}
+
+/// Convenience wrapper around [`claim_foreign_loro_windows_with_context`] with
+/// empty ended-hidden and ended-failed lifetime sets.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn claim_foreign_loro_windows<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    own_lifetime_id: &str,
+    judge: &str,
+    now_iso: &str,
+) -> Result<ClaimedOrphanSummary, RepoError> {
+    let empty = StringSet::new();
+    claim_foreign_loro_windows_with_context(
+        storage,
+        app_kind,
+        local_id,
+        document_id,
+        own_lifetime_id,
+        judge,
+        now_iso,
+        &ClaimOrphanContext {
+            ended_failed_lifetimes: &empty,
+            ended_hidden_lifetimes: &empty,
+        },
+    )
+}
+
+/// Claims orphaned windows for `(app_kind, local_id, document_id)` using
+/// `exec`'s lifetime ID, policy, and recorded ended-hidden / ended-failed
+/// markers. Returns immediately when `exec` runs under
+/// [`LoroWindowPolicy::Disabled`] (e.g. CLI).
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+#[allow(clippy::too_many_arguments)]
+pub(super) fn claim_foreign_loro_windows_for_exec<S: StoragePort + ?Sized>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    judge: &str,
+    now_ms: u64,
+    now_iso: &str,
+) -> Result<ClaimedOrphanSummary, RepoError> {
+    if exec.loro_window_policy() == LoroWindowPolicy::Disabled {
+        return Ok(ClaimedOrphanSummary::default());
+    }
+    let own_lifetime_id = exec.ensure_loro_lifetime_id(now_ms);
+    let ctx = ClaimOrphanContext {
+        ended_failed_lifetimes: &exec.loro_lifetime.ended_failed_lifetimes,
+        ended_hidden_lifetimes: &exec.loro_lifetime.ended_hidden_lifetimes,
+    };
+    claim_foreign_loro_windows_with_context(
+        storage,
+        app_kind,
+        local_id,
+        document_id,
+        &own_lifetime_id,
+        judge,
+        now_iso,
+        &ctx,
+    )
 }
 
 /// Returns `Some(1)` (`maxPageUpdates: 1`) while `(app_kind, local_id)` is
@@ -464,4 +455,34 @@ pub(super) fn close_loro_window<S: StoragePort + ?Sized>(
         scope.lifetime_id,
         scope.window_id,
     )
+}
+
+/// Computes the next pull page's frontier and enforces the normal (64-page) or
+/// isolating (4,096-page) per-sync page ceiling.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn next_pull_page_frontier<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    base_frontier: DocumentPullFrontier,
+    page_count: u32,
+    frontier_version_vector: String,
+    next_cursor: String,
+) -> Result<(DocumentPullFrontier, DocumentPullFrontier, u32), SyncError> {
+    let next_max_updates = read_isolating_page_limit(storage, app_kind, local_id, document_id)?;
+    let page_limit =
+        max_pull_pages_for(next_max_updates.is_some() || base_frontier.max_page_updates.is_some());
+    let next_page_count = page_count.saturating_add(1);
+    if next_page_count >= page_limit {
+        return Err(SyncError::Protocol(format!(
+            "document pull exceeded {page_limit} pages for {document_id}"
+        )));
+    }
+    let mut next_frontier = base_frontier.clone();
+    next_frontier.local_version_vector = Some(frontier_version_vector);
+    next_frontier.max_page_updates = next_max_updates;
+    next_frontier.processed_through_update_id = None;
+    next_frontier.pull_cursor = Some(next_cursor);
+    Ok((base_frontier, next_frontier, next_page_count))
 }

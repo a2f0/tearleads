@@ -7,7 +7,7 @@ use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
-use super::document_loro_isolation::claim_foreign_loro_windows;
+use super::document_loro_isolation::claim_foreign_loro_windows_for_exec;
 use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_push::DocumentPushOutcome;
 use super::document_queue_merge::coalesce_queued_local_updates;
@@ -133,14 +133,14 @@ impl DocumentSyncStepMachine {
         } else {
             queued
         };
-        let lifetime_id = deps.exec.ensure_loro_lifetime_id(deps.env.now_ms);
-        let _ = claim_foreign_loro_windows(
+        let _ = claim_foreign_loro_windows_for_exec(
+            deps.exec,
             deps.storage,
             &self.app_kind,
             &self.local_id,
             &self.document_id,
-            &lifetime_id,
             DOCUMENT_VERDICT_JUDGE,
+            deps.env.now_ms,
             deps.env.now_iso,
         )?;
         let (base_frontier, sent_cursor) = build_current_frontier(

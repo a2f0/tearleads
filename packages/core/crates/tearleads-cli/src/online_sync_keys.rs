@@ -23,6 +23,7 @@ use tearleads_engine::sync::device_chain::{
     SyncUserDeviceChainParams, fetch_and_open_user_device_keys, sync_user_device_chain,
     sync_user_device_chain_for_org,
 };
+use tearleads_engine::sync::document_loro_isolation::LoroWindowPolicy;
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, OrgTrustScope};
 use tearleads_engine::sync::http::SyncHttpClient;
@@ -96,7 +97,8 @@ impl CliSyncSession {
             CallerUnwrapKeys::default(),
             DOCUMENTS_APP_KIND,
             1,
-        );
+        )
+        .with_loro_window_policy(LoroWindowPolicy::Disabled);
         Self {
             executor,
             held_citations: HeldProjectionCitations::default(),
@@ -211,7 +213,8 @@ impl CliSyncSession {
             group_secret_keys_by_epoch_id: StringMap::new(),
         };
         let mut executor =
-            DefaultSyncLaneExecutor::new(author, caller_keys, DOCUMENTS_APP_KIND, own_peer_id);
+            DefaultSyncLaneExecutor::new(author, caller_keys, DOCUMENTS_APP_KIND, own_peer_id)
+                .with_loro_window_policy(LoroWindowPolicy::Disabled);
         executor.register_synced_user_chain(&derived.keys.signing_public_key, &synced)?;
         if let Some(target) = own_latest_target {
             executor.register_user_target(target);

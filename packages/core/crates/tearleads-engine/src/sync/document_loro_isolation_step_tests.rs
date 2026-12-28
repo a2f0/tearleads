@@ -5,15 +5,18 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::document_runtime::{
-    LoroRuntimeAttemptInput, LoroWindowKind, get_loro_isolation, record_loro_runtime_attempt,
-    set_loro_isolation,
+    LoroRuntimeAttemptInput, LoroWindowKind, get_loro_isolation, list_foreign_loro_windows,
+    record_loro_runtime_attempt, set_loro_isolation,
 };
 use tearleads_client::repos::verdicts::{
     DocumentSyncVerdictInput, DocumentVoidStage, DocumentVoidVerdict, list_final_void_update_ids,
     list_recorded_import_voids, record_document_sync_verdicts,
 };
 
-use super::document_loro_isolation::{LoroReadWindowScope, scope_needs_isolated_pull};
+use super::document_loro_isolation::{
+    LoroLifetimeStatus, LoroReadWindowScope, LoroWindowPolicy, claim_foreign_loro_windows_for_exec,
+    max_pull_pages_for, scope_needs_isolated_pull,
+};
 use super::document_loro_isolation_tests::{
     APP, DOC_ID, LOCAL_ID, NOW, ORG_ID, claim_for, iso_limit, open_win, record_attempt, scope,
     seed_window,
@@ -192,5 +195,209 @@ fn step_machine_claims_orphan_sends_max_page_updates_1_and_verify_skips_isolatin
     assert_eq!(
         get_loro_isolation(&mut db, "documents", LOCAL_ID).unwrap(),
         None
+    );
+}
+
+#[test]
+fn loro_window_policy_and_lifetime_machine_enforce_hidden_failed_and_disabled_rules() {
+    let dir = TempTestDir::new("loro-iso-policy");
+    let mut db = open_chacha_db(&dir, "loro.db", 0x65);
+    assert_eq!(max_pull_pages_for(false), 64);
+    assert_eq!(max_pull_pages_for(true), 4096);
+
+    // Safe default policy is IsolateOnly: read windows open non-counting so
+    // hosts without hidden-exit markers never void an honest update on close.
+    let mut iso_exec = make_test_exec().with_loro_lifetime_id("life-iso");
+    assert_eq!(iso_exec.loro_window_policy(), LoroWindowPolicy::IsolateOnly);
+    let w_iso = iso_exec.begin_loro_read_window(10).unwrap();
+    assert!(!w_iso.as_ref().counts);
+    iso_exec.end_loro_window();
+
+    // Disabled policy (CLI): opens no windows and skips orphan claiming.
+    let mut cli_exec = make_test_exec()
+        .with_loro_lifetime_id("life-cli")
+        .with_loro_window_policy(LoroWindowPolicy::Disabled);
+    assert!(cli_exec.begin_loro_read_window(10).is_none());
+    assert!(cli_exec.begin_loro_history_window(10).is_none());
+    seed_window(&mut db, APP, "loc-cli", "other-life", r#"["u-cli"]"#, true);
+    let cli_claim = claim_foreign_loro_windows_for_exec(
+        &mut cli_exec,
+        &mut db,
+        APP,
+        "loc-cli",
+        DOC_ID,
+        DOCUMENT_VERDICT_JUDGE,
+        10,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(cli_claim.counted_attempts, Vec::new());
+    assert_eq!(cli_claim.isolated_windows, 0);
+    assert_eq!(cli_claim.discarded_windows, 0);
+    assert_eq!(
+        list_foreign_loro_windows(&mut db, APP, "loc-cli", "life-cli")
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // CountVisibleDeaths: first window counts, concurrent window does not,
+    // closing returns to Idle, and mark_loro_lifetime_failed pins Failed.
+    let mut vis_exec = make_test_exec()
+        .with_loro_lifetime_id("life-vis")
+        .with_loro_window_policy(LoroWindowPolicy::CountVisibleDeaths);
+    let w1 = vis_exec.begin_loro_read_window(20).unwrap();
+    assert!(w1.as_ref().counts);
+    let w2 = vis_exec.begin_loro_read_window(20).unwrap();
+    assert!(!w2.as_ref().counts);
+    vis_exec.end_loro_window();
+    vis_exec.end_loro_window();
+    assert!(matches!(
+        vis_exec.loro_lifetime.status,
+        LoroLifetimeStatus::Idle { .. }
+    ));
+
+    let w3 = vis_exec.begin_loro_read_window(30).unwrap();
+    assert!(w3.as_ref().counts);
+    assert!(open_win(
+        &mut db,
+        "loc-fail",
+        w3.as_ref(),
+        LoroWindowKind::Read,
+        &["u-fail".to_owned()],
+    ));
+    vis_exec.mark_loro_lifetime_failed(&mut db, 30).unwrap();
+    assert!(matches!(
+        vis_exec.loro_lifetime.status,
+        LoroLifetimeStatus::Failed { .. }
+    ));
+    let marked = list_foreign_loro_windows(&mut db, APP, "loc-fail", "life-after").unwrap();
+    assert_eq!(marked.len(), 1);
+    assert!(!marked[0].counts);
+    vis_exec.end_loro_window();
+    let w4 = vis_exec.begin_loro_read_window(40).unwrap();
+    assert!(!w4.as_ref().counts);
+    vis_exec.end_loro_window();
+}
+
+#[test]
+fn hidden_and_failed_ended_lifetimes_and_verify_orphan_claim() {
+    let dir = TempTestDir::new("loro-iso-hidden-failed");
+    let mut db = open_chacha_db(&dir, "loro.db", 0x66);
+    let mut vis_exec = make_test_exec()
+        .with_loro_lifetime_id("life-vis")
+        .with_loro_window_policy(LoroWindowPolicy::CountVisibleDeaths);
+
+    // HiddenKill (`ended_hidden_lifetimes`): discards single-update counting orphan.
+    seed_window(
+        &mut db,
+        APP,
+        "loc-hidden",
+        "hidden-life",
+        r#"["u-honest"]"#,
+        true,
+    );
+    vis_exec.note_ended_hidden_lifetime("hidden-life");
+    let hidden_claim = claim_foreign_loro_windows_for_exec(
+        &mut vis_exec,
+        &mut db,
+        APP,
+        "loc-hidden",
+        DOC_ID,
+        DOCUMENT_VERDICT_JUDGE,
+        50,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(hidden_claim.discarded_windows, 1);
+    assert_eq!(hidden_claim.counted_attempts, Vec::new());
+    assert_eq!(hidden_claim.isolated_windows, 0);
+    assert_eq!(iso_limit(&mut db, "loc-hidden"), None);
+    assert_eq!(
+        list_recorded_import_voids(&mut db, APP, "loc-hidden", DOCUMENT_VERDICT_JUDGE).unwrap(),
+        Vec::new()
+    );
+    assert_eq!(
+        list_foreign_loro_windows(&mut db, APP, "loc-hidden", "life-vis").unwrap(),
+        Vec::new()
+    );
+
+    // failedInLife (`ended_failed_lifetimes`): isolates instead of counting.
+    seed_window(
+        &mut db,
+        APP,
+        "loc-ended-fail",
+        "failed-life",
+        r#"["u-after-trap"]"#,
+        true,
+    );
+    vis_exec.note_ended_failed_lifetime("failed-life");
+    let failed_claim = claim_foreign_loro_windows_for_exec(
+        &mut vis_exec,
+        &mut db,
+        APP,
+        "loc-ended-fail",
+        DOC_ID,
+        DOCUMENT_VERDICT_JUDGE,
+        60,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(failed_claim.isolated_windows, 1);
+    assert_eq!(failed_claim.counted_attempts, Vec::new());
+    assert_eq!(iso_limit(&mut db, "loc-ended-fail"), Some(1));
+
+    // carry_over_caches_from preserves Failed status, policy, and ended markers.
+    vis_exec.mark_loro_lifetime_failed(&mut db, 70).unwrap();
+    let mut carried = make_test_exec();
+    carried.carry_over_caches_from(&vis_exec);
+    assert_eq!(
+        carried.loro_window_policy(),
+        LoroWindowPolicy::CountVisibleDeaths
+    );
+    assert!(matches!(
+        carried.loro_lifetime.status,
+        LoroLifetimeStatus::Failed { .. }
+    ));
+    assert!(
+        carried
+            .loro_lifetime
+            .ended_hidden_lifetimes
+            .contains("hidden-life")
+    );
+    assert!(
+        carried
+            .loro_lifetime
+            .ended_failed_lifetimes
+            .contains("failed-life")
+    );
+}
+
+#[test]
+fn verify_claims_foreign_orphan_before_sending_http() {
+    let dir = TempTestDir::new("loro-iso-verify-orphan");
+    let mut db = open_chacha_db(&dir, "loro.db", 0x67);
+    seed_document_stub(&mut db, "documents", "loc-unclaimed", DOC_ID);
+    seed_window(
+        &mut db,
+        "documents",
+        "loc-unclaimed",
+        "crashed-life",
+        r#"["u-1","u-2"]"#,
+        false,
+    );
+    let mut verify_exec = make_test_exec().with_loro_lifetime_id("verify-life");
+    let mut verify = VerifyDocumentHistoryStepMachine::new("documents", "loc-unclaimed", DOC_ID);
+    let verify_out =
+        with_step_deps(&mut verify_exec, &mut db, |deps| verify.step(deps, None)).unwrap();
+    let SyncStepProgress::Done(report) = verify_out else {
+        panic!("verify must claim foreign orphan and stop before HTTP");
+    };
+    assert_eq!(report["status"], "unavailable");
+    assert_eq!(report["reason"], "unsettled");
+    assert!(
+        get_loro_isolation(&mut db, "documents", "loc-unclaimed")
+            .unwrap()
+            .is_some()
     );
 }

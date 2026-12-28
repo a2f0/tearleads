@@ -96,6 +96,7 @@ pub mod document_loro_isolation;
 mod document_loro_isolation_step_tests;
 #[cfg(test)]
 mod document_loro_isolation_tests;
+mod document_loro_lifetime;
 /// Batched & single document pull, committed-DEK decryption, void judgement, and materialization.
 pub mod document_pull;
 mod document_pull_judge;

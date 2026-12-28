@@ -18,9 +18,7 @@ use crate::crdt::{encode_version_vector, export_full_history_snapshot, satisfies
 use crate::materializer::{DocumentMaterializationInput, materialize_pulled_document_projections};
 
 pub use super::document_loro_isolation::LoroReadWindowScope;
-use super::document_loro_isolation::{
-    claim_foreign_loro_windows, close_loro_window, open_pull_read_window_if_needed,
-};
+use super::document_loro_isolation::{close_loro_window, open_pull_read_window_if_needed};
 pub use super::document_pull_judge::DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES;
 use super::document_pull_judge::{
     JudgePageContext, JudgedPullPage, build_pull_page_position, build_updated_document_row,
@@ -280,17 +278,6 @@ pub fn judge_and_apply_pulled_document_page_in_window<
             "refusing pull page for terminally purged document {}",
             response.document_id
         )));
-    }
-    if let Some(scope) = window {
-        let _ = claim_foreign_loro_windows(
-            storage,
-            input.app_kind,
-            input.local_id,
-            &response.document_id,
-            scope.lifetime_id,
-            DOCUMENT_VERDICT_JUDGE,
-            input.now_iso,
-        )?;
     }
 
     let reconstructed = reconstruct_document_from_storage(
