@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde_json::Value;
 
 use crate::server_projections::SimProjections;
-use crate::server_types::{SimServer, SimServerContainer};
+use crate::server_types::{SimServer, SimServerContainer, SimServerDocument};
 
 /// Transactional snapshot of container/document mutation state on [`SimServer`].
 pub(crate) struct SimServerMutationSnapshot {
@@ -14,7 +14,7 @@ pub(crate) struct SimServerMutationSnapshot {
     projections: SimProjections,
     container_access_levels: BTreeMap<String, BTreeMap<String, String>>,
     container_write_grants: BTreeMap<String, BTreeSet<String>>,
-    revoked_user_containers: BTreeMap<(String, String), (u64, String)>,
+    revoked_user_containers: BTreeMap<(String, String), (u64, String, Option<String>)>,
     document_unlink_tombstones: BTreeMap<String, BTreeMap<String, (u64, String)>>,
     next_seq: u64,
 }
@@ -83,7 +83,7 @@ impl SimServer {
         let order = self.alloc_seq();
         self.revoked_user_containers.insert(
             (user_id.to_owned(), container_id.to_owned()),
-            (order, now_iso.to_owned()),
+            (order, now_iso.to_owned(), None),
         );
     }
 
@@ -295,5 +295,121 @@ fn access_level_rank(level: &str) -> u8 {
         "write" => 2,
         "read" => 1,
         _ => 0,
+    }
+}
+
+fn active_document_containers<'a>(srv: &SimServer, doc: &'a SimServerDocument) -> Vec<&'a str> {
+    doc.linked_container_ids
+        .iter()
+        .filter(|cid| srv.containers.get(cid.as_str()).is_some_and(|c| !c.revoked))
+        .map(String::as_str)
+        .collect()
+}
+
+fn user_has_document_access(
+    srv: &SimServer,
+    doc: &SimServerDocument,
+    authed_user: &str,
+    write_required: bool,
+) -> bool {
+    let active = active_document_containers(srv, doc);
+    if active.is_empty() {
+        return false;
+    }
+    if srv.has_tracked_container_grants() {
+        return active.iter().any(|cid| {
+            let level = srv.effective_container_access(cid, authed_user);
+            if write_required {
+                matches!(level, Some("admin" | "write"))
+            } else {
+                level.is_some()
+            }
+        });
+    }
+    if !srv.accounts.is_empty() {
+        return srv.has_active_org_membership(authed_user, &doc.organization_id);
+    }
+    true
+}
+
+/// Checks whether `authed_user` has at least read (`"read"`, `"write"`, or `"admin"`)
+/// access to `doc` through at least one non-revoked linked container.
+pub(crate) fn user_can_read_document(
+    srv: &SimServer,
+    doc: &SimServerDocument,
+    authed_user: &str,
+) -> bool {
+    user_has_document_access(srv, doc, authed_user, false)
+}
+
+/// Checks whether `authed_user` has write (`"admin"` or `"write"`) access to `doc`
+/// through at least one non-revoked linked container.
+pub(crate) fn user_can_write_document(
+    srv: &SimServer,
+    doc: &SimServerDocument,
+    authed_user: &str,
+) -> bool {
+    user_has_document_access(srv, doc, authed_user, true)
+}
+
+/// Checks whether `authed_user` holds at least `min_level` (`"read"`, `"write"`, or `"admin"`)
+/// on `container_id`.
+pub(crate) fn user_has_container_access(
+    srv: &SimServer,
+    container_id: &str,
+    authed_user: &str,
+    min_level: &str,
+) -> bool {
+    let Some(effective) = srv.effective_container_access(container_id, authed_user) else {
+        return false;
+    };
+    match min_level {
+        "admin" => effective == "admin",
+        "write" => matches!(effective, "admin" | "write"),
+        _ => true,
+    }
+}
+
+/// Captures `(user_id, container_id, visible_parent_id)` triples for every user
+/// that holds effective access on `container_id` or any of its `descendants`
+/// before a move.
+pub(crate) fn collect_subtree_user_access(
+    srv: &SimServer,
+    container_id: &str,
+    descendants: &[String],
+) -> Vec<(String, String, Option<String>)> {
+    let mut out = Vec::new();
+    for uid in srv.accounts.keys() {
+        for cid in std::iter::once(container_id).chain(descendants.iter().map(String::as_str)) {
+            if srv.effective_container_access(cid, uid).is_some() {
+                let visible_parent = srv
+                    .containers
+                    .get(cid)
+                    .and_then(|c| c.parent_id.as_deref())
+                    .filter(|pid| srv.effective_container_access(pid, uid).is_some())
+                    .map(str::to_owned);
+                out.push((uid.clone(), cid.to_owned(), visible_parent));
+            }
+        }
+    }
+    out
+}
+
+/// Records per-user `access_revoked` tombstones for every user who lost
+/// inherited access to `container_id` or its descendants after a move
+/// (matching `persistMoveAccessLossTombstones`).
+pub(crate) fn record_move_access_loss_tombstones(
+    srv: &mut SimServer,
+    before_access: &[(String, String, Option<String>)],
+    now_iso: &str,
+) {
+    for (uid, cid, lost_from_parent) in before_access {
+        if srv.effective_container_access(cid, uid).is_none() {
+            let order = srv.alloc_seq();
+            srv.revoked_user_containers.insert(
+                (uid.clone(), cid.clone()),
+                (order, now_iso.to_owned(), lost_from_parent.clone()),
+            );
+        }
     }
 }

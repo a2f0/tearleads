@@ -64,24 +64,34 @@ fn list_doc_ids_in_folder(world: &mut AppWorld, device: &str, folder_id: &str) -
         .collect()
 }
 
+pub(crate) fn send_json_request(
+    http: &mut SimHttpPort,
+    method: HttpMethod,
+    path: &str,
+    bearer: &str,
+    body: Option<&Value>,
+) -> (u16, Value) {
+    let resp = http
+        .send(&HttpRequest {
+            method,
+            url: format!("{SIM_API_ORIGIN}{path}"),
+            headers: vec![HttpHeader {
+                name: "Authorization".to_owned(),
+                value: format!("Bearer {bearer}"),
+            }],
+            body: body.map_or_else(Vec::new, |b| b.to_string().into_bytes()),
+        })
+        .unwrap();
+    (resp.status, serde_json::from_slice(&resp.body).unwrap())
+}
+
 pub(crate) fn send_post_json(
     http: &mut SimHttpPort,
     path: &str,
     bearer: &str,
     body: &Value,
 ) -> (u16, Value) {
-    let resp = http
-        .send(&HttpRequest {
-            method: HttpMethod::Post,
-            url: format!("{SIM_API_ORIGIN}{path}"),
-            headers: vec![HttpHeader {
-                name: "Authorization".to_owned(),
-                value: format!("Bearer {bearer}"),
-            }],
-            body: body.to_string().into_bytes(),
-        })
-        .unwrap();
-    (resp.status, serde_json::from_slice(&resp.body).unwrap())
+    send_json_request(http, HttpMethod::Post, path, bearer, Some(body))
 }
 
 #[test]
@@ -312,9 +322,9 @@ fn crash_after_document_create_commit_adopts_on_409_retry() -> Result<(), SimErr
     let existing_docs: std::collections::BTreeSet<String> =
         world.server()?.documents.keys().cloned().collect();
 
-    // Hold POST /documents only long enough to observe when it commits, or deliver
-    // prerequisite projection fetches until POST /documents executes on SimServer
-    // while its 200 response is still buffered in LAPTOP's in-flight queue.
+    // Step LAPTOP through prerequisite projection fetches until POST /documents
+    // executes and commits on SimServer while its 200 response sits undelivered
+    // in LAPTOP's arrival queue.
     let note_local = world
         .device(LAPTOP)?
         .create_note(&alpha, "Crash Adopt\nfrom laptop")?;

@@ -1,22 +1,21 @@
 //! Verified client-initiated container mutation routes (`move`, `share`,
 //! `rekey`, `revoke`, `recite`) for [`SimServer`].
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
 
-use crate::server_access::sync_container_direct_grants;
+use crate::server_access::{
+    collect_subtree_user_access, record_move_access_loss_tombstones, sync_container_direct_grants,
+    user_has_container_access,
+};
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_mutations_proj::{
     build_kek_and_mutation_ack, build_manifest_history, build_updated_container_projection,
-    derive_next_container_bundle, refresh_dependent_projections,
+    check_carried_rekey_coverage, derive_next_container_bundle, refresh_dependent_projections,
 };
 use crate::server_projections::SimSignedProjection;
 use crate::server_types::{SimServer, SimServerContainer};
-use crate::server_verify::{
-    require_container_access_and_head, user_has_container_access, verify_signed_access_event,
-};
+use crate::server_verify::{require_container_access_and_head, verify_signed_access_event};
 
 const CONTAINER_ACTION_EVENTS: [(&str, &str); 5] = [
     ("share", "container.grant"),
@@ -56,30 +55,22 @@ pub(crate) fn handle_container_mutation(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if is_rotation && !descendants.is_empty() {
-        let carried_ids: BTreeSet<&str> = carried
-            .iter()
-            .filter_map(|item| item.pointer("/event/objectId").and_then(Value::as_str))
-            .collect();
-        if descendants
-            .iter()
-            .any(|cid| !carried_ids.contains(cid.as_str()))
-        {
-            return json_response(
-                409,
-                &json!({
-                    "code": "container_descendant_rekeys_required",
-                    "error": "descendant rekeys required",
-                    "requiredContainerIds": descendants,
-                }),
-            );
-        }
+    if is_rotation
+        && !descendants.is_empty()
+        && let Err(resp) = check_carried_rekey_coverage(&descendants, &carried)
+    {
+        return resp;
     }
 
     let prev_parent = srv
         .containers
         .get(container_id)
         .and_then(|c| c.parent_id.clone());
+    let before_move_access = if action == "move" {
+        collect_subtree_user_access(srv, container_id, &descendants)
+    } else {
+        Vec::new()
+    };
     let snap = srv.snapshot_mutation_state();
     let mut ack = match apply_container_mutation_entry(
         srv,
@@ -121,6 +112,9 @@ pub(crate) fn handle_container_mutation(
         }
     }
 
+    if action == "move" {
+        record_move_access_loss_tombstones(srv, &before_move_access, now_iso);
+    }
     if action != "recite" {
         emit_mutation_hints(
             srv,

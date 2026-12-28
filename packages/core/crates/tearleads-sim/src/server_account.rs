@@ -16,7 +16,7 @@ use tearleads_engine::sync::device_chain::USER_DEVICE_CHAIN_PAGE_LIMIT;
 use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
 
 use crate::server_http::{audit_org_access, json_response};
-use crate::server_org_read_model_wire::commit_group_policy;
+use crate::server_org_policy_routes::commit_group_policy;
 use crate::server_types::SimServer;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;

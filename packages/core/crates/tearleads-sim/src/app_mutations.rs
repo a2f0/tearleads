@@ -1,32 +1,18 @@
 //! Client-initiated mutation RPCs (`create_folder`, `create_note`, `move_folder`,
-//! `move_document`, `share_folder`, `revoke_folder_access`, `remove_device`) and
-//! multi-user organization enrollment for [`AppDevice`] and [`AppWorld`].
+//! `move_document`, `share_folder`, `revoke_folder_access`, `remove_device`) for
+//! [`AppDevice`] and [`AppWorld`].
 
 #[cfg(test)]
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::documents::get_document;
-use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
-    advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
-};
 use tearleads_client::repos::incidents::list_security_incidents;
-use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_engine::admin::policy_mutations::MemberEncryptionTarget;
-use tearleads_engine::auth::device_enrollment::{RootKeyMaterial, decode_key_epoch_secrets};
-use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::document_write::random_uuid_v4;
-use tearleads_engine::sync::hex_lower;
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_proto::engine::v1 as pb;
-use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::app_device::{APP_KIND, AppDevice, AppUser, lock_server};
+use crate::app_device::{APP_KIND, AppDevice};
 use crate::app_rpc::rpc;
-use crate::app_world::{AppWorld, root_keys};
+use crate::app_world::AppWorld;
 use crate::error::SimError;
-use crate::server_http::SIM_API_ORIGIN;
 
 impl AppDevice {
     /// Returns the authenticated user ID of this device.
@@ -247,6 +233,16 @@ impl AppDevice {
         Ok(())
     }
 
+    /// Returns parsed JSON bodies of currently held HTTP requests on this device.
+    #[cfg(test)]
+    pub(crate) fn held_http_bodies(&self) -> Vec<serde_json::Value> {
+        self.network
+            .held_request_bodies()
+            .into_iter()
+            .map(|raw| serde_json::from_slice(&raw).unwrap_or(serde_json::Value::Null))
+            .collect()
+    }
+
     /// Starts a remote `RemoveDevice` auth workflow removing `target_device_id`
     /// (including inline personal-organization key rotation).
     ///
@@ -292,166 +288,4 @@ impl AppWorld {
         }
         Ok(delivered)
     }
-
-    /// Enrolls an additional user (e.g. Bob) with `device_names` and admits them
-    /// into the founder's organization with a genuinely signed `Members` v2 +
-    /// `Organization` v2 policy pair so roster-vouched sharing verifies end-to-end.
-    ///
-    /// Returns the newly created user's `user_id`.
-    ///
-    /// # Errors
-    /// Returns [`SimError`] if device enrollment or policy signing fails.
-    pub fn add_member_user(&mut self, device_names: &[&str]) -> Result<String, SimError> {
-        if device_names.is_empty() {
-            return Err(SimError::Internal(
-                "member user needs at least one device".to_owned(),
-            ));
-        }
-        let member = AppUser {
-            user_id: random_uuid_v4(&mut self.rng)?,
-            organization_id: random_uuid_v4(&mut self.rng)?,
-            root_keys: root_keys(&mut self.rng)?,
-        };
-        {
-            let mut srv = lock_server(&self.server)?;
-            srv.register_account(
-                &member.user_id,
-                &member.organization_id,
-                &member.root_keys.signing_public_key,
-                &member.root_keys.recovery_public_key,
-            );
-            srv.add_org_membership(&member.user_id, &self.user.organization_id);
-        }
-        let mut new_devices = Vec::with_capacity(device_names.len());
-        for (idx, name) in device_names.iter().enumerate() {
-            let db_path = self.directory.path().join(format!("{name}.db"));
-            new_devices.push(AppDevice::install(
-                name,
-                &member,
-                &self.server,
-                &self.clock,
-                self.rng.fork(),
-                db_path,
-                idx == 0,
-            )?);
-        }
-        let (founder_target, founder_sk) = member_encryption_target_and_sk(
-            self.devices
-                .first_mut()
-                .ok_or_else(|| SimError::Internal("world has no founder device".to_owned()))?,
-        )?;
-        let first_new = new_devices
-            .first_mut()
-            .ok_or_else(|| SimError::Internal("member user has no device".to_owned()))?;
-        let (member_target, _) = member_encryption_target_and_sk(first_new)?;
-        let now_iso = self.clock.now_iso();
-        let checkpoints = build_vouching_checkpoints(
-            &self.user.user_id,
-            &self.user.root_keys,
-            &founder_target.user_device_state_hash,
-            &member.user_id,
-            &member.root_keys,
-            &member_target.user_device_state_hash,
-            &now_iso,
-        )?;
-        {
-            let mut srv = lock_server(&self.server)?;
-            if let Some(rm) = srv.org_read_models.get_mut(&self.user.organization_id) {
-                rm.add_member_for_sim(
-                    &mut self.rng,
-                    checkpoints,
-                    &self.user.root_keys,
-                    &founder_target,
-                    &founder_sk,
-                    &member.user_id,
-                    &member.root_keys,
-                    &member_target,
-                    &now_iso,
-                )?;
-            }
-        }
-        self.devices.extend(new_devices);
-        Ok(member.user_id)
-    }
-}
-
-fn member_encryption_target_and_sk(
-    device: &mut AppDevice,
-) -> Result<(MemberEncryptionTarget, zeroize::Zeroizing<Vec<u8>>), SimError> {
-    let enrollment = device.enrollment()?;
-    let secrets = decode_key_epoch_secrets(&enrollment.key_epoch_secrets)?;
-    let secret = secrets
-        .last()
-        .ok_or_else(|| SimError::Internal("missing user key epoch secret".to_owned()))?;
-    let pair = derive_user_encryption_key_pair(secret)?;
-    Ok((
-        MemberEncryptionTarget {
-            user_id: device.user.user_id.clone(),
-            user_device_state_hash: enrollment.chain_state_hash,
-            user_key_epoch: u64::try_from(secrets.len()).unwrap_or(1),
-            public_key: pair.public_key,
-        },
-        pair.secret_key,
-    ))
-}
-
-fn build_vouching_checkpoints(
-    founder_uid: &str,
-    founder_keys: &RootKeyMaterial,
-    founder_state_hash: &str,
-    member_uid: &str,
-    member_keys: &RootKeyMaterial,
-    member_state_hash: &str,
-    now_iso: &str,
-) -> Result<RecipientCheckpoints, SimError> {
-    let mut db = NativeSqliteConnection::open_memory()
-        .map_err(|e| SimError::Internal(format!("scratch db open: {e}")))?;
-    ensure_full_database_schema(&mut db, 1_775_000_000_000)
-        .map_err(|e| SimError::Internal(format!("scratch db migrate: {e}")))?;
-    for (uid, keys, state_hash, prov) in [
-        (
-            founder_uid,
-            founder_keys,
-            founder_state_hash,
-            IdentityPinProvenance::SelfPin,
-        ),
-        (
-            member_uid,
-            member_keys,
-            member_state_hash,
-            IdentityPinProvenance::Link,
-        ),
-    ] {
-        let sig_fp = hex_lower(&sha256_bytes(&keys.signing_public_key));
-        let enc_fp = hex_lower(&sha256_bytes(&keys.recovery_public_key));
-        let _ = upsert_trusted_user_identity_pin(
-            &mut db,
-            &TrustedUserIdentityPin {
-                identity_trust_domain: SIM_API_ORIGIN.to_owned(),
-                user_id: uid.to_owned(),
-                format_version: 1,
-                signing_suite: "ML-DSA-87".to_owned(),
-                signing_public_key: encode_canonical_base64(&keys.signing_public_key),
-                signing_key_fingerprint: sig_fp.clone(),
-                encapsulation_suite: "ML-KEM-1024".to_owned(),
-                encapsulation_public_key: encode_canonical_base64(&keys.recovery_public_key),
-                encapsulation_key_fingerprint: enc_fp.clone(),
-                first_seen_at: now_iso.to_owned(),
-                provenance: prov,
-            },
-        )?;
-        let _ = advance_user_device_chain_checkpoint(
-            &mut db,
-            &UserDeviceChainCheckpoint {
-                identity_trust_domain: SIM_API_ORIGIN.to_owned(),
-                user_id: uid.to_owned(),
-                root_signing_key_fingerprint: sig_fp,
-                root_recovery_key_fingerprint: enc_fp,
-                version: 1,
-                state_hash: state_hash.to_owned(),
-                updated_at: now_iso.to_owned(),
-            },
-        )?;
-    }
-    Ok(RecipientCheckpoints::load_with_identities(&mut db)?)
 }

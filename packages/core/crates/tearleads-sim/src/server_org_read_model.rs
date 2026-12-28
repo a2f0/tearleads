@@ -20,7 +20,7 @@ use tearleads_engine::admin::policy_history::{
 use tearleads_engine::admin::policy_mutations::{
     AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput, InitialOrgPolicyInput,
     MemberEncryptionTarget, OrgDirectorySuccessorInput, OrganizationAuthorityDescriptor,
-    PrincipalHeadRef, PrincipalProjectionEntry, PrincipalSigner, build_add_group_member_policy,
+    PrincipalProjectionEntry, PrincipalSigner, build_add_group_member_policy,
     build_initial_group_policy, build_initial_organization_policy,
     build_organization_directory_successor_policy,
 };
@@ -46,6 +46,10 @@ pub struct SimOrgDirectoryUser {
     pub is_personal_owner: bool,
     /// Latest user key epoch.
     pub user_key_epoch: u64,
+    /// Member's device-chain state hash used when wrapping successor principal keys.
+    pub user_device_state_hash: String,
+    /// Member's ML-KEM-1024 public encryption key for wrapping successor principal keys.
+    pub encryption_public_key: Vec<u8>,
 }
 
 /// Simulated server state for one organization's read model and versioned
@@ -158,6 +162,8 @@ impl SimOrgReadModel {
                 encapsulation_key_fingerprint: enc_fp,
                 is_personal_owner: true,
                 user_key_epoch: 1,
+                user_device_state_hash: genesis_device_state_hash.to_owned(),
+                encryption_public_key: founder_target.public_key,
             }],
             admin_versions: vec![SimPolicyVersion::from_request(&admin_out.request_json)?],
             member_versions: vec![SimPolicyVersion::from_request(&member_out.request_json)?],
@@ -167,14 +173,14 @@ impl SimOrgReadModel {
         })
     }
 
-    /// Signs a successor `Members` + `Organization` policy pair vouching for a
-    /// new organization member and updates the read-model directory.
+    /// Builds a signed successor `(groupPolicy, organizationPolicy)` request pair
+    /// adding `new_member_user_id` to `Members` without mutating `self`.
     ///
     /// # Errors
     /// Returns [`SyncError`] if signing or policy construction fails.
     #[allow(clippy::too_many_arguments)]
-    pub fn add_member_for_sim<R: RngPort + ?Sized>(
-        &mut self,
+    pub(crate) fn build_add_member_compound_request<R: RngPort + ?Sized>(
+        &self,
         rng: &mut R,
         checkpoints: RecipientCheckpoints,
         founder_root_keys: &RootKeyMaterial,
@@ -184,7 +190,7 @@ impl SimOrgReadModel {
         new_member_root_keys: &RootKeyMaterial,
         new_member_target: &MemberEncryptionTarget,
         now_iso: &str,
-    ) -> Result<(), SyncError> {
+    ) -> Result<(Value, Value), SyncError> {
         let current_members = self
             .current_members()
             .ok_or_else(|| SyncError::protocol("missing members policy"))?
@@ -214,6 +220,16 @@ impl SimOrgReadModel {
                 &new_member_root_keys.recovery_public_key,
             ),
         };
+        let current_member_targets: Vec<MemberEncryptionTarget> = self
+            .directory_users
+            .iter()
+            .map(|u| MemberEncryptionTarget {
+                user_id: u.user_id.clone(),
+                user_device_state_hash: u.user_device_state_hash.clone(),
+                user_key_epoch: u.user_key_epoch,
+                public_key: u.encryption_public_key.clone(),
+            })
+            .collect();
         let next_members = build_add_group_member_policy(
             rng,
             &signer,
@@ -226,7 +242,7 @@ impl SimOrgReadModel {
                 },
                 target_member: &new_member_proj,
                 target_encryption: new_member_target,
-                current_member_targets: std::slice::from_ref(founder_target),
+                current_member_targets: &current_member_targets,
                 signer_encryption_secret_key: Some(founder_enc_secret_key),
             },
         )?;
@@ -248,10 +264,42 @@ impl SimOrgReadModel {
                 signed_at: now_iso,
             },
         )?;
+        Ok((next_members.request_json, next_org.request_json))
+    }
+
+    /// Signs a successor `Members` + `Organization` policy pair vouching for a
+    /// new organization member and updates the read-model directory.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if signing or policy construction fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_member_for_sim<R: RngPort + ?Sized>(
+        &mut self,
+        rng: &mut R,
+        checkpoints: RecipientCheckpoints,
+        founder_root_keys: &RootKeyMaterial,
+        founder_target: &MemberEncryptionTarget,
+        founder_enc_secret_key: &[u8],
+        new_member_user_id: &str,
+        new_member_root_keys: &RootKeyMaterial,
+        new_member_target: &MemberEncryptionTarget,
+        now_iso: &str,
+    ) -> Result<(), SyncError> {
+        let (members_req, org_req) = self.build_add_member_compound_request(
+            rng,
+            checkpoints,
+            founder_root_keys,
+            founder_target,
+            founder_enc_secret_key,
+            new_member_user_id,
+            new_member_root_keys,
+            new_member_target,
+            now_iso,
+        )?;
         self.member_versions
-            .push(SimPolicyVersion::from_request(&next_members.request_json)?);
+            .push(SimPolicyVersion::from_request(&members_req)?);
         self.org_versions
-            .push(SimPolicyVersion::from_request(&next_org.request_json)?);
+            .push(SimPolicyVersion::from_request(&org_req)?);
         self.directory_users.push(SimOrgDirectoryUser {
             user_id: new_member_user_id.to_owned(),
             signing_key_fingerprint: hex_lower(&sha256_bytes(
@@ -262,52 +310,11 @@ impl SimOrgReadModel {
             )),
             is_personal_owner: false,
             user_key_epoch: new_member_target.user_key_epoch,
+            user_device_state_hash: new_member_target.user_device_state_hash.clone(),
+            encryption_public_key: new_member_target.public_key.clone(),
         });
         let _ = self.advance_cursor();
         Ok(())
-    }
-
-    /// Commits a compound `{ groupPolicy, organizationPolicy }` update from
-    /// `PUT /organizations/:orgId/groups/:groupId/policy-commit`.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] if either policy state is invalid or stale.
-    pub fn commit_compound_policy(
-        &mut self,
-        group_id: &str,
-        group_req: &Value,
-        org_req: &Value,
-    ) -> Result<(PrincipalHeadRef, PrincipalHeadRef), SyncError> {
-        let next_group = SimPolicyVersion::from_request(group_req)?;
-        let next_org = SimPolicyVersion::from_request(org_req)?;
-        let expected_org_ver = self
-            .current_org()
-            .ok_or_else(|| SyncError::protocol("missing org policy"))?
-            .head
-            .version
-            + 1;
-        if next_org.head.version != expected_org_ver {
-            return Err(SyncError::protocol("stale organization policy version"));
-        }
-        let admin_id = self.current_admins().map(|v| v.head.principal_id.clone());
-        let member_id = self.current_members().map(|v| v.head.principal_id.clone());
-        let target_chain = if admin_id.as_deref() == Some(group_id) {
-            &mut self.admin_versions
-        } else if member_id.as_deref() == Some(group_id) {
-            &mut self.member_versions
-        } else {
-            return Err(SyncError::protocol("unknown group id"));
-        };
-        let expected_group_ver = target_chain.last().map_or(1, |v| v.head.version + 1);
-        if next_group.head.version != expected_group_ver {
-            return Err(SyncError::protocol("stale group policy version"));
-        }
-        let group_head = next_group.head.clone();
-        let org_head = next_org.head.clone();
-        target_chain.push(next_group);
-        self.org_versions.push(next_org);
-        let _ = self.advance_cursor();
-        Ok((group_head, org_head))
     }
 
     pub(crate) fn current_admins(&self) -> Option<&SimPolicyVersion> {

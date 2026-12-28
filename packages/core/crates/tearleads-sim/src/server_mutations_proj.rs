@@ -471,3 +471,28 @@ fn rebuild_document_kek_targets(doc_projection: &mut Value) {
         );
     }
 }
+
+/// Ensures every active descendant container has a carried `container.rekey` entry.
+pub(crate) fn check_carried_rekey_coverage(
+    descendants: &[String],
+    carried: &[Value],
+) -> Result<(), HttpResponse> {
+    let carried_ids: BTreeSet<&str> = carried
+        .iter()
+        .filter_map(|item| item.pointer("/event/objectId").and_then(Value::as_str))
+        .collect();
+    if descendants
+        .iter()
+        .any(|cid| !carried_ids.contains(cid.as_str()))
+    {
+        return Err(json_response(
+            409,
+            &json!({
+                "code": "container_descendant_rekeys_required",
+                "error": "descendant rekeys required",
+                "requiredContainerIds": descendants,
+            }),
+        ));
+    }
+    Ok(())
+}

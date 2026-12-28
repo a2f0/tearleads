@@ -8,6 +8,8 @@ mod adversarial_realtime_tests;
 #[cfg(test)]
 mod adversarial_tests;
 #[cfg(test)]
+mod app_atomicity_tests;
+#[cfg(test)]
 mod app_damaged_name_tests;
 #[cfg(test)]
 mod app_device_tests;
@@ -50,6 +52,7 @@ pub mod app_device;
 mod app_device_genesis;
 mod app_edits;
 mod app_host;
+mod app_multiuser;
 mod app_mutations;
 mod app_network;
 mod app_refresh;
@@ -86,6 +89,7 @@ mod server_mutations_containers;
 mod server_mutations_doc_create;
 mod server_mutations_docs;
 mod server_mutations_proj;
+mod server_org_policy_routes;
 mod server_org_read_model_wire;
 mod server_verify;
 mod server_ws_hints;

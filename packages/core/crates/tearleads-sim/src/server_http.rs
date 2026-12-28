@@ -13,7 +13,7 @@ use crate::rng::{SimClock, format_utc_iso_ms};
 use crate::server_account::handle_account_route;
 use crate::server_discovery::{document_lane, handle_lanes, parent_lane};
 use crate::server_http_blobs::{handle_blob_route, handle_r2_signed_request};
-use crate::server_http_docs::{handle_document_pulls, handle_document_sync, handle_purge_proof};
+use crate::server_http_docs::{handle_document_pulls, handle_document_sync};
 use crate::server_mutations::handle_mutation_route;
 use crate::server_projections::handle_projection_route;
 use crate::server_types::SimServer;
@@ -197,7 +197,7 @@ fn route_api_request(
         return response;
     }
     if req.method == HttpMethod::Post && path == "/documents/pulls/query" {
-        return handle_document_pulls(srv, device_id, req);
+        return handle_document_pulls(srv, device_id, &authed_user, req);
     }
     if req.method == HttpMethod::Post && path == "/containers/parent-lanes/query" {
         return handle_lanes(srv, device_id, &authed_user, req, parent_lane);
@@ -333,4 +333,23 @@ fn handle_auth_verify(srv: &mut SimServer, body: &Value) -> HttpResponse {
         }
     }
     json_response(200, &payload)
+}
+
+fn handle_purge_proof(srv: &SimServer, path: &str) -> HttpResponse {
+    let doc_id = path
+        .strip_prefix("/documents/")
+        .and_then(|s| s.strip_suffix("/purge"))
+        .unwrap_or("");
+    if let Some(proof) = srv
+        .documents
+        .get(doc_id)
+        .and_then(|d| d.purge_proof.as_ref())
+    {
+        json_response(200, proof)
+    } else {
+        json_response(
+            404,
+            &json!({ "code": "purge_proof_not_found", "error": "not purged" }),
+        )
+    }
 }

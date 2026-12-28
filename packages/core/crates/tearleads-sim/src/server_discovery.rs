@@ -147,19 +147,21 @@ pub(crate) fn parent_lane(
         })
         .filter_map(|container| container_row(srv, container, authed_user, ids_only))
         .collect();
-    if parent_id.is_none() && !ids_only && tracked && !replay {
-        for ((uid, cid), (order, updated_at)) in &srv.revoked_user_containers {
+    if !ids_only && tracked && !replay {
+        for ((uid, cid), (order, updated_at, lost_from_parent)) in &srv.revoked_user_containers {
             if uid == authed_user
+                && parent_id == lost_from_parent.as_deref()
                 && srv.effective_container_access(cid, authed_user).is_none()
                 && let Some(c) = srv.containers.get(cid)
             {
+                let tombstone_parent = lost_from_parent.as_deref().or(c.parent_id.as_deref());
                 rows.push(LaneRow {
                     order: *order,
                     id: cid.clone(),
                     updated_at: updated_at.clone(),
                     content: RowContent::Tombstone(json!({
                         "containerId": cid,
-                        "parentId": c.parent_id,
+                        "parentId": tombstone_parent,
                         "reason": "access_revoked",
                         "updatedAt": updated_at,
                     })),

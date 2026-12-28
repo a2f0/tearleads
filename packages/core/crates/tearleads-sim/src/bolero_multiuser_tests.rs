@@ -90,7 +90,7 @@ fn apply_bolero_step(
             }
         }
         2 => {
-            let steps = usize::from((op % 3) + 1);
+            let steps = usize::from(((op / 24) % 3) + 1);
             for _ in 0..steps {
                 if !world.deliver_one_step(dev)? {
                     break;

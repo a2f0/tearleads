@@ -1,21 +1,15 @@
-//! Wire serializers and HTTP handlers for [`SimOrgReadModel`] and
-//! [`SimPolicyVersion`] (`GET /organizations/:id/read-model`,
-//! `GET /organizations/:id/policy-history`, `GET /principals/:type/:id/policy`,
-//! `GET /principals/:type/:id/policy/member-envelopes`, `GET /principals/history`,
-//! and `PUT /organizations/:id/groups/:gid/policy-commit`).
+//! Wire serializers for [`SimOrgReadModel`] and [`SimPolicyVersion`]
+//! (`GET /organizations/:id/read-model`, `GET /principals/:type/:id/policy`,
+//! and `GET /principals/:type/:id/policy/member-envelopes`).
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_engine::admin::policy_mutations::{
     CurrentPrincipalPolicySnapshot, PrincipalHeadRef, PrincipalMemberEnvelope,
     PrincipalProjectionEntry, compute_authored_policy_head,
 };
 use tearleads_engine::sync::SyncError;
 
-use crate::server_http::{audit_org_access, json_response};
-use crate::server_mutations_containers::apply_container_mutation_entry;
 use crate::server_org_read_model::SimOrgReadModel;
-use crate::server_types::SimServer;
 
 /// One committed version of a principal policy (`organization` or `group`).
 #[derive(Debug, Clone)]
@@ -61,6 +55,22 @@ impl SimPolicyVersion {
                 .get("memberEnvelopes")
                 .cloned()
                 .unwrap_or_else(|| json!([])),
+        })
+    }
+
+    /// Reconstructs a `PutPrincipalPolicyRequest` JSON payload for this version.
+    #[must_use]
+    pub fn to_request_json(&self) -> Value {
+        let mut state = self.state_json.clone();
+        if let Some(obj) = state.as_object_mut() {
+            obj.remove("stateHash");
+        }
+        json!({
+            "state": state,
+            "encryptedPayload": self.payload_json,
+            "projection": self.projection_json,
+            "grants": self.grants_json,
+            "memberEnvelopes": self.member_envelopes_json,
         })
     }
 
@@ -279,10 +289,31 @@ impl SimOrgReadModel {
         include_payload: bool,
         after_version: u64,
     ) -> Option<Value> {
+        self.policy_page_json_capped(
+            principal_type,
+            principal_id,
+            include_payload,
+            after_version,
+            None,
+        )
+    }
+
+    pub(crate) fn policy_page_json_capped(
+        &self,
+        principal_type: &str,
+        principal_id: &str,
+        include_payload: bool,
+        after_version: u64,
+        max_version: Option<u64>,
+    ) -> Option<Value> {
         let chain = self.chain_for(principal_type, principal_id)?;
-        let current = chain.last()?;
-        let previous: Vec<Value> = chain
-            .get(..chain.len().saturating_sub(1))
+        let visible: Vec<&SimPolicyVersion> = chain
+            .iter()
+            .filter(|v| max_version.is_none_or(|cap| v.head.version <= cap))
+            .collect();
+        let current = *visible.last()?;
+        let previous: Vec<Value> = visible
+            .get(..visible.len().saturating_sub(1))
             .unwrap_or_default()
             .iter()
             .filter(|v| v.head.version > after_version)
@@ -328,135 +359,4 @@ impl SimOrgReadModel {
             .find(|v| v.head.state_hash == state_hash)
             .map(SimPolicyVersion::member_envelopes_response)
     }
-
-    /// Serves `GET /organizations/:id/policy-history?stateHash=...&beforeVersion=...`.
-    #[must_use]
-    pub fn policy_history_page_json(
-        &self,
-        state_hash: &str,
-        before_version: Option<u64>,
-    ) -> Option<Value> {
-        let org = self
-            .org_versions
-            .iter()
-            .find(|v| v.head.state_hash == state_hash)?;
-        let admins = self.current_admins()?;
-        let members = self.current_members()?;
-        let bv = before_version.unwrap_or(org.head.version.saturating_add(1));
-        Some(json!({
-            "organizationId": self.organization_id,
-            "stateHash": org.head.state_hash,
-            "beforeVersion": bv,
-            "nextBeforeVersion": Value::Null,
-            "evidence": {
-                "organization": {
-                    "head": org.head.to_json(),
-                    "grant": grant_token(&org.head),
-                },
-                "organizationPayloads": [{
-                    "reference": org.head.to_json(),
-                    "payload": org.payload_json,
-                }],
-                "groups": [
-                    { "head": admins.head.to_json(), "grant": grant_token(&admins.head) },
-                    { "head": members.head.to_json(), "grant": grant_token(&members.head) },
-                ],
-            },
-        }))
-    }
-
-    /// Serves `GET /principals/history?grant=...` for a grant token issued by
-    /// [`Self::policy_history_page_json`].
-    #[must_use]
-    pub fn projection_history_page_json(&self, grant: &str) -> Option<Value> {
-        let rest = grant.strip_prefix("sim-grant_")?;
-        let (principal_type, principal_id) = rest.split_once('_')?;
-        self.policy_page_json(principal_type, principal_id, false, 0)
-    }
-}
-
-/// Handles `PUT /organizations/:orgId/groups/:groupId/policy-commit`.
-pub(crate) fn commit_group_policy(
-    srv: &mut SimServer,
-    device_id: &str,
-    user_id: &str,
-    org_id: &str,
-    group_id: &str,
-    req: &HttpRequest,
-    now_iso: &str,
-) -> HttpResponse {
-    audit_org_access(srv, device_id, org_id);
-    if !srv.has_active_org_membership(user_id, org_id) {
-        return json_response(
-            403,
-            &json!({ "code": "forbidden", "error": "organization access denied" }),
-        );
-    }
-    let Some(mut candidate_rm) = srv.org_read_models.get(org_id).cloned() else {
-        return json_response(404, &json!({ "code": "not_found", "error": "not found" }));
-    };
-    if !candidate_rm.is_org_admin(user_id) {
-        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
-        return json_response(
-            403,
-            &json!({ "code": "forbidden", "error": "organization admin required" }),
-        );
-    }
-    let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-    let group_req = body.get("groupPolicy").unwrap_or(&Value::Null);
-    let org_req = body.get("organizationPolicy").unwrap_or(&Value::Null);
-    let (group_head, org_head) =
-        match candidate_rm.commit_compound_policy(group_id, group_req, org_req) {
-            Ok(heads) => heads,
-            Err(err) => {
-                return json_response(
-                    409,
-                    &json!({ "code": "principal_policy_conflict", "error": err.to_string() }),
-                );
-            }
-        };
-    let container_mutations = group_req
-        .get("containerMutations")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let snap = srv.snapshot_mutation_state();
-    let mut mutation_acks = Vec::with_capacity(container_mutations.len());
-    for m_req in &container_mutations {
-        match apply_container_mutation_entry(
-            srv,
-            device_id,
-            user_id,
-            None,
-            "container.rekey",
-            m_req,
-            now_iso,
-        ) {
-            Ok(ack) => mutation_acks.push(ack),
-            Err(resp) => {
-                srv.restore_mutation_state(snap);
-                return resp;
-            }
-        }
-    }
-    srv.org_read_models.insert(org_id.to_owned(), candidate_rm);
-    json_response(
-        200,
-        &json!({
-            "groupPolicy": {
-                "createdAt": now_iso,
-                "head": group_head.to_json(),
-                "containerMutations": mutation_acks,
-            },
-            "organizationPolicy": {
-                "createdAt": now_iso,
-                "head": org_head.to_json(),
-                "containerMutations": [],
-            },
-        }),
-    )
-}
-
-fn grant_token(head: &PrincipalHeadRef) -> String {
-    format!("sim-grant_{}_{}", head.principal_type, head.principal_id)
 }

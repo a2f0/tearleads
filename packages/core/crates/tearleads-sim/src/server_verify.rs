@@ -22,6 +22,9 @@ use tearleads_engine::sync::crypto_records::{
 };
 use tearleads_engine::sync::{artifact_from_json, hex_lower, verify_obligations};
 
+use crate::server_access::{
+    user_can_read_document, user_can_write_document, user_has_container_access,
+};
 use crate::server_http::json_response;
 use crate::server_types::{SimServer, SimServerDocument};
 
@@ -146,52 +149,32 @@ pub(crate) fn verify_auth_challenge_signature(
     Ok(())
 }
 
-/// Checks whether `authed_user` has write (`"admin"` or `"write"`) access to `doc`
-/// through at least one non-revoked linked container.
-pub(crate) fn user_can_write_document(
-    srv: &SimServer,
-    doc: &SimServerDocument,
+/// Authorizes read (and optional bundle-write) access to `doc_id` on
+/// `POST /documents/:id/sync`, matching `syncAccess.ts`.
+pub(crate) fn authorize_doc_sync_access(
+    srv: &mut SimServer,
+    doc_id: &str,
     authed_user: &str,
-) -> bool {
-    let active_containers: Vec<&str> = doc
-        .linked_container_ids
-        .iter()
-        .filter(|cid| srv.containers.get(cid.as_str()).is_some_and(|c| !c.revoked))
-        .map(String::as_str)
-        .collect();
-    if active_containers.is_empty() {
-        return false;
-    }
-    if srv.has_tracked_container_grants() {
-        return active_containers.iter().any(|cid| {
-            matches!(
-                srv.effective_container_access(cid, authed_user),
-                Some("admin" | "write")
-            )
-        });
-    }
-    if !srv.accounts.is_empty() {
-        return srv.has_active_org_membership(authed_user, &doc.organization_id);
-    }
-    true
-}
-
-/// Checks whether `authed_user` holds at least `min_level` (`"read"`, `"write"`, or `"admin"`)
-/// on `container_id`.
-pub(crate) fn user_has_container_access(
-    srv: &SimServer,
-    container_id: &str,
-    authed_user: &str,
-    min_level: &str,
-) -> bool {
-    let Some(effective) = srv.effective_container_access(container_id, authed_user) else {
-        return false;
+    requires_write: bool,
+) -> Result<(), HttpResponse> {
+    let Some(doc) = srv.documents.get(doc_id) else {
+        return Ok(());
     };
-    match min_level {
-        "admin" => effective == "admin",
-        "write" => matches!(effective, "admin" | "write"),
-        _ => true,
+    if requires_write {
+        if !user_can_write_document(srv, doc, authed_user) {
+            srv.audit.write_access_denials = srv.audit.write_access_denials.saturating_add(1);
+            return Err(json_response(
+                403,
+                &json!({ "code": "forbidden", "error": "user lacks write access to document" }),
+            ));
+        }
+    } else if !user_can_read_document(srv, doc, authed_user) {
+        return Err(json_response(
+            403,
+            &json!({ "code": "forbidden", "error": "Forbidden" }),
+        ));
     }
+    Ok(())
 }
 
 /// Verifies that `container_id` exists, `authed_user` holds at least `min_level`,

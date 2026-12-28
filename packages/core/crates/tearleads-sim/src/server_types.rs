@@ -248,8 +248,9 @@ pub struct SimServer {
     pub container_write_grants: BTreeMap<String, BTreeSet<String>>,
     /// Per-container direct user access levels (`container_id -> (user_id -> "admin"|"write"|"read")`).
     pub container_access_levels: BTreeMap<String, BTreeMap<String, String>>,
-    /// Per-user container revocation tombstones (`(user_id, container_id) -> (discovery_order, updated_at)`).
-    pub revoked_user_containers: BTreeMap<(String, String), (u64, String)>,
+    /// Per-user container revocation tombstones
+    /// (`(user_id, container_id) -> (discovery_order, updated_at, lost_from_parent_id)`).
+    pub revoked_user_containers: BTreeMap<(String, String), (u64, String, Option<String>)>,
     /// Per-container document unlink tombstones (`container_id -> (document_id -> (discovery_order, updated_at))`).
     pub document_unlink_tombstones: BTreeMap<String, BTreeMap<String, (u64, String)>>,
     /// When `true`, `POST /documents/:id/sync` verifies container write access and

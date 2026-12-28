@@ -7,14 +7,16 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
+use crate::server_access::user_can_read_document;
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_mutations_docs::{
     apply_synced_content_key_bundle, validate_sync_content_key_epoch,
 };
 use crate::server_types::{SimCommittedDocUpdate, SimServer};
 use crate::server_verify::{
-    consume_request_replica_lag, enforce_sync_min_lsn, is_min_lsn_lagging,
-    min_lsn_unsatisfied_response, validate_opt_min_lsn, verify_outgoing_updates_auth_and_headers,
+    authorize_doc_sync_access, consume_request_replica_lag, enforce_sync_min_lsn,
+    is_min_lsn_lagging, min_lsn_unsatisfied_response, validate_opt_min_lsn,
+    verify_outgoing_updates_auth_and_headers,
 };
 
 /// Most updates one pull page carries, like the real API's count limit. The
@@ -56,6 +58,15 @@ pub(crate) fn handle_document_sync(
         );
     };
     audit_org_access(srv, device_id, &doc_org);
+    let req_bundle = body.get("contentKeyBundle").filter(|v| v.is_object());
+    if let Err(resp) = authorize_doc_sync_access(
+        srv,
+        doc_id,
+        authed_user,
+        !outgoing.is_empty() || req_bundle.is_some(),
+    ) {
+        return resp;
+    }
 
     if let Some(conflict_resp) = maybe_inject_sync_conflict(srv, device_id, !outgoing.is_empty()) {
         return conflict_resp;
@@ -80,7 +91,6 @@ pub(crate) fn handle_document_sync(
     if let Some(refusal) = refuse_outgoing_updates(srv, doc_id, &outgoing) {
         return refusal;
     }
-    let req_bundle = body.get("contentKeyBundle").filter(|v| v.is_object());
     if let Err(resp) = validate_sync_content_key_epoch(
         srv,
         doc_id,
@@ -133,6 +143,7 @@ pub(crate) struct PushedUpdates {
 pub(crate) fn handle_document_pulls(
     srv: &mut SimServer,
     device_id: &str,
+    authed_user: &str,
     req: &HttpRequest,
 ) -> HttpResponse {
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
@@ -162,6 +173,21 @@ pub(crate) fn handle_document_pulls(
         let doc_id = item.get("documentId").and_then(Value::as_str).unwrap_or("");
         if let Some(org) = srv.documents.get(doc_id).map(|d| d.organization_id.clone()) {
             audit_org_access(srv, device_id, &org);
+        }
+        if srv
+            .documents
+            .get(doc_id)
+            .is_some_and(|d| !user_can_read_document(srv, d, authed_user))
+        {
+            non_deferred_count += 1;
+            results.push(json!({
+                "documentId": doc_id,
+                "failure": {
+                    "status": 403,
+                    "body": { "code": "forbidden", "error": "Forbidden" },
+                },
+            }));
+            continue;
         }
         if let Some(lsn) = required_lsn
             && srv.documents.contains_key(doc_id)
@@ -469,24 +495,5 @@ fn corrupt_write_header_signature(update_wire: &mut Value) {
                 Value::String(encode_canonical_base64(&raw)),
             );
         }
-    }
-}
-
-pub(crate) fn handle_purge_proof(srv: &SimServer, path: &str) -> HttpResponse {
-    let doc_id = path
-        .strip_prefix("/documents/")
-        .and_then(|s| s.strip_suffix("/purge"))
-        .unwrap_or("");
-    if let Some(proof) = srv
-        .documents
-        .get(doc_id)
-        .and_then(|d| d.purge_proof.as_ref())
-    {
-        json_response(200, proof)
-    } else {
-        json_response(
-            404,
-            &json!({ "code": "purge_proof_not_found", "error": "not purged" }),
-        )
     }
 }

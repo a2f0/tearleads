@@ -6,7 +6,9 @@ use serde_json::json;
 use tearleads_proto::engine::v1 as pb;
 
 use crate::AppWorld;
-use crate::app_mutation_tests::{BOB_LAPTOP, folder_names, note_text, send_post_json};
+use crate::app_mutation_tests::{
+    BOB_LAPTOP, folder_names, note_text, send_json_request, send_post_json,
+};
 use crate::app_scenario_fixture::{LAPTOP, PHONE};
 use crate::error::SimError;
 use crate::rng::SimClock;
@@ -104,6 +106,7 @@ fn multi_user_share_edit_readonly_and_revoke_across_alice_and_bob() -> Result<()
         note_text(&mut world, PHONE, &shared_doc_id),
         "Shared Spec\npost-revoke secret"
     );
+    assert_revoked_doc_reads_rejected(&mut world, &shared_doc_id)?;
 
     for dev in [LAPTOP, PHONE, BOB_LAPTOP] {
         assert_eq!(world.device(dev)?.security_incident_count()?, 0);
@@ -157,6 +160,26 @@ fn assert_readonly_write_rejected(world: &mut AppWorld, ro_doc_id: &str) -> Resu
         std::sync::Arc::clone(&world.server),
         SimClock::new_root(100),
     );
+    // Read-only user CAN read via /sync and /documents/pulls/query.
+    assert_eq!(
+        send_post_json(
+            &mut bob_http,
+            &format!("/documents/{ro_doc_id}/sync"),
+            &bob_token,
+            &json!({}),
+        )
+        .0,
+        200
+    );
+    let (pull_st, pull_resp) = send_post_json(
+        &mut bob_http,
+        "/documents/pulls/query",
+        &bob_token,
+        &json!({ "items": [{ "documentId": ro_doc_id }] }),
+    );
+    assert_eq!(pull_st, 200);
+    assert!(pull_resp["results"][0]["sync"].is_object());
+    // Outgoing update write -> 403.
     assert_eq!(
         send_post_json(
             &mut bob_http,
@@ -167,6 +190,45 @@ fn assert_readonly_write_rejected(world: &mut AppWorld, ro_doc_id: &str) -> Resu
         .0,
         403
     );
+    // Empty sync attempting to rotate contentKeyBundle -> 403.
+    assert_eq!(
+        send_post_json(
+            &mut bob_http,
+            &format!("/documents/{ro_doc_id}/sync"),
+            &bob_token,
+            &json!({ "contentKeyBundle": { "contentKeyEpoch": 99 } }),
+        )
+        .0,
+        403
+    );
+    Ok(())
+}
+
+fn assert_revoked_doc_reads_rejected(world: &mut AppWorld, doc_id: &str) -> Result<(), SimError> {
+    let bob_token = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
+    let mut bob_http = SimHttpPort::new(
+        BOB_LAPTOP.to_owned(),
+        std::sync::Arc::clone(&world.server),
+        SimClock::new_root(105),
+    );
+    assert_eq!(
+        send_post_json(
+            &mut bob_http,
+            &format!("/documents/{doc_id}/sync"),
+            &bob_token,
+            &json!({}),
+        )
+        .0,
+        403
+    );
+    let (pull_st, pull_resp) = send_post_json(
+        &mut bob_http,
+        "/documents/pulls/query",
+        &bob_token,
+        &json!({ "items": [{ "documentId": doc_id }] }),
+    );
+    assert_eq!(pull_st, 200);
+    assert_eq!(pull_resp["results"][0]["failure"]["status"], 403);
     Ok(())
 }
 
@@ -255,7 +317,7 @@ fn device_removal_revokes_keys_sessions_and_rotates_personal_org() -> Result<(),
 
 #[test]
 fn org_read_model_stale_cursor_serves_updated_roster_and_is_org_admin() -> Result<(), SimError> {
-    use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort as _, HttpRequest};
+    use tearleads_client::ports::HttpMethod;
 
     let mut world = AppWorld::new(0xB100_0007, &[LAPTOP])?;
     let org_id = world.device(LAPTOP)?.user.organization_id.clone();
@@ -263,21 +325,7 @@ fn org_read_model_stale_cursor_serves_updated_roster_and_is_org_admin() -> Resul
     let v1_cursor = world.server()?.org_read_models[&org_id].cursor();
 
     let send_get = |http: &mut SimHttpPort, path: &str, bearer: &str| {
-        let resp = http
-            .send(&HttpRequest {
-                method: HttpMethod::Get,
-                url: format!("{}{path}", crate::server_http::SIM_API_ORIGIN),
-                headers: vec![HttpHeader {
-                    name: "Authorization".to_owned(),
-                    value: format!("Bearer {bearer}"),
-                }],
-                body: Vec::new(),
-            })
-            .unwrap();
-        (
-            resp.status,
-            serde_json::from_slice::<serde_json::Value>(&resp.body).unwrap(),
-        )
+        send_json_request(http, HttpMethod::Get, path, bearer, None)
     };
     let mut http = SimHttpPort::new(
         "probe".to_owned(),
@@ -322,126 +370,94 @@ fn org_read_model_stale_cursor_serves_updated_roster_and_is_org_admin() -> Resul
     assert_eq!(st, 200);
     assert_eq!(bob_snap["mode"], "snapshot");
     assert_eq!(bob_snap["currentUser"]["isOrgAdmin"], false);
+
+    // Enrolling a second member (Charlie) advances org policy to v3 and verifies multi-member support.
+    let charlie_uid = world.add_member_user(&["charlie-laptop"])?;
+    let (v1_hash, v3_hash) = {
+        let rm = &world.server()?.org_read_models[&org_id];
+        assert_eq!(rm.directory_users.len(), 3);
+        assert!(rm.directory_users.iter().any(|u| u.user_id == charlie_uid));
+        (
+            rm.org_versions[0].head.state_hash.clone(),
+            rm.org_versions[2].head.state_hash.clone(),
+        )
+    };
+    let hist_v3_path = format!("/organizations/{org_id}/policy-history?stateHash={v3_hash}");
+    let (st, hist_v3) = send_get(&mut http, &hist_v3_path, &alice_tok);
+    assert_eq!(st, 200);
+    let v3_payloads = hist_v3["evidence"]["organizationPayloads"]
+        .as_array()
+        .expect("v3 org payloads");
+    assert_eq!(v3_payloads.len(), 3);
+    assert_eq!(v3_payloads[0]["reference"]["version"], 1);
+    assert_eq!(v3_payloads[2]["reference"]["version"], 3);
+
+    // Querying v1 policy-history must return only v1's payload and v1's cited group heads.
+    let hist_v1_path = format!("/organizations/{org_id}/policy-history?stateHash={v1_hash}");
+    let (st, hist_v1) = send_get(&mut http, &hist_v1_path, &alice_tok);
+    assert_eq!(st, 200);
+    let v1_payloads = hist_v1["evidence"]["organizationPayloads"]
+        .as_array()
+        .expect("v1 org payloads");
+    assert_eq!(v1_payloads.len(), 1);
+    for g in hist_v1["evidence"]["groups"].as_array().expect("v1 groups") {
+        assert_eq!(g["head"]["version"], 1);
+        let grant = g["grant"].as_str().expect("group grant");
+        let (gst, gpage) = send_get(
+            &mut http,
+            &format!("/principals/history?grant={grant}"),
+            &alice_tok,
+        );
+        assert_eq!(gst, 200);
+        assert_eq!(gpage["currentState"]["version"], 1);
+    }
     Ok(())
 }
 
 #[test]
-fn atomic_rollback_on_stale_carried_rekey_and_policy_conflict() -> Result<(), SimError> {
-    let mut world = AppWorld::new(0xB100_0006, &[LAPTOP])?;
-    let root_id = world.root_folder_id()?;
-    let _bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
+fn moving_subfolder_out_of_shared_parent_revokes_inherited_access() -> Result<(), SimError> {
+    let mut world = AppWorld::new(0xB100_0008, &[LAPTOP])?;
+    let alice_root = world.root_folder_id()?;
+    let bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
     world.start_all()?;
 
-    let alpha = world.device(LAPTOP)?.create_folder(&root_id, "Alpha")?;
-    let beta = world.device(LAPTOP)?.create_folder(&root_id, "Beta")?;
+    let shared_parent = world
+        .device(LAPTOP)?
+        .create_folder(&alice_root, "SharedParent")?;
     world.settle()?;
-    let nested = world.device(LAPTOP)?.create_folder(&alpha, "Nested")?;
+    let child = world
+        .device(LAPTOP)?
+        .create_folder(&shared_parent, "InheritedChild")?;
     world.settle()?;
+    let child_note_local = world
+        .device(LAPTOP)?
+        .create_note(&child, "Secret\ninherited")?;
+    world.settle()?;
+    let child_doc_id = world
+        .device(LAPTOP)?
+        .server_document_id(&child_note_local)?
+        .expect("child note synced");
 
-    // 1. Stale carried descendant rekey must roll back the parent container move atomically.
-    let (alpha_hash_before, alpha_parent_before, alpha_ep_before) = {
-        let c = &world.server()?.containers[&alpha];
-        (
-            c.manifest_hash.clone(),
-            c.parent_id.clone(),
-            c.key_epoch_id.clone(),
-        )
-    };
-    world.device(LAPTOP)?.hold_http_matching("/move");
-    world.device(LAPTOP)?.move_folder(&alpha, &beta)?;
-    for _ in 0..12 {
-        if world.device(LAPTOP)?.held_http_count() > 0 || !world.deliver_one_step(LAPTOP)? {
-            break;
-        }
-    }
-    assert_eq!(world.device(LAPTOP)?.release_held_http(), 1);
-    for _ in 0..24 {
-        if world.device(LAPTOP)?.held_http_count() > 0 || !world.deliver_one_step(LAPTOP)? {
-            break;
-        }
-    }
-    assert_eq!(world.device(LAPTOP)?.held_http_count(), 1);
     world
-        .server()?
-        .containers
-        .get_mut(&nested)
-        .unwrap()
-        .manifest_hash = "0".repeat(64);
-    let fail_mark = world.mark_requests()?;
-    world.device(LAPTOP)?.clear_http_holds();
-    assert_eq!(world.device(LAPTOP)?.release_held_http(), 1);
-    let fail_reqs = world.server()?.requests.since(fail_mark, LAPTOP);
-    assert!(fail_reqs.iter().any(|r| {
-        r.route == "POST /containers/:containerId/move"
-            && matches!(r.outcome, crate::SimRequestOutcome::Answered(409))
-    }));
-    {
-        let srv = world.server()?;
-        let c = &srv.containers[&alpha];
-        assert_eq!(c.manifest_hash, alpha_hash_before);
-        assert_eq!(c.parent_id, alpha_parent_before);
-        assert_eq!(c.key_epoch_id, alpha_ep_before);
-    }
-
-    assert_policy_commit_auth_and_atomicity(&mut world, &alpha, &alpha_hash_before)
-}
-
-fn assert_policy_commit_auth_and_atomicity(
-    world: &mut AppWorld,
-    alpha: &str,
-    alpha_hash_before: &str,
-) -> Result<(), SimError> {
-    use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort as _, HttpRequest};
-
-    let org_id = world.device(LAPTOP)?.user.organization_id.clone();
-    let member_gid = world.server()?.org_read_models[&org_id]
-        .current_members()
-        .unwrap()
-        .head
-        .principal_id
-        .clone();
-    let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
-    let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
-    let mut http = SimHttpPort::new(
-        "probe".to_owned(),
-        std::sync::Arc::clone(&world.server),
-        SimClock::new_root(300),
-    );
-    let commit_path = format!("/organizations/{org_id}/groups/{member_gid}/policy-commit");
-    let send_put = |http: &mut SimHttpPort, bearer: &str, body: &serde_json::Value| {
-        let resp = http
-            .send(&HttpRequest {
-                method: HttpMethod::Put,
-                url: format!("{}{commit_path}", crate::server_http::SIM_API_ORIGIN),
-                headers: vec![HttpHeader {
-                    name: "Authorization".to_owned(),
-                    value: format!("Bearer {bearer}"),
-                }],
-                body: body.to_string().into_bytes(),
-            })
-            .unwrap();
-        (
-            resp.status,
-            serde_json::from_slice::<serde_json::Value>(&resp.body).unwrap(),
-        )
-    };
-    assert_eq!(send_put(&mut http, &bob_tok, &json!({})).0, 403);
-    let (status, resp) = send_put(
-        &mut http,
-        &alice_tok,
-        &json!({
-            "groupPolicy": {
-                "expectedPreviousStateHash": "stale",
-                "containerMutations": [{ "event": {}, "body": {} }],
-            },
-            "organizationPolicy": {},
-        }),
-    );
-    assert_eq!(status, 409);
-    assert_eq!(resp["code"], "principal_policy_conflict");
+        .device(LAPTOP)?
+        .share_folder(&shared_parent, &bob_uid, "write")?;
+    world.settle()?;
     assert_eq!(
-        world.server()?.containers[alpha].manifest_hash,
-        alpha_hash_before
+        folder_names(&mut world, BOB_LAPTOP),
+        ["InheritedChild", "SharedParent"]
     );
+    assert_eq!(
+        note_text(&mut world, BOB_LAPTOP, &child_doc_id),
+        "Secret\ninherited"
+    );
+
+    // Move `InheritedChild` out of `SharedParent` into Alice's unshared root -> Bob loses access.
+    world.device(LAPTOP)?.move_folder(&child, &alice_root)?;
+    world.settle()?;
+    assert_eq!(folder_names(&mut world, BOB_LAPTOP), ["SharedParent"]);
+    assert_revoked_doc_reads_rejected(&mut world, &child_doc_id)?;
+    for dev in [LAPTOP, BOB_LAPTOP] {
+        assert_eq!(world.device(dev)?.security_incident_count()?, 0);
+    }
     Ok(())
 }
