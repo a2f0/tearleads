@@ -215,7 +215,7 @@ fn container_row(
             "organizationId": c.organization_id,
             "parentId": c.parent_id,
             "effectiveAccessLevel": effective_level,
-            "systemSlot": Value::Null,
+            "systemSlot": c.system_slot,
         }))
     } else {
         let has_children = srv
@@ -230,7 +230,7 @@ fn container_row(
             "id": c.id,
             "organizationId": c.organization_id,
             "parentId": c.parent_id,
-            "systemSlot": Value::Null,
+            "systemSlot": c.system_slot,
             "metadataDocumentId": c.metadata_document_id,
             "metadataUpdateCount": metadata_updates,
             "hasChildContainers": has_children,

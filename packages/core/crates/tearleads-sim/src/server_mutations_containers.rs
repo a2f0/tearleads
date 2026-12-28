@@ -9,9 +9,10 @@ use crate::server_access::{
     sync_container_direct_grants, user_has_container_access,
 };
 use crate::server_http::{audit_org_access, json_response};
+use crate::server_mutations::validate_carried_rekeys;
 use crate::server_mutations_proj::{
     build_kek_and_mutation_ack, build_manifest_history, build_updated_container_projection,
-    check_carried_rekey_coverage, derive_next_container_bundle, refresh_dependent_projections,
+    derive_next_container_bundle, refresh_dependent_projections,
 };
 use crate::server_projections::SimSignedProjection;
 use crate::server_types::{SimServer, SimServerContainer};
@@ -57,10 +58,7 @@ pub(crate) fn handle_container_mutation(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if is_rotation
-        && !descendants.is_empty()
-        && let Err(resp) = check_carried_rekey_coverage(&descendants, &carried)
-    {
+    if is_rotation && let Err(resp) = validate_carried_rekeys(srv, &descendants, &carried) {
         return resp;
     }
 
@@ -238,6 +236,12 @@ pub(crate) fn load_and_authorize_target(
             return Err(json_response(
                 400,
                 &json!({ "code": "invalid_request", "error": "Root container cannot be moved" }),
+            ));
+        }
+        if existing.system_slot.is_some() {
+            return Err(json_response(
+                400,
+                &json!({ "code": "invalid_request", "error": "System container cannot be moved" }),
             ));
         }
         validate_move_destination(srv, cid, &existing.organization_id, authed_user, body)?;

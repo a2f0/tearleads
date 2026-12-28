@@ -3,11 +3,18 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::Value;
-use tearleads_client::ports::HttpMethod;
+use serde_json::{Value, json};
+use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
+use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
+use tearleads_engine::sync::mutations::{
+    ContainerMutationAuthor, derive_container_manifest_from_state,
+    derive_document_link_set_manifest_from_state,
+};
 
 use crate::AppWorld;
-use crate::app_mutation_tests::{BOB_LAPTOP, send_json_request};
+use crate::app_authz_parity_tests::sign_test_event;
+use crate::app_mutation_tests::{BOB_LAPTOP, enrolled_mutation_author, send_post_json};
 use crate::app_scenario_fixture::{Fixture, LAPTOP, PHONE, settled_reconnect, settled_restart};
 use crate::error::SimError;
 use crate::request_log::RequestBudget;
@@ -193,77 +200,250 @@ fn paused_active_org_suppresses_declaration_and_sync_until_resumed() -> Result<(
     Ok(())
 }
 
-#[test]
-fn non_founder_device_removal_advances_org_cursor_and_hints_comembers() -> Result<(), SimError> {
-    const BOB_PHONE: &str = "bob-phone";
-    let mut world = AppWorld::new(0xA991_0347, &[LAPTOP])?;
-    let org_id = world.device(LAPTOP)?.user.organization_id.clone();
-    let bob_uid = world.add_member_user(&[BOB_LAPTOP, BOB_PHONE])?;
-    world.start_all()?;
+fn signed_metadata_root_create_body(
+    world: &mut AppWorld,
+    author: &ContainerMutationAuthor,
+    cid: &str,
+    meta_doc_id: &str,
+    slot: &str,
+    direct_grants: &Value,
+    principal_heads: &Value,
+) -> Value {
+    let org_id = &author.organization_id;
+    let kek_pk = encode_canonical_base64(
+        &derive_user_encryption_key_pair(&[7_u8; 32])
+            .unwrap()
+            .public_key,
+    );
+    let kek_epoch_id = "00000000-0000-4000-8000-000000000106";
+    let ctr_body = json!({
+        "containerKeyEpochId": kek_epoch_id,
+        "containerKeyPublicKey": kek_pk,
+        "directGrants": direct_grants,
+        "eventType": "container.create",
+        "metadataDocumentId": meta_doc_id,
+        "parentContainerId": Value::Null,
+        "parentManifestHash": Value::Null,
+        "referencedPrincipalHeads": principal_heads,
+        "referencedUserDeviceHeads": [],
+        "systemSlot": slot,
+    });
+    let (ctr_event, ctr_event_hash) = sign_test_event(
+        &mut world.rng,
+        author,
+        (
+            "container",
+            cid,
+            "container.create",
+            None,
+            &[],
+            "00000000-0000-4000-8000-000000000104",
+        ),
+        &ctr_body,
+    );
+    let derived_ctr = derive_container_manifest_from_state(&json!({
+        "version": 1, "containerId": cid, "organizationId": org_id, "epoch": 1,
+        "previousManifestHash": Value::Null, "eventHash": ctr_event_hash,
+        "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
+        "metadataDocumentId": meta_doc_id, "systemSlot": slot,
+        "containerKeyEpochId": kek_epoch_id, "containerKeyPublicKey": kek_pk,
+        "directGrants": direct_grants,
+        "referencedPrincipalHeads": principal_heads, "referencedUserDeviceHeads": [],
+    }))
+    .unwrap();
+    let meta_body = json!({
+        "blobRewraps": [],
+        "containerId": cid,
+        "containerManifestHash": derived_ctr.manifest_hash,
+        "eventType": "document.link",
+    });
+    let (meta_event, meta_event_hash) = sign_test_event(
+        &mut world.rng,
+        author,
+        (
+            "document",
+            meta_doc_id,
+            "document.link",
+            None,
+            std::slice::from_ref(&derived_ctr.manifest_hash),
+            "00000000-0000-4000-8000-000000000105",
+        ),
+        &meta_body,
+    );
+    let derived_meta = derive_document_link_set_manifest_from_state(&json!({
+        "version": 1, "documentId": meta_doc_id, "organizationId": org_id, "epoch": 1,
+        "previousManifestHash": Value::Null, "eventHash": meta_event_hash,
+        "linkedContainerIds": [cid],
+    }))
+    .unwrap();
+    json!({
+        "container": {
+            "body": ctr_body, "event": ctr_event,
+            "expectedManifestHash": derived_ctr.manifest_hash,
+            "keyEpoch": {
+                "id": kek_epoch_id, "containerId": cid, "keyEpoch": 1,
+                "accessManifestHash": derived_ctr.manifest_hash,
+                "parentContainerKeyEpochId": Value::Null,
+                "createdByEventHash": ctr_event_hash,
+                "createdByManifestHash": derived_ctr.manifest_hash,
+            },
+            "wraps": [],
+        },
+        "metadataDocument": {
+            "body": meta_body, "event": meta_event,
+            "expectedManifestHash": derived_meta.manifest_hash,
+            "contentKeyBundle": { "contentKeyEpoch": 1, "targetHash": "a".repeat(64), "targets": [] },
+        },
+    })
+}
 
+#[test]
+fn org_metadata_root_enforces_reserved_grants_discovery_slot_and_system_move_guard()
+-> Result<(), SimError> {
+    let mut world = AppWorld::new(0xA991_0346, &[LAPTOP])?;
+    let root_id = world.root_folder_id()?;
+    let bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
+    world.start_all()?;
+    let org_id = world.device(LAPTOP)?.user.organization_id.clone();
+    let alice_uid = world.device(LAPTOP)?.user.user_id.clone();
     let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
+    let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
+    let author = enrolled_mutation_author(&mut world, LAPTOP, &org_id)?;
+    let (admin_head, member_head) = {
+        let srv = world.server()?;
+        let rm = &srv.org_read_models[&org_id];
+        (
+            rm.current_admins().unwrap().head.clone(),
+            rm.current_members().unwrap().head.clone(),
+        )
+    };
+    let cid = "00000000-0000-4000-8000-000000000101";
+    let meta_doc_id = "00000000-0000-4000-8000-000000000102";
     let mut http = SimHttpPort::new(
         "probe".to_owned(),
         std::sync::Arc::clone(&world.server),
-        SimClock::new_root(610),
+        SimClock::new_root(600),
     );
-    let rm_path = format!("/organizations/{org_id}/read-model");
-    let (st0, snap0) = send_json_request(&mut http, HttpMethod::Get, &rm_path, &alice_tok, None);
-    assert_eq!(st0, 200);
-    let before_cursor = snap0["nextCursor"].as_str().unwrap().to_owned();
-    let bob_epoch = |body: &Value| {
-        body["lanes"]["directory"]["users"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|u| u["userId"] == bob_uid)
-            .and_then(|u| u["userKeyEpoch"].as_u64())
+    let reserved_grants = json!([
+        { "subjectType": "group", "subjectId": admin_head.principal_id, "accessLevel": "admin" },
+        { "subjectType": "group", "subjectId": member_head.principal_id, "accessLevel": "read" },
+    ]);
+    let head_json = |h: &tearleads_engine::admin::policy_mutations::PrincipalHeadRef| {
+        json!({
+            "principalType": "group", "principalId": h.principal_id,
+            "version": h.version, "keyEpoch": h.key_epoch,
+            "stateHash": h.state_hash, "keyFingerprint": h.key_fingerprint,
+        })
     };
-    assert_eq!(bob_epoch(&snap0), Some(1));
-    let (st_delta, delta_before) = send_json_request(
-        &mut http,
-        HttpMethod::Get,
-        &format!("{rm_path}?cursor={before_cursor}"),
-        &alice_tok,
-        None,
-    );
-    assert_eq!(st_delta, 200);
-    assert_eq!(delta_before["mode"], "delta");
+    let principal_heads = json!([head_json(&admin_head), head_json(&member_head)]);
 
-    // Non-founder Bob removes BOB_PHONE -> must advance Alice's org cursor and emit hint.
-    let bob_phone_id = world.device(BOB_PHONE)?.enrollment()?.device_id;
-    world.device(BOB_LAPTOP)?.remove_device(&bob_phone_id)?;
-    let mut saw_key_epoch_hint = false;
-    for _ in 0..64 {
-        if let Some(ws) = world.server()?.ws_sessions.get(LAPTOP)
-            && ws.outbound_frames.iter().any(|f| {
-                f.contains("\"user_key_epoch_changed\"")
-                    && f.contains(&bob_uid)
-                    && f.contains("\"keyEpoch\":2")
-            })
-        {
-            saw_key_epoch_hint = true;
-            break;
-        }
-        if !world.deliver_one_step(BOB_LAPTOP)? {
-            break;
-        }
-    }
-    world.settle()?;
-    assert!(
-        saw_key_epoch_hint,
-        "Alice's connected session must receive user_key_epoch_changed for Bob's epoch 2"
+    let create_path = "/containers/with-metadata-document";
+    let wrong_slot =
+        derive_organization_metadata_container_system_slot("00000000-0000-4000-8000-000000000999")
+            .unwrap();
+    let req_wrong = signed_metadata_root_create_body(
+        &mut world,
+        &author,
+        cid,
+        meta_doc_id,
+        &wrong_slot,
+        &reserved_grants,
+        &principal_heads,
     );
-    let (st_after, snap_after) = send_json_request(
+    let (st_w, resp_w) = send_post_json(&mut http, create_path, &alice_tok, &req_wrong);
+    assert_eq!(st_w, 400);
+    assert_eq!(resp_w["error"], "container create requires a parent");
+
+    // 2. Derived slot with empty directGrants or non-reserved grants -> 403 (`organizationMetadataRoot.ts`).
+    let derived_slot = derive_organization_metadata_container_system_slot(&org_id).unwrap();
+    let req_empty = signed_metadata_root_create_body(
+        &mut world,
+        &author,
+        cid,
+        meta_doc_id,
+        &derived_slot,
+        &json!([]),
+        &json!([]),
+    );
+    let (st_e, resp_e) = send_post_json(&mut http, create_path, &alice_tok, &req_empty);
+    assert_eq!(st_e, 403);
+    assert_eq!(
+        resp_e["error"],
+        "Organization metadata requires only reserved Admins and Members grants on an independent root"
+    );
+
+    // 3. Derived slot with exact [Admins: admin, Members: read] -> 200.
+    let req_ok = signed_metadata_root_create_body(
+        &mut world,
+        &author,
+        cid,
+        meta_doc_id,
+        &derived_slot,
+        &reserved_grants,
+        &principal_heads,
+    );
+    let (st_ok, resp_ok) = send_post_json(&mut http, create_path, &alice_tok, &req_ok);
+    assert_eq!(st_ok, 200, "metadata root create failed: {resp_ok}");
+    crate::app_atomicity_tests::assert_metadata_root_discovery_and_rekey(
+        &mut world,
         &mut http,
-        HttpMethod::Get,
-        &format!("{rm_path}?cursor={before_cursor}"),
-        &alice_tok,
-        None,
+        &author,
+        (&alice_uid, &alice_tok, &bob_uid, &bob_tok),
+        (cid, &derived_slot),
+    )?;
+    assert_system_child_move_rejected(&mut world, &mut http, &author, &alice_tok, &root_id)
+}
+
+fn assert_system_child_move_rejected(
+    world: &mut AppWorld,
+    http: &mut SimHttpPort,
+    author: &ContainerMutationAuthor,
+    alice_tok: &str,
+    root_id: &str,
+) -> Result<(), SimError> {
+    let sys_child = world.device(LAPTOP)?.create_folder(root_id, "Trash")?;
+    let dest = world.device(LAPTOP)?.create_folder(root_id, "Dest")?;
+    world.settle()?;
+    let (sys_mh, dest_mh) = {
+        let mut srv = world.server()?;
+        srv.containers.get_mut(&sys_child).unwrap().system_slot = Some("sys_v1_trash".to_owned());
+        (
+            srv.containers[&sys_child].manifest_hash.clone(),
+            srv.containers[&dest].manifest_hash.clone(),
+        )
+    };
+    let kek_pk = encode_canonical_base64(
+        &derive_user_encryption_key_pair(&[9_u8; 32])
+            .unwrap()
+            .public_key,
     );
-    assert_eq!(st_after, 200);
-    assert_eq!(snap_after["mode"], "snapshot");
-    assert_ne!(snap_after["nextCursor"], before_cursor);
-    assert!(bob_epoch(&snap_after).unwrap_or(0) >= 2);
+    let mv_body = json!({
+        "eventType": "container.move",
+        "parentContainerId": dest,
+        "parentManifestHash": dest_mh,
+        "containerKeyEpochId": "00000000-0000-4000-8000-000000000111",
+        "containerKeyPublicKey": kek_pk,
+    });
+    let (mv_ev, _) = sign_test_event(
+        &mut world.rng,
+        author,
+        (
+            "container",
+            &sys_child,
+            "container.move",
+            Some(&sys_mh),
+            &[dest_mh],
+            "00000000-0000-4000-8000-000000000112",
+        ),
+        &mv_body,
+    );
+    let (st_mv, resp_mv) = send_post_json(
+        http,
+        &format!("/containers/{sys_child}/move"),
+        alice_tok,
+        &json!({ "body": mv_body, "event": mv_ev }),
+    );
+    assert_eq!(st_mv, 400);
+    assert_eq!(resp_mv["error"], "System container cannot be moved");
     Ok(())
 }

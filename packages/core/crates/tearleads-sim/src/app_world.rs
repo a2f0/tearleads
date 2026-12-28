@@ -209,6 +209,7 @@ impl AppWorld {
                     id: folder.id.clone(),
                     organization_id: folder.signed.organization_id.clone(),
                     parent_id: folder.parent_id.clone(),
+                    system_slot: None,
                     manifest_hash: folder.manifest_hash.clone(),
                     key_epoch_id: folder.key_epoch_id.clone(),
                     revoked: false,

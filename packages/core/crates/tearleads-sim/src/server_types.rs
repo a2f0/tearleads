@@ -62,6 +62,8 @@ pub struct SimServerContainer {
     pub organization_id: String,
     /// Parent container ID (`None` for root).
     pub parent_id: Option<String>,
+    /// Optional reserved system slot (e.g. derived organization metadata root).
+    pub system_slot: Option<String>,
     /// Container manifest hash (64-hex).
     pub manifest_hash: String,
     /// Active container key epoch ID.
@@ -248,6 +250,8 @@ pub struct SimServer {
     pub container_write_grants: BTreeMap<String, BTreeSet<String>>,
     /// Per-container direct user access levels (`container_id -> (user_id -> "admin"|"write"|"read")`).
     pub container_access_levels: BTreeMap<String, BTreeMap<String, String>>,
+    /// Per-container direct group access levels (`container_id -> (group_id -> "admin"|"write"|"read")`).
+    pub container_group_grants: BTreeMap<String, BTreeMap<String, String>>,
     /// Per-user container revocation tombstones
     /// (`(user_id, container_id) -> (discovery_order, updated_at, lost_from_parent_id)`).
     pub revoked_user_containers: BTreeMap<(String, String), (u64, String, Option<String>)>,
@@ -331,6 +335,7 @@ impl SimServerContainer {
             id: id.to_owned(),
             organization_id: org_id.to_owned(),
             parent_id: parent_id.map(str::to_owned),
+            system_slot: None,
             manifest_hash: String::new(),
             key_epoch_id: String::new(),
             revoked: false,

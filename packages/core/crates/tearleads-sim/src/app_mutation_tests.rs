@@ -123,29 +123,30 @@ fn client_initiated_create_move_and_relink_sync_across_devices() -> Result<(), S
         "Launch Plan\nstep 1"
     );
 
-    // 2. Move `alpha` (with child `nested`) under `beta`, exercising `409` carried rekeys.
+    // 2. Move `alpha` (with plain unshared child `nested`) under `beta`: because `nested`
+    //    has no directly granted descendants and no multi-linked documents, the move commits
+    //    without a 409 (`grantedPathCurrency.ts`), leaving `nested` on `alpha`'s retired
+    //    parent epoch for lazy client repair on subsequent writes.
+    let alpha_ep_before = world.server()?.containers[&alpha].key_epoch_id.clone();
+    let nested_ep_before = world.server()?.containers[&nested].key_epoch_id.clone();
     let move_mark = world.mark_requests()?;
     world.device(LAPTOP)?.move_folder(&alpha, &beta)?;
     world.settle()?;
     let move_reqs = world.server()?.requests.since(move_mark, LAPTOP);
-    assert!(
-        move_reqs.iter().any(|r| {
-            r.route == "POST /containers/:containerId/move"
-                && matches!(r.outcome, crate::SimRequestOutcome::Answered(409))
-        }),
-        "moving parent with child must exercise 409 carried descendant rekey retry"
-    );
-    assert!(
-        move_reqs.iter().any(|r| {
-            r.route == "POST /containers/:containerId/move"
-                && matches!(r.outcome, crate::SimRequestOutcome::Answered(200))
-        }),
-        "move must succeed after carrying descendant rekey"
-    );
+    let move_statuses: Vec<_> = move_reqs
+        .iter()
+        .filter(|r| r.route == "POST /containers/:containerId/move")
+        .map(|r| r.outcome)
+        .collect();
+    assert_eq!(move_statuses, [crate::SimRequestOutcome::Answered(200)]);
+    let srv = world.server()?;
     assert_eq!(
-        world.server()?.containers[&alpha].parent_id.as_deref(),
+        srv.containers[&alpha].parent_id.as_deref(),
         Some(beta.as_str())
     );
+    assert_ne!(srv.containers[&alpha].key_epoch_id, alpha_ep_before);
+    assert_eq!(srv.containers[&nested].key_epoch_id, nested_ep_before);
+    drop(srv);
     let nested_note = world
         .device(PHONE)?
         .create_note(&nested, "Child Note\nafter move")?;

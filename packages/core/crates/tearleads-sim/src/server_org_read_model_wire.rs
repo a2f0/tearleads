@@ -149,17 +149,26 @@ impl SimPolicyVersion {
 }
 
 impl SimOrgReadModel {
+    /// Returns `true` when `user_id` is a member of `group_id` in its latest policy projection.
+    #[must_use]
+    pub fn is_group_member(&self, group_id: &str, user_id: &str) -> bool {
+        self.chain_for("group", group_id)
+            .and_then(|chain| chain.last())
+            .is_some_and(|group| {
+                group
+                    .projection_json
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|m| m.get("userId").and_then(Value::as_str) == Some(user_id))
+            })
+    }
+
     /// Returns `true` when `user_id` is present in the current `Admins` group projection.
     #[must_use]
     pub fn is_org_admin(&self, user_id: &str) -> bool {
-        self.current_admins().is_some_and(|admins| {
-            admins
-                .projection_json
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|m| m.get("userId").and_then(Value::as_str) == Some(user_id))
-        })
+        self.current_admins()
+            .is_some_and(|admins| self.is_group_member(&admins.head.principal_id, user_id))
     }
 
     /// Full v6 snapshot JSON matching `parse_org_read_model_page`, scoped to `for_user_id`.

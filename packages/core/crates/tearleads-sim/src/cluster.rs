@@ -399,6 +399,7 @@ fn seed_server_state(
             id: SIM_CONTAINER_ID.to_owned(),
             organization_id: SIM_ORG_ID.to_owned(),
             parent_id: None,
+            system_slot: None,
             manifest_hash: trust.container_manifest_hash.clone(),
             key_epoch_id: trust.container_key_epoch_id.clone(),
             revoked: false,

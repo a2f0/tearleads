@@ -6,24 +6,19 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpMethod;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
-use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::mutations::{
-    AccessEventSignInput, ContainerMutationAuthor, derive_container_manifest_from_state,
-    derive_document_link_set_manifest_from_state, sign_access_event,
+    AccessEventSignInput, ContainerMutationAuthor, sign_access_event,
 };
 
 use crate::AppWorld;
-use crate::app_mutation_tests::{
-    BOB_LAPTOP, enrolled_mutation_author, send_json_request, send_post_json,
-};
+use crate::app_mutation_tests::{BOB_LAPTOP, send_json_request, send_post_json};
 use crate::app_scenario_fixture::LAPTOP;
 use crate::error::SimError;
 use crate::rng::SimClock;
 use crate::server_http::SimHttpPort;
 
-fn sign_test_event(
+pub(crate) fn sign_test_event(
     rng: &mut crate::rng::SimRng,
     author: &ContainerMutationAuthor,
     spec: (&str, &str, &str, Option<&str>, &[String], &str),
@@ -208,145 +203,78 @@ fn assert_wrong_org_rejected<F>(
     );
 }
 
-fn signed_metadata_root_create_body(
-    world: &mut AppWorld,
-    author: &ContainerMutationAuthor,
-    cid: &str,
-    meta_doc_id: &str,
-    slot: &str,
-) -> Value {
-    let org_id = &author.organization_id;
-    let kek_pk = encode_canonical_base64(
-        &derive_user_encryption_key_pair(&[7_u8; 32])
-            .unwrap()
-            .public_key,
-    );
-    let kek_epoch_id = "00000000-0000-4000-8000-000000000106";
-    let ctr_body = json!({
-        "containerKeyEpochId": kek_epoch_id,
-        "containerKeyPublicKey": kek_pk,
-        "directGrants": [],
-        "eventType": "container.create",
-        "metadataDocumentId": meta_doc_id,
-        "parentContainerId": Value::Null,
-        "parentManifestHash": Value::Null,
-        "referencedPrincipalHeads": [],
-        "referencedUserDeviceHeads": [],
-        "systemSlot": slot,
-    });
-    let (ctr_event, ctr_event_hash) = sign_test_event(
-        &mut world.rng,
-        author,
-        (
-            "container",
-            cid,
-            "container.create",
-            None,
-            &[],
-            "00000000-0000-4000-8000-000000000104",
-        ),
-        &ctr_body,
-    );
-    let derived_ctr = derive_container_manifest_from_state(&json!({
-        "version": 1, "containerId": cid, "organizationId": org_id, "epoch": 1,
-        "previousManifestHash": Value::Null, "eventHash": ctr_event_hash,
-        "parentContainerId": Value::Null, "parentManifestHash": Value::Null,
-        "metadataDocumentId": meta_doc_id, "systemSlot": slot,
-        "containerKeyEpochId": kek_epoch_id, "containerKeyPublicKey": kek_pk,
-        "directGrants": [], "referencedPrincipalHeads": [], "referencedUserDeviceHeads": [],
-    }))
-    .unwrap();
-    let meta_body = json!({
-        "blobRewraps": [],
-        "containerId": cid,
-        "containerManifestHash": derived_ctr.manifest_hash,
-        "eventType": "document.link",
-    });
-    let (meta_event, meta_event_hash) = sign_test_event(
-        &mut world.rng,
-        author,
-        (
-            "document",
-            meta_doc_id,
-            "document.link",
-            None,
-            std::slice::from_ref(&derived_ctr.manifest_hash),
-            "00000000-0000-4000-8000-000000000105",
-        ),
-        &meta_body,
-    );
-    let derived_meta = derive_document_link_set_manifest_from_state(&json!({
-        "version": 1, "documentId": meta_doc_id, "organizationId": org_id, "epoch": 1,
-        "previousManifestHash": Value::Null, "eventHash": meta_event_hash,
-        "linkedContainerIds": [cid],
-    }))
-    .unwrap();
-    json!({
-        "container": {
-            "body": ctr_body, "event": ctr_event,
-            "expectedManifestHash": derived_ctr.manifest_hash,
-            "keyEpoch": {
-                "id": kek_epoch_id,
-                "containerId": cid,
-                "keyEpoch": 1,
-                "accessManifestHash": derived_ctr.manifest_hash,
-                "parentContainerKeyEpochId": Value::Null,
-                "createdByEventHash": ctr_event_hash,
-                "createdByManifestHash": derived_ctr.manifest_hash,
-            },
-            "wraps": [],
-        },
-        "metadataDocument": {
-            "body": meta_body, "event": meta_event,
-            "expectedManifestHash": derived_meta.manifest_hash,
-            "contentKeyBundle": { "contentKeyEpoch": 1, "targetHash": "a".repeat(64), "targets": [] },
-        },
-    })
-}
-
 #[test]
-fn admin_can_create_derived_org_metadata_root_container() -> Result<(), SimError> {
-    let mut world = AppWorld::new(0xA991_0346, &[LAPTOP])?;
-    world.start_all()?;
+fn non_founder_device_removal_advances_org_cursor_and_hints_comembers() -> Result<(), SimError> {
+    const BOB_PHONE: &str = "bob-phone";
+    let mut world = AppWorld::new(0xA991_0347, &[LAPTOP])?;
     let org_id = world.device(LAPTOP)?.user.organization_id.clone();
+    let bob_uid = world.add_member_user(&[BOB_LAPTOP, BOB_PHONE])?;
+    world.start_all()?;
+
     let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
-    let author = enrolled_mutation_author(&mut world, LAPTOP, &org_id)?;
-    let cid = "00000000-0000-4000-8000-000000000101";
-    let meta_doc_id = "00000000-0000-4000-8000-000000000102";
     let mut http = SimHttpPort::new(
         "probe".to_owned(),
         std::sync::Arc::clone(&world.server),
-        SimClock::new_root(600),
+        SimClock::new_root(610),
     );
-    // A derived metadata slot belonging to a DIFFERENT organization is rejected with 400
-    // even when every manifest hash and signature is valid.
-    let wrong_org_slot =
-        derive_organization_metadata_container_system_slot("00000000-0000-4000-8000-000000000999")
-            .unwrap();
-    let bad_req =
-        signed_metadata_root_create_body(&mut world, &author, cid, meta_doc_id, &wrong_org_slot);
-    let (st_lit, resp_lit) = send_post_json(
+    let rm_path = format!("/organizations/{org_id}/read-model");
+    let (st0, snap0) = send_json_request(&mut http, HttpMethod::Get, &rm_path, &alice_tok, None);
+    assert_eq!(st0, 200);
+    let before_cursor = snap0["nextCursor"].as_str().unwrap().to_owned();
+    let bob_epoch = |body: &Value| {
+        body["lanes"]["directory"]["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["userId"] == bob_uid)
+            .and_then(|u| u["userKeyEpoch"].as_u64())
+    };
+    assert_eq!(bob_epoch(&snap0), Some(1));
+    let (st_delta, delta_before) = send_json_request(
         &mut http,
-        "/containers/with-metadata-document",
+        HttpMethod::Get,
+        &format!("{rm_path}?cursor={before_cursor}"),
         &alice_tok,
-        &bad_req,
+        None,
     );
-    assert_eq!(st_lit, 400);
-    assert_eq!(resp_lit["error"], "container create requires a parent");
+    assert_eq!(st_delta, 200);
+    assert_eq!(delta_before["mode"], "delta");
 
-    // Properly derived org metadata slot succeeds for org admin Alice.
-    let derived_slot = derive_organization_metadata_container_system_slot(&org_id).unwrap();
-    let ok_req =
-        signed_metadata_root_create_body(&mut world, &author, cid, meta_doc_id, &derived_slot);
-    let (st_ok, resp_ok) = send_post_json(
-        &mut http,
-        "/containers/with-metadata-document",
-        &alice_tok,
-        &ok_req,
+    // Non-founder Bob removes BOB_PHONE -> must advance Alice's org cursor and emit hint.
+    let bob_phone_id = world.device(BOB_PHONE)?.enrollment()?.device_id;
+    world.device(BOB_LAPTOP)?.remove_device(&bob_phone_id)?;
+    let mut saw_key_epoch_hint = false;
+    for _ in 0..64 {
+        if let Some(ws) = world.server()?.ws_sessions.get(LAPTOP)
+            && ws.outbound_frames.iter().any(|f| {
+                f.contains("\"user_key_epoch_changed\"")
+                    && f.contains(&bob_uid)
+                    && f.contains("\"keyEpoch\":2")
+            })
+        {
+            saw_key_epoch_hint = true;
+            break;
+        }
+        if !world.deliver_one_step(BOB_LAPTOP)? {
+            break;
+        }
+    }
+    world.settle()?;
+    assert!(
+        saw_key_epoch_hint,
+        "Alice's connected session must receive user_key_epoch_changed for Bob's epoch 2"
     );
-    assert_eq!(st_ok, 200, "admin metadata-root create failed: {resp_ok}");
-    assert!(world.server()?.containers.contains_key(cid));
-    assert!(world.server()?.documents.contains_key(meta_doc_id));
+    let (st_after, snap_after) = send_json_request(
+        &mut http,
+        HttpMethod::Get,
+        &format!("{rm_path}?cursor={before_cursor}"),
+        &alice_tok,
+        None,
+    );
+    assert_eq!(st_after, 200);
+    assert_eq!(snap_after["mode"], "snapshot");
+    assert_ne!(snap_after["nextCursor"], before_cursor);
+    assert!(bob_epoch(&snap_after).unwrap_or(0) >= 2);
     Ok(())
 }
 
@@ -369,12 +297,14 @@ fn sync_bundle_epoch_mismatch_and_revoked_blob_access_are_rejected() -> Result<(
         .device(LAPTOP)?
         .attach_file(&note_local, "secret.txt", b"top-secret")?;
     world.settle()?;
-    let blob_id = world.server()?.bindings_by_doc[&doc_id]
-        .values()
-        .next()
-        .expect("bound attachment")
-        .blob_id
-        .clone();
+    let (blob_id, binding_id, slot_id) = {
+        let srv = world.server()?;
+        let b = srv.bindings_by_doc[&doc_id]
+            .values()
+            .next()
+            .expect("bound attachment");
+        (b.blob_id.clone(), b.binding_id.clone(), b.slot_id.clone())
+    };
 
     world
         .device(LAPTOP)?
@@ -443,16 +373,21 @@ fn sync_bundle_epoch_mismatch_and_revoked_blob_access_are_rejected() -> Result<(
         .revoke_folder_access(&shared, &bob_uid)?;
     world.settle()?;
     let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
-    assert_revoked_blob_routes_forbidden(&mut http, &bob_tok, &doc_id, &blob_id);
+    assert_revoked_and_detached_blob_routes(
+        &mut http,
+        (&alice_tok, &bob_tok),
+        (&doc_id, &blob_id, &binding_id, &slot_id),
+    );
     Ok(())
 }
 
-fn assert_revoked_blob_routes_forbidden(
+fn assert_revoked_and_detached_blob_routes(
     http: &mut SimHttpPort,
-    bob_tok: &str,
-    doc_id: &str,
-    blob_id: &str,
+    tokens: (&str, &str),
+    ids: (&str, &str, &str, &str),
 ) {
+    let (alice_tok, bob_tok) = tokens;
+    let (doc_id, blob_id, binding_id, slot_id) = ids;
     for (method, path, body) in [
         (
             HttpMethod::Get,
@@ -477,5 +412,28 @@ fn assert_revoked_blob_routes_forbidden(
             403,
             "revoked Bob must get 403 on {path}"
         );
+    }
+    // Detaching the sole binding makes the blob unreadable (404) for ALL users (`keyingReadAccess.ts`).
+    assert_eq!(
+        send_post_json(
+            http,
+            &format!("/blobs/{blob_id}/attachment-bindings/{binding_id}/detach"),
+            alice_tok,
+            &json!({ "body": { "documentId": doc_id, "slotId": slot_id } }),
+        )
+        .0,
+        200
+    );
+    for tok in [alice_tok, bob_tok] {
+        for path in [
+            format!("/blobs/{blob_id}/download"),
+            format!("/blobs/{blob_id}/bytes"),
+        ] {
+            assert_eq!(
+                send_json_request(http, HttpMethod::Get, &path, tok, None).0,
+                404,
+                "detached blob must return 404 on {path}"
+            );
+        }
     }
 }

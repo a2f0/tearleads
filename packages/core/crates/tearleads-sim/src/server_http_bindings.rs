@@ -327,13 +327,17 @@ fn authorize_blob_read(
         .filter(|(_, slots)| slots.values().any(|b| b.blob_id == blob_id))
         .map(|(did, _)| did.as_str())
         .collect();
-    if !bound_doc_ids.is_empty()
-        && !bound_doc_ids.iter().any(|did| {
-            srv.documents
-                .get(*did)
-                .is_some_and(|doc| user_can_read_document(srv, doc, authed_user))
-        })
-    {
+    if bound_doc_ids.is_empty() {
+        return Err(json_response(
+            404,
+            &json!({ "code": "blob_not_found", "error": "Blob not found" }),
+        ));
+    }
+    if !bound_doc_ids.iter().any(|did| {
+        srv.documents
+            .get(*did)
+            .is_some_and(|doc| user_can_read_document(srv, doc, authed_user))
+    }) {
         return Err(json_response(
             403,
             &json!({ "code": "forbidden", "error": "Forbidden" }),

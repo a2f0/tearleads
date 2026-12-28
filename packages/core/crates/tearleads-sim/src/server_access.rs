@@ -15,6 +15,7 @@ pub(crate) struct SimServerMutationSnapshot {
     containers: BTreeMap<String, SimServerContainer>,
     projections: SimProjections,
     container_access_levels: BTreeMap<String, BTreeMap<String, String>>,
+    container_group_grants: BTreeMap<String, BTreeMap<String, String>>,
     container_write_grants: BTreeMap<String, BTreeSet<String>>,
     revoked_user_containers: BTreeMap<(String, String), (u64, String, Option<String>)>,
     document_unlink_tombstones: BTreeMap<String, BTreeMap<String, (u64, String)>>,
@@ -106,7 +107,9 @@ impl SimServer {
     /// Returns whether any container grants are tracked on this server.
     #[must_use]
     pub fn has_tracked_container_grants(&self) -> bool {
-        !self.container_write_grants.is_empty() || !self.container_access_levels.is_empty()
+        !self.container_write_grants.is_empty()
+            || !self.container_access_levels.is_empty()
+            || !self.container_group_grants.is_empty()
     }
 
     /// Resolves `user_id`'s effective access level on `container_id` (`"admin"`,
@@ -146,6 +149,15 @@ impl SimServer {
                 .is_some_and(|users| users.contains(user_id))
             {
                 best_rank = best_rank.max(2);
+            }
+            if let Some(group_grants) = self.container_group_grants.get(cid)
+                && let Some(rm) = self.org_read_models.get(&c.organization_id)
+            {
+                for (gid, lvl) in group_grants {
+                    if rm.is_group_member(gid, user_id) {
+                        best_rank = best_rank.max(access_level_rank(lvl));
+                    }
+                }
             }
             cur_id = c.parent_id.as_deref();
         }
@@ -219,6 +231,7 @@ impl SimServer {
             containers: self.containers.clone(),
             projections: self.projections.clone(),
             container_access_levels: self.container_access_levels.clone(),
+            container_group_grants: self.container_group_grants.clone(),
             container_write_grants: self.container_write_grants.clone(),
             revoked_user_containers: self.revoked_user_containers.clone(),
             document_unlink_tombstones: self.document_unlink_tombstones.clone(),
@@ -231,6 +244,7 @@ impl SimServer {
         self.containers = snap.containers;
         self.projections = snap.projections;
         self.container_access_levels = snap.container_access_levels;
+        self.container_group_grants = snap.container_group_grants;
         self.container_write_grants = snap.container_write_grants;
         self.revoked_user_containers = snap.revoked_user_containers;
         self.document_unlink_tombstones = snap.document_unlink_tombstones;
@@ -266,20 +280,30 @@ pub(crate) fn sync_container_direct_grants(
     now_iso: &str,
 ) {
     let mut new_users: BTreeMap<String, String> = BTreeMap::new();
+    let mut new_groups: BTreeMap<String, String> = BTreeMap::new();
     for g in state
         .get("directGrants")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
     {
-        if g.get("subjectType").and_then(Value::as_str) == Some("user")
-            && let (Some(uid), Some(lvl)) = (
-                g.get("subjectId").and_then(Value::as_str),
-                g.get("accessLevel").and_then(Value::as_str),
-            )
-        {
-            new_users.insert(uid.to_owned(), lvl.to_owned());
+        if let (Some(sub_type), Some(sub_id), Some(lvl)) = (
+            g.get("subjectType").and_then(Value::as_str),
+            g.get("subjectId").and_then(Value::as_str),
+            g.get("accessLevel").and_then(Value::as_str),
+        ) {
+            if sub_type == "user" {
+                new_users.insert(sub_id.to_owned(), lvl.to_owned());
+            } else if sub_type == "group" {
+                new_groups.insert(sub_id.to_owned(), lvl.to_owned());
+            }
         }
+    }
+    if new_groups.is_empty() {
+        srv.container_group_grants.remove(container_id);
+    } else {
+        srv.container_group_grants
+            .insert(container_id.to_owned(), new_groups);
     }
     let old_users: Vec<String> = srv
         .container_access_levels
