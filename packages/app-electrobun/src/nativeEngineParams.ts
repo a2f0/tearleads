@@ -113,6 +113,8 @@ export function parseEnableNativeSyncParams(value: unknown): {
   };
 }
 
+export const MAX_ENGINE_EVENTS_POLL_TIMEOUT_MS = 15_000;
+
 export function parseEngineEventsPollParams(value: object): {
   readonly epoch: number;
   readonly timeoutMs: number;
@@ -123,7 +125,7 @@ export function parseEngineEventsPollParams(value: object): {
   }
   const rawTimeout = Reflect.get(value, "timeoutMs");
   if (rawTimeout === undefined) {
-    return { epoch, timeoutMs: 15_000 };
+    return { epoch, timeoutMs: MAX_ENGINE_EVENTS_POLL_TIMEOUT_MS };
   }
   if (
     typeof rawTimeout !== "number" ||
@@ -134,6 +136,9 @@ export function parseEngineEventsPollParams(value: object): {
   }
   return {
     epoch,
-    timeoutMs: Math.min(15_000, Math.trunc(rawTimeout)),
+    timeoutMs: Math.min(
+      MAX_ENGINE_EVENTS_POLL_TIMEOUT_MS,
+      Math.trunc(rawTimeout),
+    ),
   };
 }

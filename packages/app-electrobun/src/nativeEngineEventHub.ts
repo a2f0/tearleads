@@ -2,6 +2,11 @@ const ACTIVE_POLL_INTERVAL_MS = 20;
 const IDLE_POLL_INTERVAL_MS = 100;
 const ACTIVE_WINDOW_MS = 2_000;
 
+type PumpState =
+  | { readonly status: "disabled" }
+  | { readonly epoch: number; readonly status: "active" }
+  | { readonly status: "closed" };
+
 interface EventWaiter {
   readonly expectedEpoch: number;
   readonly resolve: (payloadJson: string) => void;
@@ -48,27 +53,32 @@ export class NativeEngineEventPump {
   ) => string;
   private readonly waiters = new Set<EventWaiter>();
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
-  private currentEpoch = 0;
+  private state: PumpState = { status: "disabled" };
   private lastActivityMs = 0;
-  private closed = false;
 
   constructor(pollJson: (expectedEpoch: number, timeoutMs: number) => string) {
     this.pollJson = pollJson;
   }
 
   get epoch(): number {
-    return this.currentEpoch;
+    return this.state.status === "active" ? this.state.epoch : 0;
   }
 
   setEpoch(nextEpoch: number): void {
-    this.currentEpoch = nextEpoch;
+    if (this.state.status === "closed") {
+      return;
+    }
+    this.state =
+      nextEpoch > 0
+        ? { epoch: nextEpoch, status: "active" }
+        : { status: "disabled" };
     this.lastActivityMs = Date.now();
     for (const waiter of [...this.waiters]) {
-      if (waiter.expectedEpoch !== nextEpoch) {
+      if (!this.isMatchingEpoch(waiter.expectedEpoch)) {
         this.finishWaiter(waiter, closedEventsJson(waiter.expectedEpoch));
       }
     }
-    if (nextEpoch === 0) {
+    if (this.state.status !== "active") {
       this.stopTimer();
     } else {
       this.flush();
@@ -81,7 +91,7 @@ export class NativeEngineEventPump {
   }
 
   close(): void {
-    this.closed = true;
+    this.state = { status: "closed" };
     this.stopTimer();
     for (const waiter of [...this.waiters]) {
       this.finishWaiter(waiter, closedEventsJson(waiter.expectedEpoch));
@@ -93,11 +103,7 @@ export class NativeEngineEventPump {
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<string> {
-    if (
-      this.closed ||
-      expectedEpoch <= 0 ||
-      this.currentEpoch !== expectedEpoch
-    ) {
+    if (!this.isMatchingEpoch(expectedEpoch)) {
       return Promise.resolve(closedEventsJson(expectedEpoch));
     }
     const immediate = this.safePoll(expectedEpoch);
@@ -130,10 +136,9 @@ export class NativeEngineEventPump {
         if (!this.waiters.has(waiter)) {
           return;
         }
-        const finalBatch =
-          this.closed || this.currentEpoch !== expectedEpoch
-            ? closedEventsJson(expectedEpoch)
-            : this.safePoll(expectedEpoch);
+        const finalBatch = this.isMatchingEpoch(expectedEpoch)
+          ? this.safePoll(expectedEpoch)
+          : closedEventsJson(expectedEpoch);
         this.finishWaiter(waiter, finalBatch);
       }, timeoutMs);
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -143,12 +148,12 @@ export class NativeEngineEventPump {
   }
 
   flush(): void {
-    if (this.closed || this.waiters.size === 0) {
+    if (this.state.status !== "active" || this.waiters.size === 0) {
       this.stopTimer();
       return;
     }
     for (const waiter of [...this.waiters]) {
-      if (waiter.expectedEpoch !== this.currentEpoch) {
+      if (!this.isMatchingEpoch(waiter.expectedEpoch)) {
         this.finishWaiter(waiter, closedEventsJson(waiter.expectedEpoch));
       }
     }
@@ -179,10 +184,22 @@ export class NativeEngineEventPump {
     }
   }
 
+  private isMatchingEpoch(expectedEpoch: number): boolean {
+    return (
+      this.state.status === "active" &&
+      expectedEpoch > 0 &&
+      this.state.epoch === expectedEpoch
+    );
+  }
+
   private safePoll(expectedEpoch: number): string {
     try {
       return this.pollJson(expectedEpoch, 0);
-    } catch {
+    } catch (error) {
+      console.error(
+        "electrobun: native sync pollEvents failed",
+        error instanceof Error ? error.message : String(error),
+      );
       return closedEventsJson(expectedEpoch);
     }
   }
@@ -199,7 +216,11 @@ export class NativeEngineEventPump {
   }
 
   private scheduleTimer(): void {
-    if (this.pollTimer !== null || this.closed || this.waiters.size === 0) {
+    if (
+      this.pollTimer !== null ||
+      this.state.status !== "active" ||
+      this.waiters.size === 0
+    ) {
       return;
     }
     const delay =

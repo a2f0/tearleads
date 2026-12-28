@@ -103,8 +103,9 @@ async function unlinkIfPresent(filePath: string): Promise<void> {
 
 /**
  * Manages full native Rust Tearleads engine handles (`libtearleads_native` ABI
- * v6) in the Electrobun Bun main process, co-locating encrypted SQLite,
- * encrypted HMAC-named disk blobs, Loro CRDTs, FTS5, and ViewModel slices.
+ * v7) in the Electrobun Bun main process, co-locating encrypted SQLite,
+ * encrypted HMAC-named disk blobs, Loro CRDTs, FTS5, ViewModel slices, and the
+ * in-process `NativeSyncDriver`.
  */
 export class NativeEngineManager {
   private readonly backend: NativeEngineBackend;

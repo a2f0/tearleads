@@ -71,6 +71,52 @@ function sleepAbortable(delayMs: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+const STREAM_CLOSED_ERROR_MESSAGE =
+  "Electrobun native Rust sync event stream closed unexpectedly.";
+
+type PollStepOutcome = "continue" | "retry" | "stop";
+
+async function runNativeSyncPollStep(input: {
+  readonly bridge: ElectrobunNativeBridgeClient;
+  readonly connectionId: string;
+  readonly deliver: (events: readonly NativeSyncPushEvent[]) => void;
+  readonly epoch: number;
+  readonly isPolling: () => boolean;
+  readonly pollTimeoutMs: number;
+  readonly signal: AbortSignal;
+}): Promise<PollStepOutcome> {
+  let rawBatch: unknown;
+  try {
+    rawBatch = await input.bridge.postJson(
+      ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH,
+      { epoch: input.epoch, timeoutMs: input.pollTimeoutMs },
+      {
+        headers: {
+          [ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER]: input.connectionId,
+        },
+        signal: input.signal,
+      },
+    );
+  } catch {
+    return input.isPolling() ? "retry" : "stop";
+  }
+  if (!input.isPolling()) {
+    return "stop";
+  }
+  const batch = parseNativeSyncPushBatch(rawBatch);
+  if (batch.epoch !== input.epoch) {
+    return "retry";
+  }
+  input.deliver(batch.events);
+  if (batch.closed) {
+    input.deliver([
+      { message: STREAM_CLOSED_ERROR_MESSAGE, type: "syncError" },
+    ]);
+    return "stop";
+  }
+  return "continue";
+}
+
 /**
  * Enables the in-process Rust `NativeSyncDriver` on `connectionId` inside the
  * Electrobun Bun main process and pumps pushed sync events into a
@@ -104,9 +150,12 @@ export async function setupElectrobunNativeSync(
   state = enabledTransition.state;
   enabledTransition.abortToCancel?.abort();
 
+  const isClosed = (): boolean => state.status === "closed";
+  const isPolling = (): boolean => state.status === "polling";
+
   const deliver = (events: readonly NativeSyncPushEvent[]) => {
     for (const item of events) {
-      if (state.status === "closed") {
+      if (isClosed()) {
         return;
       }
       if (subscriber) {
@@ -118,39 +167,27 @@ export async function setupElectrobunNativeSync(
   };
 
   const pollLoop = (async () => {
-    while (state.status === "polling") {
-      try {
-        const rawBatch = await bridge.postJson(
-          ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH,
-          { epoch, timeoutMs: pollTimeoutMs },
-          {
-            headers: {
-              [ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER]: connectionId,
-            },
-            signal: abortController.signal,
-          },
-        );
-        if (state.status !== "polling") {
-          break;
-        }
-        const batch = parseNativeSyncPushBatch(rawBatch);
-        deliver(batch.events);
-        if (batch.closed) {
-          state = transitionElectrobunNativeSyncState(state, {
-            type: "server-closed",
-          }).state;
-          break;
-        }
-      } catch {
-        if (state.status !== "polling") {
-          break;
-        }
+    while (isPolling()) {
+      const outcome = await runNativeSyncPollStep({
+        bridge,
+        connectionId,
+        deliver,
+        epoch,
+        isPolling,
+        pollTimeoutMs,
+        signal: abortController.signal,
+      });
+      if (outcome === "stop") {
+        state = transitionElectrobunNativeSyncState(state, {
+          type: "server-closed",
+        }).state;
+        break;
+      }
+      if (outcome === "retry") {
         await sleepAbortable(retryDelayMs, abortController.signal);
       }
     }
   })();
-
-  const isClosed = (): boolean => state.status === "closed";
 
   return {
     async close() {

@@ -9,6 +9,7 @@ import {
   createElectrobunNativeEngineClient,
   deleteElectrobunNativeEngineDatabase,
 } from "./electrobunNativeEngineClient";
+import { setupElectrobunNativeSync } from "./electrobunNativeSync";
 import {
   INITIAL_ELECTROBUN_NATIVE_SYNC_STATE,
   transitionElectrobunNativeSyncState,
@@ -211,7 +212,10 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
       result: { found: false, workflowId: 1 },
     });
     expect(pushedSlices).toEqual([["explorer"]]);
-    expect(pushedErrors).toEqual(["native-sync-err"]);
+    expect(pushedErrors).toEqual([
+      "native-sync-err",
+      "Electrobun native Rust sync event stream closed unexpectedly.",
+    ]);
     await client.close();
     expect(seenMethods).toEqual([
       "open",
@@ -286,5 +290,70 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
     ]);
     expect(calls[3]?.connectionId).toBe(calls[0]?.connectionId);
     expect(calls[4]?.params).toEqual({ dbName: "/app-identity-other.db" });
+  });
+
+  test("retries transient poll errors, backs off on mismatched epoch, and aborts cleanly during backoff", async () => {
+    let pollAttempt = 0;
+    const pollTimestamps: number[] = [];
+    const bridge = makeStubBridge(async (path, payload) => {
+      if (path === ELECTROBUN_NATIVE_ENGINE_PATH) {
+        const method =
+          typeof payload === "object" && payload !== null
+            ? Reflect.get(payload, "method")
+            : null;
+        if (method === "enableNativeSync") {
+          return { epoch: 4, ok: true };
+        }
+        return { ok: true };
+      }
+      pollAttempt += 1;
+      pollTimestamps.push(Date.now());
+      if (pollAttempt === 1) {
+        throw new Error("temporary loopback error");
+      }
+      if (pollAttempt === 2) {
+        // Malformed payload parses to epoch 0 !== 4 -> must back off instead of spinning.
+        return "not-an-object";
+      }
+      if (pollAttempt === 3) {
+        return {
+          closed: false,
+          epoch: 4,
+          events: [{ message: "recovered-after-retry", type: "syncTrace" }],
+        };
+      }
+      throw new Error("stay in backoff until close");
+    });
+
+    const nativeSync = await setupElectrobunNativeSync(bridge, "conn-retry", {
+      pollTimeoutMs: 500,
+      retryDelayMs: 40,
+    });
+    const received: string[] = [];
+    nativeSync.transport.subscribe((ev) => {
+      if (ev.type === "syncTrace") {
+        received.push(ev.message);
+      }
+    });
+
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline && received.length === 0) {
+      await Bun.sleep(10);
+    }
+    expect(received).toEqual(["recovered-after-retry"]);
+    expect(pollAttempt).toBeGreaterThanOrEqual(3);
+    // Both failure retry (1->2) and malformed epoch backoff (2->3) waited ~retryDelayMs.
+    expect(
+      (pollTimestamps[1] ?? 0) - (pollTimestamps[0] ?? 0),
+    ).toBeGreaterThanOrEqual(25);
+    expect(
+      (pollTimestamps[2] ?? 0) - (pollTimestamps[1] ?? 0),
+    ).toBeGreaterThanOrEqual(25);
+
+    // Wait briefly so attempt 4 enters backoff sleep, then close must cancel promptly.
+    await Bun.sleep(15);
+    const closeStart = Date.now();
+    await nativeSync.close();
+    expect(Date.now() - closeStart).toBeLessThan(200);
   });
 });

@@ -41,6 +41,13 @@ import type { NativeManifestManager } from "./nativeManifestManager";
 // giving headroom above MAX_ENGINE_PROTO_REQUEST_BYTES (360 MiB) for binary
 // Protobuf engine payloads on `/engine/proto`.
 export const MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES = 368 * 1024 * 1024;
+/**
+ * Upper bound (in seconds) for Bun's `serve({ idleTimeout })` on the loopback
+ * bridge server. Must stay strictly above `MAX_ENGINE_EVENTS_POLL_TIMEOUT_MS`
+ * (15 s) so parked native-sync long-poll requests are never dropped at Bun's
+ * 10 s default before responding.
+ */
+export const ELECTROBUN_BRIDGE_SERVER_IDLE_TIMEOUT_SECONDS = 30;
 // Tight cap for the JSON lifecycle endpoint (`ping`, `open`, `close`, `delete`,
 // `wipeStorage`), which no longer carries document, blob, or backup payloads.
 const MAX_ENGINE_JSON_REQUEST_BYTES = 64 * 1024;
