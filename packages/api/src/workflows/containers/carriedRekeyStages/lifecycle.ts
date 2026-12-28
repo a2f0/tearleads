@@ -5,7 +5,6 @@ import type {
 import {
   carriedRekeyStageEntries,
   carriedRekeyStages,
-  containers,
   groups,
   organizations,
 } from "@tearleads/api-shared/schema";
@@ -17,6 +16,7 @@ import type { CarriedRekeyStageStatusResponse } from "@tearleads/validators/resp
 import {
   CARRIED_REKEY_STAGE_TTL_MS,
   MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG,
+  MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_USER,
   MAX_STAGED_CARRIED_REKEYS,
 } from "@tearleads/validators/util";
 import { and, eq, gt, sql } from "drizzle-orm";
@@ -25,6 +25,8 @@ import {
   advisoryLockKey,
   advisoryLockPair,
 } from "../../../utils/transactionLocks";
+import { resolveContainerAccessProjection } from "../writerProjection";
+import { ContainerWriterProjectionError } from "../writerProjection/types";
 import {
   CarriedRekeyStageError,
   carriedRekeyStageExpired,
@@ -119,22 +121,30 @@ function assertUniqueExpectedContainerIds(
   }
 }
 
-async function assertStageTargetExistsInOrganization(
+async function assertStageTargetAuthorizedInOrganization(
   executor: DatabaseSession,
   request: CreateCarriedRekeyStageRequest,
+  userId: string,
 ): Promise<void> {
   if (request.targetKind === "container_rotation") {
-    const [row] = await executor
-      .select({ id: containers.id })
-      .from(containers)
-      .where(
-        and(
-          eq(containers.id, request.targetContainerId),
-          eq(containers.organizationId, request.organizationId),
-        ),
-      )
-      .limit(1);
-    if (!row) {
+    let access: Awaited<ReturnType<typeof resolveContainerAccessProjection>>;
+    try {
+      access = await resolveContainerAccessProjection({
+        containerId: request.targetContainerId,
+        executor,
+        minimumAccessLevel: "write",
+        userId,
+      });
+    } catch (cause) {
+      if (cause instanceof ContainerWriterProjectionError) {
+        const status =
+          cause.status === 403 || cause.status === 404 ? cause.status : 409;
+        throw new CarriedRekeyStageError(cause.message, status);
+      }
+      throw cause;
+    }
+    const targetManifest = access.verifiedPath[access.verifiedPath.length - 1];
+    if (targetManifest?.state.organizationId !== request.organizationId) {
       throw new CarriedRekeyStageError(
         "Target container not found in organization",
         404,
@@ -158,6 +168,44 @@ async function assertStageTargetExistsInOrganization(
       "Target group not found in organization",
       404,
     );
+  }
+}
+
+async function assertActiveStageQuotas(
+  executor: DatabaseSession,
+  input: {
+    readonly now: Date;
+    readonly organizationId: string;
+    readonly userId: string;
+  },
+): Promise<void> {
+  const userActiveStages = await executor
+    .select({ id: carriedRekeyStages.id })
+    .from(carriedRekeyStages)
+    .where(
+      and(
+        eq(carriedRekeyStages.ownerUserId, input.userId),
+        eq(carriedRekeyStages.organizationId, input.organizationId),
+        gt(carriedRekeyStages.expiresAt, input.now),
+      ),
+    )
+    .limit(MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_USER);
+  if (userActiveStages.length >= MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_USER) {
+    throw carriedRekeyStageLimitReached();
+  }
+
+  const orgActiveStages = await executor
+    .select({ id: carriedRekeyStages.id })
+    .from(carriedRekeyStages)
+    .where(
+      and(
+        eq(carriedRekeyStages.organizationId, input.organizationId),
+        gt(carriedRekeyStages.expiresAt, input.now),
+      ),
+    )
+    .limit(MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG);
+  if (orgActiveStages.length >= MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG) {
+    throw carriedRekeyStageLimitReached();
   }
 }
 
@@ -198,21 +246,12 @@ export async function createCarriedRekeyStageWorkflow(
       requireAdmin: request.targetKind === "principal_policy",
       userId,
     });
-    await assertStageTargetExistsInOrganization(tx, request);
-
-    const activeStages = await tx
-      .select({ id: carriedRekeyStages.id })
-      .from(carriedRekeyStages)
-      .where(
-        and(
-          eq(carriedRekeyStages.organizationId, request.organizationId),
-          gt(carriedRekeyStages.expiresAt, now),
-        ),
-      )
-      .limit(MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG);
-    if (activeStages.length >= MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG) {
-      throw carriedRekeyStageLimitReached();
-    }
+    await assertStageTargetAuthorizedInOrganization(tx, request, userId);
+    await assertActiveStageQuotas(tx, {
+      now,
+      organizationId: request.organizationId,
+      userId,
+    });
 
     const stageId = crypto.randomUUID();
     const expiresAt = new Date(now.getTime() + CARRIED_REKEY_STAGE_TTL_MS);

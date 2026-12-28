@@ -4,6 +4,7 @@ import type {
 } from "@tearleads/api-shared/schema";
 import type { CarriedRekeyStageChunkEntry } from "@tearleads/validators/request";
 import { readProjectionAccessEvent } from "../../../keyingProjectionRecords";
+import { isCanonicalLowercaseUuid } from "../../../utils/postgresSql";
 import { ContainerMutationError } from "../mutations/errors";
 import {
   readContainerKeyEpoch,
@@ -63,6 +64,11 @@ function deduplicateDeviceHeads(
   );
   const unique = new Map<string, CarriedRekeyStageDeviceHeadRef>();
   for (const key of keys) {
+    if (!isCanonicalLowercaseUuid(key.userId)) {
+      throw shapeError(
+        "Staged carried rekey userRecipientKeys userId is invalid",
+      );
+    }
     const mapKey = `${key.userId}:${key.userKeyEpoch}:${key.userDeviceStateHash}`;
     if (!unique.has(mapKey)) {
       unique.set(mapKey, {
@@ -73,6 +79,62 @@ function deduplicateDeviceHeads(
     }
   }
   return [...unique.values()];
+}
+
+interface ExtractedParentCitation {
+  readonly expectedParentContainerId: string;
+  readonly expectedParentKeyEpochId: string;
+  readonly expectedParentManifestHash: string;
+}
+
+function extractParentCitation(input: {
+  readonly containerId: string;
+  readonly previousManifestHash: string;
+  readonly request: CarriedRekeyStageChunkEntry["request"];
+}): ExtractedParentCitation {
+  const { containerId, previousManifestHash, request } = input;
+  const parentKekRef = request.parentKekRef;
+  if (!parentKekRef) {
+    throw shapeError("Staged carried rekey requires parentKekRef");
+  }
+  if (!isCanonicalLowercaseUuid(parentKekRef.containerId)) {
+    throw shapeError(
+      "Staged carried rekey parentKekRef containerId is invalid",
+    );
+  }
+  if (parentKekRef.containerId === containerId) {
+    throw shapeError("Staged carried rekey cannot cite itself as parent");
+  }
+
+  const pathRefs = request.previousContainerPathRefs;
+  if (!pathRefs || pathRefs.length < 2) {
+    throw shapeError(
+      "Staged carried rekey requires previousContainerPathRefs with a parent",
+    );
+  }
+  const selfPathRef = pathRefs[pathRefs.length - 1];
+  const parentPathRef = pathRefs[pathRefs.length - 2];
+  if (
+    !selfPathRef ||
+    !parentPathRef ||
+    selfPathRef.containerId !== containerId ||
+    selfPathRef.manifestHash !== previousManifestHash
+  ) {
+    throw shapeError(
+      "Staged carried rekey previousContainerPathRefs must end at previousManifestRef",
+    );
+  }
+  if (parentPathRef.containerId !== parentKekRef.containerId) {
+    throw shapeError(
+      "Staged carried rekey parentKekRef does not match previousContainerPathRefs parent",
+    );
+  }
+
+  return {
+    expectedParentContainerId: parentKekRef.containerId,
+    expectedParentKeyEpochId: parentKekRef.containerKeyEpochId,
+    expectedParentManifestHash: parentPathRef.manifestHash,
+  };
 }
 
 /**
@@ -129,44 +191,18 @@ export function extractStagedCarriedRekeyCitations(input: {
     throw shapeError("Staged carried rekey keyEpoch containerId mismatch");
   }
 
-  const parentKekRef = request.parentKekRef;
-  if (!parentKekRef) {
-    throw shapeError("Staged carried rekey requires parentKekRef");
-  }
-  if (parentKekRef.containerId === containerId) {
-    throw shapeError("Staged carried rekey cannot cite itself as parent");
-  }
-
-  const pathRefs = request.previousContainerPathRefs;
-  if (!pathRefs || pathRefs.length < 2) {
-    throw shapeError(
-      "Staged carried rekey requires previousContainerPathRefs with a parent",
-    );
-  }
-  const selfPathRef = pathRefs[pathRefs.length - 1];
-  const parentPathRef = pathRefs[pathRefs.length - 2];
-  if (
-    !selfPathRef ||
-    !parentPathRef ||
-    selfPathRef.containerId !== containerId ||
-    selfPathRef.manifestHash !== previousManifestRef.manifestHash
-  ) {
-    throw shapeError(
-      "Staged carried rekey previousContainerPathRefs must end at previousManifestRef",
-    );
-  }
-  if (parentPathRef.containerId !== parentKekRef.containerId) {
-    throw shapeError(
-      "Staged carried rekey parentKekRef does not match previousContainerPathRefs parent",
-    );
-  }
+  const parentCitation = extractParentCitation({
+    containerId,
+    previousManifestHash: previousManifestRef.manifestHash,
+    request,
+  });
 
   return {
     expectedKeyEpochId: keyEpoch.id,
     expectedManifestHash: request.expectedManifestHash,
-    expectedParentContainerId: parentKekRef.containerId,
-    expectedParentKeyEpochId: parentKekRef.containerKeyEpochId,
-    expectedParentManifestHash: parentPathRef.manifestHash,
+    expectedParentContainerId: parentCitation.expectedParentContainerId,
+    expectedParentKeyEpochId: parentCitation.expectedParentKeyEpochId,
+    expectedParentManifestHash: parentCitation.expectedParentManifestHash,
     expectedPreviousManifestHash: previousManifestRef.manifestHash,
     referencedDeviceHeads: deduplicateDeviceHeads(request),
     referencedPolicyRefs: deduplicatePolicyRefs(request.principalPolicyRefs),

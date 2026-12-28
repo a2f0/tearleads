@@ -34,6 +34,58 @@ export async function getCarriedRekeyStageRequest(
   });
 }
 
+export async function abandonCarriedRekeyStageRequest(
+  token: string,
+  stageId: string,
+): Promise<Response> {
+  return routeApp.request(`/containers/carried-rekey-stages/${stageId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    method: "DELETE",
+  });
+}
+
+interface ContainerRotationStageInput {
+  readonly expectedContainerIds: readonly string[];
+  readonly organizationId: string;
+  readonly targetContainerId: string;
+}
+
+export async function openContainerRotationStage(
+  token: string,
+  input: ContainerRotationStageInput,
+): Promise<Response> {
+  return openCarriedRekeyStage(token, {
+    ...input,
+    targetKind: "container_rotation",
+  });
+}
+
+export async function createContainerRotationStage(
+  token: string,
+  input: ContainerRotationStageInput,
+): Promise<CarriedRekeyStageStatusResponse> {
+  return expectCarriedRekeyStageStatus(
+    await openContainerRotationStage(token, input),
+    201,
+  );
+}
+
+export async function rekeyContainerWithStage(
+  token: string,
+  containerId: string,
+  request: ContainerMutationRequest,
+  stageId: string,
+): Promise<Response> {
+  return routeApp.request(`/containers/${containerId}/rekey`, {
+    body: JSON.stringify({
+      ...request,
+      carriedRekeyStageId: stageId,
+    }),
+    headers: carriedRekeyStageHeaders(token),
+    method: "POST",
+  });
+}
+
 export async function uploadCarriedRekeyStageChunkRequest(
   token: string,
   stageId: string,

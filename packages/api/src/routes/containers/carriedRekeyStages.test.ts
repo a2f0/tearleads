@@ -8,10 +8,12 @@ import {
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import {
+  abandonCarriedRekeyStageRequest,
   carriedRekeyStageHeaders,
+  createContainerRotationStage,
   expectCarriedRekeyStageStatus,
   getCarriedRekeyStageRequest,
-  openCarriedRekeyStage,
+  rekeyContainerWithStage,
   uploadCarriedRekeyStageChunkRequest,
 } from "../../../test/helpers/carriedRekeyStages";
 import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
@@ -28,7 +30,6 @@ import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore
 import { routeApp } from "../../routeApp";
 
 const authHeaders = carriedRekeyStageHeaders;
-const openStage = openCarriedRekeyStage;
 const getStage = getCarriedRekeyStageRequest;
 const uploadChunk = uploadCarriedRekeyStageChunkRequest;
 const expectStageStatus = expectCarriedRekeyStageStatus;
@@ -67,15 +68,19 @@ async function signTwoLevelChain(input: {
   return { middleReq, rootRekey, upperReq, upperRotated };
 }
 
-test("container rotation stages chunks, enforces completeness and mutual exclusion, promotes atomically, and deletes stage", async () => {
+async function setupTwoLevelTree() {
   const tree = await createOwnedTree(1);
   const [writer] = tree.members;
   if (!writer) throw new Error("Expected writer");
-
   const upper = await tree.createChild(tree.rootId);
   const middle = await tree.createChild(upper);
   const leaf = await tree.createChild(middle);
   await tree.share(leaf, writer.userId);
+  return { leaf, middle, tree, upper, writer };
+}
+
+test("container rotation stages chunks, enforces completeness and mutual exclusion, promotes atomically, and deletes stage", async () => {
+  const { leaf, middle, tree, upper, writer } = await setupTwoLevelTree();
   const upperEpochBefore = await getCurrentContainerKeyEpoch(upper, db);
 
   const { middleReq, rootRekey, upperReq } = await signTwoLevelChain({
@@ -85,15 +90,11 @@ test("container rotation stages chunks, enforces completeness and mutual exclusi
     upper,
   });
 
-  const stage = await expectStageStatus(
-    await openStage(tree.owner.token, {
-      expectedContainerIds: [upper, middle],
-      organizationId: tree.organizationId,
-      targetContainerId: tree.rootId,
-      targetKind: "container_rotation",
-    }),
-    201,
-  );
+  const stage = await createContainerRotationStage(tree.owner.token, {
+    expectedContainerIds: [upper, middle],
+    organizationId: tree.organizationId,
+    targetContainerId: tree.rootId,
+  });
   expect(stage.stagedContainerIds).toEqual([]);
   expect(stage.missingContainerIds).toEqual([upper, middle]);
   expect(stage.staleContainerIds).toEqual([]);
@@ -112,16 +113,11 @@ test("container rotation stages chunks, enforces completeness and mutual exclusi
   );
 
   // Promoting before `middle` is uploaded refuses with 409 incomplete and rolls back.
-  const incomplete = await routeApp.request(
-    `/containers/${tree.rootId}/rekey`,
-    {
-      body: JSON.stringify({
-        ...rootRekey.request,
-        carriedRekeyStageId: stage.stageId,
-      }),
-      headers: authHeaders(tree.owner.token),
-      method: "POST",
-    },
+  const incomplete = await rekeyContainerWithStage(
+    tree.owner.token,
+    tree.rootId,
+    rootRekey.request,
+    stage.stageId,
   );
   expect(incomplete.status).toBe(409);
   expect(await incomplete.json()).toMatchObject({
@@ -166,14 +162,12 @@ test("container rotation stages chunks, enforces completeness and mutual exclusi
   expect(shareWithStage.status).toBe(400);
 
   // Target mismatch (stage opened for `tree.rootId`, promoted on `upper`) is 409.
-  const mismatched = await routeApp.request(`/containers/${upper}/rekey`, {
-    body: JSON.stringify({
-      ...(await tree.bareRekeyRequest(upper)),
-      carriedRekeyStageId: stage.stageId,
-    }),
-    headers: authHeaders(tree.owner.token),
-    method: "POST",
-  });
+  const mismatched = await rekeyContainerWithStage(
+    tree.owner.token,
+    upper,
+    await tree.bareRekeyRequest(upper),
+    stage.stageId,
+  );
   expect(mismatched.status).toBe(409);
   expect(await mismatched.json()).toMatchObject({
     code: CARRIED_REKEY_STAGE_ERROR_CODES.targetMismatch,
@@ -189,26 +183,16 @@ test("container rotation stages chunks, enforces completeness and mutual exclusi
     ).status,
   ).toBe(404);
   expect(
-    (
-      await routeApp.request(
-        `/containers/carried-rekey-stages/${stage.stageId}`,
-        {
-          headers: { Authorization: `Bearer ${writer.token}` },
-          method: "DELETE",
-        },
-      )
-    ).status,
+    (await abandonCarriedRekeyStageRequest(writer.token, stage.stageId)).status,
   ).toBe(404);
 
   // Atomic promotion commits root + staged [upper, middle] and deletes stage.
-  const promoted = await routeApp.request(`/containers/${tree.rootId}/rekey`, {
-    body: JSON.stringify({
-      ...rootRekey.request,
-      carriedRekeyStageId: stage.stageId,
-    }),
-    headers: authHeaders(tree.owner.token),
-    method: "POST",
-  });
+  const promoted = await rekeyContainerWithStage(
+    tree.owner.token,
+    tree.rootId,
+    rootRekey.request,
+    stage.stageId,
+  );
   expect(promoted.status, (await promoted.clone().text()).slice(0, 300)).toBe(
     200,
   );
@@ -229,14 +213,12 @@ test("container rotation stages chunks, enforces completeness and mutual exclusi
   ).toEqual([]);
 
   // Replaying promotion with the consumed stage returns 409 stage_not_found (never 404).
-  const replayed = await routeApp.request(`/containers/${tree.rootId}/rekey`, {
-    body: JSON.stringify({
-      ...(await tree.bareRootRekeyRequest()),
-      carriedRekeyStageId: stage.stageId,
-    }),
-    headers: authHeaders(tree.owner.token),
-    method: "POST",
-  });
+  const replayed = await rekeyContainerWithStage(
+    tree.owner.token,
+    tree.rootId,
+    await tree.bareRootRekeyRequest(),
+    stage.stageId,
+  );
   expect(replayed.status).toBe(409);
   expect(await replayed.json()).toMatchObject({
     code: CARRIED_REKEY_STAGE_ERROR_CODES.notFound,
@@ -244,14 +226,7 @@ test("container rotation stages chunks, enforces completeness and mutual exclusi
 }, 180_000);
 
 test("concurrent descendant advance triggers direct + cascading parent-chain staleness until re-signed parent-first", async () => {
-  const tree = await createOwnedTree(1);
-  const [writer] = tree.members;
-  if (!writer) throw new Error("Expected writer");
-
-  const upper = await tree.createChild(tree.rootId);
-  const middle = await tree.createChild(upper);
-  const leaf = await tree.createChild(middle);
-  await tree.share(leaf, writer.userId);
+  const { leaf, middle, tree, upper } = await setupTwoLevelTree();
 
   const initial = await signTwoLevelChain({
     middle,
@@ -259,15 +234,11 @@ test("concurrent descendant advance triggers direct + cascading parent-chain sta
     rootId: tree.rootId,
     upper,
   });
-  const stage = await expectStageStatus(
-    await openStage(tree.owner.token, {
-      expectedContainerIds: [upper, middle],
-      organizationId: tree.organizationId,
-      targetContainerId: tree.rootId,
-      targetKind: "container_rotation",
-    }),
-    201,
-  );
+  const stage = await createContainerRotationStage(tree.owner.token, {
+    expectedContainerIds: [upper, middle],
+    organizationId: tree.organizationId,
+    targetContainerId: tree.rootId,
+  });
   await expectStageStatus(
     await uploadChunk(tree.owner.token, stage.stageId, [
       { containerId: upper, request: initial.upperReq },
@@ -313,16 +284,11 @@ test("concurrent descendant advance triggers direct + cascading parent-chain sta
   expect(inspected.staleContainerIds).toEqual([upper, middle]);
 
   // Promotion refuses with 409 stale naming both containers.
-  const stalePromote = await routeApp.request(
-    `/containers/${tree.rootId}/rekey`,
-    {
-      body: JSON.stringify({
-        ...initial.rootRekey.request,
-        carriedRekeyStageId: stage.stageId,
-      }),
-      headers: authHeaders(tree.owner.token),
-      method: "POST",
-    },
+  const stalePromote = await rekeyContainerWithStage(
+    tree.owner.token,
+    tree.rootId,
+    initial.rootRekey.request,
+    stage.stageId,
   );
   expect(stalePromote.status).toBe(409);
   expect(await stalePromote.json()).toMatchObject({
@@ -355,14 +321,12 @@ test("concurrent descendant advance triggers direct + cascading parent-chain sta
   );
   expect(afterMiddleResign.staleContainerIds).toEqual([]);
 
-  const committed = await routeApp.request(`/containers/${tree.rootId}/rekey`, {
-    body: JSON.stringify({
-      ...resigned.rootRekey.request,
-      carriedRekeyStageId: stage.stageId,
-    }),
-    headers: authHeaders(tree.owner.token),
-    method: "POST",
-  });
+  const committed = await rekeyContainerWithStage(
+    tree.owner.token,
+    tree.rootId,
+    resigned.rootRekey.request,
+    stage.stageId,
+  );
   expect(committed.status, (await committed.clone().text()).slice(0, 300)).toBe(
     200,
   );
