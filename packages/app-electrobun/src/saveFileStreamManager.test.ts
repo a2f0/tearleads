@@ -39,6 +39,20 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+function makeBridgeHandler(
+  saveFileStreamManager: SaveFileStreamManager | null,
+) {
+  return createNativeBridgeHandler({
+    authPolicy: {
+      allowedHost: ALLOWED_HOST,
+      allowedOrigin: ALLOWED_ORIGIN,
+      token: TEST_TOKEN,
+    },
+    engineManager: null,
+    saveFileStreamManager,
+  });
+}
+
 function makeBridgeRequest(
   path: string,
   init: {
@@ -70,15 +84,7 @@ test("streams a multi-megabyte multi-chunk archive end-to-end with byte-for-byte
       revealed.push(path);
     },
   });
-  const handle = createNativeBridgeHandler({
-    authPolicy: {
-      allowedHost: ALLOWED_HOST,
-      allowedOrigin: ALLOWED_ORIGIN,
-      token: TEST_TOKEN,
-    },
-    engineManager: null,
-    saveFileStreamManager: manager,
-  });
+  const handle = makeBridgeHandler(manager);
 
   // Pre-create the base filename to prove commit deconflicts without overwriting.
   const existingPath = join(downloadsDir, "vault-backup.tbu");
@@ -178,15 +184,7 @@ test("enforces active stream cap and sweeps expired idle sessions before rejecti
 
 test("rejects unauthenticated requests and malformed stream IDs through the native bridge", async () => {
   const manager = new SaveFileStreamManager({ downloadsDir });
-  const handle = createNativeBridgeHandler({
-    authPolicy: {
-      allowedHost: ALLOWED_HOST,
-      allowedOrigin: ALLOWED_ORIGIN,
-      token: TEST_TOKEN,
-    },
-    engineManager: null,
-    saveFileStreamManager: manager,
-  });
+  const handle = makeBridgeHandler(manager);
 
   const unauth = await handle(
     makeBridgeRequest(ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS.begin, {
@@ -234,9 +232,9 @@ test("reclaims orphaned crash-leftover .part files, enforces concurrent begin ca
   });
 
   const results = await Promise.allSettled([
-    manager.begin("r1.tbu"),
-    manager.begin("r2.tbu"),
-    manager.begin("r3.tbu"),
+    manager.begin("race.tbu"),
+    manager.begin("race.tbu"),
+    manager.begin("race.tbu"),
   ]);
   const fulfilled = results.filter((entry) => entry.status === "fulfilled");
   const rejected = results.filter((entry) => entry.status === "rejected");
@@ -247,17 +245,46 @@ test("reclaims orphaned crash-leftover .part files, enforces concurrent begin ca
   const remaining = await readdir(downloadsDir);
   expect(remaining).toContain("keep-me.txt");
   expect(remaining).not.toContain(`.tearleads-download-${"b".repeat(32)}.part`);
+  await manager.close();
 
   // 3) Unsupported-link fallback reserves target exclusively and deconflicts without overwriting.
-  const existingTarget = join(downloadsDir, "r1.tbu");
+  const existingTarget = join(downloadsDir, "exdev.tbu");
   await writeFile(existingTarget, new Uint8Array([9, 9]));
-  const firstId = fulfilled[0]?.value.streamId ?? "";
-  await manager.appendChunk(firstId, new Uint8Array([7, 8]));
-  const finished = await manager.finish(firstId);
-  expect(finished.path).toBe(join(downloadsDir, "r1 (1).tbu"));
+  const { streamId } = await manager.begin("exdev.tbu");
+  await manager.appendChunk(streamId, new Uint8Array([7, 8]));
+  const finished = await manager.finish(streamId);
+  expect(finished.path).toBe(join(downloadsDir, "exdev (1).tbu"));
   expect([...(await readFile(existingTarget))]).toEqual([9, 9]);
   expect([...(await readFile(finished.path))]).toEqual([7, 8]);
   await manager.close();
+});
+
+test("closeSync removes active .part files and bridge maps unavailable manager (503) and oversized chunks (413)", async () => {
+  const manager = new SaveFileStreamManager({ downloadsDir });
+  const { streamId } = await manager.begin("exit-cleanup.tbu");
+  await manager.appendChunk(streamId, new Uint8Array([1, 2, 3]));
+  manager.closeSync();
+  expect(await readdir(downloadsDir)).toEqual([]);
+
+  const unavailableHandle = makeBridgeHandler(null);
+  const unavailRes = await unavailableHandle(
+    makeBridgeRequest(ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS.begin, {
+      body: JSON.stringify({ fileName: "a.tbu" }),
+    }),
+  );
+  expect(unavailRes?.status).toBe(503);
+
+  const oversizedHandle = makeBridgeHandler(manager);
+  const oversizedRes = await oversizedHandle(
+    makeBridgeRequest(ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS.chunk, {
+      body: new Uint8Array([1]),
+      extraHeaders: {
+        "content-length": String(20 * 1024 * 1024),
+        [ELECTROBUN_NATIVE_SAVE_FILE_STREAM_ID_HEADER]: "c".repeat(32),
+      },
+    }),
+  );
+  expect(oversizedRes?.status).toBe(413);
 });
 
 test("invalidates and cleans up a stream session after an appendChunk write failure so finish returns 404", async () => {

@@ -68,6 +68,7 @@ function isUnsupportedLinkError(code: string | null): boolean {
     code === "EXDEV" ||
     code === "EPERM" ||
     code === "ENOTSUP" ||
+    code === "EOPNOTSUPP" ||
     code === "ENOSYS"
   );
 }
