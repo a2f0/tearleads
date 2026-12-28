@@ -4,15 +4,22 @@
 //! Unlike [`crate::suites_engine_sync`], which drives `SimDevice`'s cached-key
 //! `SimLaneExecutor`, these cases run the full shipped `tearleads-runtime`
 //! Protobuf RPC dispatcher (`SyncStep` + `SyncDeliverHttpResponse`) over
-//! `AppWorld` and `AppDevice`: Protobuf framing, verified projection checks,
-//! key recovery, `DocumentSyncStepMachine`, ML-DSA-87 signing/verification,
-//! Loro reconstruction, FTS5 indexing, and encrypted `ChaCha20` SQLite I/O.
+//! `AppWorld` and `AppDevice` (including the simulator's in-process HTTP server
+//! inside `sync_step`):
+//! - `proto-step-push`: Protobuf framing, `WasmSyncRuntime`,
+//!   `DocumentSyncStepMachine` (reusing the cached verified projection),
+//!   ML-DSA-87 signing, and encrypted `ChaCha20` SQLite I/O.
+//! - `proto-step-pull-apply`: fetches and verifies the live document projection,
+//!   recovers keys, verifies ML-DSA-87 update signatures, decrypts, applies to
+//!   Loro, projects, and updates FTS5.
+//! - `proto-step-pull-idle`: fetches and verifies the live document projection
+//!   and runs an empty `POST /documents/:documentId/sync` convergence check.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use tearleads_proto::engine::v1 as pb;
-use tearleads_sim::{AppWorld, RequestMark};
+use tearleads_sim::{AppWorld, RequestBudget, RequestMark};
 
 use crate::bench_case::{BenchCase, BenchCaseMeta, PhasedOp, meta};
 use crate::engine_fixture::{ENGINE_SUITE, method};
@@ -25,6 +32,9 @@ const READER: &str = "reader";
 const PROTO_PUSH_BATCH: u32 = 20;
 const PROTO_PULL_BATCH: u32 = 20;
 const PROTO_IDLE_BATCH: u32 = 25;
+
+const DOCUMENT_SYNC_ROUTE: &str = "POST /documents/:documentId/sync";
+const DOCUMENT_PROJECTION_ROUTE: &str = "POST /documents/writer-projections/query";
 
 pub(crate) const PROTO_SYNC_CASES: &[BenchCaseMeta] = &[
     meta("engine.sync.proto-step-push", PROTO_PUSH_BATCH),
@@ -51,6 +61,15 @@ impl ProtoSyncMode {
         match self {
             Self::Push | Self::PullIdle => &[WRITER],
             Self::PullApply => &[WRITER, READER],
+        }
+    }
+
+    fn request_budget(self) -> RequestBudget {
+        match self {
+            Self::Push => RequestBudget::none().exactly(DOCUMENT_SYNC_ROUTE, 1),
+            Self::PullApply | Self::PullIdle => RequestBudget::none()
+                .exactly(DOCUMENT_PROJECTION_ROUTE, 1)
+                .exactly(DOCUMENT_SYNC_ROUTE, 1),
         }
     }
 }
@@ -246,21 +265,15 @@ impl PhasedOp for ProtoSyncOp {
                 "{device_name}: proto SyncStep recorded lane errors: {lane_errors:?}"
             ));
         }
-        {
-            let server = sim("lock server", world.server())?;
-            let sent = server.requests.since(mark, device_name);
-            let hit_doc_sync = sent.iter().any(|req| {
-                req.route.ends_with("/documents/:documentId/sync")
-                    && req.path.contains(&self.doc_id)
-            });
-            if !hit_doc_sync {
-                return Err(format!(
-                    "{device_name}: proto SyncStep did not hit /documents/{}/sync (sent: {:?})",
-                    self.doc_id,
-                    sent.iter().map(|r| r.route.as_str()).collect::<Vec<_>>()
-                ));
-            }
-        }
+        sim(
+            "check exact sync request budget",
+            world.check_requests(
+                device_name,
+                mark,
+                "proto SyncStep",
+                &self.mode.request_budget(),
+            ),
+        )?;
         match self.mode {
             ProtoSyncMode::Push | ProtoSyncMode::PullIdle => {
                 let committed = server_updates(world, &self.doc_id)?;

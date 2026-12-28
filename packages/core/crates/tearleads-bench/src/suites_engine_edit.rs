@@ -312,7 +312,9 @@ fn push_save_document(cases: &mut Vec<BenchCase>) {
 }
 
 /// `SearchDocuments` after a committed session edit whose FTS5 word + trigram
-/// reindexing was deferred (`#4571`), measuring the on-demand FTS5 flush cost.
+/// reindexing was deferred (`#4571`, deferral itself enforced by
+/// `tearleads-runtime/src/tests_deferred_search.rs`), measuring the on-demand
+/// FTS5 flush cost.
 fn push_deferred_search_flush(cases: &mut Vec<BenchCase>) {
     let base_len = note_len();
     let token = |step: u64| format!("ftsbench{step:03}");
