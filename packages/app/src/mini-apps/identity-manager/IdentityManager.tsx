@@ -1,15 +1,21 @@
-import { useCompactRoutedMode } from "@tearleads/windowing";
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCompactRoutedMode,
+  useMiniAppRouteSegments,
+} from "@tearleads/windowing";
+import { useCallback } from "react";
 import { AccountBootstrapProgressPanel } from "../../components/identity/AccountBootstrapProgressPanel";
 import { RecoveryKeyBackupConfirmation } from "../../components/identity/recovery-key/RecoveryKeyBackupConfirmation";
 import {
   MiniAppRoot,
+  MiniAppSection,
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
+import { useMiniAppDetailBackAction } from "../../components/mini-app/useMiniAppDetailBackAction";
 import { DestroyKeyPackageConfirmationDialog } from "../../components/shared/DestroyKeyPackageConfirmationDialog";
 import { LogoutConfirmationDialog } from "../../components/shared/LogoutConfirmationDialog";
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
 import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
+import { chromeOwnsRouteBackedDetailBack } from "../../navigation/routeBackedDetailBack";
 import "./IdentityManager.css";
 import { IdentityManagerDeleteAccountSection } from "./delete-account/IdentityManagerDeleteAccountSection";
 import {
@@ -26,26 +32,38 @@ import { IdentityManagerLocalDataSection } from "./panels/IdentityManagerLocalDa
 import { IdentityManagerPinCodeSection } from "./panels/IdentityManagerPinCodeSection";
 import { IdentityManagerRecoveryKeySection } from "./panels/IdentityManagerRecoveryKeySection";
 import { IdentityManagerSignInGate } from "./panels/IdentityManagerSignInGate";
-import type { IdentityManagerView } from "./routes";
+import type { IdentityManagerSection, IdentityManagerView } from "./routes";
 import { SessionDetailSection } from "./sessions/IdentityManagerSessionDetail";
 import { SessionsSection } from "./sessions/IdentityManagerSessions";
+import {
+  type OpenSession,
+  useOpenSession,
+} from "./sessions/useIdentityManagerSessionList";
 import { IdentitySwitcher } from "./switcher/IdentitySwitcher";
 import { useIdentityManagerLogoutAction } from "./toolbar/useIdentityManagerLogoutAction";
 import { IdentityManagerTwoFactorSection } from "./two-factor/IdentityManagerTwoFactorSection";
 import { useIdentityManagerRoute } from "./useIdentityManagerRoute";
 
 type IdentityManagerModel = ReturnType<typeof useIdentityManager>;
+type IdentityManagerNavigation = ReturnType<typeof useIdentityManagerRoute>;
 
 function ActiveSessionsSection({
   locked,
   model,
   onOpenSessionDetail,
+  openSession,
 }: {
   locked: boolean;
   model: IdentityManagerModel;
   onOpenSessionDetail: (sessionId: string) => void;
+  openSession: OpenSession;
 }) {
   const { canManageSessions, sessionList, sessionMutations } = model;
+  const handleEndSession: typeof sessionMutations.endSession = (session) =>
+    locked ? Promise.resolve() : sessionMutations.endSession(session);
+  const mutatingSessionId = locked
+    ? CURRENT_SESSION_MUTATION_ID
+    : sessionMutations.mutatingSessionId;
 
   if (!canManageSessions) {
     return (
@@ -57,17 +75,29 @@ function ActiveSessionsSection({
     );
   }
 
+  if (openSession.status === "loading") {
+    return (
+      <MiniAppSection>
+        <MiniAppStatus>Loading session...</MiniAppStatus>
+      </MiniAppSection>
+    );
+  }
+
+  if (openSession.status === "open") {
+    return (
+      <SessionDetailSection
+        handleEndSession={handleEndSession}
+        mutatingSessionId={mutatingSessionId}
+        session={openSession.session}
+      />
+    );
+  }
+
   return (
     <SessionsSection
-      handleEndSession={(session) =>
-        locked ? Promise.resolve() : sessionMutations.endSession(session)
-      }
+      handleEndSession={handleEndSession}
       loadingSessions={sessionList.loadingSessions}
-      mutatingSessionId={
-        locked
-          ? CURRENT_SESSION_MUTATION_ID
-          : sessionMutations.mutatingSessionId
-      }
+      mutatingSessionId={mutatingSessionId}
       onOpenSessionDetail={onOpenSessionDetail}
       sessionError={sessionList.sessionError}
       sessions={sessionList.sessions}
@@ -78,16 +108,24 @@ function ActiveSessionsSection({
 function IdentityManagerSectionContent({
   deleteAccount,
   model,
-  onOpenSessionDetail,
+  navigation,
+  openSession,
   view,
 }: {
   deleteAccount: DeleteAccountFlow;
   model: IdentityManagerModel;
-  onOpenSessionDetail: (sessionId: string) => void;
-  view: Exclude<IdentityManagerView, "menu">;
+  navigation: IdentityManagerNavigation;
+  openSession: OpenSession;
+  view: IdentityManagerSection;
 }) {
   if (view === "recovery-key") {
-    return <IdentityManagerRecoveryKeySection locked={deleteAccount.locked} />;
+    return (
+      <IdentityManagerRecoveryKeySection
+        activeTab={navigation.recoveryKeyTab}
+        locked={deleteAccount.locked}
+        selectTab={navigation.selectRecoveryKeyTab}
+      />
+    );
   }
 
   if (view === "pin-lock") {
@@ -126,7 +164,8 @@ function IdentityManagerSectionContent({
       <ActiveSessionsSection
         locked={deleteAccount.locked}
         model={model}
-        onOpenSessionDetail={onOpenSessionDetail}
+        onOpenSessionDetail={navigation.openSession}
+        openSession={openSession}
       />
     );
   }
@@ -180,57 +219,29 @@ function IdentityManagerDialogs({
   );
 }
 
-function IdentityManagerMainContent({
-  canManageSessions,
-  deleteAccount,
-  model,
-  onClearSelectedSession,
-  onOpenSessionDetail,
-  selectedSession,
-  setView,
-  view,
-}: {
-  readonly canManageSessions: boolean;
-  readonly deleteAccount: DeleteAccountFlow;
-  readonly model: IdentityManagerModel;
-  readonly onClearSelectedSession: () => void;
-  readonly onOpenSessionDetail: (sessionId: string) => void;
-  readonly selectedSession:
-    | IdentityManagerModel["sessionList"]["sessions"][number]
-    | null;
-  readonly setView: (view: IdentityManagerView) => void;
-  readonly view: IdentityManagerView;
-}) {
-  const { sessionMutations } = model;
-  if (view === "active-sessions" && canManageSessions && selectedSession) {
-    return (
-      <SessionDetailSection
-        handleEndSession={(session) =>
-          deleteAccount.locked
-            ? Promise.resolve()
-            : sessionMutations.endSession(session)
-        }
-        mutatingSessionId={
-          deleteAccount.locked
-            ? CURRENT_SESSION_MUTATION_ID
-            : sessionMutations.mutatingSessionId
-        }
-        onBack={onClearSelectedSession}
-        session={selectedSession}
-      />
-    );
-  }
-  if (view === "menu") {
-    return <IdentityManagerMenu setView={setView} />;
-  }
-  return (
-    <IdentityManagerSectionContent
-      deleteAccount={deleteAccount}
-      model={model}
-      onOpenSessionDetail={onOpenSessionDetail}
-      view={view}
-    />
+/**
+ * The open session, with the way back to the list where the host has none of
+ * its own to offer (see chromeOwnsRouteBackedDetailBack).
+ */
+function useRoutedSession(
+  model: IdentityManagerModel,
+  navigation: IdentityManagerNavigation,
+): OpenSession {
+  const { canGoBack } = useMiniAppRouteSegments("identity-manager");
+  const openSession = useOpenSession({
+    canManageSessions: model.canManageSessions,
+    closeSession: navigation.closeSession,
+    sessionError: model.sessionList.sessionError,
+    sessionId: navigation.openSessionId,
+    sessions: model.sessionList.sessions,
+  });
+  useMiniAppDetailBackAction(
+    openSession.status !== "closed" &&
+      chromeOwnsRouteBackedDetailBack({ historyCanGoBack: canGoBack })
+      ? { label: "Back", onBack: navigation.closeSession }
+      : null,
   );
+  return openSession;
 }
 
 function IdentityManagerLayout(model: IdentityManagerModel) {
@@ -242,37 +253,22 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
     sessionList,
     sessionMutations,
   } = model;
-  const route = useIdentityManagerRoute();
+  const navigation = useIdentityManagerRoute();
+  const { setView } = navigation;
   const compactRoutedMode = useCompactRoutedMode();
   const view: IdentityManagerView =
-    route.isRouted && !compactRoutedMode && route.view === "menu"
+    navigation.isRouted && !compactRoutedMode && navigation.view === "menu"
       ? "general"
-      : route.view;
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
-    null,
-  );
-  const selectedSession =
-    sessionList.sessions.find(
-      (candidate) => candidate.id === selectedSessionId,
-    ) ?? null;
-  const hasSelectedSession = selectedSession !== null;
-
-  useEffect(() => {
-    if (
-      selectedSessionId !== null &&
-      (view !== "active-sessions" || !canManageSessions || !hasSelectedSession)
-    ) {
-      setSelectedSessionId(null);
-    }
-  }, [canManageSessions, hasSelectedSession, selectedSessionId, view]);
+      : navigation.view;
+  const openSession = useRoutedSession(model, navigation);
 
   const clearSessions = useCallback(
     () => sessionList.setSessions([]),
     [sessionList.setSessions],
   );
   const dismissDeleteAccountToGeneral = useCallback(
-    () => route.setView("general"),
-    [route.setView],
+    () => setView("general"),
+    [setView],
   );
   const deleteAccount = useDeleteAccountFlow({
     canManageSessions,
@@ -281,7 +277,7 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
     onDismissToGeneral: dismissDeleteAccountToGeneral,
   });
 
-  useIdentityManagerSidebarPanel({ setView: route.setView, view });
+  useIdentityManagerSidebarPanel({ setView, view });
   useIdentityManagerLogoutAction({
     disabled:
       deleteAccount.locked ||
@@ -307,16 +303,17 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
             {model.logoutNotice}
           </MiniAppStatus>
         )}
-        <IdentityManagerMainContent
-          canManageSessions={canManageSessions}
-          deleteAccount={deleteAccount}
-          model={model}
-          onClearSelectedSession={() => setSelectedSessionId(null)}
-          onOpenSessionDetail={setSelectedSessionId}
-          selectedSession={selectedSession}
-          setView={route.setView}
-          view={view}
-        />
+        {view === "menu" ? (
+          <IdentityManagerMenu setView={setView} />
+        ) : (
+          <IdentityManagerSectionContent
+            deleteAccount={deleteAccount}
+            model={model}
+            navigation={navigation}
+            openSession={openSession}
+            view={view}
+          />
+        )}
       </div>
       <IdentityManagerDialogs model={model} />
     </MiniAppRoot>

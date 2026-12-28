@@ -48,12 +48,10 @@ function SessionDetailValue({
 export function SessionDetailSection({
   handleEndSession,
   mutatingSessionId,
-  onBack,
   session,
 }: {
   handleEndSession: (session: UserSession) => Promise<void>;
   mutatingSessionId: string | null;
-  onBack: () => void;
   session: UserSession;
 }) {
   const rowIsMutating = sessionIsMutating(mutatingSessionId, session);
@@ -71,9 +69,6 @@ export function SessionDetailSection({
             onClick={() => void handleEndSession(session)}
           >
             {rowIsMutating ? "Working..." : "Log Out Session"}
-          </MiniAppButton>
-          <MiniAppButton onClick={onBack} variant="ghost">
-            Back
           </MiniAppButton>
         </MiniAppActions>
       </MiniAppHeader>

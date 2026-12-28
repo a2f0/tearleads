@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { act, fireEvent } from "@testing-library/react";
+import { useState } from "react";
 import { TestWebSocket } from "../../../test/helpers/identityManagerTestRuntime";
 import {
   ACKNOWLEDGEMENT_LABEL,
@@ -12,6 +13,8 @@ import {
 import "../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../components/identity/recovery-key/recoveryKeyDisclosure";
+import { IdentityManagerRecoveryKeySection } from "./panels/IdentityManagerRecoveryKeySection";
+import type { RecoveryKeyTab } from "./routes";
 
 afterEach(cleanupRecoveryKeyTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
@@ -146,6 +149,45 @@ test("revealing the recovery key requires the acknowledgement phrase", async () 
     expect(view.queryByDisplayValue(seedPhrase)).toBeNull();
     // The status must not keep claiming a key that is back off screen.
     expect(view.queryByText("Recovery key revealed.")).toBeNull();
+  } finally {
+    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+  }
+});
+
+test("leaving the Backup tab by a link hides a shown recovery key", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+
+  try {
+    Reflect.set(globalThis, "WebSocket", TestWebSocket);
+    let openTab: (tab: RecoveryKeyTab) => void = () => {};
+    function LinkedRecoveryKey() {
+      const [tab, setTab] = useState<RecoveryKeyTab>("backup");
+      openTab = setTab;
+      return (
+        <IdentityManagerRecoveryKeySection activeTab={tab} selectTab={setTab} />
+      );
+    }
+    const { seedPhrase, view } = await renderRecoveryKeyView(
+      0x44,
+      undefined,
+      <LinkedRecoveryKey />,
+    );
+    fireEvent.click(view.getByRole("button", { name: "View Recovery Key" }));
+    fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
+      target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
+    });
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Show Passphrase" }));
+    });
+    expect(view.getByDisplayValue(seedPhrase)).toBeTruthy();
+
+    act(() => openTab("recovery"));
+    expect(view.queryByText("Recovery key revealed.")).toBeNull();
+    act(() => openTab("backup"));
+    expect(
+      view.getByRole("button", { name: "View Recovery Key" }),
+    ).toBeTruthy();
+    expect(view.queryByDisplayValue(seedPhrase)).toBeNull();
   } finally {
     Reflect.set(globalThis, "WebSocket", originalWebSocket);
   }
