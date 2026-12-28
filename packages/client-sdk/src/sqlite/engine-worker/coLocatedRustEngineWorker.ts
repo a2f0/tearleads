@@ -2,10 +2,7 @@ import {
   EngineWasmTrappedError,
   type EngineWasmWorkerHost,
 } from "@tearleads/core/engine-wasm";
-import {
-  dispatchAsyncSyncCommand,
-  wrapSyncMethodsAsAsync,
-} from "./coLocatedRustAsyncSyncDispatch";
+import { dispatchAsyncSyncCommand } from "./coLocatedRustAsyncSyncDispatch";
 import { answerWithoutDatabase } from "./coLocatedRustDatabaseFreeCalls";
 import {
   buildDeletedTransition,
@@ -388,7 +385,7 @@ class CoLocatedRustEngineWorkerHostImpl
       default:
         return this.withOpenTrapHandling((openState) =>
           dispatchAsyncSyncCommand(
-            wrapSyncMethodsAsAsync(openState.engine),
+            openState.engine,
             request,
             this.syncRunner,
             () => this.workerState.status !== "open",

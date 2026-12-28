@@ -1,9 +1,9 @@
-import type {
-  AsyncEngineHost,
-  EngineDomainMethods,
-} from "@tearleads/core/engine-wasm";
+import type { EngineDomainMethods } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineCommand as EngineClientCommand } from "./coLocatedRustCommandTypes";
-import type { EngineDispatchSync } from "./coLocatedRustDispatchSync";
+import type {
+  DispatchEngineHost,
+  EngineDispatchSync,
+} from "./coLocatedRustDispatchSync";
 import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "./coLocatedRustEngineProtocol";
 
 export type AsyncSessionBackfillCommand = Extract<
@@ -70,7 +70,7 @@ function buildIndexBackfillParams(request: {
 }
 
 export async function dispatchAsyncSessionCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: AsyncSessionBackfillCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {

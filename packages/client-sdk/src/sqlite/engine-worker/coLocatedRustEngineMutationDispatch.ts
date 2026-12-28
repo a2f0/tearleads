@@ -1,8 +1,8 @@
-import type {
-  AsyncEngineHost,
-  EngineWasmSyncStatus,
-} from "@tearleads/core/engine-wasm";
-import { editFolderThenKickAfterWrite } from "./coLocatedRustDispatchSync";
+import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import {
+  type DispatchEngineHost,
+  editFolderThenKickAfterWrite,
+} from "./coLocatedRustDispatchSync";
 import type {
   CoLocatedRustEngineMutationCommand,
   CoLocatedRustEngineMutationResultPayload,
@@ -30,7 +30,7 @@ type KickAsyncSync = () => Promise<void>;
 type ApplySyncStatus = (status: EngineWasmSyncStatus) => void;
 
 async function kickAndWrap<T>(
-  call: Promise<T>,
+  call: Promise<T> | T,
   shouldKick: (result: T) => boolean,
   kickAsyncSync: KickAsyncSync,
   wrap: (result: T) => MutationDispatchResult,
@@ -48,7 +48,7 @@ async function mapWithRemoteStatus<
     | { readonly mode: "local" }
     | { readonly mode: "remote"; readonly syncStatus: EngineWasmSyncStatus },
 >(
-  call: Promise<T>,
+  call: Promise<T> | T,
   applyStatus: ApplySyncStatus,
   wrap: (result: T) => MutationDispatchResult,
 ): Promise<MutationDispatchResult> {
@@ -111,7 +111,7 @@ function purgeDocumentOptions(
 }
 
 async function dispatchDeletePurgeMutation(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   request: DeletePurgeMutationCommand,
   applyStatus: ApplySyncStatus,
 ): Promise<MutationDispatchResult> {
@@ -148,7 +148,7 @@ async function dispatchDeletePurgeMutation(
 }
 
 async function dispatchContainerMutation(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   request: ContainerMutationCommand,
   kickAsyncSync: KickAsyncSync,
   applyStatus: ApplySyncStatus,
@@ -211,7 +211,7 @@ async function dispatchContainerMutation(
 }
 
 export async function dispatchAsyncMutationEngineShared(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   request: CoLocatedRustEngineMutationCommand,
   kickAsyncSync: KickAsyncSync,
   applyStatus: ApplySyncStatus,

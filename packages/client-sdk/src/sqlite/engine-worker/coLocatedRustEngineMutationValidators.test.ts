@@ -4,7 +4,6 @@ import type {
   EnginePurgeDocumentOptions,
   EnginePurgeDocumentResult,
 } from "@tearleads/core/engine-wasm";
-import { wrapDirectEngineHostAsAsync } from "../../engine/directEngineTransport";
 import type { DirectEngineHost } from "../../engine/engineClientTypes";
 import { dispatchAsyncMutationEngineShared } from "./coLocatedRustEngineMutationDispatch";
 import { hasValidMutationMethodPayload } from "./coLocatedRustEngineMutationValidators";
@@ -60,7 +59,7 @@ test("purgeDocument dispatch forwards expectedContainerId and expectedTrashId to
   const asyncCalls: Array<
     [string, string | undefined, EnginePurgeDocumentOptions | undefined]
   > = [];
-  const directEngine = wrapDirectEngineHostAsAsync({
+  const directEngine = {
     purgeDocument(
       localId: string,
       documentId?: string,
@@ -69,7 +68,7 @@ test("purgeDocument dispatch forwards expectedContainerId and expectedTrashId to
       syncCalls.push([localId, documentId, options]);
       return localResult;
     },
-  } as unknown as DirectEngineHost);
+  } as unknown as DirectEngineHost;
   const asyncEngine = {
     async purgeDocument(
       localId: string,

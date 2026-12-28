@@ -45,7 +45,7 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   worker-side host co-locating `@tearleads/core/engine-wasm` directly with
   `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage.
   [`coLocatedRustAsyncDispatch.ts`](coLocatedRustAsyncDispatch.ts) and the
-  async dispatchers beside it run commands over any async or adapted direct
+  async dispatchers beside it run commands over any synchronous or async
   engine host; the worker bundle only includes
   [`coLocatedRustAsyncSyncDispatch.ts`](coLocatedRustAsyncSyncDispatch.ts) for
   sync control.

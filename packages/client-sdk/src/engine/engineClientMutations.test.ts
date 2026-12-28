@@ -8,10 +8,7 @@ import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocate
 import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import {
-  createDirectEngineTransport,
-  wrapDirectEngineHostAsAsync,
-} from "./directEngineTransport";
+import { createDirectEngineTransport } from "./directEngineTransport";
 import { createEngineClient } from "./engineClient";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 import { createRemoteEngineTransport } from "./remoteEngineTransport";
@@ -412,7 +409,6 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
         },
         runtimePeerSeed: "worker-dispatch-peer",
       });
-      const asyncHost = wrapDirectEngineHostAsAsync(host);
       try {
         host.migrateSchema();
         const orgId = "11111111-2222-4333-8444-555555555555";
@@ -447,7 +443,7 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
 
         const run = (
           cmd: Parameters<typeof dispatchAsyncRustEngineCommand>[1],
-        ) => dispatchAsyncRustEngineCommand(asyncHost, cmd, syncRunner);
+        ) => dispatchAsyncRustEngineCommand(host, cmd, syncRunner);
 
         const created = await run({
           method: "createChildContainer",

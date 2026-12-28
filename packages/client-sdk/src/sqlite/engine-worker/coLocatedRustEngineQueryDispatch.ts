@@ -1,7 +1,5 @@
-import type {
-  AsyncEngineHost,
-  EngineWasmSyncStatus,
-} from "@tearleads/core/engine-wasm";
+import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import type { DispatchEngineHost } from "./coLocatedRustDispatchSync";
 import type {
   CoLocatedRustEngineQueryCommand,
   CoLocatedRustEngineQueryResultPayload,
@@ -64,7 +62,7 @@ type QueueOrThumbnailCommand = Exclude<
 >;
 
 async function dispatchIdentityOrQuery(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   request: IdentityOrQueryCommand,
 ): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
@@ -145,7 +143,7 @@ async function dispatchIdentityOrQuery(
 }
 
 async function dispatchDocumentList(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   request: DocumentListCommand,
 ): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
@@ -180,7 +178,7 @@ async function dispatchDocumentList(
 }
 
 async function dispatchQueueOrThumbnail(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   request: QueueOrThumbnailCommand,
 ): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
@@ -260,8 +258,8 @@ async function dispatchQueueOrThumbnail(
   }
 }
 
-function dispatchLocalQuery(
-  engine: AsyncEngineHost,
+async function dispatchLocalQuery(
+  engine: DispatchEngineHost,
   request: LocalQueryCommand,
 ): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
@@ -288,7 +286,7 @@ function dispatchLocalQuery(
 }
 
 async function dispatchExtraSyncCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   request: SyncExtraCommand,
   applyStatus: ApplySyncStatus,
 ): Promise<QueryOrSyncDispatchResult> {
@@ -315,8 +313,8 @@ async function dispatchExtraSyncCommand(
   return { kind: "syncStatus", status };
 }
 
-export function dispatchAsyncQueryOrSyncExtraShared(
-  engine: AsyncEngineHost,
+export async function dispatchAsyncQueryOrSyncExtraShared(
+  engine: DispatchEngineHost,
   request: CoLocatedRustEngineQueryCommand,
   applyStatus: ApplySyncStatus,
 ): Promise<QueryOrSyncDispatchResult> {

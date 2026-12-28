@@ -7,7 +7,6 @@ import type {
 import { dispatchAsyncWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustAsyncWorkflowDispatch";
 import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import { wrapDirectEngineHostAsAsync } from "./directEngineTransport";
 import type { DirectEngineHost } from "./engineClientTypes";
 
 const SYNC_CONFIG = {
@@ -79,13 +78,11 @@ const dispatchers: ReadonlyArray<readonly [string, Dispatch]> = [
   [
     "direct host",
     ({ remoteAuthWorkflow, runner }, operation) => {
-      const asyncHost = wrapDirectEngineHostAsAsync({
-        remoteAuthWorkflow,
-      } as unknown as DirectEngineHost);
+      const host = { remoteAuthWorkflow } as unknown as DirectEngineHost;
       return dispatchAsyncWorkflowCommand(
-        asyncHost,
+        host,
         { input: { operation }, method: "remoteAuthWorkflow" },
-        createRunnerDispatchSync(asyncHost, runner),
+        createRunnerDispatchSync(host, runner),
       );
     },
   ],

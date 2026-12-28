@@ -1,5 +1,4 @@
 import type {
-  AsyncEngineHost,
   EngineWasmSyncStatus,
   EngineWasmWorkerSyncMethods,
 } from "@tearleads/core/engine-wasm";
@@ -9,17 +8,15 @@ import type {
   CoLocatedRustSyncEffectRunner,
 } from "./coLocatedRustSyncRunner";
 
-export type AsyncEngineSyncHost = Pick<
-  AsyncEngineHost,
-  | "syncInit"
-  | "syncSetOnline"
-  | "syncSetSession"
-  | "syncInstallCredentials"
-  | "syncRequestCrawl"
-  | "syncStep"
-  | "syncStatus"
-  | "syncLogout"
->;
+export type SyncOrAsyncMethods<T> = {
+  [K in keyof T]: T[K] extends (...args: infer A) => infer R
+    ? (...args: A) => R | Promise<R>
+    : T[K];
+};
+
+/** Sync control host satisfied by both synchronous and async engine hosts. */
+export type DispatchEngineSyncHost =
+  SyncOrAsyncMethods<EngineWasmWorkerSyncMethods>;
 
 export type SyncRemoteCommand = Extract<
   EngineClientCommand,
@@ -83,30 +80,8 @@ export function dropSignedOutWork(
   syncRunner?.abortInFlightFetches();
 }
 
-/**
- * Adapts a synchronous {@link EngineWasmWorkerSyncMethods} host (such as the
- * co-located worker's WASM engine) to {@link AsyncEngineSyncHost} so sync
- * control flows through one dispatcher without bundling the full async
- * dispatcher into the worker.
- */
-export function wrapSyncMethodsAsAsync(
-  engine: EngineWasmWorkerSyncMethods,
-): AsyncEngineSyncHost {
-  return {
-    syncInit: async (config) => engine.syncInit(config),
-    syncInstallCredentials: async (credentials) =>
-      engine.syncInstallCredentials(credentials),
-    syncLogout: async (options) => engine.syncLogout(options),
-    syncRequestCrawl: async (options) => engine.syncRequestCrawl(options),
-    syncSetOnline: async (online) => engine.syncSetOnline(online),
-    syncSetSession: async (session) => engine.syncSetSession(session),
-    syncStatus: async () => engine.syncStatus(),
-    syncStep: async () => engine.syncStep(),
-  };
-}
-
 async function tryReuseActiveAsyncSync(
-  engine: AsyncEngineSyncHost,
+  engine: DispatchEngineSyncHost,
   command: SyncStartCommand,
   syncRunner: CoLocatedRustSyncEffectRunner,
   setOnline: SetOnline,
@@ -138,7 +113,7 @@ async function tryReuseActiveAsyncSync(
 }
 
 async function handleAsyncSyncStart(
-  engine: AsyncEngineSyncHost,
+  engine: DispatchEngineSyncHost,
   command: SyncStartCommand,
   setOnline: SetOnline,
   syncRunner?: CoLocatedRustSyncEffectRunner,
@@ -173,7 +148,7 @@ async function handleAsyncSyncStart(
 }
 
 export async function dispatchAsyncSyncCommand(
-  engine: AsyncEngineSyncHost,
+  engine: DispatchEngineSyncHost,
   command: SyncRemoteCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
   isClosed?: () => boolean,

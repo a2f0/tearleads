@@ -1,6 +1,4 @@
-import type { CoreAsyncTransport } from "@tearleads/core";
 import {
-  type AsyncEngineHost,
   diffEngineSliceRevisions,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
@@ -46,40 +44,8 @@ export interface CreateDirectEngineTransportOptions {
   readonly allowLocalSeeding?: boolean | undefined;
 }
 
-/**
- * Adapts a synchronous in-process {@link DirectEngineHost} (`NativeEngineHost`
- * or `EngineWasmHost`) to {@link AsyncEngineHost} so direct and remote
- * transports share the single async command dispatcher.
- */
-export function wrapDirectEngineHostAsAsync(
-  host: DirectEngineHost,
-): AsyncEngineHost {
-  return new Proxy({} as AsyncEngineHost, {
-    get(_target, prop) {
-      if (prop === "protoTransport") {
-        return (): CoreAsyncTransport => {
-          if (typeof host.protoTransport !== "function") {
-            throw new Error("DirectEngineHost must provide protoTransport().");
-          }
-          const syncTransport = host.protoTransport();
-          return {
-            dispatch: async (bytes) => syncTransport.dispatch(bytes),
-          };
-        };
-      }
-      const value: unknown = Reflect.get(host, prop, host);
-      if (typeof value !== "function") {
-        return value;
-      }
-      return async (...args: ReadonlyArray<unknown>) =>
-        Reflect.apply(value, host, args);
-    },
-  });
-}
-
 async function executeDirectCommand(
   host: DirectEngineHost,
-  asyncHost: AsyncEngineHost,
   command: EngineClientCommand,
   pushHub: CoLocatedRustPushEventHub,
   batcher: EngineInvalidationBatcher,
@@ -94,7 +60,7 @@ async function executeDirectCommand(
   let result: EngineClientCommandResult;
   try {
     result = await dispatchAsyncRustEngineCommand(
-      asyncHost,
+      host,
       command,
       syncRunner,
       isClosed,
@@ -139,7 +105,6 @@ export function createDirectEngineTransport(
   host: DirectEngineHost,
   options: CreateDirectEngineTransportOptions = {},
 ): EngineTransport {
-  const asyncHost = wrapDirectEngineHostAsAsync(host);
   const pushHub = new CoLocatedRustPushEventHub({});
   const batcher: EngineInvalidationBatcher = { pendingSlices: null };
   const closeHostOnClose = options.closeHostOnClose ?? false;
@@ -214,7 +179,6 @@ export function createDirectEngineTransport(
         assertLocalSeedingAllowed(command.method, options.allowLocalSeeding);
         return executeDirectCommand(
           host,
-          asyncHost,
           command,
           pushHub,
           batcher,

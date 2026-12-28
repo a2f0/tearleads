@@ -8,7 +8,6 @@ import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustD
 import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import { wrapDirectEngineHostAsAsync } from "./directEngineTransport";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 
 describe("EngineClient workflow read-only classification and worker protocol validation", () => {
@@ -466,7 +465,6 @@ describe("EngineClient workflow read-only classification and worker protocol val
         },
         { onSyncStatus: (st) => observedStatuses.push(st) },
       );
-      const asyncEngine = wrapDirectEngineHostAsAsync(engine);
       try {
         engine.migrateSchema();
         engine.syncInit({
@@ -482,12 +480,12 @@ describe("EngineClient workflow read-only classification and worker protocol val
           userId: "u-1",
         });
         const res = await dispatchAsyncWorkflowCommand(
-          asyncEngine,
+          engine,
           {
             input: { isRoot: false, operation: "listJobs" },
             method: "remoteRootAdmin",
           },
-          createRunnerDispatchSync(asyncEngine, runner),
+          createRunnerDispatchSync(engine, runner),
         );
         expect(res.kind).toBe("syncStatus");
         expect(observedStatuses.length).toBe(1);

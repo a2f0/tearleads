@@ -2,17 +2,14 @@ import { describe, expect, test } from "bun:test";
 import type {
   AsyncEngineHost,
   EngineWasmSyncStatus,
-  EngineWasmWorkerSyncMethods,
 } from "@tearleads/core/engine-wasm";
 import { EngineWasmTrappedError } from "@tearleads/core/engine-wasm";
 import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
-import {
-  dispatchAsyncSyncCommand,
-  wrapSyncMethodsAsAsync,
-} from "../sqlite/engine-worker/coLocatedRustAsyncSyncDispatch";
+import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
+import { dispatchAsyncSyncCommand } from "../sqlite/engine-worker/coLocatedRustAsyncSyncDispatch";
 import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
 import {
   MAX_SYNC_HTTP_BLOB_BODY_BYTES,
@@ -20,7 +17,6 @@ import {
   maxSyncHttpBodyBytesForRequest,
 } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import { wrapDirectEngineHostAsAsync } from "./directEngineTransport";
 import type { DirectEngineHost } from "./engineClientTypes";
 import {
   createDirectEngineTransport,
@@ -79,11 +75,11 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     );
     runner.applyStatus(activeSyncStatus());
 
-    const failingSyncEngine = wrapDirectEngineHostAsAsync({
+    const failingSyncEngine = {
       syncStep() {
         throw new Error("syncStep transient failure");
       },
-    } as unknown as DirectEngineHost);
+    } as unknown as DirectEngineHost;
     await expect(
       createRunnerDispatchSync(
         failingSyncEngine,
@@ -126,9 +122,9 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
       credentialsInstalled: false,
       pendingDocumentSyncs: [{ documentId: "doc-1", localId: "loc-1" }],
     };
-    const bufferedSyncEngine = wrapDirectEngineHostAsAsync({
+    const bufferedSyncEngine = {
       syncStep: () => bufferedStatus,
-    } as unknown as DirectEngineHost);
+    } as unknown as DirectEngineHost;
     await createRunnerDispatchSync(
       bufferedSyncEngine,
       statusRunner,
@@ -138,7 +134,7 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     ]);
   });
 
-  test("wrapDirectEngineHostAsAsync and wrapSyncMethodsAsAsync preserve receiver binding, protoTransport, and errors", async () => {
+  test("async dispatch preserves direct-host receiver binding, billing protoTransport errors, and WASM traps", async () => {
     class ClassDirectHost {
       readonly #prefix = "bound";
       version() {
@@ -149,48 +145,33 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
           version: "1",
         };
       }
-      syncStep(): never {
+      syncStatus(): never {
         throw new EngineWasmTrappedError("wasm trap");
       }
     }
-    const instance = new ClassDirectHost();
-    const wrapped = wrapDirectEngineHostAsAsync(
-      instance as unknown as DirectEngineHost,
-    );
-    expect(await wrapped.version()).toEqual({
-      registeredKinds: ["bound"],
-      schemaVersion: 1,
-      tableCount: 1,
-      version: "1",
-    });
-    expect(Reflect.get(wrapped, "then")).toBeUndefined();
-    expect(() => wrapped.protoTransport()).toThrow(
-      /must provide protoTransport/i,
-    );
-    await expect(wrapped.syncStep()).rejects.toBeInstanceOf(
-      EngineWasmTrappedError,
-    );
-
-    const dispatched: Uint8Array[] = [];
-    const withTransport = wrapDirectEngineHostAsAsync({
-      protoTransport: () => ({
-        dispatch(bytes: Uint8Array) {
-          dispatched.push(bytes);
-          return new Uint8Array([9, 8]);
-        },
-      }),
-    } as unknown as DirectEngineHost);
+    const instance = new ClassDirectHost() as unknown as DirectEngineHost;
     expect(
-      await withTransport.protoTransport().dispatch(new Uint8Array([1, 2])),
-    ).toEqual(new Uint8Array([9, 8]));
-    expect(dispatched).toEqual([new Uint8Array([1, 2])]);
-
-    const wrappedSync = wrapSyncMethodsAsAsync(
-      instance as unknown as EngineWasmWorkerSyncMethods,
+      await dispatchAsyncRustEngineCommand(instance, { method: "version" }),
+    ).toEqual({
+      kind: "version",
+      version: {
+        registeredKinds: ["bound"],
+        schemaVersion: 1,
+        tableCount: 1,
+        version: "1",
+      },
+    });
+    await expect(
+      dispatchAsyncRustEngineCommand(instance, {
+        input: { action: "getStatus", organizationId: "org-1" },
+        method: "remoteBillingWorkflow",
+      }),
+    ).rejects.toThrow(
+      "DirectEngineHost must provide protoTransport() to execute 'remoteBillingWorkflow'",
     );
-    await expect(wrappedSync.syncStep()).rejects.toBeInstanceOf(
-      EngineWasmTrappedError,
-    );
+    await expect(
+      dispatchAsyncSyncCommand(instance, { method: "syncStatus" }),
+    ).rejects.toBeInstanceOf(EngineWasmTrappedError);
   });
 
   test("EngineClient.deleteDatabase coalesces concurrent calls so purge callback runs once", async () => {
@@ -389,26 +370,6 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
       "syncStep",
       "hostClose",
     ]);
-
-    let closed = false;
-    const runner = new CoLocatedRustSyncEffectRunner({
-      runSerializedSyncCallback: async () => {},
-    });
-    const syncHost = wrapSyncMethodsAsAsync({
-      syncSetSession: () => {
-        closed = true;
-        runner.stop();
-        return status;
-      },
-      syncStep: () => status,
-    } as unknown as EngineWasmWorkerSyncMethods);
-    await dispatchAsyncSyncCommand(
-      syncHost,
-      { method: "syncSetSession", session },
-      runner,
-      () => closed,
-    );
-    expect(runner.matchesActiveSessionToken("tok-mid-close")).toBe(false);
   });
 
   test("remoteEngineTransport.deleteDatabase aborts purge when drain times out and closes EngineClient", async () => {
