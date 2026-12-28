@@ -20,11 +20,13 @@ const blob = {
   objectDeleteAttemptedAt: null,
 };
 
-for (const scope of ["root", "organization"] as const) {
+for (const scope of ["root", "organization", "accessible"] as const) {
   const path =
     scope === "root"
       ? "/root/blobs/pending-deletion"
-      : `/organizations/${organizationId}/blobs/pending-deletion`;
+      : scope === "organization"
+        ? `/organizations/${organizationId}/blobs/pending-deletion`
+        : `/organizations/${organizationId}/blobs/pending-deletion/accessible`;
   const request = (client: ApiClient) =>
     scope === "root"
       ? client.listRootPendingBlobDeletionsResult({
@@ -32,10 +34,18 @@ for (const scope of ["root", "organization"] as const) {
           limit: 1,
           organizationId,
         })
-      : client.listOrganizationPendingBlobDeletionsResult(organizationId, {
-          cursor: "opaque +/",
-          limit: 1,
-        });
+      : scope === "organization"
+        ? client.listOrganizationPendingBlobDeletionsResult(organizationId, {
+            cursor: "opaque +/",
+            limit: 1,
+          })
+        : client.listAccessibleOrganizationPendingBlobDeletionsResult(
+            organizationId,
+            {
+              cursor: "opaque +/",
+              limit: 1,
+            },
+          );
 
   testApiClient(
     `${scope} pending deletion validates pagination and lifecycle fields`,

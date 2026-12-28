@@ -2,6 +2,7 @@ import {
   createOrganizationOperation,
   getOrganizationDataUsageOperation,
   getOrganizationReadModelOperation,
+  listAccessibleOrganizationPendingBlobDeletionsOperation,
   listOrganizationMembershipsOperation,
   listOrganizationPendingBlobDeletionsOperation,
   type PendingBlobDeletionsQuery,
@@ -47,14 +48,43 @@ export class OrganizationArea {
     bindPrototypeMethods(this, OrganizationArea.prototype);
   }
 
+  private requestPendingBlobDeletions(
+    operation:
+      | typeof listOrganizationPendingBlobDeletionsOperation
+      | typeof listAccessibleOrganizationPendingBlobDeletionsOperation,
+    organizationId: string,
+    query: PendingBlobDeletionsQuery,
+    options: RequestResultOptions,
+  ): Promise<RequestResult<PendingBlobDeletionsResponse>> {
+    return this.context.transport.requestResult(
+      operation,
+      { params: { organizationId }, query },
+      options,
+    );
+  }
+
   listOrganizationPendingBlobDeletionsResult(
     organizationId: string,
     query: PendingBlobDeletionsQuery = {},
     options: RequestResultOptions = {},
   ): Promise<RequestResult<PendingBlobDeletionsResponse>> {
-    return this.context.transport.requestResult(
+    return this.requestPendingBlobDeletions(
       listOrganizationPendingBlobDeletionsOperation,
-      { params: { organizationId }, query },
+      organizationId,
+      query,
+      options,
+    );
+  }
+
+  listAccessibleOrganizationPendingBlobDeletionsResult(
+    organizationId: string,
+    query: PendingBlobDeletionsQuery = {},
+    options: RequestResultOptions = {},
+  ): Promise<RequestResult<PendingBlobDeletionsResponse>> {
+    return this.requestPendingBlobDeletions(
+      listAccessibleOrganizationPendingBlobDeletionsOperation,
+      organizationId,
+      query,
       options,
     );
   }

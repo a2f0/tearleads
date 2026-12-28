@@ -92,17 +92,58 @@ Consequences:
 ### Pending deletion visibility
 
 Root operators can inspect the read-only **Pending deletion** report under
-**Root → Reports**. Organization admins have a **Pending deletion** tab under
-**Org Manager → Usage**, restricted to their organization. This intentionally
-includes lifecycle metadata for blobs in containers the admin cannot read;
-organization administration does not grant access to their encrypted content.
-Ordinary members do not have access to either queue.
+**Root → Reports**. Organization admins and ordinary members have a
+**Pending deletion** tab under **Org Manager → Usage**, restricted to their
+organization:
+
+- **Root operators** (`GET /root/blobs/pending-deletion`, audited) and
+  **current organization admins**
+  (`GET /organizations/:organizationId/blobs/pending-deletion`) see every
+  pending deletion in scope, including lifecycle metadata for containers they
+  cannot read; organization administration does not grant access to encrypted
+  content.
+- **Ordinary organization members**
+  (`GET /organizations/:organizationId/blobs/pending-deletion/accessible`) see
+  only a server-authorized subset. Visibility requires **both** current
+  verified direct organization membership (`Members` or `Admins`) **and**
+  current verified `read` access to at least one live document in the same
+  organization holding a detached `attachment_bindings` row for the blob.
+  Organization attribution alone never authorizes a member, and knowledge of a
+  blob ID grants no visibility.
+
+Rules for the member-scoped view:
+
+- **Multiple former bindings:** A blob previously bound to several documents is
+  visible once if any former binding's live document is currently readable;
+  unrelated documents and containers are never disclosed.
+- **New grants, revocation, and departure:** Visibility tracks current signed
+  container access and organization membership on every page. A newly granted
+  read path exposes existing grace-period or eligible detached blobs on that
+  document; revoking container access omits them on subsequent pages; leaving
+  or being removed from the organization refuses subsequent pages with `403`.
+- **Bound roster profiles:** Blobs whose only detached binding is on another
+  member's bound roster profile document are withheld unless the caller holds
+  container `admin` access on the organization's `Roster Profiles` container,
+  matching document listing privacy rules.
+- **Lifecycle phase coverage (fail closed on missing provenance):** The member
+  view covers `grace-period` and `eligible` blobs whose detached
+  `attachment_bindings` rows still exist on live documents. Once live-state GC
+  prunes a blob (`deletion-pending`) or a `document.purge` deletes the document
+  and its bindings, no binding provenance remains; the member endpoint fails
+  closed and omits those rows rather than treating organization ownership as
+  member authorization.
+- **Sealed cursors:** Member continuation cursors are AES-256-GCM sealed with a
+  server secret and bound to `(userId, organizationId)` as AAD, so plaintext
+  blob IDs and internal scan positions are never exposed and forged,
+  cross-user, or cross-organization cursors are rejected. Authority is
+  rechecked on every page before opening a cursor.
 
 The queue reports encrypted byte sizes and lifecycle metadata, not file
 contents, decryption keys, or object-store locations. It distinguishes the grace
-period, eligibility for collection, and physical object deletion still pending
-after live-state pruning. Reclaim and object-deletion attempt timestamps help
-identify work that maintenance has retried.
+period, eligibility for collection, and (for admins and root operators)
+physical object deletion still pending after live-state pruning. Reclaim and
+object-deletion attempt timestamps help identify work that maintenance has
+retried.
 
 The normal grace period is 24 hours from the last active reference being
 removed. **Eligible after** is not a deletion deadline: hourly maintenance,
@@ -112,31 +153,36 @@ After live-state pruning, the original dereference time is no longer retained
 and is not shown. The queue does not extend retention or provide recovery.
 
 The metadata endpoints are
-`GET /organizations/:organizationId/blobs/pending-deletion` (organization admin)
-and `GET /root/blobs/pending-deletion` (audited root operator). Both are paginated;
-the root endpoint also accepts an organization ID filter.
+`GET /organizations/:organizationId/blobs/pending-deletion` (organization admin),
+`GET /organizations/:organizationId/blobs/pending-deletion/accessible`
+(permission-scoped organization member), and `GET /root/blobs/pending-deletion`
+(audited root operator). All three are paginated; the root endpoint also accepts
+an organization ID filter.
 
 #### SDK queries
 
 `tearleads.root.listPendingBlobDeletions(query?)` reads the operator queue,
-optionally filtered by `organizationId`.
-`tearleads.organizations.listPendingBlobDeletions(organizationId, query?)`
-reads the active organization's queue; the API verifies current admin access.
-Both accept `cursor` and `limit` (default 50, maximum 100) and return the public
+optionally filtered by `organizationId`. From
+`@tearleads/client-sdk/engine-workflows`, `listEnginePendingBlobDeletions`
+reads the organization admin queue and
+`listEngineAccessiblePendingBlobDeletions` reads the permission-scoped member
+queue; the API verifies current authority on every page. All accept `cursor`
+and `limit` (default 50, maximum 100) and return the public
 `RootRequestOutcome<PendingBlobDeletionsPage>` type: `{ ok: true, data }` or
-`{ ok: false, status, message }`. Local session/access changes suppress in-flight
-outcomes with a null status.
+`{ ok: false, status, message }`. Local session/access changes suppress
+in-flight outcomes with a null status.
 
 The root entry point exports
-[`PendingBlobDeletion`](../../packages/validators/src/response/pendingBlobDeletions.ts),
-[`PendingBlobDeletionsPage`](../../packages/client-sdk/src/workflows/root/pendingBlobDeletions.ts),
-`PendingBlobDeletionsQueryInput`, and `RootPendingBlobDeletionsQueryInput`.
+[`PendingBlobDeletion`](../../packages/validators/src/response/pendingBlobDeletions.ts)
+and
+[`PendingBlobDeletionsPage`](../../packages/client-sdk/src/workflows/root/pendingBlobDeletions.ts).
 Pages contain `blobs` and `nextAfterId`; pass that opaque continuation as
 `cursor`, or stop when it is null. Snapshots are not cached. Status is
-`grace-period`, `eligible`, or `deletion-pending`; eligibility is not a
-guaranteed deletion time. This read-only surface exposes no content, storage
-keys, download URLs, restore, or immediate deletion operation. Blob IDs accept
-UUID versions 1–5, matching the existing blob route contract.
+`grace-period`, `eligible`, or `deletion-pending` (admin/root only until
+post-pruning provenance is retained); eligibility is not a guaranteed deletion
+time. This read-only surface exposes no content, storage keys, download URLs,
+restore, or immediate deletion operation. Blob IDs accept UUID versions 1–5,
+matching the existing blob route contract.
 
 ## Rationale
 

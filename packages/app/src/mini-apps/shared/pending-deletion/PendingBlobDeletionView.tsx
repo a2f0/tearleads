@@ -10,10 +10,17 @@ import { PendingBlobDeletionTable } from "./PendingBlobDeletionTable";
 import type { PendingBlobDeletionLoader } from "./pendingBlobDeletionState";
 import { usePendingBlobDeletions } from "./usePendingBlobDeletions";
 
+const DEFAULT_DESCRIPTION =
+  "Server snapshot of unreferenced encrypted blobs. Eligibility is not a deletion deadline; maintenance may retry later. Reattaching before collection cancels deletion. This is not a recovery or attachment-history view.";
+
 export function PendingBlobDeletionView({
+  description = DEFAULT_DESCRIPTION,
+  emptyMessage,
   request,
   showOrganization = false,
 }: {
+  description?: string;
+  emptyMessage?: string;
   request: PendingBlobDeletionLoader;
   showOrganization?: boolean;
 }) {
@@ -32,16 +39,12 @@ export function PendingBlobDeletionView({
       <MiniAppSectionHeading>
         <h2>Pending deletion</h2>
       </MiniAppSectionHeading>
-      <MiniAppStatus>
-        Server snapshot of unreferenced encrypted blobs. Eligibility is not a
-        deletion deadline; maintenance may retry later. Reattaching before
-        collection cancels deletion. This is not a recovery or
-        attachment-history view.
-      </MiniAppStatus>
+      <MiniAppStatus>{description}</MiniAppStatus>
       {state.status === "failed" ? (
         <MiniAppStatus tone="error">{state.message}</MiniAppStatus>
       ) : (
         <PendingBlobDeletionTable
+          {...(emptyMessage === undefined ? {} : { emptyMessage })}
           loading={loading}
           rows={state.status === "idle" ? [] : state.rows}
           showOrganization={showOrganization}

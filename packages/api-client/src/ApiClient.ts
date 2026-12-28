@@ -75,6 +75,8 @@ export class ApiClient extends ApiClientAreas {
   createOrganizationResult = this.organizations.createOrganizationResult;
   listOrganizationPendingBlobDeletionsResult =
     this.organizations.listOrganizationPendingBlobDeletionsResult;
+  listAccessibleOrganizationPendingBlobDeletionsResult =
+    this.organizations.listAccessibleOrganizationPendingBlobDeletionsResult;
   getOrganizationReadModelResult =
     this.organizations.getOrganizationReadModelResult;
   getOrganizationDataUsageResult =

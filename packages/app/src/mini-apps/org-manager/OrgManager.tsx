@@ -162,6 +162,7 @@ function OrgManagerContent({
         pending={model.dataUsagePending}
         selectTab={model.selectTab}
         tab={model.routeTabs.usage}
+        userId={model.userId}
       />
     );
   }
