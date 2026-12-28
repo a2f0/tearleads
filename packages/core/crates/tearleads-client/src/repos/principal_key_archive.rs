@@ -6,32 +6,20 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::{RepoError, exec_sql, req_text, run_in_savepoint};
 
-const ORG_HISTORY_AND_ARCHIVE_DELETE_SQL: &[(&str, &str)] = &[
-    (
-        r#"DELETE FROM "organization_policy_directories""#,
-        r#"DELETE FROM "organization_policy_directories" WHERE "organization_id" = ?1"#,
-    ),
-    (
-        r#"DELETE FROM "principal_history_entries""#,
-        r#"DELETE FROM "principal_history_entries" WHERE "organization_id" = ?1"#,
-    ),
-    (
-        r#"DELETE FROM "principal_history_nodes""#,
-        r#"DELETE FROM "principal_history_nodes" WHERE "organization_id" = ?1"#,
-    ),
-    (
-        r#"DELETE FROM "principal_history_prefixes""#,
-        r#"DELETE FROM "principal_history_prefixes" WHERE "organization_id" = ?1"#,
-    ),
-    (
-        r#"DELETE FROM "principal_history_stages""#,
-        r#"DELETE FROM "principal_history_stages" WHERE "organization_id" = ?1"#,
-    ),
-    (
-        r#"DELETE FROM "principal_key_envelope_archive""#,
-        r#"DELETE FROM "principal_key_envelope_archive" WHERE "organization_id" = ?1"#,
-    ),
+const ORG_HISTORY_CACHE_TABLES: &[&str] = &[
+    "organization_policy_directories",
+    "principal_history_entries",
+    "principal_history_nodes",
+    "principal_history_prefixes",
+    "principal_history_stages",
 ];
+
+// Legacy clear-only table whose write/lookup helpers were removed; kept as
+// literal SQL so `all_canonical_sqlite_tables_have_rust_repository_coverage`
+// confirms the repository still clears it.
+const DELETE_ALL_KEY_ARCHIVE_SQL: &str = r#"DELETE FROM "principal_key_envelope_archive""#;
+const DELETE_ORG_KEY_ARCHIVE_SQL: &str =
+    r#"DELETE FROM "principal_key_envelope_archive" WHERE "organization_id" = ?1"#;
 
 const POLICY_BUNDLE_CACHE_TABLES: &[&str] = &[
     "principal_policy_bundles",
@@ -64,18 +52,24 @@ pub fn clear_principal_policy_caches<S: StoragePort + ?Sized>(
 ) -> Result<Option<Vec<String>>, RepoError> {
     run_in_savepoint(storage, "clear_principal_policy_caches", |tx| {
         let Some(org_id) = organization_id else {
-            for &(delete_all, _) in ORG_HISTORY_AND_ARCHIVE_DELETE_SQL {
-                let _ = exec_sql(tx, delete_all, Vec::new())?;
-            }
-            for table in POLICY_BUNDLE_CACHE_TABLES {
+            for table in ORG_HISTORY_CACHE_TABLES
+                .iter()
+                .chain(POLICY_BUNDLE_CACHE_TABLES.iter())
+            {
                 let _ = exec_sql(tx, &format!(r#"DELETE FROM "{table}""#), Vec::new())?;
             }
+            let _ = exec_sql(tx, DELETE_ALL_KEY_ARCHIVE_SQL, Vec::new())?;
             return Ok(None);
         };
         let bindings = vec![SqlValue::Text(org_id.to_owned())];
-        for &(_, delete_org) in ORG_HISTORY_AND_ARCHIVE_DELETE_SQL {
-            let _ = exec_sql(tx, delete_org, bindings.clone())?;
+        for table in ORG_HISTORY_CACHE_TABLES {
+            let _ = exec_sql(
+                tx,
+                &format!(r#"DELETE FROM "{table}" WHERE "organization_id" = ?1"#),
+                bindings.clone(),
+            )?;
         }
+        let _ = exec_sql(tx, DELETE_ORG_KEY_ARCHIVE_SQL, bindings.clone())?;
         for table in POLICY_BUNDLE_CACHE_TABLES {
             let _ = exec_sql(
                 tx,

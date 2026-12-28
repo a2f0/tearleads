@@ -13,7 +13,8 @@ and [keying design](../../keying-design.md).
 - [Principal-history cache retention](principal-history-cache.md): what is kept
   of saved histories, and what is removed.
 - [Principal key envelope candidates](principal-key-envelope-candidates.md):
-  storing and resolving current encrypted member envelopes.
+  how sync fetches older member envelopes on demand, and the retired local
+  lookup design.
 - [Principal directory binding index](principal-directory-bindings.md):
   indexing current organization directory bindings for projection evidence.
 
