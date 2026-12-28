@@ -53,6 +53,7 @@ boundaries.
   - [Programmable Proof Obligations](./keying-design/verification.md#programmable-proof-obligations)
   - [API Attack Outcomes](./keying-design/verification.md#api-attack-outcomes)
 - [Transparency architecture ADR](./keying-design/transparency-adr.md)
+  (accepted, not yet implemented)
 - [Storage and scaling](./keying-design/storage-and-scaling.md)
   - [Storage State](./keying-design/storage-and-scaling.md#storage-state)
   - [Scaling Model](./keying-design/storage-and-scaling.md#scaling-model)

@@ -5,11 +5,12 @@ Part of the [keying design](../keying-design.md).
 ## Transparency And Checkpointing
 
 Signed manifests prevent unauthorized mutation but do not alone prove
-latest-state freshness. The protocol uses local monotonic checkpoints first,
-with an optional transparency log for cross-client append-only proofs. For the
-accepted Option A architecture (forward-compatible toward Option B) and Gate 2–3
-wire, witnessing, and Rust client-engine decisions, see the
-[transparency architecture ADR](./transparency-adr.md).
+latest-state freshness. The protocol currently relies on local monotonic
+checkpoints, with a mandatory transparency log and witness verification
+accepted in the [transparency architecture ADR](./transparency-adr.md) (not
+yet implemented; tracked in
+[#3771](https://github.com/a2f0/tearleads/issues/3771)). Once Gate 3 ships,
+proof verification is required and fails closed on online key-seeding reads.
 
 Minimum:
 
