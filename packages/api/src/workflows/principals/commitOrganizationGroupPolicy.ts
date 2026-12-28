@@ -5,6 +5,10 @@ import type {
 import type { CommitOrganizationGroupPolicyRequest } from "@tearleads/validators/request";
 import type { CommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
+import {
+  CarriedRekeyStageError,
+  toContainerMutationErrorFromStageError,
+} from "../containers/carriedRekeyStages";
 import { toMutationError } from "../containers/mutations/errors";
 import { OrganizationManagerError } from "../organizations/errors";
 import { loadCommittedReadModelDeltaInTransaction } from "../organizations/readModelMutationDelta";
@@ -231,6 +235,11 @@ export async function runCommitOrganizationGroupPolicyWorkflow(
       }),
     );
   } catch (error) {
+    if (error instanceof CarriedRekeyStageError) {
+      throw principalPolicyErrorFromContainerMutation(
+        toContainerMutationErrorFromStageError(error),
+      );
+    }
     const containerMutationError = toMutationError(error);
     if (containerMutationError) {
       throw principalPolicyErrorFromContainerMutation(containerMutationError);

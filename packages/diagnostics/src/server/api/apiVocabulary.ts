@@ -21,6 +21,7 @@ export const API_OPERATIONS = {
   "billing.purge-invalidate": "organization purge invalidation",
   "billing.seat-sync": "Stripe seat synchronization",
   "blob.maintenance": "blob maintenance",
+  "container.stage-cleanup": "expired carried-rekey stage cleanup",
   "document.maintenance": "document maintenance",
   "jobs.prepare": "scheduled job step preparation",
   "jobs.record": "scheduled job run recording",

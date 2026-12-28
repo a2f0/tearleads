@@ -16,6 +16,19 @@ import { canonicalJsonEquals } from "../../utils/canonicalJson";
 import { sha256Hex } from "../../utils/sha256";
 import { PrincipalPolicyError } from "./shared";
 
+export type PrincipalPolicyAcknowledgementEntry =
+  | {
+      readonly kind: "inline";
+      readonly request: ContainerMutationRequest;
+      readonly response: ContainerMutationResponse;
+    }
+  | {
+      readonly containerId: string;
+      readonly kind: "staged";
+      readonly manifestHash: string;
+      readonly response: ContainerMutationResponse;
+    };
+
 /**
  * The stored commitment to an acknowledged request: SHA-256 over its
  * canonical JSON, domain-separated. Null for a request that is not canonical
@@ -32,6 +45,22 @@ function mutationAcknowledgementRequestSha256(
   );
 }
 
+/**
+ * Domain-separated commitment for a staged carried rekey promoted from
+ * `stageId`. Binding `totalStagedCount` ensures deleting any staged
+ * acknowledgement row breaks replay validation on every remaining staged row.
+ */
+function mutationAcknowledgementStagedRequestSha256(input: {
+  readonly containerId: string;
+  readonly manifestHash: string;
+  readonly stageId: string;
+  readonly totalStagedCount: number;
+}): string {
+  return sha256Hex(
+    `tearleads.principal-policy-mutation-acknowledgement-staged.v1\0${input.stageId}\0${input.totalStagedCount}\0${input.containerId}\0${input.manifestHash}`,
+  );
+}
+
 function requestEvent(request: ContainerMutationRequest) {
   return readProjectionAccessEvent(
     request.event,
@@ -40,7 +69,151 @@ function requestEvent(request: ContainerMutationRequest) {
   );
 }
 
+function parseStoredAcknowledgementResponse(
+  responseJson: string,
+  containerId: string,
+  manifestHash: string,
+): ContainerMutationResponse {
+  let storedResponse: unknown;
+  try {
+    storedResponse = JSON.parse(responseJson);
+  } catch {
+    throw new PrincipalPolicyError(
+      "Stored principal policy container acknowledgement is invalid",
+      409,
+    );
+  }
+  if (
+    !isContainerMutationResponse(storedResponse) ||
+    storedResponse.containerId !== containerId ||
+    storedResponse.manifestHead.manifestHash !== manifestHash
+  ) {
+    throw new PrincipalPolicyError(
+      "Principal policy container replay does not match its committed acknowledgement",
+      409,
+    );
+  }
+  return storedResponse;
+}
+
+interface StoredAcknowledgementRow {
+  readonly batchIndex: number;
+  readonly containerId: string;
+  readonly manifestHash: string;
+  readonly requestSha256: string;
+  readonly responseJson: string;
+}
+
+function replayIncompleteError(): PrincipalPolicyError {
+  return new PrincipalPolicyError(
+    "Principal policy container replay batch is incomplete",
+    409,
+  );
+}
+
+function replayMismatchError(): PrincipalPolicyError {
+  return new PrincipalPolicyError(
+    "Principal policy container replay does not match its committed acknowledgement",
+    409,
+  );
+}
+
+function matchInlineOnlyReplayRows(
+  rows: readonly StoredAcknowledgementRow[],
+  requests: readonly ContainerMutationRequest[],
+): ContainerMutationResponse[] {
+  if (rows.length !== requests.length) {
+    throw replayIncompleteError();
+  }
+  return rows.map((row, index) => {
+    const request = requests[index];
+    if (!request) {
+      throw replayIncompleteError();
+    }
+    const storedResponse = parseStoredAcknowledgementResponse(
+      row.responseJson,
+      row.containerId,
+      row.manifestHash,
+    );
+    const event = requestEvent(request);
+    if (
+      row.batchIndex !== index ||
+      event.objectKind !== "container" ||
+      event.objectId !== row.containerId ||
+      request.expectedManifestHash !== row.manifestHash ||
+      mutationAcknowledgementRequestSha256(request) !== row.requestSha256
+    ) {
+      throw replayMismatchError();
+    }
+    return storedResponse;
+  });
+}
+
+function matchesNextInlineRow(
+  row: StoredAcknowledgementRow,
+  nextInline: ContainerMutationRequest | undefined,
+): boolean {
+  if (!nextInline) return false;
+  const event = requestEvent(nextInline);
+  if (event.objectKind !== "container" || event.objectId !== row.containerId) {
+    return false;
+  }
+  if (
+    nextInline.expectedManifestHash !== row.manifestHash ||
+    mutationAcknowledgementRequestSha256(nextInline) !== row.requestSha256
+  ) {
+    throw replayMismatchError();
+  }
+  return true;
+}
+
+function matchInterleavedStagedReplayRows(input: {
+  readonly requests: readonly ContainerMutationRequest[];
+  readonly rows: readonly StoredAcknowledgementRow[];
+  readonly stageId: string;
+}): ContainerMutationResponse[] {
+  const { requests, rows, stageId } = input;
+  const totalStagedCount = rows.length - requests.length;
+  if (totalStagedCount <= 0) {
+    throw replayIncompleteError();
+  }
+  const responses: ContainerMutationResponse[] = [];
+  let inlineIndex = 0;
+  let stagedCount = 0;
+  for (const [index, row] of rows.entries()) {
+    if (row.batchIndex !== index) {
+      throw replayMismatchError();
+    }
+    const storedResponse = parseStoredAcknowledgementResponse(
+      row.responseJson,
+      row.containerId,
+      row.manifestHash,
+    );
+    if (matchesNextInlineRow(row, requests[inlineIndex])) {
+      inlineIndex += 1;
+      responses.push(storedResponse);
+      continue;
+    }
+    const expectedStagedSha = mutationAcknowledgementStagedRequestSha256({
+      containerId: row.containerId,
+      manifestHash: row.manifestHash,
+      stageId,
+      totalStagedCount,
+    });
+    if (row.requestSha256 !== expectedStagedSha) {
+      throw replayMismatchError();
+    }
+    stagedCount += 1;
+    responses.push(storedResponse);
+  }
+  if (inlineIndex !== requests.length || stagedCount !== totalStagedCount) {
+    throw replayIncompleteError();
+  }
+  return responses;
+}
+
 export async function loadExactReplayMutationResponses(input: {
+  readonly carriedRekeyStageId?: string | undefined;
   readonly executor: DatabaseTransaction;
   readonly nextHead: ReferencedPrincipalHead;
   readonly requests: readonly ContainerMutationRequest[];
@@ -71,46 +244,14 @@ export async function loadExactReplayMutationResponses(input: {
       ),
     )
     .orderBy(asc(principalPolicyMutationAcknowledgements.batchIndex));
-  if (rows.length !== input.requests.length) {
-    throw new PrincipalPolicyError(
-      "Principal policy container replay batch is incomplete",
-      409,
-    );
+
+  if (input.carriedRekeyStageId === undefined) {
+    return matchInlineOnlyReplayRows(rows, input.requests);
   }
-  return rows.map((row, index) => {
-    const request = input.requests[index];
-    if (!request) {
-      throw new PrincipalPolicyError(
-        "Principal policy container replay batch is incomplete",
-        409,
-      );
-    }
-    let storedResponse: unknown;
-    try {
-      storedResponse = JSON.parse(row.responseJson);
-    } catch {
-      throw new PrincipalPolicyError(
-        "Stored principal policy container acknowledgement is invalid",
-        409,
-      );
-    }
-    const event = requestEvent(request);
-    if (
-      row.batchIndex !== index ||
-      event.objectKind !== "container" ||
-      event.objectId !== row.containerId ||
-      request.expectedManifestHash !== row.manifestHash ||
-      mutationAcknowledgementRequestSha256(request) !== row.requestSha256 ||
-      !isContainerMutationResponse(storedResponse) ||
-      storedResponse.containerId !== row.containerId ||
-      storedResponse.manifestHead.manifestHash !== row.manifestHash
-    ) {
-      throw new PrincipalPolicyError(
-        "Principal policy container replay does not match its committed acknowledgement",
-        409,
-      );
-    }
-    return storedResponse;
+  return matchInterleavedStagedReplayRows({
+    requests: input.requests,
+    rows,
+    stageId: input.carriedRekeyStageId,
   });
 }
 
@@ -126,33 +267,86 @@ export async function storeMutationAcknowledgements(input: {
   if (input.requests.length === 0) {
     return;
   }
+  const entries: PrincipalPolicyAcknowledgementEntry[] = input.requests.map(
+    (request, index) => {
+      const response = input.responses[index];
+      if (!response) {
+        throw new Error(
+          "Principal policy container acknowledgement is incomplete",
+        );
+      }
+      return { kind: "inline", request, response };
+    },
+  );
+  await storeInterleavedMutationAcknowledgements({
+    entries,
+    executor: input.executor,
+    inlineRequests: input.requests,
+    nextHead: input.nextHead,
+  });
+}
+
+export async function storeInterleavedMutationAcknowledgements(input: {
+  readonly carriedRekeyStageId?: string | undefined;
+  readonly entries: readonly PrincipalPolicyAcknowledgementEntry[];
+  readonly executor: DatabaseTransaction;
+  readonly inlineRequests: readonly ContainerMutationRequest[];
+  readonly nextHead: ReferencedPrincipalHead;
+}): Promise<void> {
+  if (input.entries.length === 0) {
+    return;
+  }
+  const totalStagedCount = input.entries.filter(
+    (entry) => entry.kind === "staged",
+  ).length;
+  if (totalStagedCount > 0 && input.carriedRekeyStageId === undefined) {
+    throw new Error("Staged container acknowledgement requires stageId");
+  }
+
   await input.executor
     .insert(principalPolicyMutationAcknowledgements)
     .values(
-      input.requests.map((request, batchIndex) => {
-        const response = input.responses[batchIndex];
-        const event = requestEvent(request);
-        if (!response || event.objectKind !== "container") {
-          throw new Error(
-            "Principal policy container acknowledgement is invalid",
+      input.entries.map((entry, batchIndex) => {
+        if (entry.kind === "inline") {
+          const event = requestEvent(entry.request);
+          if (event.objectKind !== "container") {
+            throw new Error(
+              "Principal policy container acknowledgement is invalid",
+            );
+          }
+          const requestSha256 = mutationAcknowledgementRequestSha256(
+            entry.request,
           );
-        }
-        const requestSha256 = mutationAcknowledgementRequestSha256(request);
-        // A request no replay can match fails as its replay would.
-        if (requestSha256 === null) {
-          throw new PrincipalPolicyError(
-            "Principal policy container replay does not match its committed acknowledgement",
-            409,
-          );
+          if (requestSha256 === null) {
+            throw new PrincipalPolicyError(
+              "Principal policy container replay does not match its committed acknowledgement",
+              409,
+            );
+          }
+          return {
+            batchIndex,
+            containerId: event.objectId,
+            manifestHash: entry.request.expectedManifestHash,
+            principalId: input.nextHead.principalId,
+            principalType: input.nextHead.principalType,
+            requestSha256,
+            responseJson: JSON.stringify(entry.response),
+            stateHash: input.nextHead.stateHash,
+          };
         }
         return {
           batchIndex,
-          containerId: event.objectId,
-          manifestHash: request.expectedManifestHash,
+          containerId: entry.containerId,
+          manifestHash: entry.manifestHash,
           principalId: input.nextHead.principalId,
           principalType: input.nextHead.principalType,
-          requestSha256,
-          responseJson: JSON.stringify(response),
+          requestSha256: mutationAcknowledgementStagedRequestSha256({
+            containerId: entry.containerId,
+            manifestHash: entry.manifestHash,
+            stageId: input.carriedRekeyStageId ?? "",
+            totalStagedCount,
+          }),
+          responseJson: JSON.stringify(entry.response),
           stateHash: input.nextHead.stateHash,
         };
       }),
@@ -166,11 +360,17 @@ export async function storeMutationAcknowledgements(input: {
       ],
     });
   const storedResponses = await loadExactReplayMutationResponses({
+    carriedRekeyStageId: input.carriedRekeyStageId,
     executor: input.executor,
     nextHead: input.nextHead,
-    requests: input.requests,
+    requests: input.inlineRequests,
   });
-  if (!canonicalJsonEquals(storedResponses, input.responses)) {
+  if (
+    !canonicalJsonEquals(
+      storedResponses,
+      input.entries.map((entry) => entry.response),
+    )
+  ) {
     throw new PrincipalPolicyError(
       "Principal policy container acknowledgement conflicts with stored state",
       409,

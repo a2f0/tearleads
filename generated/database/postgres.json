@@ -2002,7 +2002,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Parent manifest hash cited by this entry in\n`previousContainerPathRefs` (either a committed ancestor head or an earlier\nstaged ancestor's `expectedManifestHash`)."
+          "description": "Parent manifest hash cited by this entry in\n`previousContainerPathRefs` (a committed ancestor head, the committing\ntarget or rematerialized container's new manifest hash, or an earlier\nstaged ancestor's `expectedManifestHash`)."
         },
         {
           "name": "expected_parent_key_epoch_id",
@@ -2131,7 +2131,7 @@
       "name": "carried_rekey_stages",
       "kind": "table",
       "source": "packages/api-shared/src/schema/carriedRekeyStages.ts",
-      "description": "Uncommitted carried descendant container rekey stages awaiting atomic\npromotion by a container rotation (`revoke`, `rekey`, `move`) or a principal\npolicy rematerialization (`#3602`).\n\nStaging lets large organizations upload carried descendant rekeys in bounded\nchunks (`MAX_STAGED_CARRIED_REKEYS_CHUNK = 64`, up to\n`MAX_STAGED_CARRIED_REKEYS = 1024`) without exceeding the 32 MiB request body\nlimit or single-request Worker memory ceilings. Nothing becomes visible to\ncommitted container or keying state until the committing rotation transaction\nlocks the stage row, verifies ownership, target binding, expiry, completeness,\nand freshness, promotes every entry atomically in parent-first order, and\ndeletes the stage row.\n\nIndexes:\n- `(expiresAt, id)` backs the expiry sweep.\n- `(organizationId, expiresAt, id)` backs per-organization active stage\n  counting and future organization purge cleanup (wired with the first writer).\n- `(ownerUserId, expiresAt, id)` backs owner stage lookups and future account\n  deletion cleanup (wired with the first writer).",
+      "description": "Uncommitted carried descendant container rekey stages awaiting atomic\npromotion by a container rotation (`revoke`, `rekey`, `move`) or a principal\npolicy rematerialization (`#3602`).\n\nStaging lets large organizations upload carried descendant rekeys in bounded\nchunks (`MAX_STAGED_CARRIED_REKEYS_CHUNK = 64`, up to\n`MAX_STAGED_CARRIED_REKEYS = 1024`) without exceeding the 32 MiB request body\nlimit or single-request Worker memory ceilings. Nothing becomes visible to\ncommitted container or keying state until the committing rotation transaction\nlocks the stage row, verifies ownership, target binding, expiry, completeness,\nand freshness, promotes every entry atomically in parent-first order, and\ndeletes the stage row.\n\nIndexes:\n- `(expiresAt, id)` backs the expiry sweep.\n- `(organizationId, expiresAt, id)` backs per-organization active stage\n  counting and organization purge cleanup.\n- `(ownerUserId, expiresAt, id)` backs owner stage lookups and account\n  deletion cleanup.",
       "columns": [
         {
           "name": "id",

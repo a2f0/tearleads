@@ -145,6 +145,13 @@ export class ApiClient extends ApiClientAreas {
   moveContainer = this.containerWrites.moveContainer;
   moveContainerResult = this.containerWrites.moveContainerResult;
   reciteContainer = this.containerWrites.reciteContainer;
+  createCarriedRekeyStageResult =
+    this.containerWrites.createCarriedRekeyStageResult;
+  getCarriedRekeyStageResult = this.containerWrites.getCarriedRekeyStageResult;
+  uploadCarriedRekeyStageChunkResult =
+    this.containerWrites.uploadCarriedRekeyStageChunkResult;
+  abandonCarriedRekeyStageResult =
+    this.containerWrites.abandonCarriedRekeyStageResult;
 
   // Container reads: rotation log and lanes.
   getContainerKekLog = this.containerReads.getContainerKekLog;

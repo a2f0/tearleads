@@ -102,6 +102,16 @@ export interface RequestFailure {
    */
   readonly requiredContainerIds?: readonly string[] | undefined;
   /**
+   * With `carried_rekey_stage_incomplete`: parent-first expected container ids
+   * not yet uploaded to the stage.
+   */
+  readonly missingContainerIds?: readonly string[] | undefined;
+  /**
+   * With `carried_rekey_stage_stale`: parent-first staged container ids
+   * invalidated by concurrent head, policy, device, or parent re-sign changes.
+   */
+  readonly staleContainerIds?: readonly string[] | undefined;
+  /**
    * With `sole_admin_shared_organization`: the shared organizations where the
    * caller is the sole remaining administrator while other members or active
    * billing remain.
@@ -124,8 +134,10 @@ export type RequestResult<T> = RequestFailure | RequestSuccess<T>;
 export type RequestFailureHints = Pick<
   RequestFailure,
   | "blockingOrganizationIds"
+  | "missingContainerIds"
   | "peerFrontiers"
   | "requiredContainerIds"
+  | "staleContainerIds"
   | "stalePrincipalHeads"
   | "systemSlotTaken"
 >;

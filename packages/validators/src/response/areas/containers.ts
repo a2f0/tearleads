@@ -8,6 +8,18 @@ export {
   isEffectiveAccessLevel,
 } from "../accessLevel";
 export {
+  CARRIED_REKEY_STAGE_ERROR_CODES,
+  type CarriedRekeyStageConflictErrorCode,
+  CarriedRekeyStageConflictErrorCodeSchema,
+  type CarriedRekeyStageConflictErrorResponse,
+  CarriedRekeyStageConflictErrorResponseSchema,
+  type CarriedRekeyStageNotFoundErrorResponse,
+  CarriedRekeyStageNotFoundErrorResponseSchema,
+  type CarriedRekeyStageStatusResponse,
+  CarriedRekeyStageStatusResponseSchema,
+  isCarriedRekeyStageStatusResponse,
+} from "../carriedRekeyStage";
+export {
   type CitedContainerKekLevel,
   CitedContainerKekLevelSchema,
   CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
@@ -64,6 +76,8 @@ export {
   ContainerMutationErrorCodeSchema,
   type ContainerMutationFailureResponse,
   ContainerMutationFailureResponseSchema,
+  type ContainerRotationFailureResponse,
+  ContainerRotationFailureResponseSchema,
 } from "../containerMutationError";
 export {
   CONTAINER_NOT_FOUND_ERROR_CODE,

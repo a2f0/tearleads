@@ -107,6 +107,7 @@ async function loadMemberOutcome(
     : null;
   if (memberPolicy) {
     memberPolicy.containerMutations = await loadExactReplayMutationResponses({
+      carriedRekeyStageId: input.request.memberPolicy?.carriedRekeyStageId,
       executor,
       nextHead: memberPolicy.head,
       requests: input.request.memberPolicy?.containerMutations ?? [],
@@ -143,6 +144,7 @@ async function loadCommitResponse(
   });
   // Purged container acknowledgements cannot be resurrected from a receipt.
   groupPolicy.containerMutations = await loadExactReplayMutationResponses({
+    carriedRekeyStageId: input.request.groupPolicy.carriedRekeyStageId,
     executor,
     nextHead: groupPolicy.head,
     requests: input.request.groupPolicy.containerMutations ?? [],

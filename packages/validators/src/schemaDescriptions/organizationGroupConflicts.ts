@@ -1,8 +1,14 @@
 import { describeSchema } from "../jsonSchemaAnnotations";
 import {
+  CommitOrganizationGroupPolicyConflictResponseSchema,
   MemberKeysStaleErrorResponseSchema,
   OrganizationGroupConflictResponseSchema,
 } from "../response";
+
+describeSchema(
+  CommitOrganizationGroupPolicyConflictResponseSchema,
+  "A group policy commit refused because the container mutations or carried-rekey stage it carries are stale or invalid.",
+);
 
 describeSchema(
   OrganizationGroupConflictResponseSchema,

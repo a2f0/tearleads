@@ -15,7 +15,6 @@ import {
   UpdateOrganizationRosterEntryRequestSchema,
 } from "../request";
 import {
-  CommitOrganizationGroupPolicyConflictResponseSchema,
   CommitOrganizationGroupPolicyResponseSchema,
   CreateOrganizationGroupResponseSchema,
   CreateOrganizationResponseSchema,
@@ -196,6 +195,8 @@ describeSchema(
   PutPrincipalPolicyRequestSchema,
   "The next signed state of a principal policy with everything it commits to.",
   {
+    carriedRekeyStageId:
+      "Uncommitted carried-rekey stage id to promote atomically with a group policy rematerialization instead of inline carried rekeys.",
     containerMutations:
       "Container mutations that move the principal's grants to the new key epoch, committed atomically with it.",
     encryptedPayload: "Encrypted payload, such as the group's name.",
@@ -241,11 +242,6 @@ describeSchema(
     readModel:
       "The read-model delta a feed read from `readModelCursor` returns once the commit lands. Present only when that cursor was the head the commit advanced from and the caller may read the feed.",
   },
-);
-
-describeSchema(
-  CommitOrganizationGroupPolicyConflictResponseSchema,
-  "A group policy commit refused because the container mutations it carries are stale.",
 );
 
 describeSchema(
