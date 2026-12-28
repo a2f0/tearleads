@@ -191,6 +191,7 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
             tearleads_client::sync::pauses::OrganizationSyncPauseRead::Unread
         );
         if replacement_in.is_none()
+            && sync.is_realtime_acknowledged()
             && sync.active_organization_id() == Some(organization_id)
             && (pause_unread || !sync.engine.is_organization_sync_blocked(organization_id))
         {

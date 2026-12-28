@@ -403,12 +403,21 @@ fn restore_remote_reset_and_unread_group_names_error_keep_bg_sync_and_warmer_con
     let alice = gen_keys(0x92);
     install_alice_signer(&host, &mut state, &alice);
 
-    // 1. note_restore re-enqueues active org read model and resets org_policy_warm.
+    // 1. Without an acknowledged realtime socket, neither restore nor remote reset
+    //    steals the background HTTP slot (the upcoming WS ack reconciles instead).
+    state.sync.as_mut().unwrap().org_read_model_syncs.clear();
+    state.note_restore(&host);
+    assert!(!state.sync.as_ref().unwrap().org_read_model_syncs.has_due(0));
+    let _ = clear_remote_sync_state_core(&host, &mut state, ORG_ID, Some(NOW_ISO), None).unwrap();
+    assert!(!state.sync.as_ref().unwrap().org_read_model_syncs.has_due(0));
+
+    // 2. With an acknowledged realtime socket, both note_restore and non-replacement
+    //    clear_remote_sync_state_core immediately re-enqueue active org catch-up.
+    acknowledge_realtime_ws(state.sync.as_mut().unwrap());
     state.sync.as_mut().unwrap().org_read_model_syncs.clear();
     state.note_restore(&host);
     assert!(state.sync.as_ref().unwrap().org_read_model_syncs.has_due(0));
 
-    // 2. clear_remote_sync_state_core re-enqueues active unpaused org on non-replacement reset.
     state.sync.as_mut().unwrap().org_read_model_syncs.clear();
     let _ = clear_remote_sync_state_core(&host, &mut state, ORG_ID, Some(NOW_ISO), None).unwrap();
     assert!(state.sync.as_ref().unwrap().org_read_model_syncs.has_due(0));
