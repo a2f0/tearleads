@@ -2,3 +2,11 @@
   display: flex;
   justify-content: flex-start;
 }
+
+/* Keep one line reserved for live backfill progress and cache-clear feedback so
+   appearing or clearing the status never shifts the settings below it or
+   retriggers the window's Fit-to-Content observer. */
+.thumbnail-settings-status {
+  min-height: 1.45em;
+  font-variant-numeric: tabular-nums;
+}

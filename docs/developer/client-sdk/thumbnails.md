@@ -56,11 +56,12 @@ is present:
 
 - Opening a database binds the engine backend and starts a backfill pass that
   draws every held image or PDF attachment needing thumbnails under the current
-  `rendererVersion`. Attachment mutations, downloads, restores, and seeds
-  invalidate `sync-queues`, which clears skipped unheld keys and debounces a
-  follow-up pass via `requestBackfill()`, while the runner's own thumbnail
-  writes only bump `explorer` and `document-session` and never self-trigger
-  extra scans.
+  `rendererVersion`. Attachment mutations, downloads, recoveries, restores, and
+  seeds invalidate both `explorer` and `sync-queues`, which clears skipped
+  unheld keys and debounces a follow-up pass via `requestBackfill()`, while the
+  runner's own thumbnail writes (`explorer` + `document-session` without
+  `sync-queues`) and empty sync status ticks (`runtime` + `sync-queues` +
+  `system-monitor` without `explorer`) do not trigger extra scans.
 - Sources over 64 MiB (`BLOB_THUMBNAIL_MAX_SOURCE_BYTES`) are refused from
   candidate metadata without reading their bytes across the engine bridge.
 - Disposing the client stops any active pass, as `Tearleads.dispose()` ends

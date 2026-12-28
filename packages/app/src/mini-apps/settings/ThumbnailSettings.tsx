@@ -9,6 +9,13 @@ import { setThumbnailsEnabled } from "../../providers/sdk/thumbnails/thumbnailPr
 import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
 import "./SettingsApp.css";
 import "./ThumbnailSettings.css";
+import {
+  DEFAULT_THUMBNAIL_BACKFILL_STATUS_DELAYS,
+  HIDDEN_THUMBNAIL_BACKFILL_STATUS,
+  shownThumbnailBackfillMessage,
+  type ThumbnailBackfillStatusDelays,
+  transitionThumbnailBackfillStatus,
+} from "./thumbnailBackfillStatusMachine";
 
 /** The part of `tearleads.thumbnails` the setting reads and changes. */
 export type ThumbnailSettingsSource = Pick<
@@ -21,14 +28,6 @@ type ClearCacheState =
   | { readonly status: "clearing" }
   | { readonly status: "cleared"; readonly count: number }
   | { readonly status: "error" };
-
-function backfillStatus(phase: Thumbnails["backfill"]): string | null {
-  if (phase.status !== "running") return null;
-  if (phase.total === 0) return "Checking for attachments without thumbnails…";
-  // A source added during the pass can carry `done` past the first count.
-  const done = Math.min(phase.done, phase.total);
-  return `Generating thumbnails: ${done} of ${phase.total}`;
-}
 
 function clearCacheStatus(state: ClearCacheState): string | null {
   switch (state.status) {
@@ -45,14 +44,58 @@ function clearCacheStatus(state: ClearCacheState): string | null {
   }
 }
 
+function useHeldBackfillStatus(
+  phase: Thumbnails["backfill"],
+  delays: ThumbnailBackfillStatusDelays,
+): {
+  readonly message: string | null;
+  readonly reset: () => void;
+} {
+  const [state, setState] = useState(HIDDEN_THUMBNAIL_BACKFILL_STATUS);
+  const { enterMs, exitMs } = delays;
+
+  useEffect(() => {
+    setState((current) =>
+      transitionThumbnailBackfillStatus(current, {
+        phase,
+        type: "phase-changed",
+      }),
+    );
+  }, [phase]);
+
+  useEffect(() => {
+    if (state.status !== "entering" && state.status !== "leaving") return;
+    const timer = setTimeout(
+      () =>
+        setState((current) =>
+          transitionThumbnailBackfillStatus(current, {
+            type: "delay-elapsed",
+          }),
+        ),
+      state.status === "entering" ? enterMs : exitMs,
+    );
+    return () => clearTimeout(timer);
+  }, [enterMs, exitMs, state.status]);
+
+  const reset = useCallback(() => {
+    setState((current) =>
+      transitionThumbnailBackfillStatus(current, { type: "reset" }),
+    );
+  }, []);
+
+  return { message: shownThumbnailBackfillMessage(state), reset };
+}
+
 /**
  * The device's thumbnail switch, cache-clear action, and live backfill
  * progress. Turning it off stops drawing; thumbnails already drawn stay shown
  * until cleared.
  */
 export function ThumbnailSettingsPanel({
+  statusDelays = DEFAULT_THUMBNAIL_BACKFILL_STATUS_DELAYS,
   thumbnails,
 }: {
+  readonly statusDelays?: ThumbnailBackfillStatusDelays | undefined;
   readonly thumbnails: ThumbnailSettingsSource;
 }) {
   const switchId = useId();
@@ -77,6 +120,7 @@ export function ThumbnailSettingsPanel({
     (next: boolean) => setThumbnailsEnabled(thumbnails, next),
     [thumbnails],
   );
+  const backfill = useHeldBackfillStatus(phase, statusDelays);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -86,14 +130,15 @@ export function ThumbnailSettingsPanel({
   }, []);
 
   useEffect(() => {
-    if (phase.status === "running" && clearState.status === "cleared") {
+    if (backfill.message !== null && clearState.status === "cleared") {
       setClearState({ status: "idle" });
     }
-  }, [clearState.status, phase.status]);
+  }, [backfill.message, clearState.status]);
 
   const handleClearCache = useCallback(async () => {
     if (clearState.status === "clearing") return;
     setClearState({ status: "clearing" });
+    backfill.reset();
     try {
       const count = await thumbnails.clear();
       if (!mountedRef.current) return;
@@ -102,9 +147,12 @@ export function ThumbnailSettingsPanel({
       if (!mountedRef.current) return;
       setClearState({ status: "error" });
     }
-  }, [clearState.status, thumbnails]);
+  }, [backfill.reset, clearState.status, thumbnails]);
 
-  const status = backfillStatus(phase) ?? clearCacheStatus(clearState);
+  const status =
+    clearState.status === "clearing"
+      ? clearCacheStatus(clearState)
+      : (backfill.message ?? clearCacheStatus(clearState));
   const clearDisabled = clearState.status === "clearing" || !canClear;
 
   return (
@@ -135,11 +183,9 @@ export function ThumbnailSettingsPanel({
             : "Clear thumbnail cache"}
         </MiniAppButton>
       </div>
-      {status && (
-        <p className="app-settings-hint" role="status">
-          {status}
-        </p>
-      )}
+      <p className="app-settings-hint thumbnail-settings-status" role="status">
+        {status ?? ""}
+      </p>
     </fieldset>
   );
 }

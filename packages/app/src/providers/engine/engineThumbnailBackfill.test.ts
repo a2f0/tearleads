@@ -186,65 +186,69 @@ describe("bindEngineThumbnails", () => {
       { byteLength: 150, mimeType: "image/png", storageKey: "k-refuse" },
     ];
 
-    const { client, emitInvalidation } = createTestEngineClient((command) => {
-      switch (command.method) {
-        case "listBlobsNeedingThumbnails":
-          listCalls += 1;
-          expect(command.rendererVersion).toBe(APP_THUMBNAIL_RENDERER_VERSION);
-          return {
-            kind: "blobsNeedingThumbnails",
-            result: { candidates, totalCount: candidates.length },
-          };
-        case "readBlob":
-          readKeys.push(command.storageKey);
-          return {
-            bytes: blobs.get(command.storageKey) ?? null,
-            kind: "blobRead",
-            storageKey: command.storageKey,
-          };
-        case "writeBlob":
-          blobs.set(command.storageKey, command.bytes);
-          return {
-            byteLength: command.bytes.byteLength,
-            kind: "blobWritten",
-            storageKey: command.storageKey,
-          };
-        case "recordBlobThumbnail": {
-          recorded.push({
-            mimeType: command.mimeType,
-            rendererVersion: command.rendererVersion,
-            status: command.status,
-            storageKey: command.storageKey,
-          });
-          candidates = candidates.filter(
-            (item) => item.storageKey !== command.storageKey,
-          );
-          // Real Rust engine asynchronously emits explorer + document-session invalidations.
-          queueMicrotask(() =>
-            emitInvalidation(["explorer", "document-session"]),
-          );
-          return {
-            kind: "blobThumbnail",
-            thumbnail: {
-              attemptCount: command.status === "retryable" ? 1 : 0,
+    const { client, commands, emitInvalidation } = createTestEngineClient(
+      (command) => {
+        switch (command.method) {
+          case "listBlobsNeedingThumbnails":
+            listCalls += 1;
+            expect(command.rendererVersion).toBe(
+              APP_THUMBNAIL_RENDERER_VERSION,
+            );
+            return {
+              kind: "blobsNeedingThumbnails",
+              result: { candidates, totalCount: candidates.length },
+            };
+          case "readBlob":
+            readKeys.push(command.storageKey);
+            return {
+              bytes: blobs.get(command.storageKey) ?? null,
+              kind: "blobRead",
+              storageKey: command.storageKey,
+            };
+          case "writeBlob":
+            blobs.set(command.storageKey, command.bytes);
+            return {
+              byteLength: command.bytes.byteLength,
+              kind: "blobWritten",
+              storageKey: command.storageKey,
+            };
+          case "recordBlobThumbnail": {
+            recorded.push({
               mimeType: command.mimeType,
-              nextRetryAtMs:
-                command.status === "retryable" ? Date.now() + 60_000 : null,
-              rendererVersion: command.rendererVersion ?? 0,
+              rendererVersion: command.rendererVersion,
               status: command.status,
               storageKey: command.storageKey,
-            },
-          };
+            });
+            candidates = candidates.filter(
+              (item) => item.storageKey !== command.storageKey,
+            );
+            // Real Rust engine asynchronously emits explorer + document-session invalidations.
+            queueMicrotask(() =>
+              emitInvalidation(["explorer", "document-session"]),
+            );
+            return {
+              kind: "blobThumbnail",
+              thumbnail: {
+                attemptCount: command.status === "retryable" ? 1 : 0,
+                mimeType: command.mimeType,
+                nextRetryAtMs:
+                  command.status === "retryable" ? Date.now() + 60_000 : null,
+                rendererVersion: command.rendererVersion ?? 0,
+                status: command.status,
+                storageKey: command.storageKey,
+              },
+            };
+          }
+          case "clearBlobThumbnails":
+            queueMicrotask(() =>
+              emitInvalidation(["explorer", "document-session"]),
+            );
+            return { clearedCount: 3, kind: "blobThumbnailsCleared" };
+          default:
+            throw new Error(`Unexpected command: ${command.method}`);
         }
-        case "clearBlobThumbnails":
-          queueMicrotask(() =>
-            emitInvalidation(["explorer", "document-session"]),
-          );
-          return { clearedCount: 3, kind: "blobThumbnailsCleared" };
-        default:
-          throw new Error(`Unexpected command: ${command.method}`);
-      }
-    });
+      },
+    );
 
     const renderer: BlobThumbnailRenderer = {
       render: async ({ mimeType, source }) => {
@@ -326,15 +330,33 @@ describe("bindEngineThumbnails", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("UnknownErrorException");
 
-    // Manual requestBackfill still skips k-unheld without hitting blob storage.
+    // Empty sync status ticks (`sync-queues` without `explorer`) must not rescan.
+    const listCallsBeforeTick = listCalls;
+    emitInvalidation(["runtime", "sync-queues", "system-monitor"]);
+    await flushTimers(30);
+    expect(listCalls).toBe(listCallsBeforeTick);
+    expect(commands.some((cmd) => cmd.method === "getSliceSnapshot")).toBe(
+      false,
+    );
+
+    // Manual requestBackfill skips k-unheld without hitting blob storage or
+    // reporting a bogus total > 0 for an all-unheld pass.
+    const unheldPassTotals: number[] = [];
+    const unsubProgress = facade.subscribe(() => {
+      if (facade.backfill.status === "running" && facade.backfill.total > 0) {
+        unheldPassTotals.push(facade.backfill.total);
+      }
+    });
     readKeys.length = 0;
     facade.requestBackfill();
     await flushTimers(30);
+    unsubProgress();
     expect(readKeys).toEqual([]);
+    expect(unheldPassTotals).toEqual([]);
 
-    // Once sync-queues invalidates (attachment downloaded), unheldKeys clears and k-unheld draws.
+    // Once attachment download invalidates explorer + sync-queues, unheldKeys clears and k-unheld draws.
     blobs.set("k-unheld", new Uint8Array([1, 2, 3]));
-    emitInvalidation(["sync-queues"]);
+    emitInvalidation(["explorer", "sync-queues"]);
     await flushTimers(50);
     expect(readKeys).toContain("k-unheld");
     expect(recorded.at(-1)).toEqual({

@@ -30,6 +30,7 @@ function readClock(): number {
 export interface CandidateRunnerContext {
   readonly blobStore: BlobStore;
   readonly draws: ThumbnailDrawRun;
+  readonly onWorkStarted?: (() => void) | undefined;
   readonly recordRetryTime: (
     storageKey: string,
     nextRetryAtMs: number | null | undefined,
@@ -294,6 +295,7 @@ export async function processThumbnailCandidate(
     return "processed";
   }
 
+  ctx.onWorkStarted?.();
   await renderAndStoreThumbnail(ctx, {
     reportedType,
     source,

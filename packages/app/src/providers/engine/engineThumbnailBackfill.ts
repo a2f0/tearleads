@@ -14,6 +14,7 @@ import {
   getOrCreateEngineBlobStore,
   getOrCreateEngineThumbnails,
 } from "./engineThumbnails";
+import { subscribeEngineDocumentListChanges } from "./useEngineSlice";
 
 /**
  * Bumped whenever the app's thumbnail renderer gains support for a format or
@@ -140,6 +141,7 @@ function createBackfillScheduler(input: {
 
 interface PassProgress {
   done: number;
+  reported: boolean;
   total: number;
 }
 
@@ -173,6 +175,7 @@ async function processCandidatePage(input: {
         input.progress.total - 1,
       );
     } else {
+      input.progress.reported = true;
       input.progress.done += 1;
       input.onProgress(input.progress.done, input.progress.total);
     }
@@ -195,10 +198,16 @@ async function drainThumbnailBackfillPass(input: {
 }): Promise<void> {
   const isStopped = () => input.isDisposed() || input.pass.signal.aborted;
   const draws = input.pass.startDraws("backfill");
-  const progress: PassProgress = { done: 0, total: 0 };
+  const progress: PassProgress = { done: 0, reported: false, total: 0 };
   const ctx: CandidateRunnerContext = {
     blobStore: input.blobStore,
     draws,
+    onWorkStarted: () => {
+      if (!progress.reported) {
+        progress.reported = true;
+        input.pass.onProgress(progress.done, progress.total);
+      }
+    },
     recordRetryTime: input.updateRetryTime,
     renderer: input.pass.renderer,
     rendererVersion: input.rendererVersion,
@@ -220,7 +229,6 @@ async function drainThumbnailBackfillPass(input: {
       if (!initializedTotal) {
         initializedTotal = true;
         progress.total = page.totalCount;
-        input.pass.onProgress(0, progress.total);
       }
       after = await processCandidatePage({
         candidates: page.candidates,
@@ -290,23 +298,13 @@ export function bindEngineThumbnails(
     subscribeChanges: (listener) => thumbnails.subscribeChanges(listener),
   };
 
-  // Every attachment write, download hydration, backup restore, and seed
-  // invalidates `sync-queues`, whereas `recordBlobThumbnail` / `clearBlobThumbnails`
-  // only bump `explorer` and `document-session` — avoiding self-triggered scans.
-  // Skip the initial snapshot hydration (bindBackend already runs the first pass)
-  // and react only when `sync-queues` advances to a newer revision.
-  const initialQueues = engineClient.getSnapshot("sync-queues");
-  let lastQueuesRevision: number | null =
-    initialQueues.status === "ready" ? initialQueues.revision : null;
-  const unsubQueues = engineClient.subscribe("sync-queues", () => {
-    const current = engineClient.getSnapshot("sync-queues");
-    if (current.status !== "ready") return;
-    if (lastQueuesRevision === null) {
-      lastQueuesRevision = current.revision;
-      return;
-    }
-    if (current.revision === lastQueuesRevision) return;
-    lastQueuesRevision = current.revision;
+  // Every attachment write, download hydration, recovery, backup restore, and
+  // seed invalidates both `explorer` and `sync-queues`, whereas thumbnail-only
+  // writes bump `explorer` + `document-session` without `sync-queues` and empty
+  // sync status ticks bump `runtime` + `sync-queues` + `system-monitor` without
+  // `explorer`. Observing only paired invalidations avoids self-triggered scans,
+  // sync-tick churn, and unnecessary `getSliceSnapshot` reads.
+  const unsubChanges = subscribeEngineDocumentListChanges(engineClient, () => {
     unheldKeys.clear();
     scheduler.scheduleDrain();
   });
@@ -315,7 +313,7 @@ export function bindEngineThumbnails(
   return () => {
     disposed = true;
     scheduler.clearAll();
-    unsubQueues();
+    unsubChanges();
     unbindBackend();
   };
 }
