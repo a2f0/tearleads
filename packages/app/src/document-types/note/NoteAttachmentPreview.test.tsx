@@ -1,9 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import type { DocumentAttachment } from "@tearleads/client-sdk";
 import { RoutedPaneOverlayHostProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
-import { createRef } from "react";
-import { NoteEditorFields } from "./NoteEditorFields";
+import {
+  buildNoteEditorFields,
+  renderNoteEditorFields,
+  SAMPLE_IMAGE_ATTACHMENT,
+  SAMPLE_PDF_ATTACHMENT,
+} from "./noteEditorFields.testUtils";
 
 // The preview is opened from a tile inside NoteEditorFields, so it is exercised
 // through that harness (rather than mounted alone) to cover the tile → overlay →
@@ -23,63 +26,11 @@ afterEach(() => {
   document.documentElement.removeAttribute("data-navigation-mode");
 });
 
-function noop() {
-  return undefined;
-}
-
-type NoteEditorFieldsProps = Parameters<typeof NoteEditorFields>[0];
-
-function buildNoteEditorFields(overrides: Partial<NoteEditorFieldsProps> = {}) {
-  const props: NoteEditorFieldsProps = {
-    attachments: [],
-    attachmentStatusBySlotId: {},
-    attachmentStorageKeyBySlotId: {},
-    canAttach: true,
-    dragActive: false,
-    fileInputId: "note-file-input",
-    fileInputRef: createRef<HTMLInputElement>(),
-    handleDownloadAttachment: noop,
-    handleDragEnter: noop,
-    handleDragLeave: noop,
-    handleDragOver: noop,
-    handleDrop: noop,
-    handleRemoveAttachment: noop,
-    handleSelectedFiles: noop,
-    imageUrlBySlotId: {},
-    ready: true,
-    readOnly: false,
-    setText: noop,
-    syncing: false,
-    text: "",
-    ...overrides,
-  };
-
-  return <NoteEditorFields {...props} />;
-}
-
-function renderNoteEditorFields(
-  overrides: Partial<NoteEditorFieldsProps> = {},
-) {
-  return render(buildNoteEditorFields(overrides));
-}
-
-const attachment: DocumentAttachment = {
-  contentSha256: "1".repeat(64),
-  byteLength: 1024,
-  mimeType: "image/png",
-  name: "diagram.png",
-  slotId: "slot-1",
-};
+const attachment = SAMPLE_IMAGE_ATTACHMENT;
 
 // A type the full-screen image viewer cannot draw, so it exercises the panel
 // preview's own chrome rather than being routed away from it.
-const documentAttachment: DocumentAttachment = {
-  contentSha256: "1".repeat(64),
-  byteLength: 2048,
-  mimeType: "application/pdf",
-  name: "spec.pdf",
-  slotId: "slot-2",
-};
+const documentAttachment = SAMPLE_PDF_ATTACHMENT;
 
 test("opening an image tile reveals the full-screen viewer", () => {
   const view = renderNoteEditorFields({

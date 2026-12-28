@@ -1,61 +1,28 @@
 import { afterEach, expect, test } from "bun:test";
-import type { DocumentAttachment, DocumentStore } from "@tearleads/client-sdk";
+import type { DocumentStore } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
-import { createRef } from "react";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
-import { NoteEditorFields } from "./NoteEditorFields";
+import {
+  buildNoteEditorFields,
+  type NoteEditorFieldsProps,
+  noop,
+  SAMPLE_IMAGE_ATTACHMENT,
+  SAMPLE_PDF_ATTACHMENT,
+} from "./noteEditorFields.testUtils";
 
 afterEach(cleanup);
 
-function noop() {
-  return undefined;
-}
-
-type NoteEditorFieldsProps = Parameters<typeof NoteEditorFields>[0];
-
 function buildCompactNote(overrides: Partial<NoteEditorFieldsProps> = {}) {
-  const props: NoteEditorFieldsProps = {
-    attachments: [],
-    attachmentStatusBySlotId: {},
-    attachmentStorageKeyBySlotId: {},
-    canAttach: true,
+  return buildNoteEditorFields({
     compactLayout: true,
-    dragActive: false,
     fileInputId: "compact-note-file-input",
-    fileInputRef: createRef<HTMLInputElement>(),
-    handleDownloadAttachment: noop,
-    handleDragEnter: noop,
-    handleDragLeave: noop,
-    handleDragOver: noop,
-    handleDrop: noop,
-    handleRemoveAttachment: noop,
-    handleSelectedFiles: noop,
-    imageUrlBySlotId: {},
-    ready: true,
-    readOnly: false,
-    setText: noop,
-    syncing: false,
     text: "Field notes",
     ...overrides,
-  };
-  return <NoteEditorFields {...props} />;
+  });
 }
 
-const imageAttachment: DocumentAttachment = {
-  byteLength: 1024,
-  contentSha256: "1".repeat(64),
-  mimeType: "image/png",
-  name: "diagram.png",
-  slotId: "slot-1",
-};
-
-const pdfAttachment: DocumentAttachment = {
-  byteLength: 2048,
-  contentSha256: "2".repeat(64),
-  mimeType: "application/pdf",
-  name: "spec.pdf",
-  slotId: "slot-2",
-};
+const imageAttachment = SAMPLE_IMAGE_ATTACHMENT;
+const pdfAttachment = SAMPLE_PDF_ATTACHMENT;
 
 test("compact read-only note with no attachments omits the attachments tray", () => {
   const view = render(buildCompactNote({ readOnly: true }));
