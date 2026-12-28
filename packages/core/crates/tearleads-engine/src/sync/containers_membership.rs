@@ -7,11 +7,16 @@ use tearleads_client::repos::container_access::{
     RootAccessReconcileOutcome, normalize_effective_access_level,
     reconcile_root_membership_and_effective_access,
 };
+use tearleads_client::repos::container_reconcile::{
+    ContainerMetadataRevalidation, request_container_metadata_revalidation,
+};
 use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone, get_unsynced_container_move_source,
     has_unsynced_container_structural_intent,
 };
-use tearleads_client::repos::listed_places::{find_listed_place, is_listed_access_known};
+use tearleads_client::repos::listed_places::{
+    compare_listed_access, find_listed_place, find_signed_access, is_listed_access_known,
+};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
 
@@ -28,6 +33,9 @@ pub struct RootSweepReconcileOutcome {
     pub access: RootAccessReconcileOutcome,
     /// `true` when restored effective access woke at least one refused folder move.
     pub woken_folder_moves: bool,
+    /// Verified containers dropped from root membership whose signed heads must
+    /// be re-read (`(container_id, metadata_document_id)`).
+    pub metadata_sync_container_ids: Vec<(String, String)>,
 }
 
 /// Closed execution mode for one container parent lane in `step_container_parent_lanes_batch`.
@@ -346,12 +354,77 @@ impl RootMembershipSweep {
                 revalidation_revision,
                 now_iso,
             )?;
+            let metadata_sync_container_ids = self.owe_withdrawn_verified_access_reads(
+                tx,
+                &access.root_member_changed_ids,
+                paused_org_ids,
+                now_iso,
+            )?;
             let woken_folder_moves =
                 refused_moves::wake_for_restored_access(tx, &waiting, paused_org_ids, now_iso)?;
             Ok(Some(RootSweepReconcileOutcome {
                 access,
                 woken_folder_moves,
+                metadata_sync_container_ids,
             }))
         })
+    }
+
+    fn owe_withdrawn_verified_access_reads<S: StoragePort + ?Sized>(
+        &self,
+        tx: &mut S,
+        root_member_changed_ids: &[String],
+        paused_org_ids: &StringSet,
+        now_iso: &str,
+    ) -> Result<Vec<(String, String)>, RepoError> {
+        let mut owed = Vec::new();
+        for cid in root_member_changed_ids {
+            if self.observed_access_by_id.contains_key(cid.as_str())
+                || find_signed_access(tx, cid)?.is_none()
+            {
+                continue;
+            }
+            let Some(ctr) = get_container(tx, cid)? else {
+                continue;
+            };
+            if ctr.server_created_at.is_none() || paused_org_ids.contains(&ctr.organization_id) {
+                continue;
+            }
+            let Some(meta_id) = ctr.metadata_document_id.filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            let parent_id = if let Some(listed) = find_listed_place(tx, cid)? {
+                listed
+            } else if let Some(move_source) = get_unsynced_container_move_source(tx, cid)? {
+                move_source
+            } else {
+                ctr.parent_id
+            };
+            let implied_level = match parent_id.as_deref() {
+                Some(pid) => match get_container(tx, pid)? {
+                    Some(parent)
+                        if parent.server_created_at.is_some()
+                            && parent.organization_id == ctr.organization_id
+                            && !paused_org_ids.contains(&parent.organization_id) =>
+                    {
+                        normalize_effective_access_level(&parent.effective_access_level)
+                    }
+                    _ => "read",
+                },
+                None => "read",
+            };
+            let _ = compare_listed_access(tx, cid, implied_level)?;
+            request_container_metadata_revalidation(
+                tx,
+                &ContainerMetadataRevalidation {
+                    document_id: meta_id.clone(),
+                    advertised_update_count: 0,
+                    revision: format!("access-withdraw:{now_iso}"),
+                    requested_at: now_iso.to_owned(),
+                },
+            )?;
+            owed.push((cid.clone(), meta_id));
+        }
+        Ok(owed)
     }
 }

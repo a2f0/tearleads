@@ -3,6 +3,10 @@
 //! confirmed system folder is present.
 
 use tearleads_client::execution::HostEffect;
+use tearleads_client::repos::container_roles::{
+    is_container_identity_proven, list_container_role_claims,
+};
+use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::refuted_container_roles::{
     has_believed_refuted_roles, list_confirmed_system_folders_with_held_documents,
     list_parents_seeking_refuted_roles,
@@ -13,6 +17,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::slice_dirty::DOCUMENT_ACCESS_SLICES;
+use crate::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::IntentReplayWaitState;
 use crate::sync_step_lanes::live_sync_invalidation_effect;
@@ -38,6 +43,57 @@ pub(crate) fn release_held_for_folder<H: EngineHostCallbacks>(
 }
 
 impl WasmSyncRuntime {
+    /// Remembers the folders with an unproven role, so that settling one of them
+    /// later continues what waited for it. Called after each stored page, and at
+    /// the start for what the last session left open.
+    pub(crate) fn note_claimed_roles<H: EngineHostCallbacks>(&mut self, host: &H) {
+        let mut storage = HostStoragePort::new(host);
+        let claims = list_container_role_claims(&mut storage).unwrap_or_default();
+        self.claimed_role_ids
+            .extend(claims.into_iter().map(|(container_id, _)| container_id));
+    }
+
+    pub(crate) fn release_work_for_synced_folder<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        storage: &mut HostStoragePort<'_, H>,
+        folder: &ContainerRecord,
+        role_settled: bool,
+        was_claim_settled: bool,
+        now_iso: &str,
+    ) -> bool {
+        let is_proven_owner = role_settled
+            && (folder.server_created_at.is_none()
+                || is_container_identity_proven(storage, folder).unwrap_or(false));
+        let Some(parent_id) = folder
+            .parent_id
+            .as_deref()
+            .filter(|_| was_claim_settled || (is_proven_owner && folder.system_slot.is_some()))
+        else {
+            return false;
+        };
+        let is_released = reconcile_slot_taken_intents_for_parent(storage, parent_id, now_iso);
+        let is_any_document_released = if is_proven_owner {
+            folder.system_slot.as_deref().is_some_and(|slot| {
+                release_held_for_folder(
+                    host,
+                    storage,
+                    &folder.id,
+                    &folder.organization_id,
+                    slot,
+                    now_iso,
+                )
+            })
+        } else {
+            false
+        };
+        if is_released || is_any_document_released || self.has_runnable_intent(host) {
+            self.intent_replay_wait = IntentReplayWaitState::Idle;
+            self.engine.request_local_intents_replay();
+        }
+        is_any_document_released
+    }
+
     /// Releases held documents once any confirmed system folder matches a
     /// refuted role (even if confirmed outside metadata sync or across restarts).
     pub(crate) fn release_held_documents_for_confirmed_folders<H: EngineHostCallbacks>(

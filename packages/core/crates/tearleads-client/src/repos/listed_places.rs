@@ -189,8 +189,9 @@ fn read_signed_access_row<S: StoragePort + ?Sized>(
 /// Records the caller's cryptographically verified `effective_access_level`
 /// (`read`, `write`, `admin`) and optional direct grant state on an existing
 /// `container_signed_places` row, settling any matching `listed_access_level`
-/// discrepancy. Passing [`SignedDirectAccess::Unknown`] preserves any
-/// previously recorded `direct_access_level`.
+/// discrepancy. Passing [`SignedDirectAccess::Unknown`] clears
+/// `direct_access_level` to `NULL` so ancestor downgrades are handled
+/// conservatively.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -310,6 +311,44 @@ pub fn is_listed_access_known<S: StoragePort + ?Sized>(
     };
     let listed = normalize_effective_access_level(listed_access_level);
     Ok(prev_listed.map_or(signed == listed, |prev| prev == listed))
+}
+
+/// Lists synced containers with an unsettled `listed_access_level` discrepancy
+/// and a non-empty `metadata_document_id`, filtered by `parent_id` (`Some(pid)`
+/// for direct children, `None` for every matching container) and optional
+/// `organization_id`, as `(container_id, metadata_document_id, organization_id)`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_containers_with_listed_access<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    parent_id: Option<&str>,
+    organization_id: Option<&str>,
+) -> Result<Vec<(String, String, String)>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT c.id, c.metadata_document_id, c.organization_id
+           FROM "container_signed_places" s
+           INNER JOIN "containers" c ON c.id = s.id
+           WHERE s.listed_access_level IS NOT NULL
+             AND c.server_created_at IS NOT NULL
+             AND c.metadata_document_id IS NOT NULL
+             AND c.metadata_document_id <> ''
+             AND (?1 IS NULL OR c.parent_id = ?1)
+             AND (?2 IS NULL OR c.organization_id = ?2)
+           ORDER BY c.id ASC"#,
+        vec![opt_text_bind(parent_id), opt_text_bind(organization_id)],
+    )?;
+    res.rows
+        .iter()
+        .map(|row| {
+            Ok((
+                req_text(row, "containers", "id")?,
+                req_text(row, "containers", "metadata_document_id")?,
+                req_text(row, "containers", "organization_id")?,
+            ))
+        })
+        .collect()
 }
 
 /// Lists every verified signed place and access entry keyed by container ID.

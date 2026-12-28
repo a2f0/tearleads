@@ -22,7 +22,7 @@ use crate::sync::containers_types::ContainerParentIdItemWire;
 use crate::sync::listing_reads::settle_listed_document_read;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 
-fn signed_path_bundle(
+pub(super) fn signed_path_bundle(
     container_id: &str,
     parent_id: Option<&str>,
     user_grants: &[(&str, &str)],
@@ -74,7 +74,7 @@ fn signed_path_bundle(
     })
 }
 
-fn group_policy(group_id: &str, members: &[&str]) -> StringMap<GroupPrincipalPolicyRef> {
+pub(super) fn group_policy(group_id: &str, members: &[&str]) -> StringMap<GroupPrincipalPolicyRef> {
     let mut map = StringMap::new();
     let _ = map.insert(
         group_id.to_owned(),

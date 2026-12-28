@@ -4,18 +4,27 @@
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_roles::{
-    ClaimedContainerRole, find_container_role_claim, is_container_identity_proven,
-    list_claimed_child_roles, list_container_role_claims,
+    ClaimedContainerRole, find_container_role_claim, list_claimed_child_roles,
 };
 use tearleads_client::repos::containers::{get_container, list_all_containers};
+use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::listed_places::{
+    find_listed_access, list_containers_with_listed_access,
+};
+use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::{SyncEngineLifecycle, claimed_roles_failure_key};
 
+use crate::cmd_errors::{repo_err, sync_err};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
-use crate::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent;
+use crate::session_state::SyncHostDeps;
+use crate::sync_intent_reconcile::{
+    collect_widened_org_parents_for_deleted_creates, reconcile_slot_taken_intents_for_parent,
+};
 use crate::sync_intent_select::{SelectedIntent, select_next_eligible_intent};
-use crate::sync_refuted_roles::release_held_for_folder;
 use crate::sync_root_membership::{ParentLaneAdmittedEntry, ParentLaneSlotKind};
 use crate::sync_root_refresh::{RootListingRefreshEvent, RootListingRefreshState};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -56,29 +65,15 @@ impl WasmSyncRuntime {
             self.engine.request_document_lane_crawl(cid.clone());
             if let Ok(Some(ctr)) = get_container(&mut storage, cid)
                 && let Some(meta_id) = ctr.metadata_document_id
-                && tearleads_client::repos::documents::get_document(
-                    &mut storage,
-                    tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
-                    cid,
-                )
-                .ok()
-                .flatten()
-                .is_none_or(|d| d.snapshot_end_version.is_empty())
+                && get_document(&mut storage, CONTAINER_METADATA_APP_KIND, cid)
+                    .ok()
+                    .flatten()
+                    .is_none_or(|d| d.snapshot_end_version.is_empty())
             {
                 self.engine
                     .request_metadata_document_sync(cid.clone(), meta_id);
             }
         }
-    }
-
-    /// Remembers the folders with an unproven role, so that settling one of them
-    /// later continues what waited for it. Called after each stored page, and at
-    /// the start for what the last session left open.
-    pub(crate) fn note_claimed_roles<H: EngineHostCallbacks>(&mut self, host: &H) {
-        let mut storage = HostStoragePort::new(host);
-        let claims = list_container_role_claims(&mut storage).unwrap_or_default();
-        self.claimed_role_ids
-            .extend(claims.into_iter().map(|(container_id, _)| container_id));
     }
 
     pub(crate) fn on_parent_lane_completed<H: EngineHostCallbacks>(
@@ -143,12 +138,11 @@ impl WasmSyncRuntime {
                 if reconcile_slot_taken_intents_for_parent(&mut storage, pid, &now_iso) {
                     wake_intents = true;
                 }
-                widened_parents =
-                    crate::sync_intent_reconcile::collect_widened_org_parents_for_deleted_creates(
-                        &mut storage,
-                        pid,
-                        &mut self.pending_deleted_create_widening,
-                    );
+                widened_parents = collect_widened_org_parents_for_deleted_creates(
+                    &mut storage,
+                    pid,
+                    &mut self.pending_deleted_create_widening,
+                );
             }
         }
         for cid in widened_parents {
@@ -167,20 +161,32 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Lists the roots of the organization that the running refresh is about.
-    fn list_refreshed_roots<H: EngineHostCallbacks>(&self, host: &H) -> StringSet {
-        let org_filter = self.root_listing_refresh.organization_filter();
+    /// Lists the roots of `org_filter` (or all unblocked orgs when `None`).
+    fn list_org_roots<H: EngineHostCallbacks>(
+        &self,
+        host: &H,
+        org_filter: Option<&str>,
+    ) -> Result<StringSet, RepoError> {
         let mut storage = HostStoragePort::new(host);
-        let containers = list_all_containers(&mut storage).unwrap_or_default();
-        let roots = containers.into_iter().filter(|ctr| {
-            ctr.parent_id.is_none()
-                && ctr.server_created_at.is_some()
-                && !self
-                    .engine
-                    .is_organization_sync_blocked(&ctr.organization_id)
-                && org_filter.is_none_or(|org| ctr.organization_id == org)
-        });
-        tearleads_core::canonical::StringSet::from_iter(roots.map(|ctr| ctr.id))
+        let containers = list_all_containers(&mut storage)?;
+        Ok(StringSet::from_iter(
+            containers
+                .into_iter()
+                .filter(|ctr| {
+                    ctr.parent_id.is_none()
+                        && ctr.server_created_at.is_some()
+                        && !self
+                            .engine
+                            .is_organization_sync_blocked(&ctr.organization_id)
+                        && org_filter.is_none_or(|org| ctr.organization_id == org)
+                })
+                .map(|ctr| ctr.id),
+        ))
+    }
+
+    fn list_refreshed_roots<H: EngineHostCallbacks>(&self, host: &H) -> StringSet {
+        self.list_org_roots(host, self.root_listing_refresh.organization_filter())
+            .unwrap_or_default()
     }
 
     /// Asks for the name of each folder under `parent_id`, or among `root_ids`,
@@ -219,6 +225,16 @@ impl WasmSyncRuntime {
             );
             ids.insert(claim.container_id);
         }
+        let org_filter = self.root_listing_refresh.organization_filter();
+        for (cid, meta_id, org_id) in
+            list_containers_with_listed_access(&mut storage, parent_id, org_filter)?
+        {
+            if !self.engine.is_organization_sync_blocked(&org_id) {
+                self.engine
+                    .request_metadata_document_sync(cid.clone(), meta_id);
+                ids.insert(cid);
+            }
+        }
         Ok(ids)
     }
 
@@ -235,38 +251,49 @@ impl WasmSyncRuntime {
         for container_id in abandoned {
             let mut storage = HostStoragePort::new(host);
             let claim = find_container_role_claim(&mut storage, &container_id);
+            let access = find_listed_access(&mut storage, &container_id);
             self.transition_root_refresh(RootListingRefreshEvent::RoleChecked {
                 container_id,
-                is_settled: matches!(claim, Ok(None)),
+                is_settled: matches!(claim, Ok(None)) && matches!(access, Ok(None)),
                 confirmed_at: format_epoch_ms_iso(now_ms),
             });
         }
     }
 
-    /// Continues what waited for a folder's role once a sync of its name ended
-    /// or cannot run: a root listing, and a local copy of the same system folder.
+    /// Continues what waited for a folder's role or listed access once a sync of
+    /// its name ended or cannot run.
     pub(crate) fn on_container_name_synced<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         container_id: &str,
         document_id: &str,
+        sync_succeeded: bool,
         now_ms: u64,
     ) -> bool {
         let now_iso = format_epoch_ms_iso(now_ms);
         let mut storage = HostStoragePort::new(host);
-        let is_settled = matches!(
+        let role_settled = matches!(
             find_container_role_claim(&mut storage, container_id),
             Ok(None)
         );
-        let was_claim_settled = is_settled && self.claimed_role_ids.remove(container_id);
+        let has_listed_access = !matches!(find_listed_access(&mut storage, container_id), Ok(None));
+        let access_requeued = sync_succeeded
+            && has_listed_access
+            && self
+                .engine
+                .scheduler()
+                .will_read_container_name(container_id);
+        let is_settled =
+            role_settled && (!has_listed_access || (sync_succeeded && !access_requeued));
+        let was_claim_settled = role_settled && self.claimed_role_ids.remove(container_id);
         let folder = get_container(&mut storage, container_id).ok().flatten();
         let next_name = folder
             .as_ref()
             .and_then(|folder| folder.metadata_document_id.clone())
             .filter(|id| id != document_id);
-        // The folder has another name document by now, and reading that one is
-        // what tells whether the role can be proven.
-        if is_settled || next_name.is_none() {
+        // The folder has another name document or a queued re-read by now, and
+        // reading that one is what settles its role or listed access.
+        if is_settled || (next_name.is_none() && !access_requeued) {
             self.transition_root_refresh(RootListingRefreshEvent::RoleChecked {
                 container_id: container_id.to_owned(),
                 is_settled,
@@ -280,39 +307,17 @@ impl WasmSyncRuntime {
         let Some(folder) = folder else {
             return false;
         };
-        let is_proven_owner = is_settled
-            && (folder.server_created_at.is_none()
-                || is_container_identity_proven(&mut storage, &folder).unwrap_or(false));
-        let Some(parent_id) = folder
-            .parent_id
-            .filter(|_| was_claim_settled || (is_proven_owner && folder.system_slot.is_some()))
-        else {
-            return false;
-        };
-        let is_released =
-            reconcile_slot_taken_intents_for_parent(&mut storage, &parent_id, &now_iso);
-        let is_any_document_released = if is_proven_owner {
-            folder.system_slot.as_deref().is_some_and(|slot| {
-                release_held_for_folder(
-                    host,
-                    &mut storage,
-                    container_id,
-                    &folder.organization_id,
-                    slot,
-                    &now_iso,
-                )
-            })
-        } else {
-            false
-        };
-        if is_released || is_any_document_released || self.has_runnable_intent(host) {
-            self.intent_replay_wait = IntentReplayWaitState::Idle;
-            self.engine.request_local_intents_replay();
-        }
-        is_any_document_released
+        self.release_work_for_synced_folder(
+            host,
+            &mut storage,
+            &folder,
+            role_settled,
+            was_claim_settled,
+            &now_iso,
+        )
     }
 
-    fn has_runnable_intent<H: EngineHostCallbacks>(&self, host: &H) -> bool {
+    pub(crate) fn has_runnable_intent<H: EngineHostCallbacks>(&self, host: &H) -> bool {
         matches!(
             select_next_eligible_intent(self, host),
             Ok(SelectedIntent::Run(_) | SelectedIntent::RunAgain { .. })
@@ -334,7 +339,7 @@ impl WasmSyncRuntime {
         &mut self,
         lane: &ParentLaneAdmittedEntry,
         now_ms: u64,
-        err: &tearleads_engine::sync::SyncError,
+        err: &SyncError,
     ) {
         let ParentLaneSlotKind::Admitted {
             admitted_key,
@@ -350,7 +355,7 @@ impl WasmSyncRuntime {
         if let Some(crawl_id) = *root_crawl_id {
             self.engine.realtime_mut().record_reconnect_crawl_finished(
                 crawl_id,
-                tearleads_client::subsystems::containers::ReconnectRefreshOutcome::Retry,
+                ReconnectRefreshOutcome::Retry,
                 false,
                 now_ms,
             );
@@ -375,7 +380,7 @@ impl WasmSyncRuntime {
         &mut self,
         lanes: &[ParentLaneAdmittedEntry],
         now_ms: u64,
-        err: &tearleads_engine::sync::SyncError,
+        err: &SyncError,
     ) {
         for lane in lanes {
             self.fail_single_parent_lane(lane, now_ms, err);
@@ -385,7 +390,7 @@ impl WasmSyncRuntime {
     pub(crate) fn refresh_root_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        sync_deps: &mut crate::session_state::SyncHostDeps<'_>,
+        sync_deps: &mut SyncHostDeps<'_>,
         confirm_root_child_listing: bool,
         include_active_root_child_lane: bool,
         organization_id: Option<&str>,
@@ -397,9 +402,7 @@ impl WasmSyncRuntime {
                 "syncRefreshRootLane cannot run after logout".to_owned(),
             ));
         }
-        self.engine
-            .ensure_active()
-            .map_err(crate::cmd_errors::sync_err)?;
+        self.engine.ensure_active().map_err(sync_err)?;
         if self.engine.session().is_none() {
             return Err((
                 "sync_not_authenticated",
@@ -433,26 +436,17 @@ impl WasmSyncRuntime {
                 organization_id.map(str::to_owned),
             ),
         };
-        let mut known_root_ids = StringSet::new();
-        if effective_confirm || effective_include {
-            let mut storage = HostStoragePort::new(host);
-            let containers =
-                list_all_containers(&mut storage).map_err(crate::cmd_errors::repo_err)?;
-            for ctr in containers {
-                if ctr.parent_id.is_none()
-                    && ctr.server_created_at.is_some()
-                    && !self
-                        .engine
-                        .is_organization_sync_blocked(&ctr.organization_id)
-                    && effective_org
-                        .as_deref()
-                        .is_none_or(|org| ctr.organization_id == org)
-                {
-                    known_root_ids.insert(ctr.id.clone());
-                    self.engine.request_container_crawl(Some(ctr.id));
-                }
+        let known_root_ids = if effective_confirm || effective_include {
+            let roots = self
+                .list_org_roots(host, effective_org.as_deref())
+                .map_err(repo_err)?;
+            for id in &roots {
+                self.engine.request_container_crawl(Some(id.clone()));
             }
-        }
+            roots
+        } else {
+            StringSet::new()
+        };
         self.root_refresh_epoch = self.root_refresh_epoch.saturating_add(1);
         self.transition_root_refresh(RootListingRefreshEvent::BeginRefresh {
             refresh_epoch: self.root_refresh_epoch,
