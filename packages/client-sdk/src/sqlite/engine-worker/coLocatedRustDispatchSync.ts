@@ -1,9 +1,39 @@
+import type { CoreAsyncTransport, CoreWasmTransport } from "@tearleads/core";
 import type {
-  AsyncEngineHost,
+  EngineDomainMethods,
+  EngineSliceId,
+  EngineSliceMethods,
+  EngineSliceParamsMap,
+  EngineSliceSnapshot,
+  EngineWasmSyncMethods,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
-import { dropSignedOutWork } from "./coLocatedRustSyncDispatch";
+import {
+  dropSignedOutWork,
+  type SyncOrAsyncMethods,
+} from "./coLocatedRustAsyncSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
+
+interface DispatchEngineSliceMethods {
+  listSliceRevisions():
+    | ReturnType<EngineSliceMethods["listSliceRevisions"]>
+    | Promise<ReturnType<EngineSliceMethods["listSliceRevisions"]>>;
+  getSliceSnapshot<K extends EngineSliceId>(
+    slice: K,
+    params?: EngineSliceParamsMap[K],
+  ): EngineSliceSnapshot<K> | Promise<EngineSliceSnapshot<K>>;
+}
+
+/**
+ * Engine host accepted by the canonical async command dispatchers.
+ * Satisfied directly by both synchronous `DirectEngineHost` instances and
+ * `AsyncEngineHost` instances with zero runtime wrapper allocation.
+ */
+export type DispatchEngineHost = SyncOrAsyncMethods<EngineDomainMethods> &
+  DispatchEngineSliceMethods &
+  SyncOrAsyncMethods<EngineWasmSyncMethods> & {
+    protoTransport?(): CoreWasmTransport | CoreAsyncTransport;
+  };
 
 /**
  * What a command dispatcher asks of the sync effect runner. The runner is in
@@ -19,10 +49,15 @@ export interface EngineDispatchSync {
   dropSignedOutWork(): void;
 }
 
-/** `editFolderThenKickSync` for a host that answers later. */
+/**
+ * Edits a folder's name, icon, or primary document, and then steps sync. A
+ * refused edit steps it too: if the stored name does not open, the engine has
+ * asked for the sync that repairs it. A step reports its own errors, so the
+ * error of the edit is the one that is thrown.
+ */
 export async function editFolderThenKickAfterWrite<T>(
   kickAfterWrite: EngineDispatchSync["kickAfterWrite"],
-  edit: () => Promise<T>,
+  edit: () => Promise<T> | T,
 ): Promise<T> {
   try {
     return await edit();
@@ -43,7 +78,7 @@ export interface NativeSyncDispatchHooks {
 }
 
 async function runKickAfterWrite(
-  engine: AsyncEngineHost,
+  engine: Pick<DispatchEngineHost, "syncStep">,
   isActive: () => boolean,
   onStatus: (status: EngineWasmSyncStatus) => void,
   onError: (error: unknown) => void,
@@ -66,7 +101,7 @@ async function runKickAfterWrite(
 
 /** {@link EngineDispatchSync} over a runner in this thread. */
 export function createRunnerDispatchSync(
-  engine: AsyncEngineHost,
+  engine: Pick<DispatchEngineHost, "syncStep">,
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
   isClosed?: () => boolean,
   nativeSync?: NativeSyncDispatchHooks,

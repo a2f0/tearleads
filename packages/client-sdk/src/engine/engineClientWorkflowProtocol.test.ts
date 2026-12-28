@@ -3,8 +3,9 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
+import { dispatchAsyncWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustAsyncWorkflowDispatch";
+import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
 import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
-import { dispatchWorkflowEngineCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowDispatch";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
@@ -453,8 +454,8 @@ describe("EngineClient workflow read-only classification and worker protocol val
   });
 
   test.if(isNativeLibraryAvailable())(
-    "wires coLocatedRustEngineWorkflowDispatch applyStatus directly into CoLocatedRustSyncEffectRunner",
-    () => {
+    "wires coLocatedRustAsyncWorkflowDispatch applyStatus directly into CoLocatedRustSyncEffectRunner",
+    async () => {
       const engine = openNativeMemoryEngine();
       const observedStatuses: unknown[] = [];
       const runner = new CoLocatedRustSyncEffectRunner(
@@ -478,13 +479,13 @@ describe("EngineClient workflow read-only classification and worker protocol val
           token: "tok-1",
           userId: "u-1",
         });
-        const res = dispatchWorkflowEngineCommand(
+        const res = await dispatchAsyncWorkflowCommand(
           engine,
           {
             input: { isRoot: false, operation: "listJobs" },
             method: "remoteRootAdmin",
           },
-          runner,
+          createRunnerDispatchSync(engine, runner),
         );
         expect(res.kind).toBe("syncStatus");
         expect(observedStatuses.length).toBe(1);

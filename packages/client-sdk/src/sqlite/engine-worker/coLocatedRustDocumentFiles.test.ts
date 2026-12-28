@@ -1,7 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { EngineCheckedDocumentFile } from "@tearleads/core/engine-wasm";
+import type {
+  AsyncEngineHost,
+  EngineCheckedDocumentFile,
+} from "@tearleads/core/engine-wasm";
 import { ENGINE_READ_ONLY_METHODS } from "../../engine/engineReadOnlyMethods";
-import { dispatchExtraEngineCommand } from "./coLocatedRustEngineExtraDispatch";
+import { dispatchAsyncRustEngineCommand } from "./coLocatedRustAsyncDispatch";
 import { isCoLocatedRustEngineRequest } from "./coLocatedRustEngineProtocol";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
@@ -25,19 +28,17 @@ describe("a check of the files of a document", () => {
     expect(accepts({ files: [{ slotId: "slot" }] })).toBe(false);
   });
 
-  test("asks the engine and changes nothing", () => {
+  test("asks the engine and changes nothing", async () => {
     const held: EngineCheckedDocumentFile = {
       slotId: "slot",
       state: "held",
       storageKey: "blob-1",
     };
-    const checkDocumentFiles = mock((..._asked: ReadonlyArray<unknown>) => [
-      held,
-    ]);
-    const payload = dispatchExtraEngineCommand(
-      { checkDocumentFiles } as unknown as Parameters<
-        typeof dispatchExtraEngineCommand
-      >[0],
+    const checkDocumentFiles = mock(
+      async (..._asked: ReadonlyArray<unknown>) => [held],
+    );
+    const payload = await dispatchAsyncRustEngineCommand(
+      { checkDocumentFiles } as unknown as AsyncEngineHost,
       command,
       {
         isSyncActive: () => true,

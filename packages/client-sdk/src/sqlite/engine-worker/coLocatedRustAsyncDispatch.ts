@@ -1,7 +1,4 @@
-import {
-  type AsyncEngineHost,
-  dispatchAsyncEngineSliceSnapshot,
-} from "@tearleads/core/engine-wasm";
+import { dispatchAsyncEngineSliceSnapshot } from "@tearleads/core/engine-wasm";
 import { dispatchAsyncQueryOrSyncCommand } from "./coLocatedRustAsyncQueryDispatch";
 import {
   type AsyncSessionBackfillCommand,
@@ -15,6 +12,7 @@ import { dispatchAsyncWorkflowCommand } from "./coLocatedRustAsyncWorkflowDispat
 import type { CoLocatedRustEngineCommand as EngineClientCommand } from "./coLocatedRustCommandTypes";
 import {
   createRunnerDispatchSync,
+  type DispatchEngineHost,
   type EngineDispatchSync,
   type NativeSyncDispatchHooks,
 } from "./coLocatedRustDispatchSync";
@@ -52,7 +50,7 @@ type ExtraRemoteCommand = Exclude<
 >;
 
 async function dispatchCoreCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: CoreRemoteCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
@@ -158,7 +156,7 @@ type OrgSliceExtraCommand = Exclude<
 >;
 
 async function dispatchContainerDocExtra(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: ContainerDocExtraCommand,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
@@ -207,7 +205,7 @@ async function dispatchContainerDocExtra(
 }
 
 async function dispatchOrgSliceExtra(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: OrgSliceExtraCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
@@ -282,7 +280,13 @@ async function dispatchOrgSliceExtra(
     case "getSliceSnapshot":
       return {
         kind: "sliceSnapshot",
-        snapshot: await dispatchAsyncEngineSliceSnapshot(engine, command),
+        snapshot: await dispatchAsyncEngineSliceSnapshot(
+          {
+            getSliceSnapshot: async (slice, params) =>
+              engine.getSliceSnapshot(slice, params),
+          },
+          command,
+        ),
       };
     default: {
       const exhaustive: never = command;
@@ -294,7 +298,7 @@ async function dispatchOrgSliceExtra(
 }
 
 function dispatchExtraCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: ExtraRemoteCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
@@ -369,8 +373,8 @@ export type ForwardedEngineCommand = Exclude<
  * Runs one command that is not sync control over an async engine host,
  * leaving the sync side effects to `sync`.
  */
-export function dispatchAsyncForwardedEngineCommand(
-  engine: AsyncEngineHost,
+export async function dispatchAsyncForwardedEngineCommand(
+  engine: DispatchEngineHost,
   command: ForwardedEngineCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
@@ -413,8 +417,8 @@ export function isSyncControlCommand(
   }
 }
 
-export function dispatchAsyncRustEngineCommand(
-  engine: AsyncEngineHost,
+export async function dispatchAsyncRustEngineCommand(
+  engine: DispatchEngineHost,
   command: EngineClientCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
   isClosed?: () => boolean,

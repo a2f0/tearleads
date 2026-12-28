@@ -3,12 +3,12 @@ import {
   type EngineWasmWorkerSyncMethods,
   readRpcResponseSyncStatus,
 } from "@tearleads/core/engine-wasm";
+import { dropSignedOutWork } from "./coLocatedRustAsyncSyncDispatch";
 import {
   type CoLocatedRustRawRpcRule,
   coLocatedRustRawRpcRule,
   readCanonicalRpcRequestMethod,
 } from "./coLocatedRustRawRpcPolicy";
-import { dropSignedOutWork } from "./coLocatedRustSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 import {
   type CoLocatedRustRawProtoRequest,

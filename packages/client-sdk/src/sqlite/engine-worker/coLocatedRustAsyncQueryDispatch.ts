@@ -1,5 +1,7 @@
-import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
-import type { EngineDispatchSync } from "./coLocatedRustDispatchSync";
+import type {
+  DispatchEngineHost,
+  EngineDispatchSync,
+} from "./coLocatedRustDispatchSync";
 import { dispatchAsyncMutationEngineShared } from "./coLocatedRustEngineMutationDispatch";
 import type { CoLocatedRustEngineMutationCommand } from "./coLocatedRustEngineMutationProtocol";
 import { isMutationEngineCommand } from "./coLocatedRustEngineMutationValidators";
@@ -8,7 +10,7 @@ import { dispatchAsyncQueryOrSyncExtraShared } from "./coLocatedRustEngineQueryD
 import type { CoLocatedRustEngineQueryCommand } from "./coLocatedRustEngineQueryProtocol";
 
 export function dispatchAsyncQueryOrSyncCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: CoLocatedRustEngineQueryCommand | CoLocatedRustEngineMutationCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
