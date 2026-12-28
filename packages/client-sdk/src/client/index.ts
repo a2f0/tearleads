@@ -129,7 +129,13 @@ export type {
   OpenDocumentInput,
   PersistedDocumentListener,
 } from "./documents";
-export type { FileSaver, SaveFileRequest } from "./host/fileSaver";
+export {
+  type FileSaver,
+  type SaveFileRequest,
+  type SaveFileStreamOutcome,
+  type SaveFileStreamRequest,
+  saveFileStreamToSaver,
+} from "./host/fileSaver";
 export type { IdentitySnapshot } from "./identity";
 export {
   createIdentityKeyPackage,

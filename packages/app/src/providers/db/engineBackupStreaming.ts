@@ -43,7 +43,7 @@ function normalizePassword(password: string | undefined): string | undefined {
   return password && password.length > 0 ? password : undefined;
 }
 
-async function abortBackupSessionBestEffort(
+export async function abortBackupSessionBestEffort(
   client: EngineClient,
   sessionId: string,
 ): Promise<void> {
@@ -54,17 +54,25 @@ async function abortBackupSessionBestEffort(
   }
 }
 
-async function readAllBackupExportChunks(input: {
+function toArrayBufferBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (bytes.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+}
+
+export async function* iterateBackupExportChunks(input: {
   readonly chunkCount: number;
   readonly client: EngineClient;
   readonly encrypted: boolean;
   readonly onProgress?: ((progress: BackupProgress) => void) | undefined;
   readonly sessionId: string;
   readonly totalBytes: number;
-}): Promise<BlobBytes> {
+}): AsyncGenerator<Uint8Array<ArrayBuffer>> {
   const { chunkCount, client, encrypted, onProgress, sessionId, totalBytes } =
     input;
-  const bytes: BlobBytes = new Uint8Array(totalBytes);
   let offset = 0;
   for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex += 1) {
     const readPayload = await client.dispatch({
@@ -83,18 +91,18 @@ async function readAllBackupExportChunks(input: {
         `Unexpected Rust engine backup export chunk metadata (expected session ${sessionId} chunk ${chunkIndex}, received session ${chunk.sessionId} chunk ${chunk.chunkIndex}).`,
       );
     }
-    if (offset + chunk.bytes.byteLength > bytes.byteLength) {
+    if (offset + chunk.bytes.byteLength > totalBytes) {
       throw new Error(
         "Rust engine backup export chunk exceeded declared totalBytes.",
       );
     }
-    bytes.set(chunk.bytes, offset);
     offset += chunk.bytes.byteLength;
     onProgress?.({
       current: chunk.bytesRead,
       phase: encrypted ? "encrypting" : "database",
       total: Math.max(1, totalBytes),
     });
+    yield toArrayBufferBytes(chunk.bytes);
     if (chunk.done) break;
   }
   if (offset !== totalBytes) {
@@ -102,7 +110,47 @@ async function readAllBackupExportChunks(input: {
       `Incomplete Rust engine backup export stream: received ${offset} of ${totalBytes} bytes.`,
     );
   }
-  return bytes;
+}
+
+export async function beginBackupExportSession(
+  client: EngineClient,
+  input: EngineStreamingExportInput,
+) {
+  const password = normalizePassword(input.password);
+  const userAgent = input.userAgent ?? defaultUserAgent();
+  const commonOptions = {
+    chunkSizeBytes: ENGINE_BACKUP_STREAM_CHUNK_BYTES,
+    ...(input.databaseId ? { databaseId: input.databaseId } : {}),
+    includeBlobs: true,
+    signingFingerprint: input.signingFingerprint,
+    ...(userAgent ? { userAgent } : {}),
+  };
+
+  input.onProgress?.({ current: 0, phase: "preparing", total: 1 });
+
+  const beginPayload = await client.dispatch({
+    method: "beginBackupExport",
+    options: password
+      ? { ...commonOptions, password }
+      : { ...commonOptions, allowUnencrypted: true },
+  });
+  if (beginPayload.kind !== "backupExportStarted") {
+    throw new Error(
+      `Unexpected Rust engine beginBackupExport response kind: ${beginPayload.kind}`,
+    );
+  }
+  const begin = beginPayload.result;
+  return {
+    begin,
+    encrypted: password !== undefined,
+    summary: {
+      blobBytes: begin.blobBytes,
+      blobCount: begin.blobCount,
+      missingBlobCount: 0,
+      rowCount: begin.rowCount,
+      tableCount: begin.tableCount,
+    } satisfies BackupSummary,
+  };
 }
 
 async function appendAllBackupRestoreChunks(input: {
@@ -154,43 +202,29 @@ export async function exportLocalBackupViaEngineClient(
   client: EngineClient,
   input: EngineStreamingExportInput,
 ): Promise<EngineStreamingExportResult> {
-  const password = normalizePassword(input.password);
-  const userAgent = input.userAgent ?? defaultUserAgent();
-  const commonOptions = {
-    chunkSizeBytes: ENGINE_BACKUP_STREAM_CHUNK_BYTES,
-    ...(input.databaseId ? { databaseId: input.databaseId } : {}),
-    includeBlobs: true,
-    signingFingerprint: input.signingFingerprint,
-    ...(userAgent ? { userAgent } : {}),
-  };
-
-  input.onProgress?.({ current: 0, phase: "preparing", total: 1 });
-
   let sessionId: string | null = null;
   let completed = false;
   try {
-    const beginPayload = await client.dispatch({
-      method: "beginBackupExport",
-      options: password
-        ? { ...commonOptions, password }
-        : { ...commonOptions, allowUnencrypted: true },
-    });
-    if (beginPayload.kind !== "backupExportStarted") {
-      throw new Error(
-        `Unexpected Rust engine beginBackupExport response kind: ${beginPayload.kind}`,
-      );
-    }
-    const begin = beginPayload.result;
+    const { begin, encrypted, summary } = await beginBackupExportSession(
+      client,
+      input,
+    );
     sessionId = begin.sessionId;
 
-    const bytes = await readAllBackupExportChunks({
+    const bytes: BlobBytes = new Uint8Array(begin.totalBytes);
+    let offset = 0;
+    for await (const chunk of iterateBackupExportChunks({
       chunkCount: begin.chunkCount,
       client,
-      encrypted: password !== undefined,
+      encrypted,
       onProgress: input.onProgress,
       sessionId,
       totalBytes: begin.totalBytes,
-    });
+    })) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
     const finishPayload = await client.dispatch({
       method: "finishBackupExport",
       sessionId,
@@ -202,17 +236,7 @@ export async function exportLocalBackupViaEngineClient(
     }
     completed = true;
 
-    return {
-      bytes,
-      fileName: begin.fileName,
-      summary: {
-        blobBytes: begin.blobBytes,
-        blobCount: begin.blobCount,
-        missingBlobCount: 0,
-        rowCount: begin.rowCount,
-        tableCount: begin.tableCount,
-      },
-    };
+    return { bytes, fileName: begin.fileName, summary };
   } catch (error: unknown) {
     if (sessionId !== null && !completed) {
       await abortBackupSessionBestEffort(client, sessionId);

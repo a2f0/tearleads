@@ -34,6 +34,39 @@ export interface SaveFileRequest {
   readonly mimeType?: string | null | undefined;
 }
 
+/**
+ * A file the user asked to save whose bytes arrive as sequential chunks, so
+ * platforms can stream them to disk or a chunked sink without buffering a
+ * single contiguous `Uint8Array` of the full archive in JS heap memory.
+ */
+export interface SaveFileStreamRequest {
+  /** Suggested file name including its extension, e.g. `"tearleads-backup.tbu"`. */
+  readonly fileName: string;
+  /**
+   * MIME type. Platforms that need one fall back to `application/octet-stream`
+   * when it is absent.
+   */
+  readonly mimeType?: string | null | undefined;
+  /**
+   * Total byte length when known ahead of time (for example from a backup
+   * export session). Consumers may use it for progress or pre-sizing, and must
+   * still handle streams where it is omitted.
+   */
+  readonly totalBytes?: number | undefined;
+  /**
+   * Ordered chunks making up the file. Consumers iterate once; stopping early
+   * (for example when a user dismisses a save dialog) closes the async iterator
+   * so the producer can release staged resources.
+   */
+  readonly chunks: AsyncIterable<Uint8Array<ArrayBuffer>>;
+}
+
+/**
+ * Outcome of a streaming save call: `"saved"` once the platform took ownership
+ * of the bytes, or `"cancelled"` when the user dismissed a save/share sheet.
+ */
+export type SaveFileStreamOutcome = "saved" | "cancelled";
+
 export interface FileSaver {
   /**
    * Saves the file. Resolves once the platform has taken ownership of the bytes
@@ -43,4 +76,51 @@ export interface FileSaver {
    * Rejects only on a genuine failure to write or hand off the file.
    */
   saveFile(request: SaveFileRequest): Promise<void>;
+  /**
+   * Optional streaming save path for large files such as `.tbu` local backups.
+   * Platforms implementing it should acquire any user-gesture-gated destination
+   * (for example `showSaveFilePicker`) before reading the first chunk from
+   * `request.chunks`, so slow producers do not lose transient user activation
+   * and cancelling the dialog avoids unnecessary staging. Returns `"saved"` or
+   * `"cancelled"`; rejects only on a genuine failure.
+   */
+  saveFileStream?(
+    request: SaveFileStreamRequest,
+  ): Promise<SaveFileStreamOutcome>;
+}
+
+/**
+ * Hands a chunked file stream to `fileSaver`, using {@link FileSaver.saveFileStream}
+ * when the platform implements it and falling back to collecting the chunks
+ * into a single `Uint8Array` for {@link FileSaver.saveFile} otherwise.
+ */
+export async function saveFileStreamToSaver(
+  fileSaver: FileSaver,
+  request: SaveFileStreamRequest,
+): Promise<SaveFileStreamOutcome> {
+  if (typeof fileSaver.saveFileStream === "function") {
+    return fileSaver.saveFileStream(request);
+  }
+
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let totalLength = 0;
+  for await (const chunk of request.chunks) {
+    if (chunk.byteLength === 0) continue;
+    parts.push(chunk);
+    totalLength += chunk.byteLength;
+  }
+
+  const data = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const part of parts) {
+    data.set(part, offset);
+    offset += part.byteLength;
+  }
+
+  await fileSaver.saveFile({
+    data,
+    fileName: request.fileName,
+    mimeType: request.mimeType,
+  });
+  return "saved";
 }
