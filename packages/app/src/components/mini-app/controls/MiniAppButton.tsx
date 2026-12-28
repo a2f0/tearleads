@@ -173,7 +173,7 @@ export function MiniAppClipboardButton({
       {...props}
       aria-label={label}
       className={classNames(
-        "mini-app-icon-button",
+        "icon-button",
         copied && "mini-app-clipboard-button--copied",
         className,
       )}
@@ -201,9 +201,9 @@ export function MiniAppClipboardButton({
       title={copied ? CLIPBOARD_COPIED_TITLE : (title ?? label)}
     >
       {copied ? (
-        <CheckIcon aria-hidden size={16} />
+        <CheckIcon aria-hidden size={18} />
       ) : (
-        <ClipboardIcon aria-hidden size={16} />
+        <ClipboardIcon aria-hidden size={18} />
       )}
     </MiniAppButton>
   );

@@ -77,11 +77,6 @@
 }
 
 .mini-app-row-actions-button {
-  display: grid;
-  place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
   border: var(--border-width) solid transparent;
   border-radius: var(--app-radius-control);
   background: transparent;
@@ -108,19 +103,8 @@
 /* Right-align the button within a table actions cell (the standalone toolbar
    trigger has no cell wrapper and flows naturally). */
 .mini-app-row-actions-cell .mini-app-row-actions-button {
+  display: flex;
   margin-left: auto;
-}
-
-/* Touch: the button grows to the 44px target. The cell padding above follows it
-   through --mini-app-row-actions-inset, so it needs no routed override. */
-:root[data-navigation-mode="routed"] .mini-app-row-actions-button {
-  width: var(--control-height);
-  height: var(--control-height);
-}
-
-:root[data-navigation-mode="routed"] .mini-app-row-actions-button svg {
-  width: var(--control-icon-size);
-  height: var(--control-icon-size);
 }
 
 /*

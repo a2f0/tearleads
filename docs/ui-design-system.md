@@ -66,10 +66,10 @@ Three Apple HIG rules drive the values (see the comment block in
 which holds every routed-mode override):
 
 1. **44px minimum hit target.** `--control-height` resolves to `2.75rem` under
-   `data-navigation-mode="routed"` (dense desktop default is `2rem`). Every
-   control primitive keys its min-height/size off this token, so components
-   using the shared primitives meet the floor automatically. Virtualized rows go
-   through
+   `data-navigation-mode="routed"` (28px in a window; see
+   [Icon-only buttons](#icon-only-buttons)). Every control primitive keys its
+   min-height/size off this token, so components using the shared primitives meet
+   the floor automatically. Virtualized rows go through
    [`navigation/useTouchRowHeight.ts`](../packages/app/src/navigation/useTouchRowHeight.ts)
    (`TOUCH_ROW_HEIGHT = 44`), which drives both the virtualization math and the
    rendered row height so they cannot desync.
@@ -355,6 +355,51 @@ size in feature CSS.
   asserts the region each layer fills, the centered column, and the scroll
   from the title.
 
+## Icon-only buttons
+
+A button that draws only an icon is one size everywhere:
+
+| Layout | Button | Icon |
+| --- | --- | --- |
+| Windowed | 28px square | 18px |
+| Routed (touch) | 44px square | 24px |
+
+One rule sets both, `.icon-button` in
+[`packages/ui/src/styles.icon-button.css`](../packages/ui/src/styles.icon-button.css),
+from `--control-height` and `--control-icon-size`. To add one:
+
+- Put `icon-button` on a `MiniAppButton`, or on a plain `<button>` that has
+  chrome of its own, and give it an `aria-label`.
+- Leave its size alone. The feature class sets color, border, and position; a
+  `width`, `height`, or `padding` there has no effect, because `.icon-button`
+  outranks it. So does the icon's `size` prop, which should say the windowed 18.
+- Draw an icon from
+  [`themedIcons`](../packages/app/src/components/icons/themedIcons.ts), never a
+  character such as `+`, `×`, or `▶`, which takes its size from the font.
+- When the button does not fit, change the layout or leave the button out rather
+  than shrinking it. The calendar's month cells have no add button on a phone for
+  this reason.
+- For the rare button that should stand out, such as a player's Play, set
+  `--icon-button-size` to something larger.
+
+Never judge these sizes by the `rem` in the source. In a window `1rem` is about
+13px, not 16px, so a `1.5rem` button there is 20px wide. Use the two tokens, and
+measure the drawn box in both layouts.
+
+`@tearleads/windowing` is published without `@tearleads/ui`, so it sizes its own
+buttons to match: `--window-control-size` for the title bar and toolbar, and
+`--control-height` in the routed app bar.
+
+Two checks hold this. `bun run lint:icon-buttons`
+([`scripts/checks/iconButtons.ts`](../scripts/checks/iconButtons.ts)), in
+`check:fast` and the push gate, fails on a `<button>`, `<a>`, or
+`MiniAppButton` in [`packages/app/src`](../packages/app/src/) that draws only an
+icon without the class, or that draws a character as its icon. It passes a button
+whose children the source alone cannot tell, such as `{children}`.
+[`e2e/icon-button-sizes.spec.ts`](../packages/app-web/e2e/icon-button-sizes.spec.ts)
+covers those: it measures every icon-only button on a set of screens in each
+layout.
+
 ## Component policy
 
 The de-facto component library is [`packages/app/src/components`](../packages/app/src/components/):
@@ -362,13 +407,14 @@ The de-facto component library is [`packages/app/src/components`](../packages/ap
 - **Buttons**: use `MiniAppButton`
   ([`components/mini-app/controls/MiniAppButton.tsx`](../packages/app/src/components/mini-app/controls/MiniAppButton.tsx))
   for every content-surface button. It takes a `default`, `danger`, or `ghost`
-  variant and the `block` and `withIcon` (icon + label row) props; use the
-  `.mini-app-icon-button` class for square icon-only buttons and
+  variant and the `block` and `withIcon` (icon + label row) props; use
   `MiniAppClipboardButton` for copy affordances. Do not re-declare the button
   recipe in feature CSS; keep a feature class only for layout deltas (width,
   grid placement, media-query behavior) layered on top of the component.
   Exception: window/pane/routed chrome and the `@tearleads/ui` header
   (`.tearleads-action-button`) own their own button chrome deliberately.
+- **Icon-only buttons**: give every one the `icon-button` class; see
+  [Icon-only buttons](#icon-only-buttons).
 - **Action menus**: a set of actions that reads as a menu, one per line, uses
   `MiniAppRowButton` rows in a labelled list instead of framed buttons. Each row
   is a glyph and a short visible label, borderless until hover (the window

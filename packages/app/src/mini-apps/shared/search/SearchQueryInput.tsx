@@ -99,7 +99,7 @@ export function SearchQueryInput(props: {
       {isClearable ? (
         <button
           aria-label={SEARCH_RESULT_LABELS.clearQueryAction}
-          className="search-query-clear"
+          className="icon-button search-query-clear"
           onClick={() => {
             clearQuery();
             inputRef.current?.focus();
@@ -107,7 +107,7 @@ export function SearchQueryInput(props: {
           title={SEARCH_RESULT_LABELS.clearQueryAction}
           type="button"
         >
-          <XIcon aria-hidden="true" focusable="false" size={14} />
+          <XIcon aria-hidden="true" focusable="false" size={18} />
         </button>
       ) : null}
     </div>

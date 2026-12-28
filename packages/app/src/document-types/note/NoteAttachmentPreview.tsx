@@ -79,7 +79,7 @@ function PreviewIconButton({
   }
   return (
     <MiniAppButton
-      className="mini-app-icon-button note-attachment-preview-button"
+      className="icon-button note-attachment-preview-button"
       onClick={onClick}
       ref={buttonRef}
       title={label}
@@ -152,7 +152,7 @@ function NoteAttachmentPreviewChrome({
       label={NOTE_DOCUMENT_LABELS.downloadAttachment(attachment.name)}
       onClick={() => onDownload(attachment.slotId)}
     >
-      <DownloadSimpleIcon aria-hidden size={16} />
+      <DownloadSimpleIcon aria-hidden size={18} />
     </PreviewIconButton>
   );
 
@@ -166,7 +166,7 @@ function NoteAttachmentPreviewChrome({
           onClose();
         }}
       >
-        <TrashIcon aria-hidden size={16} />
+        <TrashIcon aria-hidden size={18} />
       </PreviewIconButton>
     ) : null;
 
@@ -177,7 +177,7 @@ function NoteAttachmentPreviewChrome({
       label={NOTE_DOCUMENT_LABELS.previewClose}
       onClick={onClose}
     >
-      <XIcon aria-hidden size={16} />
+      <XIcon aria-hidden size={18} />
     </PreviewIconButton>
   );
 

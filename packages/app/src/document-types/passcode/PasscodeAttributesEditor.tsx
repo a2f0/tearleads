@@ -89,13 +89,13 @@ function PasscodeAttributeEditRow(params: {
       </label>
       <MiniAppButton
         aria-label={`Remove ${label.toLowerCase()}`}
-        className="mini-app-icon-button"
+        className="icon-button"
         disabled={disabled}
         onClick={() => operations.removeRow(attribute.id)}
         title={`Remove ${label.toLowerCase()}`}
         variant="ghost"
       >
-        <TrashIcon aria-hidden size={16} />
+        <TrashIcon aria-hidden size={18} />
       </MiniAppButton>
     </li>
   );

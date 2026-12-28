@@ -46,7 +46,7 @@ const COLUMN_MENU_LABELS = { button: "Columns", off: "Off", on: "On" };
  * budgets for the inset the same way.
  */
 const COLUMN_MENU_ALLOWANCE =
-  "var(--mini-app-column-menu-button-size) + var(--space-xs) + var(--mini-app-table-edge-inset, 0px)";
+  "var(--control-height) + var(--space-xs) + var(--mini-app-table-edge-inset, 0px)";
 
 function toTableColumn<ColumnId extends string>(
   { header, label, ...column }: MiniAppColumnSetColumn<ColumnId>,

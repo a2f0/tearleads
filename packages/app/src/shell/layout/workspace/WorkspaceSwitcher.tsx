@@ -24,7 +24,7 @@ export function WorkspaceSwitcher() {
           type="button"
           className={classNames(
             "tearleads-action-button",
-            "tearleads-action-button--icon",
+            "icon-button",
             "workspace-button",
             activeWorkspace === id && "workspace-button--active",
           )}

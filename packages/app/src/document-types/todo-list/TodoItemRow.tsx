@@ -110,25 +110,25 @@ function TodoItemMoveButtons(params: {
     <div className="todo-item-move">
       <MiniAppButton
         aria-label={`Move ${text} up`}
-        className="mini-app-icon-button todo-item-move-button"
+        className="icon-button todo-item-move-button"
         disabled={!canMoveUp}
         onClick={() => onMove(-1)}
         title={`Move ${text} up (Alt+Up)`}
         type="button"
         variant="ghost"
       >
-        <ArrowUpIcon aria-hidden size={14} />
+        <ArrowUpIcon aria-hidden size={18} />
       </MiniAppButton>
       <MiniAppButton
         aria-label={`Move ${text} down`}
-        className="mini-app-icon-button todo-item-move-button"
+        className="icon-button todo-item-move-button"
         disabled={!canMoveDown}
         onClick={() => onMove(1)}
         title={`Move ${text} down (Alt+Down)`}
         type="button"
         variant="ghost"
       >
-        <ArrowDownIcon aria-hidden size={14} />
+        <ArrowDownIcon aria-hidden size={18} />
       </MiniAppButton>
     </div>
   );

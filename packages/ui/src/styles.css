@@ -93,8 +93,11 @@
   --opacity-subtle: 0.85;
 
   /* === Controls === */
-  --control-height: 2rem;
-  --control-icon-size: 1rem;
+  /* Icon buttons are this square, holding a --control-icon-size glyph. The px
+     floor is the real windowed size: 1rem is ~13px there (see
+     styles.routed.css, which sets the touch sizes). */
+  --control-height: max(28px, 2rem);
+  --control-icon-size: 18px;
   --control-padding-block: var(--space-sm);
   --control-padding-inline: var(--space-md);
   /* Ceiling for a column of text-entry controls and any frame around it: past
@@ -113,7 +116,7 @@
   --mini-app-row-height-header: 1.75rem;
   --mini-app-row-height-roomy: 3rem;
   --mini-app-table-row-height-compact: 2.25rem;
-  --explorer-sidebar-row-height: 1.75rem;
+  --explorer-sidebar-row-height: 28px;
   --mini-app-virtual-max-height: min(28rem, 70vh);
   --mini-app-detail-label-width: 7rem;
   /* Text width of the key column shared by the aligned key/value info tables
@@ -478,15 +481,4 @@ textarea {
     background: var(--tearleads-action-hover-surface);
     color: var(--tearleads-action-hover-text);
   }
-}
-
-/* Square icon-only tray control; shares the base button's --border across
-   Light, Dark, and Dusk so sibling tray buttons match. */
-.tearleads-action-button--icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--control-height);
-  height: var(--control-height);
-  padding: 0;
 }

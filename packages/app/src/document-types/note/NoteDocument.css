@@ -292,28 +292,12 @@
 }
 
 .note-document-attachment-tool {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
   border: var(--border);
   border-color: var(--app-control-border);
   border-radius: var(--app-radius-control);
   background: var(--color-light);
   color: inherit;
   cursor: pointer;
-}
-
-:root[data-navigation-mode="routed"] .note-document-attachment-tool {
-  width: var(--control-height);
-  height: var(--control-height);
-}
-
-:root[data-navigation-mode="routed"] .note-document-attachment-tool svg {
-  width: var(--control-icon-size);
-  height: var(--control-icon-size);
 }
 
 .note-document-attachment-tool:focus-visible {
@@ -386,7 +370,7 @@
 }
 
 /* The preview bar's icon buttons draw their chrome from the shared
-   MiniAppButton (.mini-app-icon-button); `note-attachment-preview-button` is
+   MiniAppButton (.icon-button); `note-attachment-preview-button` is
    retained on the elements only as a layout hook. */
 
 .note-attachment-preview-stage {

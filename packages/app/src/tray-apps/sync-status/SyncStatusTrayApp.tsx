@@ -35,7 +35,7 @@ export function SyncStatusIndicatorView({
       aria-expanded={expanded}
       aria-haspopup="menu"
       aria-label={title}
-      className="sync-status-indicator"
+      className="icon-button sync-status-indicator"
       onClick={onToggle}
       onContextMenu={onContextMenu}
       onMouseDown={expanded ? stopTriggerMouseDown : undefined}

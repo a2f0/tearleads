@@ -60,7 +60,7 @@ function DocumentFindHeaderToggle({
     <MiniAppButton
       aria-label={DOCUMENT_FIND_LABELS.toolbarAction}
       aria-pressed={isOpen}
-      className="mini-app-icon-button document-find-header-toggle"
+      className="icon-button document-find-header-toggle"
       onClick={onToggle}
       title={DOCUMENT_FIND_LABELS.toolbarAction}
       variant="ghost"

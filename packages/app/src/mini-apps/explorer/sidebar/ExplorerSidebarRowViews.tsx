@@ -4,7 +4,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
 } from "react";
-import { WarningCircleIcon } from "../../../components/icons/themedIcons";
+import {
+  CaretRightIcon,
+  WarningCircleIcon,
+} from "../../../components/icons/themedIcons";
 import { useKeyboardListNavigation } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppRow,
@@ -93,20 +96,20 @@ function ExplorerSidebarNodeToggle(props: {
   return (
     <button
       type="button"
-      className="explorer-node-toggle"
+      className="icon-button explorer-node-toggle"
       aria-label={props.isCollapsed ? "Expand container" : "Collapse container"}
       aria-expanded={!props.isCollapsed}
       tabIndex={-1}
       onClick={props.onToggle}
     >
-      <span
+      <CaretRightIcon
+        aria-hidden
         className={
           "explorer-node-icon" +
           (!props.isCollapsed ? " explorer-node-icon--expanded" : "")
         }
-      >
-        {"▶"}
-      </span>
+        size={18}
+      />
     </button>
   );
 }

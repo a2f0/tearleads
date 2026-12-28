@@ -1,0 +1,35 @@
+/*
+ * The one size for an icon-only button: a square of --control-height around a
+ * glyph of --control-icon-size, so 28px around 18px in a window and 44px around
+ * 24px on touch. Put `icon-button` on every button that draws only an icon, and
+ * leave its colors, border, and position to its own class.
+ *
+ * `:root` lets the size outrank a button's own class and a menu's padding for
+ * its buttons, whatever order the stylesheets load in: a width or height set
+ * there has no effect. The glyph's size comes from here too, not from its
+ * `size` prop, which is an attribute that CSS outranks. A button meant to stand
+ * out, such as a player's Play, sets --icon-button-size instead.
+ *
+ * `bun run lint:icon-buttons` finds buttons without the class. See "Icon-only
+ * buttons" in docs/ui-design-system.md.
+ */
+:where(.icon-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root .icon-button {
+  box-sizing: border-box;
+  flex: 0 0 var(--icon-button-size, var(--control-height));
+  width: var(--icon-button-size, var(--control-height));
+  min-width: 0;
+  height: var(--icon-button-size, var(--control-height));
+  padding: 0;
+}
+
+:root .icon-button svg {
+  flex: 0 0 auto;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+}

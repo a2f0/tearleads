@@ -13,13 +13,12 @@
   --mini-app-item-icon-color: currentColor;
   --mini-app-item-icon-opacity: var(--opacity-icon, 0.6);
 
-  /* Regular (`rows`) view: inline glyphs floor at 16px and row visuals
-     (avatars, blob thumbnails) floor at 20px in windowed mode (where 1rem is
-     ~13px under the monospace quirk), and both promote to the theme's touch
-     `--control-icon-size` (1.5rem / 24px) in routed mode. Folded two-line
-     summary rows use the 32px summary slot. */
-  --mini-app-item-icon-size-row: max(16px, var(--control-icon-size, 1rem));
-  --mini-app-item-visual-size-row: max(20px, var(--control-icon-size, 1rem));
+  /* Regular (`rows`) view: inline glyphs are 16px and row visuals (avatars,
+     blob thumbnails) 20px in windowed mode, and both promote to the theme's
+     touch `--control-icon-size` (1.5rem / 24px) in routed mode, below. Folded
+     two-line summary rows use the 32px summary slot. */
+  --mini-app-item-icon-size-row: 16px;
+  --mini-app-item-visual-size-row: 20px;
   --mini-app-item-icon-size-summary: 32px;
 
   /* Large-row (`large-rows`) view: 80px square ceiling, kept in sync with
@@ -29,6 +28,11 @@
 
   /* Grid (`grid`) view: square visual above a tile's label (MiniAppItemGrid). */
   --mini-app-item-icon-size-grid: 4rem;
+}
+
+:root[data-navigation-mode="routed"] {
+  --mini-app-item-icon-size-row: var(--control-icon-size);
+  --mini-app-item-visual-size-row: var(--control-icon-size);
 }
 
 /* An item-view table or grid frame fills the remaining pane below its header

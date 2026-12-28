@@ -94,6 +94,10 @@
         "command": ["bun", "run", "lint:canonical-ordering"]
       },
       {
+        "label": "icon-buttons",
+        "command": ["bun", "run", "lint:icon-buttons"]
+      },
+      {
         "label": "infrastructure-parity",
         "command": ["bun", "run", "lint:infrastructure-parity"]
       },

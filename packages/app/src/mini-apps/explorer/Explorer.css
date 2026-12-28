@@ -1,6 +1,5 @@
 .explorer {
   position: relative;
-  --explorer-glyph-size: 0.65rem;
 }
 
 .explorer-detail--container,
@@ -230,12 +229,20 @@
 /*
  * A folder or document header keeps its name, search box, and menu on one row
  * while they fit: the trailing group stays unwrapped and centres on the header,
- * and the name truncates before the box narrows.
+ * and the name truncates before the box narrows. The name takes what the group
+ * leaves, however long it is, down to a readable start: shrinking both by their
+ * lengths would push the group's fixed-size buttons over it.
  */
 .mini-app-header .explorer-detail-header-actions {
   flex: 0 1 auto;
   flex-wrap: nowrap;
   align-self: center;
+}
+
+.mini-app-header:has(> .explorer-detail-header-actions)
+  > :not(.explorer-detail-header-actions) {
+  flex: 1 1 0;
+  min-width: 7rem;
 }
 
 /* The document draws its Find box into this slot as a member of the row. */
@@ -279,18 +286,18 @@
   gap: var(--space-sm);
 }
 
+/* The arrow's target starts at the row's edge, over half its indent, so the
+   full size costs the name little room. A leaf keeps the same column. */
 .explorer-node-toggle,
 .explorer-node-spacer {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--explorer-glyph-size);
-  height: 1rem;
-  flex-shrink: 0;
+  margin-inline-start: calc(-0.5 * var(--padding));
+}
+
+.explorer-node-spacer {
+  flex: 0 0 var(--control-height);
 }
 
 .explorer-node-toggle {
-  padding: 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -309,8 +316,6 @@
 
 .explorer-node-icon {
   opacity: var(--opacity-icon);
-  font-size: var(--explorer-glyph-size);
-  line-height: 1;
   transition: transform var(--transition);
 }
 
@@ -461,16 +466,8 @@
 /*
  * Touch (routed layout). The sidebar tree row grows to the 44px target — the
  * pitch its virtualization window + spacer math read via useTouchRowHeight — by
- * raising the row-height token the row and its virtual slot share. The
- * disclosure toggle takes a taller, wider hit column; its spacer matches width
- * so tree indentation stays aligned.
+ * raising the row-height token the row and its virtual slot share.
  */
 :root[data-navigation-mode="routed"] {
   --explorer-sidebar-row-height: var(--control-height);
-}
-
-:root[data-navigation-mode="routed"] .explorer-node-toggle,
-:root[data-navigation-mode="routed"] .explorer-node-spacer {
-  width: 1.75rem;
-  height: 100%;
 }

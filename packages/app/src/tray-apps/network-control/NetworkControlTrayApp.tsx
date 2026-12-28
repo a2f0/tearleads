@@ -21,7 +21,7 @@ export function NetworkControlTrayApp() {
         aria-expanded={contextMenu !== null}
         aria-controls={contextMenu ? menuId : undefined}
         aria-label={label}
-        className="tearleads-action-button tearleads-action-button--icon"
+        className="tearleads-action-button icon-button"
         onClick={(event) => {
           if (contextMenu) {
             closeContextMenu();

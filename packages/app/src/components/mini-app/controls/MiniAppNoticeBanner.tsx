@@ -80,12 +80,12 @@ export function MiniAppNoticeBanner({
           {onDismiss ? (
             <button
               aria-label={dismissLabel}
-              className="mini-app-notice-banner-dismiss"
+              className="icon-button mini-app-notice-banner-dismiss"
               onClick={onDismiss}
               title={dismissLabel}
               type="button"
             >
-              <XIcon aria-hidden="true" focusable="false" size={14} />
+              <XIcon aria-hidden="true" focusable="false" size={18} />
             </button>
           ) : null}
         </div>

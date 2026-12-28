@@ -7,6 +7,8 @@ import "./styles.dusk.css";
 import "./styles.calendar.css";
 // Touch/routed-layout overrides; must load after styles.css (see that file).
 import "./styles.routed.css";
+// The one size for icon-only buttons, in every shell (see that file).
+import "./styles.icon-button.css";
 // Base anchor reset, shared by every shell (see that file).
 import "./styles.links.css";
 

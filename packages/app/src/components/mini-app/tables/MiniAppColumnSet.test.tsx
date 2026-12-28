@@ -107,7 +107,7 @@ test("the column carrying the gear widens by it; the others keep their width", (
   expect(widths[0]).toBe("");
   expect(widths[1]).toBe("6rem");
   expect(widths[2]).toContain("5rem");
-  expect(widths[2]).toContain("--mini-app-column-menu-button-size");
+  expect(widths[2]).toContain("--control-height");
 });
 
 test("a stored choice outranks the defaults", () => {

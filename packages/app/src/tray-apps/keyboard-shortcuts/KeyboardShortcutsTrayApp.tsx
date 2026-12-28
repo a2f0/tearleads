@@ -6,6 +6,6 @@ import { KeyboardShortcutsButton } from "@tearleads/windowing";
 // view.
 export function KeyboardShortcutsTrayApp() {
   return (
-    <KeyboardShortcutsButton className="tearleads-action-button tearleads-action-button--icon" />
+    <KeyboardShortcutsButton className="tearleads-action-button icon-button" />
   );
 }

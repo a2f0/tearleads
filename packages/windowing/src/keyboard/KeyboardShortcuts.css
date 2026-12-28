@@ -113,6 +113,11 @@
   cursor: pointer;
 }
 
+.keyboard-shortcuts-close svg {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+}
+
 .keyboard-shortcuts-body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

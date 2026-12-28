@@ -15,7 +15,7 @@ export function NavigationModeTrayApp() {
     layout && (
       <NavigationModeSwitch
         {...layout}
-        className="tearleads-action-button tearleads-action-button--icon"
+        className="tearleads-action-button icon-button"
       />
     )
   );

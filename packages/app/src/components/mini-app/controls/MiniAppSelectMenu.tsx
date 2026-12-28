@@ -208,7 +208,7 @@ function MiniAppSelectMenuSearchBox(props: {
       {controller.searchQuery.length > 0 ? (
         <button
           aria-label={props.clearSearchLabel}
-          className="mini-app-select-menu-search-clear"
+          className="icon-button mini-app-select-menu-search-clear"
           onClick={() => {
             controller.setSearchQuery("");
             inputRef.current?.focus({ preventScroll: true });
@@ -218,7 +218,7 @@ function MiniAppSelectMenuSearchBox(props: {
           title={props.clearSearchLabel}
           type="button"
         >
-          <XIcon aria-hidden="true" focusable="false" size={12} />
+          <XIcon aria-hidden="true" focusable="false" size={18} />
         </button>
       ) : null}
     </div>

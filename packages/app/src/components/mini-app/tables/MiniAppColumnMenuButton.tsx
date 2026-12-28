@@ -50,7 +50,7 @@ export function MiniAppColumnMenuButton<ColumnId extends string>({
         aria-expanded={contextMenu !== null}
         aria-haspopup="menu"
         aria-label={ariaLabel}
-        className="mini-app-column-menu-button"
+        className="icon-button mini-app-column-menu-button"
         onClick={toggleMenu}
         onMouseDown={(event) => {
           if (contextMenu !== null) {
@@ -60,7 +60,7 @@ export function MiniAppColumnMenuButton<ColumnId extends string>({
         title={ariaLabel}
         type="button"
       >
-        <GearSixIcon aria-hidden="true" size={16} />
+        <GearSixIcon aria-hidden="true" size={18} />
       </button>
       {contextMenu ? (
         <Menu

@@ -65,19 +65,21 @@ export function CalendarMiniMonth(params: {
         <div className="calendar-mini-month-nav">
           <MiniAppButton
             aria-label="Previous month"
+            className="icon-button"
             onClick={() => stepMonth(-1)}
             type="button"
             variant="ghost"
           >
-            <CaretLeftIcon aria-hidden size={14} />
+            <CaretLeftIcon aria-hidden size={18} />
           </MiniAppButton>
           <MiniAppButton
             aria-label="Next month"
+            className="icon-button"
             onClick={() => stepMonth(1)}
             type="button"
             variant="ghost"
           >
-            <CaretRightIcon aria-hidden size={14} />
+            <CaretRightIcon aria-hidden size={18} />
           </MiniAppButton>
         </div>
       </div>

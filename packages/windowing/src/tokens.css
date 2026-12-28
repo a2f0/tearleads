@@ -22,8 +22,8 @@
   --space-sm: 0.5rem;
   --space-md: 1rem;
   --font-size-sm: 0.9rem;
-  --control-height: 2rem;
-  --control-icon-size: 1rem;
+  --control-height: max(28px, 2rem);
+  --control-icon-size: 18px;
   --menu-item-padding: var(--space-sm) var(--space-md);
 
   --opacity-disabled: 0.5;
@@ -32,6 +32,8 @@
   --scrollbar-gutter: auto;
   --transition: 0.18s ease;
 
+  /* The square title bar and toolbar buttons, in every root font size. */
+  --window-control-size: 28px;
   --window-bar-line-height: 1.25em;
   --window-bar-block-padding: var(--space-xs);
   --window-bar-inline-padding: var(--space-sm);

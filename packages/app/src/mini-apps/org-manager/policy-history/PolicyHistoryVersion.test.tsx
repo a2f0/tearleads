@@ -84,7 +84,7 @@ test("a version's ids copy from full-size buttons", async () => {
       "button",
     );
     for (const button of buttons) {
-      expect(button.classList.contains("mini-app-icon-button")).toBe(true);
+      expect(button.classList.contains("icon-button")).toBe(true);
       await act(async () => {
         fireEvent.click(button);
       });

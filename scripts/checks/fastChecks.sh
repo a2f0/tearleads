@@ -42,6 +42,7 @@ run_fast_checks_workspace() {
   step_timings_run python-usage bun run lint:python-usage
   step_timings_run package-assertions bun run lint:package-assertions
   step_timings_run canonical-ordering bun run lint:canonical-ordering
+  step_timings_run icon-buttons bun run lint:icon-buttons
   step_timings_run postgres-tests bun run lint:postgres-tests
   step_timings_run agent-skills bun run agents:check
   step_timings_run source-shape-worktree bun run lint:source-shape
