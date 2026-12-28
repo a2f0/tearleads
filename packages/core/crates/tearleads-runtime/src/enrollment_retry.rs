@@ -9,9 +9,7 @@ use tearleads_client::repos::device_enrollments::{
 };
 use tearleads_engine::auth::device_enrollment::USER_DEVICE_STATE_CONFLICT_CODE;
 use tearleads_engine::sync::mutations::{
-    CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_INCOMPLETE,
-    CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
-    CODE_CARRIED_REKEY_STAGE_STALE,
+    CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH, is_retryable_stage_status,
 };
 
 use crate::commands_remote_auth_enroll::{OpenEnrollment, SignInEnrollment};
@@ -192,6 +190,21 @@ impl EnrollmentRetry {
     }
 }
 
+/// Shared HTTP status/code retry predicate for inline and background
+/// personal-org rotation retries. Fails closed on `two_factor_*` `429`s,
+/// `carried_rekey_stage_target_mismatch`, and non-stage `4xx` refusals.
+pub(crate) fn is_retryable_rotation_http_status(status: u16, code: Option<&str>) -> bool {
+    if is_retryable_stage_status(status, code) {
+        return true;
+    }
+    match status {
+        401 | 408 | 500..=599 => true,
+        409 => code != Some(CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH),
+        429 => !code.is_some_and(|c| c.starts_with("two_factor_")),
+        _ => false,
+    }
+}
+
 /// Classifies an HTTP response for background auth/rotation retries. Returns `None`
 /// for non-captive-portal `2xx` responses so the caller can inspect the finished outcome.
 pub(crate) fn classify_retry_http(
@@ -208,6 +221,16 @@ pub(crate) fn classify_retry_http(
         return Some(RenewalFailure::Temporary);
     }
     let code = response_code(response);
+    if retry_401_and_any_409 {
+        return match response.status {
+            200..=299 => None,
+            status if is_retryable_rotation_http_status(status, code.as_deref()) => {
+                Some(RenewalFailure::Temporary)
+            }
+            400..=499 => Some(RenewalFailure::Final),
+            _ => Some(RenewalFailure::Unclear),
+        };
+    }
     match response.status {
         429 if code
             .as_deref()
@@ -216,15 +239,7 @@ pub(crate) fn classify_retry_http(
             Some(RenewalFailure::Final)
         }
         408 | 429 | 500..=599 => Some(RenewalFailure::Temporary),
-        401 if retry_401_and_any_409 => Some(RenewalFailure::Temporary),
-        404 if retry_401_and_any_409
-            && code.as_deref() == Some(CODE_CARRIED_REKEY_STAGE_NOT_FOUND) =>
-        {
-            Some(RenewalFailure::Temporary)
-        }
-        409 if retry_401_and_any_409
-            || code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE) =>
-        {
+        409 if code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE) => {
             Some(RenewalFailure::Temporary)
         }
         400..=499 => Some(RenewalFailure::Final),
@@ -240,30 +255,24 @@ pub(crate) fn classify_retry_failure(
 ) -> RenewalFailure {
     http_failure.unwrap_or_else(|| {
         // A 2xx response or synchronous local fault that failed means local verification refused
-        // the answer; only transient storage locks, typed retryable prep/staleness errors,
-        // retryable carried-rekey stage conflicts whose cleanup DELETE returned 204, and
-        // mid-flight tape aborts are retryable.
+        // the answer; only transient storage locks, typed retryable prep/staleness/network errors,
+        // retryable HTTP statuses whose cleanup DELETE returned 204, and mid-flight tape aborts
+        // are retryable.
         let code = result.get("errorCode").and_then(Value::as_str);
-        let status = result.get("status").and_then(Value::as_u64);
+        let status = result
+            .get("status")
+            .and_then(Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok());
         let msg = result.get("error").and_then(Value::as_str).unwrap_or("");
-        let is_retryable_stage_payload = (status == Some(409)
-            && matches!(
+        let retryable_payload = retry_preparation_pending
+            && (matches!(
                 code,
-                Some(
-                    CODE_CARRIED_REKEY_STAGE_EXPIRED
-                        | CODE_CARRIED_REKEY_STAGE_INCOMPLETE
-                        | CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED
-                        | CODE_CARRIED_REKEY_STAGE_NOT_FOUND
-                        | CODE_CARRIED_REKEY_STAGE_STALE
-                )
-            ))
-            || (status == Some(404) && code == Some(CODE_CARRIED_REKEY_STAGE_NOT_FOUND));
+                Some("preparation_exhausted" | "recipient_behind" | "network_error")
+            ) || status.is_some_and(|s| is_retryable_rotation_http_status(s, code)));
         if matches!(code, Some("storage_busy" | "storage_full"))
             || msg.starts_with("storage busy:")
             || msg.starts_with("storage full:")
-            || (retry_preparation_pending
-                && (matches!(code, Some("preparation_exhausted" | "recipient_behind"))
-                    || is_retryable_stage_payload))
+            || retryable_payload
         {
             RenewalFailure::Temporary
         } else if msg.starts_with("remote workflow aborted") {

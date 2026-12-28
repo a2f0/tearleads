@@ -86,23 +86,17 @@ pub(crate) enum RemovalRotationOutcome {
 /// automatically while the session lasts. Fails closed on security, integrity,
 /// and non-conflict 4xx client refusals.
 pub(crate) fn is_retryable_rotation_error(err: &SyncError) -> bool {
-    if crate::cmd_errors::is_deferrable_sync_err(err)
-        || tearleads_engine::sync::mutations::is_retryable_stage_conflict(err)
-    {
+    if crate::cmd_errors::is_deferrable_sync_err(err) {
         return true;
     }
     match err {
         SyncError::Port(PortError::Network(_))
         | SyncError::PreparationExhausted(_)
         | SyncError::RecipientBehind { .. } => true,
-        SyncError::HttpStatus(http) => match http.status {
-            401 | 408 | 409 | 500..=599 => true,
-            429 => !http
-                .code
-                .as_deref()
-                .is_some_and(|c| c.starts_with("two_factor_")),
-            _ => false,
-        },
+        SyncError::HttpStatus(http) => crate::enrollment_retry::is_retryable_rotation_http_status(
+            http.status,
+            http.code.as_deref(),
+        ),
         _ => false,
     }
 }

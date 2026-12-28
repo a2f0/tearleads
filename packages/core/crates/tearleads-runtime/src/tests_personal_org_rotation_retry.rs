@@ -213,6 +213,7 @@ fn rotation_error_and_http_classifiers_fail_closed() {
         http(403, None),
         http(404, None),
         http(404, Some("container_not_found")),
+        http(409, Some("carried_rekey_stage_target_mismatch")),
         http(422, None),
         http(429, Some("two_factor_rate_limited")),
         SyncError::AccountSuspended("suspended".to_owned()),
@@ -233,6 +234,11 @@ fn rotation_error_and_http_classifiers_fail_closed() {
     };
     for (status, body, expected) in [
         (409, r#"{"code":"conflict"}"#, RenewalFailure::Temporary),
+        (
+            409,
+            r#"{"code":"carried_rekey_stage_target_mismatch"}"#,
+            RenewalFailure::Final,
+        ),
         (
             404,
             r#"{"code":"carried_rekey_stage_not_found"}"#,
@@ -311,6 +317,12 @@ fn staged_conflict_after_delete_204_stays_temporary() {
             "carried_rekey_stage_not_found",
             RenewalFailure::Temporary,
         ),
+        (409, "principal_policy_conflict", RenewalFailure::Temporary),
+        (401, "unauthorized", RenewalFailure::Temporary),
+        (408, "timeout", RenewalFailure::Temporary),
+        (429, "rate_limited", RenewalFailure::Temporary),
+        (503, "unavailable", RenewalFailure::Temporary),
+        (429, "two_factor_rate_limited", RenewalFailure::Final),
         (
             409,
             "carried_rekey_stage_target_mismatch",
@@ -327,4 +339,14 @@ fn staged_conflict_after_delete_204_stays_temporary() {
             "unexpected classification for {status} {code} ({encoded})"
         );
     }
+
+    let net_encoded = encode_sync_error_payload(
+        &SyncError::Port(PortError::Network("reset".to_owned())),
+        false,
+    );
+    assert_eq!(
+        classify_rotation_failure(delete_204, &net_encoded),
+        RenewalFailure::Temporary,
+        "network error followed by delete 204 must stay Temporary ({net_encoded})"
+    );
 }

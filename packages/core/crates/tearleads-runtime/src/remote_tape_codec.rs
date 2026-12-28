@@ -68,6 +68,10 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "error": err.to_string(),
             "errorCode": "recipient_behind",
         },
+        SyncError::Port(PortError::Network(_)) => json_obj! {
+            "error": err.to_string(),
+            "errorCode": "network_error",
+        },
         SyncError::Port(PortError::Busy(_))
         | SyncError::Repo(RepoError::Storage(PortError::Busy(_))) => {
             json_obj! {
