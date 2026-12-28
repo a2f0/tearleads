@@ -222,7 +222,8 @@ async function assertAddressOpensInFolder(page: Page) {
 }
 
 // The folder's contents are on its route too, and switching to them and back
-// adds no step to go back through.
+// adds no step to go back through. The count shows an added step only while
+// nothing lies ahead in the history, so this runs before any going back.
 async function assertContentsAreRouted(page: Page) {
   const files = page
     .getByRole("button", { name: "Supporting files", exact: true })
@@ -358,8 +359,8 @@ for (const viewport of [
     await choosePrimaryDocument(page, "Ada Lovelace");
     await assertContactAndNotes(page);
     await assertContactEditingSurvivesRefresh(page);
-    await assertAddressOpensInFolder(page);
     await assertContentsAreRouted(page);
+    await assertAddressOpensInFolder(page);
     await page.reload();
     await expect(
       page

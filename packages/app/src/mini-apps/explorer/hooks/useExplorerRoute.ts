@@ -1,6 +1,13 @@
 import type { ContainerNode } from "@tearleads/client-sdk";
 import { useMiniAppRouteSegments } from "@tearleads/windowing";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documentRuntime";
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import type { ExplorerRouteDocumentSummaryResult } from "../../../stores/explorer/useExplorerDocumentSummaryState";
@@ -18,8 +25,8 @@ import {
   isExplorerRouteAvailable,
   type OpenExplorerBlobRoute,
   parseExplorerRouteSegments,
-  readExplorerContentsFolderId,
 } from "../routes";
+import { useSelectExplorerItem } from "./useSelectExplorerItem";
 
 export interface ExplorerRouteState {
   route: ExplorerRoute;
@@ -60,12 +67,16 @@ function useExplorerRouteBinding() {
     [isRouted, pathSegments],
   );
   const route = parsedAppRoute?.route ?? localRoute;
+  // The route now, for a callback held since an earlier one.
+  const routeRef = useRef(route);
+  routeRef.current = route;
   const routeSnapshot = useMemo<ExplorerRouteSnapshot>(
     () => parsedAppRoute ?? { route },
     [parsedAppRoute, route],
   );
   const setRoute = useCallback<ExplorerRouteSetter>(
     (nextRoute, selectedId, options = {}) => {
+      routeRef.current = nextRoute;
       if (isRouted) {
         setPathSegments(
           formatExplorerRouteSegments(nextRoute, selectedId),
@@ -79,7 +90,14 @@ function useExplorerRouteBinding() {
     [isRouted, setPathSegments],
   );
 
-  return { appRoute, parsedAppRoute, route, routeSnapshot, setRoute };
+  return {
+    appRoute,
+    parsedAppRoute,
+    route,
+    routeRef,
+    routeSnapshot,
+    setRoute,
+  };
 }
 
 // A null-container document is valid only through the organization-scoped
@@ -322,28 +340,10 @@ function useExplorerSectionRouteActions(setRoute: ExplorerRouteSetter) {
   };
 }
 
-function useSelectExplorerItem(params: {
-  route: ExplorerRoute;
-  setRoute: ExplorerRouteSetter;
-  setSelectedId: (id: string | null) => void;
-}) {
-  const { route, setRoute, setSelectedId } = params;
-  const contentsFolderId = readExplorerContentsFolderId(route);
-  return useCallback(
-    (id: string | null, options: ExplorerRouteNavigationOptions = {}) => {
-      setSelectedId(id);
-      // A folder's own menu selects it again, which leaves its contents open.
-      if (id === null || id !== contentsFolderId) {
-        setRoute(DEFAULT_EXPLORER_ROUTE, id, options);
-      }
-    },
-    [contentsFolderId, setRoute, setSelectedId],
-  );
-}
-
 function useExplorerRouteActions(params: {
   routeSnapshot: ExplorerRouteSnapshot;
   route: ExplorerRoute;
+  routeRef: RefObject<ExplorerRoute>;
   selectDocument: (id: string, containerId: string) => void;
   setRoute: ExplorerRouteSetter;
   setSelectedId: (id: string | null) => void;
@@ -463,7 +463,7 @@ export function useExplorerRoute(params: {
     selectDocument,
     setSelectedId,
   } = params;
-  const { appRoute, parsedAppRoute, route, routeSnapshot, setRoute } =
+  const { appRoute, parsedAppRoute, route, routeRef, routeSnapshot, setRoute } =
     useExplorerRouteBinding();
   useExplorerRouteSelectionEffect({
     appRouteIsRouted: appRoute.isRouted,
@@ -480,6 +480,7 @@ export function useExplorerRoute(params: {
   const routing = useMemo(() => ({ route, setRoute }), [route, setRoute]);
   const actions = useExplorerRouteActions({
     route,
+    routeRef,
     routeSnapshot,
     selectDocument,
     setRoute,

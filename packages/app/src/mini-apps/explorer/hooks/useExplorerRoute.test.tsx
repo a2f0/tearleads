@@ -202,3 +202,16 @@ test.each(["root-container/contents", "contacts-container/rows/row-1"])(
     });
   },
 );
+
+test("a document that is gone leads from a folder's contents to the folder", async () => {
+  const view = renderExplorerRouteSelectionHarness(
+    "routed",
+    "/app/explorer/containers/contacts-container/contents",
+  );
+  await expectRouteHarnessState(view, { selectedId: "contacts-container" });
+  await clickAndExpectRouteState(view, "Missing Document", {
+    pathname: "/app/explorer/items/contacts-container",
+    routeView: "selection",
+    selectedId: "contacts-container",
+  });
+});
