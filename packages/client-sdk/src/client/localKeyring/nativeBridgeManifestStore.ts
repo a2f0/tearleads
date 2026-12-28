@@ -97,16 +97,7 @@ function parseManifestLoadResponse(
   response: unknown,
   label: string,
 ): string | null {
-  if (response === null || response === undefined) {
-    return null;
-  }
-  if (typeof response === "string") {
-    if (response.length === 0) {
-      throw new Error(`Malformed ${label} manifestLoad manifestJson field.`);
-    }
-    return response;
-  }
-  if (typeof response !== "object") {
+  if (typeof response !== "object" || response === null) {
     throw new Error(`Malformed ${label} manifestLoad response.`);
   }
   const raw = Reflect.get(response, "manifestJson");

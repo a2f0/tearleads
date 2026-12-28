@@ -136,16 +136,23 @@ describe("nativeBridgeManifestStore", () => {
       "scope does not match",
     );
 
-    const malformed = createNativeBridgeLocalKeyringManifestStore({
-      storeLabel: "Test native",
-      transport: {
-        ...transport,
-        load: async () => ({ manifestJson: 123 }),
-      },
-    });
-    await expect(malformed.loadManifest(scope)).rejects.toThrow(
-      "Malformed Test native manifestLoad",
-    );
+    for (const badResponse of [
+      null,
+      undefined,
+      "bare-string",
+      { manifestJson: 123 },
+    ]) {
+      const malformed = createNativeBridgeLocalKeyringManifestStore({
+        storeLabel: "Test native",
+        transport: {
+          ...transport,
+          load: async () => badResponse,
+        },
+      });
+      await expect(malformed.loadManifest(scope)).rejects.toThrow(
+        "Malformed Test native manifestLoad",
+      );
+    }
     wrongSession.dispose();
   });
 

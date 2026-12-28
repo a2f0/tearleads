@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -145,7 +145,11 @@ describe("createElectrobunNativeHost boot policy", () => {
       );
       expect(laterAvailableHost.bridgeConfig.nativeKeystore).toBe(false);
 
-      // Device reset wipes the pinned mode marker so Boot 3 re-probes cleanly.
+      // Device reset wipes the pinned mode marker and any leftover native
+      // keyring directory so Boot 3 re-probes cleanly.
+      const leftoverManifestDir = join(tempDir, ELECTROBUN_MANIFEST_DIR_NAME);
+      await mkdir(leftoverManifestDir, { recursive: true });
+      await writeFile(join(leftoverManifestDir, "stale.json"), "{}");
       const wipeRes = await laterAvailableHost.handleRequest(
         new Request(
           `http://127.0.0.1:3002${ELECTROBUN_NATIVE_STORAGE_WIPE_PATH}`,
@@ -161,6 +165,7 @@ describe("createElectrobunNativeHost boot policy", () => {
         ),
       );
       expect(wipeRes?.status).toBe(204);
+      expect(existsSync(leftoverManifestDir)).toBe(false);
       await laterAvailableHost.close();
 
       const freshAfterWipe = createElectrobunNativeHost(
