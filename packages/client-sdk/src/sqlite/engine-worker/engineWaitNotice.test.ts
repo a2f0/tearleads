@@ -146,12 +146,18 @@ test("tabs of one release share an engine, also one that may seed", async () => 
   const openTab = browser();
   const first = await openTab("/engine/a/engine-worker.js");
   await version(first);
-  const second = await openTab(
-    "/engine/a/engine-worker.js#allowLocalSeeding=1",
-  );
+  const second = await openTab("/engine/a/engine-worker.js", {
+    allowLocalSeeding: true,
+  });
   await version(second);
   expect(second.coordinator.getState().status).toBe("follower");
   expect(second.waits).toEqual([]);
+  const withHash = await openTab(
+    "/engine/a/engine-worker.js#allowLocalSeeding=1",
+  );
+  await version(withHash);
+  expect(withHash.coordinator.getState().status).toBe("follower");
+  expect(withHash.waits).toEqual([]);
 });
 
 test("a tab never uses the engine of another release, and starts its own when it can", async () => {

@@ -208,13 +208,21 @@ function testDemoContinuitySeeding(site: () => ProductionSite): void {
   test("continuity seeding works when the engine worker comes from the service worker", async ({
     page,
   }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(180_000);
     site().setApiOrigin(SIGNED_IN_API_URL);
     try {
       await page.goto(site().origin);
       const leftPane = page.locator(".pane-left");
       await expect(leftPane).toBeVisible();
       await waitForServiceWorker(page);
+      // Wait for initial registration and bootstrap sync to settle before
+      // reloading so in-flight POSTs are not aborted mid-flight (see demo-reload).
+      await expect(
+        leftPane.getByRole("button", {
+          exact: true,
+          name: "All changes synced",
+        }),
+      ).toBeVisible({ timeout: 60_000 });
 
       // Reload under the controlling service worker so /engine/*/engine-worker.js
       // is served from Cache Storage (whose cached Response.url has no #fragment).
