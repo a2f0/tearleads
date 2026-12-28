@@ -3,6 +3,7 @@ import {
   type PropsWithChildren,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -83,6 +84,11 @@ export function DocumentRowPlace({
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [isRowShown, setRowShown] = useState(false);
   const openerRef = useRef<DocumentRowOpener | null>(null);
+  useEffect(() => {
+    if (openRowId === null) {
+      openerRef.current = null;
+    }
+  }, [openRowId]);
   const openRowFrom = useCallback(
     (rowId: string, opener: HTMLElement | null) => {
       openerRef.current = { element: opener, rowId };

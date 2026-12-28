@@ -10,8 +10,12 @@ const ExplorerRoutingContext = createContext<ExplorerRouting | null>(null);
 
 export const ExplorerRoutingProvider = ExplorerRoutingContext.Provider;
 
-export function useExplorerRouting(): ExplorerRouting | null {
-  return useContext(ExplorerRoutingContext);
+export function useExplorerRouting(): ExplorerRouting {
+  const routing = useContext(ExplorerRoutingContext);
+  if (!routing) {
+    throw new Error("Explorer's route is read outside Explorer.");
+  }
+  return routing;
 }
 
 function RoutedDocumentRowPlace({
@@ -30,7 +34,7 @@ export function ExplorerDocumentRowPlace({
   children,
   document,
 }: PropsWithChildren<{ document: RoutedDocument }>) {
-  const routing = useExplorerRouting();
+  const routing = useContext(ExplorerRoutingContext);
   return routing ? (
     <RoutedDocumentRowPlace {...routing} document={document}>
       {children}

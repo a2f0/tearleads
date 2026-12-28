@@ -227,6 +227,7 @@ async function assertContentsAreRouted(page: Page) {
   const files = page
     .getByRole("button", { name: "Supporting files", exact: true })
     .last();
+  const steps = await page.evaluate(() => history.length);
   await page.getByRole("button", { name: "Contents", exact: true }).click();
   await expect(files).toBeVisible();
   await expect(page).toHaveURL(
@@ -238,6 +239,7 @@ async function assertContentsAreRouted(page: Page) {
   await expect(page.locator(".container-document-view h2")).toHaveText(
     "Ada Lovelace",
   );
+  expect(await page.evaluate(() => history.length)).toBe(steps);
 }
 
 async function assertDefaultNotesView(page: Page) {

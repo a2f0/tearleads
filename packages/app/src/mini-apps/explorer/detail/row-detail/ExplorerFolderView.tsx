@@ -8,9 +8,6 @@ export function ExplorerFolderView(
   props: Omit<ComponentProps<typeof ContainerDocumentView>, "place">,
 ) {
   const routing = useExplorerRouting();
-  if (!routing) {
-    throw new Error("A folder's view needs Explorer's route.");
-  }
   const place = useExplorerFolderPlace({ ...routing, folderId: props.node.id });
   return <ContainerDocumentView {...props} place={place} />;
 }
