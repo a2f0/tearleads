@@ -47,7 +47,7 @@ impl BackgroundSyncOutcome {
     }
 }
 
-enum BackgroundSyncRequest {
+pub(crate) enum BackgroundSyncRequest {
     Drain {
         budget: Duration,
         wake_if_offline: bool,
@@ -91,7 +91,7 @@ impl Drop for ZeroizingJsonValue {
     }
 }
 
-fn parse_request(raw: &[u8]) -> Result<BackgroundSyncRequest, String> {
+pub(crate) fn parse_request(raw: &[u8]) -> Result<BackgroundSyncRequest, String> {
     let val = ZeroizingJsonValue(
         serde_json::from_slice(raw)
             .map_err(|err| format!("Invalid background sync request JSON: {err}"))?,

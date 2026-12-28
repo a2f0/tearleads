@@ -20,6 +20,8 @@ billing = [
     "tearleads-ffi/billing",
     "tearleads-host/billing",
 ]
+# Pure-Rust parser facade for `tearleads-fuzz` (disabled in production builds).
+test-support = []
 
 [dependencies]
 getrandom.workspace = true

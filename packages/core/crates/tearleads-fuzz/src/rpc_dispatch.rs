@@ -15,7 +15,7 @@ use tearleads_engine_wasm::{
 use tearleads_proto::Message as _;
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
 
-struct NoopFuzzEngineHost;
+pub(crate) struct NoopFuzzEngineHost;
 
 impl EngineHostCallbacks for NoopFuzzEngineHost {
     // Unreachable: this host overrides every `*_direct` method, so no
@@ -117,7 +117,7 @@ fn discover_all_rpc_methods() -> Vec<String> {
 
 static ALL_RPC_METHODS: LazyLock<Vec<String>> = LazyLock::new(discover_all_rpc_methods);
 
-fn assert_valid_rpc_response(raw_response: &[u8]) -> RpcResponse {
+pub(crate) fn assert_valid_rpc_response(raw_response: &[u8]) -> RpcResponse {
     let decoded = RpcResponse::decode(raw_response)
         .expect("every dispatch boundary must return a decodable RpcResponse");
     assert!(

@@ -1,0 +1,14 @@
+# target: phase4_intents::fuzz_phase4_plain_intent_org_share_and_placement_proto
+# Raw &[u8] seeds: byte 0 selects the Phase 4 plain-intent Protobuf RPC method, remaining bytes are payload
+# empty
+empty
+# RemoteOrgWorkflow (operation=1 SYNC_READ_MODEL, organization_id="org-1", requester_user_id="user-1")
+0010012a056f72672d313a06757365722d31
+# RemoteContainerMutation (operation=2 SHARE, container_id="c-1", subject_id="u-2", access_level="read")
+0110027a03632d31d20103752d32fa010472656164
+# RelinkDocument (local_id="doc-1")
+040a05646f632d31
+# MoveContainer (container_id="c-1", target_parent_id="p-2")
+070a03632d311203702d32
+# malformed varint tail
+00ffffffffffffffffff7f

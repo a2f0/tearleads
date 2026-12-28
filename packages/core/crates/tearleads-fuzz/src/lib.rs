@@ -55,6 +55,10 @@ mod lean_http_slot_vectors;
 #[cfg(test)]
 mod lean_sync_vectors;
 #[cfg(test)]
+mod native_sync_abi;
+#[cfg(test)]
+mod phase4_intents;
+#[cfg(test)]
 mod repos;
 #[cfg(test)]
 mod rpc_dispatch;
@@ -62,6 +66,10 @@ mod rpc_dispatch;
 mod schema;
 #[cfg(test)]
 mod seeds;
+#[cfg(test)]
+mod seeds_registry;
+#[cfg(test)]
+mod sql_codec;
 #[cfg(test)]
 mod storage_session;
 #[cfg(test)]
