@@ -136,6 +136,7 @@ export async function deriveRotatedContainerState(input: {
   readonly parentKekState?: VerifiedContainerKekState | null;
   readonly paths: readonly (readonly AccessManifestBundleWire[])[];
   readonly previous: AccessManifestBundleWire;
+  readonly replacementPrincipalPolicy?: VerifiedPrincipalPolicy | undefined;
   readonly request: ContainerMutationRequest;
 }): Promise<BuiltRotationWithState> {
   const prev = asVerifiedContainerManifest(input.previous);
@@ -163,8 +164,20 @@ export async function deriveRotatedContainerState(input: {
     manifestHash,
     state: state as unknown as Record<string, unknown>,
   };
-  const principalPolicies: readonly VerifiedPrincipalPolicy[] =
-    await loadPrincipalPoliciesForContainerPaths(input.paths);
+  const loadedPolicies = await loadPrincipalPoliciesForContainerPaths(
+    input.paths,
+  );
+  const replacement = input.replacementPrincipalPolicy;
+  const principalPolicies: readonly VerifiedPrincipalPolicy[] = replacement
+    ? [
+        ...loadedPolicies.filter(
+          (policy) =>
+            policy.principalType !== replacement.principalType ||
+            policy.principalId !== replacement.principalId,
+        ),
+        replacement,
+      ]
+    : loadedPolicies;
   const verifiedKek = await verifyContainerKekState({
     containerManifest: asVerifiedContainerManifest(bundle),
     keyEpoch: input.request.keyEpoch as unknown as ContainerKeyEpoch,
