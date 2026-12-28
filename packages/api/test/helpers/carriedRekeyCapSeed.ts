@@ -14,33 +14,25 @@ function nextSeedHash(): string {
 }
 
 /**
- * Seeds `count` distinct depth-1 intermediates, each with a directly granted
- * depth-2 leaf, contributing exactly `count` structural carry nodes to the org.
+ * Seeds one directly granted depth-2 leaf under each container in `parentIds`,
+ * making every listed parent a structural carry node (and owed on root rotation).
  */
-export async function seedCarryNodes(
+export async function seedGrantedLeavesUnder(
   organizationId: string,
-  rootId: string,
-  count: number,
+  parentIds: readonly string[],
 ): Promise<void> {
-  if (count === 0) return;
-  const intermediates = Array.from({ length: count }, () =>
+  if (parentIds.length === 0) return;
+  const leaves = Array.from({ length: parentIds.length }, () =>
     crypto.randomUUID(),
   );
-  const leaves = Array.from({ length: count }, () => crypto.randomUUID());
-  await db.insert(containers).values([
-    ...intermediates.map((id) => ({
-      depth: 1,
-      id,
-      organizationId,
-      parentId: rootId,
-    })),
-    ...leaves.map((id, index) => ({
+  await db.insert(containers).values(
+    leaves.map((id, index) => ({
       depth: 2,
       id,
       organizationId,
-      parentId: intermediates[index] ?? rootId,
+      parentId: parentIds[index] ?? null,
     })),
-  ]);
+  );
   const hashes = leaves.map(() => nextSeedHash());
   await db.insert(accessManifestHeads).values(
     leaves.map((id, index) => ({
@@ -60,6 +52,30 @@ export async function seedCarryNodes(
       subjectType: "user",
     })),
   );
+}
+
+/**
+ * Seeds `count` distinct depth-1 intermediates, each with a directly granted
+ * depth-2 leaf, contributing exactly `count` structural carry nodes to the org.
+ */
+export async function seedCarryNodes(
+  organizationId: string,
+  rootId: string,
+  count: number,
+): Promise<void> {
+  if (count === 0) return;
+  const intermediates = Array.from({ length: count }, () =>
+    crypto.randomUUID(),
+  );
+  await db.insert(containers).values(
+    intermediates.map((id) => ({
+      depth: 1,
+      id,
+      organizationId,
+      parentId: rootId,
+    })),
+  );
+  await seedGrantedLeavesUnder(organizationId, intermediates);
 }
 
 export async function manifestHeadHash(
