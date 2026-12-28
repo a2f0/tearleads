@@ -6,16 +6,18 @@
 
 use std::sync::LazyLock;
 
+use serde_json::json;
+use tearleads_client::ports::{PortError, RngPort};
 use tearleads_client::repos::org_read_model::OrgReadModelMode;
 use tearleads_client::repos::principal_policy::PrincipalMutationJournalRow;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::admin::org_read_model::parse_org_read_model_page;
 use tearleads_engine::admin::policy_journal::{
-    PrincipalMutationJournalScope, open_principal_mutation, principal_mutation_journal_record_id,
-    principal_mutation_journal_scope_id,
+    AuthoredPrincipalMutation, PrincipalMutationJournalScope, open_principal_mutation,
+    principal_mutation_journal_record_id, seal_principal_mutation,
 };
 use tearleads_engine::sync::purge_selection::PurgeSelection;
 use tearleads_engine::sync::{SyncError, hex_lower};
@@ -39,28 +41,66 @@ const PHASE4_INTENT_METHODS: &[(&str, &str)] = &[
     ("EngineContainerService", "EmptyTrash"),
 ];
 
+struct FixedFuzzRng;
+
+impl RngPort for FixedFuzzRng {
+    fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), PortError> {
+        dest.fill(0x5a);
+        Ok(())
+    }
+}
+
 struct JournalFuzzFixture {
     public_key: Vec<u8>,
     scope: PrincipalMutationJournalScope,
-    scope_id: String,
+    valid_row: PrincipalMutationJournalRow,
+    valid_sig_bytes: Vec<u8>,
 }
 
 static JOURNAL_FIXTURE: LazyLock<JournalFuzzFixture> = LazyLock::new(|| {
-    let (public_key, _secret_key) =
+    let (public_key, secret_key) =
         ml_dsa87_keygen(&[0x42_u8; 32]).expect("deterministic ML-DSA-87 keygen");
     let signing_fingerprint = hex_lower(&sha256_bytes(&public_key));
     let scope = PrincipalMutationJournalScope {
         identity_trust_domain: "https://api.tearleads.test".to_owned(),
         organization_id: "org-fuzz".to_owned(),
         user_id: "user-fuzz".to_owned(),
-        signing_fingerprint,
+        signing_fingerprint: signing_fingerprint.clone(),
         device_signer: None,
     };
-    let scope_id = principal_mutation_journal_scope_id(&scope).expect("valid journal scope id");
+    let mutation = AuthoredPrincipalMutation::GroupDelete {
+        group_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+        request: json!({
+            "organizationPolicy": {
+                "state": {
+                    "principalType": "organization",
+                    "principalId": "org-fuzz",
+                    "signerUserId": "user-fuzz",
+                    "signerDeviceId": "root",
+                    "signerUserKeyFingerprint": signing_fingerprint,
+                }
+            }
+        }),
+    };
+    let valid_row = seal_principal_mutation(
+        &mut FixedFuzzRng,
+        &scope,
+        &mutation,
+        &public_key,
+        &secret_key,
+    )
+    .expect("honest journal mutation must seal cleanly");
+    let opened = open_principal_mutation(&scope, &valid_row, &public_key)
+        .expect("honest sealed journal row must open cleanly");
+    assert_eq!(opened, mutation);
+    let valid_sig_bytes = decode_canonical_base64(&valid_row.signature)
+        .expect("sealed ML-DSA-87 signature must be canonical base64");
+    assert_eq!(valid_sig_bytes.len(), 4627);
     JournalFuzzFixture {
         public_key,
         scope,
-        scope_id,
+        valid_row,
+        valid_sig_bytes,
     }
 });
 
@@ -93,6 +133,34 @@ fn fuzz_phase4_plain_intent_org_share_and_placement_proto() {
 }
 
 pub(crate) fn check_phase4_org_read_model_and_purge_selection(bytes: &[u8]) {
+    let fixture = &*JOURNAL_FIXTURE;
+
+    // 1. Flip a fuzz-chosen byte inside the real 4627-byte ML-DSA-87 signature
+    // while keeping the exact signature length and valid body so `ml_dsa87_verify`
+    // executes full cryptographic verification and rejects with `SignatureMismatch`.
+    let mut tampered_sig = fixture.valid_sig_bytes.clone();
+    let idx = usize::from(bytes.first().copied().unwrap_or(0))
+        | (usize::from(bytes.get(1).copied().unwrap_or(0)) << 8);
+    let delta = bytes.get(2).copied().unwrap_or(1).max(1);
+    let sig_len = tampered_sig.len();
+    tampered_sig[idx % sig_len] ^= delta;
+    let sig_tampered_row = PrincipalMutationJournalRow {
+        signature: encode_canonical_base64(&tampered_sig),
+        ..fixture.valid_row.clone()
+    };
+    let _ = principal_mutation_journal_record_id(&sig_tampered_row);
+    let sig_opened =
+        open_principal_mutation(&fixture.scope, &sig_tampered_row, &fixture.public_key);
+    assert!(
+        matches!(
+            sig_opened,
+            Err(SyncError::Keying(ref refusal))
+                if refusal.kind
+                    == KeyingRefusalKind::Verification(KeyingVerificationCode::SignatureMismatch)
+        ),
+        "single-byte ML-DSA-87 signature tamper must fail with SignatureMismatch, got {sig_opened:?}"
+    );
+
     let Ok(text) = core::str::from_utf8(bytes) else {
         return;
     };
@@ -122,29 +190,27 @@ pub(crate) fn check_phase4_org_read_model_and_purge_selection(bytes: &[u8]) {
         }
     }
 
-    // Populate matching organization, computed scope_id, matching ML-DSA-87
-    // public key fingerprint, and canonical base64 signature bytes so
-    // `open_principal_mutation` executes `ml_dsa87_verify` before rejecting
-    // arbitrary bodies with `SignatureMismatch`.
-    let fixture = &*JOURNAL_FIXTURE;
-    let row = PrincipalMutationJournalRow {
-        scope_id: fixture.scope_id.clone(),
-        organization_id: fixture.scope.organization_id.clone(),
-        identity_bundle_format: 1,
-        serialized_request: text.to_owned(),
-        signature: encode_canonical_base64(bytes),
-    };
-    let _ = principal_mutation_journal_record_id(&row);
-    let opened = open_principal_mutation(&fixture.scope, &row, &fixture.public_key);
-    assert!(
-        matches!(
-            opened,
-            Err(SyncError::Keying(ref refusal))
-                if refusal.kind
-                    == KeyingRefusalKind::Verification(KeyingVerificationCode::SignatureMismatch)
-        ),
-        "forged journal row must fail ml_dsa87_verify with SignatureMismatch, got {opened:?}"
-    );
+    // 2. Replace the signed body with arbitrary UTF-8 while keeping the real
+    // 4627-byte signature so body tampering also fails cryptographic verification.
+    if text != fixture.valid_row.serialized_request {
+        let body_tampered_row = PrincipalMutationJournalRow {
+            serialized_request: text.to_owned(),
+            ..fixture.valid_row.clone()
+        };
+        let body_opened =
+            open_principal_mutation(&fixture.scope, &body_tampered_row, &fixture.public_key);
+        assert!(
+            matches!(
+                body_opened,
+                Err(SyncError::Keying(ref refusal))
+                    if refusal.kind
+                        == KeyingRefusalKind::Verification(
+                            KeyingVerificationCode::SignatureMismatch
+                        )
+            ),
+            "tampered journal body must fail ml_dsa87_verify with SignatureMismatch, got {body_opened:?}"
+        );
+    }
 }
 
 #[test]

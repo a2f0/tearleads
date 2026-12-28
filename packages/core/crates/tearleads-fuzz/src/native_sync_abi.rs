@@ -26,7 +26,7 @@ const SYNC_STATUS_METHODS: &[&str] = &[
     "tearleads.engine.v1.EngineContainerService/PurgeContainer",
     "tearleads.engine.v1.EngineContainerService/EmptyTrash",
     "tearleads.engine.v1.EngineDocumentService/PurgeDocument",
-    "tearleads.engine.v1.EngineSystemService/ClearSession",
+    "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
 ];
 
 pub(crate) fn check_native_sync_config_and_background_request_json(bytes: &[u8]) {
@@ -107,6 +107,10 @@ macro_rules! outcome_status_payload {
 
 fn structured_status_response(shape_sel: u8, effect_count: usize) -> (&'static str, Vec<u8>) {
     let status = pb::SyncStatus {
+        authenticated: true,
+        credentials_installed: true,
+        tree_ready: true,
+        root_listing_confirmed: true,
         effects: vec![pb::HostEffect::default(); effect_count],
         ..pb::SyncStatus::default()
     };
@@ -192,6 +196,46 @@ fn check_structured_ws_origin_pinning(use_https: bool, host_sel: u8, port_sel: u
     assert!(validate_ws_url_for_origin(&wrong_host_ws, &api_origin).is_err());
 }
 
+macro_rules! decode_outcome_status {
+    ($resp:path, $variant:path, $payload:expr) => {
+        match <$resp>::decode($payload).unwrap().outcome.unwrap() {
+            $variant(s) => s,
+            other => panic!("unexpected stripped outcome: {other:?}"),
+        }
+    };
+}
+
+fn decode_stripped_status(shape_sel: u8, stripped_envelope: &[u8]) -> pb::SyncStatus {
+    let env = RpcResponse::decode(stripped_envelope).expect("valid stripped RpcResponse");
+    let Some(rpc_response::Result::Payload(ref payload)) = env.result else {
+        panic!("expected payload in stripped RpcResponse");
+    };
+    let bytes = payload.as_slice();
+    match shape_sel % 5 {
+        0 => pb::SyncStepResponse::decode(bytes).unwrap().status.unwrap(),
+        1 => decode_outcome_status!(
+            pb::DeleteContainerResponse,
+            pb::delete_container_response::Outcome::RemoteSyncStatus,
+            bytes
+        ),
+        2 => decode_outcome_status!(
+            pb::PurgeContainerResponse,
+            pb::purge_container_response::Outcome::RemoteSyncStatus,
+            bytes
+        ),
+        3 => decode_outcome_status!(
+            pb::EmptyTrashResponse,
+            pb::empty_trash_response::Outcome::RemoteSyncStatus,
+            bytes
+        ),
+        _ => decode_outcome_status!(
+            pb::PurgeDocumentResponse,
+            pb::purge_document_response::Outcome::RemoteSyncStatus,
+            bytes
+        ),
+    }
+}
+
 #[test]
 fn fuzz_native_sync_wire_peek_strip_and_ws_origin() {
     bolero::check!()
@@ -212,9 +256,22 @@ fn fuzz_native_sync_wire_peek_strip_and_ws_origin() {
                 extract_and_strip_sync_status(structured_method, &structured_env)
                     .expect("structured SyncStatus envelope must extract");
             assert_eq!(extracted, effect_count);
+            let kept = decode_stripped_status(*method_sel, &stripped);
+            assert!(kept.authenticated);
+            assert!(kept.credentials_installed);
+            assert!(kept.tree_ready);
+            assert!(kept.root_listing_confirmed);
+            assert_eq!(kept.effects.len(), 0);
             let (remaining, _) = extract_and_strip_sync_status(structured_method, &stripped)
                 .expect("stripped RpcResponse must remain decodable");
             assert_eq!(remaining, 0);
+            assert!(
+                extract_and_strip_sync_status(
+                    "tearleads.engine.v1.EngineSystemService/ClearSession",
+                    &structured_env,
+                )
+                .is_none()
+            );
 
             // Arbitrary wire bytes into extract_and_strip_sync_status.
             let method = SYNC_STATUS_METHODS[usize::from(*method_sel) % SYNC_STATUS_METHODS.len()];

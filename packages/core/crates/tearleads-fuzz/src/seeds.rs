@@ -17,6 +17,23 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use tearleads_client::ports::{HttpMethod, PortError};
+use tearleads_engine::admin::org_read_model::parse_org_read_model_page;
+use tearleads_engine::sync::purge_selection::PurgeSelection;
+use tearleads_engine_wasm::fuzz_codec::{
+    decode_blob_ack_response, decode_blob_read_response, decode_blob_request, decode_sql_request,
+    decode_sql_response,
+};
+use tearleads_native::sync_parsers::{
+    ParsedBackgroundSyncRequest, organizations_refused_for_payment,
+    parse_background_sync_request_json, parse_native_sync_config_json,
+};
+use tearleads_proto::Message as _;
+use tearleads_proto::engine::v1::{
+    MoveContainerRequest, RelinkDocumentRequest, RemoteContainerMutationRequest,
+    RemoteOrgWorkflowRequest,
+};
+
 use crate::seeds_registry::SEED_TARGETS;
 
 fn seeds_dir() -> PathBuf {
@@ -160,6 +177,120 @@ fn replay_all_committed_seed_corpora() {
             spec.file_name
         );
     }
+}
+
+#[test]
+fn verify_phase4_codec_and_native_seed_variants() {
+    let dir = seeds_dir();
+
+    let (_, sql_blob_seeds) = parse_seed_file(&dir.join("host-sql-blob-frames.hex"));
+    assert!(
+        sql_blob_seeds
+            .iter()
+            .any(|s| decode_sql_response(s).is_ok())
+    );
+    assert!(
+        sql_blob_seeds
+            .iter()
+            .any(|s| matches!(decode_sql_response(s), Err(PortError::Busy(_))))
+    );
+    assert!(
+        sql_blob_seeds
+            .iter()
+            .any(|s| matches!(decode_blob_read_response(s), Ok(Some(_))))
+    );
+    assert!(
+        sql_blob_seeds
+            .iter()
+            .any(|s| matches!(decode_blob_read_response(s), Ok(None)))
+    );
+    assert!(
+        sql_blob_seeds
+            .iter()
+            .any(|s| decode_blob_ack_response(s).is_ok())
+    );
+    assert!(sql_blob_seeds.iter().any(|s| decode_sql_request(s).is_ok()));
+    assert!(
+        sql_blob_seeds
+            .iter()
+            .any(|s| decode_blob_request(s).is_ok())
+    );
+
+    let (_, native_seeds) = parse_seed_file(&dir.join("native-sync-abi-json.hex"));
+    assert!(
+        native_seeds
+            .iter()
+            .any(|s| parse_native_sync_config_json(s).is_ok())
+    );
+    assert!(native_seeds.iter().any(|s| matches!(
+        parse_background_sync_request_json(s),
+        Ok(ParsedBackgroundSyncRequest::Drain { .. })
+    )));
+    assert!(native_seeds.iter().any(|s| matches!(
+        parse_background_sync_request_json(s),
+        Ok(ParsedBackgroundSyncRequest::ColdStart {
+            has_credentials_proto: true,
+            ..
+        })
+    )));
+    assert!(native_seeds.iter().any(|s| {
+        !organizations_refused_for_payment(HttpMethod::Get, 402, "https://api.example/x", s)
+            .is_empty()
+    }));
+    assert!(native_seeds.iter().any(|s| {
+        !organizations_refused_for_payment(
+            HttpMethod::Post,
+            200,
+            "https://api.example/documents/pulls/query",
+            s,
+        )
+        .is_empty()
+    }));
+}
+
+#[test]
+fn verify_phase4_intent_and_org_seed_variants() {
+    let dir = seeds_dir();
+
+    let (_, proto_seeds) = parse_seed_file(&dir.join("phase4-plain-intent-proto.hex"));
+    assert!(proto_seeds.iter().any(|s| {
+        s.first() == Some(&0)
+            && RemoteOrgWorkflowRequest::decode(&s[1..])
+                .is_ok_and(|r| r.operation != 0 && r.organization_id.as_deref() == Some("org-1"))
+    }));
+    assert!(proto_seeds.iter().any(|s| {
+        s.first() == Some(&1)
+            && RemoteContainerMutationRequest::decode(&s[1..])
+                .is_ok_and(|r| r.operation != 0 && r.container_id.as_deref() == Some("c-1"))
+    }));
+    assert!(proto_seeds.iter().any(|s| {
+        s.first() == Some(&4)
+            && RelinkDocumentRequest::decode(&s[1..])
+                .is_ok_and(|r| r.local_id.as_deref() == Some("doc-1"))
+    }));
+    assert!(proto_seeds.iter().any(|s| {
+        s.first() == Some(&7)
+            && MoveContainerRequest::decode(&s[1..])
+                .is_ok_and(|r| r.container_id == "c-1" && r.target_parent_id == "p-2")
+    }));
+
+    let (_, org_purge_seeds) = parse_seed_file(&dir.join("phase4-org-read-model-and-purge.hex"));
+    assert!(org_purge_seeds.iter().any(|s| {
+        core::str::from_utf8(s).is_ok_and(|t| {
+            serde_json::from_str::<serde_json::Value>(t)
+                .ok()
+                .and_then(|v| parse_org_read_model_page(&v, "org-fuzz").ok())
+                .is_some()
+        })
+    }));
+    assert!(org_purge_seeds.iter().any(|s| {
+        core::str::from_utf8(s)
+            .is_ok_and(|t| PurgeSelection::resume(t, "folder-root", false).is_ok())
+    }));
+    assert!(org_purge_seeds.iter().any(|s| {
+        core::str::from_utf8(s)
+            .is_ok_and(|t| PurgeSelection::resume(t, "folder-root", true).is_ok())
+    }));
 }
 
 #[test]
