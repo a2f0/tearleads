@@ -1,5 +1,4 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import type { ContainerNode } from "@tearleads/client-sdk";
 import {
   MiniAppWindow,
   RoutedPane,
@@ -15,6 +14,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
+import {
+  createContainerNode,
+  EXPLORER_TEST_SLOTS,
+} from "../../../../test/helpers/explorer-store/containerNodeFixtures";
 import {
   createMiniApps,
   EmptyMiniApp,
@@ -250,42 +253,26 @@ for (const mode of ["routed", "windowed"] as const) {
   });
 }
 
-function makeLocalContainerNode(
-  overrides: Partial<ContainerNode> & Pick<ContainerNode, "id" | "name">,
-): ContainerNode {
-  return {
-    kind: "container",
-    metadataReady: true,
-    organizationId: "org-1",
-    parentId: null,
-    syncState: {
-      category: null,
-      lastError: null,
-      pendingAttachmentBytes: 0,
-      pendingAttachmentCount: 0,
-      pendingUpdateCount: 0,
-      refusalCode: null,
-      status: "synced",
-    },
-    ...overrides,
-  };
-}
-
 test("grants listing disables Open folder for hidden, unhydrated, or unsynced folders until Explorer can show them", async () => {
   saveAppFeatureFlag(HIDE_SYSTEM_GRANTS_KEY, "disabled");
 
   let snapshot = {
     nodes: [
-      makeLocalContainerNode({ id: "container-visible", name: "Roadmap" }),
-      makeLocalContainerNode({
-        id: "container-metadata",
-        name: "Org Metadata",
-        systemSlot: "sys_v1_organization_metadata",
+      createContainerNode("container-visible", {
+        metadataReady: true,
+        name: "Roadmap",
+        parentId: null,
       }),
-      makeLocalContainerNode({
-        id: "container-unhydrated",
+      createContainerNode("container-metadata", {
+        metadataReady: true,
+        name: "Org Metadata",
+        parentId: null,
+        systemSlot: EXPLORER_TEST_SLOTS.roster,
+      }),
+      createContainerNode("container-unhydrated", {
         metadataReady: false,
         name: "Hydrating",
+        parentId: null,
       }),
     ],
     ready: true,

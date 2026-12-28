@@ -1,8 +1,5 @@
 import { getVisibleExplorerNodes } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
-import type {
-  ContainerNode,
-  EngineSliceParamsMap,
-} from "@tearleads/client-sdk";
+import type { ContainerNode } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
 import { useAppFeatureFlags } from "../../providers/feature-flags/AppFeatureFlagsProvider";
 import {
@@ -11,11 +8,11 @@ import {
 } from "../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
 import { useDeviceFirstContextIfMounted } from "../device-first/DeviceFirstProvider";
+import { useExplorerEngineNodes } from "./useExplorerEngineSlice";
 import {
-  mapEngineContainersToExplorerNodes,
-  useExplorerEngineSlice,
-} from "./useExplorerEngineSlice";
-import { useOptionalExplorerSystemProvisioning } from "./useExplorerSystemProvisioning";
+  isPersonalOrganizationAuth,
+  useOptionalExplorerSystemProvisioning,
+} from "./useExplorerSystemProvisioning";
 
 const EMPTY_NODES: ReadonlyArray<ContainerNode> = [];
 const NOOP_UNSUBSCRIBE = () => undefined;
@@ -46,25 +43,10 @@ export function useExplorerVisibleContainerIds(): ReadonlySet<string> | null {
   );
   const storeSnapshot = useTearleadsExternalValue(subscribe, getSnapshot);
   const runtime = deviceFirst?.runtime ?? optionalRuntime;
-  const containerId = runtime?.state.containerId;
-  const explorerSliceParams = useMemo<EngineSliceParamsMap["explorer"]>(
-    () => (containerId ? { containerId } : {}),
-    [containerId],
-  );
-  const engineSlice = useExplorerEngineSlice(explorerSliceParams);
   const legacyNodes = storeSnapshot?.nodes ?? EMPTY_NODES;
-  const legacyNodesById = useMemo(
-    () => new Map(legacyNodes.map((node) => [node.id, node])),
-    [legacyNodes],
-  );
-  const engineNodes = useMemo(
-    () =>
-      engineSlice?.status === "ready"
-        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers, {
-            legacyNodesById,
-          })
-        : null,
-    [engineSlice, legacyNodesById],
+  const { engineNodes } = useExplorerEngineNodes(
+    runtime?.state.containerId,
+    legacyNodes,
   );
   const sourceNodes =
     engineNodes ?? (storeSnapshot ? storeSnapshot.nodes : null);
@@ -72,12 +54,8 @@ export function useExplorerVisibleContainerIds(): ReadonlySet<string> | null {
   const auth = runtime?.auth;
   const currentOrganizationId = auth?.organizationId ?? null;
   const rootContainerId = runtime?.state.documentContainerId ?? null;
-  const isPersonalOrganization = auth?.isAuthenticated
-    ? currentOrganizationId !== null &&
-      currentOrganizationId === auth.defaultOrganizationId
-    : true;
   const { visibleSystemSlots } = useOptionalExplorerSystemProvisioning({
-    isPersonalOrganization,
+    isPersonalOrganization: isPersonalOrganizationAuth(auth),
     logError: tearleads?.logError ?? NOOP_LOG_ERROR,
     nodes: sourceNodes ?? EMPTY_NODES,
     organizationId: currentOrganizationId,

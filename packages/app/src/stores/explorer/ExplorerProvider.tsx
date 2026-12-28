@@ -10,7 +10,6 @@ import type {
   ContainerContentsSnapshot,
   ContainerContentsStore,
   ContainerNode,
-  EngineSliceParamsMap,
   EngineSliceView,
   LocalProjectionView,
   ReconciliationService,
@@ -40,10 +39,13 @@ import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearle
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
 import { ensureTrashSystemContainer } from "../systemContainerTrash";
 import {
-  mapEngineContainersToExplorerNodes,
-  useExplorerEngineSlice,
+  useExplorerEngineNodes,
+  useProjectEngineExplorerNodes,
 } from "./useExplorerEngineSlice";
-import { useExplorerSystemProvisioning } from "./useExplorerSystemProvisioning";
+import {
+  isPersonalOrganizationAuth,
+  useExplorerSystemProvisioning,
+} from "./useExplorerSystemProvisioning";
 
 export {
   canProvisionExplorerSystemContainers,
@@ -166,25 +168,6 @@ function useEnsureExplorerTrashContainer(
   ]);
 }
 
-function useEngineProjectedExplorerNodes(
-  engineSlice: EngineSliceView<"explorer"> | null,
-  legacyNodes: ReadonlyArray<ContainerNode>,
-): ReadonlyArray<ContainerNode> | null {
-  const legacyNodesById = useMemo(
-    () => new Map(legacyNodes.map((node) => [node.id, node])),
-    [legacyNodes],
-  );
-  return useMemo(
-    () =>
-      engineSlice?.status === "ready"
-        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers, {
-            legacyNodesById,
-          })
-        : null,
-    [engineSlice, legacyNodesById],
-  );
-}
-
 function useExplorerStoreAndSlice() {
   const engineClient = useIdentityEngineClient();
   const deviceFirst = useDeviceFirstContainerContents();
@@ -225,17 +208,8 @@ function useExplorerStoreAndSlice() {
     deviceFirst.containerStore,
   );
   const storeSnapshot = useTearleadsExternalStoreSnapshot(store);
-  const { containerId } = deviceFirst.runtime.state;
-  // Explorer shows containers across all accessible organizations (including
-  // foreign-organization containers shared directly or through a group), so
-  // the slice subscription must not filter by the caller's active org.
-  const explorerSliceParams = useMemo<EngineSliceParamsMap["explorer"]>(
-    () => (containerId ? { containerId } : {}),
-    [containerId],
-  );
-  const engineSlice = useExplorerEngineSlice(explorerSliceParams);
-  const engineNodes = useEngineProjectedExplorerNodes(
-    engineSlice,
+  const { engineNodes, engineSlice } = useExplorerEngineNodes(
+    deviceFirst.runtime.state.containerId,
     legacySnapshot.nodes,
   );
   return {
@@ -257,10 +231,7 @@ export function ExplorerProvider({
   const { reconciler, runtime, view } = deviceFirst;
   // System folders are made under this root, so they are looked up there too.
   const rootContainerId = runtime.state.documentContainerId ?? null;
-  const isPersonalOrganization = runtime.auth.isAuthenticated
-    ? runtime.auth.organizationId !== null &&
-      runtime.auth.organizationId === runtime.auth.defaultOrganizationId
-    : true;
+  const isPersonalOrganization = isPersonalOrganizationAuth(runtime.auth);
   const provisioning = useExplorerSystemProvisioning({
     isPersonalOrganization,
     nodes: activeNodes,
@@ -365,7 +336,7 @@ export function useExplorer(): ExplorerContextValue {
     throw new Error("useExplorer must be used within an ExplorerProvider.");
   }
   const snapshot = useTearleadsExternalStoreSnapshot(context.store);
-  const engineNodes = useEngineProjectedExplorerNodes(
+  const engineNodes = useProjectEngineExplorerNodes(
     context.engineSlice ?? null,
     context.fallbackNodes ?? snapshot.nodes,
   );

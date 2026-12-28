@@ -42,6 +42,22 @@ const getEmptyBuiltInSystemContainers = () => EMPTY_BUILT_IN_SYSTEM_CONTAINERS;
 const deriveOrganizationBuiltInSystemContainers = (organizationId: string) =>
   deriveBuiltInSystemContainers({ organizationId });
 
+export function isPersonalOrganizationAuth(
+  auth:
+    | {
+        readonly defaultOrganizationId?: string | null | undefined;
+        readonly isAuthenticated: boolean;
+        readonly organizationId: string | null;
+      }
+    | null
+    | undefined,
+): boolean {
+  return auth?.isAuthenticated
+    ? auth.organizationId !== null &&
+        auth.organizationId === auth.defaultOrganizationId
+    : true;
+}
+
 function useBuiltInSystemContainers(input: {
   enabled: boolean;
   logError: (message: string | Error, cause?: unknown) => void;
