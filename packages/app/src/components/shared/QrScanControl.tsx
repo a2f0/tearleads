@@ -200,7 +200,7 @@ export function QrScanControl<T>({
     return (
       <div className="recovery-key-scan">
         {button}
-        <MiniAppStatus>{control.notice}</MiniAppStatus>
+        <MiniAppStatus role="status">{control.notice}</MiniAppStatus>
       </div>
     );
   }

@@ -145,9 +145,9 @@ test("defaultScanning falls back to the trigger button with a neutral hint when 
   });
   expect(view.queryByLabelText("Pairing QR camera")).toBeNull();
   expect(view.queryByRole("alert")).toBeNull();
-  expect(
-    view.getByText(/Camera access was denied.*paste the pairing code/u),
-  ).toBeTruthy();
+  expect(view.getByRole("status").textContent).toMatch(
+    /Camera access was denied.*paste the pairing code/u,
+  );
 
   fireEvent.click(view.getByRole("button", { name: "Scan Pairing QR" }));
   const alert = await view.findByRole("alert");
