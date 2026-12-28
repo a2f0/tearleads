@@ -84,6 +84,7 @@ test("compact note with existing attachments starts collapsed and toggles open o
 
   const toggle = view.getByRole("button", { name: /Attachments · 2/u });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(toggle.getAttribute("aria-controls")).toBeNull();
   // Highest-priority attention status surfaces even while collapsed.
   expect(within(toggle).getByText("Unavailable")).toBeTruthy();
   // List stays hidden until expanded so the note keeps the screen.
@@ -96,6 +97,7 @@ test("compact note with existing attachments starts collapsed and toggles open o
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(within(toggle).queryByText("Unavailable")).toBeNull();
   const list = view.getByRole("list", { name: "Attachments" });
+  expect(toggle.getAttribute("aria-controls")).toBe(list.id);
   expect(within(list).getByText("diagram.png")).toBeTruthy();
   expect(within(list).getByText("spec.pdf")).toBeTruthy();
   expect(within(list).getByText("Syncing")).toBeTruthy();
@@ -103,6 +105,7 @@ test("compact note with existing attachments starts collapsed and toggles open o
 
   fireEvent.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(toggle.getAttribute("aria-controls")).toBeNull();
   expect(view.queryByRole("list", { name: "Attachments" })).toBeNull();
 });
 
@@ -179,6 +182,7 @@ test("compact drawer auto-expands on attach and resets when cleared or switching
 
 test("an in-flight attach started on note A does not expand note B after switching", async () => {
   let resolveAttachA!: () => void;
+  let attachACalls = 0;
   const attachA = new Promise<void>((resolve) => {
     resolveAttachA = resolve;
   });
@@ -193,7 +197,10 @@ test("an in-flight attach started on note A does not expand note B after switchi
     [
       "note-a",
       {
-        attachFiles: () => attachA,
+        attachFiles: () => {
+          attachACalls += 1;
+          return attachA;
+        },
         attachments: [],
         store: {} as DocumentStore,
       },
@@ -264,11 +271,13 @@ test("an in-flight attach started on note A does not expand note B after switchi
       files: [new File(["hello"], "draft.txt", { type: "text/plain" })],
     },
   });
-  // Flush File.arrayBuffer() so attachFiles(A) is in flight before switching.
+  // Let the async upload preparation finish and confirm attachFiles(A) is in
+  // flight before switching to note B.
   await act(async () => {
     await Promise.resolve();
     await Promise.resolve();
   });
+  expect(attachACalls).toBe(1);
 
   // Switch to note B while note A's attach is still pending.
   view.rerender(renderFor("note-b"));

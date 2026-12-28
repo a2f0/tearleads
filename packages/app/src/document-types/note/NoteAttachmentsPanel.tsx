@@ -155,7 +155,7 @@ function CompactAttachmentsHeader({
   return (
     <div className="note-document-attachments-header">
       <button
-        aria-controls={listId}
+        aria-controls={expanded ? listId : undefined}
         aria-expanded={expanded}
         className="note-document-attachments-toggle"
         onClick={onToggleExpanded}
