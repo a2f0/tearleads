@@ -182,7 +182,9 @@ fn keep_unsent_places<S: StoragePort + ?Sized>(
     })
 }
 
-/// Keeps the place of a new note, whose work is stored before its folder is.
+/// Keeps the place of a newly materialized note (recording its shown folder or the
+/// author-only Recovery sentinel when unfiled, including deferred notes created without
+/// a queued history update yet).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -232,7 +234,8 @@ pub fn keep_typed_places_for_attachment<S: StoragePort + ?Sized>(
 }
 
 /// The user is about to put a note into the folders `linked`. With that they choose the places
-/// where they see those that are new. The other folders keep the place that they had.
+/// where they see those that are new, while existing folders are kept if still shown (narrowed
+/// otherwise) and unlinking all folders records the Recovery sentinel.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].

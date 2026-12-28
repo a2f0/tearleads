@@ -3,6 +3,7 @@
 
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
+    append_reemitted_history_updates,
 };
 use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, delete_tombstone_hold, save_tombstone_hold,
@@ -11,23 +12,43 @@ use tearleads_client::repos::typed_places::recheck_places_in;
 
 use super::*;
 
-fn queue_edit(conn: &mut NativeSqliteConnection, local_id: &str, update_id: &str) {
-    append_history_updates(
-        conn,
-        &[DocumentHistoryUpdate {
-            id: format!("local:{update_id}"),
-            app_kind: DOCS.to_owned(),
-            local_id: local_id.to_owned(),
-            update_data: "AQ==".to_owned(),
-            created_at: NOW.to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
+fn push_edit(conn: &mut NativeSqliteConnection, local_id: &str, update_id: &str, reemit: bool) {
+    let (prefix, state) = if reemit {
+        (
+            "outbox",
+            HistoryUpdateState::Outbox {
                 update_id: update_id.to_owned(),
                 partial: None,
                 rekey_count: 0,
             },
-        }],
-    )
-    .unwrap();
+        )
+    } else {
+        (
+            "local",
+            HistoryUpdateState::QueuedLocal {
+                update_id: update_id.to_owned(),
+                partial: None,
+                rekey_count: 0,
+            },
+        )
+    };
+    let row = DocumentHistoryUpdate {
+        id: format!("{prefix}:{update_id}"),
+        app_kind: DOCS.to_owned(),
+        local_id: local_id.to_owned(),
+        update_data: "AQ==".to_owned(),
+        created_at: NOW.to_owned(),
+        state,
+    };
+    if reemit {
+        append_reemitted_history_updates(conn, &[row]).unwrap();
+    } else {
+        append_history_updates(conn, &[row]).unwrap();
+    }
+}
+
+fn queue_edit(conn: &mut NativeSqliteConnection, local_id: &str, update_id: &str) {
+    push_edit(conn, local_id, update_id, false);
 }
 
 fn set_hidden(conn: &mut NativeSqliteConnection, doc_id: &str, container_id: &str, hidden: bool) {
@@ -381,4 +402,37 @@ fn open_prefix_refines_on_verified_ancestors_and_rejects_unsigned_listing_extens
     );
     let evil_other = signed_entry("plans3", "plans3/evil//", &["user:alice", "user:eve"]);
     assert!(waits_for_place(&mut conn, DOCS, "n-open3", &evil_other, "alice").unwrap());
+}
+
+/// Sync recovery re-emission (`append_reemitted_history_updates` -> `preserve_typed_places`)
+/// must preserve existing typed places without narrowing or widening, whereas a subsequent
+/// real user edit (`append_history_updates`) still narrows consent against what is shown now.
+#[test]
+fn reemitted_history_updates_preserve_existing_place_without_narrowing_or_widening() {
+    let mut conn = open_with_folders(&[("sharedA", None)]);
+    let shared_a = signed_entry("sharedA", "sharedA//", &["user:alice", "user:bob"]);
+
+    // 1. Edit in `sharedA`, then hide `sharedA` and re-emit via sync recovery: `sharedA//` stays.
+    insert_doc_in(&mut conn, "n-reemit", &["sharedA"]);
+    queue_edit(&mut conn, "n-reemit", "r1");
+    set_hidden(&mut conn, "n-reemit", "sharedA", true);
+    push_edit(&mut conn, "n-reemit", "r2", true);
+    assert_eq!(
+        typed_paths(&mut conn, "n-reemit"),
+        vec![("sharedA".to_owned(), "sharedA//".to_owned())]
+    );
+    assert!(!would_wait_for_place(&mut conn, DOCS, "n-reemit", &shared_a, "alice").unwrap());
+
+    // A subsequent real user edit while still hidden narrows to the Recovery sentinel.
+    queue_edit(&mut conn, "n-reemit", "r3");
+    assert_eq!(
+        typed_paths(&mut conn, "n-reemit"),
+        vec![(String::new(), "/".to_owned())]
+    );
+    assert!(waits_for_place(&mut conn, DOCS, "n-reemit", &shared_a, "alice").unwrap());
+
+    // 2. Re-emitting a Recovery edit after `sharedA` is unhidden must never widen past `('', '/')`.
+    set_hidden(&mut conn, "n-reemit", "sharedA", false);
+    push_edit(&mut conn, "n-reemit", "r4", true);
+    assert!(waits_for_place(&mut conn, DOCS, "n-reemit", &shared_a, "alice").unwrap());
 }
