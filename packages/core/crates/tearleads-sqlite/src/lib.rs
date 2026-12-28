@@ -79,6 +79,8 @@ mod schema_tests;
 mod stmt_cache;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod stmt_cache_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod storage_full_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage_port;
 #[cfg(all(test, not(target_arch = "wasm32")))]

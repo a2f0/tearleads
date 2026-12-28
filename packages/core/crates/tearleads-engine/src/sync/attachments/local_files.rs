@@ -273,6 +273,17 @@ where
     Ok(held)
 }
 
+/// Maps a local attachment blob write error to [`SyncError`], preserving
+/// [`crate::blobs::BlobError::StorageFull`] instead of erasing it into
+/// [`SyncError::Crypto`].
+pub(crate) fn map_blob_persist_err(context: &str, err: crate::blobs::BlobError) -> SyncError {
+    if err.is_storage_full() {
+        SyncError::Blob(err)
+    } else {
+        SyncError::Crypto(format!("failed to persist {context} blob: {err}"))
+    }
+}
+
 /// Stores a downloaded file and the `row` that names it, then gives up the file
 /// `held_key` that the slot named before. Without the row the new file goes again.
 ///
@@ -291,7 +302,7 @@ where
 {
     blob_store
         .write_blob(&row.storage_key, plaintext)
-        .map_err(|e| SyncError::Crypto(format!("failed to persist hydrated blob: {e}")))?;
+        .map_err(|e| map_blob_persist_err("hydrated", e))?;
     let replaced_key = held_key.filter(|key| *key != row.storage_key);
     if let Err(err) = upsert_attachment_blob_projection(storage, row) {
         if held_key.is_none() || replaced_key.is_some() {

@@ -52,6 +52,10 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "error": err.to_string(),
             "errorCode": "false_group_policy",
         },
+        other if other.is_storage_full() => json_obj! {
+            "error": other.to_string(),
+            "errorCode": "storage_full",
+        },
         SyncError::FolderKeyNotRenewed { .. } => json_obj! {
             "error": err.to_string(),
             "errorCode": "folder_key_not_renewed",
@@ -77,6 +81,25 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
         map.insert("serverMayHaveCommitted".to_owned(), Value::Bool(true));
     }
     payload
+}
+
+/// Reconstructs a typed local-storage [`SyncError`] from a savepoint failure
+/// payload encoded by [`encode_sync_error_payload`], falling back to
+/// [`SyncError::Protocol`] for untagged payloads.
+pub(crate) fn decode_savepoint_error_payload(payload: &Value, fallback: &str) -> SyncError {
+    let msg = payload
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or(fallback);
+    match payload.get("errorCode").and_then(Value::as_str) {
+        Some("storage_full") => SyncError::Port(PortError::StorageFull(
+            msg.strip_prefix("storage full: ").unwrap_or(msg).to_owned(),
+        )),
+        Some("storage_busy") => SyncError::Port(PortError::Busy(
+            msg.strip_prefix("storage busy: ").unwrap_or(msg).to_owned(),
+        )),
+        _ => SyncError::Protocol(msg.to_owned()),
+    }
 }
 
 /// Whether `err` has to be written down once everything that the run wrote is taken back.

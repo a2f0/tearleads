@@ -49,7 +49,7 @@ interface Vector {
   readonly op?: "read" | "write" | "delete";
   readonly key?: string;
   readonly data?: string;
-  readonly reply?: "ok" | "data" | "notFound" | "error";
+  readonly reply?: "ok" | "data" | "notFound" | "error" | "storageFull";
   readonly message?: string;
 }
 
@@ -163,7 +163,7 @@ function checkSqlResponse(vector: Vector, frame: Uint8Array): void {
       ok: false,
       status: STATUS_BY_NAME[status] ?? -1,
     });
-    if (status === "busy" || status === "io") {
+    if (status === "busy" || status === "io" || status === "storageFull") {
       const produced = executeHostSqlFrame(
         fakeDatabase(() => {
           throw new Error(message);
@@ -241,7 +241,7 @@ function checkBlobResponse(vector: Vector, frame: Uint8Array): void {
   const expected: FrameBlobResponse =
     reply === "data"
       ? { data: data ?? new Uint8Array(0), reply }
-      : reply === "error"
+      : reply === "error" || reply === "storageFull"
         ? { message: vector.message ?? "", reply }
         : { reply };
   expect(decodeBlobResponseFrame(frame)).toEqual(expected);
@@ -289,7 +289,7 @@ function expectRejected(kind: Vector["kind"], name: string, frame: Uint8Array) {
 
 describe("host frame golden vectors", () => {
   test("encode and decode identically on both sides", () => {
-    expect(vectors.version).toBe(1);
+    expect(vectors.version).toBe(2);
     expect(vectors.valid.length).toBeGreaterThanOrEqual(30);
     for (const vector of vectors.valid) {
       const frame = hexToBytes(vector.hex);
@@ -319,7 +319,7 @@ describe("host frame golden vectors", () => {
         frame.slice(0, length),
       );
       derived.push(Uint8Array.of(...frame, 0));
-      for (const version of [0, 2, 255]) {
+      for (const version of [0, 1, 3, 255]) {
         derived.push(Uint8Array.of(version, ...frame.subarray(1)));
       }
       for (const candidate of derived) {

@@ -435,14 +435,31 @@ where
                     blob_rollback_errors,
                 ));
             }
-            if !blob_rollback_errors.is_empty() {
-                return Err(EngineBackupError::InvalidArchive(format!(
-                    "{err}; blob rollback also failed: {}",
-                    blob_rollback_errors.join("; ")
-                )));
-            }
-            Err(err)
+            Err(attach_blob_rollback_errors(err, &blob_rollback_errors))
         }
+    }
+}
+
+fn attach_blob_rollback_errors(
+    err: EngineBackupError,
+    blob_rollback_errors: &[String],
+) -> EngineBackupError {
+    if blob_rollback_errors.is_empty() {
+        return err;
+    }
+    let detail = format!(
+        "{err}; blob rollback also failed: {}",
+        blob_rollback_errors.join("; ")
+    );
+    if err.is_storage_full() {
+        match err {
+            EngineBackupError::Blob(_) => {
+                EngineBackupError::Blob(crate::blobs::BlobError::StorageFull(detail))
+            }
+            _ => EngineBackupError::Port(tearleads_client::ports::PortError::StorageFull(detail)),
+        }
+    } else {
+        EngineBackupError::InvalidArchive(detail)
     }
 }
 

@@ -55,6 +55,9 @@ impl<H: EngineHostCallbacks> BlobStorePort for LazyEncryptedBlobStore<'_, H> {
 }
 
 fn map_vfs_err(err: &VfsError) -> EngineProtoError {
+    if err.is_storage_full() {
+        return EngineProtoError::from_cmd_err(("storage_full", err.to_string()));
+    }
     let code = match err {
         VfsError::NotFound(_) => ErrorCode::NotFound,
         VfsError::TooLarge(_) => ErrorCode::ResourceExhausted,

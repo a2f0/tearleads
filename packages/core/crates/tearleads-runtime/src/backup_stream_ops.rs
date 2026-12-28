@@ -127,7 +127,7 @@ pub(crate) fn begin_backup_export_core<H: EngineHostCallbacks>(
         Ok(res) => res,
         Err(err) => {
             sink.cleanup_staged();
-            return Err(("backup_error", err.to_string()));
+            return Err(crate::cmd_errors::backup_err(err));
         }
     };
     let chunk_count = sink.chunk_count;
@@ -364,7 +364,7 @@ pub(crate) fn append_backup_restore_chunk_core<H: EngineHostCallbacks>(
     if let Err(err) = write_res {
         let _ = host.delete_blob_direct(&restore_chunk_key(session_id, next_idx));
         state.backup_sessions.sync_staging_index(host);
-        return Err(("blob_error", err.to_string()));
+        return Err(crate::cmd_errors::blob_err(err));
     }
 
     if let Some(BackupStreamSession::Restore(sess)) =

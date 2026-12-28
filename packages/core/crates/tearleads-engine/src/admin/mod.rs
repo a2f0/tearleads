@@ -77,6 +77,8 @@ pub mod policy_history_org;
 mod policy_history_page;
 mod policy_history_page_cache;
 mod policy_history_page_held;
+#[cfg(test)]
+pub(crate) use self::policy_history_page_held::persist_verified_organization_directories;
 /// Zero-HTTP local-first verified policy history page snapshots.
 pub mod policy_history_page_local;
 /// Bounded-parallel group verification for foreground policy history page reads.

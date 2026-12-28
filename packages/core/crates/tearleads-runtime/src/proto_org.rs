@@ -326,8 +326,10 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
     ) -> Result<MeasureOrgDeviceDataUsageResponse, Self::Error> {
         let organization_id = require_non_empty(&request.organization_id, "organizationId")?;
         let mut storage = HostStoragePort::new(self.host);
-        let usage = measure_organization_device_data_usage(&mut storage, organization_id)
-            .map_err(|e| EngineProtoError::from_cmd_err(("org_error", e.to_string())))?;
+        let usage =
+            measure_organization_device_data_usage(&mut storage, organization_id).map_err(|e| {
+                EngineProtoError::from_cmd_err(crate::cmd_errors::tagged_err("org_error", e))
+            })?;
         let breakdown = usage
             .documents
             .breakdown
@@ -433,6 +435,9 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
 
 fn map_policy_journal_err(err: &tearleads_engine::sync::SyncError) -> EngineProtoError {
     use tearleads_engine::sync::SyncError;
+    if err.is_storage_full() {
+        return EngineProtoError::from_cmd_err(("storage_full", err.to_string()));
+    }
     let tag = match err {
         SyncError::Repo(_) | SyncError::Port(_) | SyncError::Blob(_) | SyncError::Crdt(_) => {
             "repo_error"

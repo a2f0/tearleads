@@ -3,20 +3,24 @@
 # empty
 empty
 # valid SQL OK response (2 columns, 1 row with Int and Text)
-0100010000000000000002000000020000006964040000006e616d650100000001070000000000000003020000006869
+0200010000000000000002000000020000006964040000006e616d650100000001070000000000000003020000006869
 # valid SQL Busy error response
-0101060000006c6f636b6564
+0201060000006c6f636b6564
+# valid SQL StorageFull error response
+02060b00000053514c4954455f46554c4c
 # valid Blob DATA response
-01010500000068656c6c6f
+02010500000068656c6c6f
 # valid Blob OK ack response
-0100
-# valid Blob NOT_FOUND response
-0102
-# valid SQL request frame
-010900000053454c454354203f310100000000
-# valid Blob Write request frame
-0101020000006b3103000000616263
-# malformed huge column count (OOM guard)
-01000000000000000000ffffff7f
-# unsupported frame version
 0200
+# valid Blob NOT_FOUND response
+0202
+# valid Blob StorageFull error response
+02040e00000071756f7461206578636565646564
+# valid SQL request frame
+020900000053454c454354203f310100000000
+# valid Blob Write request frame
+0201020000006b3103000000616263
+# malformed huge column count (OOM guard)
+02000000000000000000ffffff7f
+# unsupported frame version (v1)
+0100

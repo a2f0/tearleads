@@ -77,3 +77,71 @@ fn run_in_savepoint_handles_release_failure_and_nested_rollback() {
                 && matches!(&err.rollback, PortError::Unavailable(msg) if msg == "disk full")
     ));
 }
+
+struct AutoAbortedSavepointStorage {
+    fail_release_with: Option<PortError>,
+    rollback_error: PortError,
+}
+
+impl StoragePort for AutoAbortedSavepointStorage {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        if query.sql.starts_with("ROLLBACK TO SAVEPOINT") {
+            return Err(self.rollback_error.clone());
+        }
+        if query.sql.starts_with("RELEASE SAVEPOINT")
+            && let Some(err) = self.fail_release_with.take()
+        {
+            return Err(err);
+        }
+        Ok(SqlQueryResult::default())
+    }
+}
+
+#[test]
+fn run_in_savepoint_preserves_storage_full_when_sqlite_auto_aborted_savepoint() {
+    let no_such_sp = PortError::Io("SQLITE_ERROR: no such savepoint: sp".to_owned());
+
+    // Abort path: inner StorageFull + auto-aborted savepoint preserves StorageFull.
+    let mut abort_storage = AutoAbortedSavepointStorage {
+        fail_release_with: None,
+        rollback_error: no_such_sp.clone(),
+    };
+    let abort_err = run_in_savepoint(&mut abort_storage, "sp", |_| -> Result<(), RepoError> {
+        Err(RepoError::Storage(PortError::StorageFull(
+            "SQLITE_FULL: database or disk is full".to_owned(),
+        )))
+    })
+    .unwrap_err();
+    assert!(matches!(
+        abort_err,
+        RepoError::Storage(PortError::StorageFull(_))
+    ));
+
+    // Release path: RELEASE StorageFull + auto-aborted savepoint preserves StorageFull.
+    let mut release_storage = AutoAbortedSavepointStorage {
+        fail_release_with: Some(PortError::StorageFull(
+            "SQLITE_FULL: database or disk is full".to_owned(),
+        )),
+        rollback_error: no_such_sp.clone(),
+    };
+    let release_err = run_in_savepoint(&mut release_storage, "sp", |_| Ok(())).unwrap_err();
+    assert!(matches!(
+        release_err,
+        RepoError::Storage(PortError::StorageFull(_))
+    ));
+
+    // Non-storage-full error with "no such savepoint" still surfaces SavepointRollbackFailed.
+    let mut non_full_storage = AutoAbortedSavepointStorage {
+        fail_release_with: None,
+        rollback_error: no_such_sp,
+    };
+    let non_full_err =
+        run_in_savepoint(&mut non_full_storage, "sp", |_| -> Result<(), RepoError> {
+            Err(RepoError::InvalidInput("constraint".to_owned()))
+        })
+        .unwrap_err();
+    assert!(matches!(
+        non_full_err,
+        RepoError::SavepointRollbackFailed(_)
+    ));
+}

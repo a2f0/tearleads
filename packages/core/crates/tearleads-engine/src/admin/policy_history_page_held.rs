@@ -121,9 +121,10 @@ pub(super) fn entries_of(
 /// Persists bound, verified organization directory payloads into the local
 /// `organization_policy_directories` cache inside a best-effort savepoint.
 ///
-/// Propagates [`RepoError::SavepointRollbackFailed`] because a failed rollback
-/// leaves the outer SQLite transaction dirty.
-pub(super) fn persist_verified_organization_directories<S: StoragePort + ?Sized>(
+/// Propagates [`RepoError::SavepointRollbackFailed`] and storage-full errors
+/// (`RepoError::aborts_outer_transaction`) because a failed rollback or
+/// `SQLITE_FULL` auto-abort leaves the outer SQLite transaction dirty or dropped.
+pub(crate) fn persist_verified_organization_directories<S: StoragePort + ?Sized>(
     storage: &mut S,
     verified: &[VerifiedOrganizationDirectoryPayload],
 ) -> Result<(), SyncError> {
@@ -140,8 +141,8 @@ pub(super) fn persist_verified_organization_directories<S: StoragePort + ?Sized>
             })
         })
         .collect();
-    if let Err(err @ RepoError::SavepointRollbackFailed(_)) =
-        write_organization_policy_directories(storage, &rows)
+    if let Err(err) = write_organization_policy_directories(storage, &rows)
+        && err.aborts_outer_transaction()
     {
         return Err(err.into());
     }

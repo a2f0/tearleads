@@ -199,9 +199,9 @@ impl WasmSyncRuntime {
         let last_ok_body = last_ok_body(completed);
 
         let mut executor_scratch = self.executor_for_step(input);
-        let mut kept_err: Option<SyncError> = None;
-        let mut precommit = None;
-        let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
+        let (mut kept_err, mut precommit) = (None, None);
+        let may_have_committed = crate::remote_tape::steps_may_have_committed(completed);
+        let mut step_result = run_in_remote_savepoint(&mut storage, may_have_committed, |tx| {
             if let Err(err) = restore_precommit_for_replay(tx, precommit_replay) {
                 return refuse_unmarked_request(&err, completed);
             }

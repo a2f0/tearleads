@@ -14,10 +14,10 @@ use zeroize::Zeroize as _;
 
 use crate::host_frame::{
     BLOB_OP_DELETE, BLOB_OP_READ, BLOB_OP_WRITE, BLOB_STATUS_DATA, BLOB_STATUS_ERROR,
-    BLOB_STATUS_NOT_FOUND, BLOB_STATUS_OK, FrameError, FrameReader, HOST_FRAME_VERSION,
-    SQL_STATUS_BUSY, SQL_STATUS_CRYPTO_FAILED, SQL_STATUS_INVALID_INPUT, SQL_STATUS_IO,
-    SQL_STATUS_OK, SQL_STATUS_UNAVAILABLE, grow, prefixed_len, put_bytes, put_count, put_sql_value,
-    sql_value_len,
+    BLOB_STATUS_NOT_FOUND, BLOB_STATUS_OK, BLOB_STATUS_STORAGE_FULL, FrameError, FrameReader,
+    HOST_FRAME_VERSION, SQL_STATUS_BUSY, SQL_STATUS_CRYPTO_FAILED, SQL_STATUS_INVALID_INPUT,
+    SQL_STATUS_IO, SQL_STATUS_OK, SQL_STATUS_STORAGE_FULL, SQL_STATUS_UNAVAILABLE, grow,
+    prefixed_len, put_bytes, put_count, put_sql_value, sql_value_len,
 };
 
 /// One synchronous blob host operation.
@@ -131,6 +131,7 @@ fn sql_response_frame(bytes: &[u8]) -> Result<Result<SqlQueryResult, PortError>,
         SQL_STATUS_UNAVAILABLE => PortError::Unavailable,
         SQL_STATUS_INVALID_INPUT => PortError::InvalidInput,
         SQL_STATUS_CRYPTO_FAILED => PortError::CryptoFailed,
+        SQL_STATUS_STORAGE_FULL => PortError::StorageFull,
         _ => return Err("unknown SQL response status"),
     };
     let message = reader.text()?;
@@ -179,6 +180,7 @@ enum BlobReply<'a> {
     Data(&'a [u8]),
     NotFound,
     Failed(&'a str),
+    StorageFull(&'a str),
 }
 
 fn blob_response_frame(bytes: &[u8]) -> Result<BlobReply<'_>, FrameError> {
@@ -188,6 +190,7 @@ fn blob_response_frame(bytes: &[u8]) -> Result<BlobReply<'_>, FrameError> {
         BLOB_STATUS_DATA => BlobReply::Data(reader.bytes()?),
         BLOB_STATUS_NOT_FOUND => BlobReply::NotFound,
         BLOB_STATUS_ERROR => BlobReply::Failed(reader.text()?),
+        BLOB_STATUS_STORAGE_FULL => BlobReply::StorageFull(reader.text()?),
         _ => return Err("unknown blob response status"),
     };
     reader.finish()?;
@@ -205,6 +208,7 @@ pub(crate) fn decode_blob_read_response(bytes: &[u8]) -> Result<Option<Vec<u8>>,
         BlobReply::Data(data) => Ok(Some(data.to_vec())),
         BlobReply::NotFound => Ok(None),
         BlobReply::Failed(message) => Err(BlobError::Io(message.to_owned())),
+        BlobReply::StorageFull(message) => Err(BlobError::StorageFull(message.to_owned())),
         BlobReply::Done => Err(malformed_blob_response("read response carries no data")),
     }
 }
@@ -214,6 +218,7 @@ pub(crate) fn decode_blob_ack_response(bytes: &[u8]) -> Result<(), BlobError> {
     match blob_response_frame(bytes).map_err(malformed_blob_response)? {
         BlobReply::Done => Ok(()),
         BlobReply::Failed(message) => Err(BlobError::Io(message.to_owned())),
+        BlobReply::StorageFull(message) => Err(BlobError::StorageFull(message.to_owned())),
         BlobReply::Data(_) => Err(malformed_blob_response("unexpected data in response")),
         BlobReply::NotFound => Err(malformed_blob_response("unexpected not-found response")),
     }

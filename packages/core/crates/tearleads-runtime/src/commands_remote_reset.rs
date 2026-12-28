@@ -175,7 +175,7 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         },
         &effective_now,
     )
-    .map_err(|e| ("remote_reset_error", e.to_string()))?;
+    .map_err(|e| crate::cmd_errors::tagged_err("remote_reset_error", e))?;
 
     state.primary_doc_cache.clear();
     state.slice_badge_counts.clear();

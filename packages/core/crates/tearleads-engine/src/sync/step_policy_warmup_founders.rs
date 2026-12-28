@@ -113,7 +113,9 @@ impl GroupPolicyWarmupStep {
             self.note_founder(match err {
                 SyncError::Keying(refusal) => Founder::Refused(refusal),
                 err @ (SyncError::Repo(_)
-                | SyncError::Port(PortError::Busy(_) | PortError::Io(_))
+                | SyncError::Port(
+                    PortError::Busy(_) | PortError::StorageFull(_) | PortError::Io(_),
+                )
                 | SyncError::AccountDeleted(_)
                 | SyncError::AccountSuspended(_)
                 | SyncError::TwoFactorRequired(_)

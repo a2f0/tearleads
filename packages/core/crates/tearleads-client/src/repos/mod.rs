@@ -188,6 +188,10 @@ fn begin_repo_savepoint<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn is_savepoint_aborted_by_sqlite(err: &PortError) -> bool {
+    matches!(err, PortError::Io(msg) if msg.contains("no such savepoint"))
+}
+
 #[inline(never)]
 fn release_repo_savepoint<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -199,6 +203,9 @@ fn release_repo_savepoint<S: StoragePort + ?Sized>(
         Vec::new(),
     ) {
         if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name) {
+            if release_err.is_storage_full() && is_savepoint_aborted_by_sqlite(&rollback) {
+                return Err(release_err);
+            }
             return Err(RepoError::savepoint_rollback_failed(
                 release_err.to_string(),
                 rollback,
@@ -216,6 +223,12 @@ fn abort_repo_savepoint<S: StoragePort + ?Sized>(
     err: RepoError,
 ) -> RepoError {
     if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name) {
+        // SQLite automatically rolls back the enclosing transaction and drops
+        // all active savepoints on SQLITE_FULL, so ROLLBACK TO SAVEPOINT fails
+        // with "no such savepoint" after rollback has already completed.
+        if err.is_storage_full() && is_savepoint_aborted_by_sqlite(&rollback) {
+            return err;
+        }
         return RepoError::savepoint_rollback_failed(err.to_string(), rollback);
     }
     err

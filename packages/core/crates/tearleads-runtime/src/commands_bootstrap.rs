@@ -218,7 +218,7 @@ pub(crate) fn bootstrap_local_root_container_core<H: EngineHostCallbacks>(
     })
     .map_err(|e| match e {
         RepoError::InvalidInput(msg) => ("invalid_params", msg),
-        other => ("repo_error", other.to_string()),
+        other => crate::cmd_errors::repo_err(other),
     })
 }
 
@@ -304,7 +304,7 @@ pub(crate) fn set_identity_account_binding_core<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     upsert_trusted_user_identity_pin(&mut storage, &pin).map_err(|e| match e {
         RepoError::EquivocationDetected(_) => ("equivocation_detected", e.to_string()),
-        other => ("repo_error", other.to_string()),
+        other => crate::cmd_errors::repo_err(other),
     })
 }
 

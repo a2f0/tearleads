@@ -95,7 +95,9 @@ impl EngineProtoError {
             | "policy_journal_error"
             | "session_not_open" => ErrorCode::InvalidArgument,
             "not_found" | "backup_session_not_found" => ErrorCode::NotFound,
-            "resource_exhausted" | "backup_session_limit" => ErrorCode::ResourceExhausted,
+            "resource_exhausted" | "backup_session_limit" | "storage_full" => {
+                ErrorCode::ResourceExhausted
+            }
             _ => ErrorCode::Internal,
         };
         let message = if tag.is_empty() || message.starts_with('[') {

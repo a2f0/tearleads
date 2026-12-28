@@ -376,7 +376,7 @@ pub(crate) fn delete_container_core<H: EngineHostCallbacks>(
         ensure_container_intents_idle(state, container_id, "delete")?;
         let mut storage = HostStoragePort::new(host);
         let out = delete_local_only_container(&mut storage, container_id)
-            .map_err(|e| ("invalid_input", e.to_string()))?;
+            .map_err(|e| crate::cmd_errors::tagged_err("invalid_input", e))?;
         state.primary_doc_cache.clear();
         if let Some(ref mut rt) = state.sync {
             let mut ids = StringSet::new();
@@ -390,7 +390,7 @@ pub(crate) fn delete_container_core<H: EngineHostCallbacks>(
     {
         let mut storage = HostStoragePort::new(host);
         let _ = ensure_container_locally_empty(&mut storage, container_id)
-            .map_err(|e| ("invalid_input", e.to_string()))?;
+            .map_err(|e| crate::cmd_errors::tagged_err("invalid_input", e))?;
     }
     let now_ms = host.now_ms();
     let (effects, workflow) = start_delete_purge_tape_raw(
@@ -419,7 +419,7 @@ pub(crate) fn purge_or_empty_trash_core<H: EngineHostCallbacks>(
     } else {
         selection_for_remote_purge(&mut HostStoragePort::new(host), root_id, keep_root)
     }
-    .map_err(|e| ("invalid_input", e.to_string()))?;
+    .map_err(|e| crate::cmd_errors::tagged_err("invalid_input", e))?;
     let Some(selection) = selection else {
         let to_delete_ids: Vec<String> = {
             let mut storage = HostStoragePort::new(host);
@@ -428,7 +428,7 @@ pub(crate) fn purge_or_empty_trash_core<H: EngineHostCallbacks>(
                 root_id,
                 keep_root,
             )
-            .map_err(|e| ("invalid_input", e.to_string()))?
+            .map_err(|e| crate::cmd_errors::tagged_err("invalid_input", e))?
             .1
             .into_iter()
             .map(|c| c.id)
@@ -439,7 +439,7 @@ pub(crate) fn purge_or_empty_trash_core<H: EngineHostCallbacks>(
         }
         let mut storage = HostStoragePort::new(host);
         let out = purge_container_tree_local(&mut storage, root_id, keep_root)
-            .map_err(|e| ("invalid_input", e.to_string()))?;
+            .map_err(|e| crate::cmd_errors::tagged_err("invalid_input", e))?;
         state.primary_doc_cache.clear();
         if let Some(ref mut rt) = state.sync {
             let ids = tearleads_core::canonical::StringSet::from_iter(

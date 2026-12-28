@@ -190,11 +190,10 @@ impl NativeBlobBackend {
                 let mut file = match open_read_nofollow(&path) {
                     Ok(file) => file,
                     Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-                    Err(err) => return Err(BlobError::Io(err.to_string())),
+                    Err(err) => return Err(BlobError::from(err)),
                 };
                 let mut buf = Vec::new();
-                file.read_to_end(&mut buf)
-                    .map_err(|err| BlobError::Io(err.to_string()))?;
+                file.read_to_end(&mut buf).map_err(BlobError::from)?;
                 Ok(Some(buf))
             }
         }
@@ -227,19 +226,15 @@ impl NativeBlobBackend {
                     hex_lower(&rand_bytes)
                 ));
                 let write_res = (|| -> Result<(), BlobError> {
-                    let mut file = create_temp_file_0600(&temp_path)
-                        .map_err(|err| BlobError::Io(err.to_string()))?;
-                    file.write_all(bytes)
-                        .map_err(|err| BlobError::Io(err.to_string()))?;
-                    file.sync_all()
-                        .map_err(|err| BlobError::Io(err.to_string()))?;
+                    let mut file = create_temp_file_0600(&temp_path).map_err(BlobError::from)?;
+                    file.write_all(bytes).map_err(BlobError::from)?;
+                    file.sync_all().map_err(BlobError::from)?;
                     drop(file);
                     if let Some(guard) = write_guard {
                         guard().map_err(BlobError::Io)?;
                     }
-                    fs::rename(&temp_path, &final_path)
-                        .map_err(|err| BlobError::Io(err.to_string()))?;
-                    sync_parent_dir(directory).map_err(|err| BlobError::Io(err.to_string()))?;
+                    fs::rename(&temp_path, &final_path).map_err(BlobError::from)?;
+                    sync_parent_dir(directory).map_err(BlobError::from)?;
                     Ok(())
                 })();
                 if write_res.is_err() {
@@ -268,7 +263,7 @@ impl NativeBlobBackend {
                 match fs::remove_file(&path) {
                     Ok(()) => Ok(()),
                     Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-                    Err(err) => Err(BlobError::Io(err.to_string())),
+                    Err(err) => Err(BlobError::from(err)),
                 }
             }
         }

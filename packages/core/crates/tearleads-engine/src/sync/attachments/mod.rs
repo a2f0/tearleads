@@ -23,7 +23,7 @@ pub(crate) use self::hydrate::{
 };
 pub(crate) use self::local_files::{
     HeldSlots, cleanup_prior_thumbnails, delete_unnamed_local_file, forget_fetched_again,
-    holds_every_attachment, list_held_slots, missing_blob_binding_key,
+    holds_every_attachment, list_held_slots, map_blob_persist_err, missing_blob_binding_key,
     repair_attempted_binding_key, store_downloaded_file,
 };
 pub(crate) use self::upload::persist_bound_attachment;

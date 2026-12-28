@@ -299,17 +299,22 @@ impl WasmSyncRuntime {
             last_ok_body: last_ok_body.as_deref().map(Vec::as_slice),
         };
         let mut storage = HostStoragePort::new(host);
-        let mut outcome = run_in_savepoint_keeping(&mut storage, keeps_rows, |tx| {
-            evaluate(
-                host,
-                tx,
-                st,
-                &input,
-                executor.as_mut(),
-                auth_scratch.as_mut(),
-                &mut refusal,
-            )
-        });
+        let mut outcome = run_in_savepoint_keeping(
+            &mut storage,
+            keeps_rows,
+            crate::remote_tape::steps_may_have_committed(&st.answers),
+            |tx| {
+                evaluate(
+                    host,
+                    tx,
+                    st,
+                    &input,
+                    executor.as_mut(),
+                    auth_scratch.as_mut(),
+                    &mut refusal,
+                )
+            },
+        );
         if let Some(err) = &refusal {
             record_workflow_keying_incident(&mut storage, &api_origin, &st.spec, err, &st.now_iso);
         }

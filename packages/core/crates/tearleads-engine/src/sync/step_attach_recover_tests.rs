@@ -189,27 +189,9 @@ impl RecoveryHarness {
     fn drive(
         &mut self,
         machine: &mut RecoverDetachedAttachmentsStepMachine,
-        mut respond: impl FnMut(&HttpRequest) -> HttpResponse,
+        respond: impl FnMut(&HttpRequest) -> HttpResponse,
     ) -> Result<RecoverDetachedAttachmentsResult, super::SyncError> {
-        let mut incoming = None;
-        for _ in 0..64 {
-            let mut deps = sec_deps(
-                &mut self.exec,
-                &mut self.db,
-                Some(&mut self.blobs),
-                &mut self.rng,
-                &mut self.held,
-            );
-            deps.env.api_origin = ORIGIN;
-            match machine.step(&mut deps, incoming.take())? {
-                SyncStepProgress::NeedHttp(req) => {
-                    let known = self.person.as_ref().and_then(|it| it.introduce(&req));
-                    incoming = Some(Ok(known.unwrap_or_else(|| respond(&req))));
-                }
-                SyncStepProgress::Done(res) => return Ok(res),
-            }
-        }
-        panic!("RecoverDetachedAttachmentsStepMachine did not finish within 64 HTTP steps");
+        self.drive_with_blobs(machine, None, respond)
     }
 }
 

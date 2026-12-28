@@ -10,7 +10,6 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::org_read_model::find_personal_organization_id;
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 use tearleads_engine::auth::pinned_root_keys;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 
 use super::{
@@ -77,7 +76,7 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         match find_personal_organization_id(&mut storage, user_id) {
             Ok(org_id) => Ok(org_id),
-            Err(RepoError::Storage(PortError::Busy(_))) => Err(()),
+            Err(err) if crate::cmd_errors::is_deferrable_repo_err(&err) => Err(()),
             Err(_) => Ok(None),
         }
     }
@@ -148,13 +147,13 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         let enrollment = match get_user_device_enrollment(&mut storage, &api_origin, user_id) {
             Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Enrolled => row,
-            Err(RepoError::Storage(PortError::Busy(_))) => return Err(()),
+            Err(err) if crate::cmd_errors::is_deferrable_repo_err(&err) => return Err(()),
             Ok(_) | Err(_) => return Ok(None),
         };
         let rotation_marked =
             match get_pending_personal_org_rotation(&mut storage, &api_origin, user_id) {
                 Ok(marker) => marker.is_some(),
-                Err(RepoError::Storage(PortError::Busy(_))) => return Err(()),
+                Err(err) if crate::cmd_errors::is_deferrable_repo_err(&err) => return Err(()),
                 Err(_) => false,
             };
         let key_epoch_count =
@@ -172,10 +171,7 @@ impl WasmSyncRuntime {
         let (root_signing_public_key, root_recovery_public_key) =
             match pinned_root_keys(&mut storage, &api_origin, user_id) {
                 Ok(keys) => keys,
-                Err(
-                    SyncError::Repo(RepoError::Storage(PortError::Busy(_)))
-                    | SyncError::Port(PortError::Busy(_)),
-                ) => return Err(()),
+                Err(err) if crate::cmd_errors::is_deferrable_sync_err(&err) => return Err(()),
                 Err(_) => return Ok(None),
             };
         Ok(Some((

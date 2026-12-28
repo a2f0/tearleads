@@ -172,11 +172,78 @@ function describeError(error: unknown): string {
     : String(error);
 }
 
+const STORAGE_FULL_MESSAGE_NEEDLES = [
+  "sqlite_full",
+  "database or disk is full",
+  "quotaexceedederror",
+  "quota exceeded",
+  "no space left",
+  "enospc",
+  "edquot",
+] as const;
+
+const STORAGE_FULL_NAMES = new Set([
+  "QuotaExceededError",
+  "NS_ERROR_DOM_QUOTA_REACHED",
+]);
+
+const STORAGE_FULL_CODES = new Set<unknown>([
+  "SQLITE_FULL",
+  "ENOSPC",
+  "EDQUOT",
+]);
+
+function isStorageFullRecord(record: Record<string, unknown>): boolean {
+  const rawName: unknown = Reflect.get(record, "name");
+  const name = typeof rawName === "string" ? rawName : "";
+  if (STORAGE_FULL_NAMES.has(name)) {
+    return true;
+  }
+  const code: unknown = Reflect.get(record, "code");
+  if (
+    STORAGE_FULL_CODES.has(code) ||
+    Reflect.get(record, "resultCode") === 13 ||
+    (Reflect.get(record, "errno") === 13 &&
+      name === "SQLiteError" &&
+      code !== "EACCES")
+  ) {
+    return true;
+  }
+  return code === 22 && (name === "DOMException" || name === "");
+}
+
+function isStorageFullSingle(value: unknown): boolean {
+  if (isRecord(value) && isStorageFullRecord(value)) {
+    return true;
+  }
+  const lower = describeError(value).toLowerCase();
+  return STORAGE_FULL_MESSAGE_NEEDLES.some((needle) => lower.includes(needle));
+}
+
+/**
+ * Classifies whether a thrown host SQLite, OPFS, or filesystem error indicates
+ * exhausted local disk space or browser storage quota (`SQLITE_FULL`,
+ * `QuotaExceededError`, `NS_ERROR_DOM_QUOTA_REACHED`, `ENOSPC`, or `EDQUOT`).
+ */
+export function isStorageFullError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current != null; depth += 1) {
+    if (isStorageFullSingle(current)) {
+      return true;
+    }
+    current = isRecord(current) ? Reflect.get(current, "cause") : undefined;
+  }
+  return false;
+}
+
 function classifySqlError(error: unknown): {
   readonly status: number;
   readonly message: string;
 } {
   const message = describeError(error);
+  if (isStorageFullError(error)) {
+    return { message, status: SQL_STATUS.storageFull };
+  }
   const lower = message.toLowerCase();
   const isBusy =
     lower.includes("sqlite_busy") ||
@@ -255,8 +322,17 @@ export function executeHostSqlFrame(
   db: EngineWasmSqliteDatabase,
   requestBytes: Uint8Array,
 ): Uint8Array {
+  let decoded: {
+    readonly bindings: EngineWasmBindScalar[];
+    readonly sql: string;
+  };
   try {
-    const { bindings, sql } = decodeSqlRequest(requestBytes);
+    decoded = decodeSqlRequest(requestBytes);
+  } catch (error: unknown) {
+    return errorFrame(SQL_STATUS.io, describeError(error));
+  }
+  try {
+    const { bindings, sql } = decoded;
     const streamed = executeIntoSqlFrame(db, sql, bindings);
     if (streamed !== null) {
       return streamed;
@@ -311,9 +387,13 @@ function decodeBlobRequest(requestBytes: Uint8Array): {
 
 function runBlobRequest(
   blobs: EngineWasmBlobStore,
-  requestBytes: Uint8Array,
+  decoded: {
+    readonly data: Uint8Array | null;
+    readonly key: string;
+    readonly op: number;
+  },
 ): Uint8Array {
-  const { data, key, op } = decodeBlobRequest(requestBytes);
+  const { data, key, op } = decoded;
   if (op === BLOB_OP.read) {
     const bytes = blobs.readBlob(key);
     if (bytes === null) {
@@ -345,10 +425,23 @@ export function executeHostBlobFrame(
   blobs: EngineWasmBlobStore,
   requestBytes: Uint8Array,
 ): Uint8Array {
+  let decoded: {
+    readonly data: Uint8Array | null;
+    readonly key: string;
+    readonly op: number;
+  };
   try {
-    return runBlobRequest(blobs, requestBytes);
+    decoded = decodeBlobRequest(requestBytes);
   } catch (error: unknown) {
     return errorFrame(BLOB_STATUS.error, describeError(error));
+  }
+  try {
+    return runBlobRequest(blobs, decoded);
+  } catch (error: unknown) {
+    const status = isStorageFullError(error)
+      ? BLOB_STATUS.storageFull
+      : BLOB_STATUS.error;
+    return errorFrame(status, describeError(error));
   }
 }
 

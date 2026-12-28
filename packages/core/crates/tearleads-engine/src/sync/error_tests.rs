@@ -107,6 +107,18 @@ fn classify_sync_error_handles_transient_and_refusal_variants() {
         None
     );
     assert_eq!(
+        classify_sync_error(&SyncError::Port(PortError::StorageFull(
+            "SQLITE_FULL".to_owned()
+        ))),
+        None
+    );
+    assert_eq!(
+        classify_sync_error(&SyncError::Blob(crate::blobs::BlobError::StorageFull(
+            "ENOSPC".to_owned()
+        ))),
+        None
+    );
+    assert_eq!(
         classify_sync_error(&SyncError::preparation_exhausted(4, None, None)),
         None
     );

@@ -140,7 +140,7 @@ with output-buffer parameters; `tearleads_native_abi_version`,
 
 Each call passes one request frame `(ptr, len)` and returns one response frame
 that the host allocates with `tearleads_engine_alloc` (its length is read with
-`host_last_len`). Frames are binary, version `1`, and encoded by
+`host_last_len`). Frames are binary, version `2`, and encoded by
 [`sql_codec.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sql_codec.rs)
 and decoded by
 [`engineWasmCodec.ts`](../../packages/core/src/engineWasmCodec.ts) (and the
@@ -151,9 +151,9 @@ reverse for responses). Integers are little-endian; `len` and `count` are
 | --- | --- |
 | SQL request | `u8 version`, `text sql`, `u32 binding count`, then one `value` per binding |
 | SQL response, ok | `u8 version`, `u8 status = 0`, `u64 rows affected`, `u32 column count`, one `text` name per column, `u32 row count`, then `row count × column count` `value` cells, row by row |
-| SQL response, error | `u8 version`, `u8 status` (`1` busy, `2` I/O, `3` unavailable, `4` invalid input, `5` crypto failed), `text message` |
+| SQL response, error | `u8 version`, `u8 status` (`1` busy, `2` I/O, `3` unavailable, `4` invalid input, `5` crypto failed, `6` storage full), `text message` |
 | Blob request | `u8 version`, `u8 op` (`0` read, `1` write, `2` delete), `text storage key`, and for a write only, `bytes data` |
-| Blob response | `u8 version`, `u8 status`: `0` done (write, delete), `1` data + `bytes data` (read), `2` not found (read), `3` error + `text message` |
+| Blob response | `u8 version`, `u8 status`: `0` done (write, delete), `1` data + `bytes data` (read), `2` not found (read), `3` error + `text message`, `4` storage full + `text message` |
 
 A `value` is a `u8` tag and its payload: `0` null, `1` integer (`i64`),
 `2` real (`f64`, finite), `3` `text`, `4` `bytes`.
@@ -210,7 +210,7 @@ Every stateless and stateful RPC uses the envelope defined in
 | `ERROR_CODE_INTERNAL` | `3` | Unexpected storage, cryptographic, or runtime failure |
 | `ERROR_CODE_UNIMPLEMENTED` | `4` | Unknown RPC method or commercial billing RPC invoked on an OSS build |
 | `ERROR_CODE_NOT_FOUND` | `5` | Target container, document, session, or blob does not exist |
-| `ERROR_CODE_RESOURCE_EXHAUSTED` | `6` | Hard limit exceeded (e.g., blob/backup byte ceiling, `backup_session_limit`, VFS `TooLarge`, or ViewModel `CapacityExceeded`) |
+| `ERROR_CODE_RESOURCE_EXHAUSTED` | `6` | Hard limit or local storage capacity exceeded (e.g., `storage_full` from native/WASM `SQLITE_FULL`, OS `ENOSPC`/`EDQUOT`, or host-surfaced `QuotaExceededError` — note upstream browser `opfs-sahpool` converts VFS `xWrite` exceptions into `SQLITE_IOERR` unless the host surfaces `QuotaExceededError` directly; blob/backup byte ceiling, `backup_session_limit`, VFS `TooLarge`, or ViewModel `CapacityExceeded`) |
 
 **Buffer isolation rule**: Decoders MUST ignore unknown fields
 (`readUnknownFields: false` in TypeScript) and copy decoded `bytes` fields onto

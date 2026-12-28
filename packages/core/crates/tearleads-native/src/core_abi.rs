@@ -14,6 +14,7 @@ unsafe fn write_port_error(err: &PortError, out_ptr: *mut u64, out_len: *mut u64
         PortError::InvalidInput(_) => "invalid",
         PortError::CryptoFailed(_) => "crypto",
         PortError::Busy(_) => "busy",
+        PortError::StorageFull(_) => "storage_full",
         PortError::Unavailable(_) => "unavailable",
         PortError::Io(_) | PortError::Network(_) => "io",
     };

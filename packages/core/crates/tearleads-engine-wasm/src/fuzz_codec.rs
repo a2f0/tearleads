@@ -41,6 +41,8 @@ pub enum FuzzHostBlobReply {
     NotFound,
     /// Host reported an error.
     Failed(String),
+    /// Host reported exhausted disk space or browser storage quota.
+    StorageFull(String),
 }
 
 /// Encodes a [`SqlQuery`] as one `host_sql_exec` request frame.
@@ -118,6 +120,7 @@ pub fn encode_blob_response(reply: &FuzzHostBlobReply) -> Vec<u8> {
         FuzzHostBlobReply::Data(d) => HostBlobReply::Data(d.clone()),
         FuzzHostBlobReply::NotFound => HostBlobReply::NotFound,
         FuzzHostBlobReply::Failed(m) => HostBlobReply::Failed(m.clone()),
+        FuzzHostBlobReply::StorageFull(m) => HostBlobReply::StorageFull(m.clone()),
     };
     sql_codec_host::encode_blob_response(&inner)
 }

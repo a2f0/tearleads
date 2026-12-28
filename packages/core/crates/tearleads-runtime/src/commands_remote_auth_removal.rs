@@ -7,7 +7,6 @@ use std::fmt;
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, PortError};
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::org_read_model::find_personal_organization_id;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::auth::device_management::remove_user_device;
@@ -87,9 +86,11 @@ pub(crate) enum RemovalRotationOutcome {
 /// automatically while the session lasts. Fails closed on security, integrity,
 /// and non-conflict 4xx client refusals.
 pub(crate) fn is_retryable_rotation_error(err: &SyncError) -> bool {
+    if crate::cmd_errors::is_deferrable_sync_err(err) {
+        return true;
+    }
     match err {
-        SyncError::Port(PortError::Network(_) | PortError::Busy(_))
-        | SyncError::Repo(RepoError::Storage(PortError::Busy(_)))
+        SyncError::Port(PortError::Network(_))
         | SyncError::PreparationExhausted(_)
         | SyncError::RecipientBehind { .. } => true,
         SyncError::HttpStatus(http) => match http.status {

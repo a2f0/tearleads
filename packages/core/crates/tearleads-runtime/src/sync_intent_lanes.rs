@@ -234,11 +234,12 @@ impl WasmSyncRuntime {
                             return LaneStartOutcome::Settled;
                         }
                     }
-                    let msg = payload
-                        .get("error")
-                        .and_then(Value::as_str)
-                        .unwrap_or("local intent replay failed");
-                    let err = replay_err.unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
+                    let err = replay_err.unwrap_or_else(|| {
+                        crate::remote_tape_codec::decode_savepoint_error_payload(
+                            &payload,
+                            "local intent replay failed",
+                        )
+                    });
                     let now_ms = host.now_ms();
                     if self.put_off_listed_root(&op.work, &err, now_ms) {
                         self.finish_intent_replay_lane(host, &op, ReplayFollowup::Normal, effects);
@@ -386,6 +387,7 @@ impl WasmSyncRuntime {
             op.initial_cache_eviction_epoch,
         );
         scratch_exec.replace_hinted_user_key_epochs(op.initial_hinted_user_key_epochs.clone());
+        let may_have_committed = crate::remote_tape::steps_may_have_committed(&completed_in);
         let mut http =
             StepHttpPort::tape_with_recite(completed_in, std::mem::take(&mut op.recite_snapshots));
         let mut rng = HostRng::with_tape(host, &mut op.rng_tape);
@@ -393,7 +395,7 @@ impl WasmSyncRuntime {
         let mut committed_held: Option<HeldProjectionCitations> = None;
         let mut replay_err: Option<SyncError> = None;
 
-        let outcome = run_in_remote_savepoint(&mut storage, |tx| {
+        let outcome = run_in_remote_savepoint(&mut storage, may_have_committed, |tx| {
             let mut client = match SyncHttpClient::new(&api_origin, &mut http, &clock) {
                 Ok(c) => c,
                 Err(err) => return intent_replay_error(&err),
@@ -444,7 +446,9 @@ impl WasmSyncRuntime {
         if let Some(err) = &replay_err {
             record_intent_keying_incident(&mut storage, &api_origin, &op.work, err, &op.now_iso);
         }
-        if let Some(new_held) = committed_held {
+        if matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. })
+            && let Some(new_held) = committed_held
+        {
             apply_held_citations_delta(
                 self.engine.held_citations_mut(),
                 &op.initial_held_citations,
