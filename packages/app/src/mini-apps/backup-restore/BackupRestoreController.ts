@@ -17,16 +17,15 @@ import {
 } from "../../providers/db/useLocalBackupOperations";
 import { useFileSaver } from "../../providers/file-saver/FileSaverProvider";
 import { useLog } from "../../providers/logging/LogProvider";
-import { downloadBytesAsFile } from "../../utils/downloadFile";
 import { formatStorageFullRecoveryMessage } from "../../utils/storageFullRecovery";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { restoreFailureMessage } from "./restoreFailureMessage";
 import { reloadAfterRestore } from "./restoreReload";
 
 type BackupRestoreBusyState = "export" | "restore" | null;
-type ExportLocalBackup = ReturnType<
+type ExportLocalBackupToFile = ReturnType<
   typeof useLocalBackupOperations
->["exportLocalBackup"];
+>["exportLocalBackupToFile"];
 type RestoreLocalBackup = ReturnType<
   typeof useLocalBackupOperations
 >["restoreLocalBackup"];
@@ -41,11 +40,24 @@ function formatSummary(summary: BackupSummary): string {
   return `${summary.rowCount} rows, ${summary.blobCount} blobs${missingBlobText}`;
 }
 
+function validateExportPassword(
+  backupWithoutPassword: boolean,
+  backupPassword: string,
+  confirmBackupPassword: string,
+): string | null {
+  if (backupWithoutPassword) return null;
+  if (!backupPassword) return "Enter a backup password.";
+  if (backupPassword !== confirmBackupPassword) {
+    return "Backup passwords do not match.";
+  }
+  return null;
+}
+
 function useExportBackupAction({
   backupPassword,
   backupWithoutPassword,
   confirmBackupPassword,
-  exportLocalBackup,
+  exportLocalBackupToFile,
   fileSaver,
   log,
   logError,
@@ -54,7 +66,7 @@ function useExportBackupAction({
   readonly backupPassword: string;
   readonly backupWithoutPassword: boolean;
   readonly confirmBackupPassword: string;
-  readonly exportLocalBackup: ExportLocalBackup;
+  readonly exportLocalBackupToFile: ExportLocalBackupToFile;
   readonly fileSaver: FileSaver;
   readonly log: (message: string) => void;
   readonly logError: (message: string | Error, cause?: unknown) => void;
@@ -73,26 +85,27 @@ function useExportBackupAction({
 
   return useCallback(async () => {
     resetOperationState();
-    if (!backupWithoutPassword && !backupPassword) {
-      setError("Enter a backup password.");
-      return;
-    }
-    if (!backupWithoutPassword && backupPassword !== confirmBackupPassword) {
-      setError("Backup passwords do not match.");
+    const validationError = validateExportPassword(
+      backupWithoutPassword,
+      backupPassword,
+      confirmBackupPassword,
+    );
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
     setBusy("export");
     try {
-      const result = await exportLocalBackup({
+      const result = await exportLocalBackupToFile({
+        fileSaver,
+        mimeType: BACKUP_MIME_TYPE,
         onProgress: setProgress,
         password: backupWithoutPassword ? undefined : backupPassword,
       });
-      await downloadBytesAsFile(fileSaver, {
-        bytes: result.bytes,
-        fileName: result.fileName,
-        mimeType: BACKUP_MIME_TYPE,
-      });
+      if (result.cancelled) {
+        return;
+      }
       setBackupPassword("");
       setConfirmBackupPassword("");
       setLastSummary(result.summary);
@@ -113,7 +126,7 @@ function useExportBackupAction({
     backupPassword,
     backupWithoutPassword,
     confirmBackupPassword,
-    exportLocalBackup,
+    exportLocalBackupToFile,
     fileSaver,
     log,
     logError,
@@ -360,13 +373,14 @@ export function useBackupRestore() {
   const { prepareForRestoreReload } = useCryptoSession();
   const fileSaver = useFileSaver();
   const { log, logError } = useLog();
-  const { exportLocalBackup, restoreLocalBackup } = useLocalBackupOperations();
+  const { exportLocalBackupToFile, restoreLocalBackup } =
+    useLocalBackupOperations();
   const state = useBackupRestoreState();
   const handleExportBackup = useExportBackupAction({
     backupPassword: state.backupPassword,
     backupWithoutPassword: state.backupWithoutPassword,
     confirmBackupPassword: state.confirmBackupPassword,
-    exportLocalBackup,
+    exportLocalBackupToFile,
     fileSaver,
     log,
     logError,

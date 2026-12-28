@@ -6,6 +6,7 @@ import {
   type EngineClient,
   type EngineClientCommand,
   type EngineClientCommandResult,
+  type FileSaver,
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
@@ -344,3 +345,80 @@ test.each([
     expect(seenRootSigningPublicKey).toBe("root-pk-b64");
   },
 );
+
+test("useLocalBackupOperations.exportLocalBackupToFile streams chunks directly into saveFileStream, aborts on cancel, and aborts on sink error", async () => {
+  const fake = makeStreamingBackupClient();
+  const { backup, view } = await renderBackupHarness(
+    fake,
+    "https://api.tearleads.com/v1",
+  );
+  if (!backup) return;
+
+  // 1) Happy-path streaming into FileSaver.saveFileStream without hitting saveFile.
+  const streamedChunks: Uint8Array[] = [];
+  let legacySaveCalled = false;
+  const streamingSaver: FileSaver = {
+    async saveFile() {
+      legacySaveCalled = true;
+    },
+    async saveFileStream(request) {
+      expect(request.fileName).toBe("tearleads-backup.tbu");
+      expect(request.totalBytes).toBe(9);
+      for await (const chunk of request.chunks) {
+        streamedChunks.push(chunk.slice());
+      }
+    },
+  };
+  const streamedResult = await backup.exportLocalBackupToFile({
+    fileSaver: streamingSaver,
+  });
+  expect(streamedResult.cancelled).toBe(false);
+  expect(legacySaveCalled).toBe(false);
+  expect(streamedChunks).toEqual([
+    new Uint8Array([0x54, 0x42, 0x55, 0x31]),
+    new Uint8Array([0x10, 0x20, 0x30, 0x40, 0x50]),
+  ]);
+  expect(fake.commands.at(-1)).toEqual({
+    method: "finishBackupExport",
+    sessionId: "exp-1",
+  });
+
+  // 2) Early cancellation (saveFileStream returns without consuming chunks) aborts staged session.
+  const cancellingSaver: FileSaver = {
+    async saveFile() {
+      throw new Error("should not call saveFile");
+    },
+    async saveFileStream() {
+      // Simulate user dismissing showSaveFilePicker before reading any chunks.
+    },
+  };
+  const cancelledResult = await backup.exportLocalBackupToFile({
+    fileSaver: cancellingSaver,
+  });
+  expect(cancelledResult.cancelled).toBe(true);
+  expect(fake.commands.at(-1)).toEqual({
+    method: "abortBackupSession",
+    sessionId: "exp-1",
+  });
+
+  // 3) Sink write failure aborts staged session and rethrows the error.
+  const failingSaver: FileSaver = {
+    async saveFile() {
+      throw new Error("should not call saveFile");
+    },
+    async saveFileStream(request) {
+      for await (const _chunk of request.chunks) {
+        throw new Error("disk sink full");
+      }
+    },
+  };
+  await expect(
+    backup.exportLocalBackupToFile({ fileSaver: failingSaver }),
+  ).rejects.toThrow("disk sink full");
+  expect(fake.commands.at(-1)).toEqual({
+    method: "abortBackupSession",
+    sessionId: "exp-1",
+  });
+
+  view.unmount();
+});

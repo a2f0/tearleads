@@ -5,6 +5,7 @@ import {
   type BlobBytes,
   backupFileRequiresPassword,
   type EngineClient,
+  type FileSaver,
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { resolveRootPublicKeys } from "@tearleads/client-sdk/engine-workflows";
@@ -19,7 +20,9 @@ import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { type DatabaseContextValue, useDatabase } from "./DatabaseProvider";
 import {
+  type EngineStreamingExportToFileResult,
   type EngineStreamingRestoreResult,
+  exportLocalBackupToFileSaver,
   exportLocalBackupViaEngineClient,
   hidesRestoredFolders,
   restoreLocalBackupViaEngineClient,
@@ -34,6 +37,11 @@ interface LocalBackupOperationInput {
 }
 
 interface ExportLocalBackupInput extends LocalBackupOperationInput {}
+
+interface ExportLocalBackupToFileInput extends LocalBackupOperationInput {
+  readonly fileSaver: FileSaver;
+  readonly mimeType?: string | null | undefined;
+}
 
 interface RestoreLocalBackupInput extends LocalBackupOperationInput {
   readonly source: BackupByteSource;
@@ -123,6 +131,26 @@ export function useLocalBackupOperations() {
     [resolveRuntime],
   );
 
+  const exportLocalBackupToFile = useCallback(
+    async ({
+      fileSaver,
+      mimeType,
+      onProgress,
+      password,
+    }: ExportLocalBackupToFileInput): Promise<EngineStreamingExportToFileResult> => {
+      const runtime = await resolveRuntime();
+      return exportLocalBackupToFileSaver(runtime.engineClient, {
+        databaseId: runtime.databaseId,
+        fileSaver,
+        mimeType,
+        onProgress,
+        password,
+        signingFingerprint: runtime.signingFingerprint,
+      });
+    },
+    [resolveRuntime],
+  );
+
   const restoreLocalBackup = useCallback(
     async ({
       onProgress,
@@ -165,5 +193,5 @@ export function useLocalBackupOperations() {
     [resolveRuntime, tearleads],
   );
 
-  return { exportLocalBackup, restoreLocalBackup };
+  return { exportLocalBackup, exportLocalBackupToFile, restoreLocalBackup };
 }

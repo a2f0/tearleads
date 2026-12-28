@@ -1,9 +1,12 @@
-import type {
-  BackupByteSource,
-  BackupProgress,
-  BackupSummary,
-  BlobBytes,
-  EngineClient,
+import {
+  BACKUP_MIME_TYPE,
+  type BackupByteSource,
+  type BackupProgress,
+  type BackupSummary,
+  type BlobBytes,
+  type EngineClient,
+  type FileSaver,
+  saveFileStreamToSaver,
 } from "@tearleads/client-sdk";
 
 export const ENGINE_BACKUP_STREAM_CHUNK_BYTES = 256 * 1024;
@@ -18,6 +21,18 @@ export interface EngineStreamingExportInput {
 
 export interface EngineStreamingExportResult {
   readonly bytes: BlobBytes;
+  readonly fileName: string;
+  readonly summary: BackupSummary;
+}
+
+export interface EngineStreamingExportToFileInput
+  extends EngineStreamingExportInput {
+  readonly fileSaver: FileSaver;
+  readonly mimeType?: string | null | undefined;
+}
+
+export interface EngineStreamingExportToFileResult {
+  readonly cancelled: boolean;
   readonly fileName: string;
   readonly summary: BackupSummary;
 }
@@ -54,17 +69,29 @@ async function abortBackupSessionBestEffort(
   }
 }
 
-async function readAllBackupExportChunks(input: {
+function toArrayBufferBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+  ) {
+    return bytes as Uint8Array<ArrayBuffer>;
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+}
+
+async function* iterateBackupExportChunks(input: {
   readonly chunkCount: number;
   readonly client: EngineClient;
   readonly encrypted: boolean;
   readonly onProgress?: ((progress: BackupProgress) => void) | undefined;
   readonly sessionId: string;
   readonly totalBytes: number;
-}): Promise<BlobBytes> {
+}): AsyncGenerator<Uint8Array<ArrayBuffer>> {
   const { chunkCount, client, encrypted, onProgress, sessionId, totalBytes } =
     input;
-  const bytes: BlobBytes = new Uint8Array(totalBytes);
   let offset = 0;
   for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex += 1) {
     const readPayload = await client.dispatch({
@@ -83,18 +110,18 @@ async function readAllBackupExportChunks(input: {
         `Unexpected Rust engine backup export chunk metadata (expected session ${sessionId} chunk ${chunkIndex}, received session ${chunk.sessionId} chunk ${chunk.chunkIndex}).`,
       );
     }
-    if (offset + chunk.bytes.byteLength > bytes.byteLength) {
+    if (offset + chunk.bytes.byteLength > totalBytes) {
       throw new Error(
         "Rust engine backup export chunk exceeded declared totalBytes.",
       );
     }
-    bytes.set(chunk.bytes, offset);
     offset += chunk.bytes.byteLength;
     onProgress?.({
       current: chunk.bytesRead,
       phase: encrypted ? "encrypting" : "database",
       total: Math.max(1, totalBytes),
     });
+    yield toArrayBufferBytes(chunk.bytes);
     if (chunk.done) break;
   }
   if (offset !== totalBytes) {
@@ -102,7 +129,119 @@ async function readAllBackupExportChunks(input: {
       `Incomplete Rust engine backup export stream: received ${offset} of ${totalBytes} bytes.`,
     );
   }
-  return bytes;
+}
+
+async function beginBackupExportSession(
+  client: EngineClient,
+  input: EngineStreamingExportInput,
+) {
+  const password = normalizePassword(input.password);
+  const userAgent = input.userAgent ?? defaultUserAgent();
+  const commonOptions = {
+    chunkSizeBytes: ENGINE_BACKUP_STREAM_CHUNK_BYTES,
+    ...(input.databaseId ? { databaseId: input.databaseId } : {}),
+    includeBlobs: true,
+    signingFingerprint: input.signingFingerprint,
+    ...(userAgent ? { userAgent } : {}),
+  };
+
+  input.onProgress?.({ current: 0, phase: "preparing", total: 1 });
+
+  const beginPayload = await client.dispatch({
+    method: "beginBackupExport",
+    options: password
+      ? { ...commonOptions, password }
+      : { ...commonOptions, allowUnencrypted: true },
+  });
+  if (beginPayload.kind !== "backupExportStarted") {
+    throw new Error(
+      `Unexpected Rust engine beginBackupExport response kind: ${beginPayload.kind}`,
+    );
+  }
+  const begin = beginPayload.result;
+  return {
+    begin,
+    encrypted: password !== undefined,
+    summary: {
+      blobBytes: begin.blobBytes,
+      blobCount: begin.blobCount,
+      missingBlobCount: 0,
+      rowCount: begin.rowCount,
+      tableCount: begin.tableCount,
+    } satisfies BackupSummary,
+  };
+}
+
+/**
+ * Streams a `.tbu` v19 local backup from `EngineClient` straight into
+ * `input.fileSaver` chunk by chunk (`beginBackupExport` ->
+ * `readBackupExportChunk` async iterable -> `finishBackupExport`) without
+ * allocating a single contiguous `Uint8Array(totalBytes)` in JS memory when
+ * `fileSaver.saveFileStream` is implemented. Aborts the staged session on any
+ * error or if the platform save dialog is dismissed before consuming the stream.
+ */
+export async function exportLocalBackupToFileSaver(
+  client: EngineClient,
+  input: EngineStreamingExportToFileInput,
+): Promise<EngineStreamingExportToFileResult> {
+  let sessionId: string | null = null;
+  let completed = false;
+  try {
+    const { begin, encrypted, summary } = await beginBackupExportSession(
+      client,
+      input,
+    );
+    sessionId = begin.sessionId;
+    const activeSessionId = sessionId;
+
+    let streamCompleted = false;
+    const chunks = (async function* (): AsyncGenerator<
+      Uint8Array<ArrayBuffer>
+    > {
+      for await (const chunk of iterateBackupExportChunks({
+        chunkCount: begin.chunkCount,
+        client,
+        encrypted,
+        onProgress: input.onProgress,
+        sessionId: activeSessionId,
+        totalBytes: begin.totalBytes,
+      })) {
+        yield chunk;
+      }
+      streamCompleted = true;
+    })();
+
+    await saveFileStreamToSaver(input.fileSaver, {
+      chunks,
+      fileName: begin.fileName,
+      mimeType: input.mimeType ?? BACKUP_MIME_TYPE,
+      totalBytes: begin.totalBytes,
+    });
+
+    if (!streamCompleted) {
+      await abortBackupSessionBestEffort(client, activeSessionId);
+      completed = true;
+      return { cancelled: true, fileName: begin.fileName, summary };
+    }
+
+    const finishPayload = await client.dispatch({
+      method: "finishBackupExport",
+      sessionId: activeSessionId,
+    });
+    if (finishPayload.kind !== "backupExportFinished") {
+      throw new Error(
+        `Unexpected Rust engine finishBackupExport response kind: ${finishPayload.kind}`,
+      );
+    }
+    completed = true;
+
+    return { cancelled: false, fileName: begin.fileName, summary };
+  } catch (error: unknown) {
+    if (sessionId !== null && !completed) {
+      await abortBackupSessionBestEffort(client, sessionId);
+    }
+    throw error;
+  }
 }
 
 async function appendAllBackupRestoreChunks(input: {
@@ -154,43 +293,29 @@ export async function exportLocalBackupViaEngineClient(
   client: EngineClient,
   input: EngineStreamingExportInput,
 ): Promise<EngineStreamingExportResult> {
-  const password = normalizePassword(input.password);
-  const userAgent = input.userAgent ?? defaultUserAgent();
-  const commonOptions = {
-    chunkSizeBytes: ENGINE_BACKUP_STREAM_CHUNK_BYTES,
-    ...(input.databaseId ? { databaseId: input.databaseId } : {}),
-    includeBlobs: true,
-    signingFingerprint: input.signingFingerprint,
-    ...(userAgent ? { userAgent } : {}),
-  };
-
-  input.onProgress?.({ current: 0, phase: "preparing", total: 1 });
-
   let sessionId: string | null = null;
   let completed = false;
   try {
-    const beginPayload = await client.dispatch({
-      method: "beginBackupExport",
-      options: password
-        ? { ...commonOptions, password }
-        : { ...commonOptions, allowUnencrypted: true },
-    });
-    if (beginPayload.kind !== "backupExportStarted") {
-      throw new Error(
-        `Unexpected Rust engine beginBackupExport response kind: ${beginPayload.kind}`,
-      );
-    }
-    const begin = beginPayload.result;
+    const { begin, encrypted, summary } = await beginBackupExportSession(
+      client,
+      input,
+    );
     sessionId = begin.sessionId;
 
-    const bytes = await readAllBackupExportChunks({
+    const bytes: BlobBytes = new Uint8Array(begin.totalBytes);
+    let offset = 0;
+    for await (const chunk of iterateBackupExportChunks({
       chunkCount: begin.chunkCount,
       client,
-      encrypted: password !== undefined,
+      encrypted,
       onProgress: input.onProgress,
       sessionId,
       totalBytes: begin.totalBytes,
-    });
+    })) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
     const finishPayload = await client.dispatch({
       method: "finishBackupExport",
       sessionId,
@@ -202,17 +327,7 @@ export async function exportLocalBackupViaEngineClient(
     }
     completed = true;
 
-    return {
-      bytes,
-      fileName: begin.fileName,
-      summary: {
-        blobBytes: begin.blobBytes,
-        blobCount: begin.blobCount,
-        missingBlobCount: 0,
-        rowCount: begin.rowCount,
-        tableCount: begin.tableCount,
-      },
-    };
+    return { bytes, fileName: begin.fileName, summary };
   } catch (error: unknown) {
     if (sessionId !== null && !completed) {
       await abortBackupSessionBestEffort(client, sessionId);
