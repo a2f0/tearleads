@@ -7,16 +7,25 @@ own avatar code.
 
 ## Adding avatars to a kind
 
-1. Give the kind's definition a `photos` capability
-   ([`DocumentPhotoCapability`](../documentPhotos.ts)): the gallery's slot ID
-   and the `avatarFallbackIcon` drawn in the circle before a photo is chosen.
-   Add the gallery's slot ID to `avatar_gallery_slot` in
-   [`avatar.rs`](../../../../../core/crates/tearleads-client/src/projectors/avatar.rs)
-   so Rust both preserves `avatarPhotoSlotId` during projection (reached through
+1. Add the kind and its gallery slot ID to the shared registry
+   [`avatar-gallery-slots.json`](../../../../../core/crates/tearleads-client/avatar-gallery-slots.json),
+   then regenerate
+   [`avatarGallerySlots.ts`](../../../../../core/src/avatarGallerySlots.ts):
+
+   ```sh
+   UPDATE_AVATAR_GALLERY_SLOTS=1 bun test packages/core/src/avatarGallerySlots.test.ts
+   ```
+
+   `tearleads-client`'s `build.rs` compiles `avatar_gallery_slot` directly from
+   that JSON so Rust preserves `avatarPhotoSlotId` during projection (reached
+   through
    [`readProjectedFieldsWithRust`](../../../../../app-domain/src/utils/rustDocumentProjector.ts))
-   and records which attachment lists show as the avatar (adding `photos` in
-   TypeScript alone does not enable passthrough or avatar projection).
-   Equipment kinds get their capability from
+   and records which attachment lists show as the avatar. Give the kind's
+   definition a `photos` capability
+   ([`DocumentPhotoCapability`](../documentPhotos.ts)) reading its slot ID from
+   `AVATAR_GALLERY_SLOT_BY_KIND` in `@tearleads/core`, plus the
+   `avatarFallbackIcon` drawn in the circle before a photo is chosen. Equipment
+   kinds get their capability from
    [`createEquipmentDocumentType`](../../../../../app-domain/src/document-types/shared/equipmentDocumentDefinition.ts).
 2. Render [`DocumentAvatar`](DocumentAvatar.tsx) in the document's `leading`
    slot. It offers the gallery's photos, the camera, an upload with a circular

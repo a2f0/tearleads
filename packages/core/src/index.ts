@@ -1,3 +1,7 @@
+export {
+  AVATAR_GALLERY_SLOT_BY_KIND,
+  type AvatarGalleryDocumentKind,
+} from "./avatarGallerySlots";
 export { createEnvelopeClient } from "./envelopeClient";
 export {
   type ClientBackupServiceClient,

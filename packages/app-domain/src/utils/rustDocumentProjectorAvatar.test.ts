@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
+import { AVATAR_GALLERY_SLOT_BY_KIND } from "@tearleads/core";
 import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "../document-projectors/appDocumentProjectors";
 import {
   findAvatarCrop,
@@ -48,7 +49,11 @@ test("the projector resolves the attachment a list shows as the avatar", () => {
 });
 
 test("the Rust projector knows every app kind's photo gallery, and no other", () => {
+  const appPhotoSlots: Record<string, string> = {};
   for (const definition of APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS) {
+    if (definition.photos) {
+      appPhotoSlots[definition.kind] = definition.photos.slotId;
+    }
     const slotId = definition.photos ? `${definition.photos.slotId}:1` : "x:1";
     const avatar = avatarOf(definition.kind, [{ ...photo, slotId }], slotId);
     expect([definition.kind, avatar]).toEqual([
@@ -56,6 +61,7 @@ test("the Rust projector knows every app kind's photo gallery, and no other", ()
       definition.photos ? slotId : undefined,
     ]);
   }
+  expect(appPhotoSlots).toEqual(AVATAR_GALLERY_SLOT_BY_KIND);
 });
 
 // What an open contact shows as its avatar: the chosen photo's crop, else it.

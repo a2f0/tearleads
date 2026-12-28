@@ -1,7 +1,5 @@
-import type {
-  StoredDocumentKind,
-  ValidatedDocumentFields,
-} from "@tearleads/client-sdk";
+import type { ValidatedDocumentFields } from "@tearleads/client-sdk";
+import { AVATAR_GALLERY_SLOT_BY_KIND } from "@tearleads/core";
 import {
   readProjectedFieldsWithRust,
   readStringFieldValues,
@@ -38,7 +36,6 @@ export interface EquipmentDocumentTypeDefinition
   readonly untitledTitle: string;
 }
 
-const EQUIPMENT_PHOTO_SLOT_ID = "equipment-photos";
 const EQUIPMENT_RECEIPT_IMAGE_SLOT_ID = "receipt-image";
 
 function mapEquipmentFields(
@@ -71,7 +68,7 @@ export function readEquipmentFields(
 
 interface EquipmentDocumentTypeConfig {
   createLabel: string;
-  kind: StoredDocumentKind;
+  kind: "appliance" | "tool";
   label: string;
   searchAliases?: ReadonlyArray<string> | undefined;
   typeOptions: ReadonlyArray<DocumentFieldOption>;
@@ -84,7 +81,7 @@ export function createEquipmentDocumentType(
   // Every equipment kind keeps a photo gallery whose chosen photo is its
   // avatar; the fallback icon glyph is bound in `registry.ts`.
   const photos: DocumentPhotoSlotCapability = {
-    slotId: EQUIPMENT_PHOTO_SLOT_ID,
+    slotId: AVATAR_GALLERY_SLOT_BY_KIND[config.kind],
   };
   return {
     ...config,

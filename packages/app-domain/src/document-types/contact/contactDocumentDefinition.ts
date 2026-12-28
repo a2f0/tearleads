@@ -2,6 +2,7 @@ import type {
   StoredDocumentKind,
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import { AVATAR_GALLERY_SLOT_BY_KIND } from "@tearleads/core";
 import { readProjectedFieldsWithRust } from "../../utils/rustDocumentProjector";
 import type { DocumentPhotoSlotCapability } from "../shared/documentPhotos";
 import type { AppDocumentProjectorDefinition } from "../types";
@@ -11,7 +12,7 @@ export const CONTACT_DOCUMENT_KIND = "contact" satisfies StoredDocumentKind;
 // A person reads as a silhouette until a photo is chosen, not as the
 // address-book glyph that stands for the document kind.
 export const CONTACT_PHOTOS: DocumentPhotoSlotCapability = {
-  slotId: "contact-photos",
+  slotId: AVATAR_GALLERY_SLOT_BY_KIND.contact,
 };
 
 export type ContactDocumentFields = {
