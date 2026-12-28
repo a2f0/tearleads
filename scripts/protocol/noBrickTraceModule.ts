@@ -7,7 +7,12 @@
  * — lives in scripts/protocol/checkNoBrickProjection.ts and
  * scripts/protocol/traceProjectionRunner.ts.
  */
-import { ProjectionError, projectionFail } from "./traceProjectionRunner";
+import {
+  formatTraceModuleName,
+  isTraceObject,
+  ProjectionError,
+  projectionFail,
+} from "./traceProjectionRunner";
 
 export const NO_BRICK_MODEL_PATH =
   "formal/tla/container-keying/NoBrickedDevice.tla";
@@ -70,11 +75,13 @@ export interface RecordedNoBrickTrace {
 }
 
 // Re-exported so the trace tests keep importing them from this module.
-export { ProjectionError, projectionFail };
+export {
+  formatTraceModuleName as traceModuleName,
+  ProjectionError,
+  projectionFail,
+};
 
-function isObject(value: unknown): value is object {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+const isObject = isTraceObject;
 
 function isVersion(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
@@ -236,16 +243,6 @@ export function traceStepFormula(step: NoBrickTraceStep): string {
       return `WellFormed(${projection}) /\\ Verify("${step.device}", ${projection}) /\\ UNCHANGED honestRefused /\\ outcome'["${step.device}"] = "${step.observed.outcome}"`;
     }
   }
-}
-
-export function traceModuleName(
-  trace: RecordedNoBrickTrace,
-  suffix: string,
-): string {
-  return `Trace${trace.scenario
-    .split("-")
-    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
-    .join("")}${suffix}`;
 }
 
 /** The bounds a trace needs: every version it advances to or names. */

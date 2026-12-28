@@ -127,5 +127,21 @@ another device to remain online, persists chain provenance, or asks users to
 re-share links for each chain edge. Trusted admins may transitively introduce
 identities; that is an accepted trust boundary, not resistance to a malicious
 trusted admin. Cold-start rollback and anchor exchange remain out of scope.
-There is no implementation trace bridge for this model; production regressions
-must exercise the concrete verifier independently.
+
+## Implementation trace projection
+
+`bun run check:member-identity-projection` (part of `check:fast`, backed by
+[`scripts/protocol/checkMemberIdentityProjection.ts`](../../../scripts/protocol/checkMemberIdentityProjection.ts)
+and
+[`scripts/protocol/memberIdentityTraceModules.ts`](../../../scripts/protocol/memberIdentityTraceModules.ts))
+runs
+[`memberIdentityChainProjection.test.ts`](../../../packages/client-sdk/src/data/keyingProjectionVerification/memberIdentityChainProjection.test.ts)
+against the compiled Rust `tearleads-engine-wasm` `share` ->
+`refuse_unknown_person` -> `verify_roster_vouched_recipient` admission path
+across 19 of the 20 named scenarios (all five primary positive cases, `tooDeep`
+under `MaxDepth = 4`, and all 13 refusal cases), asserting both terminal
+admission outcomes and the exact set of newly persisted
+`organization_observed_identity_pins` users (`seen` and `depth`) against TLC
+while requiring seven tampered negative controls (including dropped
+intermediate hops) to deadlock. Only `tooLong` (which models an abstract
+4-entry scan bound vs production's 512-page limit) remains model-only.

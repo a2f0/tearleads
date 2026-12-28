@@ -146,8 +146,15 @@ bounds, plus over-strict current-signer and always-refusing faults. Admission
 progress checks the finite positive family under fair local work, not network
 availability or unlimited histories. The existing
 [durable-pin model](./tla/local-trust/DurableIdentityBinding.md) still covers direct
-self/link admission and new roster enrollment. There is no implementation trace
-bridge for the new models, so their TLC results are not runtime test coverage.
+self/link admission and new roster enrollment.
+
+Two implementation-to-model trace projections run in `check:fast` under
+`bun run check:member-identity-projection`:
+
+| Requirement | Executable evidence |
+| --- | --- |
+| Complete bundle commitment & continuing-member immutability | [Member-identity projection runner](../scripts/protocol/checkMemberIdentityProjection.ts): [scenario suite](../packages/client-sdk/src/data/keyingProjectionVerification/memberIdentityCommitmentProjection.test.ts) drives `@tearleads/crypto` (`computeUserIdentityBundleFingerprint`, `verifyPrincipalPolicyBundle`, `getPrincipalPolicyTransitionMismatch`) across `group` and `organization` projections for the original bundle and all six single-field mutations on `Receive` and `Continue`; five flipped-outcome negative controls must deadlock TLC |
+| Roster-vouched identity-chain admission | [Member-identity projection runner](../scripts/protocol/checkMemberIdentityProjection.ts): [scenario suite](../packages/client-sdk/src/data/keyingProjectionVerification/memberIdentityChainProjection.test.ts) drives the compiled Rust `tearleads-engine-wasm` `share` -> `refuse_unknown_person` -> `verify_roster_vouched_recipient` path across 19 of the model's 20 named scenarios (all five primary positive cases, `tooDeep` under `MaxDepth = 4`, and all 13 security/cycle/pin/authority/missing-evidence refusal cases), verifying exact terminal outcomes and committed `organization_observed_identity_pins` sets (`seen` and `depth`) against `MemberIdentityChain.tla`; seven tampered negative controls must deadlock TLC (`tooLong` remains an abstract 4-entry scan bound vs production's 512-page cap) |
 
 ## Reproduce the gates
 
@@ -157,6 +164,7 @@ With the mise-pinned tooling installed:
 bun run check:protocol-models
 bun run check:protocol-negative-controls
 bun run check:no-brick-projection
+bun run check:member-identity-projection
 bun run lint:formal-maps
 bun run test:protocol-conformance
 ```

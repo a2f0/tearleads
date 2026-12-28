@@ -209,6 +209,28 @@ export function runTraceProjection<Trace extends RecordedProjectionTrace>(
   }
 }
 
+/** Shared guards for fail-closed trace JSON parsing across trace modules. */
+export function isTraceObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isOneOf<const T extends readonly string[]>(
+  allowed: T,
+  value: unknown,
+): value is T[number] {
+  return typeof value === "string" && allowed.includes(value);
+}
+
+export function formatTraceModuleName(
+  trace: RecordedProjectionTrace,
+  suffix: string,
+): string {
+  return `Trace${trace.scenario
+    .split("-")
+    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
+    .join("")}${suffix}`;
+}
+
 /** The recorded trace for `scenario`, which a negative control needs. */
 export function requireTrace<Trace extends RecordedProjectionTrace>(
   traces: readonly Trace[],

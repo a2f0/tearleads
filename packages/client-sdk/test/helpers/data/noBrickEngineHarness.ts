@@ -60,7 +60,7 @@ function toSqliteBinding(
   );
 }
 
-function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
+export function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
   let lastChanges = 0;
   let totalChanges = 0;
   return {
@@ -113,7 +113,7 @@ export interface NoBrickEngineDevice {
   }) => Promise<VerificationResult>;
 }
 
-function jsonResponse(payload: unknown, status = 200) {
+export function jsonResponse(payload: unknown, status = 200) {
   return {
     body: new TextEncoder().encode(JSON.stringify(payload)),
     headers: [{ name: "content-type", value: "application/json" }],
