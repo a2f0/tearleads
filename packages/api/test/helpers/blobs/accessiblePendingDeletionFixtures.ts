@@ -3,7 +3,11 @@ import {
   accessManifestContainerGrantProjection,
   accessManifestHeads,
   attachmentBindings,
+  blobAuditObjects,
+  blobDeletionDocumentProvenance,
+  organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
+import { organizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import {
   type PendingBlobDeletionsResponse,
@@ -11,6 +15,7 @@ import {
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import { routeApp } from "../../../src/routeApp";
+import { createCompositeContainer } from "../containers/createFixtures";
 import {
   asVerifiedContainerManifest,
   registeredRoot,
@@ -19,6 +24,7 @@ import { addMemberGroupUser } from "../organizationMember";
 import { seedPendingBlobDeletion } from "../pendingBlobDeletion";
 import {
   createPureApiChild,
+  fetchContainerProjection,
   sharePureApiContainer,
 } from "../pureApiContainerOps";
 import { createPureApiDocument } from "../pureApiDocumentOps";
@@ -95,6 +101,72 @@ export async function seedDetachedBlobForDocument(input: {
     slotId: input.slotId ?? `slot-${seeded.blobId.slice(0, 8)}`,
   });
   return seeded;
+}
+
+export async function seedLegacyPrunedBlob(input: {
+  readonly blobId?: string;
+  readonly organizationId: string;
+}) {
+  const blobId = input.blobId ?? crypto.randomUUID();
+  const storageKey = `organizations/${input.organizationId}/blob-stages/${blobId}`;
+  await db.insert(blobAuditObjects).values({
+    blobId,
+    byteLength: 512,
+    historicalBytesRetained: false,
+    liveStorageKey: storageKey,
+    organizationId: input.organizationId,
+    prunedAt: new Date(),
+    retentionMode: "live_only",
+    sha256: "a".repeat(64),
+  });
+  return { blobId, storageKey };
+}
+
+export async function listProvenanceDocumentIds(
+  blobId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ documentId: blobDeletionDocumentProvenance.documentId })
+    .from(blobDeletionDocumentProvenance)
+    .where(eq(blobDeletionDocumentProvenance.blobId, blobId));
+  return rows.map((row) => row.documentId).sort();
+}
+
+export async function setupForeignRosterProfileFixture(
+  f: Awaited<ReturnType<typeof setupSharedPendingDeletionOrgFixture>>,
+) {
+  const currentRoot = await fetchContainerProjection(
+    f.owner,
+    f.rootContainerId,
+  );
+  const { container: rosterContainer } = await createCompositeContainer({
+    parent: currentRoot.bundle,
+    parentKekState: currentRoot.kekState,
+    signer: f.owner,
+    systemSlot: organizationRosterProfileContainerSystemSlot(f.organizationId),
+  });
+  const bobProfileDoc = await createPureApiDocument({
+    containerId: rosterContainer.containerId,
+    owner: f.owner,
+  });
+  await db
+    .update(organizationRosterEntries)
+    .set({ profileDocumentId: bobProfileDoc.documentId })
+    .where(
+      and(
+        eq(organizationRosterEntries.organizationId, f.organizationId),
+        eq(organizationRosterEntries.userId, f.bob.userId),
+      ),
+    );
+  for (const recipient of [f.alice, f.bob]) {
+    await sharePureApiContainer({
+      accessLevel: "read",
+      containerId: f.rootContainerId,
+      recipient,
+      signer: f.owner,
+    });
+  }
+  return { bobProfileDoc, rosterContainer };
 }
 
 export async function setupSharedPendingDeletionOrgFixture() {

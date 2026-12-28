@@ -5,6 +5,7 @@ formal/tla/blob-attachments/AttachmentReaddReconcile.tla|formal/tla/blob-attachm
 formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla|formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg
 formal/tla/blob-attachments/BlobSourceAuthority.tla|formal/tla/blob-attachments/BlobSourceAuthority.cfg
 formal/tla/blob-attachments/PendingAttachmentDetach.tla|formal/tla/blob-attachments/PendingAttachmentDetach.cfg
+formal/tla/blob-attachments/PendingBlobDeletionVisibility.tla|formal/tla/blob-attachments/PendingBlobDeletionVisibility.cfg
 formal/tla/blob-attachments/StagePromotion.tla|formal/tla/blob-attachments/StagePromotion.cfg
 formal/tla/container-keying/AncestorRecovery.tla|formal/tla/container-keying/AncestorRecovery.cfg
 formal/tla/container-keying/ContainerDeletion.tla|formal/tla/container-keying/ContainerDeletion.cfg

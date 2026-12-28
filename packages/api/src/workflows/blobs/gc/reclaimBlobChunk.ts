@@ -3,12 +3,15 @@ import type {
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
 import {
+  accessManifestHeads,
   attachmentBindings,
   blobAuditObjects,
   blobContentKeyEpochs,
   blobContentKeyTargets,
   blobContentWriteHeaders,
+  blobDeletionDocumentProvenance,
   blobs,
+  documents,
 } from "@tearleads/api-shared/schema";
 import {
   and,
@@ -20,7 +23,7 @@ import {
   lte,
   sql,
 } from "drizzle-orm";
-import { wallClockNowExpression } from "../../../utils/postgresSql";
+import { uuidValue, wallClockNowExpression } from "../../../utils/postgresSql";
 import { blobStorageKeyMatchesOrganization } from "../storageKeys";
 
 /**
@@ -124,10 +127,45 @@ async function deleteBlobKeyRows(
     .where(inArray(blobContentWriteHeaders.blobId, [...blobIds]));
 }
 
+// Retain minimal verifiable authorization provenance for pruned blobs while
+// physical object deletion is pending. Only detached bindings pointing to a
+// live document in the blob's organization are recorded; purge-orphaned blobs
+// have no remaining bindings and fail closed. Cleared on physical deletion,
+// document purge, or organization purge.
+async function recordPrunedBlobProvenance(
+  executor: DatabaseTransaction,
+  blobIds: readonly string[],
+): Promise<void> {
+  if (blobIds.length === 0) return;
+  await executor.execute(sql`
+    insert into ${blobDeletionDocumentProvenance} (blob_id, organization_id, document_id)
+    select distinct
+      ab.blob_id,
+      bao.organization_id,
+      ab.document_id
+    from ${attachmentBindings} ab
+    inner join ${blobAuditObjects} bao
+      on bao.blob_id = ab.blob_id
+    inner join ${documents} d
+      on d.id = ab.document_id
+    inner join ${accessManifestHeads} doc_head
+      on doc_head.object_kind = 'document'
+      and doc_head.object_id = ab.document_id
+      and doc_head.organization_id = bao.organization_id
+    where ab.blob_id in (${sql.join(
+      blobIds.map((blobId) => uuidValue(blobId)),
+      sql`, `,
+    )})
+      and ab.detached_at is not null
+    on conflict do nothing
+  `);
+}
+
 async function pruneReclaimableBlobs(
   executor: DatabaseTransaction,
   blobIds: readonly string[],
 ): Promise<void> {
+  await recordPrunedBlobProvenance(executor, blobIds);
   await deleteBlobKeyRows(executor, blobIds);
   await executor
     .delete(attachmentBindings)

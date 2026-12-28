@@ -106,6 +106,7 @@ exec bun test \
   src/workflows/blobs/gc/reclaimDereferencedBlobs.test.ts \
   src/workflows/blobs/gc/reclaimDereferencedBlobs.pg.test.ts \
   src/workflows/blobs/gc/reclaimDereferencedBlobsBindRace.pg.test.ts \
+  src/workflows/blobs/gc/reclaimDereferencedBlobsPurgeRace.pg.test.ts \
   src/workflows/blobs/gc/pendingBlobObjectDeletion.test.ts \
   src/workflows/blobs/mutations/authorization.test.ts \
   src/workflows/blobs/mutations/authorizationAncestors.pg.test.ts \
