@@ -1,22 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  within,
-} from "@testing-library/react";
+import { cleanup, render, within } from "@testing-library/react";
 import {
   getFoldedSecondaryTexts,
   mockPhoneRoutedLayout,
 } from "../../../../test/helpers/compactTableFold";
 import {
-  getPolicyVersionDialog,
+  leavePolicyVersion,
+  RoutedPolicyHistorySection,
+} from "../../../../test/helpers/org-manager/policyHistoryRoute";
+import {
+  getPolicyVersionDetail,
   getPolicyVersionRow,
+  getPolicyVersionValues,
   listPolicyVersions,
+  openPolicyVersion,
 } from "../../../../test/helpers/org-manager/policyHistoryTable";
 import { ORG_MANAGER_LABELS } from "../labels";
-import { PolicyHistorySection } from "./PolicyHistory";
 import {
   ADA_REMOVED,
   ALICE_ADDED,
@@ -27,27 +26,14 @@ import {
 } from "./policyHistory.testFixtures";
 import { POLICY_HISTORY_LABELS } from "./policyHistoryLabels";
 
-type SectionProps = Parameters<typeof PolicyHistorySection>[0];
+type SectionProps = Parameters<typeof RoutedPolicyHistorySection>[0];
 
 afterEach(cleanup);
 
 function section(overrides: Partial<SectionProps> = {}) {
-  return <PolicyHistorySection {...NAMES} history={null} {...overrides} />;
-}
-
-function openVersion(
-  view: ReturnType<typeof render>,
-  version: number,
-): HTMLElement {
-  fireEvent.click(getPolicyVersionRow(view.container, version));
-  return getPolicyVersionDialog(view.container, version);
-}
-
-/** The detail's `label` values, in order. */
-function detailValues(dialog: HTMLElement, label: string): string[] {
-  return within(dialog)
-    .queryAllByText(label, { selector: "dt" })
-    .map((term) => term.nextElementSibling?.textContent ?? "");
+  return (
+    <RoutedPolicyHistorySection {...NAMES} history={null} {...overrides} />
+  );
 }
 
 test("history that has not been fetched yet reads as loading", () => {
@@ -110,80 +96,28 @@ test("a row names the first change and counts the rest, which its detail lists",
     within(getPolicyVersionRow(view.container, 2)).queryByText(/more$/u),
   ).toBeNull();
 
-  const dialog = openVersion(view, 3);
-  expect(within(dialog).getByText("Group updated: Support")).toBeTruthy();
-  expect(within(dialog).getByText("Group updated: other-group")).toBeTruthy();
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.added)).toEqual([
+  const detail = openPolicyVersion(view.container, 3);
+  expect(within(detail).getByText("Group updated: Support")).toBeTruthy();
+  expect(within(detail).getByText("Group updated: other-group")).toBeTruthy();
+  expect(getPolicyVersionValues(detail, POLICY_HISTORY_LABELS.added)).toEqual([
     "Alice (member-user), member",
   ]);
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.folderAccess)).toEqual([
-    "None → Writeshared-folder",
-  ]);
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.keyRotated)).toEqual([
-    "1 → 2",
-  ]);
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.signedBy)).toEqual([
-    "Ada (admin-user)",
-  ]);
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.stateHash)).toEqual([
-    "state-3",
-  ]);
+  expect(
+    getPolicyVersionValues(detail, POLICY_HISTORY_LABELS.folderAccess),
+  ).toEqual(["None → Writeshared-folder"]);
+  expect(
+    getPolicyVersionValues(detail, POLICY_HISTORY_LABELS.keyRotated),
+  ).toEqual(["1 → 2"]);
+  expect(
+    getPolicyVersionValues(detail, POLICY_HISTORY_LABELS.signedBy),
+  ).toEqual(["Ada (admin-user)"]);
+  expect(
+    getPolicyVersionValues(detail, POLICY_HISTORY_LABELS.stateHash),
+  ).toEqual(["state-3"]);
 
-  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-  expect(view.queryByRole("dialog")).toBeNull();
-});
-
-test("a version opens from the keyboard, and closing it returns to its row", () => {
-  const view = render(
-    section({
-      history: organizationHistory(organizationEntry(2), organizationEntry(1)),
-    }),
-  );
-  const row = getPolicyVersionRow(view.container, 2);
-  act(() => row.focus());
-  fireEvent.keyDown(row, { key: "Enter" });
-  expect(getPolicyVersionDialog(view.container, 2)).toBeTruthy();
-
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-  expect(view.queryByRole("dialog")).toBeNull();
-  expect(document.activeElement).toBe(row);
-});
-
-test("an open version follows names that arrive late", () => {
-  const history = organizationHistory(organizationEntry(2));
-  const view = render(
-    section({ history, profileDisplayNamesByUserId: new Map() }),
-  );
-  expect(view.getByText("Support: member-user added")).toBeTruthy();
-  const dialog = openVersion(view, 2);
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.added)).toEqual([
-    "member-user, member",
-  ]);
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.signedBy)).toEqual([
-    "admin-user",
-  ]);
-
-  view.rerender(section({ history }));
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.added)).toEqual([
-    "Alice (member-user), member",
-  ]);
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.signedBy)).toEqual([
-    "Ada (admin-user)",
-  ]);
-});
-
-test("a refresh that drops the open version closes it for good", () => {
-  const both = organizationHistory(organizationEntry(2), organizationEntry(1));
-  const view = render(section({ history: both }));
-  openVersion(view, 1);
-
-  view.rerender(
-    section({ history: organizationHistory(organizationEntry(2)) }),
-  );
-  expect(view.queryByRole("dialog")).toBeNull();
-
-  view.rerender(section({ history: both }));
-  expect(view.queryByRole("dialog")).toBeNull();
+  leavePolicyVersion(view.container);
+  expect(view.queryByRole("region")).toBeNull();
+  expect(listPolicyVersions(view.container)).toEqual([3, 2]);
 });
 
 test("a detail reports missing group evidence beside the changes it has", () => {
@@ -206,18 +140,22 @@ test("a detail reports missing group evidence beside the changes it has", () => 
     }),
   );
 
-  const unread = openVersion(view, 3);
+  const unread = openPolicyVersion(view.container, 3);
   expect(
     within(unread).getByText(POLICY_HISTORY_LABELS.groupDetailsUnavailable),
   ).toBeTruthy();
-  expect(detailValues(unread, POLICY_HISTORY_LABELS.added)).toHaveLength(1);
-  fireEvent.click(within(unread).getByRole("button", { name: "Close" }));
+  expect(
+    getPolicyVersionValues(unread, POLICY_HISTORY_LABELS.added),
+  ).toHaveLength(1);
+  leavePolicyVersion(view.container);
 
-  const deleted = openVersion(view, 2);
+  const deleted = openPolicyVersion(view.container, 2);
   expect(
     within(deleted).getAllByText(POLICY_HISTORY_LABELS.groupDetailsGone),
   ).toHaveLength(1);
-  expect(detailValues(deleted, POLICY_HISTORY_LABELS.added)).toHaveLength(1);
+  expect(
+    getPolicyVersionValues(deleted, POLICY_HISTORY_LABELS.added),
+  ).toHaveLength(1);
 });
 
 test("a phone folds the signer and date under the change, and keeps the count", () => {
@@ -382,14 +320,13 @@ test("a detail lists changed roles with old and new roles, and removed members",
     }),
   );
 
-  const dialog = openVersion(view, 2);
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.roleChanged)).toEqual([
-    "Alice (member-user), member → admin",
-  ]);
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.removed)).toEqual([
-    "Ada (admin-user), member",
-    "gone-user",
-  ]);
+  const detail = openPolicyVersion(view.container, 2);
+  expect(
+    getPolicyVersionValues(detail, POLICY_HISTORY_LABELS.roleChanged),
+  ).toEqual(["Alice (member-user), member → admin"]);
+  expect(getPolicyVersionValues(detail, POLICY_HISTORY_LABELS.removed)).toEqual(
+    ["Ada (admin-user), member", "gone-user"],
+  );
 });
 
 test("a detail header shows an epoch transition only when its direct predecessor had another epoch", () => {
@@ -410,15 +347,15 @@ test("a detail header shows an epoch transition only when its direct predecessor
     [3, "2"],
     [1, "1"],
   ] as const) {
-    const dialog = openVersion(view, version);
-    expect(detailValues(dialog, POLICY_HISTORY_LABELS.keyEpoch)).toEqual([
-      expected,
-    ]);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    const detail = openPolicyVersion(view.container, version);
+    expect(
+      getPolicyVersionValues(detail, POLICY_HISTORY_LABELS.keyEpoch),
+    ).toEqual([expected]);
+    leavePolicyVersion(view.container);
   }
 });
 
-test("pending group details render loading copy and update an open detail modal live on hydration", () => {
+test("pending group details render loading copy and update an open detail live on hydration", () => {
   const deletedGroup = groupChange({
     changes: null,
     changeType: "deleted",
@@ -449,12 +386,12 @@ test("pending group details render loading copy and update an open detail modal 
     row.getByText(POLICY_HISTORY_LABELS.groupDetailsLoadingNotice),
   ).toBeTruthy();
 
-  const dialog = openVersion(view, 2);
+  const detail = openPolicyVersion(view.container, 2);
   expect(
-    within(dialog).getByText(POLICY_HISTORY_LABELS.groupDetailsLoading),
+    within(detail).getByText(POLICY_HISTORY_LABELS.groupDetailsLoading),
   ).toBeTruthy();
   expect(
-    within(dialog).getByText(POLICY_HISTORY_LABELS.groupDetailsGone),
+    within(detail).getByText(POLICY_HISTORY_LABELS.groupDetailsGone),
   ).toBeTruthy();
 
   for (const [hydrationStatus, label] of [
@@ -463,7 +400,7 @@ test("pending group details render loading copy and update an open detail modal 
   ] as const) {
     view.rerender(section({ history: pendingHistory, hydrationStatus }));
     expect(
-      within(getPolicyVersionDialog(view.container, 2)).getByText(label),
+      within(getPolicyVersionDetail(view.container, 2)).getByText(label),
     ).toBeTruthy();
   }
 
@@ -480,16 +417,16 @@ test("pending group details render loading copy and update an open detail modal 
   };
   view.rerender(section({ history: readyHistory, hydrationStatus: "ready" }));
 
-  const updatedDialog = getPolicyVersionDialog(view.container, 2);
+  const updatedDetail = getPolicyVersionDetail(view.container, 2);
   expect(
-    within(updatedDialog).queryByText(
+    within(updatedDetail).queryByText(
       POLICY_HISTORY_LABELS.groupDetailsLoading,
     ),
   ).toBeNull();
-  expect(detailValues(updatedDialog, POLICY_HISTORY_LABELS.added)).toEqual([
-    "Alice (member-user), member",
-  ]);
   expect(
-    within(updatedDialog).getByText(POLICY_HISTORY_LABELS.groupDetailsGone),
+    getPolicyVersionValues(updatedDetail, POLICY_HISTORY_LABELS.added),
+  ).toEqual(["Alice (member-user), member"]);
+  expect(
+    within(updatedDetail).getByText(POLICY_HISTORY_LABELS.groupDetailsGone),
   ).toBeTruthy();
 });

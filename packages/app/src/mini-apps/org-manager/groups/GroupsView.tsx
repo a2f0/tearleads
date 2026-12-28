@@ -7,7 +7,11 @@ import type {
 } from "@tearleads/client-sdk";
 import { useContextMenuState } from "@tearleads/windowing";
 import type { NamedGrant, NamedGrants } from "../grants/namedGrants";
-import type { OrgManagerGrantRouteRef } from "../routes";
+import type { OpenPolicyHistoryRoute } from "../hooks/useOrgManagerRoute";
+import type {
+  OrgManagerGrantRouteRef,
+  OrgManagerPolicyHistoryRoute,
+} from "../routes";
 import { CreateGroupDialog } from "./CreateGroupDialog";
 import { DeleteGroupConfirmationDialog } from "./DeleteGroupConfirmationDialog";
 import { GroupContextMenu } from "./GroupContextMenu";
@@ -42,7 +46,9 @@ interface GroupsViewProps {
   pending: boolean;
   openCreateGroupDialog: () => void;
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
+  openPolicyHistoryRoute: OpenPolicyHistoryRoute;
   openRosterUser: (userId: string) => void;
+  policyHistoryRoute: OrgManagerPolicyHistoryRoute | null;
   profileDisplayNamesByUserId: ReadonlyMap<string, string>;
   removeMember: (userId: string) => void | Promise<void>;
   revokeGrant: (grant: NamedGrant) => void;

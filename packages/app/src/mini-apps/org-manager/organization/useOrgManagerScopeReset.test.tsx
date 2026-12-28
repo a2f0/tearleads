@@ -4,15 +4,24 @@ import { useOrgManagerScopeReset } from "./useOrgManagerScopeReset";
 
 afterEach(() => cleanup());
 
-function createScopeResetHarness() {
+interface Scope {
+  readonly organizationId: string | null;
+  readonly scopeKey: string;
+}
+
+function createScopeResetHarness(
+  initialProps: Scope = { organizationId: "org-a", scopeKey: "scope-a" },
+) {
   const calls: string[] = [];
   const record = (name: string) => () => {
     calls.push(name);
   };
   const view = renderHook(
-    ({ scopeKey }: { readonly scopeKey: string }) =>
+    ({ organizationId, scopeKey }: Scope) =>
       useOrgManagerScopeReset({
         closeContextMenu: record("closeContextMenu"),
+        closeGroup: record("closeGroup"),
+        organizationId,
         resetDirectoryState: record("resetDirectoryState"),
         scopeKey,
         setError: record("setError"),
@@ -22,7 +31,7 @@ function createScopeResetHarness() {
         setMutating: record("setMutating"),
         setOrganizationPolicyHistory: record("setOrganizationPolicyHistory"),
       }),
-    { initialProps: { scopeKey: "scope-a" } },
+    { initialProps },
   );
   return { calls, view };
 }
@@ -31,7 +40,7 @@ test("a scope change releases busy flags an abandoned refresh left set", () => {
   const { calls, view } = createScopeResetHarness();
   expect(calls).toEqual([]);
 
-  view.rerender({ scopeKey: "scope-b" });
+  view.rerender({ organizationId: "org-a", scopeKey: "scope-b" });
 
   expect(calls).toContain("setLoading");
   expect(calls).toContain("setLoadingUserDetail");
@@ -41,6 +50,28 @@ test("a scope change releases busy flags an abandoned refresh left set", () => {
 
 test("an unchanged scope never resets view state", () => {
   const { calls, view } = createScopeResetHarness();
-  view.rerender({ scopeKey: "scope-a" });
+  view.rerender({ organizationId: "org-a", scopeKey: "scope-a" });
   expect(calls).toEqual([]);
+});
+
+test("a group opened by a link stays open while its organization starts", () => {
+  const { calls, view } = createScopeResetHarness({
+    organizationId: null,
+    scopeKey: "signed-out",
+  });
+
+  view.rerender({ organizationId: "org-a", scopeKey: "database-opening" });
+  view.rerender({ organizationId: "org-a", scopeKey: "database-ready" });
+
+  expect(calls).toContain("resetDirectoryState");
+  expect(calls).not.toContain("closeGroup");
+});
+
+test.each([
+  ["another organization", "org-b"],
+  ["no organization", null],
+])("changing to %s closes the open group", (_name, organizationId) => {
+  const { calls, view } = createScopeResetHarness();
+  view.rerender({ organizationId, scopeKey: "scope-b" });
+  expect(calls).toContain("closeGroup");
 });

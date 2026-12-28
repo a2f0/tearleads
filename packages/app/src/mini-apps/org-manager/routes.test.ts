@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  areOrgManagerRoutesEqual,
   DEFAULT_ORG_MANAGER_ROUTE,
   formatOrgManagerRouteSegments,
   type OrgManagerRoute,
@@ -11,6 +12,7 @@ import {
 const groups = [{ groupId: "admins" }, { groupId: "members" }] as const;
 
 const MENU_ROUTE: OrgManagerRoute = {
+  policyHistory: null,
   selectedGrantRef: null,
   selectedGroupId: null,
   view: "menu",
@@ -20,10 +22,16 @@ test("org manager route preserves a valid selected group", () => {
   expect(resolveOrgManagerSelectedGroupId("members", groups)).toBe("members");
   expect(
     resolveOrgManagerRoute(
-      { selectedGrantRef: null, selectedGroupId: "members", view: "grants" },
+      {
+        policyHistory: null,
+        selectedGrantRef: null,
+        selectedGroupId: "members",
+        view: "grants",
+      },
       groups,
     ),
   ).toEqual({
+    policyHistory: null,
     selectedGrantRef: null,
     selectedGroupId: "members",
     view: "grants",
@@ -34,6 +42,7 @@ test("org manager route keeps group selection empty until a group is selected", 
   expect(resolveOrgManagerSelectedGroupId(null, groups)).toBeNull();
   expect(resolveOrgManagerSelectedGroupId("missing", groups)).toBeNull();
   expect(resolveOrgManagerRoute(DEFAULT_ORG_MANAGER_ROUTE, groups)).toEqual({
+    policyHistory: null,
     selectedGrantRef: null,
     selectedGroupId: null,
     view: "directory",
@@ -44,10 +53,16 @@ test("org manager route keeps a pending group while groups are unavailable", () 
   expect(resolveOrgManagerSelectedGroupId("admins", [])).toBeNull();
   expect(
     resolveOrgManagerRoute(
-      { selectedGrantRef: null, selectedGroupId: "admins", view: "groups" },
+      {
+        policyHistory: null,
+        selectedGrantRef: null,
+        selectedGroupId: "admins",
+        view: "groups",
+      },
       [],
     ),
   ).toEqual({
+    policyHistory: null,
     selectedGrantRef: null,
     selectedGroupId: "admins",
     view: "groups",
@@ -70,11 +85,13 @@ test("org manager base segments resolve to the section menu", () => {
 
 test("org manager route segments preserve view and selected group", () => {
   expect(parseOrgManagerRouteSegments(["groups", "admins"])).toEqual({
+    policyHistory: null,
     selectedGrantRef: null,
     selectedGroupId: "admins",
     view: "groups",
   });
   expect(parseOrgManagerRouteSegments(["grants", "groups", "admins"])).toEqual({
+    policyHistory: null,
     selectedGrantRef: null,
     selectedGroupId: "admins",
     view: "grants",
@@ -88,6 +105,7 @@ test("org manager route segments preserve view and selected group", () => {
       "container-1",
     ]),
   ).toEqual({
+    policyHistory: null,
     selectedGrantRef: {
       containerId: "container-1",
       subjectId: "admins",
@@ -99,6 +117,7 @@ test("org manager route segments preserve view and selected group", () => {
 
   expect(
     formatOrgManagerRouteSegments({
+      policyHistory: null,
       selectedGrantRef: null,
       selectedGroupId: "admins",
       view: "groups",
@@ -106,6 +125,7 @@ test("org manager route segments preserve view and selected group", () => {
   ).toEqual(["groups", "admins"]);
   expect(
     formatOrgManagerRouteSegments({
+      policyHistory: null,
       selectedGrantRef: null,
       selectedGroupId: "admins",
       view: "grants",
@@ -113,6 +133,7 @@ test("org manager route segments preserve view and selected group", () => {
   ).toEqual(["grants", "groups", "admins"]);
   expect(
     formatOrgManagerRouteSegments({
+      policyHistory: null,
       selectedGrantRef: {
         containerId: "container-1",
         subjectId: "admins",
@@ -122,4 +143,59 @@ test("org manager route segments preserve view and selected group", () => {
       view: "grants",
     }),
   ).toEqual(["grants", "detail", "group", "admins", "container-1"]);
+});
+
+const ORGANIZATION_ROUTE: OrgManagerRoute = {
+  ...DEFAULT_ORG_MANAGER_ROUTE,
+  view: "organization",
+};
+const ADMINS_ROUTE: OrgManagerRoute = {
+  ...DEFAULT_ORG_MANAGER_ROUTE,
+  selectedGroupId: "admins",
+  view: "groups",
+};
+
+test.each([
+  [ORGANIZATION_ROUTE, ["organization"]],
+  [ADMINS_ROUTE, ["groups", "admins"]],
+])("policy history routes under %j", (page, segments) => {
+  for (const [policyHistory, historySegments] of [
+    [null, []],
+    [{ stateHash: null }, ["policy-history"]],
+    [{ stateHash: "state-1" }, ["policy-history", "state-1"]],
+  ] as const) {
+    const route = { ...page, policyHistory };
+    const path = [...segments, ...historySegments];
+    expect(formatOrgManagerRouteSegments(route)).toEqual(path);
+    expect(parseOrgManagerRouteSegments(path)).toEqual(route);
+  }
+});
+
+test("a page, its policy history, and each version are different routes", () => {
+  const routes = [
+    null,
+    { stateHash: null },
+    { stateHash: "a" },
+    { stateHash: "b" },
+  ].map((policyHistory) => ({ ...ORGANIZATION_ROUTE, policyHistory }));
+  for (const [leftIndex, left] of routes.entries()) {
+    for (const [rightIndex, right] of routes.entries()) {
+      expect(areOrgManagerRoutesEqual(left, { ...right })).toBe(
+        leftIndex === rightIndex,
+      );
+    }
+  }
+});
+
+test("a group that is gone takes its open policy history with it", () => {
+  const policyHistory = { stateHash: "state-1" };
+  expect(
+    resolveOrgManagerRoute(
+      { ...ADMINS_ROUTE, policyHistory, selectedGroupId: "missing" },
+      groups,
+    ),
+  ).toEqual({ ...ADMINS_ROUTE, selectedGroupId: null });
+  expect(
+    resolveOrgManagerRoute({ ...ADMINS_ROUTE, policyHistory }, groups),
+  ).toEqual({ ...ADMINS_ROUTE, policyHistory });
 });

@@ -8,19 +8,28 @@ import {
   DEFAULT_ORG_MANAGER_ROUTE,
   formatOrgManagerRouteSegments,
   type OrgManagerGrantRouteRef,
+  type OrgManagerPolicyHistoryRoute,
   type OrgManagerRoute,
   type OrgManagerView,
   parseOrgManagerRouteSegments,
   resolveOrgManagerRoute,
+  selectOrgManagerRouteGroup,
 } from "../routes";
 
 type OrgManagerGroupRouteTarget = {
   readonly groupId: string;
 };
 
+/** Opens a policy history on the current page, or closes it with null. */
+export type OpenPolicyHistoryRoute = (
+  policyHistory: OrgManagerPolicyHistoryRoute | null,
+  options?: MiniAppRouteSetOptions,
+) => void;
+
 interface OrgManagerRouteState {
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
   openGroupRoute: (groupId: string | null) => void;
+  openPolicyHistoryRoute: OpenPolicyHistoryRoute;
   route: OrgManagerRoute;
   selectedGrantRef: OrgManagerGrantRouteRef | null;
   selectedGroupId: string | null;
@@ -47,7 +56,12 @@ function useOrgManagerRouteActions(
 ) {
   const setView = useCallback(
     (view: OrgManagerView) => {
-      setRoute({ ...routeRef.current, selectedGrantRef: null, view });
+      setRoute({
+        ...routeRef.current,
+        policyHistory: null,
+        selectedGrantRef: null,
+        view,
+      });
     },
     [routeRef, setRoute],
   );
@@ -56,9 +70,8 @@ function useOrgManagerRouteActions(
     (groupId: string | null, options: MiniAppRouteSetOptions = {}) => {
       setRoute(
         {
-          ...routeRef.current,
+          ...selectOrgManagerRouteGroup(routeRef.current, groupId),
           selectedGrantRef: null,
-          selectedGroupId: groupId,
         },
         options,
       );
@@ -73,7 +86,7 @@ function useOrgManagerRouteActions(
     ) => {
       setRoute(
         {
-          ...routeRef.current,
+          policyHistory: null,
           selectedGrantRef: grantRef,
           selectedGroupId: null,
           view: "grants",
@@ -87,6 +100,7 @@ function useOrgManagerRouteActions(
   const openGroupRoute = useCallback(
     (groupId: string | null) => {
       setRoute({
+        policyHistory: null,
         selectedGrantRef: null,
         selectedGroupId: groupId,
         view: "groups",
@@ -98,6 +112,7 @@ function useOrgManagerRouteActions(
   const openGrantRoute = useCallback(
     (grantRef: OrgManagerGrantRouteRef) => {
       setRoute({
+        policyHistory: null,
         selectedGrantRef: grantRef,
         selectedGroupId: null,
         view: "grants",
@@ -106,9 +121,17 @@ function useOrgManagerRouteActions(
     [setRoute],
   );
 
+  const openPolicyHistoryRoute: OpenPolicyHistoryRoute = useCallback(
+    (policyHistory, options = {}) => {
+      setRoute({ ...routeRef.current, policyHistory }, options);
+    },
+    [routeRef, setRoute],
+  );
+
   return {
     openGrantRoute,
     openGroupRoute,
+    openPolicyHistoryRoute,
     setSelectedGrantRef,
     setSelectedGroupId,
     setView,

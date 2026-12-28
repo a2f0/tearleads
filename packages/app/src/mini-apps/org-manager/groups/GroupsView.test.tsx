@@ -11,10 +11,13 @@ import {
   createDirectoryFixture,
   createRosterUserFixture,
 } from "../../../../test/helpers/org-manager/directoryFixtures";
+import { withPolicyHistoryRoute } from "../../../../test/helpers/org-manager/policyHistoryRoute";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { compactFingerprint } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { GroupsView } from "./GroupsView";
+
+const RoutedGroupsView = withPolicyHistoryRoute(GroupsView);
 
 let restorePhoneLayout: (() => void) | null = null;
 
@@ -116,7 +119,7 @@ function renderGroupsView(input: {
   setGroupNameDraft?: ((groupName: string) => void) | undefined;
 }) {
   return render(
-    <GroupsView
+    <RoutedGroupsView
       addUser={() => undefined}
       addUserId=""
       addableUsers={[]}

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
   type KeyboardRovingItemProps,
   useKeyboardListNavigation,
@@ -72,10 +73,13 @@ function PolicyHistoryTableRow({
  * reader asks for appear where they pressed the button.
  */
 export function PolicyHistoryTable({
+  focusOnOpen,
   names,
   onOpen,
   rows,
 }: {
+  /** The version a reader comes back from, whose row takes focus again. */
+  focusOnOpen: string | null;
   names: PolicyHistoryNames;
   onOpen: (stateHash: string) => void;
   rows: ReadonlyArray<PolicyHistoryRow>;
@@ -87,6 +91,15 @@ export function PolicyHistoryTable({
     primary: true,
     rowHeight,
   });
+  const { focusKey } = keyboard;
+  const returnKeyRef = useRef(focusOnOpen);
+  useEffect(() => {
+    const returnKey = returnKeyRef.current;
+    returnKeyRef.current = null;
+    if (returnKey !== null) {
+      focusKey(returnKey);
+    }
+  }, [focusKey]);
   const { columns, visibleColumnIds } = useOrgManagerTableColumns(
     POLICY_HISTORY_TABLE_COLUMNS_CONFIG,
     { compact },

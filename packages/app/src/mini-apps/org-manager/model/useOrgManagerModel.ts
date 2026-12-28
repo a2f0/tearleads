@@ -78,6 +78,7 @@ export function useOrgManagerModel() {
   const {
     openGrantRoute,
     openGroupRoute,
+    openPolicyHistoryRoute,
     route,
     selectedGrantRef,
     selectedGroupId,
@@ -278,6 +279,8 @@ export function useOrgManagerModel() {
   // Scope reset must register before refresh effects so stale state clears first.
   useOrgManagerScopeReset({
     closeContextMenu: contextMenuState.closeContextMenu,
+    closeGroup: () => selectGroup(null),
+    organizationId,
     resetDirectoryState,
     scopeKey: orgManagerScopeKey,
     setError,
@@ -458,6 +461,7 @@ export function useOrgManagerModel() {
     mutating,
     openGrantRoute,
     openGroupRoute,
+    openPolicyHistoryRoute,
     openCreateGroupDialog,
     openImportUserDialog,
     openRosterUser: rosterActions.openRosterUser,
@@ -466,6 +470,7 @@ export function useOrgManagerModel() {
     orgSwitcher,
     organizationId,
     organizationPolicyHistory: activeOrganizationPolicyHistory,
+    policyHistoryRoute: route.policyHistory,
     profileDisplayNamesByUserId,
     refreshOrgManager,
     removeMember,
