@@ -70,11 +70,27 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
             orgs.extend(staged.founders.relied_on(deps.storage, extra)?);
         }
     }
+    let caller_user_id = deps.exec.author().signer_user_id.clone();
+    let revalidation_revision =
+        match super::coordinator::SyncEngine::next_revalidation_revision(deps.rng) {
+            Ok(rev) => Some(rev),
+            Err(SyncError::Port(tearleads_client::ports::PortError::Unavailable(_))) => None,
+            Err(err) => return Err(err),
+        };
     let env = &deps.env;
-    let (accepted, stored_policy, stored) =
+    let (accepted, stored_policy, stored, signed_access) =
         run_sync_savepoint(deps.storage, "accept_signed", |tx| {
-            let mut outcome =
-                accept_served(tx, env, target, projection, verified, &held, &merged_groups)?;
+            let mut outcome = accept_served(
+                tx,
+                env,
+                &caller_user_id,
+                revalidation_revision.as_deref(),
+                target,
+                projection,
+                verified,
+                &held,
+                &merged_groups,
+            )?;
             if !staged.is_empty() {
                 let mut founder_orgs = primary_founder_orgs;
                 for (id, _) in &outcome.extras {
@@ -93,9 +109,11 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
                 outcome.extras,
                 stored_policy,
                 held.store_in(tx, &outcome.vouched)?,
+                outcome.signed_access,
             ))
         })?;
     apply_accepted_trust(deps.exec, staged, &stored_policy, &stored)?;
+    deps.exec.record_signed_access_side_effects(signed_access);
     Ok(accepted)
 }
 

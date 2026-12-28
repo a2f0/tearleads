@@ -1,11 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { withPolicyHistoryRoute } from "../../../../test/helpers/org-manager/policyHistoryRoute";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import type { NamedGrant, NamedGrants } from "../grants/namedGrants";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerGrantRouteRef } from "../routes";
 import { GroupDetailSection } from "./GroupDetailSection";
+
+const RoutedGroupDetailSection = withPolicyHistoryRoute(GroupDetailSection);
 
 afterEach(cleanup);
 
@@ -60,11 +63,11 @@ function groupGrantFixture(
 }
 
 function groupDetailElement(
-  overrides: Partial<Parameters<typeof GroupDetailSection>[0]> = {},
+  overrides: Partial<Parameters<typeof RoutedGroupDetailSection>[0]> = {},
 ) {
   return (
     <AppFeatureFlagsProvider>
-      <GroupDetailSection
+      <RoutedGroupDetailSection
         addUser={() => undefined}
         addUserId=""
         addableUsers={[]}

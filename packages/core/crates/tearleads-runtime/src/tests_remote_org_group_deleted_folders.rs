@@ -261,6 +261,11 @@ impl SharedFolder {
     /// The server accepts `commit`, which rewrites folders that were in the states
     /// `before`. Returns what was sent.
     fn accept(&mut self, commit: &Change, before: &[&Value]) -> Value {
+        self.accept_with_step(commit, before).0
+    }
+
+    /// Like [`Self::accept`], also returning the final engine step JSON.
+    fn accept_with_step(&mut self, commit: &Change, before: &[&Value]) -> (Value, Value) {
         let Change { id, url, body } = commit;
         assert!(url.ends_with("/policy-commit"), "{url}");
         let mut answer = json!({ "organizationPolicy": receipt(&body["organizationPolicy"]) });
@@ -284,7 +289,7 @@ impl SharedFolder {
         let Groups { host, state, .. } = &mut self.groups;
         let known = known_keys(state);
         let mut done = deliver_json(host, state, *id, 200, &answer);
-        if done["activeHttpRequestIds"] != json!([]) {
+        if done["lastWorkflowResult"].is_null() && done["activeHttpRequestIds"] != json!([]) {
             // The change is not done yet, so nothing else gets its keys.
             assert_eq!(known_keys(state), known);
             // The device signs a folder below again. The server keeps it as it was, unless a
@@ -298,7 +303,7 @@ impl SharedFolder {
         }
         let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
         assert_eq!(outcome, "committed", "{done}");
-        body.clone()
+        (body.clone(), done)
     }
 
     fn notices(&self) -> Vec<String> {

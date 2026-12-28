@@ -10,9 +10,11 @@ use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
+use super::containers::container_roles::confirm_signed_projection_access;
 use super::executor::{scoped_user_id, scoped_user_key};
 use super::executor_chains::TrustedUserChainHistory;
 use super::executor_principals::StagedGroupPolicyWarmup;
+use super::executor_types::SignedAccessSideEffects;
 use super::group_owners::check_stored_group_owners;
 use super::held_people::HeldPeople;
 use super::mutations::GroupPrincipalPolicyRef;
@@ -275,6 +277,7 @@ pub(super) struct AcceptedServed {
     pub(super) group_refs: Vec<(String, String)>,
     pub(super) vouched: VouchedUsers,
     pub(super) disproved: StringSet,
+    pub(super) signed_access: SignedAccessSideEffects,
 }
 
 /// Accepts the verified `projection` and those of `verified.extras` that hold up.
@@ -290,9 +293,12 @@ pub(super) struct AcceptedServed {
 /// Returns [`SyncError`] if this device has verified a newer state or another history of
 /// `projection`, or of a folder that it comes with only in public, or if one of its signers is
 /// somebody else than others say.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn accept_served<S: StoragePort + ?Sized>(
     storage: &mut S,
     env: &StepHttpEnv<'_>,
+    caller_user_id: &str,
+    revalidation_revision: Option<&str>,
     target: &ProjectionTarget,
     projection: &Value,
     verified: VerifiedServedBatch,
@@ -307,6 +313,19 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         Some(&primary),
         env.now_iso,
     )?;
+    let mut signed_access = if matches!(target, ProjectionTarget::DeletedContainer(_)) {
+        SignedAccessSideEffects::default()
+    } else {
+        confirm_signed_projection_access(
+            storage,
+            projection,
+            caller_user_id,
+            groups,
+            Some(&primary),
+            revalidation_revision,
+            env.now_iso,
+        )?
+    };
     let primary_org = projection_org_id_for(target, false, projection);
     let mut vouched = VouchedUsers::compared_one(primary_org, &primary, held, groups)?;
     let mut group_refs: Vec<(String, String)> = primary
@@ -320,10 +339,21 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         let extra_org = projection_org_id_for(target, true, &extra);
         let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
             accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
-            VouchedUsers::compared_one(extra_org, &signatures, held, groups)
+            let extra_access = confirm_signed_projection_access(
+                tx,
+                &extra,
+                caller_user_id,
+                groups,
+                Some(&signatures),
+                revalidation_revision,
+                env.now_iso,
+            )?;
+            let more = VouchedUsers::compared_one(extra_org, &signatures, held, groups)?;
+            Ok((more, extra_access))
         });
         match compared {
-            Ok(more) => {
+            Ok((more, extra_access)) => {
+                signed_access.merge(extra_access);
                 vouched.extend(&more);
                 group_refs.extend(
                     signatures
@@ -373,6 +403,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         group_refs,
         vouched,
         disproved,
+        signed_access,
     })
 }
 

@@ -21,14 +21,12 @@ const IMPORT_USER_TOOLBAR_ICON = <UserPlusIcon aria-hidden size={18} />;
  * Every other route (grants, organization, usage, billing) carries no action, so
  * the reserved row renders blank rather than collapsing, matching explorer.
  *
- * It also owns the detail-level "Back" affordance for all three drill-in
- * surfaces (roster user, group, grant) via {@link useMiniAppDetailBackAction},
- * which surfaces the same registration in the windowed toolbar and the compact
- * routed app bar. The three show-flags are mutually exclusive (each keyed to its
- * own view), so at most one registers. Group/grant selection is route-backed, so
- * their flags are gated to windowed mode by the caller (the routed app bar
- * already gives history back/forward there); roster selection is internal state,
- * so its flag is set in every mode.
+ * It also owns the detail-level "Back" affordance for every drill-in surface
+ * (roster user, group, grant, policy version) via
+ * {@link useMiniAppDetailBackAction}, which surfaces the same registration in the
+ * windowed toolbar and the compact routed app bar. The caller passes the way back
+ * from the open detail, or null where the host's own history goes back (see
+ * resolveOrgManagerDetailBack).
  *
  * These mirror the same-named File-menu items registered in {@link OrgManager};
  * the menu items stay global, the toolbar buttons are route-scoped.
@@ -39,14 +37,9 @@ export function useOrgManagerRoutedChromeActions({
   canLoadAuthenticatedOrgData,
   loading,
   mutating,
-  onBackFromGrantDetail,
-  onBackFromGroupDetail,
-  onBackFromRosterDetail,
+  onDetailBack,
   openCreateGroupDialog,
   openImportUserDialog,
-  showGrantDetailBackAction,
-  showGroupDetailBackAction,
-  showRosterDetailBackAction,
   view,
 }: {
   canCreateGroup: boolean;
@@ -54,14 +47,9 @@ export function useOrgManagerRoutedChromeActions({
   canLoadAuthenticatedOrgData: boolean;
   loading: boolean;
   mutating: boolean;
-  onBackFromGrantDetail: () => void;
-  onBackFromGroupDetail: () => void;
-  onBackFromRosterDetail: () => void;
+  onDetailBack: (() => void) | null;
   openCreateGroupDialog: () => void;
   openImportUserDialog: () => void;
-  showGrantDetailBackAction: boolean;
-  showGroupDetailBackAction: boolean;
-  showRosterDetailBackAction: boolean;
   view: OrgManagerView;
 }) {
   // Reserve the toolbar row on every authenticated route, blank where the route
@@ -103,34 +91,15 @@ export function useOrgManagerRoutedChromeActions({
         : null,
     [importUserDisabled, openImportUserDialog, showImportUser],
   );
-  const rosterDetailBackAction = useMemo(
+  const detailBackAction = useMemo(
     () =>
-      showRosterDetailBackAction
-        ? { label: ORG_MANAGER_LABELS.back, onBack: onBackFromRosterDetail }
+      onDetailBack
+        ? { label: ORG_MANAGER_LABELS.back, onBack: onDetailBack }
         : null,
-    [onBackFromRosterDetail, showRosterDetailBackAction],
-  );
-  const groupDetailBackAction = useMemo(
-    () =>
-      showGroupDetailBackAction
-        ? { label: ORG_MANAGER_LABELS.back, onBack: onBackFromGroupDetail }
-        : null,
-    [onBackFromGroupDetail, showGroupDetailBackAction],
-  );
-  const grantDetailBackAction = useMemo(
-    () =>
-      showGrantDetailBackAction
-        ? { label: ORG_MANAGER_LABELS.back, onBack: onBackFromGrantDetail }
-        : null,
-    [onBackFromGrantDetail, showGrantDetailBackAction],
+    [onDetailBack],
   );
 
-  // The three detail surfaces are mutually exclusive (each keyed to its own view
-  // by resolveOrgManagerDetailBackVisibility), so one coalesced registration is
-  // sufficient — at most one candidate is ever non-null.
-  useMiniAppDetailBackAction(
-    rosterDetailBackAction ?? groupDetailBackAction ?? grantDetailBackAction,
-  );
+  useMiniAppDetailBackAction(detailBackAction);
   useWindowTitleBarAction(newGroupAction);
   useWindowTitleBarAction(importUserAction);
 }

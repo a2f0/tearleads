@@ -75,6 +75,7 @@ impl CurrentGroups {
         trust: &'a ResolvedRotationTrust,
         user_targets: &'a StringMap<UserEncryptionTarget>,
         run: &'a RotationRun<'_>,
+        signed_access_sink: &'a std::cell::RefCell<crate::sync::executor::SignedAccessSideEffects>,
     ) -> ContainerMutationContext<'a> {
         ContainerMutationContext {
             author: &self.author,
@@ -84,6 +85,7 @@ impl CurrentGroups {
             group_policies: &self.policies,
             unread_groups: Some(&trust.unreadable_groups),
             signer_public_keys: &trust.writer_signers,
+            signed_access_sink: Some(signed_access_sink),
             now_iso: run.now_iso,
         }
     }

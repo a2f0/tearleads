@@ -1,8 +1,10 @@
 import type { OrganizationPolicyGroupChange } from "@tearleads/client-sdk";
+import { useEffect, useId, useRef } from "react";
 import {
-  MiniAppCopyValue,
-  MiniAppDetailModal,
+  MiniAppClipboardButton,
   MiniAppInfoSection,
+  MiniAppSection,
+  MiniAppSectionHeading,
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
@@ -46,6 +48,24 @@ function getMemberRole(change: PolicyMemberChange): string | null {
         getOrgManagerPolicyRoleLabel(change.nextRole),
       )
     : (change.nextRole ?? change.previousRole);
+}
+
+/** An id or hash beside the button that copies it in full. */
+function CopyableIdentifier({
+  display,
+  label,
+  value,
+}: {
+  display: string;
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="org-manager-copyable-id">
+      <span title={value}>{display}</span>
+      <MiniAppClipboardButton label={`Copy ${label}`} value={value} />
+    </div>
+  );
 }
 
 function MemberChangeRow({
@@ -128,7 +148,7 @@ function GroupChangeSection({
               label={POLICY_HISTORY_LABELS.folderAccess}
             >
               <div>{getPolicyGrantTransition(grant)}</div>
-              <MiniAppCopyValue
+              <CopyableIdentifier
                 display={compactFingerprint(grant.containerId)}
                 label={POLICY_HISTORY_LABELS.folderId}
                 value={grant.containerId}
@@ -199,19 +219,28 @@ function PolicyChangeSections({
 }
 
 /**
- * One version in full: who signed it and when, every change it made, and the
- * ids that identify it, which the list has no room for.
+ * One version in full, in the list's place: who signed it and when, every
+ * change it made, and the ids that identify it, which the list has no room for.
  */
 export function PolicyHistoryDetail({
+  focusOnOpen,
   names,
-  onClose,
   row,
 }: {
+  /** Take focus, and with it the scroll position, from the row left behind. */
+  focusOnOpen: boolean;
   names: PolicyHistoryNames;
-  onClose: () => void;
   row: PolicyHistoryRow;
 }) {
   const { entry, previousKeyEpoch } = row;
+  const titleId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const focusOnOpenRef = useRef(focusOnOpen);
+  useEffect(() => {
+    if (focusOnOpenRef.current) {
+      titleRef.current?.focus();
+    }
+  }, []);
   const signatureIds = [
     { label: ORG_MANAGER_LABELS.userId, value: entry.signerUserId },
     {
@@ -222,10 +251,15 @@ export function PolicyHistoryDetail({
   ];
 
   return (
-    <MiniAppDetailModal
-      onClose={onClose}
-      title={getPolicyVersionLabel(entry.version)}
+    <MiniAppSection
+      aria-labelledby={titleId}
+      className="org-manager-policy-version"
     >
+      <MiniAppSectionHeading>
+        <h2 id={titleId} ref={titleRef} tabIndex={-1}>
+          {getPolicyVersionLabel(entry.version)}
+        </h2>
+      </MiniAppSectionHeading>
       <MiniAppKeyValueList>
         <MiniAppKeyValueRow
           label={POLICY_HISTORY_LABELS.signedAt}
@@ -250,11 +284,11 @@ export function PolicyHistoryDetail({
         <MiniAppKeyValueList>
           {signatureIds.map(({ label, value }) => (
             <MiniAppKeyValueRow key={label} label={label}>
-              <MiniAppCopyValue display={value} label={label} value={value} />
+              <CopyableIdentifier display={value} label={label} value={value} />
             </MiniAppKeyValueRow>
           ))}
         </MiniAppKeyValueList>
       </MiniAppInfoSection>
-    </MiniAppDetailModal>
+    </MiniAppSection>
   );
 }

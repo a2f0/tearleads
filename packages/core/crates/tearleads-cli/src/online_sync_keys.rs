@@ -55,6 +55,7 @@ pub(crate) fn mutation_context_for_scope<'a>(
         group_policies: executor.group_policies(),
         unread_groups: None,
         signer_public_keys: scope.signer_public_keys.as_ref(),
+        signed_access_sink: None,
         now_iso,
     }
 }

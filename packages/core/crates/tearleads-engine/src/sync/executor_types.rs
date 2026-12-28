@@ -97,3 +97,127 @@ impl fmt::Debug for CreatedDocumentResult {
             .finish_non_exhaustive()
     }
 }
+
+/// Side effects recorded when verified signed container paths change local
+/// container/document `effective_access_level` or wake parked refused folder moves.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignedAccessSideEffects {
+    /// Whether any container, document, or roster promotion state changed.
+    pub access_changed: bool,
+    /// Whether at least one parked refused folder move was woken.
+    pub woken_folder_moves: bool,
+    /// `Roster Profiles` container IDs promoted from non-`"admin"` to `"admin"`.
+    pub roster_profile_admin_promoted_ids: Vec<String>,
+}
+
+impl SignedAccessSideEffects {
+    /// Returns `true` when no followups are pending.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        !self.access_changed
+            && !self.woken_folder_moves
+            && self.roster_profile_admin_promoted_ids.is_empty()
+    }
+
+    /// Merges `other` into `self`.
+    pub fn merge(&mut self, other: Self) {
+        self.access_changed |= other.access_changed;
+        self.woken_folder_moves |= other.woken_folder_moves;
+        for cid in other.roster_profile_admin_promoted_ids {
+            if !self.roster_profile_admin_promoted_ids.contains(&cid) {
+                self.roster_profile_admin_promoted_ids.push(cid);
+            }
+        }
+    }
+}
+
+type KekCache = tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>;
+
+impl super::executor::DefaultSyncLaneExecutor {
+    /// Drains pending signed-access side effects produced since the last call.
+    #[must_use]
+    pub fn take_signed_access_side_effects(&mut self) -> SignedAccessSideEffects {
+        std::mem::take(&mut self.signed_access_side_effects)
+    }
+
+    /// Merges signed-access side effects produced by a verified projection read.
+    pub fn record_signed_access_side_effects(&mut self, effects: SignedAccessSideEffects) {
+        self.signed_access_side_effects.merge(effects);
+    }
+
+    pub(super) fn take_removed_slot_states(
+        &mut self,
+        document_id: &str,
+    ) -> Option<
+        tearleads_core::canonical::StringMap<
+            tearleads_client::subsystems::documents::RemovedSlotDetachState,
+        >,
+    > {
+        self.removed_slot_states.remove(document_id)
+    }
+
+    pub(super) fn restore_removed_slot_states(
+        &mut self,
+        document_id: &str,
+        states: tearleads_core::canonical::StringMap<
+            tearleads_client::subsystems::documents::RemovedSlotDetachState,
+        >,
+    ) {
+        let _ = self
+            .removed_slot_states
+            .insert(document_id.to_owned(), states);
+    }
+
+    #[inline(never)]
+    fn run_org_mutation_context(
+        &mut self,
+        author: &super::mutations::author::ContainerMutationAuthor,
+        now_iso: &str,
+        run: &mut dyn FnMut(
+            &super::mutations::workflows::ContainerMutationContext<'_>,
+            &mut KekCache,
+        ),
+    ) {
+        let mut known_keks = std::mem::take(&mut self.known_container_keks);
+        let sink = std::cell::RefCell::new(SignedAccessSideEffects::default());
+        let scope = self.trust_scope_for_org(Some(&author.organization_id));
+        let ctx = super::mutations::workflows::ContainerMutationContext {
+            author,
+            caller_keys: &self.caller_keys,
+            user_targets: scope.user_targets.as_ref(),
+            user_chain_histories: Some(scope.trusted_chain_histories.as_ref()),
+            group_policies: &self.group_policies,
+            unread_groups: None,
+            signer_public_keys: scope.signer_public_keys.as_ref(),
+            signed_access_sink: Some(&sink),
+            now_iso,
+        };
+        run(&ctx, &mut known_keks);
+        drop(scope);
+        self.record_signed_access_side_effects(sink.into_inner());
+        self.known_container_keks = known_keks;
+    }
+
+    /// Runs `f` with an org-scoped [`super::mutations::workflows::ContainerMutationContext`]
+    /// and mutable cached KEKs.
+    pub(in crate::sync) fn with_org_mutation_context<T>(
+        &mut self,
+        author: &super::mutations::author::ContainerMutationAuthor,
+        now_iso: &str,
+        f: impl FnOnce(
+            &super::mutations::workflows::ContainerMutationContext<'_>,
+            &mut KekCache,
+        ) -> Result<T, super::SyncError>,
+    ) -> Result<T, super::SyncError> {
+        let mut f = Some(f);
+        let mut out = Err(super::SyncError::protocol(
+            "org mutation context did not run",
+        ));
+        self.run_org_mutation_context(author, now_iso, &mut |ctx, keks| {
+            if let Some(run) = f.take() {
+                out = run(ctx, keks);
+            }
+        });
+        out
+    }
+}

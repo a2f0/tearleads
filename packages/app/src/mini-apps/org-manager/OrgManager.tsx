@@ -3,7 +3,7 @@ import {
   useWindowFileMenuItem,
   useWindowRefreshMenuItem,
 } from "@tearleads/windowing";
-import { type MouseEvent, useCallback } from "react";
+import { type MouseEvent, useMemo } from "react";
 import { AccountBootstrapPanel } from "../../components/identity/AccountBootstrapPanel";
 import {
   MiniAppRoot,
@@ -11,7 +11,10 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { BillingPanel } from "./billing/BillingPanel";
 import { OrgManagerContextMenuLayer } from "./context-menu/OrgManagerContextMenu";
-import { resolveOrgManagerDetailBackVisibility } from "./detailBackActions";
+import {
+  type OrgManagerDetail,
+  resolveOrgManagerDetailBack,
+} from "./detailBackActions";
 import { DirectoryView } from "./directory/DirectoryView";
 import { GrantsView } from "./grants/GrantsView";
 import { RevokeGrantConfirmationDialog } from "./grants/RevokeGrantConfirmationDialog";
@@ -132,6 +135,8 @@ function OrgManagerContent({
         directory={model.directory}
         groups={model.groups}
         memberGroupId={model.memberGroupId}
+        openPolicyHistoryRoute={model.openPolicyHistoryRoute}
+        policyHistoryRoute={model.policyHistoryRoute}
         organizationId={organizationId}
         pending={model.dataPending}
         policyHistoryHydration={model.organizationPolicyHistoryHydration}
@@ -198,6 +203,8 @@ function OrgManagerGroupsContent({
       grantsPending={model.grantsPending}
       groupNameDraft={model.groupNameDraft}
       groupPolicyHistory={model.groupPolicyHistory}
+      openPolicyHistoryRoute={model.openPolicyHistoryRoute}
+      policyHistoryRoute={model.policyHistoryRoute}
       loadMoreGroupHistory={model.loadMoreGroupHistory}
       groups={model.groups}
       error={model.error}
@@ -258,74 +265,44 @@ function useOrgManagerWindowMenus(model: NamedOrgManagerModel) {
   );
 }
 
-function useOrgManagerDetailBackActions(model: NamedOrgManagerModel) {
-  const {
-    selectGrantRef,
-    selectGroup,
-    selectUser,
-    selectedGrantRef,
-    selectedGroup,
-    selectedUserId,
-    view,
-  } = model;
+/** The way back from the open detail, where the host's history has none. */
+function useOrgManagerDetailBack(
+  model: NamedOrgManagerModel,
+): (() => void) | null {
+  const { openPolicyHistoryRoute, selectGrantRef, selectGroup, selectUser } =
+    model;
   const { canGoBack } = useMiniAppRouteSegments("org-manager");
-
-  const {
-    showGrantDetailBackAction,
-    showGroupDetailBackAction,
-    showRosterDetailBackAction,
-  } = resolveOrgManagerDetailBackVisibility({
-    hasSelectedGrant: selectedGrantRef !== null,
-    hasSelectedGroup: selectedGroup !== null,
-    hasSelectedUser: selectedUserId !== null,
+  const detail = resolveOrgManagerDetailBack({
+    hasSelectedGrant: model.selectedGrantRef !== null,
+    hasSelectedGroup: model.selectedGroup !== null,
+    hasSelectedPolicyVersion: Boolean(model.policyHistoryRoute?.stateHash),
+    hasSelectedUser: model.selectedUserId !== null,
     historyCanGoBack: canGoBack,
-    view,
+    view: model.view,
   });
-
-  const backFromRosterDetail = useCallback(() => {
-    selectUser(null);
-  }, [selectUser]);
-  const backFromGroupDetail = useCallback(() => {
-    selectGroup(null, { replace: true });
-  }, [selectGroup]);
-  const backFromGrantDetail = useCallback(() => {
-    selectGrantRef(null, { replace: true });
-  }, [selectGrantRef]);
-
-  return {
-    backFromGrantDetail,
-    backFromGroupDetail,
-    backFromRosterDetail,
-    showGrantDetailBackAction,
-    showGroupDetailBackAction,
-    showRosterDetailBackAction,
-  };
+  const backFrom = useMemo<Record<OrgManagerDetail, () => void>>(
+    () => ({
+      grant: () => selectGrantRef(null, { replace: true }),
+      group: () => selectGroup(null, { replace: true }),
+      policyVersion: () =>
+        openPolicyHistoryRoute({ stateHash: null }, { replace: true }),
+      user: () => selectUser(null),
+    }),
+    [openPolicyHistoryRoute, selectGrantRef, selectGroup, selectUser],
+  );
+  return detail && backFrom[detail];
 }
 
 function useOrgManagerChrome(model: NamedOrgManagerModel) {
-  const {
-    backFromGrantDetail,
-    backFromGroupDetail,
-    backFromRosterDetail,
-    showGrantDetailBackAction,
-    showGroupDetailBackAction,
-    showRosterDetailBackAction,
-  } = useOrgManagerDetailBackActions(model);
-
   useOrgManagerRoutedChromeActions({
     canCreateGroup: model.canCreateGroup,
     canImportRosterUser: model.canImportRosterUser,
     canLoadAuthenticatedOrgData: model.canLoadAuthenticatedOrgData,
     loading: model.loading,
     mutating: model.mutating,
-    onBackFromGrantDetail: backFromGrantDetail,
-    onBackFromGroupDetail: backFromGroupDetail,
-    onBackFromRosterDetail: backFromRosterDetail,
+    onDetailBack: useOrgManagerDetailBack(model),
     openCreateGroupDialog: model.openCreateGroupDialog,
     openImportUserDialog: model.openImportUserDialog,
-    showGrantDetailBackAction,
-    showGroupDetailBackAction,
-    showRosterDetailBackAction,
     view: model.view,
   });
 }

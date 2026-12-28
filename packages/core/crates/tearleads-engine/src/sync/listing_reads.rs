@@ -19,7 +19,7 @@ use tearleads_client::repos::document_discovery::{
 };
 use tearleads_client::repos::documents::{DocumentRecord, get_document};
 use tearleads_client::repos::history::has_queued_history_updates;
-use tearleads_client::repos::listed_places::find_listed_place;
+use tearleads_client::repos::listed_places::{find_listed_access, find_listed_place};
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 
 use super::containers::container_roles::ListedContainer;
@@ -178,7 +178,7 @@ pub(super) fn owe_listed_metadata_read<S: StoragePort + ?Sized>(
             },
         )
     };
-    if listed.is_elsewhere {
+    if listed.is_elsewhere || listed.is_access_unproven {
         owe(tx)?;
         return Ok(true);
     }
@@ -214,6 +214,7 @@ pub(super) fn settle_listed_document_read<S: StoragePort + ?Sized>(
     if app_kind == CONTAINER_METADATA_APP_KIND {
         if let Some(owed) = find_container_metadata_revalidation(storage, document_id)?
             && find_listed_place(storage, local_id)?.is_none()
+            && find_listed_access(storage, local_id)?.is_none()
             && has_read_updates(
                 storage,
                 app_kind,

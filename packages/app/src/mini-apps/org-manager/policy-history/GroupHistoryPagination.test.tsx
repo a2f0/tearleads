@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
+import { RoutedPolicyHistorySection } from "../../../../test/helpers/org-manager/policyHistoryRoute";
 import { listPolicyVersions } from "../../../../test/helpers/org-manager/policyHistoryTable";
 import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
@@ -18,7 +19,6 @@ import {
   appendGroupPolicyHistoryPage,
   loadOlderGroupPolicyHistory,
 } from "./groupPolicyHistoryPages";
-import { PolicyHistorySection } from "./PolicyHistory";
 
 afterEach(cleanup);
 
@@ -74,7 +74,7 @@ function PaginationProbe({
   return (
     <>
       {error ? <p role="alert">{error}</p> : null}
-      <PolicyHistorySection
+      <RoutedPolicyHistorySection
         directory={null}
         history={history}
         loadMore={() => loadOlderGroupPolicyHistory(history, refresh)}

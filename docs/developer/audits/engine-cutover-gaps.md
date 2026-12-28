@@ -55,7 +55,7 @@ afterwards. **Read** means it comes from the code alone.
 | 12 | Deleting attachment bytes nothing names | Run | Fixed by B14, with [limits](../../sync/orphan-and-container-recovery.md#attachment-files-that-nothing-uses) |
 | 13 | Smaller ones | Read | see the entry, and [three more](engine-uncalled-functions.md#found-while-commands-were-removed) |
 | 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
-| 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
+| 15 | Checking a listed folder's access level | Read | Fixed: verified from signed paths in [`container_path_access.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_path_access.rs) and [`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_roles.rs) |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
 | 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Run | Fixed: such a row is dropped |
 | 18 | Checking a folder that comes back | Read | Fixed: [its signed state decides](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences) |
@@ -378,13 +378,16 @@ again. It does now, before it reads or writes a name.
 ### 15. The listing sets a folder's access level
 
 The listing also says whether the user may read, write or administer a folder.
-The engine stores that level as it comes
-([`containers_wire.rs:324`](../../../packages/core/crates/tearleads-engine/src/sync/containers_wire.rs))
-and decides from it what the user may edit. B12 leaves this out on purpose.
+Previously the engine stored that level as it came
+([`containers_wire.rs:324`](../../../packages/core/crates/tearleads-engine/src/sync/containers_wire.rs));
+a level too low made a folder read-only and one too high advertised writes the
+API refused.
 
-A level that is too high gives nobody access: the keys do not change, and in the
-run for entry 1 the API refused such a write. A level that is too low makes a
-folder read-only, and the user cannot tell why.
+**Fixed:** verified container paths compute the caller's effective access via
+[`container_path_effective_levels`](../../../packages/core/crates/tearleads-engine/src/sync/container_path_access.rs)
+and persist it on `container_signed_places`; unsigned listings and root sweeps
+cannot downgrade or inflate verified access and owe a signed-head read on
+discrepancy ([`container_roles.rs`](../../../packages/core/crates/tearleads-engine/src/sync/container_roles.rs)).
 
 ### 16. Leave requests are not checked
 

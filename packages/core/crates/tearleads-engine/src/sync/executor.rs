@@ -29,7 +29,7 @@ use super::executor_chains::{TrustedUserChainHistory, register_chain_snapshot_si
 pub use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::executor_doc_pull::resolve_document_peer_id_with_seed;
 pub use super::executor_types::{
-    CreatedDocumentResult, SyncExecutorStats, VerifiedContainerProjection,
+    CreatedDocumentResult, SignedAccessSideEffects, SyncExecutorStats, VerifiedContainerProjection,
 };
 use super::mutations::author::{
     ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
@@ -58,7 +58,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) group_policies: StringMap<GroupPrincipalPolicyRef>,
     pub(super) known_container_keks: StringMap<Zeroizing<[u8; 32]>>,
     recovered_kek_log_epochs: StringMap<u32>,
-    removed_slot_states: StringMap<StringMap<RemovedSlotDetachState>>,
+    pub(super) removed_slot_states: StringMap<StringMap<RemovedSlotDetachState>>,
     rejected_served_bindings: StringSet,
     pub(super) repair_check_documents: StringSet,
     pub(super) repair_retry_documents: StringSet,
@@ -72,6 +72,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) asked_people: AskedPeople,
     pub(super) hinted_user_key_epochs: StringMap<u32>,
     pub(super) loro_lifetime: super::document_loro_isolation::LoroLifetimeState,
+    pub(super) signed_access_side_effects: SignedAccessSideEffects,
     stats: SyncExecutorStats,
 }
 
@@ -143,6 +144,7 @@ impl DefaultSyncLaneExecutor {
             asked_people: AskedPeople::default(),
             hinted_user_key_epochs: StringMap::new(),
             loro_lifetime: super::document_loro_isolation::LoroLifetimeState::default(),
+            signed_access_side_effects: SignedAccessSideEffects::default(),
             stats: SyncExecutorStats::default(),
         }
     }
@@ -451,23 +453,6 @@ impl DefaultSyncLaneExecutor {
             .is_some_and(|m| !m.is_empty())
     }
 
-    pub(super) fn take_removed_slot_states(
-        &mut self,
-        document_id: &str,
-    ) -> Option<StringMap<RemovedSlotDetachState>> {
-        self.removed_slot_states.remove(document_id)
-    }
-
-    pub(super) fn restore_removed_slot_states(
-        &mut self,
-        document_id: &str,
-        states: StringMap<RemovedSlotDetachState>,
-    ) {
-        let _ = self
-            .removed_slot_states
-            .insert(document_id.to_owned(), states);
-    }
-
     pub(super) fn rejected_served_bindings_mut(&mut self) -> &mut StringSet {
         &mut self.rejected_served_bindings
     }
@@ -491,6 +476,7 @@ macro_rules! mutation_context_for_author {
             group_policies: &$this.group_policies,
             unread_groups: None,
             signer_public_keys: &$this.signer_public_keys,
+            signed_access_sink: None,
             now_iso: $now_iso,
         }
     };

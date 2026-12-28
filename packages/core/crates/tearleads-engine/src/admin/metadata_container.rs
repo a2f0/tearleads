@@ -201,7 +201,13 @@ pub fn current_metadata_container<'p, S, H, K>(
     author: &ContainerMutationAuthor,
     signers: &mut WriterKeyMap,
     now_iso: &str,
-) -> Result<Cow<'p, Value>, SyncError>
+) -> Result<
+    (
+        Cow<'p, Value>,
+        crate::sync::executor::SignedAccessSideEffects,
+    ),
+    SyncError,
+>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -239,8 +245,9 @@ where
         now_iso,
     )?;
     let policies = &directory.policies;
-    accept_container_projection(storage, &container, author, signers, policies, now_iso)?;
-    Ok(container)
+    let signed_access =
+        accept_container_projection(storage, &container, author, signers, policies, now_iso)?;
+    Ok((container, signed_access))
 }
 
 #[cfg(test)]

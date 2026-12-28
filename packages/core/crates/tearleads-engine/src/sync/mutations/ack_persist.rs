@@ -7,6 +7,7 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
 };
 use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+use tearleads_client::repos::listed_places::{SignedDirectAccess, record_signed_access_level};
 use tearleads_client::repos::local_sync_notices::forget_folder_left_out;
 use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::verified_manifests::{
@@ -198,6 +199,12 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
             &container_plan.container_id,
             container_plan.parent_id.as_deref(),
             &encode_readers_json(&container_plan.state),
+        )?;
+        record_signed_access_level(
+            tx,
+            &container_plan.container_id,
+            &container_plan.effective_access_level,
+            SignedDirectAccess::Unknown,
         )?;
         write_verified_manifest_bundles(tx, &bundles, now_iso)?;
         Ok(())

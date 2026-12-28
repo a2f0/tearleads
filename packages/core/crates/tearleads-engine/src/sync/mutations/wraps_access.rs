@@ -9,6 +9,7 @@ use tearleads_core::keying::{
     JsString, JsValue, KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode, read_artifacts,
 };
 
+use super::super::container_path_access::build_current_group_path_evidence;
 use super::super::{SyncError, artifact_from_json};
 use super::author::GroupPrincipalPolicyRef;
 
@@ -23,50 +24,12 @@ fn build_author_path_evidence(
         .and_then(Value::as_array)
         .filter(|arr| !arr.is_empty())
         .ok_or_else(|| SyncError::protocol("projection missing non-empty path"))?;
-    let mut member_by_group: tearleads_core::canonical::StringMap<bool> =
-        tearleads_core::canonical::StringMap::new();
-    for pol in group_policies {
-        let is_member = pol.member_user_ids.iter().any(|u| u == author_user_id);
-        let _ = member_by_group.insert(pol.principal_id.clone(), is_member);
-    }
-
-    let mut path_evidence = Vec::with_capacity(path.len());
-    for bundle in path {
-        let state = bundle
-            .get("state")
-            .ok_or_else(|| SyncError::protocol("path bundle missing state"))?;
-        let mh = bundle
-            .get("manifestHash")
-            .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::protocol("path bundle missing manifestHash"))?;
-        if state.get("organizationId").and_then(Value::as_str) != Some(author_organization_id) {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::ObjectMismatch,
-                "Container author organization differs from the verified path",
-            )));
-        }
-        let principals: Vec<Value> = state
-            .get("referencedPrincipalHeads")
-            .and_then(Value::as_array)
-            .map(|heads| {
-                heads
-                    .iter()
-                    .filter_map(|h| {
-                        let ptype = h.get("principalType")?.as_str()?;
-                        let pid = h.get("principalId")?.as_str()?;
-                        let is_mem = member_by_group.get(pid).copied().unwrap_or(false);
-                        Some(crate::json_arr![ptype, pid, is_mem])
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        path_evidence.push(crate::json_obj! {
-            "manifestHash": mh,
-            "state": state,
-            "principals": principals,
-        });
-    }
-    Ok(path_evidence)
+    build_current_group_path_evidence(
+        path,
+        author_user_id,
+        Some(author_organization_id),
+        group_policies,
+    )
 }
 
 /// Verifies that `author_user_id` holds at least `minimum_access` (`Write` or

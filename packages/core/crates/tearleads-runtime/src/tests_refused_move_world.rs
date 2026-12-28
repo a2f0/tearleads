@@ -38,8 +38,10 @@ pub(crate) const FOLDERS: [&str; 4] = [FOLDER, OTHER, DEST, ELSEWHERE];
 
 const DENIED: LocalIntentSyncStatus = LocalIntentSyncStatus::Denied;
 
+#[path = "tests_refused_move_access.rs"]
+pub(crate) mod access;
 #[path = "tests_refused_move_server.rs"]
-mod server;
+pub(crate) mod server;
 use server::Server;
 
 /// A device and the server it talks to.
@@ -72,6 +74,7 @@ impl World {
             listed: Vec::new(),
             removed: Vec::new(),
             root_ids_items: Vec::new(),
+            revoke_prev_states: BTreeMap::new(),
             requests: Vec::new(),
         };
         let mut world = Self {
@@ -331,6 +334,35 @@ impl World {
             moves.extend(self.run());
         }
         moves
+    }
+
+    pub(crate) fn from_parts(
+        host: NativeCallbackHost,
+        state: WasmEngineState,
+        server: Server,
+        actor: LiveActor,
+        root: ContainerFixture,
+    ) -> Self {
+        Self {
+            host,
+            state,
+            server,
+            actor,
+            root,
+            sent_frame: None,
+            shown_after: Vec::new(),
+        }
+    }
+
+    pub(crate) fn actor(&self) -> &LiveActor {
+        &self.actor
+    }
+
+    pub(crate) fn with_host_and_state<T>(
+        &mut self,
+        f: impl FnOnce(&NativeCallbackHost, &mut WasmEngineState) -> T,
+    ) -> T {
+        f(&self.host, &mut self.state)
     }
 
     pub(crate) fn host(&self) -> &NativeCallbackHost {
