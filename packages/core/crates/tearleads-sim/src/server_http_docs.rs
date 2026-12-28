@@ -1,7 +1,7 @@
 //! Document sync (`POST /documents/{id}/sync`) and purge-proof HTTP handlers
 //! for the simulated Tearleads API server.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
@@ -10,7 +10,8 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_types::{SimCommittedDocUpdate, SimServer};
 use crate::server_verify::{
-    MinLsnStatus, check_min_lsn, invalid_min_lsn_response, min_lsn_unsatisfied_response,
+    MinLsnStatus, check_min_lsn, consume_request_replica_lag, evaluate_min_lsn,
+    invalid_min_lsn_response, min_lsn_unsatisfied_response,
     verify_outgoing_updates_auth_and_headers,
 };
 
@@ -111,6 +112,16 @@ pub(crate) fn handle_document_pulls(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let has_valid_min_lsn = items.iter().any(|item| {
+        let doc_id = item.get("documentId").and_then(Value::as_str).unwrap_or("");
+        srv.documents.contains_key(doc_id)
+            && item
+                .get("minLsn")
+                .and_then(Value::as_str)
+                .is_some_and(|raw| crate::server_verify::parse_wal_lsn(raw).is_some())
+    });
+    let transient_lag = has_valid_min_lsn && consume_request_replica_lag(srv, device_id);
+    let mut status_by_lsn: BTreeMap<String, MinLsnStatus> = BTreeMap::new();
     let mut results = Vec::new();
     let mut deferred_count = 0_usize;
     let mut non_deferred_count = 0_usize;
@@ -121,7 +132,19 @@ pub(crate) fn handle_document_pulls(
         }
         let min_lsn = item.get("minLsn").and_then(Value::as_str);
         if srv.documents.contains_key(doc_id) {
-            match check_min_lsn(srv, device_id, min_lsn) {
+            let status = match min_lsn.filter(|s| !s.is_empty()) {
+                None => MinLsnStatus::Satisfied,
+                Some(raw) => {
+                    if let Some(&cached) = status_by_lsn.get(raw) {
+                        cached
+                    } else {
+                        let evaluated = evaluate_min_lsn(srv, Some(raw), transient_lag);
+                        status_by_lsn.insert(raw.to_owned(), evaluated);
+                        evaluated
+                    }
+                }
+            };
+            match status {
                 MinLsnStatus::Satisfied => {}
                 MinLsnStatus::Lagging => {
                     deferred_count += 1;
@@ -264,7 +287,13 @@ fn apply_outgoing_updates(
     now_iso: &str,
 ) -> Result<PushedUpdates, HttpResponse> {
     let mut pushed = PushedUpdates::default();
-    verify_outgoing_updates_auth_and_headers(srv, doc_id, authed_user, outgoing)?;
+    verify_outgoing_updates_auth_and_headers(
+        srv,
+        doc_id,
+        authed_user,
+        content_key_epoch,
+        outgoing,
+    )?;
     if let Some(refusal) = refuse_outgoing_updates(srv, doc_id, outgoing) {
         return Err(refusal);
     }

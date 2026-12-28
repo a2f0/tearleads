@@ -277,31 +277,24 @@ fn handle_auth_verify(srv: &mut SimServer, body: &Value) -> HttpResponse {
         srv.audit.auth_signature_rejections = srv.audit.auth_signature_rejections.saturating_add(1);
         return json_response(
             401,
-            &json!({ "code": "invalid_challenge", "error": "missing or expired auth challenge" }),
+            &json!({ "authenticated": false, "error": "Missing or expired auth challenge" }),
         );
     };
-    let Some(real_uid) = srv.user_by_fingerprint.get(fp).cloned() else {
+    let (Some(real_uid), Some(public_key)) = (
+        srv.user_by_fingerprint.get(fp).cloned(),
+        srv.signing_public_keys.get(fp),
+    ) else {
         srv.audit.auth_signature_rejections = srv.audit.auth_signature_rejections.saturating_add(1);
         return json_response(
-            401,
-            &json!({ "code": "invalid_credentials", "error": "unknown signing key" }),
-        );
-    };
-    let Some(public_key) = srv.signing_public_keys.get(fp) else {
-        srv.audit.auth_signature_rejections = srv.audit.auth_signature_rejections.saturating_add(1);
-        return json_response(
-            401,
-            &json!({ "code": "invalid_credentials", "error": "missing signing public key" }),
+            404,
+            &json!({ "authenticated": false, "error": "Unknown fingerprint" }),
         );
     };
     if let Err(err_msg) =
         verify_auth_challenge_signature(SIM_API_ORIGIN, &challenge, fp, sig, public_key)
     {
         srv.audit.auth_signature_rejections = srv.audit.auth_signature_rejections.saturating_add(1);
-        return json_response(
-            401,
-            &json!({ "code": "invalid_signature", "error": err_msg }),
-        );
+        return json_response(401, &json!({ "authenticated": false, "error": err_msg }));
     }
 
     let uid = if let Some(spoof) = srv.faults.spoof_next_auth_user_id.take() {

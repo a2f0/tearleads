@@ -26,10 +26,12 @@ const FOLDER_LISTING: &str = "POST /containers/parent-lanes/query";
 fn expired_session_renews_via_verified_ml_dsa87_and_converges() -> Result<(), SimError> {
     let mut app = Fixture::settled(0xA992_0001)?;
     let note = app.note.clone();
-    let phone_token = app.device(PHONE).initial_session_token().to_owned();
-
-    // Expire PHONE's bearer token on the server while both devices are live.
-    assert!(app.world.server()?.expire_session(&phone_token));
+    // Expire PHONE's next authenticated request via the server fault toggle.
+    app.world
+        .server()?
+        .faults
+        .expire_next_session_requests
+        .insert(PHONE.to_owned(), 1);
     let mark = app.world.mark_requests()?;
 
     app.device(LAPTOP)
@@ -140,10 +142,18 @@ fn out_of_order_http_responses_and_held_request_races_converge() -> Result<(), S
         .write_text(&note, "Groceries\nmilk\nlaptop-won-race")?;
     app.world.settle()?;
 
-    // Release PHONE's held requests in reverse order and resume normal flow.
+    // Release PHONE's held requests in reverse order, then verify FIFO release too.
     app.device(PHONE).clear_http_holds();
     let released = app.device(PHONE).release_held_http_reversed();
     assert!(released >= 1);
+    app.world.settle()?;
+
+    app.device(LAPTOP).hold_http_matching("/sync");
+    app.device(LAPTOP)
+        .write_text(&other_note, "Books\nDune\nphone-second\nlaptop-fifo")?;
+    assert_eq!(app.device(LAPTOP).held_http_count(), 1);
+    app.device(LAPTOP).clear_http_holds();
+    assert_eq!(app.device(LAPTOP).release_held_http(), 1);
     app.world.settle()?;
 
     let merged_note = app.text(LAPTOP, &note);
@@ -152,8 +162,14 @@ fn out_of_order_http_responses_and_held_request_races_converge() -> Result<(), S
         merged_note.contains("phone-first") && merged_note.contains("laptop-won-race"),
         "expected both racing edits to survive: {merged_note}"
     );
-    assert_eq!(app.text(LAPTOP, &other_note), "Books\nDune\nphone-second");
-    assert_eq!(app.text(PHONE, &other_note), "Books\nDune\nphone-second");
+    assert_eq!(
+        app.text(LAPTOP, &other_note),
+        "Books\nDune\nphone-second\nlaptop-fifo"
+    );
+    assert_eq!(
+        app.text(PHONE, &other_note),
+        "Books\nDune\nphone-second\nlaptop-fifo"
+    );
     app.expect_healthy(PHONE);
     app.expect_healthy(LAPTOP);
     Ok(())
@@ -397,5 +413,44 @@ fn app_network_reorders_buffered_http_responses_deterministically() -> Result<()
     let b = enqueue_and_drain(HttpDeliveryMode::SeededShuffle(SimRng::new(0xCAFE_0001)), 6)?;
     assert_eq!(a, b);
     assert_ne!(a, vec![1, 2, 3, 4, 5, 6]);
+    Ok(())
+}
+
+#[test]
+fn revoked_device_session_expiry_transitions_to_sign_in_required() -> Result<(), SimError> {
+    let mut app = Fixture::settled(0xA992_0008)?;
+    let user_id = app.device(PHONE).user.user_id.clone();
+    let enrollment = app.device(PHONE).enrollment()?;
+    let keys = tearleads_engine::auth::device_enrollment::decode_enrollment_keys(&enrollment)?;
+    let phone_fp = tearleads_engine::sync::hex_lower(&tearleads_core::hash::sha256_bytes(
+        &keys.signing_public_key,
+    ));
+
+    // Revoke PHONE's enrolled signing key AND expire all user sessions:
+    // /auth/verify returns 404 (Final), so SessionRenewal escalates to SignInRequired.
+    {
+        let mut srv = app.world.server()?;
+        srv.revoke_signing_key(&phone_fp);
+        assert!(srv.expire_user_sessions(&user_id) >= 2);
+    }
+    let mark = app.world.mark_requests()?;
+    app.device(PHONE).lose_socket();
+    app.world.settle()?;
+
+    let phone_reqs = app.world.server()?.requests.since(mark, PHONE);
+    assert!(
+        phone_reqs.iter().any(|r| {
+            r.route == AUTH_VERIFY && matches!(r.outcome, crate::SimRequestOutcome::Answered(404))
+        }),
+        "expected revoked device /auth/verify to answer 404: {phone_reqs:?}"
+    );
+    let queues = app
+        .device(PHONE)
+        .slice(pb::SyncQueuesSliceParams::default())?
+        .state;
+    assert_eq!(
+        queues.sync_status.expect("sync status").session_standing(),
+        pb::SessionStanding::SignInRequired
+    );
     Ok(())
 }

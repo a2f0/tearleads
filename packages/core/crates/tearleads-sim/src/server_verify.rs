@@ -27,11 +27,17 @@ pub(crate) const MIN_LSN_UNSATISFIED_ERROR: &str =
     "Requested minimum commit LSN has not been reached";
 
 /// Parses a PostgreSQL WAL LSN (`"HI/LO"`, hex) into a monotonic `u64`,
-/// matching `parseWalLsn` in `packages/api/src/documents/commitLsn.ts`.
+/// matching `parseWalLsn` in `packages/validators/src/util/walLsn.ts`.
 #[must_use]
 pub fn parse_wal_lsn(raw: &str) -> Option<u64> {
     let (hi_hex, lo_hex) = raw.split_once('/')?;
-    if hi_hex.is_empty() || lo_hex.is_empty() || hi_hex.len() > 8 || lo_hex.len() > 8 {
+    if hi_hex.is_empty()
+        || lo_hex.is_empty()
+        || hi_hex.len() > 8
+        || lo_hex.len() > 8
+        || !hi_hex.bytes().all(|b| b.is_ascii_hexdigit())
+        || !lo_hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return None;
     }
     let hi = u32::from_str_radix(hi_hex, 16).ok()?;
@@ -47,19 +53,9 @@ pub(crate) enum MinLsnStatus {
     Invalid,
 }
 
-/// Checks whether the simulated server's effective replica LSN satisfies
-/// `min_lsn` for `device_id`, consuming one transient lag fault if configured.
-pub(crate) fn check_min_lsn(
-    srv: &mut SimServer,
-    device_id: &str,
-    min_lsn: Option<&str>,
-) -> MinLsnStatus {
-    let Some(min_lsn_raw) = min_lsn.filter(|s| !s.is_empty()) else {
-        return MinLsnStatus::Satisfied;
-    };
-    let Some(required) = parse_wal_lsn(min_lsn_raw) else {
-        return MinLsnStatus::Invalid;
-    };
+/// Consumes at most one per-request transient replica-lag fault for `device_id`
+/// when a request carries at least one `minLsn` precondition.
+pub(crate) fn consume_request_replica_lag(srv: &mut SimServer, device_id: &str) -> bool {
     if let Some(rem) = srv
         .faults
         .replica_lag_responses_remaining
@@ -67,6 +63,25 @@ pub(crate) fn check_min_lsn(
         && *rem > 0
     {
         *rem -= 1;
+        return true;
+    }
+    false
+}
+
+/// Evaluates one `minLsn` precondition against the simulated replica ceiling
+/// and a per-request transient lag decision.
+pub(crate) fn evaluate_min_lsn(
+    srv: &mut SimServer,
+    min_lsn: Option<&str>,
+    transient_lag: bool,
+) -> MinLsnStatus {
+    let Some(min_lsn_raw) = min_lsn.filter(|s| !s.is_empty()) else {
+        return MinLsnStatus::Satisfied;
+    };
+    let Some(required) = parse_wal_lsn(min_lsn_raw) else {
+        return MinLsnStatus::Invalid;
+    };
+    if transient_lag {
         srv.audit.min_lsn_rejections = srv.audit.min_lsn_rejections.saturating_add(1);
         return MinLsnStatus::Lagging;
     }
@@ -79,6 +94,22 @@ pub(crate) fn check_min_lsn(
         return MinLsnStatus::Lagging;
     }
     MinLsnStatus::Satisfied
+}
+
+/// Single-request `minLsn` check for `POST /documents/:id/sync`.
+pub(crate) fn check_min_lsn(
+    srv: &mut SimServer,
+    device_id: &str,
+    min_lsn: Option<&str>,
+) -> MinLsnStatus {
+    let Some(min_lsn_raw) = min_lsn.filter(|s| !s.is_empty()) else {
+        return MinLsnStatus::Satisfied;
+    };
+    if parse_wal_lsn(min_lsn_raw).is_none() {
+        return MinLsnStatus::Invalid;
+    }
+    let transient_lag = consume_request_replica_lag(srv, device_id);
+    evaluate_min_lsn(srv, Some(min_lsn_raw), transient_lag)
 }
 
 /// Builds the real API's `503` response for an unsatisfied `minLsn`.
@@ -148,12 +179,13 @@ fn user_can_write_document(srv: &SimServer, doc: &SimServerDocument, authed_user
 }
 
 /// Verifies access rights and every outgoing update's ML-DSA-87 `WriteHeader`
-/// signature, actor binding, ciphertext hash, and metadata hash when
-/// [`SimServer::enforce_write_verification`] is enabled.
+/// signature, actor binding, content-key epoch, ciphertext hash, and metadata
+/// hash when [`SimServer::enforce_write_verification`] is enabled.
 pub(crate) fn verify_outgoing_updates_auth_and_headers(
     srv: &mut SimServer,
     doc_id: &str,
     authed_user: &str,
+    request_content_key_epoch: u64,
     outgoing: &[Value],
 ) -> Result<(), HttpResponse> {
     if outgoing.is_empty() || !srv.enforce_write_verification {
@@ -173,11 +205,13 @@ pub(crate) fn verify_outgoing_updates_auth_and_headers(
         ));
     }
     for upd in outgoing {
-        if let Err(err_msg) = verify_one_update_write_header(srv, doc, authed_user, upd) {
+        if let Err((status, code, err_msg)) =
+            verify_one_update_write_header(srv, doc, authed_user, request_content_key_epoch, upd)
+        {
             srv.audit.write_header_rejections = srv.audit.write_header_rejections.saturating_add(1);
             return Err(json_response(
-                400,
-                &json!({ "code": "invalid_write_header", "error": err_msg }),
+                status,
+                &json!({ "code": code, "error": err_msg }),
             ));
         }
     }
@@ -192,6 +226,7 @@ struct ParsedWriteHeader {
     object_kind: ContentObjectKind,
     object_id: String,
     org_id: String,
+    content_key_epoch: f64,
     content_record_id: String,
     ciphertext_hash: String,
     metadata_hash: String,
@@ -215,6 +250,7 @@ fn parse_write_header(wh_val: &Value) -> Result<ParsedWriteHeader, String> {
             object_kind: hdr.object_kind,
             object_id: hdr.object_id.well_formed().unwrap_or("").to_owned(),
             org_id: hdr.organization_id.well_formed().unwrap_or("").to_owned(),
+            content_key_epoch: hdr.content_key_epoch,
             content_record_id: hdr.content_record_id,
             ciphertext_hash: hdr.ciphertext_hash.to_owned(),
             metadata_hash: hdr.metadata_hash.to_owned(),
@@ -224,80 +260,80 @@ fn parse_write_header(wh_val: &Value) -> Result<ParsedWriteHeader, String> {
     .map_err(|e| format!("writeHeader normalization failed: {e}"))
 }
 
+fn req_update_str<'a>(upd: &'a Value, field: &str) -> Result<&'a str, (u16, &'static str, String)> {
+    upd.get(field).and_then(Value::as_str).ok_or_else(|| {
+        (
+            400,
+            "invalid_write_header",
+            format!("missing or non-string {field}"),
+        )
+    })
+}
+
 fn verify_one_update_write_header(
     srv: &SimServer,
     doc: &SimServerDocument,
     authed_user: &str,
+    request_content_key_epoch: u64,
     upd: &Value,
-) -> Result<(), String> {
+) -> Result<(), (u16, &'static str, String)> {
+    let bad = |msg: String| (400_u16, "invalid_write_header", msg);
     let update_id = upd
         .get("id")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "missing outgoing update id".to_owned())?;
+        .ok_or_else(|| bad("missing outgoing update id".to_owned()))?;
     let wh_val = upd
         .get("writeHeader")
-        .ok_or_else(|| format!("missing writeHeader on update {update_id}"))?;
-    let parsed = parse_write_header(wh_val)?;
+        .ok_or_else(|| bad(format!("missing writeHeader on update {update_id}")))?;
+    let parsed = parse_write_header(wh_val).map_err(bad)?;
 
-    if parsed.object_kind != ContentObjectKind::Document {
-        return Err("writeHeader objectKind must be document".to_owned());
-    }
-    if parsed.object_id != doc.id {
-        return Err(format!(
-            "writeHeader objectId {} does not match document {}",
-            parsed.object_id, doc.id
-        ));
-    }
-    if parsed.org_id != doc.organization_id {
-        return Err("writeHeader organizationId mismatch".to_owned());
-    }
-    if parsed.content_record_id != update_id {
-        return Err("writeHeader contentRecordId does not match update id".to_owned());
-    }
-    if parsed.writer_user_id != authed_user {
-        return Err(format!(
-            "writeHeader writerUserId {} does not match session user {authed_user}",
-            parsed.writer_user_id
-        ));
+    if parsed.object_kind != ContentObjectKind::Document
+        || parsed.object_id != doc.id
+        || parsed.org_id != doc.organization_id
+        || parsed.content_record_id != update_id
+        || parsed.writer_user_id != authed_user
+        || !parsed.content_key_epoch.is_finite()
+        || parsed.content_key_epoch < 1.0
+        || parsed.content_key_epoch.fract() != 0.0
+        || format!("{:.0}", parsed.content_key_epoch) != request_content_key_epoch.to_string()
+    {
+        return Err(bad("Write header does not match request".to_owned()));
     }
 
-    let owner = srv
+    let public_key = srv
         .user_by_fingerprint
         .get(&parsed.writer_fp)
-        .ok_or_else(|| format!("unknown writerKeyFingerprint {}", parsed.writer_fp))?;
-    if owner != authed_user {
-        return Err("writerKeyFingerprint does not belong to authenticated user".to_owned());
-    }
-    let public_key = srv
-        .signing_public_keys
-        .get(&parsed.writer_fp)
-        .ok_or_else(|| format!("no signing public key registered for {}", parsed.writer_fp))?;
+        .filter(|owner| owner.as_str() == authed_user)
+        .and_then(|_| srv.signing_public_keys.get(&parsed.writer_fp))
+        .ok_or_else(|| (403_u16, "forbidden", "Forbidden".to_owned()))?;
     let sig_bytes = decode_canonical_base64(&parsed.sig_b64)
-        .ok_or_else(|| "writeHeader signature is not canonical base64".to_owned())?;
+        .ok_or_else(|| bad("writeHeader signature is not canonical base64".to_owned()))?;
     if !ml_dsa87_verify(&sig_bytes, &parsed.signing_bytes, public_key, &[]) {
-        return Err("writeHeader ML-DSA-87 signature verification failed".to_owned());
+        return Err(bad(
+            "writeHeader ML-DSA-87 signature verification failed".to_owned()
+        ));
     }
 
-    if let Some(encrypted_data) = upd.get("encryptedData").and_then(Value::as_str) {
-        let computed = compute_document_content_record_ciphertext_hash(encrypted_data);
-        if computed != parsed.ciphertext_hash {
-            return Err("writeHeader ciphertextHash does not match encryptedData".to_owned());
-        }
+    let encrypted_data = req_update_str(upd, "encryptedData")?;
+    if compute_document_content_record_ciphertext_hash(encrypted_data) != parsed.ciphertext_hash {
+        return Err(bad(
+            "writeHeader ciphertextHash does not match encryptedData".to_owned(),
+        ));
     }
-    if let (Some(p_start), Some(p_end), Some(dep), Some(pt_hash)) = (
-        upd.get("partialStartVersionVector").and_then(Value::as_str),
-        upd.get("partialEndVersionVector").and_then(Value::as_str),
-        upd.get("dependencyVersionVector").and_then(Value::as_str),
-        upd.get("plaintextHash").and_then(Value::as_str),
-    ) {
-        let computed = compute_document_content_record_metadata_hash(
-            &doc.id, update_id, p_start, p_end, dep, pt_hash,
-        )
-        .map_err(|e| format!("metadataHash compute failed: {e}"))?;
-        if computed != parsed.metadata_hash {
-            return Err("writeHeader metadataHash does not match update metadata".to_owned());
-        }
+    let computed_meta = compute_document_content_record_metadata_hash(
+        &doc.id,
+        update_id,
+        req_update_str(upd, "partialStartVersionVector")?,
+        req_update_str(upd, "partialEndVersionVector")?,
+        req_update_str(upd, "dependencyVersionVector")?,
+        req_update_str(upd, "plaintextHash")?,
+    )
+    .map_err(|e| bad(format!("metadataHash compute failed: {e}")))?;
+    if computed_meta != parsed.metadata_hash {
+        return Err(bad(
+            "writeHeader metadataHash does not match update metadata".to_owned(),
+        ));
     }
 
     Ok(())

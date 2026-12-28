@@ -36,6 +36,8 @@ mod request_log_tests;
 #[cfg(test)]
 mod server_lane_tests;
 #[cfg(test)]
+mod server_lsn_hints_tests;
+#[cfg(test)]
 mod server_parity_tests;
 
 pub mod app_device;
@@ -71,6 +73,7 @@ pub mod server_projections;
 pub mod server_types;
 mod server_verify;
 pub mod server_ws;
+mod server_ws_hints;
 
 pub use app_device::AppDevice;
 pub use app_network::HttpDeliveryMode;
