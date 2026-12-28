@@ -28,6 +28,7 @@ pub fn prove_backup_table_classification_invariants(
     kept_idx2: u8,
 ) {
     assert_eq!(SECURITY_ANCHOR_TABLE_NAMES.len(), 8);
+    assert!(KEPT_BY_A_RESTORE.len() < DEVICE_LOCAL_TABLE_NAMES.len());
 
     let dl_a = usize::from(dl_idx) % DEVICE_LOCAL_TABLE_NAMES.len();
     let dl_b = usize::from(dl_idx2) % DEVICE_LOCAL_TABLE_NAMES.len();

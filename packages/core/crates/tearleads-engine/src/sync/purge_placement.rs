@@ -320,7 +320,7 @@ impl ExpectedPurgePlacement {
             }
             RootTrashCheckPlan::FetchAndVerifyRoot => {
                 let Some(root) = root_id else {
-                    return Ok(true);
+                    return Ok(false);
                 };
                 self.holds_folder(exec, storage, client, held, root, root_was_sent, now_iso)
             }

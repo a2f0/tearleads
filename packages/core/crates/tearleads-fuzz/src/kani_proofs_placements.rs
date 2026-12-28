@@ -55,14 +55,15 @@ const fn is_linked_evidence(state: PlacementEvidence) -> bool {
     )
 }
 
-/// Proves link-removal safety, link-creation safety, disputed non-regression,
-/// saturating retry counts, and bounded monotonic retry backoff for
-/// `next_placement_evidence` and `next_head_read_delay_ms`.
+/// Proves link-removal safety, unlinked-to-`Linked` safety (and the explicit
+/// `TombstoneListedMeanwhile` non-link-writing hold transition), disputed
+/// non-regression, saturating retry counts, and bounded monotonic retry backoff
+/// for `next_placement_evidence` and `next_head_read_delay_ms`.
 ///
 /// # Panics
-/// Panics if an unsigned listing removes a link or creates a verified link, if
-/// a refuted tombstone regresses to hidden, or if retry backoff overflows or
-/// exceeds the configured cap.
+/// Panics if an unsigned listing removes a link or transitions an unlinked
+/// placement directly to `Linked`, if a refuted tombstone regresses to hidden,
+/// or if retry backoff overflows or exceeds the configured cap.
 pub fn prove_held_placement_evidence_safety_and_backoff(
     state_tag: u8,
     attempts: i64,
@@ -86,13 +87,23 @@ pub fn prove_held_placement_evidence_safety_and_backoff(
         );
     }
 
-    // Security invariant: an unlinked placement (Claimed/Removed) never becomes
-    // Linked except on a verified HeadNamesFolder.
+    // Security invariant: an unlinked placement (Claimed/Removed) transitions
+    // directly to `Linked` ONLY on a verified `HeadNamesFolder`. The sole other
+    // transition into `is_linked_evidence` is `TombstoneListedMeanwhile` ->
+    // `Disputed { attempts: 0 }`, which holds an unlinked tombstone without
+    // writing a SQLite link row (`store_evidence` writes no link).
     if !is_linked_evidence(state) {
         assert_eq!(
             next == PlacementEvidence::Linked,
             event == PlacementEvent::HeadNamesFolder
         );
+        if is_linked_evidence(next) {
+            assert!(
+                (event == PlacementEvent::HeadNamesFolder && next == PlacementEvidence::Linked)
+                    || (event == PlacementEvent::TombstoneListedMeanwhile
+                        && next == PlacementEvidence::Disputed { attempts: 0 })
+            );
+        }
     }
 
     // Once refuted/shown (Disputed), no event may silently regress back to Hidden.

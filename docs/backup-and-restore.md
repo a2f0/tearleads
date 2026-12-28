@@ -182,7 +182,7 @@ A folder's name is content, like the text of a note. Both come from the file, an
 stay as they are there until somebody changes them. The
 [waiting work](#what-waits-in-the-file) that is kept comes from the file as well.
 The tables that a restore ignores are listed in
-[`device_tables.rs`](../packages/core/crates/tearleads-engine/src/backup/device_tables.rs),
+[`device_tables.rs`](../packages/core/crates/tearleads-client/src/backup/device_tables.rs),
 and the definitions are replaced in
 [`own_definitions.rs`](../packages/core/crates/tearleads-engine/src/backup/own_definitions.rs).
 

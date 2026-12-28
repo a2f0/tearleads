@@ -32,7 +32,7 @@ contradicts it.
 
 Every production anchor table is one of the three kinds, except that a
 principal checkpoint row also carries its immutable owner;
-[`is_security_anchor_table_name`](../../../packages/core/crates/tearleads-client/src/backup/table.rs)
+[`is_security_anchor_table_name`](../../../packages/core/crates/tearleads-client/src/backup/device_tables.rs)
 lists them, and
 [`merge_all_security_anchors`](../../../packages/core/crates/tearleads-engine/src/backup/anchors_reconcile.rs)
 merges each by its kind:

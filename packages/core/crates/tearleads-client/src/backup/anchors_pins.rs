@@ -322,7 +322,15 @@ fn org_pin_superseded_by_global(
             _ => {}
         }
     }
-    deferred_conflict.map_or(Ok(false), Err)
+    match state {
+        OrgPinGlobalCheckState::Superseded => Ok(true),
+        OrgPinGlobalCheckState::NotSuperseded => Ok(false),
+        OrgPinGlobalCheckState::DeferredSameUserConflict
+        | OrgPinGlobalCheckState::DeferredSigningKeyConflict => Err(deferred_conflict
+            .unwrap_or_else(|| {
+                BackupError::invalid("Backup conflicts with a trusted identity pin")
+            })),
+    }
 }
 
 /// Monotonically merges `organization_observed_identity_pins` per

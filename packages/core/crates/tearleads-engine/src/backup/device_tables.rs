@@ -5,7 +5,9 @@
 //! rows without another check. So a row that says "this is verified" counts only if
 //! this device wrote it.
 
+#[cfg(test)]
 use tearleads_client::backup::device_tables::KEPT_BY_A_RESTORE;
+use tearleads_client::backup::device_tables::{BackupTableDisposition, classify_backup_table};
 pub use tearleads_client::backup::device_tables::{
     DEVICE_LOCAL_TABLE_NAMES, is_device_local_table_name,
 };
@@ -26,7 +28,7 @@ pub(super) fn drop_unkept_tables<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<(), EngineBackupError> {
     for table in DEVICE_LOCAL_TABLE_NAMES {
-        if !KEPT_BY_A_RESTORE.contains(table) {
+        if classify_backup_table(table) == BackupTableDisposition::DeviceLocalDropped {
             let _ = exec_plain(storage, &format!("DROP TABLE IF EXISTS \"{table}\""))?;
         }
     }
