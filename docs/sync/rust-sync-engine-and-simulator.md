@@ -203,8 +203,9 @@ share:
   grants and `WriteHeader` ML-DSA-87 signatures/hashes on
   `POST /documents/:documentId/sync` when signing keys are registered (default
   in `AppWorld` and `SimCluster`). Full server-side principal-policy signature
-  chain verification and mandatory complete-set group-grant container
-  rematerialization on policy commits still belong to the real API.
+  chain verification, mandatory complete-set group-grant container
+  rematerialization, and policy-commit carried-rekey ancestry/owed-closure
+  enforcement still belong to the real API.
 - **Hints.** `SimServer` broadcasts `document_update_created` (for edits,
   attachment binds, and attachment detaches) and exposes emitters for
   `container_mutation_created`, `container_children_changed`,

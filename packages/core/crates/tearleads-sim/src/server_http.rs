@@ -457,13 +457,14 @@ fn handle_purge_proof(srv: &SimServer, path: &str) -> HttpResponse {
     }
 }
 
-/// Returns historical content-key bundles cited by `updates_out` (excluding `planned_epoch`)
-/// with `sealedKeyring` nulled, matching `syncPullResponse.ts:134-194`.
+/// Returns historical content-key bundles cited by `updates_out` (strictly older
+/// than `planned_epoch`) with `sealedKeyring` nulled, or `409 document_sync_state_stale`
+/// when any pulled update cites an epoch newer than `planned_epoch` (`syncPullResponse.ts:66-194`).
 pub(crate) fn cited_historical_bundles(
     doc: &crate::server_types::SimServerDocument,
     planned_epoch: u64,
     updates_out: &[Value],
-) -> Vec<Value> {
+) -> Result<Vec<Value>, HttpResponse> {
     let cited: std::collections::BTreeSet<u64> = updates_out
         .iter()
         .filter_map(|u| {
@@ -471,12 +472,22 @@ pub(crate) fn cited_historical_bundles(
                 .and_then(Value::as_u64)
         })
         .collect();
-    doc.historical_content_key_bundles
+    if cited.iter().any(|&ep| ep > planned_epoch) {
+        return Err(json_response(
+            409,
+            &json!({
+                "code": "document_sync_state_stale",
+                "error": "Document content key changed while building sync response",
+            }),
+        ));
+    }
+    Ok(doc
+        .historical_content_key_bundles
         .iter()
         .filter(|b| {
             b.get("contentKeyEpoch")
                 .and_then(Value::as_u64)
-                .is_some_and(|ep| ep != planned_epoch && cited.contains(&ep))
+                .is_some_and(|ep| ep >= 1 && ep < planned_epoch && cited.contains(&ep))
         })
         .map(|b| {
             let mut stripped = b.clone();
@@ -485,5 +496,5 @@ pub(crate) fn cited_historical_bundles(
             }
             stripped
         })
-        .collect()
+        .collect())
 }

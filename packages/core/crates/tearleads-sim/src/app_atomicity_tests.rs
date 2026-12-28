@@ -14,8 +14,11 @@ use crate::error::SimError;
 use crate::rng::SimClock;
 use crate::server_http::SimHttpPort;
 
-fn setup_alpha_beta_with_bob(seed: u64) -> Result<(AppWorld, String, String, String), SimError> {
-    let mut world = AppWorld::new(seed, &[LAPTOP])?;
+pub(crate) fn setup_alpha_beta_with_bob(
+    seed: u64,
+    alice_devices: &[&str],
+) -> Result<(AppWorld, String, String, String), SimError> {
+    let mut world = AppWorld::new(seed, alice_devices)?;
     let root_id = world.root_folder_id()?;
     let bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
     world.start_all()?;
@@ -27,7 +30,7 @@ fn setup_alpha_beta_with_bob(seed: u64) -> Result<(AppWorld, String, String, Str
 
 #[test]
 fn atomic_rollback_on_stale_carried_rekey_and_policy_conflict() -> Result<(), SimError> {
-    let (mut world, bob_uid, alpha, beta) = setup_alpha_beta_with_bob(0xB100_0006)?;
+    let (mut world, bob_uid, alpha, beta) = setup_alpha_beta_with_bob(0xB100_0006, &[LAPTOP])?;
     let nested_a = world.device(LAPTOP)?.create_folder(&alpha, "NestedA")?;
     let nested_b = world.device(LAPTOP)?.create_folder(&alpha, "NestedB")?;
     world.settle()?;
@@ -36,14 +39,10 @@ fn atomic_rollback_on_stale_carried_rekey_and_policy_conflict() -> Result<(), Si
     let leaf_a = world.device(LAPTOP)?.create_folder(&nested_a, "LeafA")?;
     let leaf_b = world.device(LAPTOP)?.create_folder(&nested_b, "LeafB")?;
     world.settle()?;
-    world
-        .device(LAPTOP)?
-        .share_folder(&leaf_a, &bob_uid, "read")?;
-    world.settle()?;
-    world
-        .device(LAPTOP)?
-        .share_folder(&leaf_b, &bob_uid, "read")?;
-    world.settle()?;
+    for leaf in [&leaf_a, &leaf_b] {
+        world.device(LAPTOP)?.share_folder(leaf, &bob_uid, "read")?;
+        world.settle()?;
+    }
 
     // Capture a genuine engine-signed POST /move carrying real signed `containerRekeys`
     // for BOTH `nested_a` and `nested_b`.
@@ -258,7 +257,7 @@ fn container_snapshot(
 
 #[test]
 fn unlink_without_content_key_rotation_is_rejected() -> Result<(), SimError> {
-    let (mut world, _bob_uid, alpha, beta) = setup_alpha_beta_with_bob(0xB100_0009)?;
+    let (mut world, _bob_uid, alpha, beta) = setup_alpha_beta_with_bob(0xB100_0009, &[LAPTOP])?;
     let note_local = world
         .device(LAPTOP)?
         .create_note(&alpha, "Unlink Guard\nbody")?;

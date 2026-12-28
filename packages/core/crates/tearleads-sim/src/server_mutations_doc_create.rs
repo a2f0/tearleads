@@ -432,12 +432,9 @@ pub(crate) fn validate_link_set_content_key_bundle(
     }
     let latest = u64::from(doc.content_key_epoch);
     let current_targets_fresh = is_link && existing_doc_targets_are_current(srv, doc);
+    let conflict = |msg: &str| json_response(409, &json!({ "error": msg }));
     if req_ep_u64 < latest {
-        return Err(bad(
-            409,
-            "document_sync_state_stale",
-            "Document content key epoch is stale",
-        ));
+        return Err(conflict("Document content key epoch is stale"));
     }
     if req_ep_u64 > latest {
         if req_ep_u64 != latest + 1 {
@@ -447,16 +444,10 @@ pub(crate) fn validate_link_set_content_key_bundle(
             ));
         }
         if current_targets_fresh {
-            return Err(bad(
-                409,
-                "document_sync_state_stale",
-                "Document link cannot rotate the content key",
-            ));
+            return Err(conflict("Document link cannot rotate the content key"));
         }
     } else if !current_targets_fresh {
-        return Err(bad(
-            409,
-            "document_sync_state_stale",
+        return Err(conflict(
             "Document content key epoch must rotate after target key material changes",
         ));
     }

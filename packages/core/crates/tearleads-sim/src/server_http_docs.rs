@@ -429,7 +429,10 @@ fn build_sync_pull_response(
         .filter(|&e| e >= 1)
         .unwrap_or(u64::from(doc.content_key_epoch));
     let historical_bundles =
-        crate::server_http::cited_historical_bundles(doc, planned_epoch, &updates_out);
+        match crate::server_http::cited_historical_bundles(doc, planned_epoch, &updates_out) {
+            Ok(bundles) => bundles,
+            Err(resp) => return resp,
+        };
 
     json_response(
         200,

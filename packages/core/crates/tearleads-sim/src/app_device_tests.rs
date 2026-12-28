@@ -123,3 +123,166 @@ fn a_frame_the_network_drops_ends_the_socket() -> Result<(), SimError> {
     ));
     Ok(())
 }
+
+#[test]
+fn stale_epoch_pull_and_invalid_link_set_mutations_are_rejected() -> Result<(), SimError> {
+    use serde_json::json;
+
+    use crate::app_atomicity_tests::setup_alpha_beta_with_bob;
+    use crate::app_mutation_tests::send_post_json;
+    use crate::app_scenario_fixture::LAPTOP;
+    use crate::server_http::SimHttpPort;
+
+    let (mut world, _bob, alpha, beta) = setup_alpha_beta_with_bob(0xB100_0011, &[LAPTOP])?;
+    let note_local = world.device(LAPTOP)?.create_note(&alpha, "Epoch\nv1")?;
+    world.settle()?;
+    let doc_id = world
+        .device(LAPTOP)?
+        .server_document_id(&note_local)?
+        .expect("note created");
+    world
+        .device(LAPTOP)?
+        .move_document(&note_local, &alpha, &beta)?;
+    world.settle()?;
+    world
+        .device(LAPTOP)?
+        .write_text(&note_local, "Epoch\nv1\nv2")?;
+    world.settle()?;
+    assert_eq!(world.server()?.documents[&doc_id].content_key_epoch, 2);
+
+    let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
+    let mut http = SimHttpPort::new(
+        "probe".to_owned(),
+        Arc::clone(&world.server),
+        SimClock::new_root(800),
+    );
+    // 1. Stale pull at contentKeyEpoch=1 when updates cite epoch 2 -> 409 document_sync_state_stale
+    //    on BOTH /documents/:id/sync AND /documents/pulls/query (`syncPullResponse.ts:66-76`).
+    let (st_sync, resp_sync) = send_post_json(
+        &mut http,
+        &format!("/documents/{doc_id}/sync"),
+        &alice_tok,
+        &json!({ "contentKeyEpoch": 1, "outgoingUpdates": [] }),
+    );
+    assert_eq!(st_sync, 409);
+    assert_eq!(resp_sync["code"], "document_sync_state_stale");
+    let (st_q, resp_q) = send_post_json(
+        &mut http,
+        "/documents/pulls/query",
+        &alice_tok,
+        &json!({ "items": [{ "documentId": doc_id, "contentKeyEpoch": 1 }] }),
+    );
+    assert_eq!(st_q, 200);
+    assert_eq!(resp_q["results"][0]["failure"]["status"], 409);
+    assert_eq!(
+        resp_q["results"][0]["failure"]["body"]["code"],
+        "document_sync_state_stale"
+    );
+    let (st_ok, resp_ok) = send_post_json(
+        &mut http,
+        &format!("/documents/{doc_id}/sync"),
+        &alice_tok,
+        &json!({ "contentKeyEpoch": 2, "outgoingUpdates": [] }),
+    );
+    assert_eq!(st_ok, 200);
+    let hist = resp_ok["contentKeyBundles"].as_array().unwrap();
+    assert_eq!(hist.len(), 1);
+    assert_eq!(hist[0]["contentKeyEpoch"], 1);
+    assert!(hist[0]["sealedKeyring"].is_null());
+
+    assert_invalid_link_set_cases(&mut world, &mut http, &alice_tok, &doc_id, &alpha, &beta)
+}
+
+fn assert_invalid_link_set_cases(
+    world: &mut crate::AppWorld,
+    http: &mut crate::server_http::SimHttpPort,
+    alice_tok: &str,
+    doc_id: &str,
+    alpha: &str,
+    beta: &str,
+) -> Result<(), SimError> {
+    use serde_json::json;
+
+    use crate::app_authz_parity_tests::sign_test_event;
+    use crate::app_mutation_tests::{enrolled_mutation_author, send_post_json};
+    use crate::app_scenario_fixture::LAPTOP;
+
+    let org_id = world.device(LAPTOP)?.user.organization_id.clone();
+    let author = enrolled_mutation_author(world, LAPTOP, &org_id)?;
+    let (doc_mh, alpha_mh, beta_mh, meta_id, meta_mh) = {
+        let srv = world.server()?;
+        let mid = srv.containers[alpha].metadata_document_id.clone();
+        (
+            srv.documents[doc_id].manifest_hash.clone(),
+            srv.containers[alpha].manifest_hash.clone(),
+            srv.containers[beta].manifest_hash.clone(),
+            mid.clone(),
+            srv.documents[&mid].manifest_hash.clone(),
+        )
+    };
+    let cases = [
+        (
+            doc_id,
+            doc_mh.as_str(),
+            beta,
+            beta_mh.as_str(),
+            "link",
+            "document.link",
+            "00000000-0000-4000-8000-000000000131",
+        ),
+        (
+            doc_id,
+            doc_mh.as_str(),
+            alpha,
+            alpha_mh.as_str(),
+            "unlink",
+            "document.unlink",
+            "00000000-0000-4000-8000-000000000132",
+        ),
+        (
+            doc_id,
+            doc_mh.as_str(),
+            beta,
+            beta_mh.as_str(),
+            "unlink",
+            "document.unlink",
+            "00000000-0000-4000-8000-000000000133",
+        ),
+        (
+            meta_id.as_str(),
+            meta_mh.as_str(),
+            beta,
+            beta_mh.as_str(),
+            "link",
+            "document.link",
+            "00000000-0000-4000-8000-000000000134",
+        ),
+    ];
+    for (did, prev_mh, cid, cmh, route, ev_type, ev_id) in cases {
+        let body = json!({
+            "blobRewraps": [], "containerId": cid, "containerManifestHash": cmh, "eventType": ev_type,
+        });
+        let cmh_owned = cmh.to_owned();
+        let (ev, _) = sign_test_event(
+            &mut world.rng,
+            &author,
+            (
+                "document",
+                did,
+                ev_type,
+                Some(prev_mh),
+                std::slice::from_ref(&cmh_owned),
+                ev_id,
+            ),
+            &body,
+        );
+        let (st, resp) = send_post_json(
+            http,
+            &format!("/documents/{did}/{route}"),
+            alice_tok,
+            &json!({ "body": body, "event": ev }),
+        );
+        assert_eq!(st, 409, "case {ev_id} ({route}) must fail with 409: {resp}");
+    }
+    Ok(())
+}

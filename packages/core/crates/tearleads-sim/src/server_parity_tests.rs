@@ -316,20 +316,14 @@ fn document_sync_returns_403_for_revoked_writer_key_or_container_grant() -> Resu
 }
 
 #[test]
-fn relink_versus_concurrent_container_rekey_retries_on_document_sync_state_stale()
+fn relink_versus_concurrent_container_share_retries_on_document_sync_state_stale()
 -> Result<(), SimError> {
-    use crate::AppWorld;
-    use crate::app_mutation_tests::{BOB_LAPTOP, enrolled_mutation_author, send_post_json};
+    use crate::app_atomicity_tests::setup_alpha_beta_with_bob;
+    use crate::app_mutation_tests::{enrolled_mutation_author, send_post_json};
     use crate::app_scenario_fixture::{LAPTOP, PHONE};
 
-    let mut world = AppWorld::new(0xB100_0010, &[LAPTOP, PHONE])?;
-    let root_id = world.root_folder_id()?;
-    let bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
-    world.start_all()?;
-
-    let alpha = world.device(LAPTOP)?.create_folder(&root_id, "Alpha")?;
-    let beta = world.device(LAPTOP)?.create_folder(&root_id, "Beta")?;
-    world.settle()?;
+    let (mut world, bob_uid, alpha, beta) =
+        setup_alpha_beta_with_bob(0xB100_0010, &[LAPTOP, PHONE])?;
     let note_local = world.device(LAPTOP)?.create_note(&alpha, "Race\nbody")?;
     world.settle()?;
     let doc_id = world

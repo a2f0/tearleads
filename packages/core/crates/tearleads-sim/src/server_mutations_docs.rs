@@ -331,6 +331,12 @@ fn validate_link_set_request(
             &json!({ "code": "document_not_found", "error": "missing" }),
         ));
     };
+    if srv.is_metadata_document(doc_id) {
+        return Err(json_response(
+            409,
+            &json!({ "error": "Metadata document links cannot be modified" }),
+        ));
+    }
     audit_org_access(srv, device_id, &doc.organization_id);
     require_org_and_manifest_head(
         srv,
@@ -357,16 +363,27 @@ fn validate_link_set_request(
         true,
     )?;
     let mut next_linked = doc.linked_container_ids.clone();
+    let already_linked = next_linked.iter().any(|id| id == target_cid);
     if is_link {
-        if !next_linked.iter().any(|id| id == target_cid) {
-            next_linked.push(target_cid.to_owned());
+        if already_linked {
+            return Err(json_response(
+                409,
+                &json!({ "error": "Document is already linked to container" }),
+            ));
         }
+        next_linked.push(target_cid.to_owned());
     } else {
+        if !already_linked {
+            return Err(json_response(
+                409,
+                &json!({ "error": "Document is not linked to container" }),
+            ));
+        }
         next_linked.retain(|id| id != target_cid);
         if next_linked.is_empty() {
             return Err(json_response(
-                400,
-                &json!({ "code": "invalid_request", "error": "cannot unlink last container" }),
+                409,
+                &json!({ "error": "Cannot unlink the last linked container" }),
             ));
         }
     }
