@@ -51,9 +51,9 @@ compose the shared Rust lane admission primitives from
 
 Inside the browser Dedicated Worker
 ([co-located browser Rust engine worker](../developer/client-sdk/co-located-engine-worker.md)),
-[`sync_runtime.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime.rs)
+[`sync_runtime.rs`](../../packages/core/crates/tearleads-runtime/src/sync_runtime.rs)
 and
-[`sync_effects.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_effects.rs)
+[`sync_effects.rs`](../../packages/core/crates/tearleads-runtime/src/sync_effects.rs)
 wrap `SyncEngine` in a step-driven Sans-I/O state machine (`WasmSyncRuntime`):
 
 1. Commands and completions advance `SyncEngine` synchronously against the
@@ -72,14 +72,14 @@ foreground, may start now is decided below it, by the slot rules in
 one background pass at a time (or one discovery crawl beside one local-intent
 replay), up to four foreground reads beside it, and exclusive workflows, session
 renewals, and sign-outs alone. Every remote workflow declares in
-[`remote_operations.rs`](../../packages/core/crates/tearleads-engine-wasm/src/remote_operations.rs)
+[`remote_operations.rs`](../../packages/core/crates/tearleads-runtime/src/remote_operations.rs)
 which of these it is
 ([workflow policies](../developer/client-sdk/co-located-engine-worker.md#workflow-policies)).
 
 A workflow that replays its requests against local rows would diverge if
 anything else changed them, so it holds a slot type that lets nothing run beside
 it. Local and concurrent workflows never replay by position. The
-[answered-workflow runner](../../packages/core/crates/tearleads-engine-wasm/src/commands_answered_workflow.rs)
+[answered-workflow runner](../../packages/core/crates/tearleads-runtime/src/commands_answered_workflow.rs)
 finds each answer by the request it belongs to.
 
 [`SyncHttpSlotConcurrency.tla`](../../formal/tla/document-sync/SyncHttpSlotConcurrency.md)

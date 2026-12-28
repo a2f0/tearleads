@@ -40,15 +40,16 @@ Protobuf core under [`packages/core`](../../packages/core/).
 ## 3. Rust linting and safety baseline
 
 Workspace-level lints live in
-[Cargo.toml](../../packages/core/Cargo.toml) under `[workspace.lints]`; the 10
+[Cargo.toml](../../packages/core/Cargo.toml) under `[workspace.lints]`; the 11
 `forbid` crates opt in via `[lints] workspace = true`, while the 5 `deny` crates
 restate the table locally with `unsafe_code = "deny"`:
 
 - **Memory and panic safety**:
-  - `unsafe_code = "forbid"` across 10 workspace crates
+  - `unsafe_code = "forbid"` across 11 workspace crates
     (`tearleads-proto`, `tearleads-core`, `tearleads-client`,
-    `tearleads-viewmodels`, `tearleads-engine`, `tearleads-ffi`,
-    `tearleads-host`, `tearleads-cli`, `tearleads-sim`, `tearleads-fuzz`).
+    `tearleads-viewmodels`, `tearleads-engine`, `tearleads-runtime`,
+    `tearleads-ffi`, `tearleads-host`, `tearleads-cli`, `tearleads-sim`,
+    `tearleads-fuzz`).
     Foreign C/WASM ABI boundaries, and the non-shipping benchmark crate's
     `GlobalAlloc` shim and C ABI caller, are isolated strictly inside the
     remaining 5 crates
@@ -75,7 +76,8 @@ restate the table locally with `unsafe_code = "deny"`:
     check (`tearleads-client`, `tearleads-viewmodels`, `tearleads-wasm`),
     a separate `clippy -p tearleads-engine --target wasm32-unknown-unknown`
     invocation (kept separate so Cargo does not unify `loro`'s JS features into
-    `tearleads-wasm`), and `clippy -p tearleads-engine-wasm --target wasm32-wasip1`
+    `tearleads-wasm`), and
+    `clippy -p tearleads-runtime -p tearleads-engine-wasm --target wasm32-wasip1`
     (requires `rustup target add wasm32-unknown-unknown wasm32-wasip1`).
 - **Supply-chain and license hygiene (`deny.toml`)**:
   - `bun run --cwd packages/core lint:rust:deny` checks RustSec
@@ -260,7 +262,7 @@ restate the table locally with `unsafe_code = "deny"`:
   [tearleads_native.h](../../packages/core/include/tearleads_native.h) by
   [generateNativeAbi.ts](../../packages/core/scripts/generateNativeAbi.ts)
   (enforced in CI via `lint:native-abi:fresh`). See
-  [Rust core architecture](rust-architecture.md) for the full 15-crate map.
+  [Rust core architecture](rust-architecture.md) for the full 16-crate map.
 - **Schema governance & OSS isolation**: `buf lint` enforces Protobuf style;
   [checkProtoGenerated.sh](../../packages/core/scripts/checkProtoGenerated.sh)
   and

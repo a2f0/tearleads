@@ -275,8 +275,9 @@ auth, containers, and organization workflows live in OSS Protobuf packages
 `EngineVfsService` (`vfs.proto`) and the seeding commands
 (`SeedLocalContinuity`, `SeedLocalSyncRefusals`, `SeedVerifyLocal` of
 `EngineRemoteWorkflowService`) are for tests, development, the demo, and native
-hosts. Cargo feature `dev-services` of `tearleads-engine-wasm` adds their
-handlers, and `tearleads-native` always turns it on. So
+hosts. Cargo feature `dev-services` of `tearleads-runtime` (forwarded by
+`tearleads-engine-wasm`) adds their handlers, and `tearleads-native` always
+turns it on. So
 [`buildEngineWasm.sh`](../../packages/core/scripts/buildEngineWasm.sh) builds two
 engine files, each with a size limit of its own:
 
@@ -302,13 +303,13 @@ Commercial billing and RevenueCat/Stripe remote workflows live exclusively in:
 - **CI gates**:
   - `bun run --cwd packages/core check:oss-billing`
     ([`checkOssBilling.ts`](../../packages/core/scripts/checkOssBilling.ts))
-    runs `--no-default-features` Cargo tests across 10 OSS workspace crates
+    runs `--no-default-features` Cargo tests across 11 OSS workspace crates
     (`tearleads-proto`, `tearleads-client`, `tearleads-ffi`, `tearleads-engine`,
-    `tearleads-engine-wasm`, `tearleads-native`, `tearleads-host`,
-    `tearleads-cli`, `tearleads-sim`, `tearleads-fuzz`), builds all 4 OSS
-    binaries (`tearleads_wasm.wasm`, `tearleads_engine_wasm.wasm`,
-    `libtearleads_native.*`, `tearleads` CLI), and asserts **0** ASCII matches
-    for `stripe`, `revenuecat`, or `billing`.
+    `tearleads-runtime`, `tearleads-engine-wasm`, `tearleads-native`,
+    `tearleads-host`, `tearleads-cli`, `tearleads-sim`, `tearleads-fuzz`),
+    builds all 4 OSS binaries (`tearleads_wasm.wasm`,
+    `tearleads_engine_wasm.wasm`, `libtearleads_native.*`, `tearleads` CLI),
+    and asserts **0** ASCII matches for `stripe`, `revenuecat`, or `billing`.
   - `bun run --cwd packages/core check:oss-proto`
     ([`checkOssProto.ts`](../../packages/core/scripts/checkOssProto.ts))
     runs `buf generate --exclude-path` into a scratch directory, verifies zero
@@ -343,9 +344,9 @@ delivers results back via `EngineSyncService`:
 
 - **Declarative workflow execution policies & HTTP slots**: Every remote
   operation declares its execution policy in
-  [`remote_operations.rs`](../../packages/core/crates/tearleads-engine-wasm/src/remote_operations.rs)
+  [`remote_operations.rs`](../../packages/core/crates/tearleads-runtime/src/remote_operations.rs)
   (mirrored for non-Rust hosts in
-  [`workflow-policies.json`](../../packages/core/crates/tearleads-engine-wasm/workflow-policies.json))
+  [`workflow-policies.json`](../../packages/core/crates/tearleads-runtime/workflow-policies.json))
   using
   [`WorkflowExecutionPolicy`](../../packages/core/crates/tearleads-client/src/sync/workflow_policy.rs)
   (`LocalOnly` / `"local"`, `ForegroundConcurrent` / `"concurrent"`,
@@ -366,7 +367,7 @@ delivers results back via `EngineSyncService`:
     terminal outcomes to every foreground waiter.
 - **Automatic session renewal (`SESSION_STANDING_RENEWING`)**: When the server
   returns `401 session_refresh_required`,
-  [`session_renewal.rs`](../../packages/core/crates/tearleads-engine-wasm/src/session_renewal.rs)
+  [`session_renewal.rs`](../../packages/core/crates/tearleads-runtime/src/session_renewal.rs)
   pauses new authenticated work (`SessionGate::RenewalPending`), reports
   `SessionStanding = SESSION_STANDING_RENEWING` (hosts MUST NOT initiate
   interactive sign-in while renewing), signs in again once in-flight requests
@@ -408,7 +409,7 @@ fields as opaque JSON without mutating key names or schema structure:
 | Primary hosts | Bun CLI, Electrobun desktop, Capacitor iOS/Android, future native SDKs | Web browsers (`app-web`), Capacitor browser dev shell |
 | SQLite & blobs | Native `SQLite3MultipleCiphers` (ChaCha20, POSIX `0600` + symlink/temp-file refusal) and disk blobs inside Rust | In-worker `sqlite3.wasm` (`opfs-sahpool`) + OPFS `TLB2` dual-pack blobs via 5 `tearleads_host` imports |
 | Concurrency / isolation | Cross-process `StoreLock` + `guard_fn_addr` write guard | Multi-tab Web Locks + `BroadcastChannel` leader election |
-| Read transactions | A file database locks around each statement outside a transaction, so `GetContainer`, `SearchDocuments`, and `ReadDocument` each run their statements in one read transaction ([`read_transaction.rs`](../../packages/core/crates/tearleads-engine-wasm/src/read_transaction.rs)); `ListDocuments` is one statement and needs none; an in-memory engine does not | None: the host does not ask for them (`EngineHostCallbacks::locks_per_statement` is `false`) |
+| Read transactions | A file database locks around each statement outside a transaction, so `GetContainer`, `SearchDocuments`, and `ReadDocument` each run their statements in one read transaction ([`read_transaction.rs`](../../packages/core/crates/tearleads-runtime/src/read_transaction.rs)); `ListDocuments` is one statement and needs none; an in-memory engine does not | None: the host does not ask for them (`EngineHostCallbacks::locks_per_statement` is `false`) |
 | Bundle / memory budget | `release-native` (`opt-level = 3`), hardware AES-NI / NEON | `release` (`opt-level = "z"`) + `wasm-opt -Oz`, ≤ `2,408,000 B` gzip |
 | Panic / trap behavior | `catch_unwind` returns `STATUS_PANIC` (`2`) without terminating process; stateful handle mutex remains poisoned until closed and reopened | `panic = "abort"` traps WASM instance; host wipes stateless memory and re-instantiates or terminates/respawns the engine worker |
 

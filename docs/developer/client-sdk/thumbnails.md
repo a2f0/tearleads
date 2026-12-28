@@ -80,7 +80,7 @@ before settling as `unrenderable`. Reclaiming an orphaned attachment, purging
 a document's unreferenced blobs, or restoring a backup removes the affected
 thumbnail files and `blob_thumbnails` rows
 ([`local_files.rs`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/local_files.rs),
-[`commands_doc_lifecycle.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_doc_lifecycle.rs),
+[`commands_doc_lifecycle.rs`](../../../packages/core/crates/tearleads-runtime/src/commands_doc_lifecycle.rs),
 [`pipeline.rs`](../../../packages/core/crates/tearleads-engine/src/backup/pipeline.rs)).
 
 ## Logs and profiling

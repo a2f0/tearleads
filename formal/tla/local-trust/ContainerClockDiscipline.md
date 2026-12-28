@@ -27,7 +27,7 @@ acknowledgement must not overwrite a newer local edit clock.
 | `SettleMetadataOnConflict` / `ClampOnConflictSettlement` | [`DocumentSyncStepMachine.enter_push_or_pull_pass`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_settle.rs) and `settle_push_http_response` settling queued metadata updates after conflict recovery |
 | `AdoptListedCreate` | [`try_adopt_existing_container_create`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption_verify.rs) settling via `settle_container_create_intent_cas` after adopting a pending create |
 | `AbandonMove` | [`revert_structural_move_refusal`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs) calling [`abandon_container_move_intent_cas`](../../../packages/core/crates/tearleads-client/src/repos/intent_ops.rs) after dropping a structurally refused move |
-| `NoPhantomPendingWrite` | [`cmd_list_pending_writes`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_pending_writes.rs) deriving pending local writes directly from durable `document_history_updates`, `document_pending_attachments`, and `local_intents` rows without false clock-drift entries |
+| `NoPhantomPendingWrite` | [`cmd_list_pending_writes`](../../../packages/core/crates/tearleads-runtime/src/commands_pending_writes.rs) deriving pending local writes directly from durable `document_history_updates`, `document_pending_attachments`, and `local_intents` rows without false clock-drift entries |
 
 Five registered negative controls each disable one guard:
 

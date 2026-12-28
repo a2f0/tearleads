@@ -82,7 +82,7 @@ async function arriveIn({ laptop, note }: MovedNote, archiveId: string) {
 }
 
 // Synthetic 409/403/503 placement-move refusals are covered in
-// packages/core/crates/tearleads-engine-wasm/src/tests_moved_note_place.rs.
+// packages/core/crates/tearleads-runtime/src/tests_moved_note_place.rs.
 test("a note that was moved offline stays there once the device is back", async () => {
   const setup = await setUpNote();
   const { alice, laptop, world } = setup;

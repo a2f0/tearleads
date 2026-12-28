@@ -3,10 +3,16 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::{PortError, SqlQuery, SqlValue};
-use tearleads_engine::blobs::BlobError;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 
-use crate::host_bridge::EngineHostCallbacks;
+use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort as _};
+use tearleads_engine::blobs::BlobError;
+use tearleads_proto::Message as _;
+use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
+use tearleads_runtime::{EngineHostCallbacks, WasmEngineState, dispatch_engine_proto_with_state};
+use tearleads_sqlite::NativeSqliteConnection;
+
 use crate::host_frame::HOST_FRAME_VERSION;
 use crate::sql_codec::{
     BlobRequest, decode_blob_ack_response, decode_blob_read_response, decode_sql_response,
@@ -14,9 +20,96 @@ use crate::sql_codec::{
 };
 use crate::sql_codec_host::{
     HostBlobReply, HostBlobRequest, decode_blob_request, decode_sql_request, encode_blob_response,
-    encode_sql_ok_response,
+    encode_sql_error_response, encode_sql_ok_response,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::wasm_abi::{FramedEngineHost, FramedHostTransport};
+
+struct FramedMemoryTransport {
+    db: RefCell<NativeSqliteConnection>,
+    blobs: RefCell<BTreeMap<String, Vec<u8>>>,
+    rng_counter: Cell<u64>,
+}
+
+impl FramedMemoryTransport {
+    fn open_memory() -> Result<Self, Box<dyn std::error::Error>> {
+        Ok(Self {
+            db: RefCell::new(NativeSqliteConnection::open_memory()?),
+            blobs: RefCell::new(BTreeMap::new()),
+            rng_counter: Cell::new(1),
+        })
+    }
+}
+
+impl FramedHostTransport for FramedMemoryTransport {
+    fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
+        let query = match decode_sql_request(request) {
+            Ok(query) => query,
+            Err(reason) => {
+                return encode_sql_error_response(&PortError::InvalidInput(reason.to_owned()));
+            }
+        };
+        match self.db.borrow_mut().exec(&query) {
+            Ok(out) => {
+                let columns: Vec<String> = out
+                    .rows
+                    .first()
+                    .map(|r| r.columns.keys().cloned().collect())
+                    .unwrap_or_default();
+                let rows: Vec<Vec<SqlValue>> = out
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        columns
+                            .iter()
+                            .map(|c| r.columns.get(c).cloned().unwrap_or(SqlValue::Null))
+                            .collect()
+                    })
+                    .collect();
+                encode_sql_ok_response(&columns, &rows, out.rows_affected).unwrap_or_else(
+                    |reason| encode_sql_error_response(&PortError::Io(reason.to_owned())),
+                )
+            }
+            Err(err) => encode_sql_error_response(&err),
+        }
+    }
+
+    fn blob_op(&self, request: &[u8]) -> Vec<u8> {
+        let reply = match decode_blob_request(request) {
+            Ok(HostBlobRequest::Read(key)) => self
+                .blobs
+                .borrow()
+                .get(&key)
+                .map_or(HostBlobReply::NotFound, |b| HostBlobReply::Data(b.clone())),
+            Ok(HostBlobRequest::Write(key, bytes)) => {
+                let _ = self.blobs.borrow_mut().insert(key, bytes);
+                HostBlobReply::Done
+            }
+            Ok(HostBlobRequest::Delete(key)) => {
+                let _ = self.blobs.borrow_mut().remove(&key);
+                HostBlobReply::Done
+            }
+            Err(reason) => HostBlobReply::Failed(reason.to_owned()),
+        };
+        encode_blob_response(&reply)
+    }
+
+    fn now_ms(&self) -> u64 {
+        1_775_044_800_000
+    }
+
+    fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
+        for slot in dst.iter_mut() {
+            let next = self
+                .rng_counter
+                .get()
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            self.rng_counter.set(next);
+            *slot = (next >> 56) as u8;
+        }
+        Ok(())
+    }
+}
 
 /// Deterministic xorshift generator: the same cases on every run.
 struct Rng(u64);
@@ -292,7 +385,7 @@ fn counts_larger_than_the_frame_are_refused_before_anything_is_allocated() {
 #[test]
 fn host_callbacks_carry_sql_and_blobs_through_the_binary_frames()
 -> Result<(), Box<dyn std::error::Error>> {
-    let host = NativeCallbackHost::open_memory()?;
+    let host = FramedEngineHost(FramedMemoryTransport::open_memory()?);
     let exec = |sql: &str, bindings: Vec<SqlValue>| {
         host.exec_sql_direct(&SqlQuery {
             sql: sql.to_owned(),
@@ -332,5 +425,18 @@ fn host_callbacks_carry_sql_and_blobs_through_the_binary_frames()
         decode_blob_read_response(&[]),
         Err(BlobError::Io(m)) if m == "malformed host blob response frame: frame is truncated"
     ));
+
+    // Also verify end-to-end stateful RPC dispatch through FramedEngineHost into tearleads-runtime.
+    let mut state = WasmEngineState::new();
+    let req = RpcRequest {
+        method: "tearleads.engine.v1.EngineSystemService/MigrateSchema".to_owned(),
+        payload: Vec::new(),
+    };
+    let resp_bytes = dispatch_engine_proto_with_state(&host, &mut state, &req.encode_to_vec());
+    let resp = RpcResponse::decode(resp_bytes.as_slice())?;
+    assert!(
+        matches!(resp.result, Some(rpc_response::Result::Payload(_))),
+        "expected MigrateSchema payload through framed binary SQL codec, got {resp:?}"
+    );
     Ok(())
 }

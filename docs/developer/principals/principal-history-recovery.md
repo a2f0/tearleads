@@ -133,7 +133,7 @@ and adds the same saved states to the next answer.
 (all seven derived policy and history SQLite cache tables plus in-memory group
 policies and cited directories) while keeping the checkpoints
 ([`principal_key_archive.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_key_archive.rs),
-[`sync_root_refresh_runtime.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_root_refresh_runtime.rs)),
+[`sync_root_refresh_runtime.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_root_refresh_runtime.rs)),
 and then reads folders and documents again so damaged cached histories verify
 fresh from the first page. The
 [recovery of a purged organization](../billing/billing-purge-recovery.md) also

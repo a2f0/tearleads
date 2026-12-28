@@ -9,7 +9,7 @@ use tearleads_client::ports::{
     ClockPort, PortError, RngPort, SqlQuery, SqlQueryResult, StoragePort,
 };
 use tearleads_engine::blobs::BlobError;
-use tearleads_engine_wasm::EngineHostCallbacks;
+use tearleads_runtime::EngineHostCallbacks;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::error::SimError;
@@ -61,16 +61,6 @@ impl AppHost {
 }
 
 impl EngineHostCallbacks for AppHost {
-    // Unreachable: every `*_direct` method is overridden, so the engine builds
-    // no frame for these. An empty answer decodes to an I/O error.
-    fn sql_exec(&self, _request: &[u8]) -> Vec<u8> {
-        Vec::new()
-    }
-
-    fn blob_op(&self, _request: &[u8]) -> Vec<u8> {
-        Vec::new()
-    }
-
     fn now_ms(&self) -> u64 {
         self.clock.now_ms()
     }

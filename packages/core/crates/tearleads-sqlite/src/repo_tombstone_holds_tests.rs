@@ -205,8 +205,6 @@ const NAMES_ALL_LINKS: [(&str, usize); 27] = [
     ("tearleads-client/src/repos/tombstone_holds.rs", 3),
     ("tearleads-client/src/repos/typed_places_sql.rs", 1),
     ("tearleads-client/src/repos/waiting_moves.rs", 2),
-    ("tearleads-engine-wasm/src/sync_intent_documents.rs", 1),
-    ("tearleads-engine-wasm/src/sync_workflow_codec.rs", 1),
     ("tearleads-engine/src/backup/anchors_reconcile.rs", 1),
     ("tearleads-engine/src/editing/document_relink.rs", 1),
     ("tearleads-engine/src/editing/document_relink_intent.rs", 1),
@@ -218,6 +216,8 @@ const NAMES_ALL_LINKS: [(&str, usize); 27] = [
     ("tearleads-engine/src/sync/local_root_reconcile_fold.rs", 4),
     ("tearleads-engine/src/sync/remote_reset_clear.rs", 2),
     ("tearleads-engine/src/sync/remote_reset_scope.rs", 1),
+    ("tearleads-runtime/src/sync_intent_documents.rs", 1),
+    ("tearleads-runtime/src/sync_workflow_codec.rs", 1),
 ];
 
 #[test]

@@ -304,7 +304,7 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
             dispatch_mutation_or_seed_method(host, state, other, params).unwrap_or_else(|| {
                 Err((
                     "unknown_method",
-                    format!("unknown tearleads-engine-wasm method '{other}'"),
+                    format!("unknown tearleads-runtime method '{other}'"),
                 ))
             })
         }

@@ -254,7 +254,7 @@ needed. Two things put a file in the queue:
   (`blob-<blob id>`), in the same transaction, unless another row names them.
 - An edit attaches a file. It brings the bytes, and the engine stores them as
   `blob-local-<sha256>` right before it applies the edit
-  ([`proto_session_files.rs`](../../packages/core/crates/tearleads-engine-wasm/src/proto_session_files.rs)).
+  ([`proto_session_files.rs`](../../packages/core/crates/tearleads-runtime/src/proto_session_files.rs)).
   If the document does not take the edit, nothing would ever name the file.
 
 Writing any row that names a file takes it out of the queue in the same
@@ -264,7 +264,7 @@ removed, or when its upload is given up: the history of its document can restore
 it, and the device can hold the only copy.
 
 The engine goes through the queue
-([`sync_unused_files.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_unused_files.rs))
+([`sync_unused_files.rs`](../../packages/core/crates/tearleads-runtime/src/sync_unused_files.rs))
 eight files at a time, only while no request is in flight, and not in the first
 five minutes of a session. The file of an edit that an open document has not saved
 yet stays. Before each
