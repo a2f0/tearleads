@@ -9,7 +9,7 @@ indexes those manifests, but the authorization state itself is
 client-verifiable.
 
 For shared protocol terminology, see [glossary.md](./glossary.md). For the
-complete system permission matrix across container grants, organization roles,
+consolidated permission matrix across container grants, organization roles,
 key custody, and root operators, see [permissions.md](./permissions.md).
 
 Protected objects are:

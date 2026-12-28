@@ -47,6 +47,10 @@ Container grants use three ordered levels: `admin` (rank 3) > `write` (rank 2)
 
 ### Container, Document, And Blob Permission Matrix
 
+Write-side container, document, and blob mutations also enforce the
+[sync billing and seat gate](#sync-billing-and-seat-gate) in addition to the
+grant levels below.
+
 | Operation | Minimum Level | Signed Event / Route | Notes & Additional Guards |
 | --- | --- | --- | --- |
 | List containers, read metadata, fetch writer projections, read `kek-log` | `read` | Read queries (`TLP-03-R06`, `TLP-03-R07`) | Writer projections serve KEK material with `read`; write authority is checked at commit time |
@@ -67,7 +71,7 @@ Container grants use three ordered levels: `admin` (rank 3) > `write` (rank 2)
 | Permanently delete an empty leaf folder | `admin` | `container.delete` (`POST /containers/:containerId/delete`, `TLP-06-R04`) | Terminal; requires `admin` along the full root-to-leaf path; disallowed on root, system-slot, or non-empty containers ([`delete.rs`](../packages/core/crates/tearleads-core/src/keying/container/grants/delete.rs), [`deleteContainer.ts`](../packages/api/src/workflows/containers/deleteContainer.ts)) |
 | Permanently purge a document | `admin` | `document.purge` (`POST /documents/:documentId/purge`, `TLP-06-R01`) | Terminal; requires `admin` on the document's **sole** linked container path; multi-linked documents must be unlinked first; container metadata documents cannot be purged ([`purge.rs`](../packages/core/crates/tearleads-core/src/keying/document/access/purge.rs), [`purgeDocument.ts`](../packages/api/src/workflows/documents/mutations/purgeDocument.ts)) |
 | Create a system-slot child container (`systemSlot != null`) | `admin` on data root | `container.create` (`TLP-03-R01`) | Allowed only as a direct child of a data root |
-| Create a root container | Self `admin` | `container.create` | Initial `directGrants` must grant the signer `admin` ([`transition.rs`](../packages/core/crates/tearleads-core/src/keying/container/grants/transition.rs)) |
+| Create a root container | Self `admin` (verifier) | Registration / org provisioning (`container.create`) | The API rejects standalone parentless `container.create` with `400` except for the organization metadata root ([`containerStructure.ts`](../packages/api/src/workflows/containers/mutations/shared/containerStructure.ts)); data roots are created only through registration or organization provisioning, and the core verifier requires initial `directGrants` to grant the signer `admin` ([`transition.rs`](../packages/core/crates/tearleads-core/src/keying/container/grants/transition.rs)) |
 | List bound roster profile documents | `admin` on `Roster Profiles` | `listContainerDocuments` | Bound roster profiles carry member PII and are withheld from `read`/`write` callers and all other containers ([`listContainerDocuments.ts`](../packages/api/src/services/containers/listContainerDocuments.ts), [`organizationSystemSlot.ts`](../packages/crypto/src/organization/organizationSystemSlot.ts)) |
 
 ### Built-In Grants And Reserved Containers
@@ -154,7 +158,7 @@ signed organization authority descriptor (`TLP-02-R03`,
 
 | Operation | Minimum Role | Enforcement & Notes |
 | --- | --- | --- |
-| List own memberships, update own membership preferences, submit/withdraw own leave request | **Self (active member)** | Scoped strictly to caller's rows ([`memberships.ts`](../packages/api/src/routes/organizations/memberships.ts)); leave request must cite a current `Members` head ([`leaveRequestMembership.ts`](../packages/api/src/workflows/organizations/leaveRequestMembership.ts)) |
+| List own memberships, update own membership preferences, submit/withdraw own leave request | **Self (active member)** | Scoped strictly to caller's rows ([`memberships.ts`](../packages/api/src/routes/organizations/memberships.ts)); a leave request may cite any stored `Members` head if every later state still lists the member ([`leaveRequestMembership.ts`](../packages/api/src/workflows/organizations/leaveRequestMembership.ts)), and is refused (`409`) for a personal organization or for the sole administrator ([`memberships.ts`](../packages/api/src/workflows/organizations/memberships.ts)) |
 | Read organization read model (`directory`, `groups`, `groupMemberships`, `grants`, `organizationPolicy`) | **Org member** (`Members` or `Admins`) | Pending `leaveRequest` fields for other members are withheld unless caller is an **org admin** ([`directory.ts`](../packages/api/src/workflows/organizations/directory.ts)) |
 | Read organization data usage & bounded policy history | **Org member** | Direct organization access ([`dataUsage.ts`](../packages/api/src/workflows/organizations/dataUsage.ts), [`policyHistory.ts`](../packages/api/src/workflows/organizations/policyHistory.ts)) |
 | Read organization billing status & native purchase eligibility | **Org member** | Retained active roster members may also read billing while status is `deleting` or `purged` ([`organizationBilling.ts`](../packages/api/src/workflows/billing/organizationBilling.ts), [`nativePurchaseEligibility.ts`](../packages/api/src/workflows/billing/nativePurchaseEligibility.ts)) |
@@ -187,6 +191,38 @@ Each user has a personal organization (`users.defaultOrganizationId`):
   active billing
   ([`preflight.ts`](../packages/api/src/workflows/auth/accountDeletion/preflight.ts)).
 
+### Sync Billing And Seat Gate
+
+Even when a caller holds the required container grant or organization role,
+write-side sync and collaboration mutations also enforce organization billing
+and seat assignment in
+[`organizationSyncEligibility.ts`](../packages/api/src/workflows/billing/organizationSyncEligibility.ts):
+
+- **Full sync gate (`402` with `billing_inactive` or `sync_seat_unassigned`):**
+  [`assertOrganizationCanSync`](../packages/api/src/workflows/billing/organizationSyncEligibility.ts)
+  requires an active sync entitlement (`trialing` or `active`), an assigned
+  sync seat for the caller, and satisfied organization 2FA standing. It gates
+  container mutations (`container.create` with metadata document, grant,
+  revoke, rekey, move, recite, delete), document create/link/unlink/purge and
+  writing syncs, blob multipart staging and bind/detach, group create/delete,
+  and organization or roster profile pointer updates.
+- **Organization entitlement gate (`402 billing_inactive`):**
+  [`assertOrganizationIsSyncEntitled`](../packages/api/src/workflows/billing/organizationSyncEligibility.ts)
+  requires an active organization entitlement (without a per-user seat check)
+  on principal policy mutations
+  ([`organizationSync.ts`](../packages/api/src/workflows/principals/organizationSync.ts)).
+- **Read-side endpoint availability (`402 billing_inactive` on purge):**
+  [`assertOrganizationSyncEndpointAvailable`](../packages/api/src/workflows/billing/organizationSyncEligibility.ts)
+  still admits read-only document sync pulls and blob stage lookups while an
+  organization is `local` or lapsed (`disabled`), refusing only once
+  destructive purge begins (`deleting` or `purged`).
+- **Exempt operations:** Billing management routes (billing status, history,
+  free trial start, Stripe checkout/plan/cancel/portal, native purchase
+  eligibility and claim), per-member 2FA requirement updates, organization
+  read-model/data-usage/policy-history reads, own membership preferences and
+  leave requests, identity/device/2FA/account routes, and `/root/*` operator
+  routes are not blocked by `billing_inactive` or `sync_seat_unassigned`.
+
 ### Organization-Required Two-Factor Standing
 
 When an organization admin requires 2FA for a member (`TLP-02-R10`), any
@@ -210,9 +246,10 @@ signing key (`TLP-02-R04`).
 | Sign access events, write headers, principal policies, leave requests, org replacement authorizations | Root signing key or active device key | Device signer must cite `device:<deviceId>:<stateHash>` and be active both in that state and currently (`TLP-02-R04`) |
 | Pair a new device or remove an existing device (`user_device_states` successor) | Root signing key or any currently active device key | A device cannot sign the state that adds it; removing a device rotates the user encryption key epoch ([user-device-state.md](./developer/user-device-state.md#transition-rules)) |
 | Sign genesis user device state (v1) or remove the last active device | **Root signing key only** | Derived from the 24-word recovery phrase; paired seedless devices never hold it |
-| Begin 2FA setup & enable 2FA (`POST /auth/two-factor/setup`, `enable`) | **Authenticated session + root signing key proof** | Strictly verified against `users.signingPublicKey`; paired device keys are refused (`TLP-02-R08`, [`twoFactor.ts`](../packages/api/src/services/auth/twoFactor.ts)) |
+| Begin 2FA setup (`POST /auth/two-factor/setup`) | **Authenticated session + root signing key proof** | Strictly verified against `users.signingPublicKey`; paired device keys are refused (`TLP-02-R08`, [`twoFactor.ts`](../packages/api/src/services/auth/twoFactor.ts)) |
+| Enable 2FA (`POST /auth/two-factor/enable`) | **Authenticated session + root signing key proof + TOTP code** | Requires a root signing key proof plus a valid TOTP code from the pending secret; revokes all other sessions (`TLP-02-R08`, `TLP-02-R09`, [`twoFactor.ts`](../packages/api/src/services/auth/twoFactor.ts)) |
 | Disable 2FA or regenerate recovery codes | **Authenticated session + TOTP / recovery code** | Disabling revokes all sessions of the user ([`twoFactor.ts`](../packages/api/src/services/auth/twoFactor.ts)) |
-| Delete own account (`DELETE /auth/account`) | **Authenticated session (+ fresh TOTP/recovery code if 2FA enabled)** | No remembered-device bypass; refused for root operators or while personal/shared org blockers remain ([`accountDeletion.ts`](../packages/api/src/services/auth/accountDeletion.ts), [`preflight.ts`](../packages/api/src/workflows/auth/accountDeletion/preflight.ts)) |
+| Delete own account (`DELETE /auth/account`) | **Authenticated session (+ fresh TOTP/recovery code if 2FA enabled)** | No remembered-device bypass; refused (`409`) for root operators, while personal/shared org blockers remain, or until an active App Store / Google Play subscription is acknowledged ([`accountDeletion.ts`](../packages/api/src/services/auth/accountDeletion.ts), [`preflight.ts`](../packages/api/src/workflows/auth/accountDeletion/preflight.ts)) |
 
 ## Platform Root Operator Permissions
 

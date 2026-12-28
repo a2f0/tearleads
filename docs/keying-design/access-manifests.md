@@ -238,5 +238,6 @@ writer who can edit the document can already disclose its plaintext through
 ordinary edits, so requiring write access through every linked container would
 add friction without preventing a meaningful confidentiality attack. Unlink is
 stricter because it can remove another container's future access path. For the
-complete matrix covering container grants, built-in grants, Trash semantics,
-organization roles, and key custody, see [permissions.md](../permissions.md).
+consolidated matrix covering container grants, built-in grants, Trash
+semantics, organization roles, and key custody, see
+[permissions.md](../permissions.md).
