@@ -27,6 +27,11 @@ export {
   workflowPolicyOf,
 } from "./engineWorkflowPolicy";
 export {
+  type NativeSyncPushBatch,
+  parseNativeSyncPushBatch,
+  parseNativeSyncPushPayload,
+} from "./nativeSyncPushParser";
+export {
   type RemoteEngineOpenOptions,
   remoteEngineOpenParams,
 } from "./remoteEngineOpenParams";

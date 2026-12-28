@@ -15,6 +15,10 @@ import {
   ELECTROBUN_NATIVE_ENGINE_PATH,
   ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
 } from "../nativeBridgeProtocol";
+import {
+  type ElectrobunNativeSyncBridge,
+  setupElectrobunNativeSync,
+} from "./electrobunNativeSync";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
 function parseRpcEnvelope(raw: unknown): {
@@ -98,7 +102,8 @@ export function createElectrobunNativeEngineIdentityKeys(
 
 /**
  * Opens a reactive {@link EngineClient} backed by Electrobun's Bun main-process
- * native Rust engine bridge (`/__electrobun/native/engine`).
+ * native Rust engine bridge (`/__electrobun/native/engine`) with the in-process
+ * Rust `NativeSyncDriver` enabled for HTTP, WebSocket, and timer sync effects.
  */
 export async function createElectrobunNativeEngineClient(
   bridge: ElectrobunNativeBridgeClient,
@@ -107,17 +112,33 @@ export async function createElectrobunNativeEngineClient(
   const connectionId = crypto.randomUUID();
   await openElectrobunNativeConnection(bridge, connectionId, options);
 
+  let nativeSync: ElectrobunNativeSyncBridge;
+  try {
+    nativeSync = await setupElectrobunNativeSync(bridge, connectionId);
+  } catch (error) {
+    await closeElectrobunNativeConnection(bridge, connectionId).catch(
+      () => undefined,
+    );
+    throw error;
+  }
+
   const transport = createRemoteEngineTransport(
     {
       callRawProto: (requestBytes) =>
         callElectrobunNativeEngine(bridge, connectionId, requestBytes),
-      close: () => closeElectrobunNativeConnection(bridge, connectionId),
+      async close() {
+        try {
+          await nativeSync.close();
+        } finally {
+          await closeElectrobunNativeConnection(bridge, connectionId);
+        }
+      },
     },
     {
       closeChannelOnClose: true,
       deleteDatabase: () => postElectrobunEngineDelete(bridge, connectionId),
+      nativeSyncTransport: nativeSync.transport,
       runtimePeerSeed: options.runtimePeerSeed,
-      syncNetwork: {},
     },
   );
   return createEngineClient(transport);

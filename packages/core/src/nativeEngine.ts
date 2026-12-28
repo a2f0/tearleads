@@ -12,6 +12,11 @@ import type { EngineWasmBlobEncryption } from "./engineWasmTypes";
 import { RpcResponseSchema } from "./generated/tearleads/core/v1/rpc_pb";
 import { createEngineSystemServiceClient } from "./generated/tearleads/engine/v1/system_client";
 import {
+  createNativeSyncMethods,
+  type NativeSyncDriverConfig,
+  type NativeSyncEnableResult,
+} from "./nativeEngineSync";
+import {
   decodeNativeUtf8,
   loadNativeLibrary,
   type NativeLibrary,
@@ -21,6 +26,8 @@ import {
 } from "./nativeLibrary";
 import { tryUnwrapRpcPayload } from "./rpcWire";
 import type { CoreWasmTransport } from "./transport";
+
+export type { NativeSyncDriverConfig, NativeSyncEnableResult };
 
 const UTF8_ENCODER = new TextEncoder();
 const STORE_KEY_BYTES = 32;
@@ -69,6 +76,19 @@ export interface NativeEngineHost
    * `tearleads.core.v1.RpcResponse` bytes.
    */
   callRawProto(requestBytes: Uint8Array): Uint8Array;
+  /**
+   * Enables or disables the in-process Rust `NativeSyncDriver` via
+   * `tearleads_native_engine_enable_native_sync`. Returns the monotonic driver
+   * epoch (`>= 1` when enabled, `0` when disabled) to pass to `pollEventsJson`.
+   */
+  enableNativeSync(config: NativeSyncDriverConfig): NativeSyncEnableResult;
+  /**
+   * Drains queued push events for `expectedEpoch` via
+   * `tearleads_native_engine_poll_events`, waiting up to `timeoutMs` (clamped
+   * to 0..30,000 ms; pass `0` for a non-blocking drain on a single-threaded
+   * event loop). Returns UTF-8 JSON `{ closed, epoch, events }`.
+   */
+  pollEventsJson(expectedEpoch: number, timeoutMs?: number): string;
   protoTransport(): CoreWasmTransport;
   close(): void;
 }
@@ -277,6 +297,18 @@ function wrapEngineHandle(
     return respBytes;
   };
 
+  const syncMethods = createNativeSyncMethods({
+    assertOpen,
+    handle,
+    hasJsGuard: guard !== undefined,
+    isClosed: () => closed,
+    library,
+    makeError: (kind, message, sqliteMessage) =>
+      new NativeEngineError(kind, message, sqliteMessage),
+    outLen,
+    outPtr,
+  });
+
   const protoTransport = (): CoreWasmTransport => ({
     coreVersion: () => {
       assertOpen();
@@ -300,6 +332,7 @@ function wrapEngineHandle(
 
   return {
     ...createEngineProtoMethods(transport, runtimePeerSeed),
+    ...syncMethods,
     callRawProto,
     close,
     protoTransport,

@@ -16,6 +16,7 @@ import {
 import {
   ELECTROBUN_NATIVE_BRIDGE_PREFIX,
   ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER,
+  ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH,
   ELECTROBUN_NATIVE_ENGINE_PATH,
   ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
   ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
@@ -24,6 +25,7 @@ import type {
   NativeEngineManager,
   NativeEngineRpcRequest,
 } from "./nativeEngineManager";
+import { parseEngineEventsPollParams } from "./nativeEngineParams";
 import {
   handleNativeKeystoreRequest,
   isNativeKeystorePath,
@@ -63,6 +65,7 @@ function parseEngineRequest(body: object): NativeEngineRpcRequest | null {
   switch (method) {
     case "ping":
     case "open":
+    case "enableNativeSync":
     case "close":
     case "delete":
     case "wipeStorage":
@@ -116,21 +119,46 @@ async function handleEngineRequest(
   return jsonNoStore(result, 200);
 }
 
-async function handleEngineProtoRequest(
+function requireEngineConnection(
   req: Request,
   engineManager: NativeEngineManager | null,
-): Promise<Response> {
+  label: string,
+):
+  | {
+      readonly connectionId: string;
+      readonly engineManager: NativeEngineManager;
+      readonly ok: true;
+    }
+  | { readonly ok: false; readonly response: Response } {
   if (!engineManager) {
-    return textNoStore("Native Rust engine backend is unavailable.", 503);
+    return {
+      ok: false,
+      response: textNoStore("Native Rust engine backend is unavailable.", 503),
+    };
   }
   const connectionId =
     req.headers.get(ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER)?.trim() ?? "";
   if (connectionId.length === 0) {
-    return textNoStore(
-      `Engine proto RPC requires ${ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER} header.`,
-      400,
-    );
+    return {
+      ok: false,
+      response: textNoStore(
+        `Engine ${label} RPC requires ${ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER} header.`,
+        400,
+      ),
+    };
   }
+  return { connectionId, engineManager, ok: true };
+}
+
+async function handleEngineProtoRequest(
+  req: Request,
+  engineManager: NativeEngineManager | null,
+): Promise<Response> {
+  const checked = requireEngineConnection(req, engineManager, "proto");
+  if (!checked.ok) {
+    return checked.response;
+  }
+  const { connectionId, engineManager: manager } = checked;
   let requestBytes: Uint8Array;
   try {
     requestBytes = await readBoundedBinaryBody(
@@ -144,10 +172,7 @@ async function handleEngineProtoRequest(
     throw error;
   }
   try {
-    const result = await engineManager.handleProtoCall(
-      connectionId,
-      requestBytes,
-    );
+    const result = await manager.handleProtoCall(connectionId, requestBytes);
     if (!result.ok) {
       return textNoStore(result.message, result.status);
     }
@@ -169,6 +194,49 @@ async function handleEngineProtoRequest(
   } finally {
     requestBytes.fill(0);
   }
+}
+
+async function handleEngineEventsRequest(
+  req: Request,
+  engineManager: NativeEngineManager | null,
+): Promise<Response> {
+  if (req.method !== "POST") {
+    return textNoStore("Method not allowed", 405);
+  }
+  const checked = requireEngineConnection(req, engineManager, "events");
+  if (!checked.ok) {
+    return checked.response;
+  }
+  const body = await readBoundedJsonObject(req, MAX_ENGINE_JSON_REQUEST_BYTES);
+  if (body === "too-large") {
+    return textNoStore(
+      `Request body exceeds ${MAX_ENGINE_JSON_REQUEST_BYTES} bytes.`,
+      413,
+    );
+  }
+  if (!body) {
+    return textNoStore("Invalid native engine events payload.", 400);
+  }
+  const params = parseEngineEventsPollParams(body);
+  if (!params) {
+    return textNoStore(
+      "Engine events RPC requires non-negative integer epoch and optional timeoutMs.",
+      400,
+    );
+  }
+  const payloadJson = await checked.engineManager.waitForEvents(
+    checked.connectionId,
+    params.epoch,
+    params.timeoutMs,
+    req.signal,
+  );
+  return new Response(payloadJson, {
+    headers: {
+      ...NO_STORE_HEADERS,
+      "Content-Type": "application/json",
+    },
+    status: 200,
+  });
 }
 
 async function handleStorageWipe(
@@ -199,6 +267,9 @@ function dispatchNativeBridgeRoute(
   }
   if (pathname === ELECTROBUN_NATIVE_ENGINE_PROTO_PATH) {
     return handleEngineProtoRequest(req, deps.engineManager);
+  }
+  if (pathname === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
+    return handleEngineEventsRequest(req, deps.engineManager);
   }
   if (isNativeKeystorePath(pathname)) {
     return handleNativeKeystoreRequest(

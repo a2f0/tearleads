@@ -9,13 +9,21 @@ import {
   openNativeMemoryEngine,
   openNativePersistentEngine,
 } from "@tearleads/core/native";
+import { NativeEngineEventPump } from "./nativeEngineEventHub";
 import { deriveNativeSqliteKey } from "./nativeEngineKey";
-import { parseDeleteDbName, parseOpenParams } from "./nativeEngineParams";
+import {
+  parseDeleteDbName,
+  parseEnableNativeSyncParams,
+  parseOpenParams,
+} from "./nativeEngineParams";
 
 const ENGINE_NOT_INITIALIZED_MESSAGE = "Native engine has not been opened.";
 const MAX_MEMORY_ENGINES = 16;
 
-type NativeEngineHandle = Pick<NativeEngineHost, "callRawProto" | "close">;
+type NativeEngineHandle = Pick<
+  NativeEngineHost,
+  "callRawProto" | "close" | "enableNativeSync" | "pollEventsJson"
+>;
 
 export interface NativeEngineBackend {
   readonly openMemory: (
@@ -37,11 +45,18 @@ export interface NativeEngineManagerOptions {
 
 export interface NativeEngineRpcRequest {
   readonly connectionId: string;
-  readonly method: "close" | "delete" | "open" | "ping" | "wipeStorage";
+  readonly method:
+    | "close"
+    | "delete"
+    | "enableNativeSync"
+    | "open"
+    | "ping"
+    | "wipeStorage";
   readonly params?: unknown;
 }
 
 export type NativeEngineRpcResponse =
+  | { readonly epoch: number; readonly ok: true }
   | { readonly message: "pong"; readonly ok: true }
   | { readonly ok: true }
   | { readonly message: string; readonly ok: false };
@@ -57,6 +72,7 @@ interface PersistentEngineTarget {
 
 interface ActiveEngineConnection {
   readonly engine: NativeEngineHandle;
+  readonly events: NativeEngineEventPump;
   readonly target: PersistentEngineTarget | null;
 }
 
@@ -178,9 +194,11 @@ export class NativeEngineManager {
         };
       }
       try {
+        const responseBytes = active.engine.callRawProto(requestBytes);
+        active.events.markActivity();
         return {
           ok: true,
-          responseBytes: active.engine.callRawProto(requestBytes),
+          responseBytes,
         };
       } catch (error) {
         return {
@@ -190,6 +208,26 @@ export class NativeEngineManager {
         };
       }
     });
+  }
+
+  /**
+   * Non-blocking long-poll waiting up to `timeoutMs` for push events emitted by
+   * the connection's in-process Rust `NativeSyncDriver` epoch. Runs outside
+   * `operationQueue` so parked event polls never block `callProto` or `close`.
+   */
+  waitForEvents(
+    connectionId: string,
+    expectedEpoch: number,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const active = this.connections.get(connectionId);
+    if (!active) {
+      return Promise.resolve(
+        JSON.stringify({ closed: true, epoch: expectedEpoch, events: [] }),
+      );
+    }
+    return active.events.waitForEvents(expectedEpoch, timeoutMs, signal);
   }
 
   handleRequest(
@@ -226,6 +264,11 @@ export class NativeEngineManager {
           return { message: "pong", ok: true };
         case "open":
           return this.handleOpen(request.connectionId, request.params);
+        case "enableNativeSync":
+          return this.handleEnableNativeSync(
+            request.connectionId,
+            request.params,
+          );
         case "close":
           this.closeConnection(request.connectionId);
           return { ok: true };
@@ -247,12 +290,30 @@ export class NativeEngineManager {
     }
   }
 
+  private handleEnableNativeSync(
+    connectionId: string,
+    rawParams: unknown,
+  ): NativeEngineRpcResponse {
+    const active = this.connections.get(connectionId);
+    if (!active) {
+      return {
+        message: ENGINE_NOT_INITIALIZED_MESSAGE,
+        ok: false,
+      };
+    }
+    const config = parseEnableNativeSyncParams(rawParams);
+    const result = active.engine.enableNativeSync(config);
+    active.events.setEpoch(result.epoch);
+    return result;
+  }
+
   private closeConnection(connectionId: string): ActiveEngineConnection | null {
     const active = this.connections.get(connectionId);
     if (!active) {
       return null;
     }
     this.connections.delete(connectionId);
+    active.events.close();
     active.engine.close();
     return active;
   }
@@ -292,7 +353,13 @@ export class NativeEngineManager {
           ? { runtimePeerSeed: params.runtimePeerSeed }
           : {},
       );
-      this.connections.set(connectionId, { engine, target: null });
+      this.connections.set(connectionId, {
+        engine,
+        events: new NativeEngineEventPump((epoch, timeoutMs) =>
+          engine.pollEventsJson(epoch, timeoutMs),
+        ),
+        target: null,
+      });
       return { ok: true };
     }
 
@@ -347,7 +414,13 @@ export class NativeEngineManager {
           ? { runtimePeerSeed: params.runtimePeerSeed }
           : {}),
       });
-      this.connections.set(connectionId, { engine, target });
+      this.connections.set(connectionId, {
+        engine,
+        events: new NativeEngineEventPump((epoch, timeoutMs) =>
+          engine.pollEventsJson(epoch, timeoutMs),
+        ),
+        target,
+      });
       this.lastPersistentTargetByConnection.set(connectionId, target);
       return { ok: true };
     } finally {

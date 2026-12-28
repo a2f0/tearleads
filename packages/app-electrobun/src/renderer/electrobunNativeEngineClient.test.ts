@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER,
+  ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH,
   ELECTROBUN_NATIVE_ENGINE_PATH,
   ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
 } from "../nativeBridgeProtocol";
@@ -8,6 +9,10 @@ import {
   createElectrobunNativeEngineClient,
   deleteElectrobunNativeEngineDatabase,
 } from "./electrobunNativeEngineClient";
+import {
+  INITIAL_ELECTROBUN_NATIVE_SYNC_STATE,
+  transitionElectrobunNativeSyncState,
+} from "./electrobunNativeSyncState";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
 // Encoded RpcResponse { payload: GetVersionResponse { version: "0.1.0",
@@ -89,12 +94,59 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
     expect(calls).toEqual(["open"]);
   });
 
-  test("forwards proto and close RPCs through the bridge with zero JSON call RPCs", async () => {
+  test("closes native handle if enableNativeSync fails", async () => {
+    const calls: string[] = [];
+    const bridge = makeStubBridge(async (_path, payload) => {
+      const method =
+        typeof payload === "object" && payload !== null
+          ? String(Reflect.get(payload, "method"))
+          : "";
+      calls.push(method);
+      if (method === "enableNativeSync") {
+        return { message: "driver init failed", ok: false };
+      }
+      return { ok: true };
+    });
+
+    await expect(
+      createElectrobunNativeEngineClient(bridge, {
+        dbName: "sync-fail-db",
+        key: "k",
+        persistence: "memory",
+        scopeKey: "scope-sync-fail",
+      }),
+    ).rejects.toThrow("driver init failed");
+
+    expect(calls).toEqual(["open", "enableNativeSync", "close"]);
+  });
+
+  test("forwards proto, native sync events, and close RPCs through the bridge", async () => {
     const seenMethods: string[] = [];
     let openedConnectionId = "";
     let protoIndex = 0;
+    let pollIndex = 0;
+    const { promise: allowFirstPoll, resolve: releaseFirstPoll } =
+      Promise.withResolvers<void>();
     const bridge = makeStubBridge(
-      async (_path, payload) => {
+      async (path, payload, options) => {
+        if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
+          expect(
+            options?.headers?.[ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER],
+          ).toBe(openedConnectionId);
+          pollIndex += 1;
+          if (pollIndex === 1) {
+            await allowFirstPoll;
+            return {
+              closed: false,
+              epoch: 3,
+              events: [
+                { sliceKeys: ["explorer"], type: "invalidateSlices" },
+                { message: "native-sync-err", type: "syncError" },
+              ],
+            };
+          }
+          return { closed: true, epoch: 3, events: [] };
+        }
         if (typeof payload !== "object" || payload === null) {
           throw new Error("expected object payload");
         }
@@ -104,6 +156,10 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
         if (method === "open") {
           openedConnectionId = connectionId;
           return { ok: true };
+        }
+        if (method === "enableNativeSync") {
+          expect(connectionId).toBe(openedConnectionId);
+          return { epoch: 3, ok: true };
         }
         expect(connectionId).toBe(openedConnectionId);
         return { ok: true };
@@ -128,6 +184,13 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
       persistence: "memory",
       scopeKey: "scope-ok",
     });
+    const pushedSlices: Array<ReadonlyArray<string>> = [];
+    const pushedErrors: string[] = [];
+    client.onSlicesInvalidated?.((slices) => pushedSlices.push(slices));
+    client.onSyncError((msg) => pushedErrors.push(msg));
+    releaseFirstPoll();
+    await Bun.sleep(10);
+
     const versionRes = await client.dispatch({ method: "version" });
     expect(versionRes).toEqual({
       kind: "version",
@@ -147,8 +210,31 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
       kind: "remoteWorkflowResult",
       result: { found: false, workflowId: 1 },
     });
+    expect(pushedSlices).toEqual([["explorer"]]);
+    expect(pushedErrors).toEqual(["native-sync-err"]);
     await client.close();
-    expect(seenMethods).toEqual(["open", "proto", "proto", "close"]);
+    expect(seenMethods).toEqual([
+      "open",
+      "enableNativeSync",
+      "proto",
+      "proto",
+      "close",
+    ]);
+
+    // State machine refuses late enable after close and aborts the late controller.
+    const lateController = new AbortController();
+    const closed = transitionElectrobunNativeSyncState(
+      INITIAL_ELECTROBUN_NATIVE_SYNC_STATE,
+      { type: "close" },
+    );
+    expect(closed.state.status).toBe("closed");
+    const late = transitionElectrobunNativeSyncState(closed.state, {
+      abortController: lateController,
+      epoch: 1,
+      type: "enabled",
+    });
+    expect(late.state.status).toBe("closed");
+    expect(late.abortToCancel).toBe(lateController);
   });
 
   test("routes client.deleteDatabase() and deleteElectrobunNativeEngineDatabase() through /__electrobun/native/engine", async () => {
@@ -158,13 +244,20 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
       readonly params: unknown;
     }> = [];
     const bridge = makeStubBridge(async (path, payload) => {
+      if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
+        return { closed: true, epoch: 1, events: [] };
+      }
       expect(path).toBe(ELECTROBUN_NATIVE_ENGINE_PATH);
       if (typeof payload === "object" && payload !== null) {
+        const method = Reflect.get(payload, "method");
         calls.push({
           connectionId: Reflect.get(payload, "connectionId"),
-          method: Reflect.get(payload, "method"),
+          method,
           params: Reflect.get(payload, "params"),
         });
+        if (method === "enableNativeSync") {
+          return { epoch: 1, ok: true };
+        }
       }
       return { ok: true };
     });
@@ -186,11 +279,12 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
 
     expect(calls.map((c) => c.method)).toEqual([
       "open",
+      "enableNativeSync",
       "close",
       "delete",
       "delete",
     ]);
-    expect(calls[2]?.connectionId).toBe(calls[0]?.connectionId);
-    expect(calls[3]?.params).toEqual({ dbName: "/app-identity-other.db" });
+    expect(calls[3]?.connectionId).toBe(calls[0]?.connectionId);
+    expect(calls[4]?.params).toEqual({ dbName: "/app-identity-other.db" });
   });
 });

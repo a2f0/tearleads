@@ -6,6 +6,12 @@ import {
   parseNativeBridgeConfig,
 } from "../nativeBridgeProtocol";
 
+export interface ElectrobunBridgeJsonOptions {
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+  readonly keepalive?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
 export interface ElectrobunNativeBridgeClient {
   postBinary(
     path: string,
@@ -16,7 +22,7 @@ export interface ElectrobunNativeBridgeClient {
   postJson(
     path: string,
     payload: unknown,
-    options?: { readonly keepalive?: boolean | undefined },
+    options?: ElectrobunBridgeJsonOptions,
   ): Promise<unknown>;
   postJsonNoContent(path: string, payload: unknown): Promise<void>;
   wipeStorage(): Promise<void>;
@@ -122,9 +128,13 @@ export function createElectrobunNativeBridgeClient(
     async postJson(path, payload, options) {
       const response = await fetchImpl(path, {
         body: JSON.stringify(payload),
-        headers: authHeaders({ "content-type": "application/json" }),
+        headers: authHeaders({
+          ...options?.headers,
+          "content-type": "application/json",
+        }),
         keepalive: options?.keepalive,
         method: "POST",
+        signal: options?.signal,
       });
       if (!response.ok) {
         throw new Error(

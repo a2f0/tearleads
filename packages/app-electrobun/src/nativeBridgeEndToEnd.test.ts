@@ -17,6 +17,7 @@ import { createTestLoopbackBridgeClient } from "./nativeBridge.testUtils";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import {
+  ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH,
   ELECTROBUN_NATIVE_ENGINE_PATH,
   ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
   ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
@@ -371,10 +372,88 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
     upgraded.close?.();
   });
 
+  test("drives Rust NativeSyncDriver end-to-end through Electrobun loopback events without JS syncNetwork", async () => {
+    const authHeaders: string[] = [];
+    const mockApi = Bun.serve({
+      fetch: (req) => {
+        if (new URL(req.url).pathname === "/auth/sessions") {
+          authHeaders.push(req.headers.get("authorization") ?? "");
+          return Response.json({ sessions: [] });
+        }
+        return new Response("Not found", { status: 404 });
+      },
+      hostname: "127.0.0.1",
+      port: 0,
+    });
+    const client = await createElectrobunNativeEngineClient(bridgeClient, {
+      dbName: "desktop-native-sync-e2e",
+      key: randomBytes(32).toString("base64"),
+      persistence: "memory",
+      runtimePeerSeed: "desktop-sync-peer",
+      scopeKey: "desktop-sync-scope",
+    });
+    try {
+      await client.dispatch({ method: "migrateSchema" });
+      const metrics: string[] = [];
+      let workflowResolved = false;
+      const done = new Promise<void>((resolve) => {
+        client.onHttpMetric?.((event) => {
+          metrics.push(`${event.phase}:${event.method}`);
+        });
+        client.onSyncStatus((status) => {
+          if (
+            status.lastWorkflowResult?.kind === "remoteAuthWorkflow" &&
+            status.lastWorkflowResult.ok
+          ) {
+            workflowResolved = true;
+            resolve();
+          }
+        });
+      });
+
+      await client.dispatch({
+        config: {
+          apiOrigin: mockApi.url.origin,
+          deviceId: "dev-eb-sync",
+          userId: "user-eb-sync",
+        },
+        initialCrawl: false,
+        method: "syncStart",
+        session: {
+          issuedAtMs: 1_775_044_800_000,
+          token: "eb-native-token",
+          userId: "user-eb-sync",
+        },
+      });
+      await client.dispatch({
+        input: { operation: "listSessions" },
+        method: "remoteAuthWorkflow",
+      });
+
+      await Promise.race([
+        done,
+        Bun.sleep(5_000).then(() => {
+          throw new Error(
+            "Timed out waiting for NativeSyncDriver workflow result over Electrobun events bridge.",
+          );
+        }),
+      ]);
+      expect(workflowResolved).toBe(true);
+      expect(authHeaders).toEqual(["Bearer eb-native-token"]);
+      expect(metrics).toContain("start:GET");
+      expect(metrics).toContain("finish:GET");
+      expect(seenPaths).toContain(ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH);
+    } finally {
+      await client.close();
+      await mockApi.stop(true);
+    }
+  });
+
   test("rejects unauthenticated requests at the bridge handler", async () => {
     for (const path of [
       ELECTROBUN_NATIVE_ENGINE_PATH,
       ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
+      ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH,
       ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
       ELECTROBUN_NATIVE_MANIFEST_PATHS.load,
     ]) {

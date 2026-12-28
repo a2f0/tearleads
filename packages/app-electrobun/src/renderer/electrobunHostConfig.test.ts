@@ -19,8 +19,18 @@ function createStubBridgeClient(): {
     async postEmpty(path) {
       postedPaths.push(path);
     },
-    async postJson(path) {
+    async postJson(path, payload) {
       postedPaths.push(path);
+      if (path === "/__electrobun/native/engine/events") {
+        return { closed: true, epoch: 1, events: [] };
+      }
+      const method =
+        typeof payload === "object" && payload !== null
+          ? Reflect.get(payload, "method")
+          : null;
+      if (method === "enableNativeSync") {
+        return { epoch: 1, ok: true };
+      }
       return { ok: true };
     },
     async postJsonNoContent(path) {

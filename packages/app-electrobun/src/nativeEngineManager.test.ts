@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAsyncEngineHost } from "@tearleads/core/engine-wasm";
 import { isNativeLibraryAvailable } from "@tearleads/core/native";
+import { createStubNativeSyncHandleMethods } from "./nativeBridge.testUtils";
 import { deriveNativeSqliteKey } from "./nativeEngineKey";
 import {
   type NativeEngineBackend,
@@ -15,6 +16,7 @@ import {
 const hasNativeLibrary = isNativeLibraryAvailable();
 
 const stubEngineHandle = () => ({
+  ...createStubNativeSyncHandleMethods(),
   callRawProto: () => new Uint8Array(),
   close() {},
 });
@@ -34,6 +36,7 @@ describe("NativeEngineManager (stub backend)", () => {
     let closedCount = 0;
     const backend: NativeEngineBackend = {
       openMemory: () => ({
+        ...stubEngineHandle(),
         callRawProto: (req) => new Uint8Array(req),
         close: () => {
           closedCount += 1;

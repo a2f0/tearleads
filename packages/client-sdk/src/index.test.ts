@@ -198,6 +198,8 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "normalizeLocalKeyringScope",
   "parseEnvFileText",
   "parseLocalKeyringManifest",
+  "parseNativeSyncPushBatch",
+  "parseNativeSyncPushPayload",
   "purgeOpfsBlobStore",
   "readBackupFileHeader",
   "readBlobByteSource",
