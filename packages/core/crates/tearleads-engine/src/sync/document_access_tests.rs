@@ -74,11 +74,11 @@ fn make_signed_binding(
     )
 }
 
-fn ok_json(body: &Value) -> HttpResponse {
+pub(super) fn ok_json(body: &Value) -> HttpResponse {
     json_resp(200, body)
 }
 
-fn run_read(
+pub(super) fn run_read(
     world: &mut World,
     exec: &mut crate::sync::executor::DefaultSyncLaneExecutor,
     document_id: &str,
@@ -102,7 +102,7 @@ fn run_read(
     )
 }
 
-fn incidents(world: &mut World) -> Vec<(String, String, Option<String>)> {
+pub(super) fn incidents(world: &mut World) -> Vec<(String, String, Option<String>)> {
     list_security_incidents(&mut world.db, 20)
         .unwrap()
         .into_iter()
@@ -170,63 +170,6 @@ fn refuses_tampered_document_manifest_and_records_incident() {
     let recorded = incidents(&mut world);
     assert_eq!(recorded.len(), 1, "{recorded:?}");
     assert_eq!(recorded[0].2.as_deref(), Some(DOCUMENT));
-}
-
-#[test]
-fn refuses_forged_kek_targets_and_content_key_target_hash_and_records_incident() {
-    type TamperCase = (&'static str, fn(&mut Value));
-    let cases: [TamperCase; 6] = [
-        ("forged documentKeyTargetHash", |doc| {
-            doc["documentKekTargets"]["documentKeyTargetHash"] = json!("0".repeat(64));
-        }),
-        ("forged documentKekTargets.targets", |doc| {
-            doc["documentKekTargets"]["targets"][0]["containerKeyEpoch"] = json!(99);
-        }),
-        ("forged linkedContainerKeyEpochIds", |doc| {
-            doc["documentKekTargets"]["linkedContainerKeyEpochIds"] = json!(["forged-epoch"]);
-        }),
-        ("forged linkedContainerManifestHashes", |doc| {
-            doc["documentKekTargets"]["linkedContainerManifestHashes"] = json!(["0".repeat(64)]);
-        }),
-        ("forged documentKekTargets.linkSetManifestHash", |doc| {
-            doc["documentKekTargets"]["linkSetManifestHash"] = json!("a".repeat(64));
-        }),
-        ("forged contentKeyBundle.targetHash", |doc| {
-            doc["contentKeyBundle"]["targetHash"] = json!("f".repeat(64));
-        }),
-    ];
-    for (label, tamper) in cases {
-        let mut world = World::new();
-        let home = make_root_plan(&mut TestRng(21), HOME, FOLDER, &world.alice);
-        let mut doc = document_in(&world.alice, &home.writer_projection);
-        tamper(&mut doc);
-        let doc_resp = encode_document_query_response(&doc);
-        let mut exec = world.lane();
-        let err = run_read(&mut world, &mut exec, DOCUMENT, |req| {
-            assert!(
-                req.url.ends_with("/documents/writer-projections/query"),
-                "{label}: unexpected request {}",
-                req.url
-            );
-            doc_resp.clone()
-        })
-        .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                SyncError::Keying(ref r)
-                    if r.kind
-                        == tearleads_core::keying::KeyingRefusalKind::Verification(
-                            tearleads_core::keying::KeyingVerificationCode::HashMismatch
-                        )
-            ),
-            "{label}: {err:?}"
-        );
-        let recorded = incidents(&mut world);
-        assert_eq!(recorded.len(), 1, "{label}: {recorded:?}");
-        assert_eq!(recorded[0].0, "document.sync", "{label}");
-        assert_eq!(recorded[0].2.as_deref(), Some(DOCUMENT), "{label}");
-    }
 }
 
 #[test]
@@ -358,6 +301,25 @@ fn refetches_projection_once_on_newer_attachment_manifest_and_refuses_rollback_o
     let recorded = incidents(&mut world);
     assert_eq!(recorded.len(), 1, "{recorded:?}");
     assert_eq!(recorded[0].1, "rollback");
+
+    // Always serving the old projection while the attachment cites m2 must stop
+    // after exactly one refetch (2 total projection queries) and record an incident.
+    let mut fresh_world = World::new();
+    let mut fresh_exec = fresh_world.lane();
+    let missing_queries = Cell::new(0_usize);
+    let err = run_read(&mut fresh_world, &mut fresh_exec, &doc_id, |req| {
+        if req.url.ends_with("/documents/writer-projections/query") {
+            missing_queries.set(missing_queries.get() + 1);
+            q1.clone()
+        } else {
+            ok_json(&listing_m2)
+        }
+    })
+    .unwrap_err();
+    assert_eq!(missing_queries.get(), 2, "must cap refetch at 1: {err:?}");
+    let missing_incidents = incidents(&mut fresh_world);
+    assert_eq!(missing_incidents.len(), 1, "{missing_incidents:?}");
+    assert_eq!(missing_incidents[0].0, "document.info.attachments");
 }
 
 #[test]

@@ -379,10 +379,11 @@ checks the folder and each one above it, and for a document checks its signed
 manifest, authorizing paths, content-key bundle, local checkpoints, and every
 active attachment binding's signature and write authorization before the page
 gets a single field. A tampered or rolled-back answer is refused, Get Info shows
-an error, and the engine records a security incident in its local ledger. A
-server can still withhold a newer state, as [above](#rollback-and-split-view).
-Edit attribution shown on Document Info's Attribution tab remains a server-indexed
-summary filtered locally by this device's final void verdicts.
+an error, and keying or attachment-verification refusals are recorded in the
+engine's local security-incident ledger. A server can still withhold a newer
+state, as [above](#rollback-and-split-view). Edit attribution shown on Document
+Info's Attribution tab remains a server-indexed summary filtered locally by this
+device's final void verdicts.
 
 ### Substituted First-Contact Signer Key
 

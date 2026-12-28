@@ -30,9 +30,9 @@ use super::super::{SyncError, validate_path_segment};
 mod view;
 
 use view::{
-    VerifiedProjectionSummary, is_document_unavailable_code, is_keying_incident,
-    map_attachment_verification_incident, projection_has_document_manifest, show_document_access,
-    verify_projection_summary_fields,
+    ProjectionSummaryOutcome, VerifiedProjectionSummary, is_document_unavailable_code,
+    is_keying_incident, map_attachment_verification_incident, projection_has_document_manifest,
+    show_document_access, verify_projection_summary_fields,
 };
 
 enum DocumentAccessPhase {
@@ -62,6 +62,9 @@ pub struct ReadDocumentAccessStepMachine {
     /// Ensures an attachment citing a newer link-set manifest triggers at most
     /// one fresh projection refetch before failing closed as a security incident.
     refetched_for_attachments: bool,
+    /// Ensures a torn KEK-target vs folder-head read triggers at most one fresh
+    /// projection refetch before refusing without a false security incident.
+    refetched_for_torn_targets: bool,
 }
 
 impl fmt::Debug for ReadDocumentAccessStepMachine {
@@ -83,6 +86,7 @@ impl ReadDocumentAccessStepMachine {
             document_id,
             warmed_users: StringSet::new(),
             refetched_for_attachments: false,
+            refetched_for_torn_targets: false,
         }
     }
 
@@ -150,7 +154,16 @@ impl ReadDocumentAccessStepMachine {
             }
             Ok(SyncStepProgress::Done(doc_projection)) => {
                 let summary = match verify_projection_summary_fields(&doc_projection) {
-                    Ok(summary) => summary,
+                    Ok(ProjectionSummaryOutcome::Verified(summary)) => summary,
+                    Ok(ProjectionSummaryOutcome::TornRead(msg)) => {
+                        if !self.refetched_for_torn_targets {
+                            self.refetched_for_torn_targets = true;
+                            let next =
+                                FetchVerifiedProjectionStep::document(self.document_id.clone());
+                            return self.step_fetch_projection(deps, next, None);
+                        }
+                        return Err(SyncError::Crypto(msg));
+                    }
                     Err(err) => {
                         record_keying_security_incident(
                             deps.storage,
@@ -431,3 +444,7 @@ fn verify_active_bindings<P: StepPorts>(
 #[cfg(test)]
 #[path = "document_access_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "document_access_summary_tests.rs"]
+mod summary_tests;

@@ -34,7 +34,7 @@ export interface EngineDocumentAccessDetails {
   readonly currentManifestHash: string;
   readonly documentContainerManifestHistoryCount: number;
   readonly documentKekTargetCount: number;
-  readonly documentKeyTargetHash: string;
+  readonly documentKeyTargetHash: string | null;
   readonly documentManifestContainerPathCount: number;
   readonly documentManifestHistoryCount: number;
   readonly linkedContainerKeyEpochCount: number;
@@ -124,7 +124,11 @@ function readDocumentAccess(
       "documentContainerManifestHistoryCount",
     ),
     documentKekTargetCount: count("documentKekTargetCount"),
-    documentKeyTargetHash: text("documentKeyTargetHash"),
+    documentKeyTargetHash: readRecordNullableString(
+      data,
+      "documentKeyTargetHash",
+      label,
+    ),
     documentManifestContainerPathCount: count(
       "documentManifestContainerPathCount",
     ),

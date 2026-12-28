@@ -124,10 +124,10 @@ and key epoch of each.
 returns a document's verified manifest, authorizing paths, content-key metadata,
 and active attachment bindings. All of it is what the engine has checked
 ([forged grant views](../../security-guarantees/boundaries.md#forged-object-grant-view)),
-and any verification refusal is persisted directly to the engine's SQLite
-`security_incidents` ledger. A folder or document that the server does not hand
-out is `unavailable`, and any other failure is thrown. So a caller never
-mistakes a missing answer for an empty grant set or attachment list.
+and keying or attachment-verification refusals are persisted directly to the
+engine's SQLite `security_incidents` ledger. A folder or document that the server
+does not hand out is `unavailable`, and any other failure is thrown. So a caller
+never mistakes a missing answer for an empty grant set or attachment list.
 
 ## Failed Shares
 

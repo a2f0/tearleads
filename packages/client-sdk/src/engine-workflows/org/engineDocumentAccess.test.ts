@@ -69,6 +69,16 @@ describe("runEngineReadDocumentAccess", () => {
     expect(remote.contentKeyEpoch).toBe(3);
   });
 
+  test("accepts null documentKeyTargetHash for read-only co-linked documents", async () => {
+    const engine = createAccessReadTestEngine(OPERATION);
+    const { read } = await beginAccessRead(engine, invoke);
+    engine.answer({ ...READ, documentKeyTargetHash: null });
+    const result = await read;
+    expect(result.status).toBe("read");
+    if (result.status !== "read") throw new Error("expected read");
+    expect(result.documentKeyTargetHash).toBeNull();
+  });
+
   test("distinguishes unavailable documents from verification failures", async () => {
     const engine = createAccessReadTestEngine(OPERATION);
     const { read } = await beginAccessRead(engine, invoke);

@@ -94,7 +94,8 @@ export interface DocumentInfoRemoteDetails {
   currentManifestHash: string;
   documentContainerManifestHistoryCount: number;
   documentKekTargetCount: number;
-  documentKeyTargetHash: string;
+  /** Null when a read-only reader cannot verify every co-linked folder's head. */
+  documentKeyTargetHash: string | null;
   documentManifestContainerPathCount: number;
   documentManifestHistoryCount: number;
   linkedContainerKeyEpochCount: number;
