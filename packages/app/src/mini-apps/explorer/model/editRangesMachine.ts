@@ -1,11 +1,11 @@
 import type { DocumentAttributionRangesPage } from "@tearleads/client-sdk";
 
-type EditRange = DocumentAttributionRangesPage["items"][number];
+type EditRanges = DocumentAttributionRangesPage["items"];
 
 /** The pages read so far, all of one attribution revision. */
 interface LoadedEditRanges {
   readonly attributionRevision: number;
-  readonly items: ReadonlyArray<EditRange>;
+  readonly items: EditRanges;
   /** Where the next page starts; null after the last. */
   readonly nextCursor: string | null;
 }
@@ -52,7 +52,7 @@ export type EditRangesEvent =
 
 export const INITIAL_EDIT_RANGES_STATE: EditRangesState = { status: "idle" };
 
-const NO_EDIT_RANGES: ReadonlyArray<EditRange> = [];
+const NO_EDIT_RANGES: EditRanges = [];
 
 export function getLoadedEditRanges(
   state: EditRangesState,
@@ -60,9 +60,7 @@ export function getLoadedEditRanges(
   return state.status === "idle" ? null : state.loaded;
 }
 
-export function getEditRangeItems(
-  state: EditRangesState,
-): ReadonlyArray<EditRange> {
+export function getEditRangeItems(state: EditRangesState): EditRanges {
   return getLoadedEditRanges(state)?.items ?? NO_EDIT_RANGES;
 }
 

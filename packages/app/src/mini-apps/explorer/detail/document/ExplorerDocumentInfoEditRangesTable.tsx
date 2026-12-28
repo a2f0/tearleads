@@ -209,7 +209,7 @@ export function EditRangesTable(params: {
     | ExplorerAttributionUserLabelResolver
     | undefined;
   getRowDetailOpeners: (item: EditRangeItem) => ExplorerInfoRowDetailOpeners;
-  items: ReadonlyArray<EditRangeItem>;
+  items: DocumentAttributionRangesPage["items"];
 }) {
   return (
     <ExplorerInfoTable
