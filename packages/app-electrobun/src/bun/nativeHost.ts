@@ -360,6 +360,8 @@ export function createElectrobunNativeHost(
         onRevealDownload: options.onRevealDownload,
       })
     : null;
+  // Reclaim any crash-leftover `.part` files from prior sessions in the background.
+  void saveFileStreamManager?.sweepOrphans().catch(() => undefined);
   const handleRequest = createNativeBridgeHandler({
     authPolicy: {
       allowedHost: options.allowedHost,

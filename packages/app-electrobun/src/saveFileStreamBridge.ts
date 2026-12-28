@@ -13,8 +13,8 @@ import {
   ELECTROBUN_NATIVE_SAVE_FILE_STREAM_ID_HEADER,
   ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS,
 } from "./saveFileBridge";
+import { isDiskFullFsError } from "./saveFileStreamFs";
 import {
-  isDiskFullFsError,
   MAX_SAVE_FILE_STREAM_CHUNK_BYTES,
   type SaveFileStreamManager,
 } from "./saveFileStreamManager";

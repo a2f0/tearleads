@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { closeSync } from "node:fs";
 import {
   mkdtemp,
   readdir,
@@ -259,11 +260,12 @@ test("reclaims orphaned crash-leftover .part files, enforces concurrent begin ca
   await manager.close();
 });
 
-test("closeSync removes active .part files and bridge maps unavailable manager (503) and oversized chunks (413)", async () => {
+test("closeSync removes active .part files without GC FileHandle errors and bridge maps 503, 413, and 507", async () => {
   const manager = new SaveFileStreamManager({ downloadsDir });
   const { streamId } = await manager.begin("exit-cleanup.tbu");
   await manager.appendChunk(streamId, new Uint8Array([1, 2, 3]));
   manager.closeSync();
+  Bun.gc(true);
   expect(await readdir(downloadsDir)).toEqual([]);
 
   const unavailableHandle = makeBridgeHandler(null);
@@ -285,17 +287,39 @@ test("closeSync removes active .part files and bridge maps unavailable manager (
     }),
   );
   expect(oversizedRes?.status).toBe(413);
+
+  const diskFullStub = Object.create(
+    SaveFileStreamManager.prototype,
+  ) as SaveFileStreamManager;
+  diskFullStub.appendChunk = async () => {
+    throw Object.assign(new Error("ENOSPC: no space left on device, write"), {
+      code: "ENOSPC",
+    });
+  };
+  const diskFullRes = await makeBridgeHandler(diskFullStub)(
+    makeBridgeRequest(ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS.chunk, {
+      body: new Uint8Array([1]),
+      extraHeaders: {
+        [ELECTROBUN_NATIVE_SAVE_FILE_STREAM_ID_HEADER]: "d".repeat(32),
+      },
+    }),
+  );
+  expect(diskFullRes?.status).toBe(507);
+  expect(await diskFullRes?.text()).toContain("ENOSPC");
 });
 
 test("invalidates and cleans up a stream session after an appendChunk write failure so finish returns 404", async () => {
   const manager = new SaveFileStreamManager({ downloadsDir });
   const { streamId } = await manager.begin("corrupt.tbu");
-  // Force handle closure underneath to trigger an EBADF write failure.
+  // Force the underlying numeric fd closed to trigger an EBADF write failure.
   const sessionsMap = Reflect.get(manager, "sessions") as Map<
     string,
-    { handle: { close(): Promise<void> } }
+    { fd: number | null }
   >;
-  await sessionsMap.get(streamId)?.handle.close();
+  const fd = sessionsMap.get(streamId)?.fd;
+  if (typeof fd === "number") {
+    closeSync(fd);
+  }
 
   await expect(
     manager.appendChunk(streamId, new Uint8Array([1, 2, 3])),
