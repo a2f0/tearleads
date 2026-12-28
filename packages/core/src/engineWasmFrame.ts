@@ -7,7 +7,7 @@
  * `u32`, integers `i64`, reals IEEE-754 `f64`, all little-endian. The reader
  * bounds-checks every read and requires a frame to be consumed exactly.
  */
-export const HOST_FRAME_VERSION = 1;
+export const HOST_FRAME_VERSION = 2;
 
 export const SQL_TAG = {
   blob: 4,
@@ -23,6 +23,7 @@ export const SQL_STATUS = {
   invalidInput: 4,
   io: 2,
   ok: 0,
+  storageFull: 6,
   unavailable: 3,
 } as const;
 
@@ -33,6 +34,7 @@ export const BLOB_STATUS = {
   error: 3,
   notFound: 2,
   ok: 0,
+  storageFull: 4,
 } as const;
 
 const UTF8_DECODER = new TextDecoder("utf-8", {

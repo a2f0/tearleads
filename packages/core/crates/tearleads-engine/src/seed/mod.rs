@@ -118,6 +118,8 @@ mod tests_v9_external_shares;
 #[cfg(test)]
 mod tests_v9_folder_icons;
 #[cfg(test)]
+mod tests_v9_helpers;
+#[cfg(test)]
 mod tests_v9_hydration_guards;
 #[cfg(test)]
 mod tests_v9_owner_merge;
@@ -175,4 +177,15 @@ pub enum SeedError {
     /// Online sync/admin transport or cryptographic verification failure.
     #[error(transparent)]
     Sync(#[from] SyncError),
+}
+
+impl SeedError {
+    /// Returns `true` when this error stems from exhausted local disk space or
+    /// browser storage quota.
+    #[must_use]
+    pub fn is_storage_full(&self) -> bool {
+        matches!(self, Self::Repo(e) if e.is_storage_full())
+            || matches!(self, Self::Blob(e) if e.is_storage_full())
+            || matches!(self, Self::Sync(e) if e.is_storage_full())
+    }
 }

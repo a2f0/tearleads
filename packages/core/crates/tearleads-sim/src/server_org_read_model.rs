@@ -427,10 +427,18 @@ impl SimOrgReadModel {
                         organization_id: &self.organization_id,
                     },
                 )
-                .map_err(|e| tearleads_client::repos::RepoError::Conflict(e.to_string()))
+                .map_err(|e| {
+                    if e.is_storage_full() {
+                        tearleads_client::repos::RepoError::Storage(
+                            tearleads_client::ports::PortError::StorageFull(e.to_string()),
+                        )
+                    } else {
+                        tearleads_client::repos::RepoError::Conflict(e.to_string())
+                    }
+                })
             });
-            if let Err(err @ tearleads_client::repos::RepoError::SavepointRollbackFailed { .. }) =
-                sp
+            if let Err(err) = sp
+                && err.aborts_outer_transaction()
             {
                 return Err(err.into());
             }

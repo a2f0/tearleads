@@ -4,7 +4,6 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -235,8 +234,9 @@ pub(crate) fn classify_retry_failure(
         // mid-flight tape aborts are retryable.
         let code = result.get("errorCode").and_then(Value::as_str);
         let msg = result.get("error").and_then(Value::as_str).unwrap_or("");
-        if code == Some("storage_busy")
+        if matches!(code, Some("storage_busy" | "storage_full"))
             || msg.starts_with("storage busy:")
+            || msg.starts_with("storage full:")
             || (retry_preparation_pending
                 && matches!(code, Some("preparation_exhausted" | "recipient_behind")))
         {
@@ -292,7 +292,7 @@ impl WasmSyncRuntime {
                 self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
                 return;
             }
-            Err(RepoError::Storage(PortError::Busy(_))) => {
+            Err(err) if crate::cmd_errors::is_deferrable_repo_err(&err) => {
                 self.enrollment_retry.apply(EnrollmentRetryEvent::Failed {
                     failure: RenewalFailure::Temporary,
                     now_ms,

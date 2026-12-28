@@ -152,7 +152,7 @@ impl BlobStorePort for DiskBlobStore {
         let meta = match fs::symlink_metadata(&path) {
             Ok(m) => m,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(BlobError::Io(err.to_string())),
+            Err(err) => return Err(BlobError::from(err)),
         };
         if meta.file_type().is_symlink() || !meta.is_file() {
             return Err(BlobError::Io(format!(
@@ -160,7 +160,7 @@ impl BlobStorePort for DiskBlobStore {
                 path.display()
             )));
         }
-        fs::remove_file(&path).map_err(|e| BlobError::Io(e.to_string()))?;
+        fs::remove_file(&path).map_err(BlobError::from)?;
         sync_directory_best_effort(&self.directory);
         Ok(())
     }
@@ -202,8 +202,7 @@ impl BlobStorePort for DiskBlobStore {
         ));
 
         let write_result = (|| -> Result<(), BlobError> {
-            let mut file =
-                create_private_new_file(&temp_path).map_err(|e| BlobError::Io(e.to_string()))?;
+            let mut file = create_private_new_file(&temp_path).map_err(BlobError::from)?;
             let total = source.byte_length();
             if total == 0 {
                 let _ = source.read_range(0, 0)?;
@@ -219,15 +218,14 @@ impl BlobStorePort for DiskBlobStore {
                             "blob byte source returned fewer bytes than requested".to_owned(),
                         ));
                     }
-                    file.write_all(&chunk)
-                        .map_err(|e| BlobError::Io(e.to_string()))?;
+                    file.write_all(&chunk).map_err(BlobError::from)?;
                     offset = offset.saturating_add(u64::try_from(chunk_len).unwrap_or(0));
                 }
             }
-            file.sync_all().map_err(|e| BlobError::Io(e.to_string()))?;
+            file.sync_all().map_err(BlobError::from)?;
             drop(file);
             self.assert_writable()?;
-            fs::rename(&temp_path, &dest).map_err(|e| BlobError::Io(e.to_string()))?;
+            fs::rename(&temp_path, &dest).map_err(BlobError::from)?;
             Ok(())
         })();
 

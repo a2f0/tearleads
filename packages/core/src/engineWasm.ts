@@ -273,6 +273,7 @@ export type {
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,
 } from "./engineWasmCodec";
+export { isStorageFullError } from "./engineWasmCodec";
 export type { EngineWasmSqlResultSink } from "./engineWasmSqlResult";
 export type {
   EngineWasmHostEvent,

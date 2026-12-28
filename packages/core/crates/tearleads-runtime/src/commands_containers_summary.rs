@@ -81,7 +81,7 @@ fn read_container_primary_document_id<S: StoragePort + ?Sized>(
     ) {
         Ok(rec) => rec,
         Err(SyncError::Repo(RepoError::Storage(err))) => {
-            return Err(("repo_error", err.to_string()));
+            return Err(crate::cmd_errors::repo_err(err));
         }
         Err(_) => return Ok(None),
     };

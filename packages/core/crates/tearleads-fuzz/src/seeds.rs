@@ -197,6 +197,11 @@ fn verify_phase4_codec_and_native_seed_variants() {
     assert!(
         sql_blob_seeds
             .iter()
+            .any(|s| matches!(decode_sql_response(s), Err(PortError::StorageFull(_))))
+    );
+    assert!(
+        sql_blob_seeds
+            .iter()
             .any(|s| matches!(decode_blob_read_response(s), Ok(Some(_))))
     );
     assert!(
@@ -209,6 +214,10 @@ fn verify_phase4_codec_and_native_seed_variants() {
             .iter()
             .any(|s| decode_blob_ack_response(s).is_ok())
     );
+    assert!(sql_blob_seeds.iter().any(|s| matches!(
+        decode_blob_ack_response(s),
+        Err(tearleads_engine::blobs::BlobError::StorageFull(_))
+    )));
     assert!(sql_blob_seeds.iter().any(|s| decode_sql_request(s).is_ok()));
     assert!(
         sql_blob_seeds

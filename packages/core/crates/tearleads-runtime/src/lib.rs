@@ -449,6 +449,8 @@ mod tests_sessions_sync;
 #[cfg(test)]
 mod tests_slices;
 #[cfg(test)]
+mod tests_storage_full;
+#[cfg(test)]
 mod tests_sync;
 #[cfg(test)]
 mod tests_sync_credentials_device;

@@ -229,6 +229,8 @@ mod projector_parity_tests;
 #[cfg(test)]
 mod redaction_tests;
 #[cfg(test)]
+mod storage_full_tests;
+#[cfg(test)]
 mod sync_attachments_hydrate_detach_tests;
 #[cfg(test)]
 mod sync_attachments_kat_tests;

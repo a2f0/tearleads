@@ -9,7 +9,6 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, save_current_principal_policy_bundle,
 };
-use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
@@ -478,7 +477,7 @@ pub fn persist_founding_principal_policies<S: StoragePort + ?Sized>(
             "currentMemberEnvelopes": &p.member_envelopes_json,
         };
         let payload_ct = p.payload_json.get("ciphertext").and_then(Value::as_str);
-        let sp = run_in_savepoint(tx, "persist_reg_policy_idx", |sp| {
+        crate::sync::error::run_best_effort_savepoint(tx, "persist_reg_policy_idx", |sp| {
             let idx = PersistPolicyHistoryIndexInput {
                 organization_id: org_id,
                 principal_type: &p.principal_type,
@@ -489,11 +488,7 @@ pub fn persist_founding_principal_policies<S: StoragePort + ?Sized>(
                 force_full_rewrite: false,
             };
             persist_verified_policy_history_index(sp, &idx)
-                .map_err(|e| tearleads_client::repos::RepoError::Conflict(e.to_string()))
-        });
-        if let Err(err @ tearleads_client::repos::RepoError::SavepointRollbackFailed { .. }) = sp {
-            return Err(err.into());
-        }
+        })?;
     }
     Ok(())
 }

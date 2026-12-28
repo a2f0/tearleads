@@ -297,6 +297,7 @@ const fn is_fatal_check_error(err: &SyncError) -> bool {
             SyncError::Port(
                 PortError::Unavailable(_)
                     | PortError::Busy(_)
+                    | PortError::StorageFull(_)
                     | PortError::Io(_)
                     | PortError::InvalidInput(_)
                     | PortError::CryptoFailed(_)

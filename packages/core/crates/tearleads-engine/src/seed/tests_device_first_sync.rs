@@ -22,13 +22,14 @@ use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_containe
 
 use super::SeedError;
 use super::deterministic::{
-    derive_organization_trash_system_slot, derive_stable_document_id, seed_digest_bytes,
-    seed_digest_str, seed_folder_id, seed_local_id,
+    derive_organization_trash_system_slot, derive_stable_document_id, seed_folder_id, seed_local_id,
 };
 use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity_local};
 use super::spec::{MemoryAssetSource, load_continuity_assets};
 use super::tests_v9::build_v9_showcase_source;
-use super::tests_v9_hydration_guards::{seed_input, seed_remote_doc, verify_input};
+use super::tests_v9_helpers::{
+    V9LocalHarness, build_v10_memory_source, seed_v9_remote_doc, v9_local_input, v9_verify_input,
+};
 use super::verify::verify_seed_local;
 
 fn seed_offline_container(
@@ -82,22 +83,10 @@ fn minimal_file_with_attachment_source() -> MemoryAssetSource {
         ]
     })
     .to_string();
-    let pdf = b"%PDF-1.7-VEHICLE-TITLE-BYTES".to_vec();
-    let expectations = r#"{"schemaVersion":10}"#.to_owned();
-    let manifest = json!({
-        "files": [
-            { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": seed_digest_str(&seed_json) },
-            { "path": "tearleads/expectations.json", "bytes": expectations.len(), "sha256": seed_digest_str(&expectations) },
-            { "path": "tearleads/title.pdf", "bytes": pdf.len(), "sha256": seed_digest_bytes(&pdf) }
-        ]
-    })
-    .to_string();
-    let mut src = MemoryAssetSource::new();
-    src.insert("manifest.json", manifest.into_bytes());
-    src.insert("tearleads/seed.json", seed_json.into_bytes());
-    src.insert("tearleads/expectations.json", expectations.into_bytes());
-    src.insert("tearleads/title.pdf", pdf);
-    src
+    build_v10_memory_source(
+        seed_json,
+        &[("title.pdf", b"%PDF-1.7-VEHICLE-TITLE-BYTES".to_vec())],
+    )
 }
 
 fn make_input<'a>(
@@ -105,9 +94,10 @@ fn make_input<'a>(
     sync_mode: LocalSeedSyncMode,
     runtime_peer_seed: &'a str,
 ) -> SeedContinuityLocalInput<'a> {
-    let mut input = seed_input(key, None, runtime_peer_seed);
-    input.sync_mode = sync_mode;
-    input
+    SeedContinuityLocalInput {
+        sync_mode,
+        ..v9_local_input(key, runtime_peer_seed)
+    }
 }
 
 #[test]
@@ -198,7 +188,7 @@ fn offline_only_mode_is_rejected_on_synced_workspace_and_allowed_on_offline_work
         &mut offline_db,
         &mut blobs,
         &mut src,
-        &verify_input(&key, None),
+        &v9_verify_input(&key),
     )
     .unwrap();
     assert_eq!(verified.documents_verified, 3);
@@ -259,31 +249,19 @@ fn assert_device_first_doc_and_placement_state(
 
 #[test]
 fn device_first_sync_queues_container_creates_unsynced_docs_pending_attachments_and_placements() {
-    let dir = TempTestDir::new("seed-device-first");
-    let mut db = open_chacha_db(&dir, "device-first.db", 104);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
-    let key = [62_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
+    let (mut h, key) = V9LocalHarness::root_only("seed-device-first", "device-first.db", 104, 62);
 
     let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
-    seed_offline_container(&mut db, &family_id, "org-1", Some("root-1"), "Family");
+    seed_offline_container(&mut h.db, &family_id, "org-1", Some("root-1"), "Family");
 
     let mut src = build_v9_showcase_source();
-    let report = seed_continuity_local(
-        &mut db,
-        &mut blobs,
-        &clock,
-        &mut src,
-        &make_input(&key, LocalSeedSyncMode::DeviceFirstSync, "dev-seed-1"),
-    )
-    .unwrap();
+    let report = h.seed(&mut src, &v9_local_input(&key, "dev-seed-1"));
     assert_eq!(report.folders_existing, 1);
     assert_eq!(report.folders_created, 1);
 
     let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
     let trash_slot = derive_organization_trash_system_slot("org-1");
-    let trash_id = list_all_containers(&mut db)
+    let trash_id = list_all_containers(&mut h.db)
         .unwrap()
         .into_iter()
         .find(|c| c.system_slot.as_deref() == Some(trash_slot.as_str()))
@@ -295,7 +273,7 @@ fn device_first_sync_queues_container_creates_unsynced_docs_pending_attachments_
         report.contacts_container_id.as_str(),
         trash_id.as_str(),
     ] {
-        let intent = get_local_intent(&mut db, LocalIntentLane::ContainerCreate, cid)
+        let intent = get_local_intent(&mut h.db, LocalIntentLane::ContainerCreate, cid)
             .unwrap()
             .unwrap_or_else(|| panic!("missing container.create intent for {cid}"));
         assert_eq!(
@@ -307,38 +285,30 @@ fn device_first_sync_queues_container_creates_unsynced_docs_pending_attachments_
 
     let loaded = load_continuity_assets(&mut src).unwrap();
     assert_device_first_doc_and_placement_state(
-        &mut db,
+        &mut h.db,
         &key,
         &loaded.dataset_sha256,
         &report.contacts_container_id,
         &mom_id,
     );
 
-    let verified =
-        verify_seed_local(&mut db, &mut blobs, &mut src, &verify_input(&key, None)).unwrap();
+    let verified = h.verify(&mut src, &v9_verify_input(&key));
     assert_eq!(verified.documents_verified, 9);
     assert_eq!(verified.folders_verified, 2);
 }
 
 #[test]
 fn second_device_uuid_keyed_docs_are_skipped_without_duplicates() {
-    let dir = TempTestDir::new("seed-second-device-skip");
-    let mut db = open_chacha_db(&dir, "second-dev.db", 105);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
-    let key = [63_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
+    let (mut h, key) = V9LocalHarness::new("seed-second-device-skip", "second-dev.db", 105, 63);
 
     let mut src = minimal_file_with_attachment_source();
     let loaded = load_continuity_assets(&mut src).unwrap();
     let rosa_seed_local =
         seed_local_id(&key, "root-1", &loaded.dataset_sha256, "contact/0").unwrap();
     let rosa_server_id = derive_stable_document_id(&rosa_seed_local);
-    let contacts_id =
-        super::deterministic::seed_system_container_id(&key, "root-1", "contacts").unwrap();
-    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
-    seed_remote_doc(
-        &mut db,
+    let contacts_id = h.contacts_id.clone();
+    seed_v9_remote_doc(
+        &mut h.db,
         "contact",
         &rosa_server_id,
         &rosa_server_id,
@@ -347,24 +317,17 @@ fn second_device_uuid_keyed_docs_are_skipped_without_duplicates() {
         &[("firstName", "Rosa"), ("lastName", "Diaz")],
     );
 
-    let report = seed_continuity_local(
-        &mut db,
-        &mut blobs,
-        &clock,
-        &mut src,
-        &make_input(&key, LocalSeedSyncMode::DeviceFirstSync, "dev-seed-2"),
-    )
-    .unwrap();
+    let report = h.seed(&mut src, &v9_local_input(&key, "dev-seed-2"));
     assert_eq!(report.documents_skipped_existing, 1);
     assert_eq!(report.documents_created, 2);
     assert!(
-        get_document(&mut db, "documents", &rosa_seed_local)
+        get_document(&mut h.db, "documents", &rosa_seed_local)
             .unwrap()
             .is_none(),
         "second-device UUID-keyed doc must not be duplicated under deterministic seed local_id"
     );
     let garage_id = seed_folder_id(&key, "root-1", "Garage").unwrap();
-    assert!(get_container(&mut db, &garage_id).unwrap().is_some());
-    let rosa_links = list_document_container_links(&mut db, &rosa_server_id).unwrap();
+    assert!(get_container(&mut h.db, &garage_id).unwrap().is_some());
+    let rosa_links = list_document_container_links(&mut h.db, &rosa_server_id).unwrap();
     assert!(rosa_links.contains(&garage_id));
 }

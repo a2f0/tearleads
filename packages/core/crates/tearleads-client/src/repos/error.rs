@@ -118,6 +118,27 @@ impl From<SchemaError> for RepoError {
 }
 
 impl RepoError {
+    /// Returns `true` when this error stems from exhausted local disk space or
+    /// browser storage quota.
+    #[must_use]
+    pub const fn is_storage_full(&self) -> bool {
+        match self {
+            Self::Storage(err) => err.is_storage_full(),
+            Self::Schema(err) => err.is_storage_full(),
+            Self::SavepointRollbackFailed(err) => err.rollback.is_storage_full(),
+            _ => false,
+        }
+    }
+
+    /// Returns `true` when this error means the enclosing SQLite transaction
+    /// may have been aborted or corrupted (`SavepointRollbackFailed` or
+    /// `StorageFull`), so best-effort nested savepoint callers must propagate
+    /// the error instead of continuing.
+    #[must_use]
+    pub const fn aborts_outer_transaction(&self) -> bool {
+        matches!(self, Self::SavepointRollbackFailed(_)) || self.is_storage_full()
+    }
+
     /// Constructs [`RepoError::InvalidInput`] out-of-line to avoid inlining
     /// `String::from` at every validation call site in release WASM builds.
     #[inline(never)]

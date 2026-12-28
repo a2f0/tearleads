@@ -155,6 +155,21 @@ fn open_seed_blob_store<'h, H: EngineHostCallbacks>(
         .open_store(host)
 }
 
+fn resolve_seed_owner_self_contact(state: &WasmEngineState) -> (Option<String>, Option<String>) {
+    state
+        .open_root_identity
+        .as_ref()
+        .map_or((None, None), |id| {
+            (
+                Some(format!(
+                    "{SELF_CONTACT_LOCAL_ID_PREFIX}{}",
+                    id.signing_fingerprint()
+                )),
+                Some(encode_canonical_base64(&id.keys().recovery_public_key)),
+            )
+        })
+}
+
 #[inline(never)]
 pub(crate) fn seed_local_continuity_core<H: EngineHostCallbacks>(
     host: &H,
@@ -175,19 +190,7 @@ pub(crate) fn seed_local_continuity_core<H: EngineHostCallbacks>(
         common.writer_user_id,
     )?;
     let clock = FixedClock(host.now_ms());
-    let (owner_self_local_id, owner_enc_pub_b64) =
-        state
-            .open_root_identity
-            .as_ref()
-            .map_or((None, None), |id| {
-                (
-                    Some(format!(
-                        "{SELF_CONTACT_LOCAL_ID_PREFIX}{}",
-                        id.signing_fingerprint()
-                    )),
-                    Some(encode_canonical_base64(&id.keys().recovery_public_key)),
-                )
-            });
+    let (owner_self_local_id, owner_enc_pub_b64) = resolve_seed_owner_self_contact(state);
     let mut peer_seed_bytes = [0_u8; 16];
     HostRng::new(host)
         .fill_bytes(&mut peer_seed_bytes)
@@ -212,7 +215,7 @@ pub(crate) fn seed_local_continuity_core<H: EngineHostCallbacks>(
             sync_mode: LocalSeedSyncMode::DeviceFirstSync,
         },
     )
-    .map_err(|e| ("seed_error", e.to_string()))?;
+    .map_err(|e| crate::cmd_errors::tagged_err("seed_error", e))?;
     state.primary_doc_cache.clear();
     if let Some(rt) = state.sync.as_mut() {
         let mut storage = HostStoragePort::new(host);
@@ -247,7 +250,7 @@ pub(crate) fn seed_local_sync_refusals_core<H: EngineHostCallbacks>(
             include_local_sync_notice,
         },
     )
-    .map_err(|e| ("seed_error", e.to_string()))?;
+    .map_err(|e| crate::cmd_errors::tagged_err("seed_error", e))?;
     state.primary_doc_cache.clear();
     Ok(res)
 }
@@ -269,19 +272,7 @@ pub(crate) fn seed_verify_local_core<H: EngineHostCallbacks>(
         common.identity_trust_domain,
         common.writer_user_id,
     )?;
-    let (owner_self_local_id, owner_enc_pub_b64) =
-        state
-            .open_root_identity
-            .as_ref()
-            .map_or((None, None), |id| {
-                (
-                    Some(format!(
-                        "{SELF_CONTACT_LOCAL_ID_PREFIX}{}",
-                        id.signing_fingerprint()
-                    )),
-                    Some(encode_canonical_base64(&id.keys().recovery_public_key)),
-                )
-            });
+    let (owner_self_local_id, owner_enc_pub_b64) = resolve_seed_owner_self_contact(state);
     verify_seed_local(
         &mut storage,
         &mut blob_store,
@@ -297,5 +288,5 @@ pub(crate) fn seed_verify_local_core<H: EngineHostCallbacks>(
             owner_encapsulation_public_key_b64: owner_enc_pub_b64.as_deref(),
         },
     )
-    .map_err(|e| ("seed_verification_failed", e.to_string()))
+    .map_err(|e| crate::cmd_errors::tagged_err("seed_verification_failed", e))
 }

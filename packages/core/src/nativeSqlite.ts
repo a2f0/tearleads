@@ -39,6 +39,7 @@ export type NativeSqliteErrorKind =
   | "temp_file"
   | "lock_lost"
   | "busy"
+  | "storage_full"
   | "invalid"
   | "sqlite"
   | "panic";
@@ -50,6 +51,7 @@ function normalizeErrorKind(kind: string): NativeSqliteErrorKind {
     case "temp_file":
     case "lock_lost":
     case "busy":
+    case "storage_full":
     case "invalid":
     case "sqlite":
     case "panic":
@@ -136,7 +138,12 @@ export class NativeSqliteError extends Error {
     this.name = "NativeSqliteError";
     this.kind = kind;
     this.sqliteMessage = sqliteMessage;
-    this.code = kind === "eloop" ? "ELOOP" : undefined;
+    this.code =
+      kind === "eloop"
+        ? "ELOOP"
+        : kind === "storage_full"
+          ? "SQLITE_FULL"
+          : undefined;
   }
 }
 

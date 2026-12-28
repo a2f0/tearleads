@@ -142,7 +142,7 @@ describe("host frame writer and reader", () => {
     expect(() => new FrameReader(new Uint8Array(0))).toThrow(
       "frame is truncated",
     );
-    for (const version of [0, 2, 255]) {
+    for (const version of [0, 1, 3, 255]) {
       expect(() => new FrameReader(Uint8Array.of(version, 0))).toThrow(
         "unsupported frame version",
       );
@@ -306,7 +306,7 @@ describe("host frame ops", () => {
       (writer) => writer.u32(7),
       () => arena.subarray(8, 24),
     );
-    expect([...frame]).toEqual([1, 7, 0, 0, 0]);
+    expect([...frame]).toEqual([HOST_FRAME_VERSION, 7, 0, 0, 0]);
     expect(() =>
       FrameWriter.build(
         16,

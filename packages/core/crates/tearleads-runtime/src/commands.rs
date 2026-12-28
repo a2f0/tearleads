@@ -380,7 +380,7 @@ pub(crate) fn migrate_schema_core<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let now_ms = i64::try_from(host.now_ms()).unwrap_or(i64::MAX);
     ensure_full_database_schema(&mut storage, now_ms)
-        .map_err(|err| ("schema_error", err.to_string()))?;
+        .map_err(|err| crate::cmd_errors::tagged_err("schema_error", err))?;
     run_local_repairs(&mut storage, now_ms);
     state.backup_sessions.sweep_orphaned_chunks(host);
     Ok(())

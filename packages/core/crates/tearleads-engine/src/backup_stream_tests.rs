@@ -343,6 +343,49 @@ fn streaming_ts_parity_pass2_tamper_and_multi_chunk_staged_rollback() {
     let orig_src = PatternBlobSource::new(orig_len, 0x11);
     blobs.write_byte_source("att/existing", &orig_src).unwrap();
 
+    let archive = build_rollback_test_archive();
+
+    let mut failing = FailOnCreateTable { inner: &mut conn };
+    let err = run_rollback_restore(&mut failing, &mut blobs, &archive);
+    assert!(matches!(err, EngineBackupError::Port(_)));
+
+    // Original multi-chunk blob is intact, new blob is gone, zero undo staging keys leaked!
+    assert_eq!(blobs.inner().len(), 1);
+    assert!(blobs.open_byte_source("att/brand-new").unwrap().is_none());
+    let restored_orig = blobs.open_byte_source("att/existing").unwrap().unwrap();
+    assert_eq!(restored_orig.byte_length(), orig_len);
+    assert_eq!(
+        restored_orig
+            .read_range(u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE - 64).unwrap(), 128)
+            .unwrap(),
+        orig_src
+            .read_range(u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE - 64).unwrap(), 128)
+            .unwrap()
+    );
+}
+
+fn run_rollback_restore<S: StoragePort + ?Sized, B: BlobStorePort + ?Sized>(
+    storage: &mut S,
+    blobs: &mut B,
+    archive: &[u8],
+) -> EngineBackupError {
+    restore_local_backup_from_source(
+        storage,
+        blobs,
+        &PureRustBulkCrypto,
+        &mut TestRng(31),
+        &FixedClock(1_781_518_830_000),
+        &SliceBlobSource(archive),
+        &RestoreLocalBackupOptions {
+            password: None,
+            trust_domain: None,
+            now_iso: "2026-06-15T10:00:00.000Z",
+        },
+    )
+    .unwrap_err()
+}
+
+fn build_rollback_test_archive() -> Vec<u8> {
     let table = BackupTable {
         name: "demo_rollback".to_owned(),
         sql: r#"CREATE TABLE "demo_rollback" ("id" TEXT PRIMARY KEY NOT NULL)"#.to_owned(),
@@ -375,35 +418,29 @@ fn streaming_ts_parity_pass2_tamper_and_multi_chunk_staged_rollback() {
         None,
     )
     .unwrap();
+    archive
+}
 
-    let mut failing = FailOnCreateTable { inner: &mut conn };
-    let err = restore_local_backup_from_source(
-        &mut failing,
-        &mut blobs,
-        &PureRustBulkCrypto,
-        &mut TestRng(31),
-        &FixedClock(1_781_518_830_000),
-        &SliceBlobSource(&archive),
-        &RestoreLocalBackupOptions {
-            password: None,
-            trust_domain: None,
-            now_iso: "2026-06-15T10:00:00.000Z",
-        },
-    )
-    .unwrap_err();
-    assert!(matches!(err, EngineBackupError::Port(_)));
-
-    // Original multi-chunk blob is intact, new blob is gone, zero undo staging keys leaked!
-    assert_eq!(blobs.inner().len(), 1);
-    assert!(blobs.open_byte_source("att/brand-new").unwrap().is_none());
-    let restored_orig = blobs.open_byte_source("att/existing").unwrap().unwrap();
-    assert_eq!(restored_orig.byte_length(), orig_len);
-    assert_eq!(
-        restored_orig
-            .read_range(u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE - 64).unwrap(), 128)
-            .unwrap(),
-        orig_src
-            .read_range(u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE - 64).unwrap(), 128)
-            .unwrap()
+#[test]
+fn streaming_restore_preserves_storage_full_when_blob_rollback_also_fails() {
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    let mut inner = MemoryBlobStore::new();
+    inner.write_blob("att/existing", b"prior-bytes").unwrap();
+    // Allow 2 writes: (1) staging undo copy of att/existing, (2) overwriting att/existing.
+    // Write 3 (att/brand-new) and rollback's restore of att/existing both hit StorageFull.
+    let mut blobs = crate::test_support::StorageFullBlobStore {
+        inner,
+        remaining_writes: 2,
+    };
+    let archive = build_rollback_test_archive();
+    let err = run_rollback_restore(&mut conn, &mut blobs, &archive);
+    assert!(err.is_storage_full(), "expected storage_full, got {err:?}");
+    assert!(matches!(
+        err,
+        EngineBackupError::Blob(BlobError::StorageFull(_))
+    ));
+    assert!(
+        err.to_string().contains("blob rollback also failed"),
+        "missing rollback detail: {err}"
     );
 }

@@ -213,7 +213,7 @@ pub(crate) fn cmd_measure_org_device_data_usage<H: EngineHostCallbacks>(
     let organization_id = req_str(params, "organizationId")?;
     let mut storage = HostStoragePort::new(host);
     let usage = measure_organization_device_data_usage(&mut storage, organization_id)
-        .map_err(|e| ("org_error", e.to_string()))?;
+        .map_err(|e| crate::cmd_errors::tagged_err("org_error", e))?;
     let breakdown: Vec<Value> = usage
         .documents
         .breakdown
@@ -251,7 +251,7 @@ pub(crate) fn cmd_get_policy_journal_status<H: EngineHostCallbacks>(
     let signing_public_key = req_b64_bytes(params, "signingPublicKeyBase64")?;
     let mut storage = HostStoragePort::new(host);
     let res = read_journaled_principal_mutation(&mut storage, &scope, &signing_public_key)
-        .map_err(|e| ("policy_journal_error", e.to_string()))?;
+        .map_err(|e| crate::cmd_errors::tagged_err("policy_journal_error", e))?;
     Ok(match res {
         JournalReadResult::Empty => json!({ "status": "empty" }),
         JournalReadResult::Pending(mutation) => json!({
@@ -291,7 +291,7 @@ pub(crate) fn cmd_abandon_policy_journal<H: EngineHostCallbacks>(
         &expected,
         ack,
     )
-    .map_err(|e| ("policy_journal_error", e.to_string()))?;
+    .map_err(|e| crate::cmd_errors::tagged_err("policy_journal_error", e))?;
     Ok(json!({ "abandoned": abandoned }))
 }
 
@@ -312,7 +312,7 @@ pub(crate) fn cmd_discard_unreadable_policy_journal<H: EngineHostCallbacks>(
         record_id,
         ack,
     )
-    .map_err(|e| ("policy_journal_error", e.to_string()))?;
+    .map_err(|e| crate::cmd_errors::tagged_err("policy_journal_error", e))?;
     Ok(json!({ "discarded": discarded }))
 }
 

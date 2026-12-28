@@ -4,11 +4,69 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::ports::HttpResponse;
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
+use tearleads_core::canonical::StringSet;
 
-use crate::blobs::BlobStorePort;
+use crate::blobs::{BlobStorePort, MemoryBlobStore};
+use crate::test_support::StorageFullBlobStore;
 
-use super::{NEWER, NEWER_BLOB, SHARED, SHARED_BLOB, World, local_key, sec_json_resp};
+use super::{
+    HeldProjectionCitations, HydrateAttachmentsStep, NEWER, NEWER_BLOB, SEC_ENV, SHARED,
+    SHARED_BLOB, SyncStepProgress, World, local_key, sec_deps, sec_json_resp,
+};
+
+impl World {
+    pub(super) fn try_download_pass_with(
+        &mut self,
+        name: &str,
+        served: &[HttpResponse],
+        blobs_override: Option<&mut dyn BlobStorePort>,
+    ) -> (Vec<String>, Result<(), super::super::SyncError>) {
+        let mut step = HydrateAttachmentsStep::new(
+            format!("loc-{name}"),
+            format!("doc-{name}"),
+            self.projection(name),
+            self.download_limits,
+        );
+        let mut held = HeldProjectionCitations::default();
+        let blobs: &mut dyn BlobStorePort = blobs_override.unwrap_or(&mut self.blobs);
+        let mut deps = sec_deps(
+            &mut self.exec,
+            &mut self.db,
+            Some(blobs),
+            &mut self.rng,
+            &mut held,
+        );
+        let (mut warmed, mut incoming, mut asked) = (StringSet::new(), None, Vec::new());
+        loop {
+            match step.step(&mut deps, incoming.take(), &mut warmed) {
+                Err(err) => return (asked, Err(err)),
+                Ok(SyncStepProgress::Done(())) => return (asked, Ok(())),
+                Ok(SyncStepProgress::NeedHttp(req)) => {
+                    let answer = served
+                        .get(asked.len())
+                        .unwrap_or_else(|| panic!("unexpected request: {}", req.url));
+                    asked.push(req.url.trim_start_matches(SEC_ENV.api_origin).to_owned());
+                    incoming = Some(Ok(answer.clone()));
+                }
+            }
+        }
+    }
+}
+
+fn assert_rehydrates_shared(world: &mut World, served: &[HttpResponse]) {
+    assert_eq!(world.download_pass("a", served).len(), 3);
+    let rows = list_attachment_blob_projections(&mut world.db, "loc-a").unwrap();
+    assert_eq!(
+        world
+            .blobs
+            .read_blob(&rows[0].storage_key)
+            .unwrap()
+            .as_deref(),
+        Some(SHARED)
+    );
+}
 
 #[test]
 fn a_settled_attachment_whose_file_is_gone_is_fetched_again() {
@@ -144,14 +202,26 @@ fn a_lost_file_is_asked_for_again_after_a_server_failure() {
     let (_, result) = world.try_download_pass("a", &failing);
     assert!(result.unwrap_err().is_transient_failure());
 
-    assert_eq!(world.download_pass("a", &served).len(), 3);
-    let rows = list_attachment_blob_projections(&mut world.db, "loc-a").unwrap();
-    assert_eq!(
-        world
-            .blobs
-            .read_blob(&rows[0].storage_key)
-            .unwrap()
-            .as_deref(),
-        Some(SHARED)
-    );
+    assert_rehydrates_shared(&mut world, &served);
+}
+
+#[test]
+fn a_lost_file_is_asked_for_again_after_storage_full() {
+    let mut world = World::new(0x38);
+    world.note("a", SHARED);
+    world.row("a", SHARED, Some(SHARED_BLOB), &local_key(SHARED));
+    let served = world.served("a", SHARED_BLOB, SHARED);
+
+    // Fail blob persistence with StorageFull after the bytes finish downloading.
+    let mut full_blobs = StorageFullBlobStore {
+        inner: MemoryBlobStore::new(),
+        remaining_writes: 0,
+    };
+    let (asked, result) = world.try_download_pass_with("a", &served, Some(&mut full_blobs));
+    assert_eq!(asked.len(), 3);
+    let err = result.unwrap_err();
+    assert!(err.is_storage_full(), "expected StorageFull, got {err:?}");
+
+    // Once space is available again, the same session must still fetch and persist the file.
+    assert_rehydrates_shared(&mut world, &served);
 }

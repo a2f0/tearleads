@@ -387,13 +387,20 @@ where
             ctx,
         )
         .map_err(|err| {
-            let undone = RepoError::InvalidInput(err.to_string());
+            let undone = if err.is_storage_full() {
+                RepoError::Storage(tearleads_client::ports::PortError::StorageFull(
+                    err.to_string(),
+                ))
+            } else {
+                RepoError::InvalidInput(err.to_string())
+            };
             failure = Some(err);
             undone
         })
     });
     match (recited, failure) {
         (Err(RepoError::InvalidInput(_)), Some(err)) if err.is_step_http_yield() => Err(err),
+        (Err(RepoError::Storage(err)), Some(captured)) if err.is_storage_full() => Err(captured),
         (Err(RepoError::InvalidInput(_)), Some(err)) => {
             record_keying_security_incident(
                 storage,
@@ -408,5 +415,61 @@ where
             Ok(Vec::new())
         }
         (recited, _) => Ok(recited?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tearleads_core::canonical::StringMap;
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::sync::document_sync_wire::WriterKeyMap;
+    use crate::sync::mutations::author::ContainerMutationAuthor;
+    use crate::sync::mutations::wraps::CallerUnwrapKeys;
+    use crate::sync_transport_tests::ScriptedHttp;
+    use crate::test_support::{AutoAbortOnFullStorage, FixedClock, TestRng};
+
+    #[test]
+    fn recite_best_effort_preserves_storage_full_across_savepoint_auto_abort() {
+        let mut storage = AutoAbortOnFullStorage;
+        let mut http = ScriptedHttp::new(Vec::new());
+        let clock = FixedClock(1_775_044_800_000);
+        let mut client =
+            SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).expect("client");
+        let mut rng = TestRng(7);
+        let author = ContainerMutationAuthor {
+            organization_id: "org-1".to_owned(),
+            signer_user_id: "user-1".to_owned(),
+            signer_device_id: "dev-1".to_owned(),
+            signer_public_key: vec![0_u8; 32],
+            signer_secret_key: Zeroizing::new(vec![0_u8; 32]),
+        };
+        let caller_keys = CallerUnwrapKeys::default();
+        let user_targets = StringMap::new();
+        let group_policies = StringMap::new();
+        let signer_public_keys = WriterKeyMap::new();
+        let ctx = ContainerMutationContext {
+            author: &author,
+            caller_keys: &caller_keys,
+            user_targets: &user_targets,
+            user_chain_histories: None,
+            group_policies: &group_policies,
+            unread_groups: None,
+            signer_public_keys: &signer_public_keys,
+            signed_access_sink: None,
+            now_iso: "2026-04-01T00:00:00.000Z",
+        };
+
+        let err = recite_pinned_descendants_best_effort(
+            &mut storage,
+            &mut client,
+            &mut rng,
+            "org-1",
+            &["ctr-1".to_owned()],
+            &ctx,
+        )
+        .expect_err("StorageFull must propagate instead of being swallowed or masked");
+        assert!(err.is_storage_full(), "expected StorageFull, got {err:?}");
     }
 }

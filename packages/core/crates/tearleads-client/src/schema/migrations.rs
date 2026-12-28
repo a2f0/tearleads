@@ -58,6 +58,15 @@ pub enum SchemaError {
     UnknownMigrationVersion(u32),
 }
 
+impl SchemaError {
+    /// Returns `true` when this error stems from exhausted local disk space or
+    /// browser storage quota.
+    #[must_use]
+    pub const fn is_storage_full(&self) -> bool {
+        matches!(self, Self::Storage(err) if err.is_storage_full())
+    }
+}
+
 /// Snapshot of a database's ledger and user-table presence read from `sqlite_master`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalSchemaCatalogRead {

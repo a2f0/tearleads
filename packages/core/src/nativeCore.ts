@@ -49,13 +49,20 @@ function throwNativeCoreError(
 }
 
 export type NativeBulkCryptoErrorKind =
-  "invalid" | "crypto" | "busy" | "unavailable" | "io" | "panic";
+  | "invalid"
+  | "crypto"
+  | "busy"
+  | "storage_full"
+  | "unavailable"
+  | "io"
+  | "panic";
 
 function normalizeBulkCryptoErrorKind(kind: string): NativeBulkCryptoErrorKind {
   switch (kind) {
     case "invalid":
     case "crypto":
     case "busy":
+    case "storage_full":
     case "unavailable":
     case "io":
     case "panic":

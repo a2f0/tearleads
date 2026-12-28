@@ -281,7 +281,7 @@ pub(crate) fn record_security_incident_core<H: EngineHostCallbacks>(
     )
     .map_err(|e| match e {
         tearleads_client::repos::RepoError::InvalidInput(msg) => ("invalid_params", msg),
-        other => ("repo_error", other.to_string()),
+        other => crate::cmd_errors::repo_err(other),
     })
 }
 

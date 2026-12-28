@@ -65,3 +65,17 @@ pub enum EditingError {
         document_id: String,
     },
 }
+
+impl EditingError {
+    /// Returns `true` when this error stems from exhausted local disk space or
+    /// browser storage quota.
+    #[must_use]
+    pub fn is_storage_full(&self) -> bool {
+        match self {
+            Self::Repo(err) => err.is_storage_full(),
+            Self::Sync(err) => err.is_storage_full(),
+            Self::Port(err) => err.is_storage_full(),
+            _ => false,
+        }
+    }
+}

@@ -33,7 +33,7 @@ fn vectors(expect: &str) -> Vec<Value> {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(lines[0]["kind"], "meta");
-    assert_eq!(lines[0]["version"], 1);
+    assert_eq!(lines[0]["version"], 2);
     lines
         .into_iter()
         .filter(|line| line["expect"] == expect)
@@ -83,6 +83,7 @@ fn check_sql_response(vector: &Value, frame: &[u8]) {
             "unavailable" => PortError::Unavailable(message),
             "invalidInput" => PortError::InvalidInput(message),
             "cryptoFailed" => PortError::CryptoFailed(message),
+            "storageFull" => PortError::StorageFull(message),
             other => panic!("unknown status {other}"),
         };
         assert_eq!(encode_sql_error_response(&expected), frame);
@@ -161,6 +162,12 @@ fn check_blob_response(vector: &Value, frame: &[u8]) {
             assert_eq!(ack, Err(BlobError::Io(message.clone())));
             HostBlobReply::Failed(message)
         }
+        "storageFull" => {
+            let message = text(vector, "message");
+            assert_eq!(read, Err(BlobError::StorageFull(message.clone())));
+            assert_eq!(ack, Err(BlobError::StorageFull(message.clone())));
+            HostBlobReply::StorageFull(message)
+        }
         other => panic!("unknown reply {other}"),
     };
     assert_eq!(encode_blob_response(&reply), frame);
@@ -238,7 +245,7 @@ fn frames_derived_from_valid_vectors_are_rejected_as_malformed() {
     for (kind, frame) in &known {
         let mut derived: Vec<Vec<u8>> = (0..frame.len()).map(|len| frame[..len].to_vec()).collect();
         derived.push([frame.as_slice(), &[0]].concat());
-        for version in [0, 2, 255] {
+        for version in [0, 1, 3, 255] {
             let mut other = frame.clone();
             other[0] = version;
             derived.push(other);

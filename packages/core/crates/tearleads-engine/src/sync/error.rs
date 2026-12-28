@@ -17,6 +17,7 @@ use crate::crdt::EngineCrdtError;
 mod error_types;
 #[cfg(feature = "billing")]
 pub use error_types::PaymentRequiredError;
+pub(crate) use error_types::run_best_effort_savepoint;
 pub use error_types::{
     BlobExceedsHydrationLimitError, HttpStatusError, PreparationExhaustedError,
     SessionActorChangedError, TwoFactorRequiredError,
@@ -199,6 +200,20 @@ impl SyncError {
         matches!(self, Self::Port(PortError::Io(text)) if text == STEP_HTTP_YIELD_MARKER)
     }
 
+    /// Returns `true` when this error stems from exhausted local disk space or
+    /// browser storage quota.
+    #[must_use]
+    pub fn is_storage_full(&self) -> bool {
+        match self {
+            Self::Port(err) => err.is_storage_full(),
+            Self::Repo(err) => err.is_storage_full(),
+            Self::Blob(err) => err.is_storage_full(),
+            Self::FolderKeyNotRenewed { reason, .. } => reason.is_storage_full(),
+            Self::AmbiguousPreparationOutcome(inner) => inner.is_storage_full(),
+            _ => false,
+        }
+    }
+
     /// Returns `true` when sending best-effort follow-up requests (such as
     /// descendant re-citations for already-committed mutations) would be futile
     /// or unsafe because the transport, session, database, or server is
@@ -210,6 +225,7 @@ impl SyncError {
             return true;
         }
         self.is_step_http_yield()
+            || self.is_storage_full()
             || matches!(
                 self,
                 Self::Port(_)
@@ -264,6 +280,7 @@ impl SyncError {
             return false;
         }
         self.is_transient_failure()
+            || self.is_storage_full()
             || self.is_unreadable_answer()
             || matches!(
                 self,

@@ -167,3 +167,34 @@ fn a_session_that_expires_before_a_signer_key_is_no_false_history() {
         );
     }
 }
+
+#[test]
+fn persist_verified_organization_directories_propagates_storage_full_on_auto_abort() {
+    use crate::admin::persist_verified_organization_directories;
+    use crate::admin::policy_history_org::VerifiedOrganizationDirectoryPayload;
+    use crate::admin::policy_types::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
+    use crate::test_support::AutoAbortOnFullStorage;
+
+    let mut storage = AutoAbortOnFullStorage;
+    let verified = [VerifiedOrganizationDirectoryPayload {
+        reference: PrincipalHeadRef {
+            principal_type: "organization".to_owned(),
+            principal_id: "org-1".to_owned(),
+            version: 1,
+            key_epoch: 1,
+            state_hash: "a".repeat(64),
+            key_fingerprint: "c".repeat(64),
+        },
+        ciphertext: "ct".to_owned(),
+        ciphertext_hash: "b".repeat(64),
+        descriptor: OrganizationAuthorityDescriptor {
+            organization_id: "org-1".to_owned(),
+            admin_group_id: "grp-admin".to_owned(),
+            member_group_id: "grp-member".to_owned(),
+            group_heads: Vec::new(),
+        },
+    }];
+    let err = persist_verified_organization_directories(&mut storage, &verified)
+        .expect_err("SQLITE_FULL auto-abort must propagate instead of returning Ok(())");
+    assert!(err.is_storage_full(), "expected StorageFull, got {err:?}");
+}

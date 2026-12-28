@@ -23,6 +23,9 @@ use crate::commands_doc_mutations::parse_byte_length;
 
 #[inline(never)]
 pub(crate) fn map_editing_error(err: &EditingError) -> (&'static str, String) {
+    if err.is_storage_full() {
+        return ("storage_full", err.to_string());
+    }
     let code = match err {
         EditingError::DocumentNotFound(_) | EditingError::ContainerNotFound(_) => "not_found",
         EditingError::SessionNotOpen(_) => "session_not_open",
