@@ -65,16 +65,41 @@ function MemberChangeRow({
   );
 }
 
+function getMissingGroupDetailsLabel(
+  status: OrganizationPolicyGroupChange["groupDetailsStatus"],
+  canHydrate: boolean,
+  isComplete: boolean,
+): string {
+  if (status !== "pending") {
+    return POLICY_HISTORY_LABELS.groupDetailsGone;
+  }
+  if (!canHydrate) {
+    return POLICY_HISTORY_LABELS.groupDetailsOffline;
+  }
+  return isComplete
+    ? POLICY_HISTORY_LABELS.groupDetailsUnavailable
+    : POLICY_HISTORY_LABELS.groupDetailsLoading;
+}
+
 function GroupChangeSection({
+  canHydrate,
   change,
+  isComplete,
   names,
 }: {
+  canHydrate: boolean;
   change: OrganizationPolicyGroupChange;
+  isComplete: boolean;
   names: PolicyHistoryNames;
 }) {
   const members = change.changes ?? [];
   const grants = change.grantChanges ?? [];
   const rotated = isPolicyKeyRotated(change);
+  const missingDetailsLabel = getMissingGroupDetailsLabel(
+    change.groupDetailsStatus,
+    canHydrate,
+    isComplete,
+  );
 
   return (
     <MiniAppInfoSection
@@ -85,11 +110,7 @@ function GroupChangeSection({
       title={change.groupId}
     >
       {change.changes === null ? (
-        <MiniAppStatus>
-          {change.groupDetailsStatus === "pending"
-            ? POLICY_HISTORY_LABELS.groupDetailsLoading
-            : POLICY_HISTORY_LABELS.groupDetailsGone}
-        </MiniAppStatus>
+        <MiniAppStatus>{missingDetailsLabel}</MiniAppStatus>
       ) : null}
       {members.length > 0 || grants.length > 0 || rotated ? (
         <MiniAppKeyValueList>
@@ -142,11 +163,16 @@ function PolicyChangeSections({
     return <MiniAppStatus>{describeUnnamedChange(row)}</MiniAppStatus>;
   }
 
+  const canHydrate = row.canHydrate !== false;
+  const isComplete = row.isComplete !== false;
+
   return (
     <>
       {groups.map((change) => (
         <GroupChangeSection
+          canHydrate={canHydrate}
           change={change}
+          isComplete={isComplete}
           key={change.groupId}
           names={names}
         />
@@ -166,7 +192,7 @@ function PolicyChangeSections({
       ) : null}
       {groupChanges?.changes === null ? (
         <MiniAppStatus>
-          {row.isComplete === false
+          {row.isComplete === false && canHydrate
             ? POLICY_HISTORY_LABELS.groupDetailsLoadingBody
             : POLICY_HISTORY_LABELS.groupDetailsUnavailable}
         </MiniAppStatus>

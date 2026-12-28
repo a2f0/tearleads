@@ -31,6 +31,7 @@ export function OrganizationView({
   directory,
   groups,
   memberGroupId,
+  online = true,
   organizationId,
   pending,
   policyHistory,
@@ -41,6 +42,7 @@ export function OrganizationView({
   directory: OrganizationDirectory | null;
   groups: readonly OrganizationGroupSummary[];
   memberGroupId: string | null;
+  online?: boolean | undefined;
   organizationId: string;
   // The directory (which the profile editor derives `canEdit` from) has not
   // settled yet.
@@ -104,6 +106,7 @@ export function OrganizationView({
         </div>
         {activeTab === "policy-history" ? (
           <PolicyHistorySection
+            canHydrate={online}
             directory={directory}
             groups={groups}
             history={policyHistory}

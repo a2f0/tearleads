@@ -18,6 +18,7 @@ export type OrgManagerRequestKind =
   | OrgManagerResource
   | "groupHistoryPage"
   | "organizationHistoryPage"
+  | "organizationPolicyHistoryLocal"
   | "refresh";
 
 export type DirectoryRefreshOptions = {

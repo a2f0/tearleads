@@ -11,6 +11,7 @@ export const POLICY_HISTORY_LABELS = {
   groupDetailsLoading: "Loading details...",
   groupDetailsLoadingBody: "Loading group change details...",
   groupDetailsLoadingNotice: "Loading group details...",
+  groupDetailsOffline: "Details are unavailable while offline.",
   groupDetailsUnavailable:
     "Group change details are unavailable. Try Refresh when online.",
   groupDetailsUnavailableNotice: "Group details unavailable",

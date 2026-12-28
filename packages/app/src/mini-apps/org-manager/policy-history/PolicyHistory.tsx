@@ -29,9 +29,11 @@ type PolicyHistoryPages =
  * and closes for good when a refresh drops the page it was on.
  */
 function PolicyHistoryVersions({
+  canHydrate,
   history,
   names,
 }: {
+  canHydrate: boolean;
   history: PolicyHistoryPages;
   names: PolicyHistoryNames;
 }) {
@@ -39,8 +41,8 @@ function PolicyHistoryVersions({
   const isComplete =
     "isComplete" in history ? (history.isComplete ?? true) : true;
   const rows = useMemo(
-    () => getPolicyHistoryRows(history.entries, isComplete),
-    [history.entries, isComplete],
+    () => getPolicyHistoryRows(history.entries, isComplete, canHydrate),
+    [canHydrate, history.entries, isComplete],
   );
   const openRow =
     openStateHash === null
@@ -69,6 +71,7 @@ function PolicyHistoryVersions({
 }
 
 export function PolicyHistorySection({
+  canHydrate = true,
   directory,
   groups,
   history,
@@ -77,6 +80,7 @@ export function PolicyHistorySection({
   pending = false,
   profileDisplayNamesByUserId = EMPTY_PROFILE_DISPLAY_NAMES,
 }: {
+  canHydrate?: boolean | undefined;
   directory: OrganizationDirectory | null;
   groups?: readonly OrganizationGroupSummary[] | undefined;
   history: PolicyHistoryPages | null;
@@ -113,6 +117,7 @@ export function PolicyHistorySection({
         </MiniAppStatus>
       ) : (
         <PolicyHistoryVersions
+          canHydrate={canHydrate}
           history={history}
           names={{
             directory,

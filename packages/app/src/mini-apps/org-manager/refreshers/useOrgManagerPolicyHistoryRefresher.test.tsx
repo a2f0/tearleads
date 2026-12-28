@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { OrganizationPolicyHistory } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { useState } from "react";
-import { createOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGuard";
+import { useOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGuard";
 import {
   groupChange,
   organizationEntry,
@@ -28,16 +28,17 @@ function renderPolicyHistoryRefresher(input: {
   readonly loadLocalPolicyHistory: () => Promise<OrganizationPolicyHistory | null>;
   readonly loadPolicyHistory: () => Promise<OrganizationPolicyHistory | null>;
   readonly online?: boolean;
+  readonly scopeKey?: string;
 }) {
   let settledCount = 0;
   let lastError: string | null = null;
-  const beginRequest = createOrgManagerRequestGuard();
 
   const view = renderHook(
-    ({ online }) => {
+    ({ online, scopeKey }) => {
       const [history, setHistory] = useState<OrganizationPolicyHistory | null>(
         null,
       );
+      const beginRequest = useOrgManagerRequestGuard(scopeKey);
       const refresher = useOrgManagerPolicyHistoryRefresher({
         appData: {
           auth: { isAuthenticated: true, organizationId: ORG_ID },
@@ -62,9 +63,14 @@ function renderPolicyHistoryRefresher(input: {
         setLoading: () => undefined,
         setOrganizationPolicyHistory: setHistory,
       });
-      return { history, ...refresher };
+      return { history, setHistory, ...refresher };
     },
-    { initialProps: { online: input.online ?? true } },
+    {
+      initialProps: {
+        online: input.online ?? true,
+        scopeKey: input.scopeKey ?? `${ORG_ID}:user-a:db-1`,
+      },
+    },
   );
 
   return {
@@ -180,4 +186,118 @@ test("retains last-known-good local snapshot on transient null remote decline an
     await view.result.current.refreshOrganizationPolicyHistory();
   });
   expect(view.result.current.history).toBeNull();
+});
+
+test("keeps verified local snapshot on transient remote rejection but clears on verification refusal", async () => {
+  const localPage: OrganizationPolicyHistory = {
+    ...organizationHistory(organizationEntry(2)),
+    isComplete: true,
+  };
+  let remoteError: Error = new Error("Workflow timed out");
+  const { getError, view } = renderPolicyHistoryRefresher({
+    loadLocalPolicyHistory: async () => localPage,
+    loadPolicyHistory: async () => {
+      throw remoteError;
+    },
+    online: true,
+  });
+
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory();
+  });
+  expect(view.result.current.history).toEqual(localPage);
+  expect(getError()).toBe("Workflow timed out");
+
+  // Cryptographic / keying verification refusal clears the view (fail-closed).
+  const refusal = Object.assign(new Error("False group policy"), {
+    errorCode: null,
+    name: "EngineRemoteWorkflowError",
+    status: null,
+  });
+  remoteError = refusal;
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory();
+  });
+  expect(view.result.current.history).toBeNull();
+  expect(getError()).toBe("False group policy");
+});
+
+test("drops in-flight local paint when user scope changes within the same organization", async () => {
+  const stalePage: OrganizationPolicyHistory = {
+    ...organizationHistory(organizationEntry(2)),
+    isComplete: true,
+  };
+  const localDeferred = createDeferred<OrganizationPolicyHistory | null>();
+  const { view } = renderPolicyHistoryRefresher({
+    loadLocalPolicyHistory: () => localDeferred.promise,
+    loadPolicyHistory: async () => null,
+    scopeKey: `${ORG_ID}:user-a:db-1`,
+  });
+
+  let paintPromise!: Promise<void>;
+  await act(async () => {
+    paintPromise = view.result.current.paintLocalOrganizationPolicyHistory();
+    await Promise.resolve();
+  });
+
+  // Switch user within the exact same organizationId and reset state (as
+  // useOrgManagerScopeReset does).
+  view.rerender({ online: true, scopeKey: `${ORG_ID}:user-b:db-2` });
+  await act(async () => {
+    view.result.current.setHistory(null);
+    localDeferred.resolve(stalePage);
+    await paintPromise;
+  });
+
+  expect(view.result.current.history).toBeNull();
+});
+
+test("supersedes an earlier in-flight local paint when the remote fallback settles first", async () => {
+  const staleLocal: OrganizationPolicyHistory = {
+    ...organizationHistory(
+      organizationEntry(1, {
+        groupChanges: [
+          groupChange({
+            changes: null,
+            grantChanges: null,
+            groupDetailsStatus: "pending",
+          }),
+        ],
+      }),
+    ),
+    isComplete: false,
+  };
+  const remoteFallback: OrganizationPolicyHistory = organizationHistory(
+    organizationEntry(1, { groupChanges: null }),
+  );
+  let localCall = 0;
+  const midReadLocal = createDeferred<OrganizationPolicyHistory | null>();
+  const remoteDeferred = createDeferred<OrganizationPolicyHistory | null>();
+  const { view } = renderPolicyHistoryRefresher({
+    loadLocalPolicyHistory: () => {
+      localCall += 1;
+      return localCall === 1 ? Promise.resolve(null) : midReadLocal.promise;
+    },
+    loadPolicyHistory: () => remoteDeferred.promise,
+    online: true,
+  });
+
+  let refreshPromise!: Promise<void>;
+  let paintPromise!: Promise<void>;
+  await act(async () => {
+    refreshPromise = view.result.current.refreshOrganizationPolicyHistory();
+    await Promise.resolve();
+    paintPromise = view.result.current.paintLocalOrganizationPolicyHistory();
+    await Promise.resolve();
+  });
+
+  // Remote fallback settles before the mid-read local paint IPC resolves.
+  await act(async () => {
+    remoteDeferred.resolve(remoteFallback);
+    await refreshPromise;
+    midReadLocal.resolve(staleLocal);
+    await paintPromise;
+  });
+
+  expect(view.result.current.history).toEqual(remoteFallback);
 });

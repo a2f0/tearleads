@@ -32,6 +32,8 @@ type PolicyGrantChange = NonNullable<
 
 /** One signed version, as both the list and its detail read it. */
 export interface PolicyHistoryRow {
+  /** False while offline so pending/incomplete rows do not claim to be loading. */
+  readonly canHydrate?: boolean | undefined;
   readonly entry: PolicyHistoryEntry;
   /** False while an incomplete local snapshot is still hydrating group details. */
   readonly isComplete?: boolean | undefined;
@@ -51,10 +53,12 @@ export interface PolicyHistoryNames {
 export function getPolicyHistoryRows(
   entries: ReadonlyArray<PolicyHistoryEntry>,
   isComplete = true,
+  canHydrate = true,
 ): PolicyHistoryRow[] {
   return entries.map((entry, index) => {
     const older = entries[index + 1];
     return {
+      ...(canHydrate ? {} : { canHydrate: false }),
       entry,
       ...(isComplete ? {} : { isComplete: false }),
       previousKeyEpoch:
@@ -202,13 +206,14 @@ function describeGroupChange(
 
 /** What a version with no change to name says instead. */
 export function describeUnnamedChange({
+  canHydrate,
   entry,
   isComplete,
   previousKeyEpoch,
 }: PolicyHistoryRow): string {
   const groupChanges = getPolicyGroupChanges(entry);
   if (groupChanges?.changes === null) {
-    return isComplete === false
+    return isComplete === false && canHydrate !== false
       ? POLICY_HISTORY_LABELS.groupDetailsLoadingBody
       : POLICY_HISTORY_LABELS.groupDetailsUnavailable;
   }
@@ -258,28 +263,18 @@ export function describePolicyChanges(
   const pendingGroups = groups.some(
     (change) => change.groupDetailsStatus === "pending",
   );
-  if (missingDirectories) {
-    const loading = row.isComplete === false;
+  if (missingDirectories || pendingGroups) {
+    const loading = row.canHydrate !== false && row.isComplete === false;
+    const notice = loading
+      ? POLICY_HISTORY_LABELS.groupDetailsLoadingNotice
+      : POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice;
+    const detail = loading
+      ? POLICY_HISTORY_LABELS.groupDetailsLoadingBody
+      : POLICY_HISTORY_LABELS.groupDetailsUnavailable;
     return {
       changes: phrases,
-      notice: loading
-        ? POLICY_HISTORY_LABELS.groupDetailsLoadingNotice
-        : POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
-      title: [
-        ...phrases,
-        loading
-          ? POLICY_HISTORY_LABELS.groupDetailsLoadingBody
-          : POLICY_HISTORY_LABELS.groupDetailsUnavailable,
-      ].join("\n"),
-    };
-  }
-  if (pendingGroups) {
-    return {
-      changes: phrases,
-      notice: POLICY_HISTORY_LABELS.groupDetailsLoadingNotice,
-      title: [...phrases, POLICY_HISTORY_LABELS.groupDetailsLoadingBody].join(
-        "\n",
-      ),
+      notice,
+      title: [...phrases, detail].join("\n"),
     };
   }
   return {

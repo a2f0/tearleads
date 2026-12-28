@@ -453,6 +453,7 @@ export function useOrgManagerModel() {
     members: activeMembers,
     memberUserIds,
     mutating,
+    online: appData.state.online,
     openGrantRoute,
     openGroupRoute,
     openCreateGroupDialog,

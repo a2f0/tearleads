@@ -541,9 +541,12 @@ export type SyncStatus = Message<"tearleads.engine.v1.SyncStatus"> & {
   canStartExclusive: boolean;
 
   /**
-   * Results of every workflow that going offline or signing out cancelled in
-   * this turn. `last_workflow_result` repeats the first, unless the command that
-   * cancelled them was itself a workflow.
+   * Additional workflow results settled in this turn alongside
+   * `last_workflow_result` — both workflows cancelled by going offline, signing
+   * out, or resetting, and any secondary foreground read that finished while
+   * topping up parallel slots. `last_workflow_result` repeats the first
+   * cancelled result unless the command that triggered them was itself a
+   * workflow.
    *
    * @generated from field: repeated tearleads.engine.v1.SyncWorkflowResult cancelled_workflow_results = 26;
    */

@@ -326,21 +326,39 @@ pub(super) fn longest_held_cached_directory_prefix<S: StoragePort + ?Sized>(
         candidates.into_iter().cloned().collect();
     let diffs = window.prefix_group_head_diffs(&prefix_owned);
     let offset = prefix_owned.len().saturating_sub(diffs.len());
+    // Cache each group's held bundle across all version diffs in this window so
+    // a group edited across many versions is read from SQLite at most once.
+    let mut held_cache: BTreeMap<String, Option<VerifiedPrincipalHistorySummary>> = BTreeMap::new();
     let mut kept = offset;
     for (idx, diff) in diffs.iter().enumerate() {
         let mut all_held = true;
         for (group_id, needed) in needed_group_heads_for_diffs(std::slice::from_ref(diff)) {
-            if resolve_held_group_entries(
-                storage,
-                organization_id,
-                &group_id,
-                admin_group_id,
-                founder.as_deref(),
-                held_admins.as_ref(),
-                &needed,
-            )?
-            .is_none()
-            {
+            let held = if group_id == admin_group_id {
+                held_admins.as_ref()
+            } else {
+                if !held_cache.contains_key(&group_id) {
+                    let loaded = held_history(storage, &group_id)?;
+                    let _ = held_cache.insert(group_id.clone(), loaded);
+                }
+                held_cache.get(&group_id).and_then(Option::as_ref)
+            };
+            let resolved = if let Some(held) = held {
+                if needed
+                    .iter()
+                    .any(|head| is_false_policy(held, head, admin_group_id, founder.as_deref()))
+                {
+                    return Err(false_group_policy(organization_id, &group_id));
+                }
+                needed.iter().all(|head| {
+                    held.entries.iter().any(|entry| {
+                        entry.pointer("/state/stateHash").and_then(Value::as_str)
+                            == Some(head.state_hash.as_str())
+                    })
+                }) || held_index_entries(storage, &needed).is_some()
+            } else {
+                held_index_entries(storage, &needed).is_some()
+            };
+            if !resolved {
                 all_held = false;
                 break;
             }
