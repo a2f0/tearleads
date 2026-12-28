@@ -18,6 +18,7 @@ import {
 } from "./coLocatedRustWorkerProtocol";
 import { describeWorkerError } from "./coLocatedRustWorkerResponses";
 import { EngineLostError } from "./engineLostError";
+import { isBulkRustCommand } from "./rustCommandTimeout";
 
 type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
 
@@ -70,18 +71,21 @@ export interface CoLocatedRustWorkerCommandRunner {
 export function createCoLocatedRustWorkerCommandRunner(options: {
   readonly send: (
     request: CoLocatedRustWorkerRequestBody,
+    /** The frame carries a bulk command, which may take longer. */
+    isBulk?: boolean,
   ) => Promise<CoLocatedRustWorkerResultPayload>;
   /** The seed the worker was opened with, stamped into encoded writes. */
   readonly runtimePeerSeed: string | undefined;
 }): CoLocatedRustWorkerCommandRunner {
-  const forwardingHost = (signsOut: boolean): AsyncEngineHost =>
+  const forwardingHost = (kind?: "bulk" | "signOut"): AsyncEngineHost =>
     createAsyncEngineHost(
       {
         async dispatch(requestBytes) {
           const payload = await options.send(
-            signsOut
+            kind === "signOut"
               ? { bytes: requestBytes, method: "rawProto", signsOut: true }
               : { bytes: requestBytes, method: "rawProto" },
+            kind === "bulk",
           );
           if (payload.kind !== "rawProto") {
             throw new Error(
@@ -93,8 +97,9 @@ export function createCoLocatedRustWorkerCommandRunner(options: {
       },
       options.runtimePeerSeed,
     );
-  const engine = forwardingHost(false);
-  const signOutEngine = forwardingHost(true);
+  const engine = forwardingHost();
+  const bulkEngine = forwardingHost("bulk");
+  const signOutEngine = forwardingHost("signOut");
   // The worker applies the status of a forwarded call to its own runner, and
   // drops signed-out work when the frame is marked, so only the kick is left.
   const sync: EngineDispatchSync = {
@@ -122,8 +127,9 @@ export function createCoLocatedRustWorkerCommandRunner(options: {
     const signsOut =
       command.method === "remoteAuthWorkflow" &&
       command.input.operation === "logout";
+    const commandEngine = isBulkRustCommand(command) ? bulkEngine : engine;
     return dispatchAsyncForwardedEngineCommand(
-      signsOut ? signOutEngine : engine,
+      signsOut ? signOutEngine : commandEngine,
       command,
       sync,
     );

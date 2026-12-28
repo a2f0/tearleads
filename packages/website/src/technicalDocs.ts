@@ -84,6 +84,12 @@ export const technicalDocs: readonly TechnicalDoc[] = defineDocs([
     "Signed access events, deterministic manifests, principal policy verification, and fail-closed authorization.",
   ],
   [
+    "permissions",
+    "docs/permissions.md",
+    "Permissions",
+    "Container access grants, organization roles, key custody, Trash and deletion rules, and root operator permissions.",
+  ],
+  [
     "protocol-specification",
     "docs/protocol-specification.md",
     "Protocol specification",

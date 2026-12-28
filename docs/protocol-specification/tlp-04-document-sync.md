@@ -11,6 +11,8 @@ Extended client sync scheduling and implementation notes live in
 [Documents](../glossary/content.md#document) do not own direct ACLs: a
 [document link-set manifest](../glossary/access.md#document-link-set-manifest)
 names the [containers](../glossary/access.md#container) linked to the document.
+For the full document link, unlink, sync, and purge permission matrix, see
+[permissions.md](../permissions.md#container-document-and-blob-permission-matrix).
 
 | Route | Request Schema | Role & Keying Semantics |
 | --- | --- | --- |

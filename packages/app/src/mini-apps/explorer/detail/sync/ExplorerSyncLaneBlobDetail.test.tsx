@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { DocumentSummary, SyncLaneSnapshot } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import {
   CREATED_AT,
   createSnapshot,
@@ -31,7 +32,7 @@ function createLane(blobStorageKey: string | null): SyncLaneSnapshot {
 function renderBlobLane(blobStorageKey: string | null) {
   const openedStorageKeys: string[] = [];
   const target = createLane(blobStorageKey);
-  const view = render(
+  const view = renderInfoPage(
     <ExplorerSyncLanesPanelView
       onOpenBlobDetail={(storageKey) => openedStorageKeys.push(storageKey)}
       onOpenLaneDetail={() => undefined}
@@ -92,7 +93,7 @@ function renderDocumentLane(summary: DocumentSummary | null) {
   const opened: Array<{ containerId: string; localId: string }> = [];
   const loaded: string[] = [];
   const target = createLane(null);
-  const view = render(
+  const view = renderInfoPage(
     <ExplorerSyncLanesPanelView
       documentLinks={{
         loadDocumentSummary: async (localId) => {

@@ -118,6 +118,13 @@ export const CARRIED_REKEY_STAGE_TTL_MS = 15 * 60 * 1000;
 export const MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG = 8;
 
 /**
+ * Maximum concurrent uncommitted carried-rekey stages one user may hold in an
+ * organization (`#3602`), strictly below `MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG`
+ * so a single writer cannot starve other writers or revoking administrators.
+ */
+export const MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_USER = 4;
+
+/**
  * Maximum recipient envelopes one kek-log epoch may serve, applied PER EPOCH
  * so no epoch can be starved by another's width — a starved epoch is
  * indistinguishable from an unaddressed one and would surface as a false

@@ -3,7 +3,7 @@
  * action, or stand aside and let the host's Back affordance handle it.
  *
  * A **route-backed** detail surface keeps its state in the route (Explorer's
- * document info, org-manager's group and grant detail, a contact's detail), so
+ * document info, org-manager's user and group detail, a contact's detail), so
  * navigating into it already left a history entry behind. Where the host offers
  * a real Back, that entry is what Back should pop. A registered back action
  * replaces the pop with a route PUSH of the parent, and the pair then never
@@ -33,9 +33,9 @@
  * branch on the mode here.
  *
  * Detail state that is NOT route-backed is the other case, and must register in
- * every mode, because no Back stack can restore it: org-manager's roster
- * selection and the blob browser's drill-in are internal component state, so
- * they register unconditionally (and outrank a route-level action by priority).
+ * every mode, because no Back stack can restore it: picking a blob for a
+ * document is internal component state, so its cancel registers unconditionally
+ * (and outranks a route-level action by priority).
  */
 export function chromeOwnsRouteBackedDetailBack({
   historyCanGoBack,

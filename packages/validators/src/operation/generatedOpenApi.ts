@@ -805,6 +805,70 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/containers/carried-rekey-stages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a carried descendant rekey stage
+         * @description Opens an uncommitted stage for uploading carried descendant `container.rekey` requests in bounded chunks (up to 64 per request and 1,024 total) before promoting them atomically with a container rotation or group policy rematerialization. Requires direct organization access and active sync eligibility; nothing becomes visible until promotion commits.
+         */
+        post: operations["containers.carriedRekeyStages.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/containers/carried-rekey-stages/{stageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get carried descendant rekey stage status
+         * @description Returns an owned carried-rekey stage's upload progress (`stagedContainerIds`, `missingContainerIds`) and parent-first `staleContainerIds` (covering direct manifest head advances, cited `principalPolicyRefs` or `referencedUserDeviceHeads` advances, and cascading child citations after a staged parent is re-signed).
+         */
+        get: operations["containers.carriedRekeyStages.get"];
+        put?: never;
+        post?: never;
+        /**
+         * Abandon a carried descendant rekey stage
+         * @description Deletes an owned uncommitted carried-rekey stage and all of its staged entries immediately.
+         */
+        delete: operations["containers.carriedRekeyStages.abandon"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/containers/carried-rekey-stages/{stageId}/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upload or re-sign a chunk of staged carried rekeys
+         * @description Idempotently upserts up to 64 signed descendant `container.rekey` requests into an owned, unexpired carried-rekey stage. Uploading an existing `containerId` replaces its staged payload for parent-first re-signing after concurrent state changes, and returns updated stage progress and staleness.
+         */
+        put: operations["containers.carriedRekeyStages.uploadChunk"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/containers/documents/query": {
         parameters: {
             query?: never;
@@ -1485,6 +1549,26 @@ export type paths = {
          * @description Requires current verified organization administrator policy. Read-only lifecycle metadata ordered by blob id, including pending physical deletion after pruning. Active, rebound and physically deleted blobs are omitted. Eligibility is a snapshot, not a promised deletion time. Pass nextAfterId as cursor; pages default to 50 and are bounded to 100.
          */
         get: operations["organizations.blobs.pendingDeletion.list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{organizationId}/blobs/pending-deletion/accessible": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List pending blob deletions accessible to a current organization member
+         * @description Requires current verified direct organization membership and verified read access to at least one live document holding a detached attachment binding for each returned blob. Covers grace-period and eligible blobs only; post-pruning physical-deletion work and blobs without verifiable binding provenance fail closed and are omitted. Active, rebound and physically deleted blobs are omitted. Eligibility is a snapshot, not a promised deletion time. Continuation cursors are sealed to the caller and organization and authority is rechecked on every page; pages default to 50 and are bounded to 100.
+         */
+        get: operations["organizations.blobs.pendingDeletion.listAccessible"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2404,6 +2488,73 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description One signed descendant `container.rekey` mutation staged under a carried-rekey stage. */
+        CarriedRekeyStageChunkEntry: {
+            /** @description Descendant container id updated by `request`. */
+            containerId: string;
+            /** @description Complete signed `container.rekey` mutation payload to promote atomically. */
+            request: components["schemas"]["ContainerMutationRequest"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Coded 409 conflict returned when a carried-rekey stage is expired, incomplete, stale, target-mismatched, or exceeds the per-user (4) or per-organization (8) active stage limit. */
+        CarriedRekeyStageConflictErrorResponse: {
+            /**
+             * @description Machine-readable stage conflict code.
+             * @enum {string}
+             */
+            code: "carried_rekey_stage_expired" | "carried_rekey_stage_incomplete" | "carried_rekey_stage_limit_reached" | "carried_rekey_stage_not_found" | "carried_rekey_stage_stale" | "carried_rekey_stage_target_mismatch";
+            /** @description Human-readable conflict detail. */
+            error: string;
+            /** @description Parent-first missing container ids when `code` is `carried_rekey_stage_incomplete`. */
+            missingContainerIds?: string[];
+            /** @description Parent-first stale container ids (including cascading staged descendants) when `code` is `carried_rekey_stage_stale`. */
+            staleContainerIds?: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description 409 conflict returned by carried-rekey stage routes: either a coded stage conflict or an uncoded conflict (such as an organization being purged or an invalid target projection state). */
+        CarriedRekeyStageFailureResponse: components["schemas"]["CarriedRekeyStageConflictErrorResponse"] | components["schemas"]["ErrorResponse"];
+        /** @description 404 error returned when a carried-rekey stage does not exist or belongs to another user. */
+        CarriedRekeyStageNotFoundErrorResponse: {
+            /**
+             * @description Fixed literal `carried_rekey_stage_not_found`.
+             * @constant
+             */
+            code: "carried_rekey_stage_not_found";
+            /** @description Human-readable error detail. */
+            error: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Current upload progress, parent-first staleness set, and expiration of an uncommitted carried-rekey stage. */
+        CarriedRekeyStageStatusResponse: {
+            /** @description Ordered parent-first descendant container ids declared when the stage opened. */
+            expectedContainerIds: string[];
+            /** @description ISO-8601 expiration timestamp of the uncommitted stage. */
+            expiresAt: string;
+            /** @description Expected descendant container ids not yet uploaded, parent-first. */
+            missingContainerIds: string[];
+            /** @description Organization namespace of the stage. */
+            organizationId: string;
+            /** @description Uploaded descendant container ids currently held in the stage, parent-first. */
+            stagedContainerIds: string[];
+            /** @description Stable stage id passed to chunk uploads and committing requests. */
+            stageId: string;
+            /** @description Staged descendant container ids invalidated by concurrent head, policy, device-state, or parent re-sign changes, parent-first. */
+            staleContainerIds: string[];
+            /** @description Bound primary container id when `targetKind` is `container_rotation`, otherwise null. */
+            targetContainerId: string | null;
+            /**
+             * @description Committing mutation kind bound to this stage.
+             * @enum {string}
+             */
+            targetKind: "container_rotation" | "principal_policy";
+            /** @description Bound group principal id when `targetKind` is `principal_policy`, otherwise null. */
+            targetPrincipalId: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description Asks for a sign-in challenge for a registered identity. */
         ChallengeRequest: {
             /** @description Lowercase hex SHA-256 fingerprint of the ML-DSA-87 public key signing in: the identity's root signing key, or an active device's. */
@@ -2425,7 +2576,7 @@ export type components = {
             /** @description Domain-separated SHA-256 of the level's canonical wire bytes. */
             levelDigest: string;
         };
-        /** @description A group policy commit refused because the container mutations it carries are stale. */
+        /** @description A group policy commit refused because the container mutations or carried-rekey stage it carries are stale or invalid. */
         CommitOrganizationGroupPolicyConflictResponse: components["schemas"]["BillingErrorResponse"] | ({
             /** @constant */
             code: "container_descendant_rekeys_required";
@@ -2433,7 +2584,7 @@ export type components = {
             requiredContainerIds: string[];
         } & {
             [key: string]: unknown;
-        }) | ({
+        }) | components["schemas"]["CarriedRekeyStageConflictErrorResponse"] | ({
             /** @constant */
             code: "container_mutation_state_stale";
             error: string;
@@ -2962,9 +3113,21 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description A refused container rotation: a coded conflict (including carried-rekey stage conflicts) or a stale principal policy with the current heads. */
+        ContainerRotationFailureResponse: ({
+            code?: components["schemas"]["ContainerMutationErrorCode"];
+            error: string;
+            requiredContainerIds?: string[];
+            /** @constant */
+            systemSlotTaken?: true;
+        } & {
+            [key: string]: unknown;
+        }) | components["schemas"]["PrincipalPolicyStaleErrorResponse"] | components["schemas"]["CarriedRekeyStageConflictErrorResponse"];
         /** @description A rekey, revoke, or move, which rotates the container KEK, plus the descendant rekeys that must commit with it. */
         ContainerRotationRequest: {
             body: unknown;
+            /** @description Uncommitted carried-rekey stage id to promote atomically instead of inline `containerRekeys`. */
+            carriedRekeyStageId?: string;
             containerManifestHistoryRefs?: components["schemas"]["ContainerManifestRef"][];
             /** @description Descendant rekeys, parent first; they commit with the rotation or not at all. */
             containerRekeys?: components["schemas"]["ContainerMutationRequest"][];
@@ -3115,6 +3278,40 @@ export type components = {
             /** @enum {number} */
             status: 403 | 404 | 409;
         };
+        /** @description Opens a carried-rekey stage bound to a primary container rotation (`revoke`, `rekey`, or `move`). */
+        CreateCarriedRekeyStageForContainerRotationRequest: {
+            /** @description Ordered parent-first list of descendant container ids the stage will commit (1 to 1,024 unique ids). */
+            expectedContainerIds: string[];
+            /** @description Organization that owns the rotated subtree. */
+            organizationId: string;
+            /** @description Primary container id rotated by the committing request. */
+            targetContainerId: string;
+            /**
+             * @description Fixed literal `container_rotation`.
+             * @constant
+             */
+            targetKind: "container_rotation";
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Opens a carried-rekey stage bound to a group principal policy rematerialization. */
+        CreateCarriedRekeyStageForPrincipalPolicyRequest: {
+            /** @description Ordered parent-first list of carried descendant container ids the stage will commit (1 to 1,024 unique ids). */
+            expectedContainerIds: string[];
+            /** @description Organization that owns the group and carried subtree. */
+            organizationId: string;
+            /**
+             * @description Fixed literal `principal_policy`.
+             * @constant
+             */
+            targetKind: "principal_policy";
+            /** @description Group principal id whose policy commit will promote this stage. */
+            targetPrincipalId: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Request body opening an uncommitted carried descendant rekey stage bound to either a container rotation or a group policy rematerialization. */
+        CreateCarriedRekeyStageRequest: components["schemas"]["CreateCarriedRekeyStageForContainerRotationRequest"] | components["schemas"]["CreateCarriedRekeyStageForPrincipalPolicyRequest"];
         /** @description A new device's self-signed public keys for opening a public-key pairing rendezvous. */
         CreateDevicePairingRequest: {
             /** @description Random UUIDv4 identifying the new device. */
@@ -5324,6 +5521,8 @@ export type components = {
         };
         /** @description The next signed state of a principal policy with everything it commits to. */
         PutPrincipalPolicyRequest: {
+            /** @description Uncommitted carried-rekey stage id to promote atomically with a group policy rematerialization instead of inline carried rekeys. */
+            carriedRekeyStageId?: string;
             /** @description Container mutations that move the principal's grants to the new key epoch, committed atomically with it. */
             containerMutations?: components["schemas"]["ContainerMutationRequest"][];
             /** @description Encrypted payload, such as the group's name. */
@@ -6577,6 +6776,13 @@ export type components = {
         UpdateOrganizationRosterTwoFactorRequest: {
             /** @description True to refuse the member's sessions that did not pass a second factor. */
             required: boolean;
+        };
+        /** @description Idempotent chunk upload or parent-first re-sign batch of 1 to 64 staged descendant rekeys. */
+        UploadCarriedRekeyStageChunkRequest: {
+            /** @description Unique staged descendant rekey entries in this chunk. */
+            entries: components["schemas"]["CarriedRekeyStageChunkEntry"][];
+        } & {
+            [key: string]: unknown;
         };
         /** @description One page of a user's device chain. Clients verify it against the user's pinned root identity before using any key in it. */
         UserDeviceChainResponse: {
@@ -9577,7 +9783,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContainerMutationFailureResponse"];
+                    "application/json": components["schemas"]["ContainerRotationFailureResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -9773,7 +9979,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContainerMutationFailureResponse"];
+                    "application/json": components["schemas"]["ContainerRotationFailureResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -9871,7 +10077,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContainerMutationFailureResponse"];
+                    "application/json": components["schemas"]["ContainerRotationFailureResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -9972,6 +10178,368 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContainerMutationFailureResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "containers.carriedRekeyStages.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCarriedRekeyStageRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarriedRekeyStageStatusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarriedRekeyStageFailureResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "containers.carriedRekeyStages.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarriedRekeyStageStatusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarriedRekeyStageNotFoundErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarriedRekeyStageFailureResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "containers.carriedRekeyStages.abandon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarriedRekeyStageNotFoundErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "containers.carriedRekeyStages.uploadChunk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadCarriedRekeyStageChunkRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarriedRekeyStageStatusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarriedRekeyStageNotFoundErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarriedRekeyStageFailureResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -13024,6 +13592,94 @@ export interface operations {
         };
     };
     "organizations.blobs.pendingDeletion.list": {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                organizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingBlobDeletionsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "organizations.blobs.pendingDeletion.listAccessible": {
         parameters: {
             query?: {
                 cursor?: string;

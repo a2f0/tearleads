@@ -1,21 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import type { DocumentInfo } from "@tearleads/client-sdk";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
 import {
   getFoldedSecondaryTexts,
   mockPhoneRoutedLayout,
 } from "../../../../../test/helpers/compactTableFold";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import { readKeyValueRows } from "../../../../../test/helpers/keyValueRows";
+import { emptyDocumentInfo } from "../../../../stores/explorer/documentInfoLocal";
 import { formatByteLength } from "../../../../utils/formatByteLength";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
+import type { ExplorerInfoPlace } from "../../model/explorerInfoPlace";
 import { ExplorerDocumentInfoAttachmentsSection } from "./ExplorerDocumentInfoAttachmentsSection";
 import { ExplorerDocumentInfoGeneralSection } from "./ExplorerDocumentInfoGeneralSections";
 import {
@@ -48,14 +45,60 @@ function renderAttachments(
   openBlobBrowserRoute: Parameters<
     typeof ExplorerDocumentInfoAttachmentsSection
   >[0]["openBlobBrowserRoute"] = () => undefined,
+  initialPlace?: ExplorerInfoPlace,
+  onMove?: (place: ExplorerInfoPlace) => void,
 ) {
-  return render(
+  return renderInfoPage(
     createElement(ExplorerDocumentInfoAttachmentsSection, {
       documentInfo,
       openBlobBrowserRoute,
     }),
+    initialPlace,
+    onMove,
   );
 }
+
+test("a linked attachment that a document never uploaded lacks shows the list", () => {
+  const places: ExplorerInfoPlace[] = [];
+  const info = createDocumentInfo({
+    attachments: [createLocalAttachment()],
+    remoteInfo: null,
+  });
+  const open = (documentInfo: DocumentInfo) =>
+    renderAttachments(
+      documentInfo,
+      undefined,
+      { rowKey: "gone", tab: "blobs" },
+      (place) => places.push(place),
+    );
+
+  // Uploaded, it may hold attachments this device has not heard of.
+  const uploaded = open(info);
+  expect(
+    uploaded.getByText(EXPLORER_LABELS.infoRowDetailNotLoaded),
+  ).toBeTruthy();
+  expect(places).toEqual([]);
+  uploaded.unmount();
+
+  const local = open({ ...info, local: { ...info.local, documentId: null } });
+  expect(places).toEqual([{ rowKey: null, tab: "blobs" }]);
+  expect(local.queryByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeNull();
+});
+
+test("a linked attachment waits for the document's record to be read", () => {
+  const places: ExplorerInfoPlace[] = [];
+  const attachment = createLocalAttachment();
+  renderAttachments(
+    emptyDocumentInfo("local-1"),
+    undefined,
+    {
+      rowKey: `${attachment.slotId}:${attachment.storageKey}`,
+      tab: "blobs",
+    },
+    (place) => places.push(place),
+  );
+  expect(places).toEqual([]);
+});
 
 test("document info attachment rows merge matching local and remote bindings", () => {
   const view = renderAttachments(
@@ -168,10 +211,10 @@ test("folded attachment rows keep state, size, and time, and open the slot, blob
     fireEvent.click(within(table).getByRole("button", { name: "photo.png" }));
     expect(opened).toEqual([]);
 
-    const dialog = view.getByRole("dialog", {
+    const detail = view.getByRole("region", {
       name: EXPLORER_LABELS.infoRowDetailAttachmentTitle,
     });
-    expect(readKeyValueRows(dialog)).toEqual({
+    expect(readKeyValueRows(detail)).toEqual({
       [EXPLORER_LABELS.documentInfoAttachmentNameColumn]: "photo.png",
       [EXPLORER_LABELS.documentInfoAttachmentKindColumn]: "local",
       [EXPLORER_LABELS.documentInfoAttachmentSlotColumn]: "slot-1",
@@ -184,12 +227,11 @@ test("folded attachment rows keep state, size, and time, and open the slot, blob
 
     // Folded there is no Blob column: the detail leads to the blob browser.
     fireEvent.click(
-      within(dialog).getByRole("button", {
+      within(detail).getByRole("button", {
         name: EXPLORER_LABELS.infoRowDetailOpenBlobAction,
       }),
     );
     expect(opened).toEqual([{ blobId: "blob-local" }]);
-    expect(view.queryByRole("dialog")).toBeNull();
   } finally {
     restoreLayout();
   }
@@ -209,7 +251,7 @@ test("document info copies the full id behind a shortened value", async () => {
     }),
   });
   const localId = "1f8b3134-e5a6-4b4f-9c3d-2a6155a6aa01";
-  const view = render(
+  const view = renderInfoPage(
     createElement(ExplorerDocumentInfoGeneralSection, {
       containerName: "Container",
       documentInfo: createDocumentInfo({
@@ -236,7 +278,7 @@ function documentInfo(local: Partial<DocumentInfo["local"]>): DocumentInfo {
 }
 
 function securityRows(local: Partial<DocumentInfo["local"]>) {
-  const view = render(
+  const view = renderInfoPage(
     <ExplorerDocumentInfoSecurityTab documentInfo={documentInfo(local)} />,
   );
   return readKeyValueRows(view.container);
@@ -276,7 +318,7 @@ test("a document says how many updates have reused this device's peer", () => {
     [0, undefined],
     [2, "2"],
   ] as const) {
-    const { container, unmount } = render(
+    const { container, unmount } = renderInfoPage(
       <ExplorerDocumentInfoGeneralSection
         containerName="Folder"
         documentInfo={documentInfo({ peerPreemptionCount })}

@@ -7,7 +7,9 @@ Part of the [protocol specification](../protocol-specification.md)
 ## Delete And Purge Semantics
 
 Removal is terminal and structural. Link, unlink, share, revoke, rekey, move,
-document purge, and container delete carry signed access events.
+document purge, and container delete carry signed access events. For the full
+Trash, move, delete, and purge permission requirements, see
+[permissions.md](../permissions.md#trash-and-deletion-permissions).
 
 | Operation | Route & Signed Artifact | Reversible? | Preconditions | Peer Signal & Blob Effect |
 | --- | --- | --- | --- | --- |

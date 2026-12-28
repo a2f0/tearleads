@@ -15,7 +15,7 @@ import {
   readDateValue,
   textExpression,
 } from "../../utils/postgresSql";
-import { discoveryGrantSubjects } from "./containerDiscoveryAccess";
+import { discoveryGrantSubjects } from "../../workflows/containers/containerDiscoveryAccess";
 import { uuidWatermarkPredicate } from "./syncPaging";
 import { readSyncTimestamp, syncTimestampExpression } from "./syncTimestamp";
 

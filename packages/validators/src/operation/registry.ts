@@ -25,6 +25,12 @@ import {
 } from "./blobBytes";
 import { getBlobDownloadOperation } from "./blobDownloads";
 import {
+  abandonCarriedRekeyStageOperation,
+  createCarriedRekeyStageOperation,
+  getCarriedRekeyStageOperation,
+  uploadCarriedRekeyStageChunkOperation,
+} from "./carriedRekeyStages";
+import {
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
   moveContainerOperation,
@@ -93,6 +99,7 @@ import {
   updateOrganizationRosterTwoFactorOperation,
 } from "./organizations";
 import {
+  listAccessibleOrganizationPendingBlobDeletionsOperation,
   listOrganizationPendingBlobDeletionsOperation,
   listRootPendingBlobDeletionsOperation,
 } from "./pendingBlobDeletions";
@@ -216,6 +223,10 @@ export const protocolOperations: readonly [
   typeof rekeyContainerOperation,
   typeof revokeContainerOperation,
   typeof shareContainerOperation,
+  typeof createCarriedRekeyStageOperation,
+  typeof getCarriedRekeyStageOperation,
+  typeof uploadCarriedRekeyStageChunkOperation,
+  typeof abandonCarriedRekeyStageOperation,
   typeof queryContainerWriterProjectionsOperation,
   typeof queryDocumentWriterProjectionsOperation,
   typeof createOrganizationOperation,
@@ -232,6 +243,7 @@ export const protocolOperations: readonly [
   typeof changeStripePlanOperation,
   typeof getOrganizationDataUsageOperation,
   typeof listOrganizationPendingBlobDeletionsOperation,
+  typeof listAccessibleOrganizationPendingBlobDeletionsOperation,
   typeof listRootPendingBlobDeletionsOperation,
   typeof getOrganizationReadModelOperation,
   typeof getOrganizationPolicyHistoryOperation,
@@ -324,6 +336,10 @@ export const protocolOperations: readonly [
   rekeyContainerOperation,
   revokeContainerOperation,
   shareContainerOperation,
+  createCarriedRekeyStageOperation,
+  getCarriedRekeyStageOperation,
+  uploadCarriedRekeyStageChunkOperation,
+  abandonCarriedRekeyStageOperation,
   queryContainerWriterProjectionsOperation,
   queryDocumentWriterProjectionsOperation,
   createOrganizationOperation,
@@ -340,6 +356,7 @@ export const protocolOperations: readonly [
   changeStripePlanOperation,
   getOrganizationDataUsageOperation,
   listOrganizationPendingBlobDeletionsOperation,
+  listAccessibleOrganizationPendingBlobDeletionsOperation,
   listRootPendingBlobDeletionsOperation,
   getOrganizationReadModelOperation,
   getOrganizationPolicyHistoryOperation,

@@ -74,6 +74,17 @@ export {
   getBlobDownloadOperation,
 } from "./blobDownloads";
 export {
+  abandonCarriedRekeyStageOperation,
+  type CarriedRekeyStagePathParams,
+  CarriedRekeyStagePathParamsSchema,
+  createCarriedRekeyStageOperation,
+  getCarriedRekeyStageOperation,
+  isCarriedRekeyStageStatusOperationResponse,
+  isCreateCarriedRekeyStageOperationRequest,
+  isUploadCarriedRekeyStageChunkOperationRequest,
+  uploadCarriedRekeyStageChunkOperation,
+} from "./carriedRekeyStages";
+export {
   type ContainerMutationPathParams,
   ContainerMutationPathParamsSchema,
   createContainerWithMetadataDocumentOperation,
@@ -273,6 +284,7 @@ export {
   updateOrganizationRosterTwoFactorOperation,
 } from "./organizations";
 export {
+  listAccessibleOrganizationPendingBlobDeletionsOperation,
   listOrganizationPendingBlobDeletionsOperation,
   listRootPendingBlobDeletionsOperation,
   type PendingBlobDeletionsQuery,

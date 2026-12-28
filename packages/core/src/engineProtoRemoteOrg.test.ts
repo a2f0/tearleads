@@ -159,7 +159,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     }
   });
 
-  test("all 21 RemoteOrgWorkflow operations + finalize/leave emit expected outcomes", () => {
+  test("all 22 RemoteOrgWorkflow operations + finalize/leave emit expected outcomes", () => {
     const host = openAuthedRemoteHost();
     try {
       const cases: ReadonlyArray<
@@ -200,6 +200,19 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
             kind: "http",
             method: "GET",
             path: `/organizations/${ORG_ID}/blobs/pending-deletion?cursor=c-1&limit=10`,
+          },
+        ],
+        [
+          {
+            cursor: "m1-cur",
+            limit: 15,
+            operation: "listAccessiblePendingBlobDeletions",
+            organizationId: ORG_ID,
+          },
+          {
+            kind: "http",
+            method: "GET",
+            path: `/organizations/${ORG_ID}/blobs/pending-deletion/accessible?cursor=m1-cur&limit=15`,
           },
         ],
         [
@@ -372,7 +385,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           },
         ],
       ];
-      expect(cases).toHaveLength(24);
+      expect(cases).toHaveLength(25);
 
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
         host.remoteOrgWorkflow(input),

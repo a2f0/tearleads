@@ -1,18 +1,25 @@
 import {
+  abandonCarriedRekeyStageOperation,
+  createCarriedRekeyStageOperation,
   createContainerWithMetadataDocumentOperation,
+  getCarriedRekeyStageOperation,
   moveContainerOperation,
   reciteContainerOperation,
   rekeyContainerOperation,
   revokeContainerOperation,
   shareContainerOperation,
+  uploadCarriedRekeyStageChunkOperation,
 } from "@tearleads/validators/operation";
 import type {
   ContainerCreateWithMetadataDocumentRequest,
   ContainerMutationRequest,
   ContainerReciteRequest,
   ContainerRotationRequest,
+  CreateCarriedRekeyStageRequest,
+  UploadCarriedRekeyStageChunkRequest,
 } from "@tearleads/validators/request";
 import type {
+  CarriedRekeyStageStatusResponse,
   ContainerCreateWithMetadataDocumentResponse,
   ContainerRotationResponse,
   ContainerShareResponse,
@@ -202,6 +209,51 @@ export class ContainerMutationArea {
   ) {
     return this.rotationResult("move", containerId, input, options).then(
       dataOrNull,
+    );
+  }
+
+  createCarriedRekeyStageResult(
+    input: CreateCarriedRekeyStageRequest,
+    options: RequestResultOptions = {},
+  ): Promise<RequestResult<CarriedRekeyStageStatusResponse>> {
+    return this.context.transport.requestResult(
+      createCarriedRekeyStageOperation,
+      { body: input, params: {} },
+      options,
+    );
+  }
+
+  getCarriedRekeyStageResult(
+    stageId: string,
+    options: RequestResultOptions = {},
+  ): Promise<RequestResult<CarriedRekeyStageStatusResponse>> {
+    return this.context.transport.requestResult(
+      getCarriedRekeyStageOperation,
+      { params: { stageId } },
+      options,
+    );
+  }
+
+  uploadCarriedRekeyStageChunkResult(
+    stageId: string,
+    input: UploadCarriedRekeyStageChunkRequest,
+    options: RequestResultOptions = {},
+  ): Promise<RequestResult<CarriedRekeyStageStatusResponse>> {
+    return this.context.transport.requestResult(
+      uploadCarriedRekeyStageChunkOperation,
+      { body: input, params: { stageId } },
+      options,
+    );
+  }
+
+  abandonCarriedRekeyStageResult(
+    stageId: string,
+    options: RequestResultOptions = {},
+  ): Promise<RequestResult<undefined>> {
+    return this.context.transport.requestResult(
+      abandonCarriedRekeyStageOperation,
+      { params: { stageId } },
+      options,
     );
   }
 }

@@ -1,4 +1,5 @@
 import type {
+  CalendarItemRow,
   CalendarSourceRow,
   ContainerNode,
   DocumentCalendarCategory,
@@ -7,6 +8,7 @@ import {
   type Dispatch,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useReducer,
   useRef,
@@ -20,6 +22,8 @@ import {
   type ContainerSelectOption,
 } from "../../shared/containers/containerTreeModel";
 import { useVisibleSearchFolders } from "../../shared/search/useVisibleSearchFolders";
+import { useCalendarItemRoute } from "../item/useCalendarItemRoute";
+import { useCalendarOpenItem } from "../item/useCalendarOpenItem";
 import type {
   CalendarAgendaEvent,
   CalendarAgendaState,
@@ -29,6 +33,7 @@ import {
   type CalendarAgendaModel,
 } from "../model/calendarAgendaModel";
 import {
+  findReadOnlyEditedEvent,
   INITIAL_CALENDAR_MODAL_STATE,
   transitionCalendarModal,
 } from "../model/calendarModalMachine";
@@ -349,6 +354,7 @@ function useCalendarOpenInExplorer() {
 export function useCalendarModalState(
   sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>,
   sourcesReady: boolean,
+  viewItem: (item: CalendarItemRow, occurrenceDate: string) => void,
 ) {
   const [modal, dispatchModal] = useReducer(
     transitionCalendarModal,
@@ -359,11 +365,34 @@ export function useCalendarModalState(
     modalOpIdRef.current += 1;
     return modalOpIdRef.current;
   }, []);
+  /** An event that can no longer be edited closes its form and shows instead. */
+  const showReadOnlyEvent = useEffectEvent(() => {
+    const edited = findReadOnlyEditedEvent(modal, sourcesByLocalId);
+    if (edited) viewItem(edited.item, edited.occurrenceDate);
+  });
   useEffect(() => {
     if (!sourcesReady) return;
+    showReadOnlyEvent();
     dispatchModal({ sourcesByLocalId, type: "sources-changed" });
   }, [sourcesByLocalId, sourcesReady]);
   return { dispatchModal, modal, nextModalOpId };
+}
+
+/** The item open in the calendar's place, and the dialog open over it. */
+function useCalendarItemState({
+  sourcesByLocalId,
+  ...shown
+}: Omit<Parameters<typeof useCalendarOpenItem>[0], "itemRoute"> & {
+  readonly sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>;
+}) {
+  const itemRoute = useCalendarItemRoute();
+  const openItemState = useCalendarOpenItem({ ...shown, itemRoute });
+  const modalState = useCalendarModalState(
+    sourcesByLocalId,
+    shown.queryState.sourcesAuthoritative,
+    openItemState.viewItem,
+  );
+  return { ...modalState, ...openItemState };
 }
 
 export function useCalendarController() {
@@ -416,10 +445,14 @@ export function useCalendarController() {
     trashContainerIds: folders.trashContainerIds,
     view: preferences.view,
   });
-  const modalState = useCalendarModalState(
-    derived.sourcesByLocalId,
-    queryState.sourcesAuthoritative,
-  );
+  const itemState = useCalendarItemState({
+    dispatchAgenda: agenda.dispatchAgenda,
+    indexStatus: backfillState.status,
+    queryState,
+    sourcesByLocalId: derived.sourcesByLocalId,
+    view: preferences.view,
+    visibleRange,
+  });
   const agendaInfinite = useAgendaInfiniteBinding({
     agendaModel,
     agendaState: agenda.agendaState,
@@ -440,7 +473,7 @@ export function useCalendarController() {
     ...restPrefActions,
     ...agenda,
     ...navActions,
-    ...modalState,
+    ...itemState,
     agendaInfinite,
     backfillState,
     openDocumentInExplorer,

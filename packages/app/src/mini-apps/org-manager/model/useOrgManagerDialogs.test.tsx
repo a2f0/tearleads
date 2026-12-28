@@ -12,9 +12,7 @@ function renderDialogs(initial: { mutating: boolean } = { mutating: false }) {
         canCreateGroup: true,
         canImportRosterUser: true,
         mutating,
-        selectGroup: (groupId) => calls.push(`selectGroup:${groupId}`),
         setError: (error) => calls.push(`setError:${error}`),
-        setOrgManagerView: (next) => calls.push(`setOrgManagerView:${next}`),
         setView: (next) => calls.push(`setView:${next}`),
       }),
     { initialProps: initial },
@@ -38,7 +36,7 @@ test("opening one dialog closes the other, which cannot come back", () => {
   expect(view.result.current.importUserIdDraft).toBe("");
 });
 
-test("opening a dialog clears the error, selection and draft", () => {
+test("opening a dialog clears the error and draft and opens its section", () => {
   const { calls, view } = renderDialogs();
   act(() => view.result.current.openCreateGroupDialog());
   act(() => view.result.current.setGroupNameDraft("Ops"));
@@ -48,13 +46,11 @@ test("opening a dialog clears the error, selection and draft", () => {
   act(() => view.result.current.openImportUserDialog());
   expect(calls).toEqual([
     "setError:null",
-    "selectGroup:null",
     "setView:groups",
     "setError:null",
-    "selectGroup:null",
     "setView:groups",
     "setError:null",
-    "setOrgManagerView:directory",
+    "setView:directory",
   ]);
 });
 

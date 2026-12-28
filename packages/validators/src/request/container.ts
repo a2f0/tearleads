@@ -6,6 +6,7 @@ import {
   nonEmptyStringSchema,
   plainObjectSchema,
   requiredUnknownSchema,
+  uuidV4StringSchema,
 } from "../schema";
 import {
   ContainerKekKeyringWireRecordSchema,
@@ -71,6 +72,7 @@ export type ContainerMutationRequest = z.infer<
  */
 export const ContainerRotationRequestSchema = loosePlainObject({
   ...containerMutationRequestShape,
+  carriedRekeyStageId: uuidV4StringSchema.optional(),
   containerRekeys: arraySchema(
     ContainerMutationRequestSchema,
     MAX_ROTATION_CONTAINER_REKEYS,

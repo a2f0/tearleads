@@ -3,7 +3,7 @@ import type {
   OrganizationDeviceDataUsage,
 } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useId, useState } from "react";
+import { useId } from "react";
 import {
   MiniAppSection,
   MiniAppSectionHeading,
@@ -21,19 +21,15 @@ import {
 } from "../../shared/DataUsageRows";
 import { DataUsageView } from "../../shared/DataUsageView";
 import { DATA_USAGE_LABELS } from "../../shared/dataUsageLabels";
+import type { SelectOrgManagerTab } from "../hooks/useOrgManagerRoute";
+import type { OrgManagerUsageTab } from "../routes";
 import type { DeviceDataUsageState } from "./deviceDataUsageState";
 import { OrganizationPendingBlobDeletion } from "./OrganizationPendingBlobDeletion";
 import { useDeviceDataUsage } from "./useDeviceDataUsage";
 
-type UsageTabId = "synced" | "device" | "pending-deletion";
-
-const USAGE_TABS: ReadonlyArray<MiniAppTabDescriptor<UsageTabId>> = [
+const USAGE_TABS: ReadonlyArray<MiniAppTabDescriptor<OrgManagerUsageTab>> = [
   { id: "synced", label: DATA_USAGE_LABELS.usageSyncedTab },
   { id: "device", label: DATA_USAGE_LABELS.usageDeviceTab },
-];
-
-const ADMIN_USAGE_TABS: ReadonlyArray<MiniAppTabDescriptor<UsageTabId>> = [
-  ...USAGE_TABS,
   { id: "pending-deletion", label: DATA_USAGE_LABELS.usagePendingDeletionTab },
 ];
 
@@ -134,38 +130,52 @@ export function OrgManagerUsageView({
   isOrgAdmin,
   organizationId,
   pending,
+  selectTab,
+  tab,
+  userId,
 }: {
   canSync: boolean | null;
   dataUsage: OrganizationDataUsage | null;
-  isOrgAdmin: boolean;
+  isOrgAdmin: boolean | null;
   organizationId: string;
   pending: boolean;
+  selectTab: SelectOrgManagerTab;
+  tab: OrgManagerUsageTab;
+  userId: string | null;
 }) {
   const idPrefix = useId();
-  const [activeTab, setActiveTab] = useState<UsageTabId>("synced");
-  const visibleTab =
-    activeTab === "pending-deletion" && !isOrgAdmin ? "synced" : activeTab;
+  const scopeKey = `${userId ?? "none"}:${organizationId}:${isOrgAdmin ? "admin" : "accessible"}`;
 
   return (
     <div>
       <MiniAppTabList
-        activeTab={visibleTab}
+        activeTab={tab}
         idPrefix={idPrefix}
         label={DATA_USAGE_LABELS.usageTabsLabel}
-        onSelect={setActiveTab}
-        tabs={isOrgAdmin ? ADMIN_USAGE_TABS : USAGE_TABS}
+        onSelect={selectTab}
+        tabs={USAGE_TABS}
       />
       <MiniAppTabPanel
-        activeTab={visibleTab}
+        activeTab={tab}
         className="org-manager-detail-tab-panel"
         idPrefix={idPrefix}
       >
-        {visibleTab === "pending-deletion" ? (
-          <OrganizationPendingBlobDeletion
-            key={organizationId}
-            organizationId={organizationId}
-          />
-        ) : visibleTab === "synced" ? (
+        {tab === "pending-deletion" ? (
+          isOrgAdmin === null ? (
+            <MiniAppSection>
+              <MiniAppSectionHeading>
+                <h2>Pending deletion</h2>
+              </MiniAppSectionHeading>
+              <MiniAppStatePanel busy title="Loading pending deletions..." />
+            </MiniAppSection>
+          ) : (
+            <OrganizationPendingBlobDeletion
+              key={scopeKey}
+              isOrgAdmin={isOrgAdmin}
+              organizationId={organizationId}
+            />
+          )
+        ) : tab === "synced" ? (
           <DataUsageView
             canSync={canSync}
             dataUsage={dataUsage}

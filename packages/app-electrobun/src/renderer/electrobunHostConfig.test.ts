@@ -69,6 +69,7 @@ describe("createElectrobunHostConfig", () => {
     expect(config.createWrappingKeyKeystore?.().provider).toBe(
       "electrobun-os-keychain",
     );
+    expect(config.createFileSaver?.().saveFileStream).toBeFunction();
 
     await config.clearNativeCache?.();
     expect(wiped()).toBe(1);

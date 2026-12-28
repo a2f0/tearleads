@@ -11,13 +11,17 @@ import {
   createDirectoryFixture,
   createRosterUserFixture,
 } from "../../../../test/helpers/org-manager/directoryFixtures";
-import { withPolicyHistoryRoute } from "../../../../test/helpers/org-manager/policyHistoryRoute";
+import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { compactFingerprint } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { GroupsView } from "./GroupsView";
 
-const RoutedGroupsView = withPolicyHistoryRoute(GroupsView);
+const RoutedGroupsView = withOrgManagerRoute(GroupsView, {
+  groupId: "group-1",
+  tab: "members",
+  view: "groups",
+});
 
 let restorePhoneLayout: (() => void) | null = null;
 

@@ -6,17 +6,29 @@ import { PrincipalPolicyValidationError } from "@tearleads/crypto";
 import type { BillingErrorCode } from "@tearleads/validators/billing";
 import type { PrincipalMemberEnvelopeRequest } from "@tearleads/validators/request";
 import type {
+  CarriedRekeyStageConflictErrorCode,
   CurrentPrincipalMemberEnvelopesResponse,
   PrincipalMemberEnvelopeResponse,
   PrincipalStatePayloadResponse,
   PrincipalStateResponse,
 } from "@tearleads/validators/response";
 import {
+  CARRIED_REKEY_STAGE_ERROR_CODES,
   CONTAINER_MUTATION_ERROR_CODES,
   USER_KEY_EPOCH_STALE_ERROR_CODE,
 } from "@tearleads/validators/response";
 import type { ContainerMutationError } from "../containers/mutations/errors";
 import { MemberKeysStaleError } from "./memberKeysStaleError";
+
+const CARRIED_REKEY_STAGE_CODE_SET: ReadonlySet<string> = new Set<string>(
+  Object.values(CARRIED_REKEY_STAGE_ERROR_CODES),
+);
+
+function isCarriedRekeyStageConflictCode(
+  code: unknown,
+): code is CarriedRekeyStageConflictErrorCode {
+  return typeof code === "string" && CARRIED_REKEY_STAGE_CODE_SET.has(code);
+}
 
 export class PrincipalPolicyError extends Error {
   constructor(
@@ -24,6 +36,7 @@ export class PrincipalPolicyError extends Error {
     readonly status: 400 | 403 | 404 | 409 | 500 | 503,
     readonly code?:
       | BillingErrorCode
+      | CarriedRekeyStageConflictErrorCode
       | typeof CONTAINER_MUTATION_ERROR_CODES.stateStale
       | typeof CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached
       | typeof USER_KEY_EPOCH_STALE_ERROR_CODE,
@@ -34,6 +47,10 @@ export class PrincipalPolicyError extends Error {
     readonly requiredContainerIds?: readonly string[] | undefined,
     /** Whose keys are newer than those that the policy was wrapped for. */
     readonly userIds?: readonly string[] | undefined,
+    /** Present when a carried-rekey stage is incomplete. */
+    readonly missingContainerIds?: readonly string[] | undefined,
+    /** Present when a carried-rekey stage contains stale entries. */
+    readonly staleContainerIds?: readonly string[] | undefined,
   ) {
     super(message);
   }
@@ -46,6 +63,21 @@ export class PrincipalPolicyReferenceError extends PrincipalPolicyError {
   }
 }
 
+function readStringArrayField(
+  body: object | undefined,
+  key: string,
+): readonly string[] | undefined {
+  if (!body) return undefined;
+  const value = Reflect.get(body, key);
+  if (
+    !Array.isArray(value) ||
+    !value.every((entry): entry is string => typeof entry === "string")
+  ) {
+    return undefined;
+  }
+  return value;
+}
+
 /**
  * Re-wrap a container mutation failure as a policy failure without losing the
  * recovery code or the descendant rekeys a refused rotation must carry.
@@ -54,16 +86,20 @@ export function principalPolicyErrorFromContainerMutation(
   error: ContainerMutationError,
 ): PrincipalPolicyError {
   const body = error.body;
+  const code =
+    body?.code === CONTAINER_MUTATION_ERROR_CODES.stateStale ||
+    body?.code === CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached ||
+    isCarriedRekeyStageConflictCode(body?.code)
+      ? body.code
+      : undefined;
   return new PrincipalPolicyError(
     error.message,
     error.status,
-    body?.code === CONTAINER_MUTATION_ERROR_CODES.stateStale ||
-      body?.code === CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached
-      ? body.code
-      : undefined,
-    body && "requiredContainerIds" in body
-      ? body.requiredContainerIds
-      : undefined,
+    code,
+    readStringArrayField(body, "requiredContainerIds"),
+    undefined,
+    readStringArrayField(body, "missingContainerIds"),
+    readStringArrayField(body, "staleContainerIds"),
   );
 }
 

@@ -57,9 +57,10 @@ export function createElectrobunHostConfig(
     // window.print() silently does nothing there. Printing through the CEF
     // renderer (Windows and Linux) is unverified, so it stays off everywhere.
     disablePrinting: true,
-    // The desktop WKWebView has no browser download destination; route the
-    // download through the Bun main process, which writes to ~/Downloads.
-    createFileSaver: createElectrobunFileSaver,
+    // The desktop WKWebView has no browser download destination; route small
+    // downloads and chunked backup streams through the Bun main process, which
+    // writes to ~/Downloads without buffering large archives in renderer RAM.
+    createFileSaver: () => createElectrobunFileSaver(input.nativeBridgeClient),
     clearNativeCache: () => input.nativeBridgeClient.wipeStorage(),
     createEngineClient: (options: CreateEngineClientOptions) =>
       createElectrobunNativeEngineClient(input.nativeBridgeClient, options),

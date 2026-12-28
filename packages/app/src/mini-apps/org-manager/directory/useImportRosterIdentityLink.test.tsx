@@ -53,7 +53,6 @@ async function importBob(linkIsGenuine: boolean) {
       sendDialogEvent: note("dialog"),
       setError: note("error"),
       setMutating: () => {},
-      setOrgManagerView: () => {},
     } as unknown as Params),
   );
   await act(() => view.result.current({ firstName: "Bob", lastName: "" }));

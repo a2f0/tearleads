@@ -917,6 +917,206 @@
         "additionalProperties": {},
         "description": "Confirmation that the pairing rendezvous has been deleted."
       },
+      "CarriedRekeyStageChunkEntry": {
+        "type": "object",
+        "properties": {
+          "containerId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Descendant container id updated by `request`."
+          },
+          "request": {
+            "$ref": "#/components/schemas/ContainerMutationRequest",
+            "description": "Complete signed `container.rekey` mutation payload to promote atomically."
+          }
+        },
+        "required": [
+          "containerId",
+          "request"
+        ],
+        "additionalProperties": {},
+        "description": "One signed descendant `container.rekey` mutation staged under a carried-rekey stage."
+      },
+      "CarriedRekeyStageConflictErrorResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "carried_rekey_stage_expired",
+              "carried_rekey_stage_incomplete",
+              "carried_rekey_stage_limit_reached",
+              "carried_rekey_stage_not_found",
+              "carried_rekey_stage_stale",
+              "carried_rekey_stage_target_mismatch"
+            ],
+            "description": "Machine-readable stage conflict code."
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Human-readable conflict detail."
+          },
+          "missingContainerIds": {
+            "type": "array",
+            "items": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "description": "Parent-first missing container ids when `code` is `carried_rekey_stage_incomplete`."
+          },
+          "staleContainerIds": {
+            "type": "array",
+            "items": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "description": "Parent-first stale container ids (including cascading staged descendants) when `code` is `carried_rekey_stage_stale`."
+          }
+        },
+        "required": [
+          "code",
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "Coded 409 conflict returned when a carried-rekey stage is expired, incomplete, stale, target-mismatched, or exceeds the per-user (4) or per-organization (8) active stage limit."
+      },
+      "CarriedRekeyStageFailureResponse": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/CarriedRekeyStageConflictErrorResponse"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorResponse"
+          }
+        ],
+        "description": "409 conflict returned by carried-rekey stage routes: either a coded stage conflict or an uncoded conflict (such as an organization being purged or an invalid target projection state)."
+      },
+      "CarriedRekeyStageNotFoundErrorResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "carried_rekey_stage_not_found",
+            "description": "Fixed literal `carried_rekey_stage_not_found`."
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Human-readable error detail."
+          }
+        },
+        "required": [
+          "code",
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "404 error returned when a carried-rekey stage does not exist or belongs to another user."
+      },
+      "CarriedRekeyStageStatusResponse": {
+        "type": "object",
+        "properties": {
+          "expectedContainerIds": {
+            "type": "array",
+            "items": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "description": "Ordered parent-first descendant container ids declared when the stage opened."
+          },
+          "expiresAt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "ISO-8601 expiration timestamp of the uncommitted stage."
+          },
+          "missingContainerIds": {
+            "type": "array",
+            "items": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "description": "Expected descendant container ids not yet uploaded, parent-first."
+          },
+          "organizationId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Organization namespace of the stage."
+          },
+          "stageId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Stable stage id passed to chunk uploads and committing requests."
+          },
+          "stagedContainerIds": {
+            "type": "array",
+            "items": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "description": "Uploaded descendant container ids currently held in the stage, parent-first."
+          },
+          "staleContainerIds": {
+            "type": "array",
+            "items": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "description": "Staged descendant container ids invalidated by concurrent head, policy, device-state, or parent re-sign changes, parent-first."
+          },
+          "targetContainerId": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bound primary container id when `targetKind` is `container_rotation`, otherwise null."
+          },
+          "targetKind": {
+            "type": "string",
+            "enum": [
+              "container_rotation",
+              "principal_policy"
+            ],
+            "description": "Committing mutation kind bound to this stage."
+          },
+          "targetPrincipalId": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bound group principal id when `targetKind` is `principal_policy`, otherwise null."
+          }
+        },
+        "required": [
+          "expectedContainerIds",
+          "expiresAt",
+          "missingContainerIds",
+          "organizationId",
+          "stageId",
+          "stagedContainerIds",
+          "staleContainerIds",
+          "targetContainerId",
+          "targetKind",
+          "targetPrincipalId"
+        ],
+        "additionalProperties": {},
+        "description": "Current upload progress, parent-first staleness set, and expiration of an uncommitted carried-rekey stage."
+      },
       "ChallengeRequest": {
         "type": "object",
         "properties": {
@@ -999,7 +1199,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "maxItems": 256
+                "maxItems": 1024
               }
             },
             "required": [
@@ -1008,6 +1208,9 @@
               "requiredContainerIds"
             ],
             "additionalProperties": {}
+          },
+          {
+            "$ref": "#/components/schemas/CarriedRekeyStageConflictErrorResponse"
           },
           {
             "type": "object",
@@ -1049,7 +1252,7 @@
             "$ref": "#/components/schemas/MemberKeysStaleErrorResponse"
           }
         ],
-        "description": "A group policy commit refused because the container mutations it carries are stale."
+        "description": "A group policy commit refused because the container mutations or carried-rekey stage it carries are stale or invalid."
       },
       "CommitOrganizationGroupPolicyRequest": {
         "type": "object",
@@ -2683,6 +2886,45 @@
         "additionalProperties": {},
         "description": "Acknowledges a re-citation by its event hash and new manifest head; keys are unchanged."
       },
+      "ContainerRotationFailureResponse": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/ContainerMutationErrorCode"
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1
+              },
+              "requiredContainerIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "maxItems": 1024
+              },
+              "systemSlotTaken": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "error"
+            ],
+            "additionalProperties": {}
+          },
+          {
+            "$ref": "#/components/schemas/PrincipalPolicyStaleErrorResponse"
+          },
+          {
+            "$ref": "#/components/schemas/CarriedRekeyStageConflictErrorResponse"
+          }
+        ],
+        "description": "A refused container rotation: a coded conflict (including carried-rekey stage conflicts) or a stale principal policy with the current heads."
+      },
       "ContainerRotationRequest": {
         "type": "object",
         "properties": {
@@ -2811,6 +3053,11 @@
               "properties": {},
               "additionalProperties": {}
             }
+          },
+          "carriedRekeyStageId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Uncommitted carried-rekey stage id to promote atomically instead of inline `containerRekeys`."
           },
           "containerRekeys": {
             "type": "array",
@@ -3286,6 +3533,93 @@
         ],
         "additionalProperties": false,
         "description": "Per-container access or consistency failure inside a batched writer-projection response."
+      },
+      "CreateCarriedRekeyStageForContainerRotationRequest": {
+        "type": "object",
+        "properties": {
+          "expectedContainerIds": {
+            "type": "array",
+            "items": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "minItems": 1,
+            "description": "Ordered parent-first list of descendant container ids the stage will commit (1 to 1,024 unique ids)."
+          },
+          "organizationId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Organization that owns the rotated subtree."
+          },
+          "targetContainerId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Primary container id rotated by the committing request."
+          },
+          "targetKind": {
+            "type": "string",
+            "const": "container_rotation",
+            "description": "Fixed literal `container_rotation`."
+          }
+        },
+        "required": [
+          "expectedContainerIds",
+          "organizationId",
+          "targetContainerId",
+          "targetKind"
+        ],
+        "additionalProperties": {},
+        "description": "Opens a carried-rekey stage bound to a primary container rotation (`revoke`, `rekey`, or `move`)."
+      },
+      "CreateCarriedRekeyStageForPrincipalPolicyRequest": {
+        "type": "object",
+        "properties": {
+          "expectedContainerIds": {
+            "type": "array",
+            "items": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "minItems": 1,
+            "description": "Ordered parent-first list of carried descendant container ids the stage will commit (1 to 1,024 unique ids)."
+          },
+          "organizationId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Organization that owns the group and carried subtree."
+          },
+          "targetKind": {
+            "type": "string",
+            "const": "principal_policy",
+            "description": "Fixed literal `principal_policy`."
+          },
+          "targetPrincipalId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Group principal id whose policy commit will promote this stage."
+          }
+        },
+        "required": [
+          "expectedContainerIds",
+          "organizationId",
+          "targetKind",
+          "targetPrincipalId"
+        ],
+        "additionalProperties": {},
+        "description": "Opens a carried-rekey stage bound to a group principal policy rematerialization."
+      },
+      "CreateCarriedRekeyStageRequest": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/CreateCarriedRekeyStageForContainerRotationRequest"
+          },
+          {
+            "$ref": "#/components/schemas/CreateCarriedRekeyStageForPrincipalPolicyRequest"
+          }
+        ],
+        "description": "Request body opening an uncommitted carried descendant rekey stage bound to either a container rotation or a group policy rematerialization."
       },
       "CreateDevicePairingRequest": {
         "type": "object",
@@ -11714,6 +12048,11 @@
       "PutPrincipalPolicyRequest": {
         "type": "object",
         "properties": {
+          "carriedRekeyStageId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Uncommitted carried-rekey stage id to promote atomically with a group policy rematerialization instead of inline carried rekeys."
+          },
           "containerMutations": {
             "type": "array",
             "items": {
@@ -16508,6 +16847,25 @@
         "additionalProperties": false,
         "description": "An administrator's two-factor requirement for one member."
       },
+      "UploadCarriedRekeyStageChunkRequest": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CarriedRekeyStageChunkEntry"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "description": "Unique staged descendant rekey entries in this chunk."
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "additionalProperties": {},
+        "description": "Idempotent chunk upload or parent-first re-sign batch of 1 to 64 staged descendant rekeys."
+      },
       "UserDeviceChainResponse": {
         "type": "object",
         "properties": {
@@ -20733,6 +21091,465 @@
         ]
       }
     },
+    "/containers/carried-rekey-stages/{stageId}/chunks": {
+      "put": {
+        "operationId": "containers.carriedRekeyStages.uploadChunk",
+        "summary": "Upload or re-sign a chunk of staged carried rekeys",
+        "description": "Idempotently upserts up to 64 signed descendant `container.rekey` requests into an owned, unexpired carried-rekey stage. Uploading an existing `containerId` replaces its staged payload for parent-first re-signing after concurrent state changes, and returns updated stage progress and staleness.",
+        "tags": [
+          "Containers"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "stageId",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadCarriedRekeyStageChunkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarriedRekeyStageStatusResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRequiredErrorResponse"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarriedRekeyStageNotFoundErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarriedRekeyStageFailureResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/containers/carried-rekey-stages/{stageId}": {
+      "delete": {
+        "operationId": "containers.carriedRekeyStages.abandon",
+        "summary": "Abandon a carried descendant rekey stage",
+        "description": "Deletes an owned uncommitted carried-rekey stage and all of its staged entries immediately.",
+        "tags": [
+          "Containers"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "stageId",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarriedRekeyStageNotFoundErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "containers.carriedRekeyStages.get",
+        "summary": "Get carried descendant rekey stage status",
+        "description": "Returns an owned carried-rekey stage's upload progress (`stagedContainerIds`, `missingContainerIds`) and parent-first `staleContainerIds` (covering direct manifest head advances, cited `principalPolicyRefs` or `referencedUserDeviceHeads` advances, and cascading child citations after a staged parent is re-signed).",
+        "tags": [
+          "Containers"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "stageId",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarriedRekeyStageStatusResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRequiredErrorResponse"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarriedRekeyStageNotFoundErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarriedRekeyStageFailureResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/containers/carried-rekey-stages": {
+      "post": {
+        "operationId": "containers.carriedRekeyStages.create",
+        "summary": "Create a carried descendant rekey stage",
+        "description": "Opens an uncommitted stage for uploading carried descendant `container.rekey` requests in bounded chunks (up to 64 per request and 1,024 total) before promoting them atomically with a container rotation or group policy rematerialization. Requires direct organization access and active sync eligibility; nothing becomes visible until promotion commits.",
+        "tags": [
+          "Containers"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCarriedRekeyStageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarriedRekeyStageStatusResponse"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRequiredErrorResponse"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarriedRekeyStageFailureResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/containers/documents/query": {
       "post": {
         "operationId": "containers.documentLanes.query",
@@ -21602,7 +22419,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ContainerMutationFailureResponse"
+                  "$ref": "#/components/schemas/ContainerRotationFailureResponse"
                 }
               }
             },
@@ -21866,7 +22683,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ContainerMutationFailureResponse"
+                  "$ref": "#/components/schemas/ContainerRotationFailureResponse"
                 }
               }
             },
@@ -22001,7 +22818,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ContainerMutationFailureResponse"
+                  "$ref": "#/components/schemas/ContainerRotationFailureResponse"
                 }
               }
             },
@@ -26066,6 +26883,140 @@
           {
             "description": "assignedSeatCount equals the number of assignedUserIds in the response",
             "id": "response.organization-billing-assigned-seats"
+          }
+        ]
+      }
+    },
+    "/organizations/{organizationId}/blobs/pending-deletion/accessible": {
+      "get": {
+        "operationId": "organizations.blobs.pendingDeletion.listAccessible",
+        "summary": "List pending blob deletions accessible to a current organization member",
+        "description": "Requires current verified direct organization membership and verified read access to at least one live document holding a detached attachment binding for each returned blob. Covers grace-period and eligible blobs only; post-pruning physical-deletion work and blobs without verifiable binding provenance fail closed and are omitted. Active, rebound and physically deleted blobs are omitted. Eligibility is a snapshot, not a promised deletion time. Continuation cursors are sealed to the caller and organization and authority is rechecked on every page; pages default to 50 and are bounded to 100.",
+        "tags": [
+          "Organizations"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "organizationId",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingBlobDeletionsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
           }
         ]
       }

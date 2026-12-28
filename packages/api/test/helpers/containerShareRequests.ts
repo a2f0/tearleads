@@ -41,7 +41,7 @@ export async function buildGrantRequest(input: {
   });
 }
 
-export async function buildGroupGrantRequest(input: {
+export async function buildGroupGrantRequestWithBundle(input: {
   readonly accessLevel?: "admin" | "read" | "write";
   readonly containerManifestHistory?: readonly AccessManifestBundleWire[];
   readonly parentKekState: VerifiedContainerKekState | null;
@@ -53,12 +53,20 @@ export async function buildGroupGrantRequest(input: {
   readonly principalReference: ContainerGrantPrincipalHead;
   readonly signer: TestUser;
   readonly userRecipientKeys?: readonly ContainerUserRecipientKey[];
-}): Promise<ContainerMutationRequest> {
+}): Promise<{
+  readonly bundle: AccessManifestBundleWire;
+  readonly request: ContainerMutationRequest;
+}> {
   const previous = asVerifiedContainerManifest(input.previous);
+  const loadedPolicies = await loadPrincipalPoliciesForContainerPaths([
+    input.previousContainerPath,
+  ]);
   const principalPolicies = uniquePrincipalPolicies([
-    ...(await loadPrincipalPoliciesForContainerPaths([
-      input.previousContainerPath,
-    ])),
+    ...loadedPolicies.filter(
+      (policy) =>
+        policy.principalType !== input.principalPolicy.principalType ||
+        policy.principalId !== input.principalPolicy.principalId,
+    ),
     ...(input.principalPolicies ?? []),
     input.principalPolicy,
   ]);
@@ -68,7 +76,7 @@ export async function buildGroupGrantRequest(input: {
     accessLevel: input.accessLevel ?? ("read" as const),
   };
 
-  const { request } = await assembleContainerGrantRequest({
+  return assembleContainerGrantRequest({
     buildWraps: (wrapManifestHash) => [
       ...(input.previousKekState.wraps as readonly ContainerKeyWrap[]).filter(
         (existingWrap) =>
@@ -118,5 +126,11 @@ export async function buildGroupGrantRequest(input: {
     signer: input.signer,
     userRecipientKeys: input.userRecipientKeys ?? [],
   });
+}
+
+export async function buildGroupGrantRequest(
+  input: Parameters<typeof buildGroupGrantRequestWithBundle>[0],
+): Promise<ContainerMutationRequest> {
+  const { request } = await buildGroupGrantRequestWithBundle(input);
   return request;
 }

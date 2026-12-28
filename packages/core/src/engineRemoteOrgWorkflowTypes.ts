@@ -69,7 +69,9 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
-      readonly operation: "listPendingBlobDeletions";
+      readonly operation:
+        | "listPendingBlobDeletions"
+        | "listAccessiblePendingBlobDeletions";
       readonly organizationId: string;
       readonly cursor?: string;
       readonly limit?: number;

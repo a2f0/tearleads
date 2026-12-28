@@ -10,8 +10,15 @@ import {
   WindowMenuProvider,
 } from "@tearleads/windowing";
 import { type RenderResult, render } from "@testing-library/react";
-import type { ComponentProps, ReactElement } from "react";
+import {
+  type ComponentProps,
+  type ReactElement,
+  useMemo,
+  useState,
+} from "react";
+import { useMiniAppDetailBackAction } from "../../../src/components/mini-app/useMiniAppDetailBackAction";
 import { ExplorerBlobBrowserPanel } from "../../../src/mini-apps/explorer/detail/blob/ExplorerBlobBrowserPanel";
+import type { BlobBrowserRoute } from "../../../src/mini-apps/explorer/detail/blob/useBlobBrowserData";
 import type { BlobPickTarget } from "../../../src/mini-apps/shared/blob-pick/BlobPickProvider";
 import { EMPTY_BLOB_STORE } from "./blobBrowserFixtures";
 
@@ -124,6 +131,42 @@ function BackActionProbe(): ReactElement | null {
 
 type BlobBrowserProps = ComponentProps<typeof ExplorerBlobBrowserPanel>;
 
+const BLOB_LIST_ROUTE: BlobBrowserRoute = { blobId: null, storageKey: null };
+
+/**
+ * Stands in for Explorer's route: keeps which blob is open, if any, and offers
+ * the host's Back from one opened here.
+ */
+export function RoutedBlobBrowser({
+  openBlobBrowserRoute,
+  route: initialRoute = BLOB_LIST_ROUTE,
+  ...props
+}: Omit<BlobBrowserProps, "openBlobBrowserRoute" | "route"> &
+  Partial<Pick<BlobBrowserProps, "openBlobBrowserRoute" | "route">>) {
+  const [route, setRoute] = useState<BlobBrowserRoute>(initialRoute);
+  const backAction = useMemo(
+    () =>
+      route === initialRoute
+        ? null
+        : { label: "Back", onBack: () => setRoute(initialRoute) },
+    [initialRoute, route],
+  );
+  useMiniAppDetailBackAction(backAction);
+  return (
+    <ExplorerBlobBrowserPanel
+      {...props}
+      openBlobBrowserRoute={(target, options) => {
+        setRoute({
+          blobId: target?.blobId ?? null,
+          storageKey: target?.storageKey ?? null,
+        });
+        openBlobBrowserRoute?.(target, options);
+      }}
+      route={route}
+    />
+  );
+}
+
 export interface BlobBrowserTestOptions
   extends Partial<Omit<BlobBrowserProps, "loadBlobInfo">> {
   loadBlobInfo?: (
@@ -135,21 +178,28 @@ export interface BlobBrowserTestOptions
 export function createBlobBrowserElement(
   options: BlobBrowserTestOptions = {},
 ): ReactElement {
-  const { loadBlobInfo, rows = [], ...rest } = options;
+  const { loadBlobInfo, route, rows = [], ...rest } = options;
   const loader =
     loadBlobInfo ?? (async () => ({ rows, totalCount: rows.length }));
-  return (
+  const props = {
+    blobStore: EMPTY_BLOB_STORE,
+    loadBlobInfo: loader,
+    nodes: [],
+    onCancelBlobPick: () => undefined,
+    online: true,
+    openDocumentInfoRoute: () => undefined,
+    selectDocumentProjection: () => undefined,
+    ...rest,
+  };
+  // A test that names the route moves it itself.
+  return route ? (
     <ExplorerBlobBrowserPanel
-      blobStore={EMPTY_BLOB_STORE}
-      loadBlobInfo={loader}
-      nodes={[]}
-      online={true}
-      onCancelBlobPick={() => undefined}
-      openDocumentInfoRoute={() => undefined}
-      route={{ blobId: null, storageKey: null }}
-      selectDocumentProjection={() => undefined}
-      {...rest}
+      openBlobBrowserRoute={() => undefined}
+      {...props}
+      route={route}
     />
+  ) : (
+    <RoutedBlobBrowser {...props} />
   );
 }
 

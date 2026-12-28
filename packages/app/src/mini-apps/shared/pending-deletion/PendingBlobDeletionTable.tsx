@@ -63,10 +63,12 @@ function BlobIdentity({
 }
 
 export function PendingBlobDeletionTable({
+  emptyMessage = "No blobs are pending deletion.",
   rows,
   loading,
   showOrganization,
 }: {
+  emptyMessage?: string;
   rows: ReadonlyArray<PendingBlobDeletion>;
   loading: boolean;
   showOrganization: boolean;
@@ -80,9 +82,7 @@ export function PendingBlobDeletionTable({
       <MiniAppTable aria-label="Pending blob deletions" columns={columns}>
         {rows.length === 0 ? (
           <MiniAppTableEmptyRow colSpan={columns.length}>
-            {loading
-              ? "Loading pending deletions..."
-              : "No blobs are pending deletion."}
+            {loading ? "Loading pending deletions..." : emptyMessage}
           </MiniAppTableEmptyRow>
         ) : (
           rows.map((blob) => (

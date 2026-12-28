@@ -255,38 +255,21 @@
   opacity: var(--opacity-muted);
 }
 
-.calendar-modal-badge-row {
+.calendar-item-badge-row {
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
 }
 
-.calendar-modal-badge {
+.calendar-item-badge {
   font-size: var(--font-size-xs);
   font-weight: 700;
   text-transform: uppercase;
   opacity: var(--opacity-heading);
 }
 
-.calendar-detail-list {
-  display: grid;
-  gap: var(--space-xs);
-  margin: 0;
-  font-size: var(--font-size-sm);
-}
-
-.calendar-detail-list dt {
-  font-size: var(--font-size-xs);
-  opacity: var(--opacity-muted);
-}
-
-.calendar-detail-list dd {
-  margin: 0;
-}
-
-.calendar-detail-notes {
+.calendar-item-notes {
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 :root[data-navigation-mode="routed"] .calendar-segmented-btn,

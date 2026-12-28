@@ -342,7 +342,6 @@ export {
   type EngineOrgSessionOptions,
   getCachedEngineUserOrganizations,
   listEngineOrgSyncPauses,
-  listEnginePendingBlobDeletions,
   listEngineUserOrganizations,
   refreshEngineUserOrganizations,
   setEngineOrganizationLeaveRequested,
@@ -359,6 +358,10 @@ export {
   projectEngineGroupMembers,
   projectEngineUserDetail,
 } from "./org/engineOrgReadModelAdapter";
+export {
+  listEngineAccessiblePendingBlobDeletions,
+  listEnginePendingBlobDeletions,
+} from "./org/enginePendingBlobDeletions";
 export {
   type RecoverEnginePurgedOrganizationInput,
   recoverEnginePurgedOrganization,

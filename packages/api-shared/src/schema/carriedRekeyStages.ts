@@ -65,9 +65,9 @@ export interface CarriedRekeyStageDeviceHeadRef {
  * Indexes:
  * - `(expiresAt, id)` backs the expiry sweep.
  * - `(organizationId, expiresAt, id)` backs per-organization active stage
- *   counting and future organization purge cleanup (wired with the first writer).
- * - `(ownerUserId, expiresAt, id)` backs owner stage lookups and future account
- *   deletion cleanup (wired with the first writer).
+ *   counting and organization purge cleanup.
+ * - `(ownerUserId, expiresAt, id)` backs owner stage lookups and account
+ *   deletion cleanup.
  */
 export const carriedRekeyStages = pgTable(
   "carried_rekey_stages",
@@ -132,7 +132,8 @@ export const carriedRekeyStages = pgTable(
  * - `expectedParentContainerId`: Immediate parent container id in the
  *   speculative chain.
  * - `expectedParentManifestHash`: Parent manifest hash cited by this entry in
- *   `previousContainerPathRefs` (either a committed ancestor head or an earlier
+ *   `previousContainerPathRefs` (a committed ancestor head, the committing
+ *   target or rematerialized container's new manifest hash, or an earlier
  *   staged ancestor's `expectedManifestHash`).
  * - `expectedParentKeyEpochId`: Parent `containerKeyEpochId` cited by this
  *   entry's `parentKekRef`, enabling cascading staleness detection when a

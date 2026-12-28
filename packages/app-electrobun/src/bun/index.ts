@@ -40,10 +40,21 @@ const keychainService =
   TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE.length > 0
     ? TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE
     : DEFAULT_ELECTROBUN_KEYCHAIN_SERVICE;
+function revealDownloadedFile(path: string): void {
+  try {
+    Utils.showItemInFolder(path);
+  } catch (error) {
+    console.error("electrobun: failed to reveal downloaded file", error);
+    mainDiagnostics?.captureError(error, "background-error");
+  }
+}
+
 const nativeHost = createElectrobunNativeHost({
   allowedHost: allowedBridgeHost,
   allowedOrigin: allowedBridgeOrigin,
+  downloadsDir: Utils.paths.downloads,
   keychainService,
+  onRevealDownload: revealDownloadedFile,
   packageDir: process.env[packageDirEnvName],
   userDataDir: Utils.paths.userData,
 });
@@ -99,12 +110,7 @@ async function handleSaveFileRequest(req: Request): Promise<Response | null> {
 
   // Reveal where the download landed. A reveal failure must not fail the save,
   // whose bytes are already on disk.
-  try {
-    Utils.showItemInFolder(plan.path);
-  } catch (error) {
-    console.error("electrobun: failed to reveal downloaded file", error);
-    mainDiagnostics?.captureError(error, "background-error");
-  }
+  revealDownloadedFile(plan.path);
 
   return Response.json({ path: plan.path });
 }

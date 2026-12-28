@@ -8,6 +8,7 @@ import {
   accessManifests,
   blobStages,
   blobs,
+  carriedRekeyStages,
   containerDocumentSyncTombstones,
   containerKeyEpochs,
   containerKeyWraps,
@@ -371,6 +372,9 @@ export async function deleteOrganizationRemoteRows(input: {
     executor: input.executor,
     scope: input.scope,
   });
+  await input.executor
+    .delete(carriedRekeyStages)
+    .where(eq(carriedRekeyStages.organizationId, input.organizationId));
   await input.executor
     .update(blobStages)
     .set({ expiresAt: input.now })

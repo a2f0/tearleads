@@ -1,6 +1,7 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import {
   blobStages,
+  carriedRekeyStages,
   containerSyncTombstones,
   documentManifestObservations,
   organizationBilling,
@@ -256,6 +257,9 @@ export async function scrubUserRecordsAndSchedulePurge(input: {
   await tx
     .delete(documentManifestObservations)
     .where(eq(documentManifestObservations.userId, userId));
+  await tx
+    .delete(carriedRekeyStages)
+    .where(eq(carriedRekeyStages.ownerUserId, userId));
   // Mark staged multipart uploads expired rather than hard-deleting their rows
   // so object-storage cleanup can abort the uploads and delete their keys.
   await tx

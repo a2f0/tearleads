@@ -7,7 +7,6 @@ import type {
 import {
   act,
   cleanup,
-  render,
   renderHook,
   waitFor,
   within,
@@ -21,6 +20,7 @@ import {
   createTestContainerGroup,
   createTestContainerSecurity,
 } from "../../../../../test/helpers/explorer/containerInfoFixtures";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import {
   EXPLORER_LABELS,
@@ -232,7 +232,7 @@ function securitySyncRemoteInfo(): NonNullable<ContainerInfo["remoteInfo"]> {
 test("folded security path rows keep manifest, key epoch, and counts", () => {
   const restoreLayout = mockPhoneRoutedLayout();
   try {
-    const view = render(
+    const view = renderInfoPage(
       createElement(ExplorerContainerInfoSecuritySection, {
         containerNamesById: new Map([["container-1", "Documents"]]),
         remoteInfo: securitySyncRemoteInfo(),
@@ -263,7 +263,7 @@ test("folded security path rows keep manifest, key epoch, and counts", () => {
 test("folded sync cursor rows keep the cursor and saved times", () => {
   const restoreLayout = mockPhoneRoutedLayout();
   try {
-    const view = render(
+    const view = renderInfoPage(
       createElement(ExplorerContainerInfoSyncCursorsSection, {
         remoteInfo: securitySyncRemoteInfo(),
       }),

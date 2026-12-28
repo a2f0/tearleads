@@ -105,7 +105,7 @@ test(
 
     // The signed request reaches the founder's roster through the directory
     // lane, verified against the peer's signing key. Importing the peer left
-    // its detail open, so return to the roster list first.
+    // its detail open, which the Directory section returns to the roster from.
     await interact(() => {
       fireEvent.click(
         within(founderPane).getByRole("button", {
@@ -113,14 +113,6 @@ test(
         }),
       );
     });
-    const back = within(founderPane).queryByRole("button", {
-      name: ORG_MANAGER_LABELS.back,
-    });
-    if (back) {
-      await interact(() => {
-        fireEvent.click(back);
-      });
-    }
     await waitForCondition(
       () => rosterRowAskingToLeave(founderPane) !== null,
       "The founder's roster did not show the peer asking to leave.",
