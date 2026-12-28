@@ -8,11 +8,8 @@ import {
 
 export type PolicyHistoryActions = Pick<
   ReturnType<typeof useOrgManagerActions>,
-  "loadLocalPolicyHistory" | "loadPolicyHistory"
-> &
-  Partial<
-    Pick<ReturnType<typeof useOrgManagerActions>, "loadLocalDirectoryAndGroups">
-  >;
+  "loadLocalDirectoryAndGroups" | "loadLocalPolicyHistory" | "loadPolicyHistory"
+>;
 
 export interface PolicyHistoryLoadContext {
   readonly actions: PolicyHistoryActions;
@@ -37,8 +34,8 @@ const FAIL_CLOSED_POLICY_ERROR_CODES = new Set([
 ]);
 
 function readObjectField(error: unknown, key: string): unknown {
-  return typeof error === "object" && error !== null && key in error
-    ? (error as Record<string, unknown>)[key]
+  return typeof error === "object" && error !== null
+    ? Reflect.get(error, key)
     : undefined;
 }
 
@@ -98,9 +95,6 @@ function clearPolicyHistory(ctx: PolicyHistoryLoadContext): void {
 async function isLocalOrgReadModelPresent(
   actions: PolicyHistoryActions,
 ): Promise<boolean> {
-  if (!actions.loadLocalDirectoryAndGroups) {
-    return false;
-  }
   return (await actions.loadLocalDirectoryAndGroups()) !== null;
 }
 

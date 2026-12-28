@@ -91,9 +91,8 @@ function renderPolicyHistoryRefresher(input: {
           settledCount += 1;
         },
         orgManagerActions: {
-          ...(input.loadLocalDirectoryAndGroups
-            ? { loadLocalDirectoryAndGroups: input.loadLocalDirectoryAndGroups }
-            : {}),
+          loadLocalDirectoryAndGroups:
+            input.loadLocalDirectoryAndGroups ?? (async () => null),
           loadLocalPolicyHistory: input.loadLocalPolicyHistory,
           loadPolicyHistory: input.loadPolicyHistory,
         } as unknown as Parameters<
