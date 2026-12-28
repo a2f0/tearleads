@@ -232,12 +232,13 @@ pub fn load_interest_nodes<S: StoragePort + ?Sized>(
 }
 
 /// Classifies a [`SyncError`] into a user-facing [`SyncRefusalCode`], or `None`
-/// for a transient failure (transport drop, timeout, rate limit, `5xx`, `202`
-/// preparation pending, or `401` awaiting renewal): nothing refused the request
-/// permanently, so it is retried without asking the user to act.
+/// for a transient or local storage-full failure (transport drop, timeout, rate
+/// limit, `5xx`, `202` preparation pending, `401` awaiting renewal, or exhausted
+/// disk/quota): the server did not refuse the request permanently, so the lane
+/// must not be mislabeled `ServerRejected`.
 #[must_use]
 pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
-    if err.is_transient_failure() {
+    if err.is_transient_failure() || err.is_storage_full() {
         return None;
     }
     Some(match err {

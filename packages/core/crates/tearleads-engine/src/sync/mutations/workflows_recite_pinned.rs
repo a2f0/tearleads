@@ -387,13 +387,20 @@ where
             ctx,
         )
         .map_err(|err| {
-            let undone = RepoError::InvalidInput(err.to_string());
+            let undone = if err.is_storage_full() {
+                RepoError::Storage(tearleads_client::ports::PortError::StorageFull(
+                    err.to_string(),
+                ))
+            } else {
+                RepoError::InvalidInput(err.to_string())
+            };
             failure = Some(err);
             undone
         })
     });
     match (recited, failure) {
         (Err(RepoError::InvalidInput(_)), Some(err)) if err.is_step_http_yield() => Err(err),
+        (Err(RepoError::Storage(err)), Some(captured)) if err.is_storage_full() => Err(captured),
         (Err(RepoError::InvalidInput(_)), Some(err)) => {
             record_keying_security_incident(
                 storage,

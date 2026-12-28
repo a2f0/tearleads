@@ -248,10 +248,10 @@ fn names_another_file<P: StepPorts>(
     }))
 }
 
-/// Returns `true` when `err` is a local SQLite storage failure that must
-/// abort recovery rather than being skipped as an untrusted candidate.
-pub(super) const fn is_fatal_recovery_error(err: &SyncError) -> bool {
-    matches!(err, SyncError::Repo(_))
+/// Returns `true` when `err` is a local SQLite or storage-full failure that
+/// must abort recovery rather than being skipped as an untrusted candidate.
+pub(super) fn is_fatal_recovery_error(err: &SyncError) -> bool {
+    matches!(err, SyncError::Repo(_)) || err.is_storage_full()
 }
 
 /// Records a local security incident when a recoverable candidate fails
