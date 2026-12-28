@@ -4,7 +4,9 @@ import {
   MiniAppSectionHeading,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useAppFeatureFlags } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
+import { useExplorerVisibleContainerIds } from "../../../stores/explorer/useExplorerVisibleContainerIds";
 import { useOptionalMiniAppBusActions } from "../../shared/bus/bus";
+import { createOpenExplorerFolderRequest } from "../../shared/bus/openExplorerFolder";
 import { useGrantRowMenu } from "../../shared/grants/useGrantRowMenu";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerGrantRouteRef } from "../routes";
@@ -46,6 +48,7 @@ export function GrantSections({
   sections: ReadonlyArray<GrantSectionDescriptor>;
 }) {
   const busActions = useOptionalMiniAppBusActions();
+  const visibleExplorerContainerIds = useExplorerVisibleContainerIds();
   const { grantRowMenu, openGrantRowMenu } = useGrantRowMenu<NamedGrant>({
     onOpen: (grant) =>
       openGrantRoute({
@@ -55,17 +58,14 @@ export function GrantSections({
       }),
     openFolder: busActions
       ? {
+          canOpen: (grant) =>
+            visibleExplorerContainerIds === null ||
+            visibleExplorerContainerIds.has(grant.containerId),
           label: ORG_MANAGER_LABELS.openFolderAction,
           onOpen: (grant) =>
-            busActions.openMiniApp({
-              appId: "explorer",
-              message: {
-                appId: "explorer",
-                containerId: grant.containerId,
-                type: "focus-container-contents",
-              },
-              pathSegments: ["items", grant.containerId],
-            }),
+            busActions.openMiniApp(
+              createOpenExplorerFolderRequest(grant.containerId),
+            ),
         }
       : undefined,
     revoke: {

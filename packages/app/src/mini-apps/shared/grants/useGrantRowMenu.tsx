@@ -31,16 +31,17 @@ interface GrantRowMenuActions<Grant> {
   onOpen: (grant: Grant, position: MenuPosition) => void;
   /**
    * Omit on surfaces that are already looking at the folder (such as Explorer's
-   * Get Info sharing list).
+   * Get Info sharing list). `canOpen` false keeps the item visible but disabled.
    */
   openFolder?:
     | {
+        canOpen?: ((grant: Grant) => boolean) | undefined;
         label: string;
         onOpen: (grant: Grant, position: MenuPosition) => void;
       }
     | undefined;
   /**
-   * Omit on surfaces that cannot revoke; the menu then offers Open alone.
+   * Omit on surfaces that cannot revoke; the item is then left out.
    * `canRevoke` false keeps the item visible but disabled. `label` comes from
    * the surface that owns revoking, so the menu item reads the same as that
    * surface's other Revoke controls.
@@ -78,6 +79,7 @@ function GrantRowMenu<Grant>({
       />
       {openFolder ? (
         <MenuItem
+          disabled={openFolder.canOpen ? !openFolder.canOpen(grant) : false}
           icon={FolderOpenIcon}
           label={openFolder.label}
           onClick={() => {

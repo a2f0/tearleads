@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import type { ContainerNode } from "@tearleads/client-sdk";
 import {
   MiniAppWindow,
   RoutedPane,
@@ -6,21 +7,38 @@ import {
   useWindowStateData,
   WindowStateProvider,
 } from "@tearleads/windowing";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import {
   createMiniApps,
   EmptyMiniApp,
 } from "../../../../test/helpers/miniAppBusFixtures";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
+import {
+  appFeatureFlagStorageKey,
+  saveAppFeatureFlag,
+} from "../../../providers/feature-flags/appFeatureFlags";
+import * as DeviceFirstProvider from "../../../stores/device-first/DeviceFirstProvider";
 import { MiniAppBusProvider, useMiniAppMessage } from "../../shared/bus/bus";
 import { getContainerDisplayLabel, getGrantPrincipalLabel } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { GrantsView } from "./GrantsView";
 import type { NamedGrant } from "./namedGrants";
 
+const HIDE_SYSTEM_GRANTS_KEY = appFeatureFlagStorageKey(
+  "hide-org-manager-system-grants",
+);
+
 afterEach(() => {
   cleanup();
+  mock.restore();
+  globalThis.localStorage.removeItem(HIDE_SYSTEM_GRANTS_KEY);
   window.history.replaceState(null, "", "/");
 });
 
@@ -127,6 +145,20 @@ function OpenWindows() {
   ));
 }
 
+function createExplorerProbe(receivedFocusIds: string[]) {
+  return function ExplorerProbe() {
+    const { pathSegments } = useMiniAppRouteSegments("explorer");
+    useMiniAppMessage("explorer", (message) => {
+      if (message.type === "focus-container-contents") {
+        receivedFocusIds.push(message.containerId);
+      }
+    });
+    return (
+      <output data-testid="explorer-route">{pathSegments.join("/")}</output>
+    );
+  };
+}
+
 for (const mode of ["routed", "windowed"] as const) {
   test(`grants listing row menu opens the folder in Explorer (${mode})`, async () => {
     const builtInGrant: NamedGrant = {
@@ -140,18 +172,7 @@ for (const mode of ["routed", "windowed"] as const) {
       subjectId: "group-admins",
     };
     const receivedFocusIds: string[] = [];
-
-    function ExplorerProbe() {
-      const { pathSegments } = useMiniAppRouteSegments("explorer");
-      useMiniAppMessage("explorer", (message) => {
-        if (message.type === "focus-container-contents") {
-          receivedFocusIds.push(message.containerId);
-        }
-      });
-      return (
-        <output data-testid="explorer-route">{pathSegments.join("/")}</output>
-      );
-    }
+    const ExplorerProbe = createExplorerProbe(receivedFocusIds);
 
     function GrantsListingHost() {
       return (
@@ -228,3 +249,178 @@ for (const mode of ["routed", "windowed"] as const) {
     });
   });
 }
+
+function makeLocalContainerNode(
+  overrides: Partial<ContainerNode> & Pick<ContainerNode, "id" | "name">,
+): ContainerNode {
+  return {
+    kind: "container",
+    metadataReady: true,
+    organizationId: "org-1",
+    parentId: null,
+    syncState: {
+      category: null,
+      lastError: null,
+      pendingAttachmentBytes: 0,
+      pendingAttachmentCount: 0,
+      pendingUpdateCount: 0,
+      refusalCode: null,
+      status: "synced",
+    },
+    ...overrides,
+  };
+}
+
+test("grants listing disables Open folder for hidden, unhydrated, or unsynced folders until Explorer can show them", async () => {
+  saveAppFeatureFlag(HIDE_SYSTEM_GRANTS_KEY, "disabled");
+
+  let snapshot = {
+    nodes: [
+      makeLocalContainerNode({ id: "container-visible", name: "Roadmap" }),
+      makeLocalContainerNode({
+        id: "container-metadata",
+        name: "Org Metadata",
+        systemSlot: "sys_v1_organization_metadata",
+      }),
+      makeLocalContainerNode({
+        id: "container-unhydrated",
+        metadataReady: false,
+        name: "Hydrating",
+      }),
+    ],
+    ready: true,
+  };
+  const listeners = new Set<() => void>();
+  spyOn(DeviceFirstProvider, "useDeviceFirstContextIfMounted").mockReturnValue({
+    containerStore: {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    },
+    runtime: {
+      auth: {
+        defaultOrganizationId: "org-1",
+        isAuthenticated: true,
+        organizationId: "org-1",
+      },
+      state: {
+        containerId: "container-visible",
+        documentContainerId: "container-visible",
+      },
+    },
+  } as unknown as ReturnType<
+    typeof DeviceFirstProvider.useDeviceFirstContextIfMounted
+  >);
+
+  const grants: NamedGrant[] = [
+    {
+      ...grant,
+      containerDisplayName: "Roadmap",
+      containerId: "container-visible",
+    },
+    {
+      ...grant,
+      containerDisplayName: "Org Metadata",
+      containerId: "container-metadata",
+      isBuiltin: true,
+    },
+    {
+      ...grant,
+      containerDisplayName: "Hydrating",
+      containerId: "container-unhydrated",
+    },
+    {
+      ...grant,
+      containerDisplayName: "Unsynced",
+      containerId: "container-missing",
+    },
+  ];
+  const receivedFocusIds: string[] = [];
+  const ExplorerProbe = createExplorerProbe(receivedFocusIds);
+
+  const apps = {
+    ...createMiniApps(EmptyMiniApp),
+    explorer: {
+      createComponent: () => ExplorerProbe,
+      title: "Explorer",
+    },
+  };
+
+  const view = render(
+    <WindowStateProvider>
+      <AppNavigationTestProvider
+        launcher={{ apps, homeAppId: "org-manager" }}
+        mode="windowed"
+      >
+        <MiniAppBusProvider>
+          <AppFeatureFlagsProvider>
+            <GrantsView
+              canRevokeGrants
+              grants={{ grants, organizationId: "org-1" }}
+              memberGroupId={null}
+              mutating={false}
+              openGrantRoute={() => undefined}
+              openGroupRoute={() => undefined}
+              pending={false}
+              revokeGrant={() => undefined}
+              selectedGrant={null}
+              selectedGrantRef={null}
+            />
+          </AppFeatureFlagsProvider>
+          <OpenWindows />
+        </MiniAppBusProvider>
+      </AppNavigationTestProvider>
+    </WindowStateProvider>,
+  );
+
+  const openMenuForFolder = (folderName: string) => {
+    fireEvent.click(
+      view.getByRole("button", {
+        name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} Readers / ${folderName}`,
+      }),
+    );
+    return view.getByRole("button", {
+      name: ORG_MANAGER_LABELS.openFolderAction,
+    });
+  };
+
+  for (const unavailable of ["Org Metadata", "Hydrating", "Unsynced"]) {
+    const item = openMenuForFolder(unavailable);
+    expect(item).toHaveProperty("disabled", true);
+    fireEvent.click(item);
+    expect(receivedFocusIds).toEqual([]);
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+  }
+
+  // Once the unhydrated folder finishes hydrating, Open folder enables reactively.
+  act(() => {
+    snapshot = {
+      ...snapshot,
+      nodes: snapshot.nodes.map((node) =>
+        node.id === "container-unhydrated"
+          ? { ...node, metadataReady: true }
+          : node,
+      ),
+    };
+    for (const listener of listeners) {
+      listener();
+    }
+  });
+
+  const hydratedItem = openMenuForFolder("Hydrating");
+  expect(hydratedItem).toHaveProperty("disabled", false);
+  fireEvent.click(hydratedItem);
+
+  await waitFor(() => {
+    expect(view.getByTestId("explorer-route").textContent).toBe(
+      "items/container-unhydrated",
+    );
+    expect(receivedFocusIds).toEqual(["container-unhydrated"]);
+  });
+});
