@@ -25,10 +25,13 @@ export function useDocumentFindSuppressed(): boolean {
 }
 
 /**
- * A host pane's header slot for the open document's Find box. `target` is null
- * until the slot element mounts.
+ * A host pane's header slot for the open document's Find controls. `target` is
+ * null until the slot element mounts. When `compact` is true (mobile phone
+ * tier), the slot holds a single Find toggle button instead of a persistent
+ * search box, and the full Find bar opens above the document only while active.
  */
 export interface DocumentFindHeaderSlot {
+  readonly compact: boolean;
   readonly target: HTMLElement | null;
 }
 
@@ -37,13 +40,18 @@ const DocumentFindHeaderSlotContext =
 
 /**
  * Draws the document's Find in the host header: always present while Find is
- * available, in place of the toolbar toggle and the bar atop the document.
+ * available, in place of the toolbar toggle and (outside compact mobile mode)
+ * the bar atop the document.
  */
 export function DocumentFindHeaderSlotProvider({
   children,
+  compact = false,
   target,
-}: PropsWithChildren<{ readonly target: HTMLElement | null }>) {
-  const slot = useMemo(() => ({ target }), [target]);
+}: PropsWithChildren<{
+  readonly compact?: boolean | undefined;
+  readonly target: HTMLElement | null;
+}>) {
+  const slot = useMemo(() => ({ compact, target }), [compact, target]);
   return (
     <DocumentFindHeaderSlotContext.Provider value={slot}>
       {children}

@@ -6,44 +6,21 @@ import {
   WindowToolBar,
 } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { createRef } from "react";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import { SuppressDocumentFind } from "../shared/find/DocumentFindScope";
-import { NoteEditorFields } from "./NoteEditorFields";
+import {
+  buildNoteEditorFields,
+  type NoteEditorFieldsProps,
+} from "./noteEditorFields.testUtils";
 
 afterEach(cleanup);
 
-function noop() {
-  return undefined;
-}
-
-type NoteEditorFieldsProps = Parameters<typeof NoteEditorFields>[0];
-
 function buildNote(overrides: Partial<NoteEditorFieldsProps> = {}) {
-  const props: NoteEditorFieldsProps = {
-    attachments: [],
-    attachmentStatusBySlotId: {},
-    attachmentStorageKeyBySlotId: {},
-    canAttach: true,
-    dragActive: false,
+  return buildNoteEditorFields({
     fileInputId: "note-find-file-input",
-    fileInputRef: createRef<HTMLInputElement>(),
-    handleDownloadAttachment: noop,
-    handleDragEnter: noop,
-    handleDragLeave: noop,
-    handleDragOver: noop,
-    handleDrop: noop,
-    handleRemoveAttachment: noop,
-    handleSelectedFiles: noop,
-    imageUrlBySlotId: {},
-    ready: true,
-    readOnly: false,
-    setText: noop,
-    syncing: false,
     text: "Alpha beta alpha gamma ALPHA",
     ...overrides,
-  };
-  return <NoteEditorFields {...props} />;
+  });
 }
 
 test("opens Find on Cmd+F, highlights matches in textarea backdrop, steps matches, and selects match on Escape", () => {

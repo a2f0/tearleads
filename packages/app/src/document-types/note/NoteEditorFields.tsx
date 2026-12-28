@@ -1,4 +1,5 @@
 import type { DocumentAttachment } from "@tearleads/client-sdk";
+import { useCompactRoutedMode } from "@tearleads/windowing";
 import {
   type ChangeEvent,
   type DragEvent,
@@ -8,6 +9,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -28,6 +30,10 @@ import {
 } from "./NoteAttachmentsPanel";
 import { NoteBody } from "./NoteBody";
 import "./NoteDocument.css";
+import {
+  INITIAL_NOTE_ATTACHMENTS_DRAWER_STATE,
+  transitionNoteAttachmentsDrawer,
+} from "./noteAttachmentsDrawerMachine";
 import { RemoveAttachmentConfirmationDialog } from "./RemoveAttachmentConfirmationDialog";
 
 type NoteHandleSelectedFiles = (fileList: FileList | null) => void;
@@ -200,9 +206,11 @@ function useNoteFindController(params: {
 
 interface NoteEditorFieldsProps {
   attachments: ReadonlyArray<DocumentAttachment>;
+  attachmentsAddedRevision?: number | undefined;
   attachmentStatusBySlotId: NoteAttachmentStatusBySlotId;
   attachmentStorageKeyBySlotId: Readonly<Record<string, string>>;
   canAttach: boolean;
+  compactLayout?: boolean | undefined;
   dragActive: boolean;
   fileInputId: string;
   fileInputRef: RefObject<HTMLInputElement | null>;
@@ -296,22 +304,61 @@ function NoteEditorOverlays(params: {
   );
 }
 
-// Shared note editor + attachments presentation used by both the notes
-// mini-app and the explorer's note document renderer. It is intentionally
-// unaware of how a note is stored: callers pass the editor text plus an
-// attachment value map and the drag/drop + file-input handlers, mapping their
-// own model into this shape. The hidden file input lives here so the dropzone
-// label can trigger it; an optional `toolbar` slot lets a caller render an
-// explicit attach control wired to the same `fileInputId`. The note body is the
-// primary surface (top); attachments are gathered into a panel beneath it, and
-// a tile opens an enlarged preview overlay.
-export function NoteEditorFields(props: NoteEditorFieldsProps) {
+function useNoteAttachmentsDrawer(params: {
+  readonly attachmentCount: number;
+  readonly attachmentsAddedRevision: number;
+}) {
+  const { attachmentCount, attachmentsAddedRevision } = params;
+  const activeDocument = useContext(DocumentContext);
+  const [state, dispatch] = useReducer(
+    transitionNoteAttachmentsDrawer,
+    INITIAL_NOTE_ATTACHMENTS_DRAWER_STATE,
+  );
+  const [tracked, setTracked] = useState({
+    addedRevision: attachmentsAddedRevision,
+    count: attachmentCount,
+    document: activeDocument,
+  });
+
+  if (!Object.is(tracked.document, activeDocument)) {
+    setTracked({
+      addedRevision: attachmentsAddedRevision,
+      count: attachmentCount,
+      document: activeDocument,
+    });
+    dispatch({ type: "document-switched" });
+  } else if (
+    tracked.addedRevision !== attachmentsAddedRevision ||
+    tracked.count !== attachmentCount
+  ) {
+    const added = attachmentsAddedRevision > tracked.addedRevision;
+    const cleared = tracked.count > 0 && attachmentCount === 0;
+    setTracked({
+      addedRevision: attachmentsAddedRevision,
+      count: attachmentCount,
+      document: activeDocument,
+    });
+    if (added) dispatch({ type: "attachments-added" });
+    if (cleared) dispatch({ type: "attachments-cleared" });
+  }
+
+  const toggleExpanded = useCallback(() => {
+    dispatch({ hasAttachments: attachmentCount > 0, type: "toggled" });
+  }, [attachmentCount]);
+
+  return { expanded: state.status === "expanded", toggleExpanded };
+}
+
+function useNoteEditorSurfaceState(props: NoteEditorFieldsProps) {
   const surfaceRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const readOnlyBodyRef = useRef<HTMLElement>(null);
+  const compactRoutedMode = useCompactRoutedMode();
+  const compact = props.compactLayout ?? compactRoutedMode;
   const interactive = props.canAttach && !props.readOnly;
   const dropzoneClassName = classNames(
     "note-document-dropzone",
+    compact && "note-document-dropzone--compact",
     props.dragActive && "note-document-dropzone--active",
     !interactive && "note-document-dropzone--disabled",
   );
@@ -323,6 +370,10 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
     surfaceRef,
     text: props.text,
   });
+  const drawer = useNoteAttachmentsDrawer({
+    attachmentCount: props.attachments.length,
+    attachmentsAddedRevision: props.attachmentsAddedRevision ?? 0,
+  });
   const handleUploadAttachment = useCallback(() => {
     props.fileInputRef.current?.click();
   }, [props.fileInputRef]);
@@ -331,6 +382,46 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
     props.attachments,
     props.handleRemoveAttachment,
   );
+  return {
+    bodyFind,
+    compact,
+    drawer,
+    dropzoneClassName,
+    editorRef,
+    find,
+    handleUploadAttachment,
+    interactive,
+    preview,
+    readOnlyBodyRef,
+    removal,
+    surfaceRef,
+  };
+}
+
+// Shared note editor + attachments presentation used by both the notes
+// mini-app and the explorer's note document renderer. It is intentionally
+// unaware of how a note is stored: callers pass the editor text plus an
+// attachment value map and the drag/drop + file-input handlers, mapping their
+// own model into this shape. The hidden file input lives here so the dropzone
+// label can trigger it; an optional `toolbar` slot lets a caller render an
+// explicit attach control wired to the same `fileInputId`. The note body is the
+// primary surface (top); attachments are gathered into a panel beneath it, and
+// a tile opens an enlarged preview overlay.
+export function NoteEditorFields(props: NoteEditorFieldsProps) {
+  const {
+    bodyFind,
+    compact,
+    drawer,
+    dropzoneClassName,
+    editorRef,
+    find,
+    handleUploadAttachment,
+    interactive,
+    preview,
+    readOnlyBodyRef,
+    removal,
+    surfaceRef,
+  } = useNoteEditorSurfaceState(props);
 
   return (
     <>
@@ -353,7 +444,9 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
             attachmentStatusBySlotId={props.attachmentStatusBySlotId}
             attachmentStorageKeyBySlotId={props.attachmentStorageKeyBySlotId}
             canAttach={props.canAttach}
+            compact={compact}
             dropzoneClassName={dropzoneClassName}
+            expanded={drawer.expanded}
             handleDragEnter={props.handleDragEnter}
             handleDragLeave={props.handleDragLeave}
             handleDragOver={props.handleDragOver}
@@ -364,6 +457,7 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
             interactive={interactive}
             onOpenAttachment={preview.openPreview}
             onSelectBlob={props.handleSelectBlob}
+            onToggleExpanded={drawer.toggleExpanded}
             onUploadAttachment={handleUploadAttachment}
             previewNotice={props.previewNotice}
           />

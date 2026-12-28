@@ -24,15 +24,21 @@ import {
 
 afterEach(cleanup);
 
-// A pane whose header holds the document's Find box, as Explorer's does.
-function HeaderHost({ children }: { readonly children: ReactNode }) {
+// A pane whose header holds the document's Find controls, as Explorer's does.
+function HeaderHost({
+  children,
+  compact = false,
+}: {
+  readonly children: ReactNode;
+  readonly compact?: boolean | undefined;
+}) {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   return (
     <WindowMenuProvider>
       <WindowToolBar />
       <div data-testid="pane-header" ref={setSlot} />
       <div data-testid="pane-body">
-        <DocumentFindHeaderSlotProvider target={slot}>
+        <DocumentFindHeaderSlotProvider compact={compact} target={slot}>
           {children}
         </DocumentFindHeaderSlotProvider>
       </div>
@@ -239,4 +245,46 @@ test("a PDF's Find searches from the header once its pages can be searched", () 
   fireEvent.keyDown(input, { key: "Escape" });
   expect(input.value).toBe("");
   expect(document.activeElement).toBe(view.getByTestId("pdf-viewport"));
+});
+
+test("a compact header slot shows a Find toggle and opens the bar in the body on demand", () => {
+  const view = render(
+    <HeaderHost compact>
+      <StructuredDocument fields={acmeFields} />
+    </HeaderHost>,
+  );
+  const header = within(view.getByTestId("pane-header"));
+  const body = within(view.getByTestId("pane-body"));
+  const toggle = header.getByRole("button", { name: "Find" });
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  // No persistent search box in the header and no body bar until opened.
+  expect(header.queryByLabelText("Find text")).toBeNull();
+  expect(body.queryByLabelText("Find text")).toBeNull();
+  // Only the single compact header toggle exists (no duplicate toolbar button).
+  expect(view.getAllByRole("button", { name: "Find" })).toHaveLength(1);
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  const input = body.getByLabelText("Find text") as HTMLInputElement;
+  expect(document.activeElement).toBe(input);
+
+  fireEvent.change(input, { target: { value: "acme" } });
+  expect(body.getByText("1 of 3")).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(body.getByText("2 of 3")).toBeTruthy();
+
+  // Escape dismisses the in-body bar, resets the toggle, and returns focus.
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(body.queryByLabelText("Find text")).toBeNull();
+  expect(document.activeElement).toBe(
+    view.container.querySelector(".structured-document"),
+  );
+
+  // Clicking the pressed toggle closes the bar directly.
+  fireEvent.click(toggle);
+  expect(body.getByLabelText("Find text")).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(body.queryByLabelText("Find text")).toBeNull();
 });
