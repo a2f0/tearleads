@@ -86,6 +86,17 @@ fn fmt_storage_err(
     clippy::needless_pass_by_value,
     reason = "passed directly as a Result::map_err callback"
 )]
+pub(crate) fn tagged_err<E: StorageFullError>(
+    default_tag: &'static str,
+    err: E,
+) -> (&'static str, String) {
+    fmt_storage_err(default_tag, err.is_storage_full(), &err)
+}
+
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "passed directly as a Result::map_err callback"
+)]
 pub(crate) fn repo_err<E: StorageFullError>(err: E) -> (&'static str, String) {
     fmt_storage_err("repo_error", err.is_storage_full(), &err)
 }

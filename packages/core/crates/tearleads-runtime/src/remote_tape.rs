@@ -423,7 +423,7 @@ fn abort_commit_savepoint<S: StoragePort + ?Sized>(storage: &mut S) {
 fn savepoint_error_outcome(err: &PortError) -> RemoteStepOutcome {
     RemoteStepOutcome::Finished {
         ok: false,
-        payload: tearleads_engine::json_obj! { "error": err.to_string() },
+        payload: encode_sync_error_payload(&SyncError::Port(err.clone()), false),
         invalidate_slices: Vec::new(),
     }
 }

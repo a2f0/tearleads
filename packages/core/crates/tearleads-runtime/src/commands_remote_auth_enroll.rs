@@ -58,8 +58,10 @@ pub(crate) enum SignInEnrollment {
 /// Fails closed on security, integrity, auth, and non-conflict client refusals.
 pub(crate) fn is_retryable_enrollment_error(err: &SyncError) -> bool {
     match err {
-        SyncError::Port(PortError::Network(_) | PortError::Busy(_))
-        | SyncError::Repo(RepoError::Storage(PortError::Busy(_))) => true,
+        SyncError::Port(PortError::Network(_) | PortError::Busy(_) | PortError::StorageFull(_))
+        | SyncError::Repo(RepoError::Storage(PortError::Busy(_) | PortError::StorageFull(_))) => {
+            true
+        }
         SyncError::HttpStatus(http) => match http.status {
             408 | 500..=599 => true,
             429 => !http

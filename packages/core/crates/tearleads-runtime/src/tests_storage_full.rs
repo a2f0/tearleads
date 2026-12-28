@@ -7,16 +7,19 @@
 
 use std::collections::HashMap;
 
-use tearleads_client::ports::{PortError, SqlQuery, StoragePort as _};
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_engine::blobs::BlobError;
 use tearleads_engine::sync::SyncError;
 use tearleads_proto::engine::v1::{
-    InstallBlobKeyRequest, InstallBlobKeyResponse, SaveDocumentRequest, UpsertContainerRequest,
-    WriteBlobRequest,
+    ClearRemoteSyncStateRequest, DeleteContainerRequest, InstallBlobKeyRequest,
+    InstallBlobKeyResponse, MigrateSchemaRequest, PurgeContainerRequest, SaveDocumentRequest,
+    UpsertContainerRequest, UpsertContainerResponse, WriteBlobRequest,
 };
 use tearleads_proto::v1::ErrorCode;
 
+use crate::enrollment_retry::classify_retry_failure;
+use crate::remote_tape::{RemoteStepOutcome, run_in_remote_savepoint};
 use crate::remote_tape_codec::encode_sync_error_payload;
 use crate::tests_proto_dispatch::ProtoHarness;
 
@@ -80,8 +83,65 @@ fn proto_rpcs_surface_resource_exhausted_with_storage_full_tag() {
     );
     h.host.set_disk_full(false);
 
-    // SQLite disk full -> RESOURCE_EXHAUSTED + [storage_full] on container and document writes.
+    // Create a root container and a local-only child container before toggling SQL
+    // full so DeleteContainer/PurgeContainer pass root-container validation and
+    // reach the local delete/purge SQL write paths.
+    let _: UpsertContainerResponse = h
+        .call(
+            "tearleads.engine.v1.EngineContainerService/UpsertContainer",
+            &UpsertContainerRequest {
+                id: "ctr-root".to_owned(),
+                organization_id: "org-1".to_owned(),
+                display_name: Some("Root".to_owned()),
+                effective_access_level: Some("admin".to_owned()),
+                root_lane_member: Some(true),
+                ..UpsertContainerRequest::default()
+            },
+        )
+        .unwrap();
+    let _: UpsertContainerResponse = h
+        .call(
+            "tearleads.engine.v1.EngineContainerService/UpsertContainer",
+            &UpsertContainerRequest {
+                id: "ctr-local".to_owned(),
+                organization_id: "org-1".to_owned(),
+                parent_id: Some("ctr-root".to_owned()),
+                display_name: Some("Local".to_owned()),
+                effective_access_level: Some("admin".to_owned()),
+                root_lane_member: Some(false),
+                ..UpsertContainerRequest::default()
+            },
+        )
+        .unwrap();
+
+    // Fail only SQL writes so DeleteContainer/PurgeContainer pass initial reads
+    // and actually reach delete_local_only_container / purge_container_tree_local.
+    h.host.set_sql_writes_full(true);
+    assert_storage_full_rpc(
+        &mut h,
+        "tearleads.engine.v1.EngineContainerService/DeleteContainer",
+        &DeleteContainerRequest {
+            container_id: "ctr-local".to_owned(),
+            required_ancestor_id: None,
+        },
+    );
+    assert_storage_full_rpc(
+        &mut h,
+        "tearleads.engine.v1.EngineContainerService/PurgeContainer",
+        &PurgeContainerRequest {
+            container_id: "ctr-local".to_owned(),
+            continuation: None,
+        },
+    );
+    h.host.set_sql_writes_full(false);
+
+    // SQLite disk full -> RESOURCE_EXHAUSTED + [storage_full] across write/schema/reset RPCs.
     h.host.set_sql_full(true);
+    assert_storage_full_rpc(
+        &mut h,
+        "tearleads.engine.v1.EngineSystemService/MigrateSchema",
+        &MigrateSchemaRequest {},
+    );
     assert_storage_full_rpc(
         &mut h,
         "tearleads.engine.v1.EngineContainerService/UpsertContainer",
@@ -96,9 +156,55 @@ fn proto_rpcs_surface_resource_exhausted_with_storage_full_tag() {
     );
     assert_storage_full_rpc(
         &mut h,
+        "tearleads.engine.v1.EngineSyncService/ClearRemoteSyncState",
+        &ClearRemoteSyncStateRequest {
+            organization_id: "org-1".to_owned(),
+            now_iso: None,
+            replacement: None,
+        },
+    );
+    assert_storage_full_rpc(
+        &mut h,
         "tearleads.engine.v1.EngineDocumentService/SaveDocument",
         &save_note_req("doc-full", "hello".to_owned(), "seed-full"),
     );
+}
+
+#[test]
+fn remote_savepoint_release_storage_full_emits_storage_full_error_code() {
+    struct ReleaseFullStorage;
+
+    impl StoragePort for ReleaseFullStorage {
+        fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+            if query.sql.starts_with("RELEASE SAVEPOINT") {
+                return Err(PortError::StorageFull(
+                    "SQLITE_FULL: database or disk is full".to_owned(),
+                ));
+            }
+            Ok(SqlQueryResult::default())
+        }
+    }
+
+    let mut storage = ReleaseFullStorage;
+    let outcome = run_in_remote_savepoint(&mut storage, |_| RemoteStepOutcome::Finished {
+        ok: true,
+        payload: serde_json::json!({}),
+        invalidate_slices: Vec::new(),
+    });
+    match outcome {
+        RemoteStepOutcome::Finished { ok, payload, .. } => {
+            assert!(!ok);
+            assert_eq!(payload["errorCode"], "storage_full", "{payload}");
+            assert!(
+                matches!(
+                    classify_retry_failure(None, &payload, false),
+                    crate::session_renewal::RenewalFailure::Temporary
+                ),
+                "storage_full retry failure must be classified Temporary"
+            );
+        }
+        other => panic!("expected Finished error outcome, got {other:?}"),
+    }
 }
 
 #[test]

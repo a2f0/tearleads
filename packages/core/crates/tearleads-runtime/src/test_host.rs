@@ -20,6 +20,7 @@ pub(crate) struct NativeCallbackHost {
     rng_counter: Cell<u64>,
     has_full_disk: Cell<bool>,
     has_full_sql: Cell<bool>,
+    has_full_sql_writes: Cell<bool>,
 }
 
 impl NativeCallbackHost {
@@ -32,6 +33,7 @@ impl NativeCallbackHost {
             rng_counter: Cell::new(1),
             has_full_disk: Cell::new(false),
             has_full_sql: Cell::new(false),
+            has_full_sql_writes: Cell::new(false),
         })
     }
 
@@ -49,9 +51,15 @@ impl NativeCallbackHost {
         self.has_full_disk.set(full);
     }
 
-    /// Toggles SQL `StorageFull` fault injection.
+    /// Toggles SQL `StorageFull` fault injection for all statements.
     pub(crate) fn set_sql_full(&self, full: bool) {
         self.has_full_sql.set(full);
+    }
+
+    /// Toggles SQL `StorageFull` fault injection for mutating statements only
+    /// (allowing `SELECT`/`PRAGMA` reads to reach downstream write branches).
+    pub(crate) fn set_sql_writes_full(&self, full: bool) {
+        self.has_full_sql_writes.set(full);
     }
 
     /// Makes this host's random bytes differ from those of other hosts.
@@ -79,7 +87,15 @@ impl EngineHostCallbacks for NativeCallbackHost {
     }
 
     fn exec_sql_direct(&self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
-        if self.has_full_sql.get() {
+        let is_read = {
+            let trimmed = query.sql.trim_start();
+            trimmed.starts_with("SELECT")
+                || trimmed.starts_with("select")
+                || trimmed.starts_with("PRAGMA")
+                || trimmed.starts_with("pragma")
+                || trimmed.starts_with("WITH")
+        };
+        if self.has_full_sql.get() || (self.has_full_sql_writes.get() && !is_read) {
             return Err(PortError::StorageFull(
                 "SQLITE_FULL: database or disk is full".to_owned(),
             ));

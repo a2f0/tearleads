@@ -341,7 +341,6 @@ impl HydrateAttachmentsStep {
                 Ok(Some(req))
             }
             BlobDownloadStep::Done(ciphertext) => {
-                self.remember_lost_file(deps);
                 let target = HydrateSlotTarget {
                     local_id: &self.local_id,
                     document_id: &self.document_id,
@@ -360,6 +359,7 @@ impl HydrateAttachmentsStep {
                 )? {
                     self.completed_downloads.push(downloaded);
                 }
+                self.remember_lost_file(deps);
                 self.phase = HydratePhase::DriveSlots(state);
                 Ok(None)
             }

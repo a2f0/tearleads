@@ -235,8 +235,9 @@ pub(crate) fn classify_retry_failure(
         // mid-flight tape aborts are retryable.
         let code = result.get("errorCode").and_then(Value::as_str);
         let msg = result.get("error").and_then(Value::as_str).unwrap_or("");
-        if code == Some("storage_busy")
+        if matches!(code, Some("storage_busy" | "storage_full"))
             || msg.starts_with("storage busy:")
+            || msg.starts_with("storage full:")
             || (retry_preparation_pending
                 && matches!(code, Some("preparation_exhausted" | "recipient_behind")))
         {
@@ -292,7 +293,7 @@ impl WasmSyncRuntime {
                 self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
                 return;
             }
-            Err(RepoError::Storage(PortError::Busy(_))) => {
+            Err(RepoError::Storage(PortError::Busy(_) | PortError::StorageFull(_))) => {
                 self.enrollment_retry.apply(EnrollmentRetryEvent::Failed {
                     failure: RenewalFailure::Temporary,
                     now_ms,

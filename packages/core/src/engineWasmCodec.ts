@@ -203,7 +203,9 @@ function isStorageFullRecord(record: Record<string, unknown>): boolean {
   if (
     STORAGE_FULL_CODES.has(code) ||
     Reflect.get(record, "resultCode") === 13 ||
-    Reflect.get(record, "errno") === 13
+    (Reflect.get(record, "errno") === 13 &&
+      name === "SQLiteError" &&
+      code !== "EACCES")
   ) {
     return true;
   }

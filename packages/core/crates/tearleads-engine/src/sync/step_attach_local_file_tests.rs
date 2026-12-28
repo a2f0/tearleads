@@ -258,34 +258,7 @@ impl World {
         name: &str,
         served: &[HttpResponse],
     ) -> (Vec<String>, Result<(), super::SyncError>) {
-        let mut step = HydrateAttachmentsStep::new(
-            format!("loc-{name}"),
-            format!("doc-{name}"),
-            self.projection(name),
-            self.download_limits,
-        );
-        let mut held = HeldProjectionCitations::default();
-        let mut deps = sec_deps(
-            &mut self.exec,
-            &mut self.db,
-            Some(&mut self.blobs),
-            &mut self.rng,
-            &mut held,
-        );
-        let (mut warmed, mut incoming, mut asked) = (StringSet::new(), None, Vec::new());
-        loop {
-            match step.step(&mut deps, incoming.take(), &mut warmed) {
-                Err(err) => return (asked, Err(err)),
-                Ok(SyncStepProgress::Done(())) => return (asked, Ok(())),
-                Ok(SyncStepProgress::NeedHttp(req)) => {
-                    let answer = served
-                        .get(asked.len())
-                        .unwrap_or_else(|| panic!("unexpected request: {}", req.url));
-                    asked.push(req.url.trim_start_matches(SEC_ENV.api_origin).to_owned());
-                    incoming = Some(Ok(answer.clone()));
-                }
-            }
-        }
+        self.try_download_pass_with(name, served, None)
     }
 
     fn start_upload(

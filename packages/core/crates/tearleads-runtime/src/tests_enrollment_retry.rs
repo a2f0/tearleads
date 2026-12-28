@@ -139,7 +139,11 @@ fn retryable_enrollment_error_predicate_fails_closed() {
     for yes in [
         SyncError::Port(PortError::Network("offline".to_owned())),
         SyncError::Port(PortError::Busy("locked".to_owned())),
+        SyncError::Port(PortError::StorageFull("SQLITE_FULL".to_owned())),
         SyncError::Repo(RepoError::Storage(PortError::Busy("locked".to_owned()))),
+        SyncError::Repo(RepoError::Storage(PortError::StorageFull(
+            "SQLITE_FULL".to_owned(),
+        ))),
         http(408, None),
         http(429, Some("rate_limited")),
         http(500, None),

@@ -185,7 +185,7 @@ pub(super) fn persist_recovered_attachment_slot<P: StepPorts>(
     if !already_exists {
         blob_store
             .write_blob(&storage_key, plaintext)
-            .map_err(|e| SyncError::Crypto(format!("failed to persist recovered blob: {e}")))?;
+            .map_err(|e| super::attachments::map_blob_persist_err("recovered", e))?;
     }
     if is_replaced {
         return Ok(storage_key);

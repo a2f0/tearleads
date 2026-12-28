@@ -48,8 +48,16 @@ describe("storage-full classification and WASM host framing", () => {
     const sqliteCodeErr = Object.assign(new Error("write failed"), {
       resultCode: 13,
     });
+    const sqliteErrnoErr = Object.assign(new Error("write failed"), {
+      errno: 13,
+      name: "SQLiteError",
+    });
     const enospcCodeErr = Object.assign(new Error("write failed"), {
       code: "ENOSPC",
+    });
+    const posixEaccesErr = Object.assign(new Error("permission denied"), {
+      code: "EACCES",
+      errno: 13,
     });
 
     for (const candidate of [
@@ -57,6 +65,7 @@ describe("storage-full classification and WASM host framing", () => {
       firefoxQuota,
       wrapped,
       sqliteCodeErr,
+      sqliteErrnoErr,
       enospcCodeErr,
       new Error("SQLITE_FULL: database or disk is full"),
       new Error("ENOSPC: no space left on device, write"),
@@ -67,6 +76,8 @@ describe("storage-full classification and WASM host framing", () => {
     }
 
     for (const nonFull of [
+      posixEaccesErr,
+      { errno: 13, message: "permission denied" },
       new Error("SQLITE_BUSY: database is locked"),
       new Error("no such table: missing"),
       new Error("permission denied"),
