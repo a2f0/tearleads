@@ -1,6 +1,9 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { EngineEnsureSystemContainerResult } from "@tearleads/core/engine-wasm";
-import { dispatchExtraEngineCommand } from "./coLocatedRustEngineExtraDispatch";
+import type {
+  AsyncEngineHost,
+  EngineEnsureSystemContainerResult,
+} from "@tearleads/core/engine-wasm";
+import { dispatchAsyncRustEngineCommand } from "./coLocatedRustAsyncDispatch";
 import { isCoLocatedRustEngineRequest } from "./coLocatedRustEngineProtocol";
 import { dirtySlicesForRustCommand } from "./coLocatedRustPushHub";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
@@ -63,15 +66,15 @@ describe("a device's own copy of a system folder", () => {
     );
   });
 
-  test("starts the upload of its documents once they moved", () => {
+  test("starts the upload of its documents once they moved", async () => {
     for (const documentsMoved of [true, false]) {
-      const syncStep = mock(() => ({}));
+      const syncStep = mock(async () => ({}));
       const applyStatus = mock((_status: unknown) => {});
-      dispatchExtraEngineCommand(
+      await dispatchAsyncRustEngineCommand(
         {
-          ensureSystemContainer: () => found(documentsMoved),
+          ensureSystemContainer: async () => found(documentsMoved),
           syncStep,
-        } as unknown as Parameters<typeof dispatchExtraEngineCommand>[0],
+        } as unknown as AsyncEngineHost,
         command,
         {
           applyStatus,

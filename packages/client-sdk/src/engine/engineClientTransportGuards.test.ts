@@ -1,21 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import type {
   AsyncEngineHost,
-  EngineWasmSyncMethods,
   EngineWasmSyncStatus,
+  EngineWasmWorkerSyncMethods,
 } from "@tearleads/core/engine-wasm";
+import { EngineWasmTrappedError } from "@tearleads/core/engine-wasm";
 import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
+import { wrapSyncMethodsAsAsync } from "../sqlite/engine-worker/coLocatedRustAsyncSyncDispatch";
 import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
-import { kickActiveSyncAfterWrite } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
 import {
   MAX_SYNC_HTTP_BLOB_BODY_BYTES,
   MAX_SYNC_HTTP_BODY_BYTES,
   maxSyncHttpBodyBytesForRequest,
 } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { wrapDirectEngineHostAsAsync } from "./directEngineTransport";
+import type { DirectEngineHost } from "./engineClientTypes";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -73,14 +76,18 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     );
     runner.applyStatus(activeSyncStatus());
 
-    const failingSyncEngine = {
+    const failingSyncEngine = wrapDirectEngineHostAsAsync({
       syncStep() {
         throw new Error("syncStep transient failure");
       },
-    } as unknown as EngineWasmSyncMethods;
-    expect(() =>
-      kickActiveSyncAfterWrite(failingSyncEngine, runner),
-    ).not.toThrow();
+    } as unknown as DirectEngineHost);
+    await expect(
+      createRunnerDispatchSync(
+        failingSyncEngine,
+        runner,
+        () => false,
+      ).kickAfterWrite(),
+    ).resolves.toBeUndefined();
 
     const failingAsyncEngine = {
       async syncStep() {
@@ -116,13 +123,73 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
       credentialsInstalled: false,
       pendingDocumentSyncs: [{ documentId: "doc-1", localId: "loc-1" }],
     };
-    const bufferedSyncEngine = {
+    const bufferedSyncEngine = wrapDirectEngineHostAsAsync({
       syncStep: () => bufferedStatus,
-    } as unknown as EngineWasmSyncMethods;
-    kickActiveSyncAfterWrite(bufferedSyncEngine, statusRunner);
+    } as unknown as DirectEngineHost);
+    await createRunnerDispatchSync(
+      bufferedSyncEngine,
+      statusRunner,
+    ).kickAfterWrite();
     expect(observedStatuses.at(-1)?.pendingDocumentSyncs).toEqual([
       { documentId: "doc-1", localId: "loc-1" },
     ]);
+  });
+
+  test("wrapDirectEngineHostAsAsync and wrapSyncMethodsAsAsync preserve receiver binding, protoTransport, and errors", async () => {
+    class ClassDirectHost {
+      readonly #prefix = "bound";
+      version() {
+        return {
+          registeredKinds: [this.#prefix],
+          schemaVersion: 1,
+          tableCount: 1,
+          version: "1",
+        };
+      }
+      syncStep(): never {
+        throw new EngineWasmTrappedError("wasm trap");
+      }
+    }
+    const instance = new ClassDirectHost();
+    const wrapped = wrapDirectEngineHostAsAsync(
+      instance as unknown as DirectEngineHost,
+    );
+    expect(await wrapped.version()).toEqual({
+      registeredKinds: ["bound"],
+      schemaVersion: 1,
+      tableCount: 1,
+      version: "1",
+    });
+    expect("then" in wrapped ? Reflect.get(wrapped, "then") : undefined).toBe(
+      undefined,
+    );
+    expect(() => wrapped.protoTransport()).toThrow(
+      /must provide protoTransport/i,
+    );
+    await expect(wrapped.syncStep()).rejects.toBeInstanceOf(
+      EngineWasmTrappedError,
+    );
+
+    const dispatched: Uint8Array[] = [];
+    const withTransport = wrapDirectEngineHostAsAsync({
+      protoTransport: () => ({
+        dispatch(bytes: Uint8Array) {
+          dispatched.push(bytes);
+          return new Uint8Array([9, 8]);
+        },
+      }),
+    } as unknown as DirectEngineHost);
+    expect(
+      await withTransport.protoTransport().dispatch(new Uint8Array([1, 2])),
+    ).toEqual(new Uint8Array([9, 8]));
+    expect(dispatched).toEqual([new Uint8Array([1, 2])]);
+
+    const wrappedSync = wrapSyncMethodsAsAsync(
+      instance as unknown as EngineWasmWorkerSyncMethods,
+    );
+    await expect(wrappedSync.syncStep()).rejects.toBeInstanceOf(
+      EngineWasmTrappedError,
+    );
   });
 
   test("EngineClient.deleteDatabase coalesces concurrent calls so purge callback runs once", async () => {

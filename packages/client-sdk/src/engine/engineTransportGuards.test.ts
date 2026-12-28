@@ -5,10 +5,13 @@ import type {
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
 import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
+import {
+  dispatchAsyncSyncCommand,
+  wrapSyncMethodsAsAsync,
+} from "../sqlite/engine-worker/coLocatedRustAsyncSyncDispatch";
 import { dispatchEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngine.testUtils";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
-import { dispatchRustSyncCommand } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
 import { registerCoLocatedRustEngineWorker } from "../sqlite/engine-worker/engineWorkerEntrypoint";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import type { DirectEngineHost } from "./engineClientTypes";
@@ -365,14 +368,17 @@ describe("non-native transport seeding gate, sync-status extraction, and restore
       },
     } as unknown as EngineWasmSyncMethods;
 
-    const syncRes = dispatchRustSyncCommand(syncEngine, {
-      config: {
-        apiOrigin: "https://api.example.test",
-        deviceId: "dev-1",
-        userId: "seed-1",
+    const syncRes = await dispatchAsyncSyncCommand(
+      wrapSyncMethodsAsAsync(syncEngine),
+      {
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-1",
+          userId: "seed-1",
+        },
+        method: "syncStart",
       },
-      method: "syncStart",
-    });
+    );
     expect(syncRes.kind).toBe("syncStatus");
     expect(syncCalls).toEqual(["syncInit", "syncStep"]);
 

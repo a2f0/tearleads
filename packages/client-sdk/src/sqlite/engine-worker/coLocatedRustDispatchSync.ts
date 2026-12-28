@@ -2,7 +2,7 @@ import type {
   AsyncEngineHost,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
-import { dropSignedOutWork } from "./coLocatedRustSyncDispatch";
+import { dropSignedOutWork } from "./coLocatedRustAsyncSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 /**
@@ -19,7 +19,12 @@ export interface EngineDispatchSync {
   dropSignedOutWork(): void;
 }
 
-/** `editFolderThenKickSync` for a host that answers later. */
+/**
+ * Edits a folder's name, icon, or primary document, and then steps sync. A
+ * refused edit steps it too: if the stored name does not open, the engine has
+ * asked for the sync that repairs it. A step reports its own errors, so the
+ * error of the edit is the one that is thrown.
+ */
 export async function editFolderThenKickAfterWrite<T>(
   kickAfterWrite: EngineDispatchSync["kickAfterWrite"],
   edit: () => Promise<T>,

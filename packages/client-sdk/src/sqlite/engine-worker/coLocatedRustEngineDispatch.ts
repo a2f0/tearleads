@@ -4,22 +4,11 @@ import {
   type EngineWasmSqliteDatabase,
   type EngineWasmWorkerHost,
 } from "@tearleads/core/engine-wasm";
-import {
-  dispatchExtraEngineCommand,
-  type ExtraEngineHost,
-} from "./coLocatedRustEngineExtraDispatch";
 import type {
   ClearableEngineBlobStore,
   ClosableEngineBlobStore,
-  CoLocatedRustEngineRequest,
-  CoLocatedRustEngineResultPayload,
   CoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
-import {
-  dispatchRustSyncCommand,
-  kickActiveSyncAfterWrite,
-} from "./coLocatedRustSyncDispatch";
-import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 import type { CreateCoLocatedRustEngineWorkerHostOptions } from "./coLocatedRustWorkerTypes";
 import { deriveLocalEngineBlobKey } from "./localEngineBlobKey";
 import type {
@@ -183,17 +172,6 @@ export function createWorkerEngineHost(
     wasmModule: open.wasmModule,
   });
 }
-
-type OmitCommandId<T> = T extends { readonly id: number }
-  ? Omit<T, "id">
-  : never;
-
-export type CoLocatedRustEngineCommandRequest = OmitCommandId<
-  Exclude<
-    CoLocatedRustEngineRequest,
-    { readonly method: "open" | "close" | "delete" }
-  >
->;
 
 function isClearableStaticStore(
   blobs: unknown,
@@ -391,95 +369,4 @@ export async function purgeExternalBlobStore(params: {
     return true;
   }
   return false;
-}
-
-export function dispatchRustEngineCommand(
-  engine: ExtraEngineHost,
-  request: CoLocatedRustEngineCommandRequest,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-): CoLocatedRustEngineResultPayload {
-  switch (request.method) {
-    case "version":
-      return { kind: "version", version: engine.version() };
-    case "migrateSchema":
-      return { kind: "migrated", result: engine.migrateSchema() };
-    case "upsertContainer":
-      return {
-        id: engine.upsertContainer(request.params).id,
-        kind: "containerUpserted",
-      };
-    case "listContainers":
-      return {
-        containers: engine.listContainers(request.organizationId),
-        kind: "containers",
-      };
-    case "saveDocument": {
-      const result = engine.saveDocument(request.params);
-      kickActiveSyncAfterWrite(engine, syncRunner);
-      return { kind: "documentSaved", result };
-    }
-    case "readDocument":
-      return {
-        document: engine.readDocument(request.localId),
-        kind: "documentRead",
-      };
-    case "listDocuments":
-      return {
-        documents: engine.listDocuments(request.containerId),
-        kind: "documents",
-      };
-    case "searchDocuments":
-      return {
-        kind: "searchResults",
-        localIds: engine.searchDocuments(request.query, request.limit),
-      };
-    case "queryCalendar":
-      return {
-        items: engine.queryCalendar(request.startDate, request.endDate),
-        kind: "calendarItems",
-      };
-    case "writeBlob":
-      return {
-        byteLength: engine.writeBlob(request.storageKey, request.bytes)
-          .byteLength,
-        kind: "blobWritten",
-      };
-    case "readBlob":
-      return {
-        bytes: engine.readBlob(request.storageKey),
-        kind: "blobRead",
-      };
-    case "deleteBlob":
-      engine.deleteBlob(request.storageKey);
-      return { kind: "blobDeleted" };
-    case "exportBackup":
-      return {
-        kind: "backupExported",
-        result: engine.exportBackup(request.options),
-      };
-    case "inspectBackup":
-      return {
-        kind: "backupInspected",
-        result: engine.inspectBackup(request.archiveBytes, request.password),
-      };
-    case "restoreBackup": {
-      const result = engine.restoreBackup(
-        request.archiveBytes,
-        request.options,
-      );
-      // As after a restore in parts.
-      kickActiveSyncAfterWrite(engine, syncRunner);
-      return { kind: "backupRestored", result };
-    }
-    case "syncStart":
-    case "syncSetSession":
-    case "syncInstallCredentials":
-    case "syncNow":
-    case "syncStatus":
-    case "syncLogout":
-    case "syncSetOnline":
-      return dispatchRustSyncCommand(engine, request, syncRunner);
-    default:
-      return dispatchExtraEngineCommand(engine, request, syncRunner);
-  }
 }

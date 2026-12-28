@@ -3,9 +3,9 @@ import type {
   AsyncEngineHost,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
+import { wrapDirectEngineHostAsAsync } from "../../engine/directEngineTransport";
+import type { DirectEngineHost } from "../../engine/engineClientTypes";
 import { dispatchAsyncRustEngineCommand } from "./coLocatedRustAsyncDispatch";
-import { dispatchRustEngineCommand } from "./coLocatedRustEngineDispatch";
-import type { ExtraEngineHost } from "./coLocatedRustEngineExtraDispatch";
 import { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 const ACTIVE = {
@@ -61,10 +61,13 @@ type Dispatch = (
 
 const dispatchers: ReadonlyArray<readonly [string, Dispatch]> = [
   [
-    "worker",
-    async ({ refuse, runner, syncStep }, edit) =>
-      dispatchRustEngineCommand(
-        { [edit.method]: refuse, syncStep } as unknown as ExtraEngineHost,
+    "direct host",
+    ({ refuse, runner, syncStep }, edit) =>
+      dispatchAsyncRustEngineCommand(
+        wrapDirectEngineHostAsAsync({
+          [edit.method]: refuse,
+          syncStep,
+        } as unknown as DirectEngineHost),
         edit,
         runner,
       ),

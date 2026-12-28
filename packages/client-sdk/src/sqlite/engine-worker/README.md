@@ -44,9 +44,11 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   [`coLocatedRustEngineDispatch.ts`](coLocatedRustEngineDispatch.ts):
   worker-side host co-locating `@tearleads/core/engine-wasm` directly with
   `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage.
-  [`coLocatedRustEngineExtraDispatch.ts`](coLocatedRustEngineExtraDispatch.ts)
-  and the dispatchers beside it run a command over a typed host; the direct
-  transport uses them in-process, and the worker bundle does not include them.
+  [`coLocatedRustAsyncDispatch.ts`](coLocatedRustAsyncDispatch.ts) and the
+  async dispatchers beside it run commands over any async or adapted direct
+  engine host; the worker bundle only includes
+  [`coLocatedRustAsyncSyncDispatch.ts`](coLocatedRustAsyncSyncDispatch.ts) for
+  sync control.
   `tearleads-engine-wasm`
   installs the 32-byte blob encryption key once on open (zeroized on `dispose()`)
   and wraps `EngineWasmBlobStore` inside Tearleads' v2 chunked AES-256-GCM

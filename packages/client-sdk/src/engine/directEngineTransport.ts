@@ -1,8 +1,10 @@
+import type { CoreAsyncTransport } from "@tearleads/core";
 import {
+  type AsyncEngineHost,
   diffEngineSliceRevisions,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
-import { dispatchRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustEngineDispatch";
+import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import type {
@@ -44,13 +46,48 @@ export interface CreateDirectEngineTransportOptions {
   readonly allowLocalSeeding?: boolean | undefined;
 }
 
-function executeDirectCommand(
+/**
+ * Adapts a synchronous in-process {@link DirectEngineHost} (`NativeEngineHost`
+ * or `EngineWasmHost`) to {@link AsyncEngineHost} so direct and remote
+ * transports share the single async command dispatcher.
+ */
+export function wrapDirectEngineHostAsAsync(
   host: DirectEngineHost,
+): AsyncEngineHost {
+  return new Proxy({} as AsyncEngineHost, {
+    get(_target, prop) {
+      if (prop === "protoTransport") {
+        return (): CoreAsyncTransport => {
+          if (typeof host.protoTransport !== "function") {
+            throw new Error(
+              "DirectEngineHost must provide protoTransport() to execute billing workflows.",
+            );
+          }
+          const syncTransport = host.protoTransport();
+          return {
+            dispatch: async (bytes) => syncTransport.dispatch(bytes),
+          };
+        };
+      }
+      const value: unknown = Reflect.get(host, prop, host);
+      if (typeof value !== "function") {
+        return value;
+      }
+      return async (...args: ReadonlyArray<unknown>) =>
+        Reflect.apply(value, host, args);
+    },
+  });
+}
+
+async function executeDirectCommand(
+  host: DirectEngineHost,
+  asyncHost: AsyncEngineHost,
   command: EngineClientCommand,
   pushHub: CoLocatedRustPushEventHub,
   batcher: EngineInvalidationBatcher,
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
-): EngineClientCommandResult {
+  isClosed: () => boolean,
+): Promise<EngineClientCommandResult> {
   const before = ENGINE_READ_ONLY_METHODS.has(command.method)
     ? null
     : indexEngineSliceRevisions(host.listSliceRevisions());
@@ -58,11 +95,16 @@ function executeDirectCommand(
   batcher.pendingSlices = collected;
   let result: EngineClientCommandResult;
   try {
-    result = dispatchRustEngineCommand(host, command, syncRunner);
+    result = await dispatchAsyncRustEngineCommand(
+      asyncHost,
+      command,
+      syncRunner,
+      isClosed,
+    );
   } finally {
     batcher.pendingSlices = null;
   }
-  if (before !== null) {
+  if (!isClosed() && before !== null) {
     for (const slice of diffEngineSliceRevisions(
       before,
       host.listSliceRevisions(),
@@ -76,10 +118,11 @@ function executeDirectCommand(
       collected.add("blobs");
     }
   }
-  if (collected.size > 0) {
+  if (!isClosed() && collected.size > 0) {
     pushHub.emitInvalidation(Array.from(collected));
   }
-  const syncStatus = syncRunner ? null : extractCommandSyncStatus(result);
+  const syncStatus =
+    syncRunner || isClosed() ? null : extractCommandSyncStatus(result);
   if (syncStatus) {
     pushHub.emitSyncStatus(syncStatus);
   }
@@ -98,13 +141,14 @@ export function createDirectEngineTransport(
   host: DirectEngineHost,
   options: CreateDirectEngineTransportOptions = {},
 ): EngineTransport {
+  const asyncHost = wrapDirectEngineHostAsAsync(host);
   const pushHub = new CoLocatedRustPushEventHub({});
   const batcher: EngineInvalidationBatcher = { pendingSlices: null };
   const closeHostOnClose = options.closeHostOnClose ?? false;
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
 
-  const runSerialized = <T>(fn: () => T): Promise<T> => {
+  const runSerialized = <T>(fn: () => Promise<T> | T): Promise<T> => {
     const run = queue.then(() => {
       if (closed) {
         throw new Error("Direct Rust engine transport is closed.");
@@ -172,10 +216,12 @@ export function createDirectEngineTransport(
         assertLocalSeedingAllowed(command.method, options.allowLocalSeeding);
         return executeDirectCommand(
           host,
+          asyncHost,
           command,
           pushHub,
           batcher,
           syncRunner,
+          () => closed,
         );
       });
     },

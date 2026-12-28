@@ -4,11 +4,14 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
-import { dispatchExtraEngineCommand } from "../sqlite/engine-worker/coLocatedRustEngineExtraDispatch";
+import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
 import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import { createDirectEngineTransport } from "./directEngineTransport";
+import {
+  createDirectEngineTransport,
+  wrapDirectEngineHostAsAsync,
+} from "./directEngineTransport";
 import { createEngineClient } from "./engineClient";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 import { createRemoteEngineTransport } from "./remoteEngineTransport";
@@ -400,8 +403,8 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
   );
 
   test.skipIf(!isNativeLibraryAvailable())(
-    "routes co-located worker mutations, skips no-op ensureSystemContainer sync kick, and forwards syncRunner.applyStatus",
-    () => {
+    "routes adapted direct-host mutations, skips no-op ensureSystemContainer sync kick, and forwards syncRunner.applyStatus",
+    async () => {
       const host = openNativeMemoryEngine({
         blobEncryption: {
           key: new Uint8Array(32).fill(0x41),
@@ -409,6 +412,7 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
         },
         runtimePeerSeed: "worker-dispatch-peer",
       });
+      const asyncHost = wrapDirectEngineHostAsAsync(host);
       try {
         host.migrateSchema();
         const orgId = "11111111-2222-4333-8444-555555555555";
@@ -441,18 +445,18 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
           isSyncActive: () => true,
         } as unknown as CoLocatedRustSyncEffectRunner;
 
-        const created = dispatchExtraEngineCommand(
-          host,
-          {
-            method: "createChildContainer",
-            params: {
-              name: "WorkerFolder",
-              organizationId: orgId,
-              parentId: rootId,
-            },
+        const run = (
+          cmd: Parameters<typeof dispatchAsyncRustEngineCommand>[1],
+        ) => dispatchAsyncRustEngineCommand(asyncHost, cmd, syncRunner);
+
+        const created = await run({
+          method: "createChildContainer",
+          params: {
+            name: "WorkerFolder",
+            organizationId: orgId,
+            parentId: rootId,
           },
-          syncRunner,
-        );
+        });
         expect(created?.kind).toBe("childContainerCreated");
         expect(appliedStatuses.length).toBeGreaterThanOrEqual(1);
 
@@ -463,31 +467,23 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
           parentId: rootId,
           systemSlot: "contacts",
         };
-        expect(
-          dispatchExtraEngineCommand(
-            host,
-            { method: "ensureSystemContainer", params: ensureParams },
-            syncRunner,
-          )?.kind,
-        ).toBe("systemContainerEnsured");
+        const firstEnsure = await run({
+          method: "ensureSystemContainer",
+          params: ensureParams,
+        });
+        expect(firstEnsure?.kind).toBe("systemContainerEnsured");
         const countBeforeNoop = appliedStatuses.length;
-        expect(
-          dispatchExtraEngineCommand(
-            host,
-            { method: "ensureSystemContainer", params: ensureParams },
-            syncRunner,
-          )?.kind,
-        ).toBe("systemContainerEnsured");
+        const noopEnsure = await run({
+          method: "ensureSystemContainer",
+          params: ensureParams,
+        });
+        expect(noopEnsure?.kind).toBe("systemContainerEnsured");
         expect(appliedStatuses.length).toBe(countBeforeNoop);
 
-        const refreshed = dispatchExtraEngineCommand(
-          host,
-          {
-            method: "syncRefreshRootLane",
-            options: { confirmRootChildListing: true },
-          },
-          syncRunner,
-        );
+        const refreshed = await run({
+          method: "syncRefreshRootLane",
+          options: { confirmRootChildListing: true },
+        });
         expect(refreshed?.kind).toBe("syncStatus");
         expect(appliedStatuses.length).toBe(countBeforeNoop + 1);
       } finally {
