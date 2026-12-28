@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
   MiniAppButton,
   MiniAppCopyValue,
-  MiniAppDetailModal,
+  MiniAppInfoSection,
+  MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppKeyValueList,
@@ -10,7 +11,10 @@ import {
   MiniAppTableActionButton,
   MiniAppTableText,
 } from "../../../../components/mini-app/MiniAppTable";
+import { useFocusOnMount } from "../../../../components/mini-app/useFocusOnMount";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
+import { EXPLORER_LABELS } from "../../labels";
+import { useExplorerInfoNavigation } from "./ExplorerInfoNavigation";
 
 const EMPTY_VALUE = "-";
 
@@ -22,7 +26,7 @@ export interface ExplorerInfoRowDetailField {
   value: string | null | undefined;
 }
 
-/** Everything one Get Info table row holds, as its detail dialog shows it. */
+/** Everything one Get Info table row holds, as its detail shows it. */
 export interface ExplorerInfoRowDetail {
   /** Where the row leads, when it leads somewhere (an attachment's blob). */
   action?: { label: string; run: () => void } | undefined;
@@ -32,6 +36,8 @@ export interface ExplorerInfoRowDetail {
 
 /** How one row opens its detail. */
 export interface ExplorerInfoRowDetailOpeners {
+  /** Whether the reader comes back from this row, whose button takes focus. */
+  focusOnReturn: boolean;
   /** For the row's button, which a keyboard or screen reader activates. */
   openFromControl: () => void;
   /** For a click anywhere on the row; ignored when it ends a text selection. */
@@ -45,32 +51,26 @@ export function formatExplorerInfoRowDetailTime(
   return value ? `${formatMiniAppDateTime(value)} (${value})` : null;
 }
 
-function ExplorerInfoRowDetailOverlay(params: {
+function ExplorerInfoRowDetailSection(params: {
   detail: ExplorerInfoRowDetail;
-  onClose: () => void;
+  /** Take focus, and with it the scroll position, from the row left behind. */
+  focusOnOpen: boolean;
 }) {
-  const { detail, onClose } = params;
-  const { action } = detail;
+  const { action, fields, title } = params.detail;
+  const titleId = useId();
+  const titleRef = useFocusOnMount<HTMLSpanElement>(params.focusOnOpen);
 
   return (
-    <MiniAppDetailModal
-      actions={
-        action ? (
-          <MiniAppButton
-            onClick={() => {
-              onClose();
-              action.run();
-            }}
-          >
-            {action.label}
-          </MiniAppButton>
-        ) : null
+    <MiniAppInfoSection
+      aria-labelledby={titleId}
+      heading={
+        <span id={titleId} ref={titleRef} tabIndex={-1}>
+          {title}
+        </span>
       }
-      onClose={onClose}
-      title={detail.title}
     >
       <MiniAppKeyValueList>
-        {detail.fields.map((field) => (
+        {fields.map((field) => (
           <MiniAppKeyValueRow key={field.id} label={field.label}>
             {field.copyable ? (
               <MiniAppCopyValue
@@ -84,7 +84,15 @@ function ExplorerInfoRowDetailOverlay(params: {
           </MiniAppKeyValueRow>
         ))}
       </MiniAppKeyValueList>
-    </MiniAppDetailModal>
+      {action ? (
+        <MiniAppButton
+          className="explorer-info-inline-action"
+          onClick={action.run}
+        >
+          {action.label}
+        </MiniAppButton>
+      ) : null}
+    </MiniAppInfoSection>
   );
 }
 
@@ -97,51 +105,84 @@ function hasTextSelection(): boolean {
   return selection !== null && !selection.isCollapsed;
 }
 
+/** The row last opened here, not by a link, until the reader is back from it. */
+function useVisitedRowKey(openKey: string | null) {
+  const [visitedKey, setVisitedKey] = useState<string | null>(null);
+  const previousOpenKeyRef = useRef(openKey);
+  // Runs after the table's own effects, so the row has taken focus by then.
+  useEffect(() => {
+    if (previousOpenKeyRef.current !== null && openKey === null) {
+      setVisitedKey(null);
+    }
+    previousOpenKeyRef.current = openKey;
+  }, [openKey]);
+  return [visitedKey, setVisitedKey] as const;
+}
+
 /**
- * The detail dialog for a Get Info table: a folded phone row truncates or
- * drops values the wide columns show, and both leave full ids in tooltips a
- * touch screen never shows. Tapping a row opens its fields as a key/value
- * list, where nothing is truncated and ids copy.
+ * The open row of a Get Info table, which the route names: a folded phone row
+ * truncates or drops values the wide columns show, and both leave full ids in
+ * tooltips a touch screen never shows. Opening a row shows its fields as a
+ * key/value list, where nothing is truncated and ids copy. A section renders
+ * `openRow` in its own place while there is one.
  *
- * The open row is held by key and read from the current `rows`, so the dialog
- * follows a row that refreshes underneath it and closes with one that is gone.
+ * The row is read from the current `rows`, so its detail follows a row that
+ * refreshes underneath it. Once all rows are loaded and it is not among them,
+ * the route goes back to the table; until then `openRowStatus` says so.
  */
 export function useExplorerInfoRowDetail<TRow>(params: {
+  allRowsLoaded: boolean;
   getDetail: (row: TRow) => ExplorerInfoRowDetail;
   getKey: (row: TRow) => string;
   rows: ReadonlyArray<TRow>;
 }): {
-  detailOverlay: ReactNode;
   getRowDetailOpeners: (row: TRow) => ExplorerInfoRowDetailOpeners;
+  openRow: ReactNode;
+  openRowStatus: ReactNode;
 } {
-  const { getDetail, getKey, rows } = params;
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const { allRowsLoaded, getDetail, getKey, rows } = params;
+  const { closeInfoRow, openInfoRow, place } = useExplorerInfoNavigation();
+  const { rowKey } = place;
+  const [visitedKey, setVisitedKey] = useVisitedRowKey(rowKey);
   const openRow =
-    openKey === null ? undefined : rows.find((row) => getKey(row) === openKey);
-  const missing = openKey !== null && openRow === undefined;
+    rowKey === null ? undefined : rows.find((row) => getKey(row) === rowKey);
+  const missing = rowKey !== null && openRow === undefined;
+  const gone = missing && allRowsLoaded;
 
   useEffect(() => {
-    if (missing) {
-      setOpenKey(null);
+    if (gone) {
+      closeInfoRow();
     }
-  }, [missing]);
+  }, [closeInfoRow, gone]);
+
+  const open = (row: TRow) => {
+    const key = getKey(row);
+    setVisitedKey(key);
+    openInfoRow(key);
+  };
 
   return {
-    detailOverlay:
-      openRow === undefined ? null : (
-        <ExplorerInfoRowDetailOverlay
-          detail={getDetail(openRow)}
-          onClose={() => setOpenKey(null)}
-        />
-      ),
     getRowDetailOpeners: (row) => ({
-      openFromControl: () => setOpenKey(getKey(row)),
+      focusOnReturn: visitedKey === getKey(row),
+      openFromControl: () => open(row),
       openFromRow: () => {
         if (!hasTextSelection()) {
-          setOpenKey(getKey(row));
+          open(row);
         }
       },
     }),
+    openRow:
+      openRow === undefined ? null : (
+        <ExplorerInfoRowDetailSection
+          detail={getDetail(openRow)}
+          focusOnOpen={visitedKey === rowKey}
+          key={rowKey}
+        />
+      ),
+    openRowStatus:
+      missing && !gone ? (
+        <MiniAppStatus>{EXPLORER_LABELS.infoRowDetailNotLoaded}</MiniAppStatus>
+      ) : null,
   };
 }
 
@@ -151,12 +192,18 @@ export function useExplorerInfoRowDetail<TRow>(params: {
  * control a keyboard or screen reader reaches.
  */
 export function ExplorerInfoRowDetailButton(params: {
-  onOpen: () => void;
+  openers: ExplorerInfoRowDetailOpeners;
   text: string;
   title?: string | undefined;
 }) {
+  const buttonRef = useFocusOnMount<HTMLButtonElement>(
+    params.openers.focusOnReturn,
+  );
   return (
-    <MiniAppTableActionButton aria-haspopup="dialog" onClick={params.onOpen}>
+    <MiniAppTableActionButton
+      onClick={params.openers.openFromControl}
+      ref={buttonRef}
+    >
       <MiniAppTableText title={params.title}>{params.text}</MiniAppTableText>
     </MiniAppTableActionButton>
   );

@@ -3,7 +3,8 @@ import type {
   DomainSyncSnapshot,
   SyncLaneSnapshot,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import { cleanup, fireEvent, within } from "@testing-library/react";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerSyncLanesPanelView } from "./ExplorerSyncLanesPanel";
 
@@ -48,7 +49,7 @@ function renderPanel(
     pumpActive: false,
     updatedAt,
   };
-  return render(
+  return renderInfoPage(
     <ExplorerSyncLanesPanelView
       onOpenLaneDetail={() => undefined}
       selectedLaneKey={selectedLaneKey}

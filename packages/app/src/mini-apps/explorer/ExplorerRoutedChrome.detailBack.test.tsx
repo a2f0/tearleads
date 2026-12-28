@@ -6,18 +6,21 @@ import {
   ExplorerRoutedChromeHarness,
 } from "../../../test/helpers/explorerRoutedChromeTestUtils";
 import { EXPLORER_LABELS } from "./labels";
+import type { ExplorerInfoNavigation } from "./model/explorerInfoPlace";
 import type { ExplorerRoute, ExplorerRouteNavigationOptions } from "./routes";
 
 afterEach(() => cleanup());
 
 function renderDetailBackChrome({
   historyCanGoBack,
+  infoNavigation,
   openOutgoingRoute = () => undefined,
   route,
   selectDocumentProjection = () => undefined,
   showSelectionRoute = () => undefined,
 }: {
   historyCanGoBack: boolean;
+  infoNavigation?: ExplorerInfoNavigation;
   openOutgoingRoute?: (options?: ExplorerRouteNavigationOptions) => void;
   route: ExplorerRoute;
   selectDocumentProjection?: (
@@ -35,6 +38,7 @@ function renderDetailBackChrome({
         model={createExplorerModel({
           routeState: {
             ...baseModel.routeState,
+            ...(infoNavigation ? { infoNavigation } : {}),
             openOutgoingRoute,
             route,
             showSelectionRoute,
@@ -212,4 +216,30 @@ test("a write-queue entry leaves Back to host history", async () => {
     view.queryByRole("button", { name: EXPLORER_LABELS.outgoingBackAction }),
   ).toBeNull();
   expect(opened).toEqual([]);
+});
+
+test("an open info row with no history goes back to its table", async () => {
+  const closed: string[] = [];
+  const selectedDocuments: string[] = [];
+  const view = renderDetailBackChrome({
+    historyCanGoBack: false,
+    infoNavigation: {
+      closeInfoRow: () => closed.push("row"),
+      openInfoRow: () => undefined,
+      place: { rowKey: "slot-1:storage-1", tab: "blobs" },
+      selectInfoTab: () => undefined,
+    },
+    route: DOCUMENT_INFO_ROUTE,
+    selectDocumentProjection: (localId) => {
+      selectedDocuments.push(localId);
+    },
+  });
+
+  fireEvent.click(
+    await view.findByRole("button", {
+      name: EXPLORER_LABELS.infoRowDetailBackAction,
+    }),
+  );
+  expect(closed).toEqual(["row"]);
+  expect(selectedDocuments).toEqual([]);
 });

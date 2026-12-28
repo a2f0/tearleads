@@ -12,6 +12,7 @@ import {
 } from "react";
 import { ExplorerContainerInfoPanel } from "../../../src/mini-apps/explorer/detail/container/ExplorerContainerInfoPanel";
 import type { useExplorerContainerInfoGroupShare } from "../../../src/mini-apps/explorer/detail/sharing/containerInfoShareActions";
+import { LocalInfoPage } from "./infoPage";
 
 export const TEST_CONTAINER_SHARE_SCOPE = {
   domainScope: {},
@@ -142,7 +143,7 @@ export type ContainerInfoPanelTestInput = {
 export function createContainerInfoPanelElement(
   input: ContainerInfoPanelTestInput = {},
 ): ReactElement {
-  return createElement(ExplorerContainerInfoPanel, {
+  const panel = createElement(ExplorerContainerInfoPanel, {
     canManageIcon: input.canManageIcon ?? false,
     containerIcon: input.containerIcon ?? null,
     containerId: "container-1",
@@ -163,6 +164,7 @@ export function createContainerInfoPanelElement(
     shareScope: TEST_CONTAINER_SHARE_SCOPE,
     shareWithUser: async () => true,
   });
+  return createElement(LocalInfoPage, null, panel);
 }
 
 export function renderContainerInfoPanel(

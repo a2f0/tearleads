@@ -6,8 +6,9 @@ import type {
   DocumentSummary,
 } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
-import { type RenderResult, render } from "@testing-library/react";
+import type { RenderResult } from "@testing-library/react";
 import { createElement } from "react";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
@@ -105,7 +106,9 @@ export interface DocumentInfoPanelTestInput {
 export function renderDocumentInfoPanel(
   input: DocumentInfoPanelTestInput,
 ): RenderResult {
-  return render(createElement(ExplorerDocumentInfoPanel, panelProps(input)));
+  return renderInfoPage(
+    createElement(ExplorerDocumentInfoPanel, panelProps(input)),
+  );
 }
 
 export function panelProps(input: DocumentInfoPanelTestInput) {

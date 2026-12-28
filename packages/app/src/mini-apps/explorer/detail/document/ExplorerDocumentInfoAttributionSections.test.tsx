@@ -4,15 +4,13 @@ import type {
   DocumentAttributionRangesPage,
   DocumentInfo,
 } from "@tearleads/client-sdk";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { createElement } from "react";
-import { ExplorerDocumentInfoEditRangesSection } from "./ExplorerDocumentInfoEditRangesSection";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
+import { readKeyValueRows } from "../../../../../test/helpers/keyValueRows";
+import { formatMiniAppDateTimeSeconds } from "../../../../utils/formatMiniAppDate";
+import { EXPLORER_LABELS } from "../../labels";
+import { ExplorerDocumentInfoAttributionSections } from "./ExplorerDocumentInfoAttributionSections";
 import {
   compactAttributionSegment,
   createAttributionRangesPage,
@@ -42,10 +40,23 @@ function createDocumentInfo(input?: {
   });
 }
 
+type EditRangesProps = Omit<
+  Parameters<typeof ExplorerDocumentInfoAttributionSections>[0],
+  "showDocumentEditRanges"
+>;
+
+function attributionTab(props: EditRangesProps) {
+  return createElement(ExplorerDocumentInfoAttributionSections, {
+    ...props,
+    showDocumentEditRanges: true,
+  });
+}
+
 function renderEditRanges(
-  props: Parameters<typeof ExplorerDocumentInfoEditRangesSection>[0],
+  props: EditRangesProps,
+  rowKey: string | null = null,
 ) {
-  return render(createElement(ExplorerDocumentInfoEditRangesSection, props));
+  return renderInfoPage(attributionTab(props), { rowKey, tab: "attribution" });
 }
 
 function expandEditRanges(view: ReturnType<typeof renderEditRanges>) {
@@ -73,7 +84,7 @@ async function expectClosedAndClearedOnRerender(
   expect(await view.findByText(updateId)).toBeTruthy();
 
   view.rerender(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
+    attributionTab({
       documentInfo: nextInfo,
       loadDocumentAttributionRanges,
     }),
@@ -224,7 +235,7 @@ test("ignores a stale page that resolves after the revision changes", async () =
   expandEditRanges(view);
   expect(await view.findByText("Loading edit ranges...")).toBeTruthy();
   view.rerender(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
+    attributionTab({
       documentInfo: createDocumentInfo({ attributionRevision: 8 }),
       loadDocumentAttributionRanges: async () => pendingPage,
     }),
@@ -349,7 +360,7 @@ test("truncated attribution hydrates paginated range writers", async () => {
   );
   const replayHydration = mock(() => undefined);
   view.rerender(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
+    attributionTab({
       ...props,
       requestAttributionProfileHydration: replayHydration,
     }),
@@ -364,4 +375,113 @@ test("is hidden for local-only documents", () => {
   });
 
   expect(view.queryByRole("button", { name: "Show edit ranges" })).toBeNull();
+});
+
+// Ids long enough that the table has to shorten them.
+const EDIT_RANGE = {
+  ...compactAttributionSegment,
+  endCounter: 9,
+  peerId: "peer-0123456789-abcdefghij",
+  startCounter: 4,
+  updateId: "update-0123456789-abcdefghij",
+  writerKeyFingerprint: "fingerprint-0123456789-abcdefghij",
+};
+const EDIT_RANGE_KEY = `${EDIT_RANGE.updateId}:${EDIT_RANGE.peerId}:4:9`;
+
+function editRangeDetail(view: ReturnType<typeof renderEditRanges>) {
+  return view.queryByRole("region", {
+    name: EXPLORER_LABELS.infoRowDetailEditRangeTitle,
+  });
+}
+
+test("an edit range opens in place of the tab, its ids whole", async () => {
+  const view = renderEditRanges({
+    attributionUserLabelResolver: () => "Countess",
+    documentInfo: createDocumentInfo(),
+    loadDocumentAttributionRanges: async () =>
+      createAttributionRangesPage([EDIT_RANGE]),
+  });
+  expandEditRanges(view);
+  await waitFor(() =>
+    expect(view.container.querySelectorAll("tbody tr")).toHaveLength(1),
+  );
+  const row = view.container.querySelector("tbody tr");
+  if (!row) {
+    throw new Error("Expected the edit range's row.");
+  }
+  expect(row.textContent).not.toContain(EDIT_RANGE.updateId);
+  fireEvent.click(row);
+
+  const detail = editRangeDetail(view);
+  if (!detail) {
+    throw new Error("Expected the open edit range.");
+  }
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(view.container.querySelector("table")).toBeNull();
+  expect(readKeyValueRows(detail)).toEqual({
+    [EXPLORER_LABELS.documentInfoEditRangeWriterColumn]: "Countess",
+    [EXPLORER_LABELS.infoRowDetailWriterUserIdRow]: "writer-1",
+    [EXPLORER_LABELS.infoRowDetailWriterKeyRow]:
+      EDIT_RANGE.writerKeyFingerprint,
+    [EXPLORER_LABELS.documentInfoEditRangePeerColumn]: EDIT_RANGE.peerId,
+    [EXPLORER_LABELS.documentInfoEditRangeRangeColumn]: "4–9",
+    [EXPLORER_LABELS.documentInfoEditRangeOpsColumn]: "5",
+    [EXPLORER_LABELS.documentInfoEditRangeUploadColumn]: EDIT_RANGE.updateId,
+    // The server's receipt and the writer's signed time are separate facts.
+    [EXPLORER_LABELS.infoRowDetailUploadStoredRow]:
+      formatMiniAppDateTimeSeconds(EDIT_RANGE.createdAt),
+    [EXPLORER_LABELS.infoRowDetailUploadSignedRow]:
+      formatMiniAppDateTimeSeconds(EDIT_RANGE.signedAt),
+    [EXPLORER_LABELS.documentInfoEditRangeAuthorityColumn]:
+      EXPLORER_LABELS.documentInfoEditRangeAuthorityDirect,
+  });
+});
+
+test("a link to an edit range loads the list and opens it", async () => {
+  const view = renderEditRanges(
+    {
+      documentInfo: createDocumentInfo(),
+      loadDocumentAttributionRanges: async () =>
+        createAttributionRangesPage([EDIT_RANGE]),
+    },
+    EDIT_RANGE_KEY,
+  );
+  expect(view.queryByRole("button", { name: "Show edit ranges" })).toBeNull();
+  await waitFor(() => expect(editRangeDetail(view)).toBeTruthy());
+});
+
+test("a linked edit range on a later page opens once that page loads", async () => {
+  const view = renderEditRanges(
+    {
+      documentInfo: createDocumentInfo(),
+      loadDocumentAttributionRanges: async ({ cursor }) =>
+        cursor === "next-page"
+          ? createAttributionRangesPage([EDIT_RANGE])
+          : createAttributionRangesPage(
+              [{ ...compactAttributionSegment, updateId: "update-first" }],
+              { hasMore: true, nextCursor: "next-page" },
+            ),
+    },
+    EDIT_RANGE_KEY,
+  );
+  expect(
+    await view.findByText(EXPLORER_LABELS.infoRowDetailNotLoaded),
+  ).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(editRangeDetail(view)).toBeTruthy());
+});
+
+test("a link to an edit range the document does not have shows the list", async () => {
+  const view = renderEditRanges(
+    {
+      documentInfo: createDocumentInfo(),
+      loadDocumentAttributionRanges: async () =>
+        createAttributionRangesPage([EDIT_RANGE]),
+    },
+    "gone",
+  );
+  await waitFor(() =>
+    expect(view.container.querySelectorAll("tbody tr")).toHaveLength(1),
+  );
+  expect(view.queryByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeNull();
 });

@@ -11,7 +11,7 @@ export const EXPLORER_INFO_ROW_DETAIL_LABELS = {
   infoRowDetailKeyEpochIdRow: "Key Epoch ID",
   infoRowDetailLaneIdRow: "Lane ID",
   infoRowDetailManifestHashRow: "Manifest Hash",
-  infoRowDetailNotLoaded: "The linked row is not in this list yet.",
+  infoRowDetailNotLoaded: "This row isn't part of the list loaded so far.",
   infoRowDetailOpenBlobAction: "Open in Blob Browser",
   infoRowDetailPathEntryTitle: "Path Entry",
   infoRowDetailStorageKeyRow: "Storage Key",

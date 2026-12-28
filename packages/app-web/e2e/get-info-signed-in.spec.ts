@@ -218,37 +218,27 @@ for (const entry of TABLES) {
 
 // A folded row truncates or drops values its wide columns show, and both keep
 // full ids in tooltips a touch screen never shows. Every row of these tables
-// opens a detail dialog instead. Grants are left out: a grant row opens its
-// group or user.
+// opens its detail in the table's place instead. Grants are left out: a grant
+// row opens its group or user.
 const DETAIL_TABLES = TABLES.filter((entry) => entry.table !== "grants");
 
 interface DrawnRowDetail {
-  /** The dialog's fields, in order. */
+  /** The detail's fields, in order. */
   labels: string[];
-  /** Each value the row holds that the dialog does not draw. */
+  /** Each value the row holds that the detail does not draw. */
   missing: string[];
   /** How many values the row holds. */
   values: number;
 }
 
 /**
- * Compares a row with the dialog it opened, both read in one pass so a sync
- * that refreshes a cursor cannot land between them. A row holds each text it
- * draws and each value in a tooltip; a text shortened with an ellipsis stands
- * for the full value in its tooltip. Each must be a field of the dialog. Runs
- * in the page, so it is self-contained.
+ * Opens a row and compares it with its detail. All in one pass in the page, so
+ * a sync that refreshes a cursor has no time to land between the two. A row
+ * holds each text it draws and each value in a tooltip; a text shortened with
+ * an ellipsis stands for the full value in its tooltip. Each must be a field of
+ * the detail. Self-contained, because it runs in the page.
  */
-function measureRowDetail(row: Element): DrawnRowDetail {
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-  // Whole fields, not a search of the dialog's text: a storage key contains
-  // its slot id, which must not stand in for the Slot field. A time is drawn
-  // as "<as its row shows it> (<as recorded>)", so both halves count.
-  const shown = new Set(
-    Array.from(dialog?.querySelectorAll("dd") ?? []).flatMap((field) => {
-      const text = (field.textContent ?? "").trim();
-      return [text, ...text.replace(/\)$/u, "").split(" (")];
-    }),
-  );
+async function openRowDetail(row: Element): Promise<DrawnRowDetail> {
   const texts: string[] = [];
   const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -266,9 +256,27 @@ function measureRowDetail(row: Element): DrawnRowDetail {
   values.delete("");
   values.delete("·");
 
+  // The last cell is plain text in every table, so this is the row's own click
+  // rather than a control's (an attachment's Blob button leaves).
+  row.querySelector<HTMLElement>("td:last-child")?.click();
+  let detail: Element | null = null;
+  for (let frame = 0; frame < 300 && !detail; frame += 1) {
+    await new Promise(requestAnimationFrame);
+    detail = document.querySelector('[role="tabpanel"] [aria-labelledby]');
+  }
+
+  // Whole fields, not a search of the detail's text: a storage key contains
+  // its slot id, which must not stand in for the Slot field. A time is drawn
+  // as "<as its row shows it> (<as recorded>)", so both halves count.
+  const shown = new Set(
+    Array.from(detail?.querySelectorAll("dd") ?? []).flatMap((field) => {
+      const text = (field.textContent ?? "").trim();
+      return [text, ...text.replace(/\)$/u, "").split(" (")];
+    }),
+  );
   return {
     labels: Array.from(
-      dialog?.querySelectorAll("dt") ?? [],
+      detail?.querySelectorAll("dt") ?? [],
       (label) => label.textContent ?? "",
     ),
     missing: Array.from(values).filter((value) => !shown.has(value)),
@@ -276,34 +284,26 @@ function measureRowDetail(row: Element): DrawnRowDetail {
   };
 }
 
-interface DrawnDialog {
+interface DrawnDetail {
   /** Each value drawn wider than the room it has. */
   clipped: string[];
   labels: string[];
-  /** How far the dialog reaches past the viewport on any side, in px. */
+  /** How far the detail reaches past the viewport sideways, in px. */
   overhang: number;
 }
 
 /** Runs in the page, so it is self-contained. */
-function measureDialog(dialog: Element): DrawnDialog {
-  const box = dialog.getBoundingClientRect();
+function measureDetail(detail: Element): DrawnDetail {
+  const box = detail.getBoundingClientRect();
   return {
-    clipped: Array.from(dialog.querySelectorAll("dd"))
+    clipped: Array.from(detail.querySelectorAll("dd"))
       .filter((value) => value.scrollWidth > value.clientWidth + 1)
       .map((value) => value.textContent ?? ""),
     labels: Array.from(
-      dialog.querySelectorAll("dt"),
+      detail.querySelectorAll("dt"),
       (label) => label.textContent ?? "",
     ),
-    overhang: Math.round(
-      Math.max(
-        0,
-        -box.left,
-        -box.top,
-        box.right - window.innerWidth,
-        box.bottom - window.innerHeight,
-      ),
-    ),
+    overhang: Math.round(Math.max(0, -box.left, box.right - window.innerWidth)),
   };
 }
 
@@ -316,24 +316,19 @@ async function firstRow(table: Locator): Promise<Locator> {
 
 for (const entry of DETAIL_TABLES) {
   test(`${entry.name}: a folded row opens every value its wide row holds`, async () => {
-    // Wide, the row shows every value (some only in a tooltip), so the dialog
+    // Wide, the row shows every value (some only in a tooltip), so the detail
     // it opens there is measured against it.
     await page.setViewportSize(WIDE_VIEWPORT);
     await entry.open();
     const wideRow = await firstRow(getInfoTable(page, entry.table));
-    // The last cell is plain text in every table, so this is the row's own
-    // click rather than a control's (an attachment's Blob button leaves).
-    await wideRow.locator("td").last().click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible();
-    const wide = await wideRow.evaluate(measureRowDetail);
+    const wide = await wideRow.evaluate(openRowDetail);
+    expect(wide.labels).not.toEqual([]);
     expect(wide.values).toBeGreaterThan(2);
     expect(wide.missing).toEqual([]);
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
 
-    // On a phone the same dialog opens from a tap anywhere on the folded row,
+    // On a phone the same detail opens from a tap anywhere on the folded row,
     // here its second line, and draws every field whole inside the screen.
+    const detail = page.getByRole("tabpanel").getByRole("region");
     for (const width of PHONE_WIDTHS) {
       await page.setViewportSize({ ...PHONE_VIEWPORT, width });
       await entry.open();
@@ -345,13 +340,14 @@ for (const entry of DETAIL_TABLES) {
       await row.click({
         position: { x: rowBox.width / 2, y: rowBox.height - 10 },
       });
-      await expect(dialog).toBeVisible();
-      const drawn = await dialog.evaluate(measureDialog);
+      await expect(detail).toBeVisible();
+      const drawn = await detail.evaluate(measureDetail);
       expect(drawn.labels).toEqual(wide.labels);
       expect(drawn.clipped).toEqual([]);
       expect(drawn.overhang).toBe(0);
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-      await expect(dialog).toBeHidden();
+      await page.goBack();
+      await expect(table).toBeVisible();
+      await expect(detail).toBeHidden();
     }
   });
 }
