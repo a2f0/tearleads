@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::repos::documents::{get_document, get_document_projection, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
@@ -12,32 +12,8 @@ use tearleads_engine::crdt::{
 use tearleads_engine::editing::DocumentSession;
 
 use crate::WasmEngineState;
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
-use crate::test_host::NativeCallbackHost;
-
-fn call_ok(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Result<Value, String> {
-    let req = json!({ "method": method, "params": params })
-        .to_string()
-        .into_bytes();
-    let resp: Value =
-        serde_json::from_slice(&dispatch_engine_command_with_state(host, state, &req))
-            .unwrap_or(Value::Null);
-    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
-        Ok(resp.get("result").cloned().unwrap_or(Value::Null))
-    } else {
-        Err(resp
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("command failed")
-            .to_owned())
-    }
-}
+use crate::test_host::{NativeCallbackHost, call_state_result as call_ok};
 
 fn seed_remote_pull_from_peer(
     host: &NativeCallbackHost,

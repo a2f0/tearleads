@@ -9,34 +9,15 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::sync::hex_lower;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, init_sync_session};
+pub(super) use crate::test_host::{
+    call_state_ok_result as call_ok, call_state_raw as call_raw,
+    deliver_json_result as deliver_json,
+};
 
 const CLAIM_TOKEN: &str = "claim-nonce-auth-ops-0123456789abcdef";
-
-pub(super) fn call_raw(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp).unwrap()
-}
-
-pub(super) fn call_ok(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let val = call_raw(host, state, method, params);
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val["result"].clone()
-}
 
 pub(super) fn setup_sync(authenticated: bool) -> (NativeCallbackHost, WasmEngineState) {
     let host = NativeCallbackHost::open_memory().unwrap();
@@ -52,25 +33,13 @@ pub(super) fn start_app(
 ) -> WasmEngineState {
     let mut state = WasmEngineState::new();
     let _ = call_ok(host, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
+    init_sync_session(
         host,
         &mut state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": user_id, "deviceId": "dev-1" }),
+        user_id,
+        "dev-1",
+        authenticated.then_some("tok-initial"),
     );
-    if authenticated {
-        let _ = call_ok(
-            host,
-            &mut state,
-            "syncSetSession",
-            &json!({
-                "userId": user_id,
-                "token": "tok-initial",
-                "issuedAtMs": 1_775_044_800_000_u64,
-                "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 },
-            }),
-        );
-    }
     state
 }
 
@@ -91,27 +60,6 @@ pub(super) fn first_http(result: &Value) -> (u64, String, String, Value) {
         eff["method"].as_str().unwrap().to_owned(),
         eff["url"].as_str().unwrap().to_owned(),
         body,
-    )
-}
-
-pub(super) fn deliver_json(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    request_id: u64,
-    status: u16,
-    body: &Value,
-) -> Value {
-    let bytes = serde_json::to_vec(body).unwrap();
-    call_ok(
-        host,
-        state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": request_id,
-            "status": status,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&bytes),
-        }),
     )
 }
 

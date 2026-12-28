@@ -22,23 +22,12 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, call_state_raw as call_raw};
 use crate::tests_query_ops::{call_ok, exec_sql, slice_rev};
 
 const NOW_ISO: &str = "2026-04-07T00:00:00.000Z";
-
-fn call_raw(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    serde_json::from_slice(&dispatch_engine_command_with_state(host, state, &req)).unwrap()
-}
 
 pub(crate) fn seed_container(host: &NativeCallbackHost, cid: &str, parent: Option<&str>) {
     upsert_container(

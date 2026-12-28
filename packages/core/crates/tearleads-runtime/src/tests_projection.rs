@@ -1,52 +1,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
-
-fn call_state(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp).unwrap()
-}
-
-fn call_ok(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let val = call_state(host, state, method, params);
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val
-}
-
-fn slice_rev(host: &NativeCallbackHost, state: &mut WasmEngineState, slice: &str) -> u64 {
-    let res = call_ok(host, state, "listSliceRevisions", &json!({}));
-    res["result"]["revisions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["slice"].as_str() == Some(slice))
-        .unwrap()["revision"]
-        .as_u64()
-        .unwrap()
-}
+use crate::test_host::{
+    NativeCallbackHost, call_state_ok as call_ok, call_state_raw as call_state,
+    setup_migrated_host, slice_rev,
+};
 
 #[test]
 fn set_container_primary_document_and_inspect_blame_work_and_bump_expected_slices() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let (host, mut state) = setup_migrated_host();
     let _ = call_ok(
         &host,
         &mut state,
