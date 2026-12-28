@@ -66,10 +66,15 @@ FTS5, and ViewModels under `Utils.paths.userData/native-engine`) directly in the
 Bun main process over `@tearleads/core/native`, authenticated by a per-launch
 token delivered exclusively through Electrobun's native `BrowserWindow` preload.
 The renderer wires [`createElectrobunHostConfig`](src/renderer/electrobunHostConfig.ts)
-directly to [`createElectrobunNativeEngineClient`](src/renderer/electrobunNativeEngineClient.ts),
-OS keychain wrapping, and native app-data keyring manifests
+directly to [`createElectrobunNativeEngineClient`](src/renderer/electrobunNativeEngineClient.ts)
+(running HTTP, WebSocket, and timer sync effects in-process inside the Bun main
+process via `libtearleads_native` ABI v7 `NativeSyncDriver`, with no WebView JS
+sync runner), OS keychain wrapping, and native app-data keyring manifests
 (`Utils.paths.userData/native-keyring/`, with lazy migration from pre-existing
-WebView IndexedDB manifests) with `releaseDatabaseOnPageHide: false`, failing
+WebView IndexedDB manifests) with `releaseDatabaseOnPageHide: false` (skipping
+browser OPFS worker termination while `createElectrobunNativeEngineClient`
+still closes its main-process handle and `NativeSyncDriver` on `pagehide` and
+reloads if the main-process handle closes unexpectedly), failing
 closed if the preload bridge config is missing instead of falling back to
 WebView workers.
 

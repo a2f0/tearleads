@@ -17,11 +17,13 @@ import {
   createMemoryWrappingKeyKeystore,
   localKeyringManifestScopeHash,
 } from "@tearleads/client-sdk";
-import { createTestLoopbackBridgeClient } from "./nativeBridge.testUtils";
+import {
+  createTestBridgeRequest,
+  createTestLoopbackBridgeClient,
+} from "./nativeBridge.testUtils";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import {
-  ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
   ELECTROBUN_NATIVE_MANIFEST_PATHS,
   ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
 } from "./nativeBridgeProtocol";
@@ -219,21 +221,10 @@ describe("Electrobun native manifest bridge & renderer store", () => {
       } = {},
     ) =>
       handler(
-        new Request(`http://127.0.0.1:3002${path}`, {
-          ...(opts.body !== undefined
-            ? { body: JSON.stringify(opts.body) }
-            : {}),
-          headers: {
-            ...(opts.body !== undefined
-              ? { "content-type": "application/json" }
-              : {}),
-            host: "127.0.0.1:3002",
-            origin: "http://127.0.0.1:3002",
-            ...(opts.includeToken !== false
-              ? { [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token }
-              : {}),
-          },
-          method: opts.method ?? "POST",
+        createTestBridgeRequest(path, {
+          body: opts.body,
+          method: opts.method,
+          token: opts.includeToken !== false ? token : undefined,
         }),
       );
 
@@ -293,19 +284,7 @@ describe("Electrobun native manifest bridge & renderer store", () => {
     expect(existsSync(expectedFile)).toBe(true);
 
     // Storage wipe deletes native-keyring directory cleanly.
-    const wipeRes = await handler(
-      new Request(
-        `http://127.0.0.1:3002${ELECTROBUN_NATIVE_STORAGE_WIPE_PATH}`,
-        {
-          headers: {
-            host: "127.0.0.1:3002",
-            origin: "http://127.0.0.1:3002",
-            [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token,
-          },
-          method: "POST",
-        },
-      ),
-    );
+    const wipeRes = await sendBridge(ELECTROBUN_NATIVE_STORAGE_WIPE_PATH);
     expect(wipeRes?.status).toBe(204);
     expect(existsSync(manifestDir)).toBe(false);
 
@@ -326,19 +305,10 @@ describe("Electrobun native manifest bridge & renderer store", () => {
       manifestManager: null,
     });
     const res = await handler(
-      new Request(
-        `http://127.0.0.1:3002${ELECTROBUN_NATIVE_MANIFEST_PATHS.load}`,
-        {
-          body: JSON.stringify({ scopeHash: VALID_HASH_A }),
-          headers: {
-            "content-type": "application/json",
-            host: "127.0.0.1:3002",
-            origin: "http://127.0.0.1:3002",
-            [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token,
-          },
-          method: "POST",
-        },
-      ),
+      createTestBridgeRequest(ELECTROBUN_NATIVE_MANIFEST_PATHS.load, {
+        body: { scopeHash: VALID_HASH_A },
+        token,
+      }),
     );
     expect(res?.status).toBe(503);
   });

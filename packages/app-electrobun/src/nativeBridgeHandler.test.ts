@@ -3,7 +3,10 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createTestLoopbackBridgeClient } from "./nativeBridge.testUtils";
+import {
+  createStubNativeSyncHandleMethods,
+  createTestLoopbackBridgeClient,
+} from "./nativeBridge.testUtils";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import {
@@ -72,6 +75,7 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
     engineManager = new NativeEngineManager({
       backend: {
         openMemory: () => ({
+          ...createStubNativeSyncHandleMethods(),
           callRawProto: (req) => new Uint8Array([...req, 0xaa]),
           close: () => undefined,
         }),
@@ -221,6 +225,7 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
     const throwingManager = new NativeEngineManager({
       backend: {
         openMemory: () => ({
+          ...createStubNativeSyncHandleMethods(),
           callRawProto: () => {
             throw new Error("native proto panic");
           },

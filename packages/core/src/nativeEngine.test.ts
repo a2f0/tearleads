@@ -222,4 +222,123 @@ describe("@tearleads/core/native unified Rust engine", () => {
       rmSync(dir, { force: true, recursive: true });
     }
   });
+
+  test("refuses enableNativeSync when a single-threaded JS assertWritable guard is installed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tearleads-native-sync-guard-"));
+    const blobDir = join(dir, "blobs");
+    try {
+      mkdirSync(blobDir, { recursive: true });
+      const engine = openNativePersistentEngine(
+        join(dir, "vault.sqlite"),
+        new Uint8Array(32).fill(0x22),
+        blobDir,
+        {
+          assertWritable: () => undefined,
+          blobEncryption: {
+            key: new Uint8Array(32).fill(0x44),
+            namespace: "sync-guard",
+          },
+        },
+      );
+      try {
+        expect(() => engine.enableNativeSync({ enabled: true })).toThrow(
+          /single-threaded JS assertWritable guard/,
+        );
+      } finally {
+        engine.close();
+      }
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
+  test("enableNativeSync drives real HTTP effects in Rust and pollEventsJson drains push events", async () => {
+    const seenAuthHeaders: string[] = [];
+    const server = Bun.serve({
+      fetch: (req) => {
+        seenAuthHeaders.push(req.headers.get("authorization") ?? "");
+        return new URL(req.url).pathname === "/auth/sessions"
+          ? Response.json({ sessions: [] })
+          : new Response("Not found", { status: 404 });
+      },
+      hostname: "127.0.0.1",
+      port: 0,
+    });
+    const engine = openNativeMemoryEngine({
+      runtimePeerSeed: "native-sync-e2e-seed",
+    });
+    try {
+      engine.migrateSchema();
+      const enabled = engine.enableNativeSync({
+        apiOrigin: server.url.origin,
+        enabled: true,
+        httpTimeoutMs: 5_000,
+      });
+      expect(enabled.ok).toBe(true);
+      expect(enabled.epoch).toBeGreaterThanOrEqual(1);
+
+      engine.syncInit({
+        apiOrigin: server.url.origin,
+        deviceId: "dev-native-1",
+        userId: "user-native-1",
+      });
+      engine.syncSetSession({
+        issuedAtMs: 1_775_044_800_000,
+        token: "native-tok-1",
+        userId: "user-native-1",
+      });
+      expect(
+        engine.remoteAuthWorkflow({ operation: "listSessions" })
+          .pendingHttpRequestId,
+      ).not.toBeNull();
+
+      const collectedTypes: string[] = [];
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline && !collectedTypes.includes("syncStatus")) {
+        const parsed = JSON.parse(engine.pollEventsJson(enabled.epoch, 0)) as {
+          readonly closed: boolean;
+          readonly epoch: number;
+          readonly events: ReadonlyArray<{ readonly type: string }>;
+        };
+        expect(parsed.closed).toBe(false);
+        expect(parsed.epoch).toBe(enabled.epoch);
+        collectedTypes.push(...parsed.events.map((ev) => ev.type));
+        if (!collectedTypes.includes("syncStatus")) {
+          await Bun.sleep(10);
+        }
+      }
+
+      expect(seenAuthHeaders).toContain("Bearer native-tok-1");
+      expect(collectedTypes).toContain("httpMetric");
+      expect(collectedTypes).toContain("syncStatus");
+
+      engine.syncLogout();
+      const logoutDeadline = Date.now() + 2_000;
+      while (Date.now() < logoutDeadline) {
+        const st = engine.syncStatus();
+        if (
+          st.lifecycle === "logged_out" &&
+          (st.activeHttpRequestIds?.length ?? 0) === 0 &&
+          (st.realtimeState === "disconnected" || st.realtimeState === "closed")
+        ) {
+          break;
+        }
+        await Bun.sleep(10);
+      }
+      expect(engine.enableNativeSync({ enabled: false })).toEqual({
+        epoch: 0,
+        ok: true,
+      });
+      expect(
+        (
+          JSON.parse(engine.pollEventsJson(enabled.epoch, 0)) as {
+            readonly closed: boolean;
+          }
+        ).closed,
+      ).toBe(true);
+    } finally {
+      engine.close();
+      await server.stop(true);
+    }
+  });
 });

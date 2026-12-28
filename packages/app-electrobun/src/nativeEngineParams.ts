@@ -69,3 +69,76 @@ export function parseDeleteDbName(value: unknown): string | undefined {
   }
   return dbName;
 }
+
+function readOptionalPositiveInt(
+  obj: object,
+  field: string,
+): number | undefined {
+  const value = Reflect.get(obj, field);
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(
+      `Engine enableNativeSync ${field} must be a positive integer.`,
+    );
+  }
+  return value;
+}
+
+export function parseEnableNativeSyncParams(value: unknown): {
+  readonly apiOrigin?: string | undefined;
+  readonly enabled: boolean;
+  readonly httpTimeoutMs?: number | undefined;
+  readonly wsConnectTimeoutMs?: number | undefined;
+} {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Engine enableNativeSync params must be an object.");
+  }
+  const enabled = Reflect.get(value, "enabled");
+  if (typeof enabled !== "boolean") {
+    throw new Error("Engine enableNativeSync requires a boolean enabled flag.");
+  }
+  const apiOrigin = readOptionalStringParam(value, "apiOrigin");
+  const httpTimeoutMs = readOptionalPositiveInt(value, "httpTimeoutMs");
+  const wsConnectTimeoutMs = readOptionalPositiveInt(
+    value,
+    "wsConnectTimeoutMs",
+  );
+  return {
+    ...(apiOrigin !== undefined ? { apiOrigin } : {}),
+    enabled,
+    ...(httpTimeoutMs !== undefined ? { httpTimeoutMs } : {}),
+    ...(wsConnectTimeoutMs !== undefined ? { wsConnectTimeoutMs } : {}),
+  };
+}
+
+export const MAX_ENGINE_EVENTS_POLL_TIMEOUT_MS = 15_000;
+
+export function parseEngineEventsPollParams(value: object): {
+  readonly epoch: number;
+  readonly timeoutMs: number;
+} | null {
+  const epoch = Reflect.get(value, "epoch");
+  if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0) {
+    return null;
+  }
+  const rawTimeout = Reflect.get(value, "timeoutMs");
+  if (rawTimeout === undefined) {
+    return { epoch, timeoutMs: MAX_ENGINE_EVENTS_POLL_TIMEOUT_MS };
+  }
+  if (
+    typeof rawTimeout !== "number" ||
+    !Number.isFinite(rawTimeout) ||
+    rawTimeout < 0
+  ) {
+    return null;
+  }
+  return {
+    epoch,
+    timeoutMs: Math.min(
+      MAX_ENGINE_EVENTS_POLL_TIMEOUT_MS,
+      Math.trunc(rawTimeout),
+    ),
+  };
+}

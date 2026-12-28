@@ -1,4 +1,10 @@
-import type { NativeSyncPushEvent } from "@tearleads/client-sdk";
+import type { NativeSyncPushEvent } from "./remoteEngineTransport";
+
+export interface NativeSyncPushBatch {
+  readonly closed: boolean;
+  readonly epoch: number;
+  readonly events: NativeSyncPushEvent[];
+}
 
 type NativeHttpMetricEvent = Extract<
   NativeSyncPushEvent,
@@ -109,6 +115,48 @@ function parseSingleNativeSyncPushEvent(
 }
 
 /**
+ * Parses one batch emitted by `tearleads_native_engine_poll_events`
+ * (`{ closed, epoch, events: [...] }`, as a JSON string or decoded object) into
+ * validated metadata and {@link NativeSyncPushEvent} items, ignoring malformed
+ * entries instead of crashing the host bridge.
+ */
+export function parseNativeSyncPushBatch(
+  payload: unknown,
+): NativeSyncPushBatch {
+  let parsed: unknown = payload;
+  if (typeof payload === "string") {
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return { closed: false, epoch: 0, events: [] };
+    }
+  }
+  if (!isRecord(parsed)) {
+    return { closed: false, epoch: 0, events: [] };
+  }
+  const closed = Reflect.get(parsed, "closed") === true;
+  const rawEpoch = Reflect.get(parsed, "epoch");
+  const epoch =
+    typeof rawEpoch === "number" &&
+    Number.isSafeInteger(rawEpoch) &&
+    rawEpoch >= 0
+      ? rawEpoch
+      : 0;
+  const rawEvents = Reflect.get(parsed, "events");
+  if (!Array.isArray(rawEvents)) {
+    return { closed, epoch, events: [] };
+  }
+  const events: NativeSyncPushEvent[] = [];
+  for (const item of rawEvents) {
+    const validated = parseSingleNativeSyncPushEvent(item);
+    if (validated) {
+      events.push(validated);
+    }
+  }
+  return { closed, epoch, events };
+}
+
+/**
  * Parses one UTF-8 JSON batch emitted by `tearleads_native_engine_poll_events`
  * (`{ closed, epoch, events: [...] }`) into validated {@link NativeSyncPushEvent}
  * items, ignoring malformed payloads or entries instead of crashing the bridge.
@@ -116,21 +164,5 @@ function parseSingleNativeSyncPushEvent(
 export function parseNativeSyncPushPayload(
   payloadJson: string,
 ): NativeSyncPushEvent[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(payloadJson);
-  } catch {
-    return [];
-  }
-  if (!isRecord(parsed)) return [];
-  const rawEvents = Reflect.get(parsed, "events");
-  if (!Array.isArray(rawEvents)) return [];
-  const out: NativeSyncPushEvent[] = [];
-  for (const item of rawEvents) {
-    const validated = parseSingleNativeSyncPushEvent(item);
-    if (validated) {
-      out.push(validated);
-    }
-  }
-  return out;
+  return parseNativeSyncPushBatch(payloadJson).events;
 }

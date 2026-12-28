@@ -27,6 +27,9 @@ const ALLOWED_ORIGIN_PATTERN = /^http:\/\/127\.0\.0\.1:\d+$/u;
 /** Binary `tearleads.core.v1.RpcRequest` -> `RpcResponse` engine RPC route. */
 export const ELECTROBUN_NATIVE_ENGINE_PROTO_PATH =
   "/__electrobun/native/engine/proto";
+/** Long-poll JSON route draining push events emitted by Rust `NativeSyncDriver`. */
+export const ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH =
+  "/__electrobun/native/engine/events";
 /** Request header carrying the opened native engine connection ID on binary routes. */
 export const ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER =
   "x-electrobun-engine-connection-id";
