@@ -31,6 +31,7 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../../../test/helpers/paneTestUtils";
 import { writersInAttribution } from "../../../../test/helpers/rowWriters";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 const NOT_VERIFIED = ", writer not verified";
 const WAIT_OPTIONS = { timeout: DUAL_PANE_TEST_TIMEOUT_MS };
@@ -81,6 +82,7 @@ async function renderRestartedPane(): Promise<HTMLElement> {
   await waitForSinglePaneProvisioning(first.pane);
   await waitForLifecycleConnection(first.sdk(), 1, first.engineClient);
   await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
+  await waitForPersonalBootstrap();
   await waitForLifecycleSettled();
   await unmountLifecyclePane(first);
   const { pane } = renderLifecyclePane(hostConfig);
