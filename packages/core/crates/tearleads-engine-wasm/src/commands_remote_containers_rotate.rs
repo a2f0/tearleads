@@ -5,7 +5,8 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::current_folder::access_by_name;
 use tearleads_engine::sync::mutations::{
-    ContainerMutationAck, ContainerRotationAck, revoke_container,
+    ContainerMutationAck, ContainerRotationAck, recite_pinned_descendants_best_effort,
+    revoke_container, rotation_changed_ids,
 };
 
 use crate::commands_remote_containers::{
@@ -61,10 +62,22 @@ pub(crate) fn execute_revoke<H: EngineHostCallbacks>(
         env.ctx,
         env.known_keks,
     )?;
+    let changed = rotation_changed_ids(&rot.ack);
+    let recited_ids = recite_pinned_descendants_best_effort(
+        env.storage,
+        env.client,
+        env.rng,
+        &env.ctx.author.organization_id,
+        &changed,
+        env.ctx,
+    )?;
     let mut evict_container_ids =
         tearleads_core::canonical::StringSet::from_iter([rot.ack.primary.container_id.clone()]);
     for carried in &rot.ack.carried_rekeys {
         let _ = evict_container_ids.insert(carried.container_id.clone());
+    }
+    for cid in recited_ids {
+        let _ = evict_container_ids.insert(cid);
     }
     if env.known_keks.len() > initial_kek_count + 1 {
         for anc_id in path_container_ids(projection) {

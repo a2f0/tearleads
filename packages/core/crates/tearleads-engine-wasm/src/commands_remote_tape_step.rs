@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{HttpResponse, PortError, ReciteCandidateSnapshot, StoragePort};
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
@@ -22,7 +22,7 @@ use crate::commands_remote_rotation_marker::{
     read_yield_precommit, refuse_unmarked_request, restore_precommit_for_replay,
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
-use crate::remote_operations::incident_operation;
+pub(crate) use crate::remote_operations::record_workflow_keying_incident;
 use crate::remote_secrets::{RemoteResultMeta, apply_held_citations_delta};
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
@@ -180,6 +180,7 @@ impl WasmSyncRuntime {
         completed: &mut Vec<RecordedHttpStep>,
         rng_tape: &mut Zeroizing<Vec<u8>>,
         precommit_replay: &mut TapePrecommitReplay,
+        recite_snapshots: &mut Vec<ReciteCandidateSnapshot>,
     ) -> RemoteStepOutcome {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(input.now_ms);
@@ -202,7 +203,10 @@ impl WasmSyncRuntime {
             if let Err(err) = restore_precommit_for_replay(tx, precommit_replay) {
                 return refuse_unmarked_request(&err, completed);
             }
-            let mut http = StepHttpPort::tape(std::mem::take(completed));
+            let mut http = StepHttpPort::tape_with_recite(
+                std::mem::take(completed),
+                std::mem::take(recite_snapshots),
+            );
             let mut rng = HostRng::with_tape(host, rng_tape);
             let exec_res = dispatch_tape_spec(
                 tx,
@@ -217,8 +221,10 @@ impl WasmSyncRuntime {
                 input,
                 last_ok_body.as_deref().map(Vec::as_slice),
             );
-            let (returned_completed, phase) = http.into_tape_parts();
+            let (returned_completed, returned_snapshots, phase) =
+                http.into_tape_parts_with_recite();
             *completed = returned_completed;
+            *recite_snapshots = returned_snapshots;
             finish_tape_phase(
                 tx,
                 &api_origin,
@@ -472,26 +478,6 @@ fn refusal_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
         (_, SyncError::OwnDevice(OwnDeviceFault::Removed { .. })) => vec!["runtime"],
         _ => Vec::new(),
     }
-}
-
-/// Records a keying refusal of a remote workflow as a security incident.
-pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    spec: &RemoteTapeSpec,
-    err: &SyncError,
-    now_iso: &str,
-) {
-    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        incident_operation(spec.operation_name()),
-        "principal",
-        None,
-        None,
-        err,
-        now_iso,
-    );
 }
 
 #[cfg(test)]

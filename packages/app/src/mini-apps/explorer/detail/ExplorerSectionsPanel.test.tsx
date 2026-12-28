@@ -3,7 +3,6 @@ import type {
   ContainerDocumentQueries,
   DocumentSummary,
   DomainScope,
-  Tearleads,
 } from "@tearleads/client-sdk";
 import { createDomainScope } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
@@ -11,7 +10,6 @@ import { EMPTY_BLOB_STORE } from "../../../../test/helpers/explorer/blobBrowserF
 import { idleUploadManager } from "../../../../test/helpers/explorer/containerDetailFixtures";
 import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
-import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerRoute } from "../routes";
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
@@ -211,48 +209,34 @@ test.each<[string, ExplorerRoute]>([
   ],
   ["Incoming", { view: "incoming" }],
 ])("%s opens on its content, with no header above it", async (_name, route) => {
-  const sdk = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-    documents: { retryDownload: async () => false },
-  } as unknown as Tearleads);
-  try {
-    const view = renderSectionsPanel(route);
+  const view = renderSectionsPanel(route);
 
-    // The tab names the view, so no panel header (title, timestamp, or
-    // description) repeats it, and no back button competes with the tab bar.
-    await waitFor(() =>
-      expect(view.getByRole("tabpanel").textContent).not.toBe(""),
-    );
-    expect(view.container.querySelector(".mini-app-header")).toBeNull();
-    expect(
-      view.queryByRole("button", { name: EXPLORER_LABELS.syncLanesBackAction }),
-    ).toBeNull();
-  } finally {
-    sdk.mockRestore();
-  }
+  // The tab names the view, so no panel header (title, timestamp, or
+  // description) repeats it, and no back button competes with the tab bar.
+  await waitFor(() =>
+    expect(view.getByRole("tabpanel").textContent).not.toBe(""),
+  );
+  expect(view.container.querySelector(".mini-app-header")).toBeNull();
+  expect(
+    view.queryByRole("button", { name: EXPLORER_LABELS.syncLanesBackAction }),
+  ).toBeNull();
 });
 
 test("Incoming opens its route and shows an empty durable queue", async () => {
-  const sdk = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-    documents: { retryDownload: async () => false },
-  } as unknown as Tearleads);
-  try {
-    const opened: string[] = [];
-    const view = renderSectionsPanel(
-      { view: "incoming" },
-      {
-        openIncomingRoute: () => opened.push("incoming"),
-      },
-    );
-    const tab = view.getByRole("tab", { name: "Incoming" });
-    expect(tab.getAttribute("aria-selected")).toBe("true");
-    fireEvent.click(tab);
-    expect(opened).toEqual(["incoming"]);
-    await waitFor(() =>
-      expect(view.getByText("No pending downloads.")).toBeTruthy(),
-    );
-  } finally {
-    sdk.mockRestore();
-  }
+  const opened: string[] = [];
+  const view = renderSectionsPanel(
+    { view: "incoming" },
+    {
+      openIncomingRoute: () => opened.push("incoming"),
+    },
+  );
+  const tab = view.getByRole("tab", { name: "Incoming" });
+  expect(tab.getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(tab);
+  expect(opened).toEqual(["incoming"]);
+  await waitFor(() =>
+    expect(view.getByText("No pending downloads.")).toBeTruthy(),
+  );
 });
 
 test("a document lane's Label opens the document, not its info", async () => {

@@ -156,16 +156,12 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         self.last_api_version
     }
 
-    /// Overrides the maximum `202 principal_history_preparation_pending` attempts.
-    /// Setting `1` returns [`SyncError::PreparationExhausted`] immediately with
-    /// the server's `progress_token` and `retry_after_ms` so non-blocking
-    /// callers can reschedule without retrying inline.
+    /// Overrides max `202` preparation attempts (`1` returns immediately so callers reschedule).
     pub fn set_max_preparation_attempts(&mut self, max_attempts: u32) {
         self.max_preparation_attempts = max_attempts.max(1);
     }
 
-    /// Registers a delay callback invoked with the computed backoff (or server
-    /// `Retry-After`) milliseconds before each `202` preparation retry.
+    /// Registers a delay callback invoked before each `202` preparation retry.
     pub fn set_preparation_wait_hook(&mut self, hook: impl FnMut(u64) + 'static) {
         self.preparation_wait = Some(Box::new(hook));
     }
@@ -179,6 +175,11 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
     /// [`Self::now_ms`], or when the last answer arrived if answers are repeated.
     pub(super) fn answered_at_ms(&self) -> u64 {
         self.http.answered_at_ms().unwrap_or_else(|| self.now_ms())
+    }
+
+    /// Remaining HTTP step budget reported by a tape-driven [`HttpPort`].
+    pub(in crate::sync) fn remaining_step_budget(&self) -> Option<usize> {
+        self.http.remaining_step_budget()
     }
 
     /// Sends a JSON `GET` request to `path_and_query` (e.g. `"/auth/device-states/..."`).

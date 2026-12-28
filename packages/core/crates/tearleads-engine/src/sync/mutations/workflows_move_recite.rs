@@ -2,28 +2,36 @@
 //! `recite_held_descendants` HTTP workflows.
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
-use tearleads_client::repos::containers::list_all_containers;
-use tearleads_client::repos::verified_manifests::list_object_manifest_bundles;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::compare_canonical_strings;
-use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::super::group_owners::check_stored_group_owners;
 use super::super::http::SyncHttpClient;
-use super::super::projections_citations::complete_served_access_manifest_bundle;
+use super::super::people_with_newer_keys::RESERVED_WORKFLOW_STEPS_AFTER_REPAIR;
+use super::super::projections_wire::HeldProjectionCitations;
+use super::super::step_recipient_refresh::MutationPorts;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::persist_acknowledged_container_recite_atomically;
 use super::ack_verify::parse_and_verify_container_recite_ack;
-use super::plan_move_recite::build_container_recite_plan;
+use super::plan_move_recite::{ContainerRecitePlan, build_container_recite_plan};
 use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::{
-    ContainerReciteAck, MAX_CONTAINER_PATH_LENGTH, MAX_RECITES_PER_PASS,
+    ContainerReciteAck, ContainerRotationAck, MAX_RECITES_PER_PASS,
     classify_container_mutation_http_error,
 };
 use super::workflows::ContainerMutationContext;
+use super::workflows_context::fetch_single_container_projection;
 pub(in crate::sync) use super::workflows_move::move_container_for_replay;
 pub use super::workflows_move::{MovedContainerOutcome, move_container, replay_move_container};
+use super::workflows_recite_pinned::recite_pinned_descendants_best_effort_excluding;
+pub(in crate::sync) use super::workflows_recite_pinned::{
+    build_pinned_descendant_recite_projection, collect_pinned_descendant_recite_candidates,
+    collect_unsynced_structural_ids,
+};
+pub use super::workflows_recite_pinned::{
+    recite_held_pinned_descendants, recite_pinned_descendants_best_effort, rotation_changed_ids,
+};
 
 /// Submits a single `POST /containers/{id}/recite` and conditionally persists
 /// the verified recitation ack when every pinned path checkpoint still matches.
@@ -134,6 +142,71 @@ where
     Ok(recited)
 }
 
+pub(in crate::sync) fn plan_best_effort_recite<R: RngPort + ?Sized>(
+    rng: &mut R,
+    proj: &Value,
+    ctx: &ContainerMutationContext<'_>,
+) -> Result<Option<(String, ContainerRecitePlan)>, SyncError> {
+    let plan =
+        match build_container_recite_plan(rng, proj, ctx.author, ctx.group_policies, ctx.now_iso) {
+            Ok(plan) => plan,
+            Err(SyncError::ContainerAuthorAccess(_)) => return Ok(None),
+            Err(SyncError::Keying(ref r))
+                if matches!(
+                    r.kind,
+                    KeyingRefusalKind::Verification(
+                        KeyingVerificationCode::InvalidShape
+                            | KeyingVerificationCode::ObjectMismatch
+                    )
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
+    validate_path_segment(&plan.head.container_id, "containerId")?;
+    let endpoint = format!("/containers/{}/recite", plan.head.container_id);
+    Ok(Some((endpoint, plan)))
+}
+
+pub(in crate::sync) const fn is_ignorable_recite_http_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus(http) if matches!(http.status, 400 | 403..=407 | 409..=428 | 430..=499)
+    )
+}
+
+fn map_recite_ack_refusal(err: SyncError) -> SyncError {
+    match err {
+        SyncError::Crypto(msg) => SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::HashMismatch,
+            msg,
+        )),
+        SyncError::Protocol(msg) => SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::InvalidShape,
+            msg,
+        )),
+        other => other,
+    }
+}
+
+pub(in crate::sync) fn commit_best_effort_recite_ack<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    plan: &ContainerRecitePlan,
+    resp: &Value,
+    now_iso: &str,
+) -> Result<bool, SyncError> {
+    let ack =
+        parse_and_verify_container_recite_ack(&plan.head, resp).map_err(map_recite_ack_refusal)?;
+    let pin_refs: Vec<(&str, &str, u64, &str)> = plan
+        .expected_path_pins
+        .iter()
+        .map(|(oid, c, ep, mh)| (oid.as_str(), c.as_str(), *ep, mh.as_str()))
+        .collect();
+    persist_acknowledged_container_recite_atomically(storage, &plan.head, &ack, &pin_refs, now_iso)
+        .map_err(map_recite_ack_refusal)
+}
+
 fn submit_best_effort_recite<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -147,183 +220,133 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let plan =
-        match build_container_recite_plan(rng, proj, ctx.author, ctx.group_policies, ctx.now_iso) {
-            Ok(plan) => plan,
-            Err(SyncError::ContainerAuthorAccess(_)) => return Ok(false),
-            Err(SyncError::Keying(ref r))
-                if matches!(
-                    r.kind,
-                    KeyingRefusalKind::Verification(
-                        KeyingVerificationCode::InvalidShape
-                            | KeyingVerificationCode::ObjectMismatch
-                    )
-                ) =>
-            {
-                return Ok(false);
-            }
-            Err(err) => return Err(err),
-        };
-    validate_path_segment(&plan.head.container_id, "containerId")?;
-    let endpoint = format!("/containers/{}/recite", plan.head.container_id);
+    let Some((endpoint, plan)) = plan_best_effort_recite(rng, proj, ctx)? else {
+        return Ok(false);
+    };
     let resp = match client
         .post_json(&endpoint, Some(&plan.request), true)
         .map_err(classify_container_mutation_http_error)
     {
         Ok(resp) => resp,
-        Err(SyncError::HttpStatus(http))
-            if (400..500).contains(&http.status) && http.status != 401 =>
-        {
-            return Ok(false);
-        }
+        Err(err) if is_ignorable_recite_http_error(&err) => return Ok(false),
         Err(err) => return Err(err),
     };
-    let ack = parse_and_verify_container_recite_ack(&plan.head, &resp)?;
-    let pin_refs: Vec<(&str, &str, u64, &str)> = plan
-        .expected_path_pins
-        .iter()
-        .map(|(oid, c, ep, mh)| (oid.as_str(), c.as_str(), *ep, mh.as_str()))
-        .collect();
-    let _ = persist_acknowledged_container_recite_atomically(
-        storage,
-        &plan.head,
-        &ack,
-        &pin_refs,
-        ctx.now_iso,
-    )?;
+    let _ = commit_best_effort_recite_ack(storage, &plan, &resp, ctx.now_iso)?;
     Ok(true)
 }
 
-fn load_pinned_container_bundle<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    container_id: &str,
-) -> Result<Option<Value>, SyncError> {
-    let Some(cp) =
-        get_access_manifest_checkpoint(storage, "container", organization_id, container_id)?
-    else {
-        return Ok(None);
-    };
-    let bundles =
-        list_object_manifest_bundles(storage, organization_id, "container", container_id, 8)?;
-    let Some(row) = bundles
+/// Returns `true` when any container on `projection`'s verified path matches `pred`.
+pub(in crate::sync) fn projection_path_intersects(
+    projection: &Value,
+    mut pred: impl FnMut(&str) -> bool,
+) -> bool {
+    projection
+        .get("path")
+        .and_then(Value::as_array)
         .into_iter()
-        .find(|b| b.manifest_hash == cp.manifest_hash)
-    else {
-        return Ok(None);
-    };
-    let raw: Value = serde_json::from_str(&row.bundle_json)
-        .map_err(|e| SyncError::Protocol(format!("corrupt cached manifest bundle: {e}")))?;
-    complete_served_access_manifest_bundle(&raw).map(Some)
+        .flatten()
+        .filter_map(|bundle| bundle.pointer("/state/containerId").and_then(Value::as_str))
+        .any(&mut pred)
 }
 
-/// Best-effort recitation of locally pinned descendants under `ancestor_ids`
-/// inside `organization_id` (`reciteHeldDescendants` using local SQLite
-/// checkpoints & verified manifest bundles with zero extra projection fetches).
-///
-/// # Errors
-/// Propagates transport/HTTP-5xx/401/ack-forgery errors; isolates non-admin,
-/// budget-exhausted, and non-401 4xx refusals per descendant.
-pub fn recite_held_pinned_descendants<S, H, K, R>(
+pub(super) fn recite_moved_descendants<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    organization_id: &str,
+    ack: &ContainerRotationAck,
+    now_iso: &str,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let changed = rotation_changed_ids(ack);
+    let author = ports.exec.author_for_organization(organization_id);
+    let recited = ports
+        .exec
+        .with_org_mutation_context(&author, now_iso, |ctx, _| {
+            recite_pinned_descendants_best_effort(
+                ports.storage,
+                ports.client,
+                ports.rng,
+                organization_id,
+                &changed,
+                ctx,
+            )
+        })?;
+    for cid in &recited {
+        ports.exec.remove_verified_container_projection(cid);
+    }
+    for carried in &ack.carried_rekeys {
+        ports
+            .exec
+            .remove_verified_container_projection(&carried.container_id);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_repaired_ancestors<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    organization_id: &str,
-    ancestor_ids: &[String],
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+    loop_res: Result<Value, SyncError>,
+    repaired_order: Vec<String>,
+    changed_ids: &[String],
+    skip_subtree: Option<&str>,
     ctx: &ContainerMutationContext<'_>,
-) -> Result<Vec<String>, SyncError>
+) -> Result<(Value, Vec<String>), SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if ancestor_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let all = list_all_containers(storage)?;
-    let parent_by_id: tearleads_core::canonical::StringMap<Option<String>> =
-        tearleads_core::canonical::StringMap::from_pairs(
-            all.into_iter()
-                .filter(|c| c.organization_id == organization_id)
-                .map(|c| (c.id, c.parent_id)),
-        );
-
-    let mut candidates: Vec<(usize, String, Vec<String>)> = Vec::new();
-    for cid in parent_by_id.keys() {
-        if ancestor_ids.iter().any(|a| a == cid) {
-            continue;
-        }
-        let mut chain = Vec::new();
-        let mut cur = Some(cid.as_str());
-        let mut hits_ancestor = false;
-        let mut valid = true;
-        while let Some(id) = cur {
-            if chain.len() >= MAX_CONTAINER_PATH_LENGTH || chain.iter().any(|x| x == id) {
-                valid = false;
-                break;
+    match loop_res {
+        Ok(projection) => {
+            if changed_ids.is_empty() {
+                return Ok((projection, repaired_order));
             }
-            if ancestor_ids.iter().any(|a| a == id) {
-                hits_ancestor = true;
+            // Reserve headroom for the caller's main mutation + retry plus 1 optional refetch.
+            let recited = recite_pinned_descendants_best_effort_excluding(
+                storage,
+                client,
+                rng,
+                &ctx.author.organization_id,
+                changed_ids,
+                skip_subtree,
+                RESERVED_WORKFLOW_STEPS_AFTER_REPAIR + 1,
+                ctx,
+            )?;
+            let refreshed = if projection_path_intersects(&projection, |cid| {
+                recited.iter().any(|r| r == cid)
+            }) {
+                fetch_single_container_projection(storage, client, held, container_id, ctx)?
+            } else {
+                projection
+            };
+            Ok((refreshed, repaired_order))
+        }
+        Err(err) => {
+            if !changed_ids.is_empty() && !err.blocks_best_effort_followup() {
+                // Keep caller step headroom: callers such as `renew_returned_ancestor`
+                // can absorb `ContainerKekRepairInaccessible` and continue the tape.
+                let _ = recite_pinned_descendants_best_effort_excluding(
+                    storage,
+                    client,
+                    rng,
+                    &ctx.author.organization_id,
+                    changed_ids,
+                    None,
+                    RESERVED_WORKFLOW_STEPS_AFTER_REPAIR,
+                    ctx,
+                )?;
             }
-            chain.push(id.to_owned());
-            let Some(p) = parent_by_id.get(id) else {
-                valid = false;
-                break;
-            };
-            cur = p.as_deref();
-        }
-        if valid && hits_ancestor {
-            chain.reverse();
-            candidates.push((chain.len(), cid.clone(), chain));
+            Err(err)
         }
     }
-    tearleads_core::canonical::sort_stable_by(&mut candidates, |a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| compare_canonical_strings(&a.1, &b.1))
-    });
-
-    let mut recited = Vec::new();
-    for (_, cid, path_ids) in candidates.into_iter().take(MAX_RECITES_PER_PASS) {
-        let mut path_bundles = Vec::with_capacity(path_ids.len());
-        let mut all_pinned = true;
-        for node_id in &path_ids {
-            let Some(bundle) = load_pinned_container_bundle(storage, organization_id, node_id)?
-            else {
-                all_pinned = false;
-                break;
-            };
-            path_bundles.push(bundle);
-        }
-        if !all_pinned {
-            continue;
-        }
-        let container_keks: Vec<Value> = path_bundles
-            .iter()
-            .filter_map(|bundle| {
-                let key_epoch_id = bundle
-                    .get("state")
-                    .and_then(|s| s.get("containerKeyEpochId"))
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())?;
-                Some(crate::json_obj! {
-                    "containerKeyEpoch": 1,
-                    "containerKeyEpochId": key_epoch_id,
-                })
-            })
-            .collect();
-        if container_keks.len() != path_bundles.len() {
-            continue;
-        }
-        let synth = crate::json_obj! {
-            "containerId": &cid,
-            "organizationId": organization_id,
-            "path": path_bundles,
-            "containerKeks": container_keks,
-        };
-        if submit_best_effort_recite(storage, client, rng, &synth, ctx)? {
-            recited.push(cid);
-        }
-    }
-    Ok(recited)
 }

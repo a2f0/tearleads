@@ -19,7 +19,11 @@
         "!scripts/packageCliBinary.sh",
         "!scripts/profileWasmSize.ts",
         "!scripts/runKani.sh",
-        "!scripts/runLibfuzzer.sh"
+        "!scripts/runLibfuzzer.sh",
+        "!scripts/runMiri.sh",
+        "!scripts/runSanitizers.sh",
+        "!mobile/android/tearleads_jni_mock.h",
+        "!mobile/android/tearleads_jni_test.c"
       ]
     },
     "build": {
@@ -40,6 +44,10 @@
         "!scripts/profileWasmSize.ts",
         "!scripts/runKani.sh",
         "!scripts/runLibfuzzer.sh",
+        "!scripts/runMiri.sh",
+        "!scripts/runSanitizers.sh",
+        "!mobile/android/tearleads_jni_mock.h",
+        "!mobile/android/tearleads_jni_test.c",
         "$TURBO_ROOT$/.mise.toml",
         "$TURBO_ROOT$/mise.lock"
       ],
@@ -91,6 +99,10 @@
         "!scripts/profileWasmSize.ts",
         "!scripts/runKani.sh",
         "!scripts/runLibfuzzer.sh",
+        "!scripts/runMiri.sh",
+        "!scripts/runSanitizers.sh",
+        "!mobile/android/tearleads_jni_mock.h",
+        "!mobile/android/tearleads_jni_test.c",
         "$TURBO_ROOT$/.mise.toml",
         "$TURBO_ROOT$/mise.lock"
       ],
@@ -147,6 +159,10 @@
         "!scripts/profileWasmSize.ts",
         "!scripts/runKani.sh",
         "!scripts/runLibfuzzer.sh",
+        "!scripts/runMiri.sh",
+        "!scripts/runSanitizers.sh",
+        "!mobile/android/tearleads_jni_mock.h",
+        "!mobile/android/tearleads_jni_test.c",
         "$TURBO_ROOT$/.mise.toml",
         "$TURBO_ROOT$/mise.lock"
       ],
@@ -196,6 +212,10 @@
         "!scripts/profileWasmSize.ts",
         "!scripts/runKani.sh",
         "!scripts/runLibfuzzer.sh",
+        "!scripts/runMiri.sh",
+        "!scripts/runSanitizers.sh",
+        "!mobile/android/tearleads_jni_mock.h",
+        "!mobile/android/tearleads_jni_test.c",
         "$TURBO_ROOT$/.mise.toml",
         "$TURBO_ROOT$/mise.lock"
       ],
@@ -239,6 +259,10 @@
         "!scripts/profileWasmSize.ts",
         "!scripts/runKani.sh",
         "!scripts/runLibfuzzer.sh",
+        "!scripts/runMiri.sh",
+        "!scripts/runSanitizers.sh",
+        "!mobile/android/tearleads_jni_mock.h",
+        "!mobile/android/tearleads_jni_test.c",
         "$TURBO_ROOT$/.mise.toml",
         "$TURBO_ROOT$/mise.lock"
       ],

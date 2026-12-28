@@ -216,6 +216,7 @@ impl WasmSyncRuntime {
             &mut run.completed,
             &mut run.rng_tape,
             &mut run.precommit_replay,
+            &mut run.recite_snapshots,
         );
         if matches!(outcome, RemoteStepOutcome::Yield(_)) && input.signed_in.get() {
             let deadline = host

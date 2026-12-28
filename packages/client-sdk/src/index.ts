@@ -208,7 +208,6 @@ export {
   type RemoveUserDeviceOutcome,
   type RenameUserDeviceOutcome,
   type ResolvedUserIdentity,
-  type RetryDocumentDownloadInput,
   type RevenueCatBackend,
   type RevenueCatCustomerInfo,
   type RevenueCatPackage,

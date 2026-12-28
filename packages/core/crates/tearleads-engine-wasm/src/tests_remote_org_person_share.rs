@@ -4,9 +4,11 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
@@ -16,6 +18,9 @@ use tearleads_engine::sync::projections_wire::compute_access_manifest_bundle_dig
 use super::super::deleted_folders::store_folder;
 use super::*;
 use crate::tests_remote_mutations_fixtures::build_share_ack;
+
+#[path = "tests_remote_org_person_share_recite.rs"]
+mod share_recite;
 
 impl Groups {
     /// Asks for a person to get or lose the container, as the page does. Alice signs that,
@@ -227,11 +232,11 @@ fn a_share_that_is_sent_again_keeps_what_was_learned_in_the_meantime() {
 }
 
 /// A folder in the container.
-const BELOW_ID: &str = "88888888-8888-4888-8888-888888888888";
+pub(super) const BELOW_ID: &str = "88888888-8888-4888-8888-888888888888";
 
 impl Shared {
     /// This device holds [`BELOW_ID`] and has verified it.
-    fn hold_a_folder_below(&self) {
+    pub(super) fn hold_a_folder_below(&self) {
         let above = Some((CONTAINER_ID, &self.groups.container));
         self.hold_below(above);
     }
@@ -241,29 +246,60 @@ impl Shared {
         let host = &self.groups.host;
         let alice = live_actor(&self.groups.fx.alice, ORG_ID);
         let below = container(host, BELOW_ID, above, None, &alice);
+        self.pin_below(&below);
+    }
+
+    /// Stores [`BELOW_ID`] in [`CONTAINER_ID`] with its verified manifest pin.
+    pub(super) fn pin_below(&self, below: &ContainerFixture) {
+        self.pin_child_folder(BELOW_ID, Some(CONTAINER_ID), below);
+    }
+
+    /// Stores `folder_id` under `parent_id` with its verified manifest pin.
+    pub(super) fn pin_child_folder(
+        &self,
+        folder_id: &str,
+        parent_id: Option<&str>,
+        fixture: &ContainerFixture,
+    ) {
+        let host = &self.groups.host;
         store_folder(host, CONTAINER_ID, None, None);
-        store_folder(host, BELOW_ID, Some(CONTAINER_ID), None);
+        store_folder(host, folder_id, parent_id, None);
         let mut storage = HostStoragePort::new(host);
         let newest = AccessManifestCheckpoint {
             object_kind: "container".to_owned(),
             organization_id: ORG_ID.to_owned(),
-            object_id: BELOW_ID.to_owned(),
+            object_id: folder_id.to_owned(),
             epoch: 1,
-            manifest_hash: below.manifest_hash.clone(),
+            manifest_hash: fixture.manifest_hash.clone(),
             updated_at: NOW_ISO.to_owned(),
         };
         let _ = advance_access_manifest_checkpoint(&mut storage, &newest).unwrap();
         let verified = VerifiedAccessManifestBundle {
-            manifest_hash: below.manifest_hash.clone(),
+            manifest_hash: fixture.manifest_hash.clone(),
             organization_id: ORG_ID.to_owned(),
             object_kind: "container".to_owned(),
-            object_id: BELOW_ID.to_owned(),
+            object_id: folder_id.to_owned(),
             epoch: 1,
-            bundle_digest: compute_access_manifest_bundle_digest(&below.bundle).unwrap(),
-            bundle_json: below.bundle.to_string(),
+            bundle_digest: compute_access_manifest_bundle_digest(&fixture.bundle).unwrap(),
+            bundle_json: fixture.bundle.to_string(),
             verified_at: NOW_ISO.to_owned(),
         };
         write_verified_manifest_bundles(&mut storage, &[verified], NOW_ISO).unwrap();
+    }
+    pub(super) fn assert_recited_and_move_intent_kept(&self, recited_ids: &[&str], moved_id: &str) {
+        let mut storage = HostStoragePort::new(&self.groups.host);
+        for &cid in recited_ids {
+            let cp = get_access_manifest_checkpoint(&mut storage, "container", ORG_ID, cid)
+                .unwrap()
+                .unwrap();
+            assert_eq!(cp.epoch, 2, "{cid} recite must persist");
+        }
+        assert!(
+            get_local_intent(&mut storage, LocalIntentLane::ContainerMove, moved_id)
+                .unwrap()
+                .is_some(),
+            "queued local move intent must survive committed workflow"
+        );
     }
 }
 

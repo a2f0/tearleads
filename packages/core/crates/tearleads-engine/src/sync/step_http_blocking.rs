@@ -1,7 +1,8 @@
 //! Blocking runners for resumable sync step machines over [`SyncHttpClient`].
 
 use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, HttpRequest, HttpResponse, PortError, RngPort, StoragePort,
+    BulkCryptoPort, ClockPort, HttpPort, HttpRequest, HttpResponse, PortError,
+    ReciteCandidateSnapshot, RngPort, StoragePort,
 };
 
 use crate::blobs::{BlobByteSource, BlobError, BlobStorePort};
@@ -12,10 +13,28 @@ use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 
+/// Tape-backed descendant-recitation candidate snapshot store bridged from [`HttpPort`].
+pub(in crate::sync) trait ReciteSnapshotTape {
+    fn replay_recite_snapshot(&mut self) -> Option<ReciteCandidateSnapshot>;
+    fn record_recite_snapshot(&mut self, snapshot: ReciteCandidateSnapshot);
+}
+
+struct HttpTapeRef<'a, H: HttpPort + ?Sized>(&'a mut H);
+impl<H: HttpPort + ?Sized> ReciteSnapshotTape for HttpTapeRef<'_, H> {
+    fn replay_recite_snapshot(&mut self) -> Option<ReciteCandidateSnapshot> {
+        self.0.replay_recite_snapshot()
+    }
+
+    fn record_recite_snapshot(&mut self, snapshot: ReciteCandidateSnapshot) {
+        self.0.record_recite_snapshot(snapshot);
+    }
+}
+
 type BlockingPorts<S, C, R> = ConcreteStepPorts<S, C, R>;
 type StepAdvance<'a, S, C, R> = dyn FnMut(
         &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
         Option<Result<HttpResponse, PortError>>,
+        &mut dyn ReciteSnapshotTape,
     ) -> Result<Option<HttpRequest>, SyncError>
     + 'a;
 
@@ -52,6 +71,42 @@ pub(in crate::sync) fn run_step_machine_blocking<T, S, H, C, K, R, F>(
     rng: &mut R,
     held_citations: &mut HeldProjectionCitations,
     now_iso: &str,
+    mut advance: F,
+) -> Result<T, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    F: FnMut(
+        &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
+        Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<T>, SyncError>,
+{
+    run_step_machine_blocking_with_recite_tape(
+        exec,
+        storage,
+        client,
+        crypto,
+        rng,
+        held_citations,
+        now_iso,
+        |deps, incoming, _| advance(deps, incoming),
+    )
+}
+
+/// Drives any resumable sync step machine synchronously over [`SyncHttpClient`],
+/// also exposing the port's [`ReciteSnapshotTape`] for tape-replay stability.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sync) fn run_step_machine_blocking_with_recite_tape<T, S, H, C, K, R, F>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    now_iso: &str,
     advance: F,
 ) -> Result<T, SyncError>
 where
@@ -63,6 +118,7 @@ where
     F: FnMut(
         &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
         Option<Result<HttpResponse, PortError>>,
+        &mut dyn ReciteSnapshotTape,
     ) -> Result<SyncStepProgress<T>, SyncError>,
 {
     run_step_machine_inner(
@@ -90,7 +146,7 @@ pub(in crate::sync) fn run_step_machine_blocking_with_blobs<T, S, H, B, C, K, R,
     rng: &mut R,
     held_citations: &mut HeldProjectionCitations,
     now_iso: &str,
-    advance: F,
+    mut advance: F,
 ) -> Result<T, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -114,7 +170,7 @@ where
         rng,
         held_citations,
         now_iso,
-        advance,
+        |deps, incoming, _| advance(deps, incoming),
     )
 }
 
@@ -131,6 +187,7 @@ fn run_step_machine_inner<T, S, H, C, K, R>(
     mut advance: impl FnMut(
         &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
         Option<Result<HttpResponse, PortError>>,
+        &mut dyn ReciteSnapshotTape,
     ) -> Result<SyncStepProgress<T>, SyncError>,
 ) -> Result<T, SyncError>
 where
@@ -150,7 +207,7 @@ where
         rng,
         held_citations,
         now_iso,
-        &mut |deps, incoming| match advance(deps, incoming)? {
+        &mut |deps, incoming, recite_tape| match advance(deps, incoming, recite_tape)? {
             SyncStepProgress::NeedHttp(req) => Ok(Some(req)),
             SyncStepProgress::Done(val) => {
                 output = Some(val);
@@ -203,7 +260,8 @@ where
                 editing_sessions: None,
                 env,
             };
-            step(&mut deps, incoming.take())?
+            let mut tape_ref = HttpTapeRef(client.http_mut());
+            step(&mut deps, incoming.take(), &mut tape_ref)?
         };
         match next {
             Some(request) => incoming = Some(client.send_step_http_request(&request)?),

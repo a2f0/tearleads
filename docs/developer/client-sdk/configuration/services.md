@@ -294,15 +294,16 @@ Sync lanes in `tearleads-engine` follow the phase order in
 phase. Structural work remains a phase barrier; priority never interrupts a
 running lane step.
 
-Container mutations and atomic group-policy rematerializations schedule
-non-blocking
+Container mutations, ancestor KEK repairs, and atomic group-policy
+rematerializations run bounded best-effort
 [re-cites](../../../security-guarantees/access-and-content.md#held-descendant-re-citation)
-for already-held verified descendants
-([`workflows_move_recite.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)),
+for locally pinned verified descendants
+([`workflows_recite_pinned.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs)),
 retaining up to 256
 [heads](../../../glossary/sync.md#head) and sending at most eight re-cites per
-pass. No subtree fetch or retry occurs, and keys and grants stay unchanged. It
-is not a descendant-rekey or freshness guarantee.
+pass within the workflow's remaining HTTP step budget. Failures are isolated so
+committed mutations still stand; no subtree fetch or retry occurs, and keys and
+grants stay unchanged. It is not a descendant-rekey or freshness guarantee.
 Re-citation stops at
 [container epoch 512](../../../limits-hard.md#container-keying) to reserve the
 remaining verifier history budget for ordinary mutations. Organization grant

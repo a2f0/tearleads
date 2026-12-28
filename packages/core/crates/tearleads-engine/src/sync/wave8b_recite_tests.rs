@@ -19,39 +19,40 @@ use tearleads_client::repos::verified_manifests::{
 };
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
-use tearleads_core::keying::read_artifact;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client, status_resp};
 use crate::test_support::{FixedClock, TestRng};
 
+use super::SyncError;
 use super::document_sync_types::WriterKeyIdentity;
-use super::mutations::{
-    ContainerMutationContext, derive_container_manifest_from_state, recite_held_pinned_descendants,
-};
+use super::mutations::{ContainerMutationContext, recite_held_pinned_descendants};
 use super::projections_citations::{
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
-    to_served_access_manifest_bundle,
 };
+use super::recite_test_fixtures::recite_ack_for;
 use super::step_machine_attach_security_tests::SEC_ENV;
 use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture};
-use super::{artifact_from_json, hex_lower};
 
-#[test]
-fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_fetch() {
-    let org_id = "11111111-2222-4333-8444-555555555555";
-    let uid = "44444444-5555-4666-8777-888888888888";
-    let did = "55555555-6666-4777-8888-999999999999";
-    let doc_id = "33333333-4444-4555-8666-777777777777";
-    let actor = TestActor::new(96, org_id, uid, did);
+const ORG_ID: &str = "11111111-2222-4333-8444-555555555555";
+const UID: &str = "44444444-5555-4666-8777-888888888888";
+const DID: &str = "55555555-6666-4777-8888-999999999999";
+const DOC_ID: &str = "33333333-4444-4555-8666-777777777777";
+
+fn seed_wave8b_recite_tree() -> (
+    TestActor,
+    TestRng,
+    NativeSqliteConnection,
+    StringMap<Value>,
+    super::WriterKeyMap,
+) {
+    let actor = TestActor::new(96, ORG_ID, UID, DID);
     let mut rng = TestRng(0x96);
     let (_, leaf_batch, _) =
-        build_stale_ancestor_doc_fixture(&mut rng, &actor, org_id, doc_id, false);
+        build_stale_ancestor_doc_fixture(&mut rng, &actor, ORG_ID, DOC_ID, false);
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, 1_775_044_800_000).unwrap();
 
-    // Seed containers + monotonic checkpoints + cached manifest bundles from leaf_batch.
     let path_hashes = leaf_batch["results"][0]["projection"]["path"]
         .as_array()
         .unwrap();
@@ -72,7 +73,7 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
             &mut db,
             &ContainerRecord {
                 id: cid.clone(),
-                organization_id: org_id.to_owned(),
+                organization_id: ORG_ID.to_owned(),
                 parent_id: prev_cid.clone(),
                 metadata_document_id: Some(format!("meta-{cid}")),
                 system_slot: None,
@@ -91,7 +92,7 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
             &mut db,
             &AccessManifestCheckpoint {
                 object_kind: "container".to_owned(),
-                organization_id: org_id.to_owned(),
+                organization_id: ORG_ID.to_owned(),
                 object_id: cid.clone(),
                 epoch,
                 manifest_hash: mh.clone(),
@@ -102,7 +103,7 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
         let digest = compute_access_manifest_bundle_digest(bundle).unwrap();
         manifest_rows.push(VerifiedAccessManifestBundle {
             manifest_hash: mh,
-            organization_id: org_id.to_owned(),
+            organization_id: ORG_ID.to_owned(),
             object_kind: "container".to_owned(),
             object_id: cid.clone(),
             epoch,
@@ -113,8 +114,40 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
         prev_cid = Some(cid);
     }
     write_verified_manifest_bundles(&mut db, &manifest_rows, SEC_ENV.now_iso).unwrap();
+    let mut signers = super::WriterKeyMap::new();
+    let _ = signers.insert(
+        WriterKeyIdentity::new(UID, DID, &actor.signer_fp),
+        actor.author.signer_public_key.clone(),
+    );
+    (actor, rng, db, full_by_cid, signers)
+}
 
+fn run_wave8b_recite<F: FnMut(&tearleads_client::ports::HttpRequest) -> HttpResponse>(
+    actor: &TestActor,
+    rng: &mut TestRng,
+    db: &mut NativeSqliteConnection,
+    signers: &super::WriterKeyMap,
+    http: &mut DynamicMockHttp<F>,
+) -> Result<Vec<String>, SyncError> {
     let clock = FixedClock(1_775_044_800_000);
+    let mut client = authed_mock_client(http, &clock);
+    let (user_targets, group_policies) = (StringMap::new(), StringMap::new());
+    let ctx = ContainerMutationContext {
+        author: &actor.author,
+        caller_keys: &actor.caller_keys,
+        user_targets: &user_targets,
+        user_chain_histories: None,
+        group_policies: &group_policies,
+        unread_groups: None,
+        signer_public_keys: signers,
+        now_iso: SEC_ENV.now_iso,
+    };
+    recite_held_pinned_descendants(db, &mut client, rng, ORG_ID, &["ctr-root".to_owned()], &ctx)
+}
+
+#[test]
+fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_fetch() {
+    let (actor, mut rng, mut db, full_by_cid, signers) = seed_wave8b_recite_tree();
     let mut http = DynamicMockHttp::new(|req| {
         assert!(
             !req.url.contains("writer-projections"),
@@ -129,48 +162,8 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
             .nth(1)
             .unwrap()
             .trim_end_matches("/recite");
-        let ev_art = artifact_from_json(&body["event"]).unwrap();
-        let ev_hash = read_artifact(Some(&ev_art), "ev", |v| {
-            let ev = AccessEvent::normalize(v)?;
-            Ok::<_, tearleads_core::keying::KeyingRefusal>(hex_lower(&access_event_hash(&ev)?))
-        })
-        .unwrap()
-        .unwrap();
         let prev_b = full_by_cid.get(cid).unwrap();
-        let prev_st = &prev_b["state"];
-        let epoch = prev_b["manifest"]["epoch"].as_u64().unwrap() + 1;
-        let derived = derive_container_manifest_from_state(&json!({
-            "version": 1, "containerId": cid, "organizationId": org_id, "epoch": epoch,
-            "previousManifestHash": prev_b["manifestHash"], "eventHash": ev_hash,
-            "parentContainerId": prev_st["parentContainerId"],
-            "parentManifestHash": prev_st["parentManifestHash"],
-            "metadataDocumentId": prev_st["metadataDocumentId"],
-            "systemSlot": prev_st["systemSlot"],
-            "containerKeyEpochId": prev_st["containerKeyEpochId"],
-            "containerKeyPublicKey": prev_st["containerKeyPublicKey"],
-            "directGrants": prev_st["directGrants"],
-            "referencedPrincipalHeads": prev_st["referencedPrincipalHeads"],
-            "referencedUserDeviceHeads": prev_st["referencedUserDeviceHeads"],
-        }))
-        .unwrap();
-        let served = to_served_access_manifest_bundle(&json!({
-            "event": { "body": body["body"], "event": body["event"], "eventHash": ev_hash },
-            "manifest": derived.manifest, "manifestHash": derived.manifest_hash,
-            "state": derived.state,
-        }))
-        .unwrap();
-        let digest = compute_access_manifest_bundle_digest(&served).unwrap();
-        let resp = json!({
-            "bundleDigest": digest,
-            "containerId": cid,
-            "organizationId": org_id,
-            "parentId": prev_st["parentContainerId"],
-            "systemSlot": Value::Null,
-            "manifestHead": { "epoch": epoch, "manifestHash": body["expectedManifestHash"] },
-            "eventHash": ev_hash,
-            "createdAt": SEC_ENV.now_iso,
-            "updatedAt": SEC_ENV.now_iso,
-        });
+        let resp = recite_ack_for(&body, prev_b, SEC_ENV.now_iso, false);
         HttpResponse {
             status: 200,
             headers: vec![HttpHeader {
@@ -180,34 +173,233 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
             body: serde_json::to_vec(&resp).unwrap(),
         }
     });
-    let mut client = authed_mock_client(&mut http, &clock);
-    let mut signers = super::WriterKeyMap::new();
-    let _ = signers.insert(
-        WriterKeyIdentity::new(uid, did, &actor.signer_fp),
-        actor.author.signer_public_key.clone(),
-    );
-    let user_targets = StringMap::new();
-    let group_policies = StringMap::new();
-    let ctx = ContainerMutationContext {
-        author: &actor.author,
-        caller_keys: &actor.caller_keys,
-        user_targets: &user_targets,
-        user_chain_histories: None,
-        group_policies: &group_policies,
-        unread_groups: None,
-        signer_public_keys: &signers,
-        now_iso: SEC_ENV.now_iso,
-    };
-    let recited = recite_held_pinned_descendants(
-        &mut db,
-        &mut client,
-        &mut rng,
-        org_id,
-        &["ctr-root".to_owned()],
-        &ctx,
-    )
-    .unwrap();
+    let recited = run_wave8b_recite(&actor, &mut rng, &mut db, &signers, &mut http).unwrap();
     assert!(!recited.is_empty(), "expected pinned descendants to recite");
     assert!(recited.contains(&"ctr-mid".to_owned()));
     assert!(recited.contains(&"ctr-leaf-direct".to_owned()));
+}
+
+#[test]
+fn recite_held_pinned_descendants_stops_pass_on_402_408_429() {
+    for (status, code) in [
+        (402, "payment_required"),
+        (408, "request_timeout"),
+        (429, "rate_limited"),
+    ] {
+        let (actor, mut rng, mut db, _, signers) = seed_wave8b_recite_tree();
+        let mut http = DynamicMockHttp::new(|req| {
+            assert!(
+                req.url.ends_with("/containers/ctr-mid/recite"),
+                "status {status} must stop before later descendants: {}",
+                req.url
+            );
+            status_resp(status, &json!({ "error": "stop", "code": code }))
+        });
+        let err = run_wave8b_recite(&actor, &mut rng, &mut db, &signers, &mut http).unwrap_err();
+        let expected_err = match &err {
+            SyncError::HttpStatus(h) => h.status == status,
+            #[cfg(feature = "billing")]
+            SyncError::PaymentRequired(_) => status == 402,
+            _ => false,
+        };
+        assert!(expected_err, "expected HTTP {status}, got {err:?}");
+        assert_eq!(
+            http.requests.len(),
+            1,
+            "must not send follow-up recite on {status}"
+        );
+    }
+}
+
+struct YieldingTapeHttp {
+    completed: Vec<(String, HttpResponse)>,
+    cursor: usize,
+    captured: Option<tearleads_client::ports::HttpRequest>,
+    snapshots: Vec<tearleads_client::ports::ReciteCandidateSnapshot>,
+    snap_cursor: usize,
+}
+
+impl tearleads_client::ports::HttpPort for YieldingTapeHttp {
+    fn send(
+        &mut self,
+        request: &tearleads_client::ports::HttpRequest,
+    ) -> Result<HttpResponse, tearleads_client::ports::PortError> {
+        if self.captured.is_some() {
+            return Err(tearleads_client::ports::PortError::Io(
+                super::STEP_HTTP_YIELD_MARKER.to_owned(),
+            ));
+        }
+        if let Some((url, resp)) = self.completed.get(self.cursor) {
+            assert_eq!(url, &request.url, "tape diverged at step {}", self.cursor);
+            self.cursor += 1;
+            return Ok(resp.clone());
+        }
+        self.captured = Some(request.clone());
+        Err(tearleads_client::ports::PortError::Io(
+            super::STEP_HTTP_YIELD_MARKER.to_owned(),
+        ))
+    }
+
+    fn replay_recite_snapshot(
+        &mut self,
+    ) -> Option<tearleads_client::ports::ReciteCandidateSnapshot> {
+        let snap = self.snapshots.get(self.snap_cursor)?.clone();
+        self.snap_cursor += 1;
+        Some(snap)
+    }
+
+    fn record_recite_snapshot(
+        &mut self,
+        snapshot: tearleads_client::ports::ReciteCandidateSnapshot,
+    ) {
+        self.snapshots.push(snapshot);
+        self.snap_cursor = self.snapshots.len();
+    }
+}
+
+#[test]
+fn step_repair_yield_on_people_target_still_recites_both_folders_on_replay() {
+    use super::mutations::rebase_container_writer_projection;
+    use super::projections_wire::HeldProjectionCitations;
+    use super::recite_test_fixtures::{leaf_bundle, seed_pinned_projection};
+    use super::step_recipient_refresh::MutationPorts;
+    use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase};
+    use super::step_repair_people::{KeptKeys, NeededBy};
+    use super::step_repair_stale_tests::lane_of;
+    use crate::blobs::PureRustBulkCrypto;
+    use crate::sync_container_query_helpers::encode_container_query_response;
+    use crate::sync_container_repair_tests::build_updated_proj_from_req;
+    use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
+    use crate::sync_container_test_helpers::{SplitMixRng, ack_from_mutation_request};
+    use crate::sync_transport_tests::json_resp;
+    use std::collections::VecDeque;
+    use std::sync::Arc;
+    use tearleads_client::ports::PortError;
+    use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
+    use tearleads_client::repos::{RepoError, run_in_savepoint};
+
+    let mut world = World::up_to_date();
+    let f2_orig = folder_in(
+        &mut TestRng(112),
+        &world.other.writer_projection,
+        "ctr-f2",
+        &world.alice,
+    );
+    let d1_orig = folder_in(
+        &mut TestRng(113),
+        &world.child_current,
+        "ctr-d1",
+        &world.alice,
+    );
+    let d2_orig = folder_in(&mut TestRng(114), &f2_orig, "ctr-d2", &world.alice);
+    let mut f1_proj = world.behind_its_parent(&world.child_current);
+    let other_v2 = json!({
+        "containerId": "ctr-other",
+        "organizationId": "org-1",
+        "path": [f1_proj["path"][0]],
+        "containerKeks": [f1_proj["containerKeks"][0]],
+    });
+    let mut f2_proj = rebase_container_writer_projection(&f2_orig, &other_v2).unwrap();
+    let d1 = rebase_container_writer_projection(&d1_orig, &f1_proj).unwrap();
+    let d2 = rebase_container_writer_projection(&d2_orig, &f2_proj).unwrap();
+    seed_pinned_projection(&mut world.db, "org-1", &d1);
+    seed_pinned_projection(&mut world.db, "org-1", &d2);
+    let d1_leaf = leaf_bundle(&d1).clone();
+    let d2_leaf = leaf_bundle(&d2).clone();
+
+    let mut completed: Vec<(String, HttpResponse)> = Vec::new();
+    let mut snapshots = Vec::new();
+    let mut recited_urls = Vec::new();
+    loop {
+        let mut http = YieldingTapeHttp {
+            completed: completed.clone(),
+            cursor: 0,
+            captured: None,
+            snapshots: snapshots.clone(),
+            snap_cursor: 0,
+        };
+        let mut exec = lane_of(&world.alice);
+        exec.register_user_target(world.alice.target.clone());
+        let clock = FixedClock(6_000);
+        let mut client = authed_mock_client(&mut http, &clock);
+        let (mut rng, mut held) = (SplitMixRng(0xCAFE), HeldProjectionCitations::default());
+        let mut step = RepairDocumentAncestorsStep::of_unread_folder("ctr-child".to_owned());
+        step.result = Some(json!({}));
+        step.targets = VecDeque::from([
+            ("ctr-child".to_owned(), NeededBy::TheWrite),
+            (
+                "ctr-f2".to_owned(),
+                NeededBy::People(Arc::new(KeptKeys::default())),
+            ),
+        ]);
+        step.phase = RepairPhase::NextTarget;
+        let step_res: Result<Value, RepoError> = run_in_savepoint(&mut world.db, "tape", |tx| {
+            let mut ports = MutationPorts {
+                exec: &mut exec,
+                storage: tx,
+                client: &mut client,
+                crypto: &PureRustBulkCrypto,
+                rng: &mut rng,
+                held: &mut held,
+            };
+            match ports.run_repair(step, NOW) {
+                Ok(val) => Ok(val),
+                Err(err) if err.is_step_http_yield() => Err(RepoError::Storage(PortError::Io(
+                    super::STEP_HTTP_YIELD_MARKER.to_owned(),
+                ))),
+                Err(err) => panic!("unexpected repair error: {err:?}"),
+            }
+        });
+        drop(client);
+        snapshots = http.snapshots;
+        if step_res.is_ok() {
+            break;
+        }
+        let req = http.captured.expect("expected captured yield request");
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let resp = match req.url.rsplit_once("/containers/").map(|(_, r)| r) {
+            Some("writer-projections/query") => {
+                let cid = body["containerIds"][0].as_str().unwrap();
+                encode_container_query_response(&[if cid == "ctr-f2" {
+                    &f2_proj
+                } else {
+                    &f1_proj
+                }])
+            }
+            Some("ctr-child/rekey") => {
+                let prev = leaf_bundle(&f1_proj)["state"].clone();
+                let ack =
+                    ack_from_mutation_request(&body, Some(&prev), None, Some("ctr-other"), None);
+                f1_proj = build_updated_proj_from_req(&f1_proj, &body, &ack);
+                json_resp(200, &ack)
+            }
+            Some("ctr-f2/rekey") => {
+                let prev = leaf_bundle(&f2_proj)["state"].clone();
+                let ack =
+                    ack_from_mutation_request(&body, Some(&prev), None, Some("ctr-other"), None);
+                f2_proj = build_updated_proj_from_req(&f2_proj, &body, &ack);
+                json_resp(200, &ack)
+            }
+            Some("ctr-d1/recite") => {
+                recited_urls.push("ctr-d1".to_owned());
+                json_resp(200, &recite_ack_for(&body, &d1_leaf, NOW, false))
+            }
+            Some("ctr-d2/recite") => {
+                recited_urls.push("ctr-d2".to_owned());
+                json_resp(200, &recite_ack_for(&body, &d2_leaf, NOW, false))
+            }
+            _ => panic!("unexpected request {}", req.url),
+        };
+        completed.push((req.url, resp));
+    }
+    assert_eq!(recited_urls, ["ctr-d1", "ctr-d2"]);
+    for cid in ["ctr-d1", "ctr-d2"] {
+        let cp = get_access_manifest_checkpoint(&mut world.db, "container", "org-1", cid)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            cp.epoch, 2,
+            "{cid} must be recited after people-target yield"
+        );
+    }
 }

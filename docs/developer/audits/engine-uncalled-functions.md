@@ -41,7 +41,7 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Refusing a folder in an organization it left | `is_container_binding_superseded` | Entry 17, described below. **In use** since, keep it |
 | Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, described below |
 | Keeping group names for the next start | `save_org_group_display_names` | Entry 13. Gone: sync reads the names itself and stores them in [`group_names.rs`](../../../packages/core/crates/tearleads-client/src/repos/group_names.rs), once the app asks for them with `SyncWantGroupNames` |
-| Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, lost in part, described below |
+| Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, test-only. Production calls [`recite_held_pinned_descendants`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs), `recite_pinned_descendants_best_effort`, and [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_recite.rs) across share, move, revoke, rekey, and group/org rotation |
 
 ### An organization that a folder left can list it again
 
@@ -80,28 +80,24 @@ A signed folder names the signed head of its parent. When the parent changes,
 the old client signed the folders below it again in the background, after a
 share, a move, a revoke and a rekey (`child/mutationSubmit.ts:208` in
 `f55c81e03^`). The engine has the code
-([`recite_held_pinned_descendants`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)).
+([`recite_held_pinned_descendants`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs)).
 
 | Change | Signs the folders below again | Where |
 | --- | --- | --- |
 | Share with a user or a group | Yes | [`execute_share`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_share.rs) |
 | Group change | Yes | [`commands_remote_org_remat.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat.rs) |
 | Key change of a personal organization | Yes | [`personal_org_rotation_acks.rs`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_acks.rs) |
-| Move | No. The app queues a move and sync sends it | [`replay_container_move_intent`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs) |
-| Revoke | No. The app asks for it in [`engineOrgGrantRevocation.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgGrantRevocation.ts) | [`execute_revoke`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_rotate.rs) |
-| Rekey | No. Sync does it by itself before it sends an edit | [`projection_for_rotation`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs) |
+| Move | Yes. Sync recites locally pinned descendants after the server acknowledges the move | [`replay_container_move_intent`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs) |
+| Revoke | Yes. Recites locally pinned descendants after a direct grant revoke | [`execute_revoke`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_rotate.rs) |
+| Rekey | Yes. Recites locally pinned descendants after synchronous and resumable ancestor KEK repairs | [`ancestor_repair.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs), [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_recite.rs) |
 
 `commands_remote_containers_rotate.rs` also had a direct move and a direct
 rekey, which the app did not use. They are gone, and with the move the only
 caller of `replay_move_container` outside the tests.
 
-A move, a revoke and a rekey do sign those folders below that the server says
-need a new key. The others keep the older head.
-
-A user notices nothing. A dishonest server can show the older evidence beside
-those folders for longer.
-
-**Fix:** call the function in the three places. Team A.
+**Fixed:** move, revoke, and synchronous/resumable ancestor rekeys now recite
+locally pinned descendants best-effort, isolating non-fatal failures and
+recording integrity incidents without rolling back committed mutations.
 
 ### Found while commands were removed
 
@@ -110,7 +106,7 @@ of the engine. All of this is read, not run.
 
 | Lost | What a user notices | Suggested fix |
 | --- | --- | --- |
-| The list of finished downloads. The engine records them ([`sync_download_history.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_download_history.rs)), but the panel reads the SDK's own list, and nothing calls `recordDomainCompletedDownload` ([`downloadHistory.ts:117`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)) any more. Before, `downloadCompletion.ts` and `metadataDownloadCompletion.ts` did | Explorer's Downloads panel never shows a finished download | Read the engine's list (`listDownloadHistory`) |
+| The list of finished downloads. The engine records them ([`sync_download_history.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_download_history.rs)), while the panel used to read the SDK's own list | Explorer's Downloads panel never showed a finished download | **Fixed.** [`domainDownloadHistory.ts`](../../../packages/app/src/providers/sdk/domainDownloadHistory.ts) reads and clears the engine's list via `listDownloadHistory` / `clearDownloadHistory`, and the dead in-memory SDK store in [`downloadHistory.ts`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts) was removed |
 | The security incident for a group whose signed name differs from the shown one. The share is still refused, but [`engineContainerContentsOps.ts:350`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsOps.ts) only logs it and returns `false` | The share fails without a reason, and System Monitor lists no incident | Let the engine record it. Then `recordSecurityIncident` can go |
 | Text in an open note that could not be saved, when another device purges the note. The engine keeps a purged note if something in the database is unsent ([`purge.rs:236`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)), but does not ask the open note, and then closes it ([`session_manager.rs:129`](../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs)). Whether the old client lost it too was not checked | The note closes and that text is gone. Rare: every edit is saved at once, so it takes a failed save just before | Count an open note with unsaved text as unsent work |
 
@@ -319,8 +315,6 @@ or when the function goes.
 
 - [Organization memberships](../../principals/organization-memberships.md): the
   check of leave requests.
-- [Access and content](../../security-guarantees/access-and-content.md): citing
-  the new parent after a move, a rekey and a revoke.
 - [Orphan and container recovery](../../sync/orphan-and-container-recovery.md),
   the [sync overview](../../sync/README.md), the
   [edge cases](../../sync/edge-cases.md) with their

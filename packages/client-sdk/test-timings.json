@@ -106,7 +106,6 @@
     "src/client/runtime/engineRuntimeShellAttribution.test.ts": 4,
     "src/data/blobs/opfsBlobStore.initialization.test.ts": 4,
     "src/data/sqlite/observer/sqlObserver.test.ts": 4,
-    "src/data/sync/downloadHistory.test.ts": 4,
     "src/engine-workflows/org/engineOrgGroupDeletion.test.ts": 4,
     "src/engine/remoteEngineOpenParams.test.ts": 4,
     "src/engine/remoteLogoutAbortsFetches.test.ts": 4,

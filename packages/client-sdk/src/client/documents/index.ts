@@ -79,11 +79,6 @@ export interface OpenDocumentOptions {
   readonly workflowRuntime?: DocumentsRuntime | undefined;
 }
 
-export interface RetryDocumentDownloadInput {
-  readonly documentId: string;
-  readonly localId: string;
-}
-
 export interface DocumentSubscriptionOptions {
   readonly containerId?: string | null | undefined;
 }
@@ -101,7 +96,6 @@ export interface Documents {
   ): DocumentStore;
   openHistory(localId: string): Promise<DocumentHistory | null>;
   readFoundingUpdate(localId: string): Promise<DocumentFoundingUpdate | null>;
-  retryDownload(input: RetryDocumentDownloadInput): Promise<boolean>;
   subscribe(
     listener: PersistedDocumentListener,
     options?: DocumentSubscriptionOptions | undefined,

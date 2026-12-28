@@ -48,9 +48,10 @@ transparency log.
   too long is fetched again first; a served state that is older, or of another
   history, is refused, and the app records a security incident. One that came
   beside the answer to another query is only left out, and judged when it is
-  asked for by itself. Not compared yet are folders that a document is linked to
-  and this user cannot open: the document's key is wrapped to the state of them
-  that the server names.
+  asked for by itself. Co-linked folders that this user cannot open
+  (`linkedContainerPublicPaths`) are compared the same way before a document's
+  content key is wrapped (see [content keys](../keying-design/content-keys.md)
+  and [`linked_folder_state_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync/linked_folder_state_tests.rs)).
 - **Recipients are compared before a key is wrapped for them:** A user who
   removed a device and a group that lost a member have a new key, while whoever
   was removed keeps the old one. The functions that wrap a key for a user or a

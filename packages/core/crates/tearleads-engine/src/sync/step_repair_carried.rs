@@ -304,7 +304,7 @@ impl RepairDocumentAncestorsStep {
                 let ack =
                     parse_and_verify_container_rotation_ack(&ctx.primary_plan.head, &[], &resp)?;
                 commit_rotation_ack(deps, &ctx.primary_plan, &[], &ack)?;
-                self.record_repaired(&ctx.level.id);
+                self.record_repaired_ack(&ack);
                 self.phase = RepairPhase::RefreshTarget {
                     sub: Box::new(FetchVerifiedProjectionStep::container(
                         ctx.target.container_id.clone(),
@@ -399,7 +399,7 @@ impl RepairDocumentAncestorsStep {
                     &resp,
                 )?;
                 commit_rotation_ack(deps, &ctx.primary_plan, carried_plans, &ack)?;
-                self.record_repaired(&ctx.level.id);
+                self.record_repaired_ack(&ack);
                 self.phase = RepairPhase::RefreshTarget {
                     sub: Box::new(FetchVerifiedProjectionStep::container(
                         ctx.target.container_id.clone(),

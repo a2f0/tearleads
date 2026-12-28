@@ -5,7 +5,6 @@ import {
   createDomainScope,
   type DomainScope,
   type PendingDownloadQueueItem,
-  type Tearleads,
 } from "@tearleads/client-sdk";
 import {
   useWindowRefreshMenuItem,
@@ -21,9 +20,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { openEngineClientForTest } from "../../../../../test/helpers/engineIntegrationHarness";
 import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
-import * as TearleadsProvider from "../../../../providers/sdk/TearleadsProvider";
 import { EXPLORER_LABELS } from "../../labels";
 import {
   type ExplorerDownloadDestinations,
@@ -36,7 +35,6 @@ const noDestinations: ExplorerDownloadDestinations = {
   openDocumentInfoRoute: () => undefined,
 };
 
-let tearleadsSpy: ReturnType<typeof spyOn> | null = null;
 let engineClientSpy: ReturnType<typeof spyOn> | null = null;
 let onSyncNow: () => Promise<void> | void = () => undefined;
 let engineHistory: CompletedDownloadItem[] = [];
@@ -68,9 +66,6 @@ beforeEach(() => {
       return undefined;
     },
   });
-  tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-    documents: { retryDownload: async () => true },
-  } as unknown as Tearleads);
   engineClientSpy = spyOn(
     UseIdentityEngineClient,
     "useIdentityEngineClient",
@@ -79,7 +74,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  tearleadsSpy?.mockRestore();
   engineClientSpy?.mockRestore();
 });
 
@@ -385,4 +379,87 @@ test("Clear completed downloads removes finished rows via engine clearDownloadHi
     expectRow(view, "Beta", { percent: "100", status: "Complete" }),
   );
   expect(clearButton.disabled).toBe(false);
+});
+
+test("Refresh dispatches syncRequestAttachmentSync against the real Rust engine", async () => {
+  const client = await openEngineClientForTest({
+    runtimePeerSeed: "downloads-retry-peer",
+  });
+  await client.dispatch({
+    config: {
+      apiOrigin: "https://api.example.test",
+      appKind: "web",
+      deviceId: "device-1",
+      userId: "user-1",
+    },
+    initialCrawl: false,
+    method: "syncStart",
+    online: false,
+    session: {
+      issuedAtMs: Date.now(),
+      token: "token-1",
+      userId: "user-1",
+    },
+  });
+  const resolved: Array<{
+    readonly documentId: string;
+    readonly kind: string;
+    readonly localId: string;
+  }> = [];
+  const originalDispatch = client.dispatch.bind(client);
+  const dispatchSpy = spyOn(client, "dispatch").mockImplementation(
+    async (command) => {
+      const result = await originalDispatch(command);
+      if (command.method === "syncRequestAttachmentSync") {
+        resolved.push({
+          documentId: command.documentId,
+          kind: result.kind,
+          localId: command.localId,
+        });
+      }
+      return result;
+    },
+  );
+  engineClientSpy?.mockReturnValue(client);
+  try {
+    const documentQueries = {
+      listPendingDownloads: async () => [
+        {
+          documentId: "saw-remote",
+          fileName: "blade.jpg",
+          lastError: null,
+          localId: "saw",
+          objectKind: "attachment" as const,
+          reason: "initial" as const,
+          slotId: "photos:1",
+          title: "Saw",
+        },
+      ],
+    } as unknown as ContainerDocumentQueries;
+    const view = render(
+      <WindowMenuProvider>
+        <ExplorerDownloadsPanel
+          destinations={noDestinations}
+          dbReady
+          documentQueries={documentQueries}
+          domainScope={createDomainScope()}
+          online
+          isAuthenticated
+        />
+        <ToolbarProbe />
+      </WindowMenuProvider>,
+    );
+    await waitFor(() => expect(view.getByText("blade.jpg")).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+    });
+    await waitFor(() =>
+      expect(resolved).toEqual([
+        { documentId: "saw-remote", kind: "syncStatus", localId: "saw" },
+      ]),
+    );
+  } finally {
+    dispatchSpy.mockRestore();
+    await client.close();
+  }
 });

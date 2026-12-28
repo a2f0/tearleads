@@ -1,11 +1,14 @@
 //! The [`HttpPort`] behind step-driven workflows. It records what a blocking
 //! engine function asks for and hands it answers that already arrived.
 
-use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
-use tearleads_engine::sync::SyncError;
+use tearleads_client::ports::{
+    HttpPort, HttpRequest, HttpResponse, PortError, ReciteCandidateSnapshot,
+};
+use tearleads_engine::sync::{STEP_HTTP_YIELD_MARKER, SyncError};
 
-use crate::remote_tape::{RecordedHttpStep, http_request_digest, is_mutating_http_request};
-use crate::sync_effects::STEP_HTTP_YIELD_MARKER;
+use crate::remote_tape::{
+    MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, http_request_digest, is_mutating_http_request,
+};
 
 /// Explicit phase state machine for [`StepHttpPort::Tape`].
 #[derive(Debug)]
@@ -29,6 +32,8 @@ pub(crate) enum StepHttpPort {
     Tape {
         completed: Vec<RecordedHttpStep>,
         phase: TapePhase,
+        recite_snapshots: Vec<ReciteCandidateSnapshot>,
+        recite_cursor: usize,
     },
     /// Answers found by the request they belong to.
     Answered {
@@ -49,9 +54,18 @@ impl StepHttpPort {
     }
 
     pub(crate) const fn tape(completed: Vec<RecordedHttpStep>) -> Self {
+        Self::tape_with_recite(completed, Vec::new())
+    }
+
+    pub(crate) const fn tape_with_recite(
+        completed: Vec<RecordedHttpStep>,
+        recite_snapshots: Vec<ReciteCandidateSnapshot>,
+    ) -> Self {
         Self::Tape {
             completed,
             phase: TapePhase::Replaying { cursor: 0 },
+            recite_snapshots,
+            recite_cursor: 0,
         }
     }
 
@@ -92,14 +106,31 @@ impl StepHttpPort {
     }
 
     pub(crate) fn into_tape_parts(self) -> (Vec<RecordedHttpStep>, TapePhase) {
+        let (completed, _, phase) = self.into_tape_parts_with_recite();
+        (completed, phase)
+    }
+
+    pub(crate) fn into_tape_parts_with_recite(
+        self,
+    ) -> (
+        Vec<RecordedHttpStep>,
+        Vec<ReciteCandidateSnapshot>,
+        TapePhase,
+    ) {
         match self {
-            Self::Tape { completed, phase } => (completed, phase),
+            Self::Tape {
+                completed,
+                phase,
+                recite_snapshots,
+                ..
+            } => (completed, recite_snapshots, phase),
             Self::Capture { captured } => (
+                Vec::new(),
                 Vec::new(),
                 captured.map_or(TapePhase::Replaying { cursor: 0 }, TapePhase::Captured),
             ),
             Self::Replay { .. } | Self::Answered { .. } => {
-                (Vec::new(), TapePhase::Replaying { cursor: 0 })
+                (Vec::new(), Vec::new(), TapePhase::Replaying { cursor: 0 })
             }
         }
     }
@@ -108,7 +139,7 @@ impl StepHttpPort {
 /// Whether `err` only says that a request has no answer yet. The run then ends, and is
 /// repeated with that answer.
 pub(crate) fn lacks_an_answer(err: &SyncError) -> bool {
-    matches!(err, SyncError::Port(PortError::Io(text)) if text == STEP_HTTP_YIELD_MARKER)
+    err.is_step_http_yield()
 }
 
 impl HttpPort for StepHttpPort {
@@ -141,7 +172,9 @@ impl HttpPort for StepHttpPort {
                 *wanted = Some(request.clone());
                 Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned()))
             }
-            Self::Tape { completed, phase } => match phase {
+            Self::Tape {
+                completed, phase, ..
+            } => match phase {
                 TapePhase::Diverged => Err(PortError::InvalidInput(
                     "remote workflow replay diverged after local state change".to_owned(),
                 )),
@@ -169,12 +202,52 @@ impl HttpPort for StepHttpPort {
         let Self::Tape {
             completed,
             phase: TapePhase::Replaying { cursor },
+            ..
         } = self
         else {
             return None;
         };
         let last = completed.get(cursor.checked_sub(1)?)?;
         Some(last.answered_at_ms)
+    }
+
+    fn remaining_step_budget(&self) -> Option<usize> {
+        match self {
+            Self::Tape {
+                phase: TapePhase::Replaying { cursor },
+                ..
+            } => Some(MAX_REMOTE_WORKFLOW_STEPS.saturating_sub(*cursor)),
+            Self::Tape { .. } => Some(0),
+            _ => None,
+        }
+    }
+
+    fn replay_recite_snapshot(&mut self) -> Option<ReciteCandidateSnapshot> {
+        let Self::Tape {
+            phase: TapePhase::Replaying { .. },
+            recite_snapshots,
+            recite_cursor,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let snapshot = recite_snapshots.get(*recite_cursor)?.clone();
+        *recite_cursor += 1;
+        Some(snapshot)
+    }
+
+    fn record_recite_snapshot(&mut self, snapshot: ReciteCandidateSnapshot) {
+        if let Self::Tape {
+            phase: TapePhase::Replaying { .. },
+            recite_snapshots,
+            recite_cursor,
+            ..
+        } = self
+        {
+            recite_snapshots.push(snapshot);
+            *recite_cursor = recite_snapshots.len();
+        }
     }
 }
 
@@ -245,5 +318,64 @@ mod tests {
         assert_eq!(port.send(&first).unwrap().status, 201);
         assert!(port.send(&request(HttpMethod::Post, "/other")).is_err());
         assert_eq!(port.into_answers().1, None);
+    }
+
+    /// Replay budget follows the current cursor rather than total recorded answers
+    /// so every replay pass makes the same stop/continue decision at each step.
+    #[test]
+    fn remaining_step_budget_follows_replay_cursor_not_completed_len() {
+        let [a, b, c] = ["/a", "/b", "/c"].map(|url| request(HttpMethod::Get, url));
+        let mut short = StepHttpPort::tape(vec![answer(&a, 200)]);
+        let mut longer = StepHttpPort::tape(vec![answer(&a, 200), answer(&b, 200)]);
+        assert_eq!(
+            short.remaining_step_budget(),
+            Some(MAX_REMOTE_WORKFLOW_STEPS)
+        );
+        assert_eq!(
+            longer.remaining_step_budget(),
+            Some(MAX_REMOTE_WORKFLOW_STEPS)
+        );
+        let _ = short.send(&a).unwrap();
+        let _ = longer.send(&a).unwrap();
+        assert_eq!(
+            short.remaining_step_budget(),
+            Some(MAX_REMOTE_WORKFLOW_STEPS - 1)
+        );
+        assert_eq!(
+            longer.remaining_step_budget(),
+            Some(MAX_REMOTE_WORKFLOW_STEPS - 1)
+        );
+        assert!(short.send(&c).is_err());
+        assert_eq!(short.remaining_step_budget(), Some(0));
+    }
+
+    #[test]
+    fn recite_snapshot_ignored_once_tape_has_captured_or_diverged() {
+        let [a, b] = ["/a", "/b"].map(|url| request(HttpMethod::Get, url));
+        let snap = ReciteCandidateSnapshot {
+            candidates: vec![(
+                "ctr-1".to_owned(),
+                vec!["ctr-0".to_owned(), "ctr-1".to_owned()],
+            )],
+            unsynced_structural_ids: Vec::new(),
+        };
+        // Captured phase must neither record nor replay snapshots.
+        let mut captured = StepHttpPort::tape_with_recite(Vec::new(), vec![snap.clone()]);
+        assert!(captured.send(&a).is_err());
+        assert_eq!(captured.replay_recite_snapshot(), None);
+        captured.record_recite_snapshot(snap.clone());
+        let (_, recorded, phase) = captured.into_tape_parts_with_recite();
+        assert!(matches!(phase, TapePhase::Captured(_)));
+        assert_eq!(recorded.len(), 1);
+
+        // Diverged phase must likewise ignore record/replay calls.
+        let mut diverged =
+            StepHttpPort::tape_with_recite(vec![answer(&a, 200)], vec![snap.clone()]);
+        assert!(diverged.send(&b).is_err());
+        assert_eq!(diverged.replay_recite_snapshot(), None);
+        diverged.record_recite_snapshot(snap);
+        let (_, recorded, phase) = diverged.into_tape_parts_with_recite();
+        assert!(matches!(phase, TapePhase::Diverged));
+        assert_eq!(recorded.len(), 1);
     }
 }

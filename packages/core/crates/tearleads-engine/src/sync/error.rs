@@ -26,6 +26,10 @@ pub use error_types::{
 mod own_device_fault;
 pub use own_device_fault::OwnDeviceFault;
 
+/// Sentinel `PortError::Io` payload emitted by step-driven tape HTTP ports
+/// when pausing execution until the host delivers an HTTP response.
+pub const STEP_HTTP_YIELD_MARKER: &str = "__tearleads_step_http_yield__";
+
 /// Structured error returned by sync transport, cryptographic verification,
 /// identity/device-chain sync, and principal policy sync.
 #[derive(Debug, Error)]
@@ -188,6 +192,39 @@ impl From<KeyingRefusal> for SyncError {
 }
 
 impl SyncError {
+    /// Returns `true` when this error is the internal yield sentinel emitted by
+    /// step-driven tape HTTP ports while waiting for the host to deliver an answer.
+    #[must_use]
+    pub fn is_step_http_yield(&self) -> bool {
+        matches!(self, Self::Port(PortError::Io(text)) if text == STEP_HTTP_YIELD_MARKER)
+    }
+
+    /// Returns `true` when sending best-effort follow-up requests (such as
+    /// descendant re-citations for already-committed mutations) would be futile
+    /// or unsafe because the transport, session, database, or server is
+    /// unavailable, or the step tape is yielding.
+    #[must_use]
+    pub fn blocks_best_effort_followup(&self) -> bool {
+        #[cfg(feature = "billing")]
+        if matches!(self, Self::PaymentRequired(_)) {
+            return true;
+        }
+        self.is_step_http_yield()
+            || matches!(
+                self,
+                Self::Port(_)
+                    | Self::Repo(_)
+                    | Self::TwoFactorRequired(_)
+                    | Self::AccountDeleted(_)
+                    | Self::AccountSuspended(_)
+                    | Self::SessionActorChanged(_)
+            )
+            || matches!(
+                self,
+                Self::HttpStatus(http) if matches!(http.status, 401 | 402 | 408 | 429 | 500..=599)
+            )
+    }
+
     /// Returns `true` when the request got no answer from the server, so the
     /// failure is neither a refusal nor a local fault and a retry may succeed.
     #[must_use]
