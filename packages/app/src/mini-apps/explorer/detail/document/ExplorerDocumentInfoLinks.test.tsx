@@ -8,6 +8,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import {
+  type DocumentInfoPanelTestInput,
+  documentInfo,
+  documentSummary,
+  renderDocumentInfoPanel,
+} from "../../../../../test/helpers/explorer/documentInfoPanelFixtures";
 import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import {
   expectBusyFocusTrap,
@@ -19,12 +25,6 @@ import {
   getExplorerDetachLinkedContainerConfirmTitle,
 } from "../../labels";
 import { ExplorerDetachLinkedContainerDialog } from "./ExplorerDetachLinkedContainerDialog";
-import {
-  type DocumentInfoPanelTestInput,
-  documentInfo,
-  documentSummary,
-  renderDocumentInfoPanel,
-} from "./ExplorerDocumentInfoPanel.testFixtures";
 
 /**
  * The Links tab lists where a document is placed (Linked Containers) and the

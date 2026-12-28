@@ -17,7 +17,6 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   renderHook,
   waitFor,
   within,
@@ -37,6 +36,7 @@ import {
   type ShareWithUser,
   shareIsOff,
 } from "../../../../../test/helpers/containerInfoPanelKit";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as IdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import {
@@ -50,7 +50,7 @@ import type { ExplorerContainerInfoGrant } from "../sharing/containerInfoShareTa
 afterEach(() => cleanup());
 
 function renderPanel(shareWithUser: ShareWithUser) {
-  return render(panelElement(shareWithUser));
+  return renderInfoPage(panelElement(shareWithUser));
 }
 
 test.each(["read", "write", "admin"] as const)(
@@ -304,7 +304,7 @@ describe("the Sharing tab, while it stays open", () => {
     props: { ...element.props, readModelRevision: 1, ...change },
   });
   const show = async (
-    view: ReturnType<typeof render>,
+    view: ReturnType<typeof renderInfoPage>,
     change: Parameters<typeof panel>[0],
   ) => {
     view.rerender(panel(change));
@@ -313,7 +313,7 @@ describe("the Sharing tab, while it stays open", () => {
 
   /** The panel's Sharing tab, open for so long that a change is loaded soon. */
   async function openSharing() {
-    const view = render(panel());
+    const view = renderInfoPage(panel());
     await pass(0);
     fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
     await pass(CONTAINER_INFO_REST_MS);
@@ -456,7 +456,7 @@ describe("the Sharing tab, while it stays open", () => {
 
   test("the error stays during a retry, and another folder starts anew", async () => {
     serverFails();
-    const view = render(panel());
+    const view = renderInfoPage(panel());
     for (const seconds of [0, 5, 10]) await pass(seconds * 1_000);
     answer = () => Promise.withResolvers<ContainerInfo>().promise;
     await pass(20_000);

@@ -120,22 +120,6 @@ function getDocumentInfoLinkedContainerIds(input: {
     : defaultContainerIds;
 }
 
-function ExplorerDocumentInfoTabs(params: {
-  activeTab: DocumentInfoTabId;
-  idPrefix: string;
-  setActiveTab: (tab: DocumentInfoTabId) => void;
-}) {
-  return (
-    <MiniAppTabList
-      activeTab={params.activeTab}
-      idPrefix={params.idPrefix}
-      label={EXPLORER_LABELS.documentInfoTabsLabel}
-      onSelect={params.setActiveTab}
-      tabs={DOCUMENT_INFO_TABS}
-    />
-  );
-}
-
 function ExplorerDocumentInfoTabPanel(params: {
   activeTab: DocumentInfoTabId;
   activeContainerId: string | null;
@@ -392,10 +376,12 @@ export function ExplorerDocumentInfoPanel(params: Props) {
         title={EXPLORER_LABELS.documentInfoTitle}
       />
       <div className="explorer-info">
-        <ExplorerDocumentInfoTabs
+        <MiniAppTabList
           activeTab={model.activeTab}
           idPrefix={model.tabIdPrefix}
-          setActiveTab={model.setActiveTab}
+          label={EXPLORER_LABELS.documentInfoTabsLabel}
+          onSelect={model.setActiveTab}
+          tabs={DOCUMENT_INFO_TABS}
         />
         {model.isLoadingDocumentInfo && !model.documentInfo ? (
           <MiniAppStatus>{EXPLORER_LABELS.documentInfoLoading}</MiniAppStatus>

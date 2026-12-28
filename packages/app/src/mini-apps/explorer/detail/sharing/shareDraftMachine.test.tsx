@@ -8,13 +8,7 @@ import {
   test,
 } from "bun:test";
 import type { ContainerInfo } from "@tearleads/client-sdk";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import {
   containerInfo,
   grant,
@@ -26,6 +20,7 @@ import {
   rows,
   shareIsOff,
 } from "../../../../../test/helpers/containerInfoPanelKit";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as IdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import {
@@ -162,7 +157,7 @@ describe("Sharing panel draft isolation and remote grant updates", () => {
   }
 
   async function openSharing(overrides: Parameters<typeof makePanel>[0] = {}) {
-    const view = render(makePanel(overrides));
+    const view = renderInfoPage(makePanel(overrides));
     await pass(0);
     fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
     await pass(CONTAINER_INFO_REST_MS);

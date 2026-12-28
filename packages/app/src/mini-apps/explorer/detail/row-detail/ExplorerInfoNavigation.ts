@@ -1,4 +1,3 @@
-import invariant from "invariant";
 import { createContext, useContext } from "react";
 import type { MiniAppTabDescriptor } from "../../../../components/mini-app/MiniAppLayout";
 import type {
@@ -14,7 +13,9 @@ export const ExplorerInfoNavigationProvider =
 
 export function useExplorerInfoNavigation(): ExplorerInfoNavigation {
   const navigation = useContext(ExplorerInfoNavigationContext);
-  invariant(navigation, "Expected Explorer's info navigation.");
+  if (!navigation) {
+    throw new Error("Expected Explorer's info navigation.");
+  }
   return navigation;
 }
 

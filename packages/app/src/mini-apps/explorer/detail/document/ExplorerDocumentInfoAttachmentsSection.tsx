@@ -1,5 +1,4 @@
 import type { DocumentInfo } from "@tearleads/client-sdk";
-import { useMemo } from "react";
 import {
   MiniAppInfoSection,
   MiniAppStatus,
@@ -8,23 +7,19 @@ import {
   MiniAppCompactTableCell,
   type MiniAppCompactTableField,
   MiniAppCompactTableHeader,
-  MiniAppTable,
   MiniAppTableActionButton,
   MiniAppTableCell,
   type MiniAppTableColumn,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
-  useMiniAppCompactTableFrame,
 } from "../../../../components/mini-app/MiniAppTable";
-import { getMiniAppVirtualFrameStyle } from "../../../../components/mini-app/virtual/MiniAppVirtual";
-import { classNames } from "../../../../components/shared/classNames";
 import { EXPLORER_LABELS } from "../../labels";
 import {
   ExplorerInfoRowDetailButton,
   type ExplorerInfoRowDetailOpeners,
   useExplorerInfoRowDetail,
 } from "../row-detail/ExplorerInfoRowDetail";
+import { ExplorerInfoTable } from "../row-detail/ExplorerInfoTable";
 import {
   type AttachmentDisplayRow,
   getAttachmentDetail,
@@ -187,32 +182,21 @@ function AttachmentsTable(params: {
   ) => ExplorerInfoRowDetailOpeners;
   rows: ReadonlyArray<AttachmentDisplayRow>;
 }) {
-  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
-  const columns = useMemo(() => getAttachmentColumns(compact), [compact]);
-
   return (
-    <MiniAppTableFrame
-      className={classNames(
-        compact &&
-          "mini-app-table-frame--compact mini-app-table-frame--two-line",
+    <ExplorerInfoTable
+      ariaLabel={EXPLORER_LABELS.documentInfoAttachmentsHeading}
+      getColumns={getAttachmentColumns}
+      getRowDetailOpeners={params.getRowDetailOpeners}
+      renderRow={(row, compact, openers) => (
+        <AttachmentRow
+          compact={compact}
+          key={row.key}
+          openers={openers}
+          row={row}
+        />
       )}
-      ref={frameRef}
-      style={getMiniAppVirtualFrameStyle(rowHeight)}
-    >
-      <MiniAppTable
-        aria-label={EXPLORER_LABELS.documentInfoAttachmentsHeading}
-        columns={columns}
-      >
-        {params.rows.map((row) => (
-          <AttachmentRow
-            compact={compact}
-            key={row.key}
-            openers={params.getRowDetailOpeners(row)}
-            row={row}
-          />
-        ))}
-      </MiniAppTable>
-    </MiniAppTableFrame>
+      rows={params.rows}
+    />
   );
 }
 

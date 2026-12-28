@@ -8,14 +8,14 @@ import type {
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import type { RenderResult } from "@testing-library/react";
 import { createElement } from "react";
-import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
-import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
-import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
-import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
+import { ExplorerDocumentInfoPanel } from "../../../src/mini-apps/explorer/detail/document/ExplorerDocumentInfoPanel";
 import {
   createDocumentInfo,
   createRemoteInfoWith,
-} from "./ExplorerDocumentInfoSections.testFixtures";
+} from "../../../src/mini-apps/explorer/detail/document/ExplorerDocumentInfoSections.testFixtures";
+import type { ExplorerAttributionProfileHydrationRequester } from "../../../src/mini-apps/explorer/hooks/explorerAttributionReadModel";
+import type { SetExplorerDocumentIcon } from "../../../src/stores/explorer/useSetExplorerDocumentIcon";
+import { renderInfoPage } from "./infoPage";
 
 const nodes = [
   {

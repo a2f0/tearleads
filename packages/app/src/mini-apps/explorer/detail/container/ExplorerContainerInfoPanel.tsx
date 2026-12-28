@@ -48,22 +48,6 @@ const CONTAINER_INFO_TABS: ReadonlyArray<
   { id: "sync", label: EXPLORER_LABELS.containerInfoSyncTab },
 ];
 
-function ExplorerContainerInfoTabs(params: {
-  activeTab: ContainerInfoTabId;
-  idPrefix: string;
-  setActiveTab: (tab: ContainerInfoTabId) => void;
-}) {
-  return (
-    <MiniAppTabList
-      activeTab={params.activeTab}
-      idPrefix={params.idPrefix}
-      label={EXPLORER_LABELS.containerInfoTabsLabel}
-      onSelect={params.setActiveTab}
-      tabs={CONTAINER_INFO_TABS}
-    />
-  );
-}
-
 function ContainerInfoRemoteStatus(params: {
   containerInfo: ContainerInfo | null;
   containerInfoError: string | null;
@@ -281,10 +265,12 @@ function ExplorerContainerInfoFrame(params: {
   return (
     <div className="explorer-info-frame" hidden={isSubmitting}>
       <div className="explorer-info">
-        <ExplorerContainerInfoTabs
+        <MiniAppTabList
           activeTab={activeTab}
           idPrefix={tabIdPrefix}
-          setActiveTab={setActiveTab}
+          label={EXPLORER_LABELS.containerInfoTabsLabel}
+          onSelect={setActiveTab}
+          tabs={CONTAINER_INFO_TABS}
         />
         <ContainerInfoRemoteStatus
           containerInfo={containerInfo}

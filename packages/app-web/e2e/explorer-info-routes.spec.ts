@@ -22,8 +22,8 @@ import { switchToWindowedDesktop } from "./windowedDesktop";
 /*
  * What Get Info and a sync lane have open is on Explorer's route: the tab, and
  * the row open in its table's place. So each reopens from its link, stays in
- * the pane beside the folders, and Back leads out of it the way the reader came
- * in. Seeding the folder and note is the slow part, so all tests share a page.
+ * the pane under its tabs, and Back leads out of it the way the reader came in.
+ * Seeding the folder and note is the slow part, so all tests share a page.
  */
 const TABLET_VIEWPORT = { width: 1180, height: 820 };
 
@@ -59,7 +59,7 @@ async function expectSelectedTab(name: string): Promise<void> {
   );
 }
 
-test("a row opens beside the folders on a tablet, and reopens from its link", async () => {
+test("a row opens under its tabs on a tablet, and reopens from its link", async () => {
   await openContainerInfoTab(page, SIGNED_IN_FOLDER, "Security");
   await expect(page).toHaveURL(/\/containers\/[^/]+\/info\/security$/u);
   const path = getInfoTable(page, "path");
@@ -68,12 +68,12 @@ test("a row opens beside the folders on a tablet, and reopens from its link", as
   await expect(page).toHaveURL(/\/containers\/[^/]+\/info\/security\/[^/]+$/u);
 
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  const folders = await page.locator(".routed-pane-sidebar").boundingBox();
+  const tabs = await page.getByRole("tablist").boundingBox();
   const row = await openRow(page).boundingBox();
-  if (!folders || !row) {
-    throw new Error("Expected the folders beside the open row.");
+  if (!tabs || !row) {
+    throw new Error("Expected the tabs above the open row.");
   }
-  expect(row.x).toBeGreaterThanOrEqual(folders.x + folders.width);
+  expect(row.y).toBeGreaterThanOrEqual(tabs.y + tabs.height);
 
   await page.reload();
   await expect(openRow(page)).toBeVisible({ timeout: 60_000 });

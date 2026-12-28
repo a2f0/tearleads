@@ -365,23 +365,6 @@ function getSyncLaneDetailTabs(lane: SyncLaneSnapshot): SyncLaneDetailTabs {
   ];
 }
 
-function ExplorerSyncLaneDetailTabs(params: {
-  activeTab: SyncLaneDetailTabId;
-  idPrefix: string;
-  onSelect: (tab: SyncLaneDetailTabId) => void;
-  tabs: SyncLaneDetailTabs;
-}) {
-  return (
-    <MiniAppTabList
-      activeTab={params.activeTab}
-      idPrefix={params.idPrefix}
-      label={EXPLORER_LABELS.syncLanesDetailTabsLabel}
-      onSelect={params.onSelect}
-      tabs={params.tabs}
-    />
-  );
-}
-
 function ExplorerSyncLaneDetailTabPanel(params: {
   activeTab: SyncLaneDetailTabId;
   documentLinks?: ExplorerSyncLaneDocumentLinks | undefined;
@@ -444,9 +427,10 @@ export function ExplorerSyncLaneDetail(params: {
 
   return (
     <div className="explorer-info explorer-sync-lane-detail">
-      <ExplorerSyncLaneDetailTabs
+      <MiniAppTabList
         activeTab={activeTab}
         idPrefix={tabIdPrefix}
+        label={EXPLORER_LABELS.syncLanesDetailTabsLabel}
         onSelect={selectTab}
         tabs={tabs}
       />

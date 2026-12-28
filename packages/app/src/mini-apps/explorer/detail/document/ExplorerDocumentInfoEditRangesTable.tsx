@@ -1,19 +1,13 @@
 import type { DocumentAttributionRangesPage } from "@tearleads/client-sdk";
-import { useMemo } from "react";
 import {
   MiniAppCompactTableCell,
   type MiniAppCompactTableField,
   MiniAppCompactTableHeader,
-  MiniAppTable,
   MiniAppTableCell,
   type MiniAppTableColumn,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
-  useMiniAppCompactTableFrame,
 } from "../../../../components/mini-app/MiniAppTable";
-import { getMiniAppVirtualFrameStyle } from "../../../../components/mini-app/virtual/MiniAppVirtual";
-import { classNames } from "../../../../components/shared/classNames";
 import { formatMiniAppDateTimeSeconds } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
 import {
@@ -27,6 +21,7 @@ import {
   ExplorerInfoRowDetailButton,
   type ExplorerInfoRowDetailOpeners,
 } from "../row-detail/ExplorerInfoRowDetail";
+import { ExplorerInfoTable } from "../row-detail/ExplorerInfoTable";
 
 export type EditRangeItem = DocumentAttributionRangesPage["items"][number];
 
@@ -216,32 +211,21 @@ export function EditRangesTable(params: {
   getRowDetailOpeners: (item: EditRangeItem) => ExplorerInfoRowDetailOpeners;
   items: DocumentAttributionRangesPage["items"];
 }) {
-  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
-  const columns = useMemo(() => getEditRangeColumns(compact), [compact]);
-
   return (
-    <MiniAppTableFrame
-      className={classNames(
-        compact &&
-          "mini-app-table-frame--compact mini-app-table-frame--two-line",
+    <ExplorerInfoTable
+      ariaLabel={EXPLORER_LABELS.documentInfoEditRangesHeading}
+      getColumns={getEditRangeColumns}
+      getRowDetailOpeners={params.getRowDetailOpeners}
+      renderRow={(item, compact, openers) => (
+        <EditRangeRow
+          attributionUserLabelResolver={params.attributionUserLabelResolver}
+          compact={compact}
+          item={item}
+          key={getEditRangeKey(item)}
+          openers={openers}
+        />
       )}
-      ref={frameRef}
-      style={getMiniAppVirtualFrameStyle(rowHeight)}
-    >
-      <MiniAppTable
-        aria-label={EXPLORER_LABELS.documentInfoEditRangesHeading}
-        columns={columns}
-      >
-        {params.items.map((item) => (
-          <EditRangeRow
-            attributionUserLabelResolver={params.attributionUserLabelResolver}
-            compact={compact}
-            item={item}
-            key={getEditRangeKey(item)}
-            openers={params.getRowDetailOpeners(item)}
-          />
-        ))}
-      </MiniAppTable>
-    </MiniAppTableFrame>
+      rows={params.items}
+    />
   );
 }
