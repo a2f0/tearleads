@@ -1,5 +1,5 @@
 import type { OrganizationPolicyGroupChange } from "@tearleads/client-sdk";
-import { useEffect, useId, useRef } from "react";
+import { useId } from "react";
 import {
   MiniAppClipboardButton,
   MiniAppInfoSection,
@@ -11,6 +11,7 @@ import {
   MiniAppKeyValueList,
   MiniAppKeyValueRow,
 } from "../../../components/mini-app/MiniAppTable";
+import { useFocusOnMount } from "../../../components/mini-app/useFocusOnMount";
 import { formatMiniAppDateTimeSeconds } from "../../../utils/formatMiniAppDate";
 import { compactFingerprint } from "../display";
 import { getOrgManagerPolicyRoleLabel, ORG_MANAGER_LABELS } from "../labels";
@@ -234,13 +235,7 @@ export function PolicyHistoryDetail({
 }) {
   const { entry, previousKeyEpoch } = row;
   const titleId = useId();
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const focusOnOpenRef = useRef(focusOnOpen);
-  useEffect(() => {
-    if (focusOnOpenRef.current) {
-      titleRef.current?.focus();
-    }
-  }, []);
+  const titleRef = useFocusOnMount<HTMLHeadingElement>(focusOnOpen);
   const signatureIds = [
     { label: ORG_MANAGER_LABELS.userId, value: entry.signerUserId },
     {

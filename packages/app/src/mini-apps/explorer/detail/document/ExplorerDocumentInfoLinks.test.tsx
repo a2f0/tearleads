@@ -5,10 +5,16 @@ import {
   cleanup,
   fireEvent,
   type RenderResult,
-  render,
   waitFor,
   within,
 } from "@testing-library/react";
+import {
+  type DocumentInfoPanelTestInput,
+  documentInfo,
+  documentSummary,
+  renderDocumentInfoPanel,
+} from "../../../../../test/helpers/explorer/documentInfoPanelFixtures";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import {
   expectBusyFocusTrap,
   expectFocusWrapBoundaries,
@@ -19,12 +25,6 @@ import {
   getExplorerDetachLinkedContainerConfirmTitle,
 } from "../../labels";
 import { ExplorerDetachLinkedContainerDialog } from "./ExplorerDetachLinkedContainerDialog";
-import {
-  type DocumentInfoPanelTestInput,
-  documentInfo,
-  documentSummary,
-  renderDocumentInfoPanel,
-} from "./ExplorerDocumentInfoPanel.testFixtures";
 
 /**
  * The Links tab lists where a document is placed (Linked Containers) and the
@@ -278,7 +278,7 @@ test("detach linked container dialog focuses Cancel, traps Tab, guards Escape wh
   const { cleanupOpener, opener } = mountFocusedOpener();
   try {
     const onCancel = mock(() => undefined);
-    const view = render(
+    const view = renderInfoPage(
       <ExplorerDetachLinkedContainerDialog
         busy={false}
         containerLabel="Archive"

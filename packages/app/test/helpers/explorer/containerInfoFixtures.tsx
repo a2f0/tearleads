@@ -12,6 +12,7 @@ import {
 } from "react";
 import { ExplorerContainerInfoPanel } from "../../../src/mini-apps/explorer/detail/container/ExplorerContainerInfoPanel";
 import type { useExplorerContainerInfoGroupShare } from "../../../src/mini-apps/explorer/detail/sharing/containerInfoShareActions";
+import { LocalInfoPage } from "./infoPage";
 
 export const TEST_CONTAINER_SHARE_SCOPE = {
   domainScope: {},
@@ -125,7 +126,9 @@ export function createTestContainerInfo(
 export type ContainerInfoPanelTestInput = {
   canManageIcon?: boolean;
   containerIcon?: string | null;
+  containerId?: string;
   containerSyncStatus?: string | null;
+  initialPlace?: ComponentProps<typeof LocalInfoPage>["initialPlace"];
   loadContainerInfo?: (containerId: string) => Promise<ContainerInfo>;
   onOpenGrant?: ComponentProps<
     typeof ExplorerContainerInfoPanel
@@ -139,13 +142,14 @@ export type ContainerInfoPanelTestInput = {
   >["shareWithGroup"];
 };
 
-export function createContainerInfoPanelElement(
-  input: ContainerInfoPanelTestInput = {},
+/** The panel alone, for a test that supplies the route itself. */
+export function createContainerInfoPanel(
+  input: Omit<ContainerInfoPanelTestInput, "initialPlace">,
 ): ReactElement {
   return createElement(ExplorerContainerInfoPanel, {
     canManageIcon: input.canManageIcon ?? false,
     containerIcon: input.containerIcon ?? null,
-    containerId: "container-1",
+    containerId: input.containerId ?? "container-1",
     containerName: "Documents",
     containerNamesById: new Map([["container-1", "Documents"]]),
     containerSyncStatus: input.containerSyncStatus ?? "synced",
@@ -163,6 +167,17 @@ export function createContainerInfoPanelElement(
     shareScope: TEST_CONTAINER_SHARE_SCOPE,
     shareWithUser: async () => true,
   });
+}
+
+export function createContainerInfoPanelElement({
+  initialPlace,
+  ...input
+}: ContainerInfoPanelTestInput = {}): ReactElement {
+  return createElement(
+    LocalInfoPage,
+    { initialPlace },
+    createContainerInfoPanel(input),
+  );
 }
 
 export function renderContainerInfoPanel(

@@ -5,13 +5,8 @@ import {
   useWindowTitleBarActions,
   WindowMenuProvider,
 } from "@tearleads/windowing";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import { EXPLORER_LABELS } from "../../labels";
@@ -78,7 +73,7 @@ function renderSyncLanesPanelContainer(input: {
   domainScope: DomainScope;
   selectedLaneKey?: string | null;
 }) {
-  return render(renderSyncLanesPanelElement(input));
+  return renderInfoPage(renderSyncLanesPanelElement(input));
 }
 
 test("ExplorerSyncLanesPanel triggers a manual sync from Refresh", async () => {

@@ -10,6 +10,7 @@ import { ExplorerBlobBrowserPanel } from "./detail/blob/ExplorerBlobBrowserPanel
 import { useExplorerRoutedChromeActions } from "./ExplorerRoutedChrome";
 import type { useExplorerModel } from "./hooks/useExplorerModel";
 import { EXPLORER_LABELS } from "./labels";
+import { FIRST_EXPLORER_INFO_PLACE } from "./model/explorerInfoPlace";
 import type { ExplorerRoute } from "./routes";
 
 type ExplorerModel = ReturnType<typeof useExplorerModel>;
@@ -61,6 +62,7 @@ function createBlobRouteModel(
     },
     openInlineDocument: () => undefined,
     routeState: {
+      infoNavigation: { place: FIRST_EXPLORER_INFO_PLACE },
       navigateBackFromBlobBrowser,
       openBlobBrowserRoute: () => undefined,
       openContainerInfoRoute: () => undefined,

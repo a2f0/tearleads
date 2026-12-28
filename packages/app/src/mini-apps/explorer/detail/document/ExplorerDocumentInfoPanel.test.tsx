@@ -8,14 +8,14 @@ import {
   within,
 } from "@testing-library/react";
 import { createElement } from "react";
-import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
-import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
 import {
   documentInfo,
   documentSummary,
   panelProps,
   renderDocumentInfoPanel,
-} from "./ExplorerDocumentInfoPanel.testFixtures";
+} from "../../../../../test/helpers/explorer/documentInfoPanelFixtures";
+import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
+import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
 
 afterEach(() => cleanup());
 

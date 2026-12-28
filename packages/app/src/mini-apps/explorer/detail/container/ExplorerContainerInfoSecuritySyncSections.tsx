@@ -1,5 +1,4 @@
 import type { ContainerInfo } from "@tearleads/client-sdk";
-import { type ReactNode, useMemo } from "react";
 import {
   MiniAppCopyValue,
   MiniAppInfoHeading,
@@ -12,16 +11,11 @@ import {
   MiniAppCompactTableHeader,
   MiniAppKeyValueList,
   MiniAppKeyValueRow,
-  MiniAppTable,
   MiniAppTableCell,
   type MiniAppTableColumn,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
-  useMiniAppCompactTableFrame,
 } from "../../../../components/mini-app/MiniAppTable";
-import { getMiniAppVirtualFrameStyle } from "../../../../components/mini-app/virtual/MiniAppVirtual";
-import { classNames } from "../../../../components/shared/classNames";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import {
   EXPLORER_LABELS,
@@ -43,11 +37,11 @@ import {
   type SyncCursor,
 } from "../row-detail/containerInfoRowDetails";
 import {
-  type ExplorerInfoRowDetail,
   ExplorerInfoRowDetailButton,
   type ExplorerInfoRowDetailOpeners,
   useExplorerInfoRowDetail,
 } from "../row-detail/ExplorerInfoRowDetail";
+import { ExplorerInfoTable } from "../row-detail/ExplorerInfoTable";
 
 type ContainerRemoteInfo = NonNullable<ContainerInfo["remoteInfo"]>;
 
@@ -58,85 +52,34 @@ type FoldableColumn = { readonly id: string; readonly label: string };
  * under their own header labels (these values are ids and counts, so they are
  * not self-describing). Unfolded, every column stands on its own.
  */
-function getFoldableColumns(
+function foldableColumns(
   primary: FoldableColumn,
   secondary: ReadonlyArray<FoldableColumn>,
-  compact: boolean,
-): ReadonlyArray<MiniAppTableColumn> {
-  if (compact) {
-    return [
-      {
-        header: (
-          <MiniAppCompactTableHeader
-            primary={[{ id: primary.id, text: primary.label }]}
-            secondary={secondary.map((column) => ({
-              id: column.id,
-              text: column.label,
-            }))}
-          />
-        ),
-        id: "summary",
-      },
-    ];
-  }
+): (compact: boolean) => ReadonlyArray<MiniAppTableColumn> {
+  return (compact) => {
+    if (compact) {
+      return [
+        {
+          header: (
+            <MiniAppCompactTableHeader
+              primary={[{ id: primary.id, text: primary.label }]}
+              secondary={secondary.map((column) => ({
+                id: column.id,
+                text: column.label,
+              }))}
+            />
+          ),
+          id: "summary",
+        },
+      ];
+    }
 
-  return [primary, ...secondary].map((column) => ({
-    header: column.label,
-    id: column.id,
-  }));
+    return [primary, ...secondary].map((column) => ({
+      header: column.label,
+      id: column.id,
+    }));
+  };
 }
-
-/** Every row opens its detail: its full fields, with ids that copy. */
-function FoldableInfoTable<TRow>(params: {
-  ariaLabel: string;
-  getDetail: (row: TRow) => ExplorerInfoRowDetail;
-  getKey: (row: TRow) => string;
-  primary: FoldableColumn;
-  renderRow: (
-    row: TRow,
-    compact: boolean,
-    openers: ExplorerInfoRowDetailOpeners,
-  ) => ReactNode;
-  rows: ReadonlyArray<TRow>;
-  secondary: ReadonlyArray<FoldableColumn>;
-}) {
-  const { ariaLabel, getDetail, getKey, primary, rows, secondary } = params;
-  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
-  const columns = useMemo(
-    () => getFoldableColumns(primary, secondary, compact),
-    [compact, primary, secondary],
-  );
-  const { detailOverlay, getRowDetailOpeners } = useExplorerInfoRowDetail({
-    getDetail,
-    getKey,
-    rows,
-  });
-
-  return (
-    <>
-      <MiniAppTableFrame
-        className={classNames(
-          compact &&
-            "mini-app-table-frame--compact mini-app-table-frame--two-line",
-        )}
-        ref={frameRef}
-        style={getMiniAppVirtualFrameStyle(rowHeight)}
-      >
-        <MiniAppTable aria-label={ariaLabel} columns={columns}>
-          {rows.map((row) =>
-            params.renderRow(row, compact, getRowDetailOpeners(row)),
-          )}
-        </MiniAppTable>
-      </MiniAppTableFrame>
-      {detailOverlay}
-    </>
-  );
-}
-
-const SECURITY_PATH_PRIMARY_COLUMN = {
-  id: "path",
-  label: EXPLORER_LABELS.containerInfoPathColumn,
-} as const;
 
 /** The folded row's muted second line, shared by header and body. */
 const SECURITY_PATH_SECONDARY_COLUMNS = [
@@ -144,6 +87,11 @@ const SECURITY_PATH_SECONDARY_COLUMNS = [
   { id: "epoch", label: EXPLORER_LABELS.containerInfoSecurityKeyEpochRow },
   { id: "recipients", label: EXPLORER_LABELS.containerInfoRecipientsColumn },
 ] as const;
+
+const getSecurityPathColumns = foldableColumns(
+  { id: "path", label: EXPLORER_LABELS.containerInfoPathColumn },
+  SECURITY_PATH_SECONDARY_COLUMNS,
+);
 
 function getSecurityPathSecondaryFields(
   entry: SecurityPathEntry,
@@ -179,7 +127,7 @@ function SecurityPathRow(params: {
   const { compact, containerName, entry, openers } = params;
   const detailButton = (
     <ExplorerInfoRowDetailButton
-      onOpen={openers.openFromControl}
+      openers={openers}
       text={containerName}
       title={entry.containerId}
     />
@@ -275,11 +223,17 @@ export function ExplorerContainerInfoSecuritySection(params: {
 }) {
   const { containerNamesById, remoteInfo } = params;
   const security = remoteInfo.security;
-  if (!security) {
-    return null;
-  }
   const getName = (entry: SecurityPathEntry) =>
     containerNamesById.get(entry.containerId) ?? compactId(entry.containerId);
+  const { getRowDetailOpeners, openRow } = useExplorerInfoRowDetail({
+    allRowsLoaded: true,
+    getDetail: (entry) => getSecurityPathDetail(entry, getName(entry)),
+    getKey: getSecurityPathKey,
+    rows: security?.path ?? [],
+  });
+  if (!security || openRow) {
+    return openRow;
+  }
 
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.containerInfoSecurityHeading}>
@@ -287,11 +241,10 @@ export function ExplorerContainerInfoSecuritySection(params: {
       <MiniAppInfoHeading>
         {EXPLORER_LABELS.containerInfoPathHeading}
       </MiniAppInfoHeading>
-      <FoldableInfoTable
+      <ExplorerInfoTable
         ariaLabel={EXPLORER_LABELS.containerInfoPathHeading}
-        getDetail={(entry) => getSecurityPathDetail(entry, getName(entry))}
-        getKey={getSecurityPathKey}
-        primary={SECURITY_PATH_PRIMARY_COLUMN}
+        getColumns={getSecurityPathColumns}
+        getRowDetailOpeners={getRowDetailOpeners}
         renderRow={(entry, compact, openers) => (
           <SecurityPathRow
             compact={compact}
@@ -302,22 +255,21 @@ export function ExplorerContainerInfoSecuritySection(params: {
           />
         )}
         rows={security.path}
-        secondary={SECURITY_PATH_SECONDARY_COLUMNS}
       />
     </MiniAppInfoSection>
   );
 }
-
-const SYNC_CURSOR_PRIMARY_COLUMN = {
-  id: "lane",
-  label: EXPLORER_LABELS.containerInfoLaneColumn,
-} as const;
 
 /** The folded row's muted second line, shared by header and body. */
 const SYNC_CURSOR_SECONDARY_COLUMNS = [
   { id: "cursor", label: EXPLORER_LABELS.containerInfoCursorColumn },
   { id: "saved", label: EXPLORER_LABELS.containerInfoSavedColumn },
 ] as const;
+
+const getSyncCursorColumns = foldableColumns(
+  { id: "lane", label: EXPLORER_LABELS.containerInfoLaneColumn },
+  SYNC_CURSOR_SECONDARY_COLUMNS,
+);
 
 function getSyncCursorSecondaryFields(
   cursor: SyncCursor,
@@ -386,7 +338,7 @@ function SyncCursorRow(params: {
             {
               content: (
                 <ExplorerInfoRowDetailButton
-                  onOpen={openers.openFromControl}
+                  openers={openers}
                   text={cursor.label}
                   title={laneId}
                 />
@@ -404,10 +356,7 @@ function SyncCursorRow(params: {
   return (
     <MiniAppTableRow interactive onActivate={openers.openFromRow}>
       <MiniAppTableCell>
-        <ExplorerInfoRowDetailButton
-          onOpen={openers.openFromControl}
-          text={cursor.label}
-        />
+        <ExplorerInfoRowDetailButton openers={openers} text={cursor.label} />
         <MiniAppTableText title={laneId}>
           <code>{laneId}</code>
         </MiniAppTableText>
@@ -425,15 +374,25 @@ function SyncCursorRow(params: {
 export function ExplorerContainerInfoSyncCursorsSection(params: {
   remoteInfo: ContainerRemoteInfo;
 }) {
+  const { syncCursors } = params.remoteInfo;
+  const { getRowDetailOpeners, openRow } = useExplorerInfoRowDetail({
+    allRowsLoaded: true,
+    getDetail: getSyncCursorDetail,
+    getKey: getSyncCursorKey,
+    rows: syncCursors,
+  });
+  if (openRow) {
+    return openRow;
+  }
+
   return (
     <MiniAppInfoSection
       heading={EXPLORER_LABELS.containerInfoSyncCursorsHeading}
     >
-      <FoldableInfoTable
+      <ExplorerInfoTable
         ariaLabel={EXPLORER_LABELS.containerInfoSyncCursorsHeading}
-        getDetail={getSyncCursorDetail}
-        getKey={getSyncCursorKey}
-        primary={SYNC_CURSOR_PRIMARY_COLUMN}
+        getColumns={getSyncCursorColumns}
+        getRowDetailOpeners={getRowDetailOpeners}
         renderRow={(cursor, compact, openers) => (
           <SyncCursorRow
             compact={compact}
@@ -442,8 +401,7 @@ export function ExplorerContainerInfoSyncCursorsSection(params: {
             openers={openers}
           />
         )}
-        rows={params.remoteInfo.syncCursors}
-        secondary={SYNC_CURSOR_SECONDARY_COLUMNS}
+        rows={syncCursors}
       />
     </MiniAppInfoSection>
   );

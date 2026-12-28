@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { useExplorerItemViewState } from "../../src/mini-apps/explorer/detail/item-views/explorerItemViewContext";
 import { useExplorerRoutedChromeActions } from "../../src/mini-apps/explorer/ExplorerRoutedChrome";
 import type { useExplorerModel } from "../../src/mini-apps/explorer/hooks/useExplorerModel";
+import { FIRST_EXPLORER_INFO_PLACE } from "../../src/mini-apps/explorer/model/explorerInfoPlace";
 
 type ExplorerModel = ReturnType<typeof useExplorerModel>;
 
@@ -31,6 +32,10 @@ export function createExplorerModel(
     },
     openInlineDocument: () => undefined,
     routeState: {
+      infoNavigation: {
+        closeInfoRow: () => undefined,
+        place: FIRST_EXPLORER_INFO_PLACE,
+      },
       navigateBackFromBlobBrowser: () => undefined,
       openBlobBrowserRoute: () => undefined,
       openContainerInfoRoute: () => undefined,

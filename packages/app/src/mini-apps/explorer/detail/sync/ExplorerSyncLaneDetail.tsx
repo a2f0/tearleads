@@ -3,7 +3,7 @@ import type {
   DomainSyncSnapshot,
   SyncLaneSnapshot,
 } from "@tearleads/client-sdk";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useId } from "react";
 import {
   MiniAppButton,
   MiniAppInfoSection,
@@ -20,7 +20,9 @@ import {
 import { formatByteLength } from "../../../../utils/formatByteLength";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS, getExplorerSyncLaneCountLabel } from "../../labels";
+import type { ExplorerInfoTabOf } from "../../model/explorerInfoPlace";
 import { useExplorerDocumentSummary } from "../document/useExplorerDocumentSummary";
+import { useExplorerInfoTab } from "../row-detail/ExplorerInfoNavigation";
 import {
   ExplorerSyncLaneProgress,
   ExplorerSyncLaneStatusBadge,
@@ -337,11 +339,15 @@ function ExplorerSyncLaneCoordinatorSection(params: {
   );
 }
 
-type SyncLaneDetailTabId = "general" | "timing" | "progress" | "coordinator";
+type SyncLaneDetailTabId = ExplorerInfoTabOf<"sync-lane-detail">;
 
-function getSyncLaneDetailTabs(
-  lane: SyncLaneSnapshot,
-): ReadonlyArray<MiniAppTabDescriptor<SyncLaneDetailTabId>> {
+type SyncLaneDetailTabs = ReadonlyArray<
+  MiniAppTabDescriptor<SyncLaneDetailTabId>
+>;
+
+const NO_TABS: SyncLaneDetailTabs = [];
+
+function getSyncLaneDetailTabs(lane: SyncLaneSnapshot): SyncLaneDetailTabs {
   return [
     { id: "general", label: EXPLORER_LABELS.syncLanesGeneralHeading },
     { id: "timing", label: EXPLORER_LABELS.syncLanesTimingHeading },
@@ -357,23 +363,6 @@ function getSyncLaneDetailTabs(
       : []),
     { id: "coordinator", label: EXPLORER_LABELS.syncLanesCoordinatorHeading },
   ];
-}
-
-function ExplorerSyncLaneDetailTabs(params: {
-  activeTab: SyncLaneDetailTabId;
-  idPrefix: string;
-  onSelect: (tab: SyncLaneDetailTabId) => void;
-  tabs: ReadonlyArray<MiniAppTabDescriptor<SyncLaneDetailTabId>>;
-}) {
-  return (
-    <MiniAppTabList
-      activeTab={params.activeTab}
-      idPrefix={params.idPrefix}
-      label={EXPLORER_LABELS.syncLanesDetailTabsLabel}
-      onSelect={params.onSelect}
-      tabs={params.tabs}
-    />
-  );
 }
 
 function ExplorerSyncLaneDetailTabPanel(params: {
@@ -418,17 +407,15 @@ export function ExplorerSyncLaneDetail(params: {
   onOpenBlobDetail?: ((storageKey: string) => void) | undefined;
   snapshot: DomainSyncSnapshot;
 }) {
-  const [activeTab, setActiveTab] = useState<SyncLaneDetailTabId>("general");
   const tabIdPrefix = useId();
-  // Reset to the first tab when switching lanes so the detail never opens on a
-  // tab the previous lane had but this one lacks (the progress tab).
-  useEffect(() => {
-    setActiveTab("general");
-  }, [params.laneKey]);
-
   const lane = params.snapshot.lanes.find(
     (candidate) => candidate.key === params.laneKey,
   );
+  const tabs = lane ? getSyncLaneDetailTabs(lane) : NO_TABS;
+  // A live snapshot can drop the progress tab out from under an active
+  // selection (upload finishes); the first tab then shows in its place, so the
+  // panel below never renders empty.
+  const [activeTab, selectTab] = useExplorerInfoTab(tabs, "general");
 
   if (!lane) {
     return (
@@ -438,24 +425,17 @@ export function ExplorerSyncLaneDetail(params: {
     );
   }
 
-  const tabs = getSyncLaneDetailTabs(lane);
-  // A live snapshot can drop the progress tab out from under an active
-  // selection (upload finishes); fall back to the first tab so the panel below
-  // never renders empty.
-  const resolvedTab = tabs.some((tab) => tab.id === activeTab)
-    ? activeTab
-    : "general";
-
   return (
     <div className="explorer-info explorer-sync-lane-detail">
-      <ExplorerSyncLaneDetailTabs
-        activeTab={resolvedTab}
+      <MiniAppTabList
+        activeTab={activeTab}
         idPrefix={tabIdPrefix}
-        onSelect={setActiveTab}
+        label={EXPLORER_LABELS.syncLanesDetailTabsLabel}
+        onSelect={selectTab}
         tabs={tabs}
       />
       <ExplorerSyncLaneDetailTabPanel
-        activeTab={resolvedTab}
+        activeTab={activeTab}
         documentLinks={params.documentLinks}
         idPrefix={tabIdPrefix}
         lane={lane}

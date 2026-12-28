@@ -2,7 +2,6 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   cleanup,
   fireEvent,
-  render,
   renderHook,
   waitFor,
 } from "@testing-library/react";
@@ -11,6 +10,7 @@ import {
   panelElement,
   type ShareWithUser,
 } from "../../../../test/helpers/containerInfoPanelKit";
+import { renderInfoPage } from "../../../../test/helpers/explorer/infoPage";
 import * as identityLinks from "../../../providers/identity-links/useIdentityLinks";
 import * as peerPane from "../../../shell/pane/dual-pane";
 import { EXPLORER_LABELS } from "../labels";
@@ -44,7 +44,7 @@ async function shareWithPeer(peerLink: string | null, linkNames: string) {
   const admission = renderHook(() =>
     usePeerShareAdmission({ shareWithUser } as unknown as Explorer),
   );
-  const view = render(
+  const view = renderInfoPage(
     cloneElement(panelElement(admission.result.current.shareWithUser), {
       canShareWithPeer: true,
       peerUserId: "user-bob",

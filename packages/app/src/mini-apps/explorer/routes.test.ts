@@ -6,6 +6,7 @@ import {
   EXPLORER_ORPHANED_DOCUMENTS_ID,
 } from "../../stores/explorer/orphanedDocuments";
 import {
+  type ExplorerRoute,
   formatExplorerRouteSegments,
   isExplorerRouteAvailable,
   parseExplorerRouteSegments,
@@ -286,4 +287,67 @@ test("explorer route segments cover selection and detail routes", () => {
       view: "sync-lane-detail",
     }),
   ).toEqual(["sync", "lanes", "documents:local-1"]);
+});
+
+test.each<[ReadonlyArray<string>, ExplorerRoute]>([
+  [
+    ["containers", "container-1", "info", "sharing"],
+    {
+      containerId: "container-1",
+      place: { rowKey: null, tab: "sharing" },
+      view: "container-info",
+    },
+  ],
+  [
+    ["containers", "container-1", "info", "security", "container-0"],
+    {
+      containerId: "container-1",
+      place: { rowKey: "container-0", tab: "security" },
+      view: "container-info",
+    },
+  ],
+  [
+    [
+      "containers",
+      "container-1",
+      "documents",
+      "document-1",
+      "info",
+      "blobs",
+      "slot-1:storage-1",
+    ],
+    {
+      containerId: "container-1",
+      localId: "document-1",
+      place: { rowKey: "slot-1:storage-1", tab: "blobs" },
+      view: "document-info",
+    },
+  ],
+  [
+    ["sync", "lanes", "documents:local-1", "timing"],
+    {
+      laneKey: "documents:local-1",
+      place: { rowKey: null, tab: "timing" },
+      view: "sync-lane-detail",
+    },
+  ],
+])("the path %p names a tab, or a row of its table", (path, route) => {
+  expect(parseExplorerRouteSegments(path).route).toEqual(route);
+  expect(formatExplorerRouteSegments(route)).toEqual(path);
+});
+
+test("a page of tabs leaves out its first tab, and what it does not have", () => {
+  const info = ["containers", "container-1", "info"];
+  for (const rest of [
+    ["general"],
+    ["general", "row"],
+    ["links"],
+    ["", "row"],
+  ]) {
+    const { route } = parseExplorerRouteSegments([...info, ...rest]);
+    expect(formatExplorerRouteSegments(route)).toEqual(info);
+  }
+  // A tab without a table has no row to open.
+  const { route } = parseExplorerRouteSegments([...info, "sharing", "row"]);
+  expect(formatExplorerRouteSegments(route)).toEqual([...info, "sharing"]);
 });

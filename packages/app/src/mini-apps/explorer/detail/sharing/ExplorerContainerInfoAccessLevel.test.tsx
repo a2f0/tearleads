@@ -5,7 +5,7 @@ import type {
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import { EngineRemoteWorkflowError } from "@tearleads/client-sdk/engine-workflows";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { cloneElement } from "react";
 import {
   containerInfo,
@@ -24,6 +24,7 @@ import {
   createTestContainerGroup,
   createTestContainerSecurity,
 } from "../../../../../test/helpers/explorer/containerInfoFixtures";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import { EXPLORER_LABELS } from "../../labels";
 import {
   getContainerInfoShareableGroups,
@@ -82,7 +83,7 @@ describe("changing direct access levels in the Sharing panel", () => {
       currentLevel = accessLevel;
       return true;
     };
-    const view = render(
+    const view = renderInfoPage(
       panelElement(shareWithUser, READ_MODEL, async () =>
         containerInfo([grant("user-erin", currentLevel)]),
       ),
@@ -151,7 +152,7 @@ describe("changing direct access levels in the Sharing panel", () => {
   test("the Principal Grants row menu Change Permission preselects a direct user and focuses Permission", async () => {
     const shareCalls: Array<[string, string, ContainerShareAccessLevel]> = [];
     const pending = Promise.withResolvers<boolean>();
-    const view = render(
+    const view = renderInfoPage(
       panelElement(
         async (containerId, userId, accessLevel) => {
           shareCalls.push([containerId, userId, accessLevel]);
@@ -225,7 +226,7 @@ describe("changing direct access levels in the Sharing panel", () => {
         },
       },
     );
-    const view = render(element);
+    const view = renderInfoPage(element);
     await waitFor(() => {
       expect(view.getByText("Local Details")).toBeTruthy();
     });
@@ -284,7 +285,7 @@ describe("changing direct access levels in the Sharing panel", () => {
       ),
     ).toEqual(["group-admins", "group-editors"]);
 
-    const view = render(
+    const view = renderInfoPage(
       panelElement(
         async () => true,
         readModel,
@@ -312,7 +313,7 @@ describe("changing direct access levels in the Sharing panel", () => {
   });
 
   test("inherited grants and read-only viewers do not offer Change Permission", async () => {
-    const inheritedView = render(
+    const inheritedView = renderInfoPage(
       panelElement(
         async () => true,
         READ_MODEL_WITH_GROUPS,
@@ -334,7 +335,7 @@ describe("changing direct access levels in the Sharing panel", () => {
     ).toBeNull();
     inheritedView.unmount();
 
-    const readOnlyView = render(
+    const readOnlyView = renderInfoPage(
       cloneElement(
         panelElement(
           async () => true,
@@ -372,7 +373,7 @@ describe("changing direct access levels in the Sharing panel", () => {
         EXPLORER_LABELS.containerInfoShareToUserNeedsNewFolderKey,
       ],
     ] as const) {
-      const view = render(
+      const view = renderInfoPage(
         panelElement(share, READ_MODEL, async () =>
           containerInfo([grant("user-erin", "read")]),
         ),

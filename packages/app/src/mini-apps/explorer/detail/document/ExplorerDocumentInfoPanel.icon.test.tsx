@@ -2,18 +2,18 @@ import { afterEach, expect, test } from "bun:test";
 import type { BlobStore } from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { createElement } from "react";
+import {
+  documentInfo,
+  documentSummary,
+  panelProps,
+  renderDocumentInfoPanel,
+} from "../../../../../test/helpers/explorer/documentInfoPanelFixtures";
 import type { SetExplorerDocumentIconResult } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import {
   INITIAL_SAVED_ICON_OVERRIDE_STATE,
   transitionSavedIconOverride,
 } from "../savedIconOverrideMachine";
 import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
-import {
-  documentInfo,
-  documentSummary,
-  panelProps,
-  renderDocumentInfoPanel,
-} from "./ExplorerDocumentInfoPanel.testFixtures";
 
 afterEach(() => cleanup());
 

@@ -95,6 +95,8 @@ export function getExplorerDocumentInfoAttachmentRows(input: {
 /** One attachment row as shown, whichever side (local or remote) it came from. */
 export interface AttachmentDisplayRow {
   bindingId: string | null;
+  /** Names the row in a route. Unlike `key`, it stays as the row uploads. */
+  detailKey: string;
   blob: {
     disabled: boolean;
     label: string;
@@ -118,6 +120,7 @@ export function getLocalAttachmentDisplayRow(
   const time = attachment.createdAt ?? attachment.updatedAt;
   return {
     bindingId: remoteBinding?.bindingId ?? null,
+    detailKey: `${attachment.slotId}:${attachment.storageKey}`,
     blob: {
       disabled: !attachment.blobId && !attachment.storageKey,
       label: compactId(attachment.blobId ?? attachment.storageKey),
@@ -156,6 +159,7 @@ export function getRemoteAttachmentDisplayRow(
   const { binding } = row;
   return {
     bindingId: binding.bindingId,
+    detailKey: `remote:${binding.bindingId}`,
     blob: {
       disabled: false,
       label: compactId(binding.blobId),
