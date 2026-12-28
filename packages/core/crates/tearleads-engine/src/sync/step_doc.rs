@@ -373,13 +373,17 @@ impl DocumentSyncStepMachine {
             held = cached_head_for_sync(deps.exec, deps.storage, &self.document_id)?;
         }
         if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-            held = super::containers::container_roles::accept_held_name(
+            let (accepted, sa) = super::containers::container_roles::accept_held_name(
                 deps.storage,
                 held,
                 &self.local_id,
                 &self.document_id,
+                &deps.exec.author().signer_user_id,
+                deps.exec.group_policies(),
                 deps.env.now_iso,
             )?;
+            held = accepted;
+            deps.exec.record_signed_access_side_effects(sa);
         }
         if let Some(ref proj) = held
             && self.should_drop_held_projection(deps, has_queued_local, from_prefetch, proj)?

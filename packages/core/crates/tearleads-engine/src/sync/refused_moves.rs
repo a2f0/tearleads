@@ -366,7 +366,7 @@ fn may_move_folder<S: StoragePort + ?Sized>(
 }
 
 /// The parked moves that this device's levels do not allow at present.
-pub(super) fn list_moves_without_access<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn list_moves_without_access<S: StoragePort + ?Sized>(
     tx: &mut S,
     paused_org_ids: &StringSet,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
@@ -382,7 +382,7 @@ pub(super) fn list_moves_without_access<S: StoragePort + ?Sized>(
 /// Queues each of `waiting` once more if the applied listing, restoration, or
 /// membership sweep has given the access back. Repeating the same levels wakes
 /// nothing, and paused organizations never wake.
-pub(super) fn wake_for_restored_access<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn wake_for_restored_access<S: StoragePort + ?Sized>(
     tx: &mut S,
     waiting: &[LocalIntentRecord],
     paused_org_ids: &StringSet,

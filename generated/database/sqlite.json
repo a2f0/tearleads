@@ -35,7 +35,8 @@
     "add_leave_request_check_root_keys",
     "add_document_attachment_repair_requested_at",
     "add_organization_policy_directories",
-    "add_document_sync_reconcile_lost_ops"
+    "add_document_sync_reconcile_lost_ops",
+    "add_container_signed_access"
   ],
   "tables": [
     {
@@ -838,7 +839,7 @@
       "name": "container_signed_places",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/typed_places.rs",
-      "description": "Place and readers of each folder, from its newest signed head that this device has verified.\nNothing signs a folder listing, so `containers.parent_id` can say something else.",
+      "description": "Place, readers, and verified effective access of each folder, from its newest signed head\nthat this device has verified. Nothing signs a folder listing, so `containers.parent_id`\nand `containers.effective_access_level` can say something else until checked against it.",
       "columns": [
         {
           "name": "id",
@@ -869,6 +870,36 @@
           "unique": false,
           "enumValues": null,
           "description": "JSON array of those whom the head grants access, as `<subject type>:<subject id>`."
+        },
+        {
+          "name": "effective_access_level",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Caller's verified effective access level (`read`, `write`, `admin`)\ncomputed from the signed container path, or null when not yet verified for the caller."
+        },
+        {
+          "name": "direct_access_level",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Caller's verified direct grant level on this folder (`read`, `write`,\n`admin`), empty string when verified inherited with no direct grant, or null when unknown."
+        },
+        {
+          "name": "listed_access_level",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Differing `effectiveAccessLevel` advertised by an unsigned listing\nwhile the signed head still says `effective_access_level`, or null when in agreement."
         }
       ],
       "primaryKeys": [],
@@ -877,7 +908,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"container_signed_places\" (\n  \"id\" TEXT NOT NULL PRIMARY KEY,\n  \"parent_id\" TEXT,\n  \"readers\" TEXT NOT NULL\n)"
+        "CREATE TABLE IF NOT EXISTS \"container_signed_places\" (\n  \"id\" TEXT NOT NULL PRIMARY KEY,\n  \"parent_id\" TEXT,\n  \"readers\" TEXT NOT NULL,\n  \"effective_access_level\" TEXT,\n  \"direct_access_level\" TEXT,\n  \"listed_access_level\" TEXT\n)"
       ]
     },
     {

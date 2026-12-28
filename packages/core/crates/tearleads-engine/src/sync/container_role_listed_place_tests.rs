@@ -20,10 +20,10 @@ use crate::sync::containers_types::ContainerParentIdItemWire;
 use crate::sync::listing_reads::settle_listed_document_read;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
-const NAME: &str = "meta-signed";
+pub(super) const NAME: &str = "meta-signed";
 
 /// A folder that is signed under the root and shown there, with its name read.
-fn open_signed_db() -> NativeSqliteConnection {
+pub(super) fn open_signed_db() -> NativeSqliteConnection {
     let mut db = open_db();
     seed_container(&mut db, "elsewhere", "org-1", Some("root"), false);
     let _ = list(&mut db, None, NAME);
@@ -50,7 +50,7 @@ fn in_doubt(db: &mut NativeSqliteConnection) -> Vec<String> {
     ids
 }
 
-fn owes_read(db: &mut NativeSqliteConnection) -> bool {
+pub(super) fn owes_read(db: &mut NativeSqliteConnection) -> bool {
     find_container_metadata_revalidation(db, NAME)
         .unwrap()
         .is_some()
@@ -237,9 +237,18 @@ fn an_older_copy_of_the_name_does_not_stand_in_for_the_owed_read() {
         let copy = json!({
             "documentManifest": {}, "authorizingContainerPaths": [{ "path": [{ "state": head }] }],
         });
-        accept_held_name(&mut db, Some(copy), "folder", NAME, NOW)
-            .unwrap()
-            .is_some()
+        accept_held_name(
+            &mut db,
+            Some(copy),
+            "folder",
+            NAME,
+            "",
+            &StringMap::new(),
+            NOW,
+        )
+        .unwrap()
+        .0
+        .is_some()
     };
     assert!(!is_enough("root"));
     assert!(is_enough("elsewhere"));

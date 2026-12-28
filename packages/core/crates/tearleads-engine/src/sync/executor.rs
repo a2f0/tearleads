@@ -29,7 +29,7 @@ use super::executor_chains::{TrustedUserChainHistory, register_chain_snapshot_si
 pub use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::executor_doc_pull::resolve_document_peer_id_with_seed;
 pub use super::executor_types::{
-    CreatedDocumentResult, SyncExecutorStats, VerifiedContainerProjection,
+    CreatedDocumentResult, SignedAccessSideEffects, SyncExecutorStats, VerifiedContainerProjection,
 };
 use super::mutations::author::{
     ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
@@ -72,6 +72,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) asked_people: AskedPeople,
     pub(super) hinted_user_key_epochs: StringMap<u32>,
     pub(super) loro_lifetime: super::document_loro_isolation::LoroLifetimeState,
+    pub(super) signed_access_side_effects: SignedAccessSideEffects,
     stats: SyncExecutorStats,
 }
 
@@ -143,6 +144,7 @@ impl DefaultSyncLaneExecutor {
             asked_people: AskedPeople::default(),
             hinted_user_key_epochs: StringMap::new(),
             loro_lifetime: super::document_loro_isolation::LoroLifetimeState::default(),
+            signed_access_side_effects: SignedAccessSideEffects::default(),
             stats: SyncExecutorStats::default(),
         }
     }

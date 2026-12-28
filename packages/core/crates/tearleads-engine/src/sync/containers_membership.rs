@@ -11,7 +11,7 @@ use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone, get_unsynced_container_move_source,
     has_unsynced_container_structural_intent,
 };
-use tearleads_client::repos::listed_places::find_listed_place;
+use tearleads_client::repos::listed_places::{find_listed_place, is_listed_access_known};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
 
@@ -99,7 +99,8 @@ pub fn needs_full_root_fallback_for_ids_item<S: StoragePort + ?Sized>(
             || held.metadata_document_id.is_none()
             || held.organization_id != item.organization_id
             || parent_mismatch
-            || !is_listed_role_known(storage, &held, item.system_slot.as_deref())?);
+            || !is_listed_role_known(storage, &held, item.system_slot.as_deref())?
+            || !is_listed_access_known(storage, &held.id, &item.effective_access_level)?);
     }
     let suppress_fallback = get_container_tombstone(storage, &item.id)?.is_some_and(|t| {
         !t.cleared

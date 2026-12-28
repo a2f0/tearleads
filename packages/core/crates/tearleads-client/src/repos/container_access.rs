@@ -24,16 +24,18 @@ use crate::ports::{SqlValue, StoragePort};
 
 pub(crate) use super::container_access_docs::list_document_ids_linked_to_containers;
 pub use super::container_access_docs::{
-    CONTAINER_METADATA_APP_KIND, access_level_rank, normalize_effective_access_level,
-    recompute_documents_effective_access_for_server_ids,
+    CONTAINER_METADATA_APP_KIND, access_level_rank, confirm_container_signed_access,
+    normalize_effective_access_level, recompute_documents_effective_access_for_server_ids,
 };
 use super::container_access_docs::{
-    finalize_access_change_side_effects, is_roster_profiles_container, level_from_rank,
+    apply_propagated_access_updates, build_index, child_propagated_level,
+    finalize_access_change_side_effects, find_index, level_from_rank,
+    record_roster_admin_promotion,
 };
 use super::containers::{
     ContainerRecord, list_all_containers, list_unsynced_container_move_sources,
 };
-use super::listed_places::list_listed_places;
+use super::listed_places::{SignedAccessInfo, list_listed_places, list_signed_access_info};
 use super::{RepoError, run_in_savepoint};
 
 /// Defensive cycle/depth cap aligned with `MAX_CONTAINER_PATH_DEPTH` in `tearleads-engine`.
@@ -65,29 +67,13 @@ impl RootAccessReconcileOutcome {
     }
 }
 
-fn build_index(containers: &[ContainerRecord]) -> Vec<(&str, usize)> {
-    let mut index: Vec<(&str, usize)> = containers
-        .iter()
-        .enumerate()
-        .map(|(i, c)| (c.id.as_str(), i))
-        .collect();
-    tearleads_core::canonical::sort_stable_by(&mut index, |a, b| a.0.cmp(b.0));
-    index
-}
-
-fn find_index(index: &[(&str, usize)], id: &str) -> Option<usize> {
-    index
-        .binary_search_by(|(k, _)| (*k).cmp(id))
-        .ok()
-        .and_then(|pos| index.get(pos).map(|&(_, idx)| idx))
-}
-
 struct DeriveContext<'a> {
     containers: &'a [ContainerRecord],
     index: &'a [(&'a str, usize)],
     observed: &'a StringMap<String>,
     paused_org_ids: &'a StringSet,
     server_places: &'a StringMap<Option<String>>,
+    signed_access: &'a StringMap<SignedAccessInfo>,
 }
 
 /// Where the server has the folders that are shown somewhere else here: the user is moving
@@ -123,6 +109,12 @@ fn resolve_derived_level(
     let Some(ctr) = ctx.containers.get(idx) else {
         return "read";
     };
+    if let Some(signed_info) = ctx.signed_access.get(ctr.id.as_str()) {
+        if let Some(slot) = memo.get_mut(idx) {
+            *slot = Some(signed_info.effective);
+        }
+        return signed_info.effective;
+    }
     let stored = normalize_effective_access_level(&ctr.effective_access_level);
     if depth >= MAX_CONTAINER_PATH_DEPTH || visiting.get(idx).copied().unwrap_or(true) {
         return stored;
@@ -186,6 +178,7 @@ pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
             return Ok(RootAccessReconcileOutcome::default());
         }
         let server_places = list_server_places(tx)?;
+        let signed_access = list_signed_access_info(tx)?;
         let index = build_index(&containers);
         let ctx = DeriveContext {
             containers: &containers,
@@ -193,6 +186,7 @@ pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
             observed: observed_access_by_id,
             paused_org_ids,
             server_places: &server_places,
+            signed_access: &signed_access,
         };
         let mut memo = vec![None; containers.len()];
         let mut visiting = vec![false; containers.len()];
@@ -264,22 +258,8 @@ pub fn reconcile_root_membership_and_effective_access<S: StoragePort + ?Sized>(
 struct PropagationWork<'a> {
     updated_levels: Vec<(&'a str, &'static str)>,
     descendant_updates: Vec<Vec<SqlValue>>,
+    signed_updates: Vec<Vec<SqlValue>>,
     outcome: RootAccessReconcileOutcome,
-}
-
-fn record_roster_admin_promotion(
-    ctr: &ContainerRecord,
-    prev_level: &str,
-    new_level: &str,
-    promoted: &mut Vec<String>,
-) {
-    if normalize_effective_access_level(prev_level) != "admin"
-        && new_level == "admin"
-        && is_roster_profiles_container(&ctr.organization_id, ctr.system_slot.as_deref())
-        && !promoted.contains(&ctr.id)
-    {
-        promoted.push(ctr.id.clone());
-    }
 }
 
 fn build_children_by_parent(
@@ -299,36 +279,27 @@ fn build_children_by_parent(
     children_by_parent
 }
 
-fn child_propagated_level(
-    child: &ContainerRecord,
-    old_level: &'static str,
-    parent_level: &'static str,
-) -> &'static str {
-    if child.root_lane_member && access_level_rank(old_level) >= access_level_rank(parent_level) {
-        old_level
-    } else {
-        parent_level
-    }
+struct PropagationContext<'a> {
+    paused_org_ids: &'a StringSet,
+    server_places: &'a StringMap<Option<String>>,
+    listed_places: &'a StringMap<Option<String>>,
+    signed_access: &'a StringMap<SignedAccessInfo>,
+    verified_ancestors: bool,
+    now_iso: &'a str,
 }
 
-fn collect_descendant_access_updates<'a>(
-    containers: &'a [ContainerRecord],
+fn seed_propagation_roots(
+    containers: &[ContainerRecord],
+    index: &[(&str, usize)],
     changed_containers: &[(&str, &str)],
     paused_org_ids: &StringSet,
-    server_places: &StringMap<Option<String>>,
-    now_iso: &str,
-) -> PropagationWork<'a> {
-    let index = build_index(containers);
-    let children_by_parent = build_children_by_parent(containers, &index, server_places);
-
-    let mut changed_level_by_idx: Vec<Option<&'static str>> = vec![None; containers.len()];
-    let mut visited = vec![false; containers.len()];
-    let mut descendant_updates: Vec<Vec<SqlValue>> = Vec::new();
-    let mut outcome = RootAccessReconcileOutcome::default();
-    let mut stack: Vec<(usize, &'static str, usize)> = Vec::new();
-
+    changed_level_by_idx: &mut [Option<&'static str>],
+    visited: &mut [bool],
+    outcome: &mut RootAccessReconcileOutcome,
+) -> Vec<(usize, &'static str, usize)> {
+    let mut stack = Vec::new();
     for &(cid, prev_level) in changed_containers {
-        let Some(idx) = find_index(&index, cid) else {
+        let Some(idx) = find_index(index, cid) else {
             continue;
         };
         let Some(ctr) = containers.get(idx) else {
@@ -352,18 +323,40 @@ fn collect_descendant_access_updates<'a>(
         }
         stack.push((idx, new_level, 0));
     }
+    stack
+}
+
+fn collect_descendant_access_updates<'a>(
+    containers: &'a [ContainerRecord],
+    changed_containers: &[(&str, &str)],
+    ctx: &PropagationContext<'_>,
+) -> PropagationWork<'a> {
+    let index = build_index(containers);
+    let children_by_parent = build_children_by_parent(containers, &index, ctx.server_places);
+
+    let mut changed_level_by_idx: Vec<Option<&'static str>> = vec![None; containers.len()];
+    let mut visited = vec![false; containers.len()];
+    let mut descendant_updates: Vec<Vec<SqlValue>> = Vec::new();
+    let mut signed_updates: Vec<Vec<SqlValue>> = Vec::new();
+    let mut outcome = RootAccessReconcileOutcome::default();
+    let mut stack = seed_propagation_roots(
+        containers,
+        &index,
+        changed_containers,
+        ctx.paused_org_ids,
+        &mut changed_level_by_idx,
+        &mut visited,
+        &mut outcome,
+    );
 
     while let Some((parent_idx, parent_level, depth)) = stack.pop() {
         if depth >= MAX_CONTAINER_PATH_DEPTH {
             continue;
         }
-        let Some(parent_org) = containers
-            .get(parent_idx)
-            .map(|c| c.organization_id.as_str())
-        else {
-            continue;
-        };
-        let Some(children) = children_by_parent.get(parent_idx) else {
+        let (Some(parent_ctr), Some(children)) = (
+            containers.get(parent_idx),
+            children_by_parent.get(parent_idx),
+        ) else {
             continue;
         };
         for &child_idx in children {
@@ -374,20 +367,39 @@ fn collect_descendant_access_updates<'a>(
                 continue;
             };
             if child.server_created_at.is_none()
-                || child.organization_id != parent_org
-                || paused_org_ids.contains(&child.organization_id)
+                || child.organization_id != parent_ctr.organization_id
+                || ctx.paused_org_ids.contains(&child.organization_id)
             {
                 continue;
             }
             let old_level = normalize_effective_access_level(&child.effective_access_level);
-            let child_new = child_propagated_level(child, old_level, parent_level);
+            let child_new = child_propagated_level(
+                child,
+                &parent_ctr.id,
+                old_level,
+                parent_level,
+                ctx.signed_access,
+                ctx.listed_places,
+                ctx.verified_ancestors,
+            );
             if let Some(slot) = visited.get_mut(child_idx) {
                 *slot = true;
+            }
+            if ctx.verified_ancestors
+                && ctx
+                    .signed_access
+                    .get(child.id.as_str())
+                    .is_some_and(|info| info.effective != child_new)
+            {
+                signed_updates.push(vec![
+                    SqlValue::Text(child.id.clone()),
+                    SqlValue::Text(child_new.to_owned()),
+                ]);
             }
             if child_new != child.effective_access_level {
                 descendant_updates.push(vec![
                     SqlValue::Text(child_new.to_owned()),
-                    SqlValue::Text(now_iso.to_owned()),
+                    SqlValue::Text(ctx.now_iso.to_owned()),
                     SqlValue::Text(child.id.clone()),
                 ]);
                 outcome.updated_container_ids.push(child.id.clone());
@@ -413,8 +425,46 @@ fn collect_descendant_access_updates<'a>(
     PropagationWork {
         updated_levels,
         descendant_updates,
+        signed_updates,
         outcome,
     }
+}
+
+pub(super) fn propagate_access_change_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    changed_containers: &[(&str, &str)],
+    paused_org_ids: &StringSet,
+    verified_ancestors: bool,
+    revalidation_revision: &str,
+    now_iso: &str,
+) -> Result<RootAccessReconcileOutcome, RepoError> {
+    if changed_containers.is_empty() {
+        return Ok(RootAccessReconcileOutcome::default());
+    }
+    let containers = list_all_containers(tx)?;
+    let listed_places = list_listed_places(tx)?;
+    let mut server_places = StringMap::from_iter(list_unsynced_container_move_sources(tx)?);
+    server_places.extend(listed_places.clone());
+    let signed_access = list_signed_access_info(tx)?;
+    let ctx = PropagationContext {
+        paused_org_ids,
+        server_places: &server_places,
+        listed_places: &listed_places,
+        signed_access: &signed_access,
+        verified_ancestors,
+        now_iso,
+    };
+    let mut work = collect_descendant_access_updates(&containers, changed_containers, &ctx);
+    apply_propagated_access_updates(tx, &work.descendant_updates, &work.signed_updates)?;
+    finalize_access_change_side_effects(
+        tx,
+        &work.updated_levels,
+        &work.outcome.roster_profile_admin_promoted_ids,
+        revalidation_revision,
+        now_iso,
+        &mut work.outcome.updated_document_count,
+    )?;
+    Ok(work.outcome)
 }
 
 /// Incrementally propagates container effective-access (or parent-link) changes
@@ -435,31 +485,13 @@ pub fn propagate_container_effective_access_change<S: StoragePort + ?Sized>(
         return Ok(RootAccessReconcileOutcome::default());
     }
     run_in_savepoint(storage, "propagate_container_access", |tx| {
-        let containers = list_all_containers(tx)?;
-        let server_places = list_server_places(tx)?;
-        let mut work = collect_descendant_access_updates(
-            &containers,
+        propagate_access_change_in_tx(
+            tx,
             changed_containers,
             paused_org_ids,
-            &server_places,
-            now_iso,
-        );
-        if !work.descendant_updates.is_empty() {
-            let _ = tx.exec_many(
-                r#"UPDATE "containers"
-                   SET effective_access_level = ?1, local_updated_at = ?2
-                   WHERE id = ?3"#,
-                &work.descendant_updates,
-            )?;
-        }
-        finalize_access_change_side_effects(
-            tx,
-            &work.updated_levels,
-            &work.outcome.roster_profile_admin_promoted_ids,
+            false,
             revalidation_revision,
             now_iso,
-            &mut work.outcome.updated_document_count,
-        )?;
-        Ok(work.outcome)
+        )
     })
 }

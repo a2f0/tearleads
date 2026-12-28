@@ -12,7 +12,9 @@ use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use super::containers::container_roles::confirm_signed_container;
+use super::containers::container_roles::{
+    confirm_signed_container, confirm_signed_projection_access,
+};
 pub use super::document_link_set::submit::record_link_set_rewind_for_document;
 use super::document_stale_heal_support::req_field;
 use super::mutations::projection_signers::Signatures;
@@ -244,8 +246,15 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
         signer_public_keys,
         group_policies,
         now_iso,
-    )
-    .map(drop)
+    )?;
+    let _ = confirm_signed_projection_access(
+        storage,
+        projection,
+        &author.signer_user_id,
+        group_policies,
+        now_iso,
+    )?;
+    Ok(())
 }
 
 /// Whether a verified projection is still no older than what this device has

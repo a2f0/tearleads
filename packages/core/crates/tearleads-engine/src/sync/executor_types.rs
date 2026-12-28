@@ -97,3 +97,48 @@ impl fmt::Debug for CreatedDocumentResult {
             .finish_non_exhaustive()
     }
 }
+
+/// Side effects recorded when verified signed container paths change local
+/// container/document `effective_access_level` or wake parked refused folder moves.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignedAccessSideEffects {
+    /// Whether any container, document, or roster promotion state changed.
+    pub access_changed: bool,
+    /// Whether at least one parked refused folder move was woken.
+    pub woken_folder_moves: bool,
+    /// `Roster Profiles` container IDs promoted from non-`"admin"` to `"admin"`.
+    pub roster_profile_admin_promoted_ids: Vec<String>,
+}
+
+impl SignedAccessSideEffects {
+    /// Returns `true` when no followups are pending.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        !self.access_changed
+            && !self.woken_folder_moves
+            && self.roster_profile_admin_promoted_ids.is_empty()
+    }
+
+    /// Merges `other` into `self`.
+    pub(super) fn merge(&mut self, other: Self) {
+        self.access_changed |= other.access_changed;
+        self.woken_folder_moves |= other.woken_folder_moves;
+        for cid in other.roster_profile_admin_promoted_ids {
+            if !self.roster_profile_admin_promoted_ids.contains(&cid) {
+                self.roster_profile_admin_promoted_ids.push(cid);
+            }
+        }
+    }
+}
+
+impl super::executor::DefaultSyncLaneExecutor {
+    /// Drains pending signed-access side effects produced since the last call.
+    #[must_use]
+    pub fn take_signed_access_side_effects(&mut self) -> SignedAccessSideEffects {
+        std::mem::take(&mut self.signed_access_side_effects)
+    }
+
+    pub(super) fn record_signed_access_side_effects(&mut self, effects: SignedAccessSideEffects) {
+        self.signed_access_side_effects.merge(effects);
+    }
+}

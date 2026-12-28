@@ -12,37 +12,49 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::container_access::confirm_container_signed_access;
 use tearleads_client::repos::container_roles::{
     SignedContainerIdentity, confirm_container_identity, find_container_role_claim,
     is_container_identity_proven, save_container_role_claim,
 };
 use tearleads_client::repos::containers::ContainerRecord;
-use tearleads_client::repos::listed_places::{compare_listed_place, find_listed_place};
+use tearleads_client::repos::listed_places::{
+    SignedDirectAccess, compare_listed_access, compare_listed_place, find_listed_access,
+    find_listed_place,
+};
+use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_client::repos::refuted_container_roles::is_slot_seeking_signed_owner;
 use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::StringMap;
 
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync::SyncError;
+use crate::sync::container_path_access::container_path_effective_levels;
 use crate::sync::containers_wire::ContainerSummaryWire;
+use crate::sync::executor_types::SignedAccessSideEffects;
+use crate::sync::mutations::author::GroupPrincipalPolicyRef;
+use crate::sync::refused_moves;
 use crate::sync::refuted_roles::withdraw_work_for_lost_role;
 use crate::sync::signed_places::encode_readers_json;
 use crate::sync::step_projection::ProjectionTarget;
 
 /// A listed folder as far as this device may believe it.
 pub(in crate::sync) struct ListedContainer<'a> {
-    /// The listing, with the place, role and name document that the device holds.
+    /// The listing, with the place, role, access level and name document that the device holds.
     pub(in crate::sync) item: Cow<'a, ContainerSummaryWire>,
     /// The listing gives the folder a role that no signed head confirms yet.
     is_role_unproven: bool,
     /// The newest signed head that was read here names another parent than the listing.
     pub(in crate::sync) is_elsewhere: bool,
+    /// The newest verified signed path grants another access level than the listing.
+    pub(in crate::sync) is_access_unproven: bool,
 }
 
 impl ListedContainer<'_> {
     /// Whether only a signed head can tell if the listing is right.
     pub(in crate::sync) fn is_unproven(&self) -> bool {
-        self.is_role_unproven || self.is_elsewhere
+        self.is_role_unproven || self.is_elsewhere || self.is_access_unproven
     }
 }
 
@@ -63,10 +75,16 @@ pub(in crate::sync) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
     if let Some(parent_id) = signed {
         item.to_mut().parent_id = parent_id;
     }
+    let signed_access = compare_listed_access(tx, &listed.id, &item.effective_access_level)?;
+    let is_access_unproven = signed_access.is_some();
+    if let Some(level) = signed_access {
+        level.clone_into(&mut item.to_mut().effective_access_level);
+    }
     Ok(ListedContainer {
         item,
         is_role_unproven,
         is_elsewhere,
+        is_access_unproven,
     })
 }
 
@@ -165,6 +183,23 @@ pub(in crate::sync) fn is_listed_role_known<S: StoragePort + ?Sized>(
         || find_container_role_claim(storage, &held.id)?.as_deref() == listed_slot)
 }
 
+/// The signed container path of `container_id` in a verified document projection,
+/// if its leaf names `document_id` as the folder's name.
+fn signed_path_naming<'a>(
+    projection: &'a Value,
+    container_id: &str,
+    document_id: &str,
+) -> Option<(&'a [Value], &'a Value)> {
+    let paths = projection.get("authorizingContainerPaths")?.as_array()?;
+    paths.iter().find_map(|entry| {
+        let path = entry.get("path")?.as_array()?;
+        let state = path.last()?.get("state")?;
+        let is = |field: &str, id: &str| state.get(field).and_then(Value::as_str) == Some(id);
+        (is("containerId", container_id) && is("metadataDocumentId", document_id))
+            .then_some((path.as_slice(), state))
+    })
+}
+
 /// The signed head of `container_id` in a verified document projection, if that
 /// head names `document_id` as the folder's name.
 fn signed_head_naming<'a>(
@@ -172,12 +207,7 @@ fn signed_head_naming<'a>(
     container_id: &str,
     document_id: &str,
 ) -> Option<&'a Value> {
-    let paths = projection.get("authorizingContainerPaths")?.as_array()?;
-    paths.iter().find_map(|entry| {
-        let state = entry.get("path")?.as_array()?.last()?.get("state")?;
-        let is = |field: &str, id: &str| state.get(field).and_then(Value::as_str) == Some(id);
-        (is("containerId", container_id) && is("metadataDocumentId", document_id)).then_some(state)
-    })
+    signed_path_naming(projection, container_id, document_id).map(|(_, state)| state)
 }
 
 /// Whether a verified projection holds the name of `container_id`. A listing can
@@ -282,23 +312,118 @@ impl ProjectionTarget {
 
 /// Keeps a projection that was read earlier only if it holds the name of
 /// `container_id`. Its signed head then also settles what a listing claimed. A copy
-/// that does not confirm the listed place can be older than the listing.
+/// that does not confirm the listed place or access level can be older than the listing.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     storage: &mut S,
     held: Option<Value>,
     container_id: &str,
     document_id: &str,
+    caller_user_id: &str,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
-) -> Result<Option<Value>, RepoError> {
+) -> Result<(Option<Value>, SignedAccessSideEffects), SyncError> {
     let Some(projection) = held else {
-        return Ok(None);
+        return Ok((None, SignedAccessSideEffects::default()));
     };
-    let Some(state) = signed_head_naming(&projection, container_id, document_id) else {
-        return Ok(None);
+    let Some((path, state)) = signed_path_naming(&projection, container_id, document_id) else {
+        return Ok((None, SignedAccessSideEffects::default()));
     };
     confirm_signed_container(storage, state, now_iso)?;
-    let is_outdated = find_listed_place(storage, container_id)?.is_some();
-    Ok((!is_outdated).then_some(projection))
+    let side_effects = if !caller_user_id.is_empty()
+        && path
+            .iter()
+            .all(|bundle| bundle.get("manifestHash").and_then(Value::as_str).is_some())
+    {
+        confirm_signed_container_path_access(
+            storage,
+            path,
+            caller_user_id,
+            group_policies,
+            now_iso,
+        )?
+    } else {
+        SignedAccessSideEffects::default()
+    };
+    let is_outdated = find_listed_place(storage, container_id)?.is_some()
+        || find_listed_access(storage, container_id)?.is_some();
+    Ok(((!is_outdated).then_some(projection), side_effects))
+}
+
+/// Computes and persists the caller's verified `effective_access_level` along
+/// every accessible node of a verified signed container `path`, waking any
+/// parked refused folder moves whose verified access was restored.
+pub(in crate::sync) fn confirm_signed_container_path_access<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    path: &[Value],
+    caller_user_id: &str,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    now_iso: &str,
+) -> Result<SignedAccessSideEffects, SyncError> {
+    let levels = container_path_effective_levels(path, caller_user_id, group_policies)?;
+    if levels.is_empty() {
+        return Ok(SignedAccessSideEffects::default());
+    }
+    let refs: Vec<(&str, &str, SignedDirectAccess)> = levels
+        .iter()
+        .map(|entry| (entry.container_id.as_str(), entry.effective, entry.direct))
+        .collect();
+    let effects = run_in_savepoint(storage, "confirm_signed_path_access", |tx| {
+        let paused_org_ids = read_org_sync_pause_state(tx)?.paused;
+        let waiting = refused_moves::list_moves_without_access(tx, &paused_org_ids)?;
+        let access =
+            confirm_container_signed_access(tx, &refs, &paused_org_ids, "signed-access", now_iso)?;
+        let woken_folder_moves = !access.updated_container_ids.is_empty()
+            && refused_moves::wake_for_restored_access(tx, &waiting, &paused_org_ids, now_iso)?;
+        Ok(SignedAccessSideEffects {
+            access_changed: access.any_changed(),
+            woken_folder_moves,
+            roster_profile_admin_promoted_ids: access.roster_profile_admin_promoted_ids,
+        })
+    })?;
+    Ok(effects)
+}
+
+/// Persists verified caller access levels for all readable signed container
+/// paths in a verified container or document writer projection.
+pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+    caller_user_id: &str,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    now_iso: &str,
+) -> Result<SignedAccessSideEffects, SyncError> {
+    let mut effects = SignedAccessSideEffects::default();
+    if caller_user_id.is_empty() {
+        return Ok(effects);
+    }
+    if projection.get("documentManifest").is_some() {
+        if let Some(paths) = projection
+            .get("authorizingContainerPaths")
+            .and_then(Value::as_array)
+        {
+            for entry in paths {
+                if let Some(path) = entry.get("path").and_then(Value::as_array) {
+                    effects.merge(confirm_signed_container_path_access(
+                        storage,
+                        path,
+                        caller_user_id,
+                        group_policies,
+                        now_iso,
+                    )?);
+                }
+            }
+        }
+    } else if let Some(path) = projection.get("path").and_then(Value::as_array) {
+        effects.merge(confirm_signed_container_path_access(
+            storage,
+            path,
+            caller_user_id,
+            group_policies,
+            now_iso,
+        )?);
+    }
+    Ok(effects)
 }
 
 /// Takes a folder's place, role and name document from the state of a verified bundle.

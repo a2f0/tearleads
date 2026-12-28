@@ -126,5 +126,7 @@ fn folders_with_a_stored_role_come_first() {
     assert_eq!(ids.unwrap(), ["folder", "a"]);
 }
 
+#[path = "container_role_listed_access_tests.rs"]
+mod container_role_listed_access_tests;
 #[path = "container_role_listed_place_tests.rs"]
 mod container_role_listed_place_tests;
