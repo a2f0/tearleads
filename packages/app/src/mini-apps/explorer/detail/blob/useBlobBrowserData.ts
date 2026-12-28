@@ -74,9 +74,11 @@ export function useBlobBrowserData(params: {
   // Once left it is read again, for the list may no longer keep it current.
   useEffect(
     () =>
-      isBlobListRoute({ blobId, storageKey })
-        ? undefined
-        : () => setVisitedBlob(null),
+      setVisitedBlob((visited) =>
+        visited && matchesRoute(visited, { blobId, storageKey })
+          ? visited
+          : null,
+      ),
     [blobId, storageKey],
   );
   const openedBlob =

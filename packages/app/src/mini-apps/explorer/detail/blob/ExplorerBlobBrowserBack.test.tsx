@@ -287,3 +287,15 @@ test("Forward reads a blob again that another search left out", async () => {
   expect(await view.findByText("image/png")).toBeTruthy();
   expect(view.queryByText("text/plain")).toBeNull();
 });
+
+test("a blob opened from a link's search is not read again", async () => {
+  const { open, searches, view } = renderBlobBrowser({
+    rows: [FRONT, BACK],
+    route: { blobId: "blob", storageKey: null },
+  });
+  await view.findByRole("button", { name: "blob-2" });
+  searches.length = 0;
+  await open("blob-2");
+  expect(view.getByText("Blob Metadata")).toBeTruthy();
+  expect(searches).not.toContain("blob-2");
+});
