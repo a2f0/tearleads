@@ -291,7 +291,7 @@ export async function queryCandidateProvenanceDocuments(input: {
   const arms: SQL[] = [];
   if (liveBlobIds.length > 0) {
     arms.push(sql`
-      select detached_ab.blob_id as "blobId", detached_ab.document_id as "documentId"
+      select distinct detached_ab.blob_id as "blobId", detached_ab.document_id as "documentId"
       ${accessibleSourceRowsSql(input.scope, {
         documentId: sql`detached_ab.document_id`,
         from: sql`from ${attachmentBindings} detached_ab`,
@@ -301,7 +301,7 @@ export async function queryCandidateProvenanceDocuments(input: {
   }
   if (prunedBlobIds.length > 0) {
     arms.push(sql`
-      select prov.blob_id as "blobId", prov.document_id as "documentId"
+      select distinct prov.blob_id as "blobId", prov.document_id as "documentId"
       ${accessibleSourceRowsSql(input.scope, {
         documentId: sql`prov.document_id`,
         from: sql`from ${blobDeletionDocumentProvenance} prov`,

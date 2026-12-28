@@ -75,9 +75,10 @@ test.skipIf(!serverUrl)(
         expect(migration.exitCode).toBe(0);
       }
       const tables = await tableNames(databaseUrl.href);
-      expect(tables).toHaveLength(60);
+      expect(tables).toHaveLength(61);
       expect(tables).toEqual(
         expect.arrayContaining([
+          "blob_deletion_document_provenance",
           "carried_rekey_stage_entries",
           "carried_rekey_stages",
           "principal_directory_bindings",
