@@ -21,6 +21,8 @@ use tearleads_engine::sync::hex_lower;
 mod cases;
 #[path = "tests_seed_sync_server.rs"]
 pub(crate) mod mock_server;
+#[path = "tests_seed_sync_409.rs"]
+mod reconcile_409;
 #[path = "tests_seed_sync_wakes.rs"]
 mod wakes;
 

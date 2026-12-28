@@ -40,6 +40,7 @@ pub(crate) struct StoredDoc {
     pub(crate) updates: Vec<Value>,
 }
 
+#[derive(Default)]
 pub(crate) struct SeedSyncServer {
     pub(crate) containers: BTreeMap<String, StoredContainer>,
     pub(crate) docs: BTreeMap<String, StoredDoc>,
@@ -52,24 +53,15 @@ pub(crate) struct SeedSyncServer {
     pub(crate) bound_attachments: Vec<(String, String)>,
     pub(crate) events_order: Vec<String>,
     pub(crate) purge_probes: Vec<String>,
+    pub(crate) fail_next_doc_sync_push: BTreeMap<String, u16>,
     pub(crate) next_stage_id: u64,
 }
 
 impl SeedSyncServer {
     pub(crate) fn new() -> Self {
         Self {
-            containers: BTreeMap::new(),
-            docs: BTreeMap::new(),
-            synced_docs: Vec::new(),
-            accepted_sync_updates: Vec::new(),
-            created_containers: Vec::new(),
-            created_docs: Vec::new(),
-            doc_create_conflicts: Vec::new(),
-            linked_docs: Vec::new(),
-            bound_attachments: Vec::new(),
-            events_order: Vec::new(),
-            purge_probes: Vec::new(),
             next_stage_id: 1,
+            ..Self::default()
         }
     }
 
@@ -162,12 +154,25 @@ impl SeedSyncServer {
         if method == "POST" && path == "/documents/writer-projections/query" {
             return (200, vec![], self.query_doc_projections(body));
         }
+        if method == "POST" && path == "/documents/pulls/query" {
+            return (200, vec![], self.handle_doc_pulls_batch(body));
+        }
         if method == "POST" && path.starts_with("/documents/") && path.ends_with("/sync") {
             let doc_id = path
                 .strip_prefix("/documents/")
                 .unwrap()
                 .strip_suffix("/sync")
                 .unwrap();
+            let has_outgoing = body["outgoingUpdates"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty());
+            if has_outgoing && let Some(status) = self.fail_next_doc_sync_push.remove(doc_id) {
+                return (
+                    status,
+                    vec![],
+                    json!({ "error": "injected_transient_push_failure" }),
+                );
+            }
             return (200, vec![], self.handle_doc_sync(doc_id, body));
         }
         if method == "POST" && path.starts_with("/documents/") && path.ends_with("/link") {

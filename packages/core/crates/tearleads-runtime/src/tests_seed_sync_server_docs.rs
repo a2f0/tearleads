@@ -254,6 +254,20 @@ impl SeedSyncServer {
         })
     }
 
+    pub(super) fn handle_doc_pulls_batch(&mut self, body: &Value) -> Value {
+        let results: Vec<Value> = body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let doc_id = item["documentId"].as_str().unwrap();
+                let sync = self.handle_doc_sync(doc_id, item);
+                json!({ "documentId": doc_id, "sync": sync })
+            })
+            .collect();
+        json!({ "results": results })
+    }
+
     pub(super) fn handle_doc_sync(&mut self, doc_id: &str, body: &Value) -> Value {
         self.synced_docs.push(doc_id.to_owned());
         let outgoing = body["outgoingUpdates"]

@@ -120,12 +120,17 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
         let old_vv = doc.oplog_vv();
         let next_doc = LoroDoc::new();
         merge_storage_history_into_doc(storage, &next_doc, app_kind, local_id)?;
-        let rebased_peer = next_doc
-            .oplog_vv()
-            .keys()
-            .copied()
-            .find(|p| *p != peer_id && !old_vv.contains_key(p))
-            .unwrap_or(peer_id);
+        let committed_vv = decode_version_vector(fresh.committed_version.as_deref())?;
+        let rebased_peer = if fresh.peer_salt.as_deref() == prev_peer_salt {
+            peer_id
+        } else {
+            next_doc
+                .oplog_vv()
+                .keys()
+                .copied()
+                .find(|p| *p != peer_id && !old_vv.contains_key(p) && !committed_vv.contains_key(p))
+                .unwrap_or(peer_id)
+        };
         next_doc
             .set_peer_id(rebased_peer)
             .map_err(|err| EditingError::Crdt(err.into()))?;

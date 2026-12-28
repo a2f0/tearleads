@@ -316,49 +316,74 @@ pub(super) struct PeerRecoveryCommit<'a> {
     pub(super) now_iso: &'a str,
 }
 
+pub(super) fn apply_peer_recovery_in_tx<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    doc_row: &mut tearleads_client::repos::documents::DocumentRecord,
+    input: &PeerRecoveryCommit<'_>,
+) -> Result<bool, RepoError> {
+    let ok = save_history_checkpoint_cas(
+        tx,
+        &DocumentHistoryCheckpoint {
+            app_kind: input.app_kind.to_owned(),
+            local_id: input.local_id.to_owned(),
+            snapshot: encode_base64(input.snap),
+            end_version_vector: input.end_vv.to_owned(),
+            revision: input.new_rev.to_owned(),
+            updated_at: input.now_iso.to_owned(),
+        },
+        input.expected_prev_rev,
+    )?;
+    if !ok {
+        return Ok(false);
+    }
+    // First, so that the change keeps the place where it was written.
+    if !input.update_bytes.is_empty() {
+        append_outbox_row(
+            tx,
+            input.app_kind,
+            input.local_id,
+            input.outbox_uid,
+            input.update_bytes,
+            input.now_iso,
+        )?;
+    }
+    delete_history_updates_by_id(tx, input.app_kind, input.local_id, input.consumed_row_ids)?;
+    if let Some(salt) = input.new_salt {
+        doc_row.peer_salt = Some(salt.to_owned());
+    }
+    doc_row.committed_version = Some(input.committed_version.to_owned());
+    input.end_vv.clone_into(&mut doc_row.snapshot_end_version);
+    input.now_iso.clone_into(&mut doc_row.updated_at);
+    let _ = upsert_document(tx, doc_row)?;
+    Ok(true)
+}
+
 pub(super) fn commit_peer_recovery_cas<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc_row: &mut tearleads_client::repos::documents::DocumentRecord,
     input: &PeerRecoveryCommit<'_>,
 ) -> Result<bool, SyncError> {
     let saved = run_in_savepoint(storage, "exec_peer_recovery", |tx| {
-        let ok = save_history_checkpoint_cas(
-            tx,
-            &DocumentHistoryCheckpoint {
-                app_kind: input.app_kind.to_owned(),
-                local_id: input.local_id.to_owned(),
-                snapshot: encode_base64(input.snap),
-                end_version_vector: input.end_vv.to_owned(),
-                revision: input.new_rev.to_owned(),
-                updated_at: input.now_iso.to_owned(),
-            },
-            input.expected_prev_rev,
-        )?;
-        if !ok {
-            return Ok(false);
-        }
-        // First, so that the change keeps the place where it was written.
-        if !input.update_bytes.is_empty() {
-            append_outbox_row(
-                tx,
-                input.app_kind,
-                input.local_id,
-                input.outbox_uid,
-                input.update_bytes,
-                input.now_iso,
-            )?;
-        }
-        delete_history_updates_by_id(tx, input.app_kind, input.local_id, input.consumed_row_ids)?;
-        if let Some(salt) = input.new_salt {
-            doc_row.peer_salt = Some(salt.to_owned());
-        }
-        doc_row.committed_version = Some(input.committed_version.to_owned());
-        input.end_vv.clone_into(&mut doc_row.snapshot_end_version);
-        input.now_iso.clone_into(&mut doc_row.updated_at);
-        let _ = upsert_document(tx, doc_row)?;
-        Ok(true)
+        apply_peer_recovery_in_tx(tx, doc_row, input)
     })?;
     Ok(saved)
+}
+
+pub(super) fn sample_fresh_peer_salt_for_step<P: super::step_http::StepPorts>(
+    deps: &mut super::step_http::StepRuntimeDeps<'_, P>,
+    doc: &LoroDoc,
+    old_peer: u64,
+    local_id: &str,
+) -> Result<(String, u64), SyncError> {
+    sample_fresh_peer_salt(
+        deps.rng,
+        doc,
+        deps.exec.runtime_peer_seed(),
+        deps.exec.peer_id(),
+        old_peer,
+        &deps.exec.author().signer_user_id,
+        local_id,
+    )
 }
 
 pub(super) fn sample_fresh_peer_salt<R: RngPort + ?Sized>(

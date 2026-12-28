@@ -452,7 +452,7 @@ impl DocumentSyncStepMachine {
                         self.replace_damaged_name(deps, &mut sub, *damage)
                     }
                     PullFinishAction::ReconcileAdoptedSeed { expected_seed_tag } => {
-                        self.finish_adopted_seed_reconcile(deps, &sub, &expected_seed_tag)
+                        self.finish_adopted_seed_reconcile(deps, &mut sub, &expected_seed_tag)
                     }
                 }
             }
