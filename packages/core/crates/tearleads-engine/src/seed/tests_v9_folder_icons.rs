@@ -112,7 +112,7 @@ fn local_seed_backfills_synced_v8_folder_icon_via_container_metadata_crdt() {
     record.pending_base_version = Some(meta_vv.clone());
     record.committed_version = Some(meta_vv);
     upsert_document(&mut h.db, &record).unwrap();
-    let _ = save_v9_doc_checkpoint(
+    save_v9_doc_checkpoint(
         &mut h.db,
         CONTAINER_METADATA_APP_KIND,
         &family_id,

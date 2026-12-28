@@ -124,7 +124,7 @@ fn seed_bootstrapped_you_contact(
     record.peer_salt = synced.then(|| "boot-salt".to_owned());
     record.committed_version = synced.then_some(vv);
     upsert_document(db, &record).unwrap();
-    let _ = save_v9_doc_checkpoint(
+    save_v9_doc_checkpoint(
         db,
         "documents",
         local_id,
@@ -248,7 +248,7 @@ fn seed_existing_personal_org_profile(db: &mut impl StoragePort) -> (loro::LoroD
     record.peer_salt = Some("org-salt".to_owned());
     record.committed_version = Some(vv.clone());
     upsert_document(db, &record).unwrap();
-    let _ = save_v9_doc_checkpoint(
+    save_v9_doc_checkpoint(
         db,
         "documents",
         org_local,

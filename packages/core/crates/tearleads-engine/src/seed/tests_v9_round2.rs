@@ -78,7 +78,7 @@ fn seed_customised_self_contact(
     record.pending_base_version = Some(vv.clone());
     record.committed_version = Some(vv);
     upsert_document(db, &record).unwrap();
-    let _ = save_v9_doc_checkpoint(
+    save_v9_doc_checkpoint(
         db,
         "documents",
         local_id,

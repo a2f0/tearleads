@@ -85,7 +85,7 @@ fn seed_downloaded_folder_meta(
         ),
     )
     .unwrap();
-    let _ = save_v9_doc_checkpoint(
+    save_v9_doc_checkpoint(
         db,
         CONTAINER_METADATA_APP_KIND,
         folder_id,
@@ -115,7 +115,7 @@ fn local_seed_merges_and_verifies_uuid_keyed_owner_self_contact() {
         &remote_doc_record("documents", &owner_doc_id, &owner_doc_id, vv),
     )
     .unwrap();
-    let _ = save_v9_doc_checkpoint(
+    save_v9_doc_checkpoint(
         &mut h.db,
         "documents",
         &owner_doc_id,
@@ -229,7 +229,7 @@ fn local_seed_renames_uuid_keyed_organization_profile_in_place() {
         &remote_doc_record("documents", &org_doc_id, &org_doc_id, vv),
     )
     .unwrap();
-    let _ = save_v9_doc_checkpoint(
+    save_v9_doc_checkpoint(
         &mut h.db,
         "documents",
         &org_doc_id,

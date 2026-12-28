@@ -3,7 +3,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use loro::LoroDoc;
-use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
@@ -19,7 +18,7 @@ use crate::editing::{
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
-use super::deterministic::{seed_digest_bytes, seed_digest_str, seed_system_container_id};
+use super::deterministic::seed_system_container_id;
 use super::runner::{SeedContinuityLocalInput, SeedContinuityLocalReport, seed_continuity_local};
 use super::spec::MemoryAssetSource;
 use super::verify::{VerifySeedLocalInput, VerifySeedReport, verify_seed_local};
@@ -119,33 +118,16 @@ pub(super) fn build_v10_memory_source(
     seed_json: String,
     assets: &[(&str, Vec<u8>)],
 ) -> MemoryAssetSource {
-    let expectations = r#"{"schemaVersion":10}"#.to_owned();
-    let mut files = vec![
-        json!({
-            "path": "tearleads/seed.json",
-            "bytes": seed_json.len(),
-            "sha256": seed_digest_str(&seed_json),
-        }),
-        json!({
-            "path": "tearleads/expectations.json",
-            "bytes": expectations.len(),
-            "sha256": seed_digest_str(&expectations),
-        }),
-    ];
     let mut src = MemoryAssetSource::new();
     src.insert("tearleads/seed.json", seed_json.into_bytes());
-    src.insert("tearleads/expectations.json", expectations.into_bytes());
+    src.insert(
+        "tearleads/expectations.json",
+        br#"{"schemaVersion":10}"#.to_vec(),
+    );
     for (name, bytes) in assets {
-        let path = format!("tearleads/{name}");
-        files.push(json!({
-            "path": path,
-            "bytes": bytes.len(),
-            "sha256": seed_digest_bytes(bytes),
-        }));
-        src.insert(&path, bytes.clone());
+        src.insert(format!("tearleads/{name}"), bytes.clone());
     }
-    let manifest = json!({ "files": files }).to_string();
-    src.insert("manifest.json", manifest.into_bytes());
+    src.build_and_insert_manifest();
     src
 }
 
@@ -209,7 +191,7 @@ pub(super) fn save_v9_doc_checkpoint(
     doc: &LoroDoc,
     revision: &str,
     updated_at: &str,
-) -> String {
+) {
     let snap = export_full_history_snapshot(doc).unwrap();
     let vv = encode_version_vector(doc);
     assert!(
@@ -219,7 +201,7 @@ pub(super) fn save_v9_doc_checkpoint(
                 app_kind: app_kind.to_owned(),
                 local_id: local_id.to_owned(),
                 snapshot: encode_base64(&snap),
-                end_version_vector: vv.clone(),
+                end_version_vector: vv,
                 revision: revision.to_owned(),
                 updated_at: updated_at.to_owned(),
             },
@@ -227,7 +209,6 @@ pub(super) fn save_v9_doc_checkpoint(
         )
         .unwrap()
     );
-    vv
 }
 
 pub(super) fn apply_v9_session_edit(
