@@ -50,7 +50,14 @@ test("rejects cross-user, cross-organization, rotated-key, forged and legacy cur
     organizationId: ORG_A,
     userId: USER_A,
   });
-  const tampered = `${sealed.slice(0, -1)}${sealed.endsWith("A") ? "B" : "A"}`;
+  const rawBytes = Buffer.from(sealed.slice(3), "base64url");
+  const tamperedTagBytes = Buffer.from(rawBytes);
+  tamperedTagBytes[12] = (tamperedTagBytes[12] ?? 0) ^ 0x01;
+  const tamperedTag = `m1/${tamperedTagBytes.toString("base64url")}`;
+  const tamperedCipherBytes = Buffer.from(rawBytes);
+  tamperedCipherBytes[rawBytes.length - 1] =
+    (tamperedCipherBytes[rawBytes.length - 1] ?? 0) ^ 0x01;
+  const tamperedCipher = `m1/${tamperedCipherBytes.toString("base64url")}`;
   const adminCursor = encodeCursor({
     afterId: BLOB_ID,
     scope: `organization:pending-blob-deletions:${ORG_A}`,
@@ -76,7 +83,13 @@ test("rejects cross-user, cross-organization, rotated-key, forged and legacy cur
       userId: USER_A,
     },
     {
-      cursor: tampered,
+      cursor: tamperedTag,
+      cursorHmacKey: KEY,
+      organizationId: ORG_A,
+      userId: USER_A,
+    },
+    {
+      cursor: tamperedCipher,
       cursorHmacKey: KEY,
       organizationId: ORG_A,
       userId: USER_A,

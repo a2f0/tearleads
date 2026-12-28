@@ -81,8 +81,8 @@ export function sealMemberPendingDeletionCursor(input: {
 
 /**
  * Opens and verifies a member pending-deletion continuation cursor for the
- * exact caller and organization. Any forged, replayed, cross-user, cross-org,
- * or malformed cursor fails closed with a 400 error.
+ * exact caller and organization. Any forged, cross-user, cross-org, or
+ * malformed cursor fails closed with a 400 error.
  */
 export function openMemberPendingDeletionCursor(input: {
   readonly cursor: string;

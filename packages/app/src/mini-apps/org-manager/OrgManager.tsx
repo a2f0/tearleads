@@ -89,6 +89,13 @@ function OrgManagerDirectoryContent({
   );
 }
 
+function resolveUsageAdminRole(
+  model: Pick<NamedOrgManagerModel, "dataPending" | "directory" | "isOrgAdmin">,
+): boolean | null {
+  if (model.directory) return model.isOrgAdmin;
+  return model.dataPending ? null : false;
+}
+
 function OrgManagerContent({
   model,
   organizationId,
@@ -157,7 +164,7 @@ function OrgManagerContent({
           billingMatchesOrganization ? (billing.view?.canSync ?? null) : null
         }
         dataUsage={model.dataUsage}
-        isOrgAdmin={model.directory ? model.isOrgAdmin : null}
+        isOrgAdmin={resolveUsageAdminRole(model)}
         organizationId={organizationId}
         pending={model.dataUsagePending}
         selectTab={model.selectTab}
