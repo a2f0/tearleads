@@ -8,15 +8,18 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { type ComponentProps, createElement } from "react";
 import {
+  createContainerInfoPanel,
   createContainerInfoPanelElement,
   createTestContainerGroup,
   createTestContainerInfo,
+  createTestContainerSecurity,
   renderContainerInfoPanel,
 } from "../../../../../test/helpers/explorer/containerInfoFixtures";
 import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
+import { ExplorerInfoNavigationProvider } from "../row-detail/ExplorerInfoNavigation";
 import type { ExplorerContainerInfoPanel } from "./ExplorerContainerInfoPanel";
 
 const ICON_RESULT_NODE: ContainerNode = {
@@ -101,6 +104,41 @@ test("a linked row says so on a tab whose table did not come", async () => {
     await view.findByText(EXPLORER_LABELS.containerInfoNoRemoteInfo),
   ).toBeTruthy();
   expect(view.getByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeTruthy();
+});
+
+test("a linked row of another folder waits for that folder's info", async () => {
+  const closed: string[] = [];
+  const loadContainerInfo = async (containerId: string) => {
+    const info = createTestContainerInfo();
+    const security = createTestContainerSecurity();
+    const path = security.path.map((entry) => ({ ...entry, containerId }));
+    return {
+      ...info,
+      remoteInfo: info.remoteInfo && {
+        ...info.remoteInfo,
+        security: { ...security, path },
+      },
+    };
+  };
+  const openFolder = (containerId: string, rowKey: string | null) =>
+    createElement(
+      ExplorerInfoNavigationProvider,
+      {
+        value: {
+          closeInfoRow: () => closed.push(containerId),
+          openInfoRow: () => undefined,
+          place: { rowKey, tab: "security" },
+          selectInfoTab: () => undefined,
+        },
+      },
+      createContainerInfoPanel({ containerId, loadContainerInfo }),
+    );
+  const view = render(openFolder("container-1", null));
+  expect(await view.findByRole("table")).toBeTruthy();
+
+  view.rerender(openFolder("container-2", "container-2"));
+  expect(await view.findByRole("region")).toBeTruthy();
+  expect(closed).toEqual([]);
 });
 
 test("a linked row leaves a failed load to its own error", async () => {

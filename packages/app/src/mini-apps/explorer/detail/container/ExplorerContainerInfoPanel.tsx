@@ -310,9 +310,14 @@ function ExplorerContainerInfoFrame(params: {
   );
 }
 
+/** Starts over for another folder, whose rows are not among this one's. */
 export function ExplorerContainerInfoPanel(
   params: ExplorerContainerInfoPanelProps,
 ) {
+  return <ExplorerContainerInfoPage key={params.containerId} {...params} />;
+}
+
+function ExplorerContainerInfoPage(params: ExplorerContainerInfoPanelProps) {
   const state = useExplorerContainerInfoPanelState(params);
   const [activeTab, setActiveTab] = useExplorerInfoTab(
     CONTAINER_INFO_TABS,
@@ -324,7 +329,6 @@ export function ExplorerContainerInfoPanel(
   return (
     <MiniAppFormPanel
       className="explorer-detail explorer-detail--container-info"
-      key={params.containerId}
       onSubmit={state.handleShare}
       scroll
     >
