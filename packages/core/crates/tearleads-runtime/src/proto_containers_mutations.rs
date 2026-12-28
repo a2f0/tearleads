@@ -1,12 +1,8 @@
 //! Device-first container mutation, delete, purge, and Trash emptying
 //! Protobuf handler helpers for `EngineContainerService`.
 
-use tearleads_client::repos::intents::LocalIntentLane;
-use tearleads_core::canonical::StringSet;
 use tearleads_engine::editing::{
     CreateChildContainerInput, EnsureSystemContainerAction, EnsureSystemContainerInput,
-    cancel_container_move, create_child_container, discard_blocked_container_create,
-    ensure_system_container, move_container, rename_container, set_container_icon,
 };
 use tearleads_proto::engine::v1::{
     CancelContainerMoveRequest, CancelContainerMoveResponse, CreateChildContainerRequest,
@@ -14,9 +10,10 @@ use tearleads_proto::engine::v1::{
     DiscardBlockedContainerCreateRequest, DiscardBlockedContainerCreateResponse, EmptyTrashRequest,
     EmptyTrashResponse, EnsureSystemContainerRequest, EnsureSystemContainerResponse,
     LocalDeleteContainerResult, LocalPurgeContainerResult, MoveContainerRequest,
-    MoveContainerResponse, PurgeContainerRequest, PurgeContainerResponse, RenameContainerRequest,
-    RenameContainerResponse, SetContainerIconRequest, SetContainerIconResponse,
-    delete_container_response, empty_trash_response, purge_container_response,
+    MoveContainerResponse, ProjectionContainerNode, PurgeContainerRequest, PurgeContainerResponse,
+    RenameContainerRequest, RenameContainerResponse, SetContainerIconRequest,
+    SetContainerIconResponse, SyncStatus, delete_container_response, empty_trash_response,
+    purge_container_response,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -24,13 +21,13 @@ use crate::commands_container_delete_purge::{
     DeleteContainerOutcome, PurgeContainerOutcome, delete_container_core, purge_or_empty_trash_core,
 };
 use crate::commands_container_mutations::{
-    auto_enqueue_local_intents, auto_enqueue_metadata_sync, ensure_intent_not_in_flight,
-    resolve_metadata_writer,
+    ContainerMetadataEdit, cancel_container_move_core, create_child_container_core,
+    discard_blocked_container_create_core, edit_container_metadata_core,
+    ensure_system_container_core, move_container_core,
 };
-use crate::commands_sessions_parse::map_editing_error;
-use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
+use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
 use crate::proto_containers_recovery::{
-    encode_projection_node, metadata_edit_error, reconcile_editing_sessions_refresh, usize_to_u64,
+    encode_projection_node, reconcile_editing_sessions_refresh, usize_to_u64,
 };
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
@@ -62,40 +59,28 @@ pub(crate) fn handle_create_child_container<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     request: &CreateChildContainerRequest,
 ) -> Result<CreateChildContainerResponse, EngineProtoError> {
-    let parent_id = require_non_empty(&request.parent_id, "parentId")?;
-    let organization_id =
-        validate_opt_non_empty(request.organization_id.as_deref(), "organizationId")?;
-    let name = require_non_empty(&request.name, "name")?;
-    let icon = validate_opt_non_empty(request.icon.as_deref(), "icon")?;
-    let system_slot = validate_opt_non_empty(request.system_slot.as_deref(), "systemSlot")?;
-    let container_id = validate_opt_non_empty(request.container_id.as_deref(), "containerId")?;
-    let runtime_seed = require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?;
-    let user_id = validate_opt_non_empty(request.user_id.as_deref(), "userId")?;
     let now_iso = format_epoch_ms_iso(ctx.host.now_ms());
-
-    let mut storage = HostStoragePort::new(ctx.host);
-    let mut rng = HostRng::new(ctx.host);
-    let res = create_child_container(
-        &mut storage,
-        &mut rng,
+    let res = create_child_container_core(
+        ctx.host,
+        ctx.state,
         &CreateChildContainerInput {
-            parent_id,
-            organization_id,
-            name,
-            icon,
-            system_slot,
-            container_id,
+            parent_id: require_non_empty(&request.parent_id, "parentId")?,
+            organization_id: validate_opt_non_empty(
+                request.organization_id.as_deref(),
+                "organizationId",
+            )?,
+            name: require_non_empty(&request.name, "name")?,
+            icon: validate_opt_non_empty(request.icon.as_deref(), "icon")?,
+            system_slot: validate_opt_non_empty(request.system_slot.as_deref(), "systemSlot")?,
+            container_id: validate_opt_non_empty(request.container_id.as_deref(), "containerId")?,
             defer_remote_sync: request.defer_remote_sync,
             await_parent_listing: request.await_parent_listing,
-            runtime_seed,
-            user_id,
+            runtime_seed: require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?,
+            user_id: validate_opt_non_empty(request.user_id.as_deref(), "userId")?,
             now_iso: &now_iso,
         },
     )
-    .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
-    if res.intent_enqueued {
-        auto_enqueue_local_intents(ctx.state);
-    }
+    .map_err(EngineProtoError::from_cmd_err)?;
     ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
     Ok(CreateChildContainerResponse {
         container: Some(encode_projection_node(res.container)),
@@ -107,46 +92,26 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     request: &EnsureSystemContainerRequest,
 ) -> Result<EnsureSystemContainerResponse, EngineProtoError> {
-    let parent_id = require_non_empty(&request.parent_id, "parentId")?;
-    let organization_id = request.organization_id.as_str();
-    let system_slot = require_non_empty(&request.system_slot, "systemSlot")?;
-    let name = require_non_empty(&request.name, "name")?;
-    let icon = validate_opt_non_empty(request.icon.as_deref(), "icon")?;
-    let runtime_seed = require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?;
-    let user_id = validate_opt_non_empty(request.user_id.as_deref(), "userId")?;
     let now_iso = format_epoch_ms_iso(ctx.host.now_ms());
-
-    let mut storage = HostStoragePort::new(ctx.host);
-    let mut rng = HostRng::new(ctx.host);
-    let res = ensure_system_container(
-        &mut storage,
-        &mut rng,
+    let res = ensure_system_container_core(
+        ctx.host,
+        ctx.state,
         &EnsureSystemContainerInput {
-            parent_id,
-            organization_id,
-            system_slot,
+            parent_id: require_non_empty(&request.parent_id, "parentId")?,
+            organization_id: request.organization_id.as_str(),
+            system_slot: require_non_empty(&request.system_slot, "systemSlot")?,
             local_copy_id: validate_opt_non_empty(request.local_copy_id.as_deref(), "localCopyId")?,
-            name,
-            icon,
+            name: require_non_empty(&request.name, "name")?,
+            icon: validate_opt_non_empty(request.icon.as_deref(), "icon")?,
             defer_remote_sync: request.defer_remote_sync,
             promote_local_only: request.promote_local_only,
             await_parent_listing: request.await_parent_listing,
-            runtime_seed,
-            user_id,
+            runtime_seed: require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?,
+            user_id: validate_opt_non_empty(request.user_id.as_deref(), "userId")?,
             now_iso: &now_iso,
         },
     )
-    .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
-    if res.intent_enqueued || res.documents_moved {
-        auto_enqueue_local_intents(ctx.state);
-    }
-    if res.metadata_updated {
-        auto_enqueue_metadata_sync(
-            ctx.state,
-            &res.container.id,
-            res.container.metadata_document_id.as_deref(),
-        );
-    }
+    .map_err(EngineProtoError::from_cmd_err)?;
     let created = res.action == EnsureSystemContainerAction::Created;
     let promoted = res.action == EnsureSystemContainerAction::Promoted;
     if res.documents_moved {
@@ -165,34 +130,45 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
     })
 }
 
+pub(crate) fn handle_container_metadata_edit_proto<H: EngineHostCallbacks>(
+    ctx: &mut EngineDispatchCtx<'_, H>,
+    container_id: &str,
+    runtime_peer_seed: &str,
+    user_id: Option<&str>,
+    slices: &[SliceId],
+    edit: ContainerMetadataEdit<'_>,
+) -> Result<ProjectionContainerNode, EngineProtoError> {
+    let container_id = require_non_empty(container_id, "containerId")?;
+    let runtime_seed = require_non_empty(runtime_peer_seed, "runtimePeerSeed")?;
+    let user_id = validate_opt_non_empty(user_id, "userId")?;
+    let node = edit_container_metadata_core(
+        ctx.host,
+        ctx.state,
+        container_id,
+        runtime_seed,
+        user_id,
+        edit,
+    )
+    .map_err(EngineProtoError::from_cmd_err)?;
+    ctx.state.bump_slices(slices);
+    Ok(encode_projection_node(node))
+}
+
 pub(crate) fn handle_rename_container<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     request: &RenameContainerRequest,
 ) -> Result<RenameContainerResponse, EngineProtoError> {
-    let container_id = require_non_empty(&request.container_id, "containerId")?;
     let name = require_non_empty(&request.name, "name")?;
-    let runtime_seed = require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?;
-    let user_id = validate_opt_non_empty(request.user_id.as_deref(), "userId")?;
-    let now_iso = format_epoch_ms_iso(ctx.host.now_ms());
-
-    let mut storage = HostStoragePort::new(ctx.host);
-    let mut rng = HostRng::new(ctx.host);
-    let writer =
-        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)
-            .map_err(EngineProtoError::from_cmd_err)?;
-    let node = rename_container(
-        &mut storage,
-        &mut rng,
-        container_id,
-        name,
-        &writer,
-        &now_iso,
-    )
-    .map_err(|err| metadata_edit_error(ctx, container_id, &err))?;
-    auto_enqueue_metadata_sync(ctx.state, &node.id, node.metadata_document_id.as_deref());
-    ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
+    let container = handle_container_metadata_edit_proto(
+        ctx,
+        &request.container_id,
+        &request.runtime_peer_seed,
+        request.user_id.as_deref(),
+        CONTAINER_MUTATION_SLICES,
+        ContainerMetadataEdit::Rename(name),
+    )?;
     Ok(RenameContainerResponse {
-        container: Some(encode_projection_node(node)),
+        container: Some(container),
     })
 }
 
@@ -200,30 +176,17 @@ pub(crate) fn handle_set_container_icon<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     request: &SetContainerIconRequest,
 ) -> Result<SetContainerIconResponse, EngineProtoError> {
-    let container_id = require_non_empty(&request.container_id, "containerId")?;
     let icon = validate_opt_non_empty(request.icon.as_deref(), "icon")?;
-    let runtime_seed = require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?;
-    let user_id = validate_opt_non_empty(request.user_id.as_deref(), "userId")?;
-    let now_iso = format_epoch_ms_iso(ctx.host.now_ms());
-
-    let mut storage = HostStoragePort::new(ctx.host);
-    let mut rng = HostRng::new(ctx.host);
-    let writer =
-        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)
-            .map_err(EngineProtoError::from_cmd_err)?;
-    let node = set_container_icon(
-        &mut storage,
-        &mut rng,
-        container_id,
-        icon,
-        &writer,
-        &now_iso,
-    )
-    .map_err(|err| metadata_edit_error(ctx, container_id, &err))?;
-    auto_enqueue_metadata_sync(ctx.state, &node.id, node.metadata_document_id.as_deref());
-    ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
+    let container = handle_container_metadata_edit_proto(
+        ctx,
+        &request.container_id,
+        &request.runtime_peer_seed,
+        request.user_id.as_deref(),
+        CONTAINER_MUTATION_SLICES,
+        ContainerMetadataEdit::SetIcon(icon),
+    )?;
     Ok(SetContainerIconResponse {
-        container: Some(encode_projection_node(node)),
+        container: Some(container),
     })
 }
 
@@ -231,44 +194,13 @@ pub(crate) fn handle_move_container<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     request: &MoveContainerRequest,
 ) -> Result<MoveContainerResponse, EngineProtoError> {
-    let container_id = require_non_empty(&request.container_id, "containerId")?;
-    let target_parent_id = require_non_empty(&request.target_parent_id, "targetParentId")?;
-    ensure_intent_not_in_flight(
+    let res = move_container_core(
+        ctx.host,
         ctx.state,
-        LocalIntentLane::ContainerCreate,
-        container_id,
-        "container_create_in_flight",
-        "move",
+        require_non_empty(&request.container_id, "containerId")?,
+        require_non_empty(&request.target_parent_id, "targetParentId")?,
     )
     .map_err(EngineProtoError::from_cmd_err)?;
-    ensure_intent_not_in_flight(
-        ctx.state,
-        LocalIntentLane::ContainerMove,
-        container_id,
-        "container_move_in_flight",
-        "move",
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
-    let now_iso = format_epoch_ms_iso(ctx.host.now_ms());
-    let mut storage = HostStoragePort::new(ctx.host);
-    let mut rng = HostRng::new(ctx.host);
-    let res = move_container(
-        &mut storage,
-        &mut rng,
-        container_id,
-        target_parent_id,
-        &now_iso,
-    )
-    .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
-    // Moving or re-targeting the folder clears any prior refusal backoff and wakes replay.
-    if res.moved || res.intent_enqueued {
-        crate::sync_refused_moves::clear_refused_move_for_state(
-            ctx.state,
-            LocalIntentLane::ContainerMove,
-            container_id,
-        );
-        auto_enqueue_local_intents(ctx.state);
-    }
     ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
     Ok(MoveContainerResponse {
         container: Some(encode_projection_node(res.container)),
@@ -282,28 +214,12 @@ pub(crate) fn handle_cancel_container_move<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     request: &CancelContainerMoveRequest,
 ) -> Result<CancelContainerMoveResponse, EngineProtoError> {
-    let container_id = require_non_empty(&request.container_id, "containerId")?;
-    ensure_intent_not_in_flight(
+    let res = cancel_container_move_core(
+        ctx.host,
         ctx.state,
-        LocalIntentLane::ContainerMove,
-        container_id,
-        "container_move_in_flight",
-        "cancel move for",
+        require_non_empty(&request.container_id, "containerId")?,
     )
     .map_err(EngineProtoError::from_cmd_err)?;
-    let now_iso = format_epoch_ms_iso(ctx.host.now_ms());
-    let mut storage = HostStoragePort::new(ctx.host);
-    let mut rng = HostRng::new(ctx.host);
-    let res = cancel_container_move(&mut storage, &mut rng, container_id, &now_iso)
-        .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
-    if res.cancelled {
-        crate::sync_refused_moves::clear_refused_move_for_state(
-            ctx.state,
-            LocalIntentLane::ContainerMove,
-            container_id,
-        );
-        auto_enqueue_local_intents(ctx.state);
-    }
     ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
     Ok(CancelContainerMoveResponse {
         container: Some(encode_projection_node(res.container)),
@@ -317,24 +233,9 @@ pub(crate) fn handle_discard_blocked_container_create<H: EngineHostCallbacks>(
     request: &DiscardBlockedContainerCreateRequest,
 ) -> Result<DiscardBlockedContainerCreateResponse, EngineProtoError> {
     let container_id = require_non_empty(&request.container_id, "containerId")?;
-    ensure_intent_not_in_flight(
-        ctx.state,
-        LocalIntentLane::ContainerCreate,
-        container_id,
-        "container_create_in_flight",
-        "discard",
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
-    let mut storage = HostStoragePort::new(ctx.host);
-    let discarded = discard_blocked_container_create(&mut storage, container_id)
-        .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
+    let discarded = discard_blocked_container_create_core(ctx.host, ctx.state, container_id)
+        .map_err(EngineProtoError::from_cmd_err)?;
     if discarded {
-        ctx.state.primary_doc_cache.clear();
-        if let Some(ref mut rt) = ctx.state.sync {
-            let mut ids = StringSet::new();
-            ids.insert(container_id.to_owned());
-            rt.engine.drop_container_lanes(&ids);
-        }
         ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
     }
     Ok(DiscardBlockedContainerCreateResponse {
@@ -350,6 +251,25 @@ pub(crate) fn bump_delete_purge_slices(
     let mut dirty = DELETE_PURGE_SLICES.to_vec();
     push_host_effect_slices(effects, &mut dirty);
     state.bump_slices(&dirty);
+}
+
+fn finish_remote_delete_purge_status(
+    state: &mut crate::session_state::WasmEngineState,
+    effects: &[tearleads_client::execution::HostEffect],
+    workflow: Option<&serde_json::Value>,
+    action: &str,
+) -> Result<SyncStatus, EngineProtoError> {
+    bump_delete_purge_slices(state, effects);
+    state
+        .sync
+        .as_ref()
+        .map(|rt| encode_sync_status_proto(rt, effects, workflow))
+        .ok_or_else(|| {
+            EngineProtoError::from_cmd_err((
+                "sync_not_initialized",
+                format!("sync runtime missing after starting remote {action}"),
+            ))
+        })
 }
 
 pub(crate) fn handle_delete_container<H: EngineHostCallbacks>(
@@ -378,18 +298,12 @@ pub(crate) fn handle_delete_container<H: EngineHostCallbacks>(
             })
         }
         DeleteContainerOutcome::Remote { effects, workflow } => {
-            bump_delete_purge_slices(ctx.state, &effects);
-            let sync_status = ctx
-                .state
-                .sync
-                .as_ref()
-                .map(|rt| encode_sync_status_proto(rt, &effects, workflow.as_ref()))
-                .ok_or_else(|| {
-                    EngineProtoError::from_cmd_err((
-                        "sync_not_initialized",
-                        "sync runtime missing after starting remote deleteContainer".to_owned(),
-                    ))
-                })?;
+            let sync_status = finish_remote_delete_purge_status(
+                ctx.state,
+                &effects,
+                workflow.as_ref(),
+                "deleteContainer",
+            )?;
             Ok(DeleteContainerResponse {
                 outcome: Some(delete_container_response::Outcome::RemoteSyncStatus(
                     sync_status,
@@ -401,7 +315,7 @@ pub(crate) fn handle_delete_container<H: EngineHostCallbacks>(
 
 enum PurgeOrEmptyResult {
     Local(LocalPurgeContainerResult),
-    Remote(Box<tearleads_proto::engine::v1::SyncStatus>),
+    Remote(Box<SyncStatus>),
 }
 
 fn finish_purge_or_empty_trash<H: EngineHostCallbacks>(
@@ -424,18 +338,12 @@ fn finish_purge_or_empty_trash<H: EngineHostCallbacks>(
             }))
         }
         PurgeContainerOutcome::Remote { effects, workflow } => {
-            bump_delete_purge_slices(ctx.state, &effects);
-            let sync_status = ctx
-                .state
-                .sync
-                .as_ref()
-                .map(|rt| encode_sync_status_proto(rt, &effects, workflow.as_ref()))
-                .ok_or_else(|| {
-                    EngineProtoError::from_cmd_err((
-                        "sync_not_initialized",
-                        "sync runtime missing after starting remote purge/emptyTrash".to_owned(),
-                    ))
-                })?;
+            let sync_status = finish_remote_delete_purge_status(
+                ctx.state,
+                &effects,
+                workflow.as_ref(),
+                "purge/emptyTrash",
+            )?;
             Ok(PurgeOrEmptyResult::Remote(Box::new(sync_status)))
         }
     }
