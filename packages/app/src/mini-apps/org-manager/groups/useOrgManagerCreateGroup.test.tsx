@@ -36,9 +36,7 @@ function renderCreateGroup(createGroup: (name: string) => Promise<unknown>) {
         canCreateGroup: true,
         canImportRosterUser: true,
         mutating: false,
-        selectGroup: noop,
         setError,
-        setOrgManagerView: noop,
         setView: noop,
       });
       const mutations = useOrgManagerMutations({
@@ -47,9 +45,9 @@ function renderCreateGroup(createGroup: (name: string) => Promise<unknown>) {
         groupNameDraft: dialogs.groupNameDraft,
         groups: [],
         keyCapabilities: { canDecrypt: true, canSign: true },
-        openGroupRoute: noop,
         orgManagerActions,
         refreshDirectoryAndGroups: async () => undefined,
+        selectGroup: noop,
         sendDialogEvent: dialogs.sendDialogEvent,
         setError,
         setMutating: noop,

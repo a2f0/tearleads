@@ -111,10 +111,14 @@ Part of the [protocol specification](../protocol-specification.md)
 | --- | --- | --- |
 | `POST /containers/with-metadata-document` | Wraps [`ContainerMutationRequest`](../../packages/validators/src/request/container.ts) + [`DocumentCreateRequest`](../../packages/validators/src/request/document.ts) + optional `initialMetadataSync` | Seed follows [document create seed](../sync/document-link-and-sync-protocol.md) rules; direct grants subject to 256-node carry ceiling |
 | `POST /containers/:containerId/share` | `ContainerMutationRequest` | Enforces 256-node carry ceiling under org lock (`409 container_carried_rekey_limit_reached`), including group policy grant additions |
-| `POST /containers/:containerId/revoke` | `ContainerRotationRequest` | Adds optional carried `containerRekeys[]` (up to [`MAX_ROTATION_CONTAINER_REKEYS`](../../packages/validators/src/util/containerKekKeyringWire.ts) = `256`); never refused by carry ceiling; requires full owed closure |
-| `POST /containers/:containerId/rekey` | `ContainerRotationRequest` | Same carried closure rule; never refused by carry ceiling |
-| `POST /containers/:containerId/move` | `ContainerRotationRequest` | Subtree move under non-root parent enforces 256-node carry ceiling; requires full owed closure |
+| `POST /containers/:containerId/revoke` | `ContainerRotationRequest` | Adds optional carried `containerRekeys[]` (up to [`MAX_ROTATION_CONTAINER_REKEYS`](../../packages/validators/src/util/containerKekKeyringWire.ts) = `256`) or mutually exclusive `carriedRekeyStageId`; never refused by carry ceiling; requires full owed closure |
+| `POST /containers/:containerId/rekey` | `ContainerRotationRequest` | Same carried closure and `carriedRekeyStageId` rule; never refused by carry ceiling |
+| `POST /containers/:containerId/move` | `ContainerRotationRequest` | Subtree move under non-root parent enforces 256-node carry ceiling; accepts inline `containerRekeys[]` or mutually exclusive `carriedRekeyStageId`; requires full owed closure |
 | `POST /containers/:containerId/recite` | `ContainerReciteRequest` | Advances manifest head only; cites previous head and current path |
+| `POST /containers/carried-rekey-stages` | [`CreateCarriedRekeyStageRequest`](../../packages/validators/src/request/carriedRekeyStage.ts) | Opens an uncommitted carried-rekey stage (`201`, up to `1,024` unique `expectedContainerIds`, `15 min` TTL, per-user cap `4`, per-org cap `8`) bound to `container_rotation` (requires write access on `targetContainerId`) or `principal_policy` (requires org admin); invisible until promoted |
+| `GET /containers/carried-rekey-stages/:stageId` | — | Returns owned stage progress (`stagedContainerIds`, `missingContainerIds`) and parent-first `staleContainerIds` (direct heads, cited policies/device epochs, and cascading staged parent citations) |
+| `PUT /containers/carried-rekey-stages/:stageId/chunks` | [`UploadCarriedRekeyStageChunkRequest`](../../packages/validators/src/request/carriedRekeyStage.ts) | Idempotently upserts 1 to `64` signed `container.rekey` entries into an owned unexpired stage for initial upload or parent-first re-signing; returns updated status |
+| `DELETE /containers/carried-rekey-stages/:stageId` | — | Abandons an owned uncommitted carried-rekey stage (`204`), cascading its entries immediately |
 
 - **`TLP-03-R03` (Required mutation artifacts):** Every signed container
   mutation request **MUST** carry:
@@ -302,6 +306,12 @@ statement text):
 | `409 document_manifest_already_exists` | Compound create conflicted on document manifest | **MUST** treat as terminal unless client independently verifies both remote artifacts (conflict can roll back newly created container) |
 | `409` with `systemSlotTaken: true` (uncoded) | Organization already holds requested `systemSlot` | Hold (`slot_taken`) and request a parent listing; **MUST NOT** retry create while held (fold local copy into verified listed twin; retry only if a completed parent listing shows no synced twin) |
 | `409 container_unavailable` | Cited path element's `containers` row was deleted (distinct from `404 container_not_found`, `TLP-03-R11`) | Terminal refusal on mutation |
+| `404` / `409 carried_rekey_stage_not_found` | Carried-rekey stage does not exist or belongs to another user (`404` on stage routes; `409` on committing rotation or group policy commit so a swept stage never impersonates a deleted container or group) | Open a fresh stage and re-upload carried rekeys |
+| `409 carried_rekey_stage_expired` | Carried-rekey stage passed its `15 min` TTL (`expiresAt`) | Open a fresh stage and re-upload carried rekeys |
+| `409 carried_rekey_stage_limit_reached` | Caller reached per-user (`4`) or organization (`8`) active carried-rekey stage limit | Abandon stale stages or wait for active ones to complete/expire |
+| `409 carried_rekey_stage_target_mismatch` | Stage `targetKind`, `organizationId`, `targetContainerId`, or `targetPrincipalId` does not match the committing mutation | Open a stage bound to the exact committing target |
+| `409 carried_rekey_stage_incomplete` | Stage is missing expected entries (`missingContainerIds`, parent-first) | Upload missing chunks, then retry promotion |
+| `409 carried_rekey_stage_stale` | Staged entries were invalidated by concurrent manifest, policy, device-epoch, or staged-parent changes (`staleContainerIds`, parent-first) | Re-sign and re-upload `staleContainerIds` parent-first, then retry promotion |
 
 ### Root-Membership Access Propagation And `idsOnly` Discovery (`TLP-03-R15`)
 

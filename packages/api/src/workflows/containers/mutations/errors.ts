@@ -2,6 +2,7 @@ import { KeyingVerificationError } from "@tearleads/crypto";
 import {
   CONTAINER_MUTATION_ERROR_CODES,
   type ContainerMutationFailureResponse,
+  type ContainerRotationFailureResponse,
   type PrincipalPolicyStaleErrorResponse,
 } from "@tearleads/validators/response";
 import { keyingVerificationHttpStatus } from "../../../keyingProjectionRecords";
@@ -14,7 +15,9 @@ import { ContainerWriterProjectionError } from "../writerProjection/types";
 import type { ContainerMutationStatus } from "./types";
 
 type ContainerMutationErrorBody =
-  ContainerMutationFailureResponse | PrincipalPolicyStaleErrorResponse;
+  | ContainerMutationFailureResponse
+  | ContainerRotationFailureResponse
+  | PrincipalPolicyStaleErrorResponse;
 
 type ContainerMutationErrorRecovery = "state_stale";
 

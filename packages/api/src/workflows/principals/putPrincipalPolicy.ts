@@ -83,6 +83,15 @@ export function assertPutPrincipalPolicyRouteBinding(
       400,
     );
   }
+  if (
+    input.expectedPrincipalType === "organization" &&
+    input.carriedRekeyStageId !== undefined
+  ) {
+    throw new PrincipalPolicyError(
+      "Organization policies cannot promote a carried rekey stage",
+      400,
+    );
+  }
 }
 
 async function applyPolicyContainerRematerializations(input: {
@@ -96,6 +105,7 @@ async function applyPolicyContainerRematerializations(input: {
     return [];
   }
   return applyPrincipalContainerRematerializations({
+    carriedRekeyStageId: input.policy.carriedRekeyStageId,
     executor: input.tx,
     fingerprint: input.policy.state.signerUserKeyFingerprint,
     isExactReplay: input.previousState?.stateHash === input.nextState.stateHash,

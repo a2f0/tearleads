@@ -19,6 +19,7 @@ import {
   ContainerMutationFailureResponseSchema,
   ContainerNotFoundErrorResponseSchema,
   ContainerReciteResponseSchema,
+  ContainerRotationFailureResponseSchema,
   ContainerRotationResponseSchema,
   ContainerShareResponseSchema,
   isContainerCreateWithMetadataDocumentResponse,
@@ -40,6 +41,11 @@ export type ContainerMutationPathParams = z.infer<
 const containerMutationFailures = operationFailures(
   [400, 401, 402, 403, 404, 409, 500],
   { 409: ContainerMutationFailureResponseSchema },
+);
+
+const containerRotationFailures = operationFailures(
+  [400, 401, 402, 403, 404, 409, 500],
+  { 409: ContainerRotationFailureResponseSchema },
 );
 
 const containerMutationRuntimeRefinements = [
@@ -84,7 +90,7 @@ function defineContainerRotationOperation<
   return defineJsonOperation({
     auth: "session",
     body: ContainerRotationRequestSchema,
-    ...containerMutationFailures,
+    ...containerRotationFailures,
     id: input.id,
     summary: input.summary,
     description: input.description,

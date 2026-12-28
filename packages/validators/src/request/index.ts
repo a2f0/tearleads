@@ -53,6 +53,20 @@ export {
   isInitiateMultipartBlobStageRequest,
 } from "./blob";
 export {
+  type CarriedRekeyStageChunkEntry,
+  CarriedRekeyStageChunkEntrySchema,
+  type CarriedRekeyStageTargetKind,
+  CarriedRekeyStageTargetKindSchema,
+  CreateCarriedRekeyStageForContainerRotationRequestSchema,
+  CreateCarriedRekeyStageForPrincipalPolicyRequestSchema,
+  type CreateCarriedRekeyStageRequest,
+  CreateCarriedRekeyStageRequestSchema,
+  isCreateCarriedRekeyStageRequest,
+  isUploadCarriedRekeyStageChunkRequest,
+  type UploadCarriedRekeyStageChunkRequest,
+  UploadCarriedRekeyStageChunkRequestSchema,
+} from "./carriedRekeyStage";
+export {
   type ContainerDeleteRequest,
   ContainerDeleteRequestSchema,
   type ContainerMutationRequest,

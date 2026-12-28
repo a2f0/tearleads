@@ -13,7 +13,7 @@ import {
   within,
 } from "@testing-library/react";
 import { useState } from "react";
-import { withPolicyHistoryRoute } from "../../../../test/helpers/org-manager/policyHistoryRoute";
+import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import type { NamedGrants } from "../grants/namedGrants";
 import {
   groupDisplayName,
@@ -22,7 +22,11 @@ import {
 } from "../labels";
 import { GroupDetailSection } from "./GroupDetailSection";
 
-const RoutedGroupDetailSection = withPolicyHistoryRoute(GroupDetailSection);
+const RoutedGroupDetailSection = withOrgManagerRoute(GroupDetailSection, {
+  groupId: "group-1",
+  tab: "members",
+  view: "groups",
+});
 
 afterEach(cleanup);
 

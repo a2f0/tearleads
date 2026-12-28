@@ -5,6 +5,7 @@ import { type ScheduledJobId, scheduledJobForCron } from "../jobs/catalog";
 import { type JobStep, runScheduledJob } from "../jobs/runJob";
 import { billingMaintenancePhases } from "../services/billing/billingMaintenance";
 import { runBlobMaintenance } from "../services/blobs/blobMaintenance";
+import { cleanupExpiredCarriedRekeyStages } from "../services/containers/carriedRekeyStages";
 import { jobRunStore, runJobRunRetention } from "../services/jobs/jobRuns";
 import {
   type ApiServiceRuntime,
@@ -33,6 +34,8 @@ const jobSteps: Record<
             expiredStages: {},
           }),
         ),
+      expiredCarriedRekeyStages: () =>
+        cleanupExpiredCarriedRekeyStages(runtime, {}),
       jobRunRetention: () => runJobRunRetention(runtime),
     }),
 };

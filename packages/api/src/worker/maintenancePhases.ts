@@ -7,6 +7,7 @@ import type { JobStep } from "../jobs/runJob";
  */
 export function storageMaintenanceSteps(run: {
   readonly blobGarbageCollection: () => Promise<unknown>;
+  readonly expiredCarriedRekeyStages: () => Promise<unknown>;
   readonly jobRunRetention: () => Promise<unknown>;
 }): readonly JobStep[] {
   return [
@@ -14,6 +15,11 @@ export function storageMaintenanceSteps(run: {
       name: "blobGarbageCollection",
       operation: "blob.maintenance",
       run: run.blobGarbageCollection,
+    },
+    {
+      name: "expiredCarriedRekeyStages",
+      operation: "container.stage-cleanup",
+      run: run.expiredCarriedRekeyStages,
     },
     {
       name: "jobRunRetention",

@@ -4,13 +4,7 @@ import type {
 } from "@tearleads/api-shared/postgres";
 import { blobStages, organizations } from "@tearleads/api-shared/schema";
 import { and, eq, gt } from "drizzle-orm";
-import {
-  assertOrganizationCanSync,
-  assertOrganizationSyncEndpointAvailable,
-  OrganizationSyncDisabledError,
-} from "../billing/organizationSyncEligibility";
-import { requireDirectOrganizationAccess } from "../organizations/access";
-import { OrganizationManagerError } from "../organizations/errors";
+import { requireStageOrganizationAccess } from "../organizations/stageAccess";
 
 export const MAX_OPEN_BLOB_STAGES_PER_USER = 32;
 
@@ -39,28 +33,7 @@ export async function requireBlobStageOrganizationAccess(
   input: { readonly organizationId: string; readonly userId: string },
   error: (message: string, status: 403 | 409) => Error,
 ): Promise<void> {
-  try {
-    await requireDirectOrganizationAccess({ executor, ...input });
-    await assertOrganizationSyncEndpointAvailable(
-      executor,
-      input.organizationId,
-    );
-  } catch (cause) {
-    if (cause instanceof OrganizationManagerError && cause.status === 404) {
-      throw error("Organization access denied", 403);
-    }
-    if (
-      cause instanceof OrganizationManagerError &&
-      (cause.status === 403 || cause.status === 409)
-    ) {
-      throw error(cause.message, cause.status);
-    }
-    if (cause instanceof OrganizationSyncDisabledError) {
-      throw error("Organization is being purged", 409);
-    }
-    throw cause;
-  }
-  await assertOrganizationCanSync(executor, input.organizationId, input.userId);
+  return requireStageOrganizationAccess(executor, input, error);
 }
 
 /** Recheck after object-store I/O, serialized against organization purge. */

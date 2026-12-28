@@ -26,7 +26,7 @@ const IMPORT_USER_TOOLBAR_ICON = <UserPlusIcon aria-hidden size={18} />;
  * {@link useMiniAppDetailBackAction}, which surfaces the same registration in the
  * windowed toolbar and the compact routed app bar. The caller passes the way back
  * from the open detail, or null where the host's own history goes back (see
- * resolveOrgManagerDetailBack).
+ * chromeOwnsRouteBackedDetailBack).
  *
  * These mirror the same-named File-menu items registered in {@link OrgManager};
  * the menu items stay global, the toolbar buttons are route-scoped.
@@ -91,12 +91,13 @@ export function useOrgManagerRoutedChromeActions({
         : null,
     [importUserDisabled, openImportUserDialog, showImportUser],
   );
+  // A link can name a detail that nobody is signed in to see.
   const detailBackAction = useMemo(
     () =>
-      onDetailBack
+      canLoadAuthenticatedOrgData && onDetailBack
         ? { label: ORG_MANAGER_LABELS.back, onBack: onDetailBack }
         : null,
-    [onDetailBack],
+    [canLoadAuthenticatedOrgData, onDetailBack],
   );
 
   useMiniAppDetailBackAction(detailBackAction);

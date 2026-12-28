@@ -3,6 +3,7 @@
 import "./schemaDescriptions/accountDeletion";
 import "./schemaDescriptions/authAndBilling";
 import "./schemaDescriptions/blobs";
+import "./schemaDescriptions/carriedRekeyStages";
 import "./schemaDescriptions/containers";
 import "./schemaDescriptions/devicePairing";
 import "./schemaDescriptions/documentPullQueries";

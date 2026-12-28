@@ -2,50 +2,38 @@ import {
   type MiniAppRouteSetOptions,
   useMiniAppRouteState,
 } from "@tearleads/windowing";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   areOrgManagerRoutesEqual,
   DEFAULT_ORG_MANAGER_ROUTE,
   formatOrgManagerRouteSegments,
+  leaveOrgManagerOrganization,
   type OrgManagerGrantRouteRef,
-  type OrgManagerPolicyHistoryRoute,
   type OrgManagerRoute,
+  type OrgManagerTab,
   type OrgManagerView,
+  openOrgManagerPolicyVersion,
+  orgManagerGroupRoute,
+  orgManagerParentRoute,
+  orgManagerSectionRoute,
+  orgManagerUserRoute,
   parseOrgManagerRouteSegments,
+  readOrgManagerRouteSelection,
   resolveOrgManagerRoute,
-  selectOrgManagerRouteGroup,
+  selectOrgManagerRouteTab,
 } from "../routes";
 
-type OrgManagerGroupRouteTarget = {
-  readonly groupId: string;
-};
-
-/** Opens a policy history on the current page, or closes it with null. */
-export type OpenPolicyHistoryRoute = (
-  policyHistory: OrgManagerPolicyHistoryRoute | null,
-  options?: MiniAppRouteSetOptions,
-) => void;
-
-interface OrgManagerRouteState {
-  /** Closes what the section shows of an organization that has been left. */
-  closeOrganizationDetails: () => void;
-  openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
-  openGroupRoute: (groupId: string | null) => void;
-  openPolicyHistoryRoute: OpenPolicyHistoryRoute;
-  route: OrgManagerRoute;
-  selectedGrantRef: OrgManagerGrantRouteRef | null;
-  selectedGroupId: string | null;
-  selectedGroupIdRef: { current: string | null };
-  setSelectedGrantRef: (
-    grantRef: OrgManagerGrantRouteRef | null,
-    options?: MiniAppRouteSetOptions,
-  ) => void;
-  setSelectedGroupId: (
-    groupId: string | null,
-    options?: MiniAppRouteSetOptions,
-  ) => void;
-  setView: (view: OrgManagerView) => void;
-}
+/** Shows another tab of the open page. */
+export type SelectOrgManagerTab = (tab: OrgManagerTab) => void;
+/** Opens a version of the policy history that is showing. */
+export type OpenPolicyVersion = (stateHash: string) => void;
 
 type SetOrgManagerRoute = (
   nextRoute: OrgManagerRoute,
@@ -53,111 +41,74 @@ type SetOrgManagerRoute = (
 ) => void;
 
 function useOrgManagerRouteActions(
-  routeRef: { current: OrgManagerRoute },
+  routeRef: { readonly current: OrgManagerRoute },
   setRoute: SetOrgManagerRoute,
 ) {
-  const setView = useCallback(
-    (view: OrgManagerView) => {
-      setRoute({
-        ...routeRef.current,
-        policyHistory: null,
-        selectedGrantRef: null,
-        view,
-      });
-    },
-    [routeRef, setRoute],
-  );
-
-  const setSelectedGroupId = useCallback(
-    (groupId: string | null, options: MiniAppRouteSetOptions = {}) => {
-      setRoute(
-        {
-          ...selectOrgManagerRouteGroup(routeRef.current, groupId),
-          selectedGrantRef: null,
-        },
-        options,
-      );
-    },
-    [routeRef, setRoute],
-  );
-
-  const setSelectedGrantRef = useCallback(
-    (
-      grantRef: OrgManagerGrantRouteRef | null,
-      options: MiniAppRouteSetOptions = {},
-    ) => {
-      setRoute(
-        {
-          policyHistory: null,
-          selectedGrantRef: grantRef,
-          selectedGroupId: null,
-          view: "grants",
-        },
-        options,
-      );
-    },
-    [routeRef, setRoute],
-  );
-
-  const openGroupRoute = useCallback(
-    (groupId: string | null) => {
-      setRoute({
-        policyHistory: null,
-        selectedGrantRef: null,
-        selectedGroupId: groupId,
-        view: "groups",
-      });
-    },
-    [setRoute],
-  );
-
-  const openGrantRoute = useCallback(
-    (grantRef: OrgManagerGrantRouteRef) => {
-      setRoute({
-        policyHistory: null,
-        selectedGrantRef: grantRef,
-        selectedGroupId: null,
-        view: "grants",
-      });
-    },
-    [setRoute],
-  );
-
-  const openPolicyHistoryRoute: OpenPolicyHistoryRoute = useCallback(
-    (policyHistory, options = {}) => {
-      setRoute({ ...routeRef.current, policyHistory }, options);
-    },
-    [routeRef, setRoute],
-  );
-
-  const closeOrganizationDetails = useCallback(() => {
-    const nextRoute = {
-      policyHistory: null,
-      selectedGrantRef: null,
-      selectedGroupId: null,
-      view: routeRef.current.view,
+  return useMemo(() => {
+    const replaceRoute = (nextRoute: OrgManagerRoute) => {
+      if (!areOrgManagerRoutesEqual(routeRef.current, nextRoute)) {
+        setRoute(nextRoute, { replace: true });
+      }
     };
-    if (!areOrgManagerRoutesEqual(routeRef.current, nextRoute)) {
-      // Replaced, so Back does not return to the other organization's details.
-      setRoute(nextRoute, { replace: true });
-    }
+    const selectTab: SelectOrgManagerTab = (tab) => {
+      const nextRoute = selectOrgManagerRouteTab(routeRef.current, tab);
+      // Back leaves a page instead of retracing its tabs. Leaving an open
+      // policy version is a step of its own, which Back returns from.
+      if (readOrgManagerRouteSelection(routeRef.current).policyStateHash) {
+        setRoute(nextRoute);
+      } else {
+        replaceRoute(nextRoute);
+      }
+    };
+    const openPolicyVersion: OpenPolicyVersion = (stateHash) =>
+      setRoute(openOrgManagerPolicyVersion(routeRef.current, stateHash));
+    return {
+      /**
+       * Leaves the open detail where the host has no Back of its own. Replaced,
+       * so that Back does not then lead into the detail again.
+       */
+      closeDetail: () => {
+        const parentRoute = orgManagerParentRoute(routeRef.current);
+        if (parentRoute) {
+          replaceRoute(parentRoute);
+        }
+      },
+      /**
+       * Closes what is open of an organization that has been left. Replaced, so
+       * that Back does not return to the other organization's details.
+       */
+      closeOrganizationDetails: () =>
+        replaceRoute(leaveOrgManagerOrganization(routeRef.current)),
+      openGrantRoute: (grantRef: OrgManagerGrantRouteRef) =>
+        setRoute({ grantRef, view: "grants" }),
+      openPolicyVersion,
+      /**
+       * Opens a group. Null closes one that is gone, which Back must not lead
+       * to again.
+       */
+      selectGroup: (groupId: string | null) =>
+        groupId === null
+          ? replaceRoute(orgManagerSectionRoute("groups"))
+          : setRoute(orgManagerGroupRoute(groupId)),
+      selectTab,
+      /** Opens a user. Null closes one that is gone, as for a group. */
+      selectUser: (userId: string | null) =>
+        userId === null
+          ? replaceRoute(orgManagerSectionRoute("directory"))
+          : setRoute(orgManagerUserRoute(userId)),
+      setView: (view: OrgManagerView) => setRoute(orgManagerSectionRoute(view)),
+    };
   }, [routeRef, setRoute]);
-
-  return {
-    closeOrganizationDetails,
-    openGrantRoute,
-    openGroupRoute,
-    openPolicyHistoryRoute,
-    setSelectedGrantRef,
-    setSelectedGroupId,
-    setView,
-  };
 }
 
+/** What Org Manager shows, which its path names. */
 export function useOrgManagerRoute(params: {
-  groups: ReadonlyArray<OrgManagerGroupRouteTarget>;
-}): OrgManagerRouteState {
-  const { groups } = params;
+  directory: {
+    readonly users: ReadonlyArray<{ readonly userId: string }>;
+  } | null;
+  groups: ReadonlyArray<{ readonly groupId: string }>;
+}) {
+  const { directory, groups } = params;
   const [localRoute, setLocalRoute] = useState<OrgManagerRoute>(
     DEFAULT_ORG_MANAGER_ROUTE,
   );
@@ -168,37 +119,46 @@ export function useOrgManagerRoute(params: {
     parseRouteSegments: parseOrgManagerRouteSegments,
     setLocalRoute,
   });
+  const selection = readOrgManagerRouteSelection(route);
+  const { selectedGroupId, selectedUserId } = selection;
+  // Loads that finish between a navigation and its render read these.
   const routeRef = useRef(route);
-  const selectedGroupIdRef = useRef(route.selectedGroupId);
+  const selectedGroupIdRef = useRef(selectedGroupId);
+  const selectedUserIdRef = useRef(selectedUserId);
 
   const setRoute: SetOrgManagerRoute = useCallback(
-    (nextRoute: OrgManagerRoute, options: MiniAppRouteSetOptions = {}) => {
+    (nextRoute, options = {}) => {
+      const next = readOrgManagerRouteSelection(nextRoute);
       routeRef.current = nextRoute;
-      selectedGroupIdRef.current = nextRoute.selectedGroupId;
+      selectedGroupIdRef.current = next.selectedGroupId;
+      selectedUserIdRef.current = next.selectedUserId;
       setBaseRoute(nextRoute, options);
     },
     [setBaseRoute],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     routeRef.current = route;
-    selectedGroupIdRef.current = route.selectedGroupId;
-  }, [route]);
+    selectedGroupIdRef.current = selectedGroupId;
+    selectedUserIdRef.current = selectedUserId;
+  }, [route, selectedGroupId, selectedUserId]);
 
   useEffect(() => {
-    const nextRoute = resolveOrgManagerRoute(route, groups);
-    if (!areOrgManagerRoutesEqual(route, nextRoute)) {
+    const nextRoute = resolveOrgManagerRoute(route, {
+      groups,
+      users: directory?.users ?? [],
+    });
+    if (nextRoute !== route) {
       setRoute(nextRoute, { replace: true });
     }
-  }, [groups, route, setRoute]);
-
-  const routeActions = useOrgManagerRouteActions(routeRef, setRoute);
+  }, [directory, groups, route, setRoute]);
 
   return {
-    ...routeActions,
+    ...useOrgManagerRouteActions(routeRef, setRoute),
+    ...selection,
+    hasOpenDetail: orgManagerParentRoute(route) !== null,
     route,
-    selectedGrantRef: route.selectedGrantRef,
-    selectedGroupId: route.selectedGroupId,
     selectedGroupIdRef,
+    selectedUserIdRef,
   };
 }

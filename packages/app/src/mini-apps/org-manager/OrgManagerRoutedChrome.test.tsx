@@ -122,6 +122,19 @@ test("an open detail exposes a Back chrome action", async () => {
   expect(invoked).toEqual(["back"]);
 });
 
+test("a linked detail has no Back action while signed out", () => {
+  const view = renderChrome(
+    <OrgManagerRoutedChromeHarness
+      canLoadAuthenticatedOrgData={false}
+      onDetailBack={() => undefined}
+      view="directory"
+    />,
+  );
+  expect(
+    view.queryByRole("button", { name: ORG_MANAGER_LABELS.back }),
+  ).toBeNull();
+});
+
 test("action-less routes reserve a blank toolbar row", async () => {
   const view = renderChrome(<OrgManagerRoutedChromeHarness view="billing" />);
 

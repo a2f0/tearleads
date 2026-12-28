@@ -127,6 +127,12 @@ function toPrincipalPolicyErrorResponse(error: unknown): Response | null {
       error: error.message,
       ...(error.code === undefined ? {} : { code: error.code }),
       ...(error.userIds ? { userIds: [...error.userIds] } : {}),
+      ...(error.missingContainerIds
+        ? { missingContainerIds: [...error.missingContainerIds] }
+        : {}),
+      ...(error.staleContainerIds
+        ? { staleContainerIds: [...error.staleContainerIds] }
+        : {}),
       ...(error.requiredContainerIds?.length
         ? {
             code: CONTAINER_MUTATION_ERROR_CODES.descendantRekeysRequired,

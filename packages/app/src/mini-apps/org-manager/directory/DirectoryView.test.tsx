@@ -108,16 +108,19 @@ function directoryViewDefaults(): Parameters<typeof DirectoryView>[0] {
     organizationId: directory.organizationId,
     pending: false,
     mutating: false,
+    onRosterProfileEditStarted: () => undefined,
     openGrantRoute: () => undefined,
     openGroupRoute: () => undefined,
     profileDisplayNamesByUserId: new Map(),
     revokeGrant: () => undefined,
     rosterProfileEditRequest: null,
     selectedUserId: null,
+    selectTab: () => undefined,
     selectUser: () => undefined,
     setSelectedProfileDisplayName: () => undefined,
     setImportUserIdDraft: () => undefined,
     syncSeatUserIds: null,
+    tab: "profile",
   };
 }
 

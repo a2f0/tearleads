@@ -3,7 +3,7 @@ import type {
   OrganizationDeviceDataUsage,
 } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useId, useState } from "react";
+import { useId } from "react";
 import {
   MiniAppSection,
   MiniAppSectionHeading,
@@ -21,18 +21,20 @@ import {
 } from "../../shared/DataUsageRows";
 import { DataUsageView } from "../../shared/DataUsageView";
 import { DATA_USAGE_LABELS } from "../../shared/dataUsageLabels";
+import type { SelectOrgManagerTab } from "../hooks/useOrgManagerRoute";
+import type { OrgManagerUsageTab } from "../routes";
 import type { DeviceDataUsageState } from "./deviceDataUsageState";
 import { OrganizationPendingBlobDeletion } from "./OrganizationPendingBlobDeletion";
 import { useDeviceDataUsage } from "./useDeviceDataUsage";
 
-type UsageTabId = "synced" | "device" | "pending-deletion";
-
-const USAGE_TABS: ReadonlyArray<MiniAppTabDescriptor<UsageTabId>> = [
+const USAGE_TABS: ReadonlyArray<MiniAppTabDescriptor<OrgManagerUsageTab>> = [
   { id: "synced", label: DATA_USAGE_LABELS.usageSyncedTab },
   { id: "device", label: DATA_USAGE_LABELS.usageDeviceTab },
 ];
 
-const ADMIN_USAGE_TABS: ReadonlyArray<MiniAppTabDescriptor<UsageTabId>> = [
+const ADMIN_USAGE_TABS: ReadonlyArray<
+  MiniAppTabDescriptor<OrgManagerUsageTab>
+> = [
   ...USAGE_TABS,
   { id: "pending-deletion", label: DATA_USAGE_LABELS.usagePendingDeletionTab },
 ];
@@ -134,17 +136,19 @@ export function OrgManagerUsageView({
   isOrgAdmin,
   organizationId,
   pending,
+  selectTab,
+  tab,
 }: {
   canSync: boolean | null;
   dataUsage: OrganizationDataUsage | null;
   isOrgAdmin: boolean;
   organizationId: string;
   pending: boolean;
+  selectTab: SelectOrgManagerTab;
+  tab: OrgManagerUsageTab;
 }) {
   const idPrefix = useId();
-  const [activeTab, setActiveTab] = useState<UsageTabId>("synced");
-  const visibleTab =
-    activeTab === "pending-deletion" && !isOrgAdmin ? "synced" : activeTab;
+  const visibleTab = tab === "pending-deletion" && !isOrgAdmin ? "synced" : tab;
 
   return (
     <div>
@@ -152,7 +156,7 @@ export function OrgManagerUsageView({
         activeTab={visibleTab}
         idPrefix={idPrefix}
         label={DATA_USAGE_LABELS.usageTabsLabel}
-        onSelect={setActiveTab}
+        onSelect={selectTab}
         tabs={isOrgAdmin ? ADMIN_USAGE_TABS : USAGE_TABS}
       />
       <MiniAppTabPanel

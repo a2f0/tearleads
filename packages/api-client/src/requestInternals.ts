@@ -18,9 +18,10 @@ import {
   PaymentRequiredErrorResponseSchema,
   SESSION_ERROR_CODES,
 } from "@tearleads/validators/response";
-import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
+import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
 import {
   blockingOrganizationIdsField,
+  carriedRekeyStageHintsField,
   peerFrontiersField,
   type RequestFailureHints,
   stalePrincipalHeadsField,
@@ -157,6 +158,7 @@ function parsedErrorResponseDescription(
     detail: error.length === 0 ? "" : `: ${error}`,
     error: error.length === 0 ? null : error,
     ...blockingOrganizationIdsField(value, schema),
+    ...carriedRekeyStageHintsField(value, schema, code),
     ...stalePrincipalHeadsField(value, schema),
     ...peerFrontiersField(value, schema),
     ...systemSlotTakenField(value, schema),
@@ -164,7 +166,7 @@ function parsedErrorResponseDescription(
       code === CONTAINER_MUTATION_ERROR_CODES.descendantRekeysInaccessible) &&
     "requiredContainerIds" in value &&
     Array.isArray(value.requiredContainerIds) &&
-    value.requiredContainerIds.length <= MAX_ROTATION_CONTAINER_REKEYS &&
+    value.requiredContainerIds.length <= MAX_STAGED_CARRIED_REKEYS &&
     value.requiredContainerIds.every(
       (containerId: unknown): containerId is string =>
         typeof containerId === "string" && containerId.length > 0,
