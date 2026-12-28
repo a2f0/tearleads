@@ -358,6 +358,22 @@ pub(super) fn create_offline_loro_note<S: StoragePort + ?Sized>(
         r#"DELETE FROM "document_history_updates" WHERE app_kind = 'documents' AND local_id = ?1"#,
         vec![SqlValue::Text(local_id.clone())],
     )?;
+    if let Some(doc_id) = spec.remote_document_id {
+        replace_document_container_links(storage, doc_id, &[spec.container_id], ts)?;
+    }
+    let _ = materialize_document_projections(
+        storage,
+        &doc,
+        &DocumentMaterializationInput {
+            local_id: &local_id,
+            document_id: spec.remote_document_id,
+            container_id: Some(spec.container_id),
+            organization_id: Some(spec.organization_id),
+            icon: None,
+            updated_at: ts,
+        },
+    )?;
+
     if spec.keep_queued_update {
         let update_id = derive_seed_uuid(
             signing_private_key,
@@ -387,22 +403,6 @@ pub(super) fn create_offline_loro_note<S: StoragePort + ?Sized>(
             }],
         )?;
     }
-
-    if let Some(doc_id) = spec.remote_document_id {
-        replace_document_container_links(storage, doc_id, &[spec.container_id], ts)?;
-    }
-    let _ = materialize_document_projections(
-        storage,
-        &doc,
-        &DocumentMaterializationInput {
-            local_id: &local_id,
-            document_id: spec.remote_document_id,
-            container_id: Some(spec.container_id),
-            organization_id: Some(spec.organization_id),
-            icon: None,
-            updated_at: ts,
-        },
-    )?;
     Ok(local_id)
 }
 

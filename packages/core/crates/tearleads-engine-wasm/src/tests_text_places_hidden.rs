@@ -6,7 +6,7 @@ use tearleads_client::repos::documents::{
     replace_document_container_links, update_document_projection_container,
 };
 use tearleads_client::repos::tombstone_holds::{
-    ContainerDocumentTombstoneHold, save_tombstone_hold,
+    ContainerDocumentTombstoneHold, delete_tombstone_hold, save_tombstone_hold,
 };
 use tearleads_client::repos::typed_places::forget_typed_places;
 
@@ -17,20 +17,32 @@ use crate::tests_remote_purge_fixtures::sign_document_into_second;
 /// Before anything else that happens here.
 const EARLIER: &str = "2026-04-01T00:00:00.000Z";
 
+fn save_hidden_hold(
+    db: &mut HostStoragePort<'_, NativeCallbackHost>,
+    id: &str,
+    folder: &str,
+    hidden: bool,
+) {
+    save_tombstone_hold(
+        db,
+        &ContainerDocumentTombstoneHold {
+            document_id: id.to_owned(),
+            container_id: folder.to_owned(),
+            tombstoned_at: EARLIER.to_owned(),
+            attempts: 0,
+            hidden,
+            updated_at: EARLIER.to_owned(),
+        },
+    )
+    .unwrap();
+}
+
 /// Puts the note into `folders`. A listing says that it has left `gone`, if `is_hidden`.
 fn show_in(host: &NativeCallbackHost, folders: &[&str], gone: &str, is_hidden: bool) {
     let mut db = HostStoragePort::new(host);
     let id = derive_stable_document_id(LOCAL_ID);
     replace_document_container_links(&mut db, &id, folders, SINCE).unwrap();
-    let hold = ContainerDocumentTombstoneHold {
-        document_id: id,
-        container_id: gone.to_owned(),
-        tombstoned_at: EARLIER.to_owned(),
-        attempts: 0,
-        hidden: is_hidden,
-        updated_at: EARLIER.to_owned(),
-    };
-    save_tombstone_hold(&mut db, &hold).unwrap();
+    save_hidden_hold(&mut db, &id, gone, is_hidden);
     update_document_projection_container(&mut db, LOCAL_ID, Some(folders[0]), SINCE).unwrap();
 }
 
@@ -79,14 +91,18 @@ fn bind_known_note(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     forget_typed_places(&mut db, "documents", LOCAL_ID).unwrap();
 }
 
-fn type_more(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+fn type_text(host: &NativeCallbackHost, state: &mut WasmEngineState, folder: &str, text: &str) {
     let note = json!({
         "localId": LOCAL_ID, "documentId": derive_stable_document_id(LOCAL_ID),
-        "containerId": ROOT_ID, "organizationId": ORG_ID, "documentKind": "note",
-        "title": "diary", "text": "my private text, longer", "userId": USER_ID,
+        "containerId": folder, "organizationId": ORG_ID, "documentKind": "note",
+        "title": "diary", "text": text, "userId": USER_ID,
         "runtimePeerSeed": RUNTIME_SEED,
     });
     let _ = call_ok(host, state, "saveDocument", &note);
+}
+
+fn type_more(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    type_text(host, state, ROOT_ID, "my private text, longer");
 }
 
 fn relink(host: &NativeCallbackHost, state: &mut WasmEngineState, added: &[&str]) {
@@ -168,4 +184,110 @@ fn what_is_typed_in_recovery_goes_to_the_private_folder_of_the_note() {
     );
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/sync"), 1);
+}
+
+fn hide_every_folder(host: &NativeCallbackHost, folders: &[&str]) {
+    let mut db = HostStoragePort::new(host);
+    let id = derive_stable_document_id(LOCAL_ID);
+    replace_document_container_links(&mut db, &id, folders, SINCE).unwrap();
+    for folder in folders {
+        save_hidden_hold(&mut db, &id, folder, true);
+    }
+    update_document_projection_container(&mut db, LOCAL_ID, None, SINCE).unwrap();
+}
+
+fn unhide_folder(host: &NativeCallbackHost, folder: &str) {
+    let mut db = HostStoragePort::new(host);
+    let id = derive_stable_document_id(LOCAL_ID);
+    delete_tombstone_hold(&mut db, &id, folder).unwrap();
+    update_document_projection_container(&mut db, LOCAL_ID, Some(folder), SINCE).unwrap();
+}
+
+fn type_second_edit(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    type_text(host, state, SHARED_ID, "my private text, second edit");
+}
+
+fn queue_additional_file(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    attach_file_in(
+        host,
+        state,
+        SHARED_ID,
+        ("slot-2", "blob-2", b"test2"),
+        false,
+    );
+}
+
+fn assert_held_then_confirmed(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut Server,
+    end: &str,
+    label: &str,
+) {
+    let held_path = format!("{SHARED_ID}/{ROOT_ID}//");
+    ask_for_sync(host, state, LOCAL_ID, &derive_stable_document_id(LOCAL_ID));
+    server.serve(host, state);
+    let has_write = |server: &Server| {
+        server
+            .sent
+            .iter()
+            .any(|(url, body)| url.contains(end) && body["outgoingUpdates"] != json!([]))
+    };
+    assert!(
+        !has_write(server),
+        "write must hold before confirm ({label})"
+    );
+    let pending = call_ok(host, state, "listPendingWrites", &json!({}));
+    assert_eq!(pending["heldPlaces"][0]["heldPath"], held_path, "{pending}");
+    assert!(confirm_place(
+        host,
+        state,
+        "documents",
+        LOCAL_ID,
+        &held_path
+    ));
+    server.sent.clear();
+    server.serve(host, state);
+    assert!(has_write(server), "confirmed write should send ({label})");
+}
+
+/// #4314 (`RecordRecoveryPlace`): writing `e1` (text or attachment) while hidden in Recovery,
+/// then having a lying listing show the note in `SHARED` and writing `e2` (text or attachment)
+/// while `e1` is still unsent, must hold the entire batch for `SHARED`'s readers until the user
+/// explicitly confirms the signed path.
+#[test]
+fn recovery_edit_then_shared_listing_and_second_edit_holds_until_confirmed() {
+    let cases: [(Act, Act, &str); 3] = [
+        (type_more, type_second_edit, "/sync"),
+        (attach_a_file, type_second_edit, "/blobs/"),
+        (type_more, queue_additional_file, "/blobs/"),
+    ];
+    for (first_act, second_act, end) in cases {
+        let (host, mut state, mut server) = device_with_a_note_in_both();
+        hide_every_folder(&host, &[ROOT_ID, SHARED_ID]);
+        first_act(&host, &mut state);
+        unhide_folder(&host, SHARED_ID);
+        second_act(&host, &mut state);
+        assert_held_then_confirmed(&host, &mut state, &mut server, end, end);
+    }
+}
+
+/// `NarrowOnLaterEdit`: typing `e1` while shown in `SHARED`, then having a lying tombstone
+/// hide `SHARED` (leaving only `ROOT` or hiding every folder into Recovery) before typing
+/// `e2`, must narrow consent and hold the batch for `SHARED`'s readers until confirmed.
+#[test]
+fn shared_edit_then_hidden_before_second_edit_holds_until_confirmed() {
+    for hide_all_into_recovery in [false, true] {
+        let (host, mut state, mut server) = device_with_a_note_in_both();
+        show_in(&host, &[ROOT_ID, SHARED_ID], SHARED_ID, false);
+        type_more(&host, &mut state);
+        if hide_all_into_recovery {
+            hide_every_folder(&host, &[ROOT_ID, SHARED_ID]);
+        } else {
+            show_in(&host, &[ROOT_ID, SHARED_ID], SHARED_ID, true);
+        }
+        type_second_edit(&host, &mut state);
+        let label = format!("recovery={hide_all_into_recovery}");
+        assert_held_then_confirmed(&host, &mut state, &mut server, "/sync", &label);
+    }
 }

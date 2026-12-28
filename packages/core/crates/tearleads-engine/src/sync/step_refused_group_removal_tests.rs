@@ -387,7 +387,6 @@ fn multi_linked_group_removal_refreshes_groups_for_doc_and_attach() {
             DOC,
             "11111111-2222-4333-8444-5555555555e1",
         );
-        seed_typed_places_from_projection(&mut w.org.storage, "documents", LOCAL, &read_proj);
         if via_attach {
             replace_loro_slots(
                 &mut w.org.storage,
@@ -402,6 +401,7 @@ fn multi_linked_group_removal_refreshes_groups_for_doc_and_attach() {
                 b"own",
             );
         }
+        seed_typed_places_from_projection(&mut w.org.storage, "documents", LOCAL, &read_proj);
         let (mut group_reads, mut reads) = (0usize, 0usize);
         let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
             if req.url.ends_with("/documents/writer-projections/query") {

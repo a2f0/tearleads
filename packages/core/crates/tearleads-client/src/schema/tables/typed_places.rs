@@ -47,9 +47,11 @@ const CONTAINER_LISTED_PLACES: TableDefinition = TableDefinition {
 ///
 /// Columns:
 /// - `app_kind` / `local_id`: The document, as in `documents`.
-/// - `container_id`: A folder that holds it. A folder's own name is held by the folder.
+/// - `container_id`: A folder that holds it, or empty string for the author-only Recovery sentinel.
+///   A folder's own name is held by the folder.
 /// - `path`: The place that was shown. Empty for a folder that was added elsewhere since, and
-///   a single slash if a backup shows the work elsewhere, so that it goes only to the user.
+///   a single slash if the work was written in Recovery, narrowed past every previously shown
+///   folder, or shown elsewhere by a backup, so that it goes only to the user.
 /// - `held_path`: The signed place for which the work waits, as somebody new could read it
 ///   there. Null while nothing waits.
 const DOCUMENT_TYPED_PLACES: TableDefinition = TableDefinition {

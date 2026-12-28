@@ -203,7 +203,7 @@ const NAMES_ALL_LINKS: [(&str, usize); 27] = [
     ("tearleads-client/src/repos/intent_ops.rs", 1),
     ("tearleads-client/src/repos/refuted_container_roles.rs", 3),
     ("tearleads-client/src/repos/tombstone_holds.rs", 3),
-    ("tearleads-client/src/repos/typed_places.rs", 1),
+    ("tearleads-client/src/repos/typed_places_sql.rs", 1),
     ("tearleads-client/src/repos/waiting_moves.rs", 2),
     ("tearleads-engine-wasm/src/sync_intent_documents.rs", 1),
     ("tearleads-engine-wasm/src/sync_workflow_codec.rs", 1),

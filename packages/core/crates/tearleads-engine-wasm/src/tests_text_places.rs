@@ -295,72 +295,73 @@ fn type_in_plans(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     type_in_a_known_note(host, state, PLANS_ID);
 }
 
-/// A file waits in a note that has nothing else to send.
-fn attach_a_file(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+/// Queues an attachment on `LOCAL_ID`, optionally marking prior history updates settled first.
+fn attach_file_in(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    folder: &str,
+    (slot_id, storage_key, payload): (&str, &str, &[u8]),
+    settle_history: bool,
+) {
+    use tearleads_client::repos::attachments::{
+        PendingAttachmentRecord, upsert_pending_attachment,
+    };
+    let key = encode_canonical_base64(&[0x5A_u8; 32]);
     let _ = call_ok(
         host,
         state,
         "installBlobKey",
-        &json!({
-            "blobKeyBase64": encode_canonical_base64(&[0x5A_u8; 32]),
-            "blobNamespace": "ns-text-places",
-        }),
+        &json!({ "blobKeyBase64": key, "blobNamespace": "ns-text-places" }),
     );
     let _ = call_ok(
         host,
         state,
         "writeBlob",
-        &json!({ "storageKey": "blob-1", "dataBase64": encode_canonical_base64(b"test") }),
+        &json!({ "storageKey": storage_key, "dataBase64": encode_canonical_base64(payload) }),
     );
-    let digest = tearleads_core::hash::sha256_bytes(b"test").iter().fold(
-        String::with_capacity(64),
-        |mut out, b| {
-            use std::fmt::Write as _;
-            let _ = write!(out, "{b:02x}");
-            out
-        },
-    );
+    let digest = tearleads_engine::sync::hex_lower(&tearleads_core::hash::sha256_bytes(payload));
     save_diary_note(
         host,
         state,
         LOCAL_ID,
         true,
-        PLANS_ID,
+        folder,
         Some(json!([{
-            "slotId": "slot-1", "name": "scan.pdf", "mimeType": "application/pdf",
-            "byteLength": 4, "contentSha256": digest,
+            "slotId": slot_id, "name": "scan.pdf", "mimeType": "application/pdf",
+            "byteLength": payload.len(), "contentSha256": digest,
         }])),
     );
-    // Mark the seed history as settled so Loro retains the attachment slot while
-    // leaving zero queued text edits.
-    HostStoragePort::new(host)
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "document_history_updates"
-                    SET update_id = NULL, origin = 'remote',
-                        partial_start_version_vector = NULL,
-                        partial_end_version_vector = NULL
-                    WHERE local_id = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(LOCAL_ID.to_owned())],
-        })
-        .unwrap();
-    tearleads_client::repos::attachments::upsert_pending_attachment(
-        &mut HostStoragePort::new(host),
-        &tearleads_client::repos::attachments::PendingAttachmentRecord {
-            local_id: LOCAL_ID.to_owned(),
-            slot_id: "slot-1".to_owned(),
-            name: "scan.pdf".to_owned(),
-            mime_type: Some("application/pdf".to_owned()),
-            storage_key: "blob-1".to_owned(),
-            byte_length: 4,
-            content_sha256: digest,
-            created_at: SINCE.to_owned(),
-            requeued: false,
-            upload: None,
-        },
-    )
-    .unwrap();
+    if settle_history {
+        // Mark the seed history as settled so Loro retains the attachment slot without queued edits.
+        let sql = r#"UPDATE "document_history_updates" SET update_id = NULL, origin = 'remote',
+                     partial_start_version_vector = NULL, partial_end_version_vector = NULL
+                     WHERE local_id = ?1"#;
+        HostStoragePort::new(host)
+            .exec(&SqlQuery {
+                sql: sql.to_owned(),
+                bindings: vec![SqlValue::Text(LOCAL_ID.to_owned())],
+            })
+            .unwrap();
+    }
+    let rec = PendingAttachmentRecord {
+        local_id: LOCAL_ID.to_owned(),
+        slot_id: slot_id.to_owned(),
+        name: "scan.pdf".to_owned(),
+        mime_type: Some("application/pdf".to_owned()),
+        storage_key: storage_key.to_owned(),
+        byte_length: i64::try_from(payload.len()).unwrap(),
+        content_sha256: digest,
+        created_at: SINCE.to_owned(),
+        requeued: false,
+        upload: None,
+    };
+    upsert_pending_attachment(&mut HostStoragePort::new(host), &rec).unwrap();
     ask_for_sync(host, state, LOCAL_ID, &derive_stable_document_id(LOCAL_ID));
+}
+
+/// A file waits in a note that has nothing else to send.
+fn attach_a_file(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    attach_file_in(host, state, PLANS_ID, ("slot-1", "blob-1", b"test"), true);
 }
 
 fn move_a_plain_note(host: &NativeCallbackHost, state: &mut WasmEngineState) {
