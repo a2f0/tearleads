@@ -145,6 +145,31 @@ test("missing group details stay visible and unclipped alongside membership chan
   // Right above the 760px tablet breakpoint so the table stays unfolded with
   // its Change column squeezed near the 10rem minimum width.
   await page.setViewportSize({ width: 780, height: 800 });
+  // Registration persists the founding directory and group policies locally so
+  // warm reads work offline with zero HTTP. Wait for sign-in and initial sync
+  // to finish, then block group policy reads and clear derived policy caches
+  // via Rebuild Sync State so this cold read exercises the missing-details row.
+  await page.goto("/app/explorer/sync");
+  await expect(
+    page.getByRole("button", { exact: true, name: "All changes synced" }),
+  ).toBeVisible({ timeout: 60_000 });
+  const rebuild = page.getByRole("button", { name: "Rebuild Sync State" });
+  await expect(rebuild).toBeEnabled({ timeout: 60_000 });
+  await page.route("**/principals/group/*/policy*", (route) => route.abort());
+  // Wait for the root listing that Rebuild starts right after clearing derived
+  // principal policy & directory caches, then wait for Rebuild to finish.
+  await Promise.all([
+    page.waitForResponse(
+      (res) =>
+        res.request().method() === "POST" &&
+        res.url().includes("/containers/parent-lanes/query") &&
+        res.ok(),
+      { timeout: 60_000 },
+    ),
+    rebuild.click(),
+  ]);
+  await expect(rebuild).toBeEnabled({ timeout: 60_000 });
+
   const history = await openPolicyHistory(page);
   await expect(history.getByRole("columnheader")).toHaveCount(4);
   const desktopRow = foundingRow(history);
