@@ -39,7 +39,7 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Deleting attachment bytes nothing names | `queue_orphan_blob_reclaims`, `list_orphan_blob_reclaims`, `acknowledge_orphan_blob_reclaim` | Entry 12, B14. **In use**, keep them. `is_blob_storage_key_referenced` is gone: `is_storage_key_referenced_by_any_attachment` does the same |
 | Checking a leave request | `verify_organization_leave_request` | Entry 16, B18 |
 | Refusing a folder in an organization it left | `is_container_binding_superseded` | Entry 17, described below. **In use** since, keep it |
-| Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, described below |
+| Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, **In use** via [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs) and [`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs), keep them |
 | Keeping group names for the next start | `save_org_group_display_names` | Entry 13. Gone: sync reads the names itself and stores them in [`group_names.rs`](../../../packages/core/crates/tearleads-client/src/repos/group_names.rs), once the app asks for them with `SyncWantGroupNames` |
 | Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, test-only. Production calls [`recite_held_pinned_descendants`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs), `recite_pinned_descendants_best_effort`, and [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_recite.rs) across share, move, revoke, rekey, and group/org rotation |
 
@@ -64,15 +64,15 @@ Before, the client wrote down which document it was about to load. If the app
 died while loading, the next start counted that, and after three times set the
 update aside. The tables and the decisions were ported
 ([`document_loro.rs:119`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs)),
-and nothing writes them.
+and at `5eb6eb47f` nothing wrote them.
 
-An update that crashes the document library would crash the app on every start.
-Only someone who may write in the folder can make one, and no such update is
-known. How sure: the missing caller is certain. Whether Rust code can still be
-crashed this way was not tried.
-
-**Fix:** decide first whether the Rust library needs it. If not, delete the code
-and the part of `VoidUpdateProgress` that models it. Nobody takes this now.
+**Fixed:** [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs)
+claims ended-lifetime windows before pulls, sets `maxPageUpdates: 1` while
+isolating suspect updates, wraps [`judge_and_apply_pulled_document_page_in_window`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull.rs)
+in durable `Read` windows that close atomically with each page commit, wraps
+[`VerifyDocumentHistoryStepMachine`](../../../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)
+pages in non-counting `History` windows (skipping isolating scopes), and clears
+Loro crash state on remote reset in [`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs).
 
 ### Folders below a changed folder are not signed again
 
@@ -107,8 +107,8 @@ of the engine. All of this is read, not run.
 | Lost | What a user notices | Suggested fix |
 | --- | --- | --- |
 | The list of finished downloads. The engine records them ([`sync_download_history.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_download_history.rs)), while the panel used to read the SDK's own list | Explorer's Downloads panel never showed a finished download | **Fixed.** [`domainDownloadHistory.ts`](../../../packages/app/src/providers/sdk/domainDownloadHistory.ts) reads and clears the engine's list via `listDownloadHistory` / `clearDownloadHistory`, and the dead in-memory SDK store in [`downloadHistory.ts`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts) was removed |
-| The security incident for a group whose signed name differs from the shown one. The share is still refused, but [`engineContainerContentsOps.ts:350`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsOps.ts) only logs it and returns `false` | The share fails without a reason, and System Monitor lists no incident | Let the engine record it. Then `recordSecurityIncident` can go |
-| Text in an open note that could not be saved, when another device purges the note. The engine keeps a purged note if something in the database is unsent ([`purge.rs:236`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)), but does not ask the open note, and then closes it ([`session_manager.rs:129`](../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs)). Whether the old client lost it too was not checked | The note closes and that text is gone. Rare: every edit is saved at once, so it takes a failed save just before | Count an open note with unsaved text as unsent work |
+| The security incident for a group whose signed name differs from the shown one. Previously [`engineContainerContentsOps.ts:350`](../../../packages/client-sdk/src/engine-workflows/containers/engineContainerContentsOps.ts) only logged it and returned `false` | The share failed without a reason, and System Monitor listed no incident | **Fixed.** The engine verifies `chosenGroupName` and records an `object_mismatch` incident on mismatch ([`tests_remote_org_group_share_by_intent.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/tests_remote_org_group_share_by_intent.rs)) |
+| Text in an open note that could not be saved, when another device purges the note. Previously the engine kept a purged note only if something in the database was unsent ([`purge.rs:236`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs)), without asking the open note | The note closed and unsaved text was lost after a failed save just before a remote purge | **Fixed.** Purge settlement flushes dirty open sessions into Recovery before teardown (`flushed_dirty_session` in [`purge.rs`](../../../packages/core/crates/tearleads-engine/src/sync/purge.rs), covered by [`tests_open_note_unsaved_purge.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/tests_open_note_unsaved_purge.rs)) |
 
 One command that was taken out is no loss. `rotateDeviceKeyEpoch` renewed a
 user's key without removing a device. The old client (commit `337225559`) had no
@@ -324,7 +324,7 @@ or when the function goes.
   the dormant metadata sweep.
 - [Local keyring](../client-sdk/local-keyring.md): the two subscription restore
   calls.
-- The mapping tables of these models: `DiscoveryLaneResumption`, `VoidUpdateProgress`,
+- The mapping tables of these models: `DiscoveryLaneResumption`,
   `DocumentListingConvergence`,
   `DocumentMovePlacement`, `DocumentCreateAdoption`, `ContainerCreateAdoption`,
   `PurgeRecovery`, `AttachmentReaddReconcile`, `AttachmentRemovedSlotDetach`,

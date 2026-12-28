@@ -71,6 +71,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) kept_folder_keys: KeptFolderKeys,
     pub(super) asked_people: AskedPeople,
     pub(super) hinted_user_key_epochs: StringMap<u32>,
+    pub(super) loro_lifetime: super::document_loro_isolation::LoroLifetimeState,
     stats: SyncExecutorStats,
 }
 
@@ -141,6 +142,7 @@ impl DefaultSyncLaneExecutor {
             kept_folder_keys: KeptFolderKeys::default(),
             asked_people: AskedPeople::default(),
             hinted_user_key_epochs: StringMap::new(),
+            loro_lifetime: super::document_loro_isolation::LoroLifetimeState::default(),
             stats: SyncExecutorStats::default(),
         }
     }

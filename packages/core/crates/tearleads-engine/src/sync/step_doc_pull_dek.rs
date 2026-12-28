@@ -16,7 +16,8 @@ use self::key_pin::persist_content_key_bundle_if_current_or_newer;
 use super::containers::container_roles::{names_another_document, require_signed_name};
 use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::device_keys::EpochSecretMap;
-use super::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page};
+use super::document_loro_isolation::read_isolating_page_limit;
+use super::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page_in_window};
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::{collect_document_container_keks, req_field};
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
@@ -313,15 +314,25 @@ pub(super) fn finalize_dek_log_recovery<P: StepPorts>(
     Ok((page, recovered))
 }
 
+pub(super) struct PulledDocScope<'a> {
+    pub(super) app_kind: &'a str,
+    pub(super) local_id: &'a str,
+    pub(super) document_id: &'a str,
+    pub(super) doc_projection: &'a Value,
+}
+
 pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-    doc_projection: &Value,
+    doc: &PulledDocScope<'_>,
     mut page: PullPageContext,
     recovered_deks: &RecoveredDocumentDeks,
 ) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
+    let (app_kind, local_id, document_id, doc_projection) = (
+        doc.app_kind,
+        doc.local_id,
+        doc.document_id,
+        doc.doc_projection,
+    );
     let organization_id = extract_doc_org_id(doc_projection)?;
     let vouched = VouchedUsers::compared_for_document(
         doc_projection,
@@ -354,10 +365,11 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
         icon: None,
         updated_at: deps.env.now_iso,
     };
+    let window_scope = deps.exec.begin_loro_read_window(deps.env.now_ms);
     let writer_public_keys = page
         .held
         .effective_signers_for_org(deps.exec, Some(&organization_id));
-    let applied = judge_and_apply_pulled_document_page(
+    let applied_res = judge_and_apply_pulled_document_page_in_window(
         deps.storage,
         deps.crypto,
         &page.response,
@@ -381,8 +393,11 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
                 .then_some(&proj_meta),
             now_iso: deps.env.now_iso,
         },
-    )?;
+        Some(window_scope.as_ref()),
+    );
     drop(writer_public_keys);
+    deps.exec.end_loro_window();
+    let applied = applied_res?;
     page.held.store_vouched(deps, &vouched)?;
     if let Some(bundle) = doc_projection.get("contentKeyBundle")
         && persist_content_key_bundle_if_current_or_newer(deps.storage, app_kind, local_id, bundle)?
@@ -406,6 +421,8 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     }
     let mut next_frontier = page.base_frontier.clone();
     next_frontier.local_version_vector = Some(applied.frontier_version_vector);
+    next_frontier.max_page_updates =
+        read_isolating_page_limit(deps.storage, app_kind, local_id, document_id)?;
     next_frontier.processed_through_update_id = None;
     next_frontier.pull_cursor = Some(next_cursor);
     Ok(Some((page.base_frontier, next_frontier, next_page_count)))

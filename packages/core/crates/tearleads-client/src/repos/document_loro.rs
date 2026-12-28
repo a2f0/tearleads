@@ -2,9 +2,10 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
+use super::verdicts_types::{DocumentVoidStage, MAX_LORO_RUNTIME_ATTEMPTS};
 use super::{
-    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_text,
-    run_in_savepoint,
+    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, opt_text,
+    req_text, run_in_savepoint,
 };
 
 /// Window kind stored in `document_loro_windows.kind`.
@@ -195,6 +196,23 @@ pub fn delete_own_loro_window<S: StoragePort + ?Sized>(
     Ok(res.rows_affected > 0)
 }
 
+/// Returns `true` if `lifetime_id` already has any open row in
+/// `document_loro_windows` across any scope.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn has_open_loro_window_for_lifetime<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    lifetime_id: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT 1 FROM "document_loro_windows" WHERE lifetime_id = ?1 LIMIT 1"#,
+        vec![SqlValue::Text(lifetime_id.to_owned())],
+    )?;
+    Ok(!res.rows.is_empty())
+}
+
 /// Marks all windows owned by `lifetime_id` as `counts = 0`.
 ///
 /// # Errors
@@ -336,5 +354,118 @@ pub fn delete_document_loro_state<S: StoragePort + ?Sized>(
             )?;
         }
         Ok(())
+    })
+}
+
+/// Input for [`record_loro_runtime_attempt`].
+#[derive(Debug, Clone, Copy)]
+pub struct LoroRuntimeAttemptInput<'a> {
+    /// Local document scope `app_kind`.
+    pub app_kind: &'a str,
+    /// Local document scope `local_id`.
+    pub local_id: &'a str,
+    /// Server document ID.
+    pub document_id: &'a str,
+    /// Server update ID whose read terminated the process lifetime.
+    pub update_id: &'a str,
+    /// Running judge identifier.
+    pub judge: &'a str,
+    /// Diagnostic message stored on the void row.
+    pub message: &'a str,
+    /// Current ISO-8601 timestamp.
+    pub now_iso: &'a str,
+}
+
+fn text_binds(values: &[&str]) -> Vec<SqlValue> {
+    values
+        .iter()
+        .map(|s| SqlValue::Text((*s).to_owned()))
+        .collect()
+}
+
+/// Records one Loro runtime failure/crash attempt for
+/// `(app_kind, local_id, update_id)` under `judge`, incrementing `attempts` up
+/// to [`MAX_LORO_RUNTIME_ATTEMPTS`].
+///
+/// Unlike [`super::verdicts::record_document_sync_verdicts`], this persists
+/// attempts even before a `documents` row exists (e.g. a crash on the first
+/// pull of a newly discovered document), while still refusing when an existing
+/// `documents` row is bound to a different `document_id` or when a
+/// deterministic non-runtime void already exists under `judge`.
+///
+/// Returns `Ok(Some(next_attempts))` when recorded, or `Ok(None)` when skipped.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn record_loro_runtime_attempt<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    input: &LoroRuntimeAttemptInput<'_>,
+) -> Result<Option<i64>, RepoError> {
+    run_in_savepoint(storage, "record_loro_attempt", |tx| {
+        let doc_res = exec_sql(
+            tx,
+            r#"SELECT document_id FROM "documents" WHERE app_kind = ?1 AND local_id = ?2"#,
+            text_binds(&[input.app_kind, input.local_id]),
+        )?;
+        if let Some(doc_row) = doc_res.rows.first()
+            && let Some(bound_id) = opt_text(doc_row, "documents", "document_id")?
+            && bound_id != input.document_id
+        {
+            return Ok(None);
+        }
+        let existing = exec_sql(
+            tx,
+            r#"SELECT stage, attempts, judge FROM "document_void_updates"
+               WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3"#,
+            text_binds(&[input.app_kind, input.local_id, input.update_id]),
+        )?;
+        let next_attempts = if let Some(row) = existing.rows.first() {
+            let prev_judge = req_text(row, "document_void_updates", "judge")?;
+            let prev_stage = req_text(row, "document_void_updates", "stage")?;
+            let prev_attempts = opt_i64(row, "document_void_updates", "attempts")?;
+            if prev_judge == input.judge {
+                if prev_stage != DocumentVoidStage::LoroRuntime.as_str() {
+                    return Ok(None);
+                }
+                prev_attempts
+                    .unwrap_or(0)
+                    .saturating_add(1)
+                    .min(MAX_LORO_RUNTIME_ATTEMPTS)
+            } else {
+                1
+            }
+        } else {
+            1
+        };
+        let mut bindings: Vec<SqlValue> = [
+            input.app_kind,
+            input.local_id,
+            input.document_id,
+            input.update_id,
+            DocumentVoidStage::LoroRuntime.as_str(),
+            input.message,
+        ]
+        .into_iter()
+        .map(|s| SqlValue::Text(s.to_owned()))
+        .collect();
+        bindings.push(SqlValue::Integer(next_attempts));
+        bindings.push(SqlValue::Text(input.judge.to_owned()));
+        bindings.push(SqlValue::Text(input.now_iso.to_owned()));
+        let _ = exec_sql(
+            tx,
+            r#"INSERT INTO "document_void_updates" (
+                 app_kind, local_id, document_id, update_id, stage, message,
+                 attempts, judge, voided_at
+               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+               ON CONFLICT (app_kind, local_id, update_id) DO UPDATE SET
+                 document_id = excluded.document_id,
+                 stage = excluded.stage,
+                 message = excluded.message,
+                 attempts = excluded.attempts,
+                 judge = excluded.judge,
+                 voided_at = excluded.voided_at"#,
+            bindings,
+        )?;
+        Ok(Some(next_attempts))
     })
 }

@@ -6,31 +6,29 @@ use loro::PeerID;
 use serde_json::{Map, Value};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_client::repos::documents::{get_document, touch_or_upsert_document};
-use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
-    append_remote_history_updates_idempotent, list_queued_history_updates,
-    settle_queued_history_update,
-};
+use tearleads_client::repos::history::append_remote_history_updates_idempotent;
 use tearleads_client::repos::verdicts::{
-    DocumentSyncVerdictInput, RecordedDocumentVoid, get_document_sync_progress,
-    list_recorded_import_voids, record_document_sync_verdicts,
+    RecordedDocumentVoid, get_document_sync_progress, list_recorded_import_voids,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use crate::crdt::document_shape::list_document_attachments;
-use crate::crdt::{
-    decode_base64, encode_base64, encode_version_vector, export_full_history_snapshot,
-    get_import_blob_metadata, satisfies_version_vector, version_vectors_equal,
-};
+use crate::crdt::{encode_version_vector, export_full_history_snapshot, satisfies_version_vector};
 use crate::materializer::{DocumentMaterializationInput, materialize_pulled_document_projections};
 
+pub use super::document_loro_isolation::LoroReadWindowScope;
+use super::document_loro_isolation::{
+    claim_foreign_loro_windows, close_loro_window, open_pull_read_window_if_needed,
+};
 pub use super::document_pull_judge::DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES;
 use super::document_pull_judge::{
     JudgePageContext, JudgedPullPage, build_pull_page_position, build_updated_document_row,
     judge_pulled_updates_on_scratch,
+};
+use super::document_pull_settle::{
+    build_remote_tail_rows, settle_matching_queued_updates_by_content,
+    settle_pulled_verdicts_and_loro_window,
 };
 pub use super::document_sync_types::{AppliedPullPageOutcome, DocumentPullBatchResult};
 use super::document_sync_wire::{
@@ -252,21 +250,47 @@ impl std::fmt::Debug for ApplyPulledPageInput<'_> {
 /// Returns [`SyncError`] if the document is terminally purged, if an update's
 /// epoch DEK is missing or fails commitment verification, if a `WriteHeader`
 /// signature fails, or on SQLite failure.
-pub fn judge_and_apply_pulled_document_page<S, C>(
+pub fn judge_and_apply_pulled_document_page<S: StoragePort + ?Sized, C: BulkCryptoPort + ?Sized>(
     storage: &mut S,
     crypto: &C,
     response: &DocumentSyncResponseWire,
     input: &ApplyPulledPageInput<'_>,
-) -> Result<AppliedPullPageOutcome, SyncError>
-where
+) -> Result<AppliedPullPageOutcome, SyncError> {
+    judge_and_apply_pulled_document_page_in_window(storage, crypto, response, input, None)
+}
+
+/// Like [`judge_and_apply_pulled_document_page`], wrapping scratch-Loro
+/// judging and save in a durable `document_loro_windows` read window
+/// (`VoidUpdateProgress.tla`, `RecordBeforeImport`) when `window` is supplied.
+///
+/// # Errors
+/// As for [`judge_and_apply_pulled_document_page`].
+pub fn judge_and_apply_pulled_document_page_in_window<
     S: StoragePort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-{
+>(
+    storage: &mut S,
+    crypto: &C,
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    window: Option<LoroReadWindowScope<'_>>,
+) -> Result<AppliedPullPageOutcome, SyncError> {
     if get_document_purge_checkpoint(storage, &response.document_id)?.is_some() {
         return Err(SyncError::Protocol(format!(
             "refusing pull page for terminally purged document {}",
             response.document_id
         )));
+    }
+    if let Some(scope) = window {
+        let _ = claim_foreign_loro_windows(
+            storage,
+            input.app_kind,
+            input.local_id,
+            &response.document_id,
+            scope.lifetime_id,
+            DOCUMENT_VERDICT_JUDGE,
+            input.now_iso,
+        )?;
     }
 
     let reconstructed = reconstruct_document_from_storage(
@@ -293,8 +317,19 @@ where
         .filter(RecordedDocumentVoid::is_final)
         .map(|v| (v.update_id, v.stage)),
     );
+    let opened_window = open_pull_read_window_if_needed(
+        storage,
+        input.app_kind,
+        input.local_id,
+        &response.document_id,
+        window,
+        &response.updates,
+        &known_final_voids,
+        DOCUMENT_VERDICT_JUDGE,
+        input.now_iso,
+    )?;
 
-    let judged = judge_pulled_updates_on_scratch(
+    let judged = match judge_pulled_updates_on_scratch(
         crypto,
         &response.updates,
         &JudgePageContext {
@@ -311,78 +346,25 @@ where
                 .rebuild_budget_bytes
                 .unwrap_or(DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES),
         },
-    )?;
-
-    commit_pulled_page_to_storage(storage, response, input, &judged)
-}
-
-fn build_remote_tail_rows(
-    input: &ApplyPulledPageInput<'_>,
-    judged: &JudgedPullPage,
-) -> Vec<DocumentHistoryUpdate> {
-    judged
-        .accepted
-        .iter()
-        .map(|u| DocumentHistoryUpdate {
-            id: format!("remote:{}", u.id),
-            app_kind: input.app_kind.to_owned(),
-            local_id: input.local_id.to_owned(),
-            update_data: encode_base64(&u.plaintext),
-            created_at: u.created_at.clone(),
-            state: HistoryUpdateState::SettledTail {
-                origin: SettledTailOrigin::Remote,
-                rekey_count: 0,
-            },
-        })
-        .collect()
-}
-
-#[inline(never)]
-fn settle_matching_queued_updates_by_content<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    input: &ApplyPulledPageInput<'_>,
-    judged: &JudgedPullPage,
-) -> Result<(), RepoError> {
-    if judged.accepted.is_empty() {
-        return Ok(());
-    }
-    let queued = list_queued_history_updates(tx, input.app_kind, input.local_id)?;
-    if queued.is_empty() {
-        return Ok(());
-    }
-    for acc in &judged.accepted {
-        let matched = queued.iter().find(|row| match &row.state {
-            HistoryUpdateState::QueuedLocal { update_id, .. }
-            | HistoryUpdateState::Outbox { update_id, .. } => update_id == &acc.id,
-            HistoryUpdateState::SettledTail { .. } => false,
-        });
-        let Some(row) = matched else {
-            continue;
-        };
-        let Ok(local_bytes) = decode_base64(&row.update_data) else {
-            continue;
-        };
-        if local_bytes != acc.plaintext.as_slice() {
-            continue;
+    ) {
+        Ok(judged) => judged,
+        Err(err) => {
+            if let Some(scope) = opened_window {
+                let _ = close_loro_window(storage, input.app_kind, input.local_id, scope);
+            }
+            return Err(err);
         }
-        let Ok(meta) = get_import_blob_metadata(&local_bytes) else {
-            continue;
-        };
-        let spans_match = version_vectors_equal(
-            Some(&meta.partial_start_version_vector),
-            Some(&acc.partial_start_vv),
-        )
-        .unwrap_or(false)
-            && version_vectors_equal(
-                Some(&meta.partial_end_version_vector),
-                Some(&acc.partial_end_vv),
-            )
-            .unwrap_or(false);
-        if spans_match {
-            let _ = settle_queued_history_update(tx, input.app_kind, input.local_id, &acc.id)?;
+    };
+
+    match commit_pulled_page_to_storage(storage, response, input, &judged, opened_window) {
+        Ok(outcome) => Ok(outcome),
+        Err(err) => {
+            if let Some(scope) = opened_window {
+                let _ = close_loro_window(storage, input.app_kind, input.local_id, scope);
+            }
+            Err(err)
         }
     }
-    Ok(())
 }
 
 fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
@@ -390,6 +372,7 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
     response: &DocumentSyncResponseWire,
     input: &ApplyPulledPageInput<'_>,
     judged: &JudgedPullPage,
+    opened_window: Option<LoroReadWindowScope<'_>>,
 ) -> Result<AppliedPullPageOutcome, SyncError> {
     let final_frontier = encode_version_vector(&judged.scratch);
     let accepted_ids: Vec<_> = judged.accepted.iter().map(|u| u.id.clone()).collect();
@@ -399,6 +382,11 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
         .map(|u| u.partial_end_vv.as_str())
         .collect();
     let voided_ids: Vec<_> = judged.voids.iter().map(|v| v.update_id.clone()).collect();
+    let processed_ids: Vec<_> = accepted_ids
+        .iter()
+        .chain(voided_ids.iter())
+        .cloned()
+        .collect();
     let preempted: Vec<_> = judged
         .preemptions
         .iter()
@@ -413,6 +401,9 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
         if existing.is_none()
             && is_superseded_doc_row(tx, input.app_kind, input.local_id, &response.document_id)?
         {
+            if let Some(scope) = opened_window {
+                let _ = close_loro_window(tx, input.app_kind, input.local_id, scope)?;
+            }
             return Ok(false);
         }
         if let Some(bound_id) = existing.as_ref().and_then(|d| d.document_id.as_deref())
@@ -436,33 +427,16 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
             judged.deferred_ids.is_empty(),
         )?;
         let _ = touch_or_upsert_document(tx, &doc_row)?;
-        let pulled_slots: Vec<String> = list_document_attachments(&judged.scratch)
-            .into_iter()
-            .map(|slot| slot.slot_id)
-            .collect();
-        if !pulled_slots.is_empty() {
-            let _ = record_attachment_slots(
-                tx,
-                input.app_kind,
-                input.local_id,
-                &response.document_id,
-                &pulled_slots,
-                input.now_iso,
-            )?;
-        }
-        let _ = record_document_sync_verdicts(
+        settle_pulled_verdicts_and_loro_window(
             tx,
-            &DocumentSyncVerdictInput {
-                app_kind: input.app_kind,
-                local_id: input.local_id,
-                document_id: &response.document_id,
-                judge: DOCUMENT_VERDICT_JUDGE,
-                now_iso: input.now_iso,
-                accepted_update_ids: &accepted_ids,
-                voids: &judged.voids,
-                preemptions: &judged.preemptions,
-                pull_page: Some(&pull_pos),
-            },
+            response,
+            input,
+            judged,
+            &accepted_ids,
+            &processed_ids,
+            &pull_pos,
+            has_incomplete,
+            opened_window,
         )?;
         maybe_mark_reconcile_lost_ops(
             tx,

@@ -8,6 +8,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
+pub use super::document_loro::{LoroRuntimeAttemptInput, record_loro_runtime_attempt};
 use super::verdicts_types::{
     CursorTransition, PullPremise, apply_advanced_transition, compute_cursor_transition,
     parse_own_peer_ids,

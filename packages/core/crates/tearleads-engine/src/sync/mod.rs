@@ -90,9 +90,16 @@ mod document_link_set_blobs;
 mod document_link_set_bundle;
 mod document_link_set_helpers;
 mod document_link_set_load;
+/// Durable Loro crash-window tracking and single-update fault isolation.
+pub mod document_loro_isolation;
+#[cfg(test)]
+mod document_loro_isolation_step_tests;
+#[cfg(test)]
+mod document_loro_isolation_tests;
 /// Batched & single document pull, committed-DEK decryption, void judgement, and materialization.
 pub mod document_pull;
 mod document_pull_judge;
+mod document_pull_settle;
 /// Outgoing queue push, settlement, and 409 conflict handling.
 pub mod document_push;
 mod document_push_seed;

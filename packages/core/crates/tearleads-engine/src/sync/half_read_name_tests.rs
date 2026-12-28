@@ -15,7 +15,9 @@ use super::projections_logs::RecoveredDocumentDeks;
 use super::projections_wire::HeldProjectionCitations;
 use super::served_organization_tests::fixtures::NOW;
 use super::served_organization_tests::{DOCUMENT, FOLDER, HOME, document_in};
-use super::step_doc_pull_dek::{PullPageContext, apply_pulled_page_and_next_frontier};
+use super::step_doc_pull_dek::{
+    PullPageContext, PulledDocScope, apply_pulled_page_and_next_frontier,
+};
 use super::step_doc_verify::build_raw_pull_frontier;
 use super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
 use super::step_repair_stale_tests::lane_of;
@@ -86,12 +88,15 @@ impl Name {
                 now_iso: NOW,
             },
         };
+        let doc = PulledDocScope {
+            app_kind: CONTAINER_METADATA_APP_KIND,
+            local_id: FOLDER,
+            document_id: DOCUMENT,
+            doc_projection: &self.projection,
+        };
         let following = apply_pulled_page_and_next_frontier(
             &mut deps,
-            CONTAINER_METADATA_APP_KIND,
-            FOLDER,
-            DOCUMENT,
-            &self.projection,
+            &doc,
             page,
             &RecoveredDocumentDeks::default(),
         )

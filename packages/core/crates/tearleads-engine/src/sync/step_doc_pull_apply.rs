@@ -7,6 +7,7 @@ use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
+use super::document_loro_isolation::scope_needs_isolated_pull;
 use super::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
 use super::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, parse_document_sync_response,
@@ -21,7 +22,7 @@ use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_pull::{DrainPullPagesStep, PullPhase};
 use super::step_doc_pull_dek::{
     CommittedFrontierState, DekRecoveryNeed, DekRecoveryState, MAX_PULL_PAGES_PER_SYNC,
-    PullPageContext, apply_pulled_page_and_next_frontier, begin_dek_recovery,
+    PullPageContext, PulledDocScope, apply_pulled_page_and_next_frontier, begin_dek_recovery,
     build_pull_page_request, continue_dek_after_current_kek_logs, finalize_dek_log_recovery,
 };
 use super::step_doc_verify::verify_pulled_page_and_next_frontier;
@@ -284,25 +285,16 @@ impl DrainPullPagesStep {
         page: PullPageContext,
         recovered_deks: &RecoveredDocumentDeks,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
+        let doc = PulledDocScope {
+            app_kind: &self.app_kind,
+            local_id: &self.local_id,
+            document_id: &self.document_id,
+            doc_projection: &self.doc_projection,
+        };
         let next = if let Some(ref mut verify) = self.verify {
-            verify_pulled_page_and_next_frontier(
-                deps,
-                &self.document_id,
-                &self.doc_projection,
-                page,
-                recovered_deks,
-                verify,
-            )?
+            verify_pulled_page_and_next_frontier(verify, deps, &doc, page, recovered_deks)?
         } else {
-            apply_pulled_page_and_next_frontier(
-                deps,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                &self.doc_projection,
-                page,
-                recovered_deks,
-            )?
+            apply_pulled_page_and_next_frontier(deps, &doc, page, recovered_deks)?
         };
         if let Some((base_frontier, next_frontier, page_count)) = next {
             self.pulled_multiple_pages = true;
@@ -417,6 +409,12 @@ pub(super) fn build_batch_pull_http_request<P: StepPorts>(
             continue;
         };
         if has_queued_history_updates(deps.storage, &ak, &lid).unwrap_or(true) {
+            continue;
+        }
+        let own_lifetime_id = deps.exec.ensure_loro_lifetime_id(deps.env.now_ms);
+        if scope_needs_isolated_pull(deps.storage, &ak, &lid, &did, &own_lifetime_id)
+            .unwrap_or(true)
+        {
             continue;
         }
         let Ok(extra_peer_id) = deps.exec.peer_id_for_document(deps.storage, &ak, &lid) else {
