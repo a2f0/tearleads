@@ -3,8 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use tearleads_client::ports::HttpResponse;
 
+use crate::server_http::json_response;
 use crate::server_projections::SimProjections;
 use crate::server_types::{SimServer, SimServerContainer, SimServerDocument};
 
@@ -352,6 +354,34 @@ pub(crate) fn user_can_write_document(
     user_has_document_access(srv, doc, authed_user, true)
 }
 
+/// Authorizes read (and optional write) access to `doc_id` on
+/// `POST /documents/:id/sync`, matching `syncAccess.ts`.
+pub(crate) fn authorize_doc_sync_access(
+    srv: &mut SimServer,
+    doc_id: &str,
+    authed_user: &str,
+    requires_write: bool,
+) -> Result<(), HttpResponse> {
+    let Some(doc) = srv.documents.get(doc_id) else {
+        return Ok(());
+    };
+    if requires_write {
+        if !user_can_write_document(srv, doc, authed_user) {
+            srv.audit.write_access_denials = srv.audit.write_access_denials.saturating_add(1);
+            return Err(json_response(
+                403,
+                &json!({ "code": "forbidden", "error": "user lacks write access to document" }),
+            ));
+        }
+    } else if !user_can_read_document(srv, doc, authed_user) {
+        return Err(json_response(
+            403,
+            &json!({ "code": "forbidden", "error": "Forbidden" }),
+        ));
+    }
+    Ok(())
+}
+
 /// Checks whether `authed_user` holds at least `min_level` (`"read"`, `"write"`, or `"admin"`)
 /// on `container_id`.
 pub(crate) fn user_has_container_access(
@@ -371,33 +401,29 @@ pub(crate) fn user_has_container_access(
 }
 
 /// Captures `(user_id, container_id, visible_parent_id)` triples for every user
-/// that holds effective access on `container_id` or any of its `descendants`
-/// before a move.
-pub(crate) fn collect_subtree_user_access(
+/// that holds effective access on `container_id` before a move (matching
+/// `persistMoveAccessLossTombstones`, which records the moved container only).
+pub(crate) fn collect_moved_container_user_access(
     srv: &SimServer,
     container_id: &str,
-    descendants: &[String],
 ) -> Vec<(String, String, Option<String>)> {
     let mut out = Vec::new();
     for uid in srv.accounts.keys() {
-        for cid in std::iter::once(container_id).chain(descendants.iter().map(String::as_str)) {
-            if srv.effective_container_access(cid, uid).is_some() {
-                let visible_parent = srv
-                    .containers
-                    .get(cid)
-                    .and_then(|c| c.parent_id.as_deref())
-                    .filter(|pid| srv.effective_container_access(pid, uid).is_some())
-                    .map(str::to_owned);
-                out.push((uid.clone(), cid.to_owned(), visible_parent));
-            }
+        if srv.effective_container_access(container_id, uid).is_some() {
+            let visible_parent = srv
+                .containers
+                .get(container_id)
+                .and_then(|c| c.parent_id.as_deref())
+                .filter(|pid| srv.effective_container_access(pid, uid).is_some())
+                .map(str::to_owned);
+            out.push((uid.clone(), container_id.to_owned(), visible_parent));
         }
     }
     out
 }
 
 /// Records per-user `access_revoked` tombstones for every user who lost
-/// inherited access to `container_id` or its descendants after a move
-/// (matching `persistMoveAccessLossTombstones`).
+/// inherited access to the moved container (matching `persistMoveAccessLossTombstones`).
 pub(crate) fn record_move_access_loss_tombstones(
     srv: &mut SimServer,
     before_access: &[(String, String, Option<String>)],

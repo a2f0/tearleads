@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
+use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_engine::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use tearleads_engine::sync::mutations::derive_document_link_set_manifest_from_state;
 use tearleads_engine::sync::projections_wire::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
@@ -88,7 +90,7 @@ pub(crate) fn create_and_store_document(
         .get("containerId")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let ctr_proj = validate_doc_create_container(srv, container_id, authed_user, body)?;
+    let ctr_proj = validate_doc_create_container(srv, container_id, &org_id, authed_user, body)?;
     let (manifest_hash, served, bundle_digest) = derive_doc_manifest_and_bundle(
         &doc_id,
         &org_id,
@@ -241,12 +243,14 @@ fn apply_doc_initial_sync(
 fn validate_doc_create_container(
     srv: &mut SimServer,
     container_id: &str,
+    org_id: &str,
     authed_user: &str,
     body: &Value,
 ) -> Result<SimSignedProjection, HttpResponse> {
     require_container_access_and_head(
         srv,
         container_id,
+        org_id,
         authed_user,
         Some("write"),
         body.get("containerManifestHash").and_then(Value::as_str),
@@ -359,4 +363,137 @@ pub(crate) fn document_kek_targets_json(
         "linkedContainerKeyEpochIds": linked_ep_ids,
         "targets": targets,
     })
+}
+
+/// Validates a `POST /documents/:id/{link,unlink}` request's `contentKeyBundle`
+/// epoch progression and `targetHash` against the server's live container heads
+/// (matching `documentContentKeyEpochPlan.ts`).
+pub(crate) fn validate_link_set_content_key_bundle(
+    srv: &SimServer,
+    doc: &SimServerDocument,
+    next_linked: &[String],
+    is_link: bool,
+    req_ckb: &Value,
+) -> Result<(u32, String), HttpResponse> {
+    let bad = |status: u16, code: &str, msg: &str| {
+        json_response(status, &json!({ "code": code, "error": msg }))
+    };
+    let Some(ckb_obj) = req_ckb.as_object() else {
+        return Err(bad(400, "invalid_request", "contentKeyBundle is required"));
+    };
+    let Some(req_ep_u64) = ckb_obj
+        .get("contentKeyEpoch")
+        .and_then(Value::as_u64)
+        .filter(|&e| e >= 1)
+    else {
+        return Err(bad(400, "invalid_request", "invalid contentKeyEpoch"));
+    };
+    let expected_target_hash = compute_live_link_set_target_hash(srv, next_linked)
+        .ok_or_else(|| bad(409, "document_mutation_state_stale", "missing target heads"))?;
+    let mut req_target_rows: Vec<(String, Value)> = ckb_obj
+        .get("targets")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            let cid = t
+                .get("containerId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            (
+                cid.to_owned(),
+                json!({
+                    "containerId": cid,
+                    "containerManifestHash": t["containerManifestHash"],
+                    "containerKeyEpochId": t["containerKeyEpochId"],
+                    "containerKeyEpoch": t["containerKeyEpoch"],
+                }),
+            )
+        })
+        .collect();
+    tearleads_core::canonical::sort_stable_by(&mut req_target_rows, |a, b| {
+        compare_canonical_strings(&a.0, &b.0)
+    });
+    let req_targets: Vec<Value> = req_target_rows.into_iter().map(|(_, v)| v).collect();
+    let req_target_hash = compute_document_content_key_target_hash(&Value::Array(req_targets))
+        .map_err(|e| bad(400, "invalid_request", &e.to_string()))?;
+    if req_target_hash != expected_target_hash
+        || ckb_obj
+            .get("targetHash")
+            .and_then(Value::as_str)
+            .is_some_and(|declared| declared != expected_target_hash)
+    {
+        return Err(bad(
+            409,
+            "document_mutation_state_stale",
+            "contentKeyBundle targetHash does not match current linked containers",
+        ));
+    }
+    let latest = u64::from(doc.content_key_epoch);
+    let current_targets_fresh = is_link && existing_doc_targets_are_current(srv, doc);
+    if req_ep_u64 < latest {
+        return Err(bad(
+            409,
+            "document_mutation_state_stale",
+            "Document content key epoch is stale",
+        ));
+    }
+    if req_ep_u64 > latest {
+        if req_ep_u64 != latest + 1 {
+            return Err(bad(
+                400,
+                "document_sync_content_key_epoch_ahead",
+                "Document content key epoch must advance by 1",
+            ));
+        }
+        if current_targets_fresh {
+            return Err(bad(
+                409,
+                "document_mutation_state_stale",
+                "Document link cannot rotate the content key",
+            ));
+        }
+    } else if !current_targets_fresh {
+        return Err(bad(
+            409,
+            "document_mutation_state_stale",
+            "Document content key epoch must rotate after target key material changes",
+        ));
+    }
+    let next_ep = u32::try_from(req_ep_u64)
+        .map_err(|_| bad(400, "invalid_request", "contentKeyEpoch out of range"))?;
+    Ok((next_ep, expected_target_hash))
+}
+
+fn compute_live_link_set_target_hash(srv: &SimServer, linked_ids: &[String]) -> Option<String> {
+    let mut rows: Vec<(String, Value)> = Vec::with_capacity(linked_ids.len());
+    for cid in linked_ids {
+        let proj = srv.projections.containers.get(cid)?;
+        let leaf = proj
+            .projection
+            .get("containerKeks")
+            .and_then(Value::as_array)
+            .and_then(|a| a.last())?;
+        rows.push((
+            cid.clone(),
+            json!({
+                "containerId": cid,
+                "containerManifestHash": leaf["accessManifestHash"],
+                "containerKeyEpochId": leaf["containerKeyEpochId"],
+                "containerKeyEpoch": leaf["containerKeyEpoch"],
+            }),
+        ));
+    }
+    tearleads_core::canonical::sort_stable_by(&mut rows, |a, b| {
+        compare_canonical_strings(&a.0, &b.0)
+    });
+    let vals: Vec<Value> = rows.into_iter().map(|(_, v)| v).collect();
+    compute_document_content_key_target_hash(&Value::Array(vals)).ok()
+}
+
+fn existing_doc_targets_are_current(srv: &SimServer, doc: &SimServerDocument) -> bool {
+    let Some(live_hash) = compute_live_link_set_target_hash(srv, &doc.linked_container_ids) else {
+        return false;
+    };
+    doc.target_hash == live_hash
 }

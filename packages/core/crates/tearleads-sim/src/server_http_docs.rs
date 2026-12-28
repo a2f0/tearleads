@@ -7,16 +7,15 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
-use crate::server_access::user_can_read_document;
+use crate::server_access::{authorize_doc_sync_access, user_can_read_document};
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_mutations_docs::{
     apply_synced_content_key_bundle, validate_sync_content_key_epoch,
 };
 use crate::server_types::{SimCommittedDocUpdate, SimServer};
 use crate::server_verify::{
-    authorize_doc_sync_access, consume_request_replica_lag, enforce_sync_min_lsn,
-    is_min_lsn_lagging, min_lsn_unsatisfied_response, validate_opt_min_lsn,
-    verify_outgoing_updates_auth_and_headers,
+    consume_request_replica_lag, enforce_sync_min_lsn, is_min_lsn_lagging,
+    min_lsn_unsatisfied_response, validate_opt_min_lsn, verify_outgoing_updates_auth_and_headers,
 };
 
 /// Most updates one pull page carries, like the real API's count limit. The

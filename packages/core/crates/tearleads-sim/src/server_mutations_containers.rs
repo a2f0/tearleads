@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
 
 use crate::server_access::{
-    collect_subtree_user_access, record_move_access_loss_tombstones, sync_container_direct_grants,
-    user_has_container_access,
+    collect_moved_container_user_access, record_move_access_loss_tombstones,
+    sync_container_direct_grants, user_has_container_access,
 };
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_mutations_proj::{
@@ -15,7 +15,9 @@ use crate::server_mutations_proj::{
 };
 use crate::server_projections::SimSignedProjection;
 use crate::server_types::{SimServer, SimServerContainer};
-use crate::server_verify::{require_container_access_and_head, verify_signed_access_event};
+use crate::server_verify::{
+    require_container_access_and_head, require_org_and_manifest_head, verify_signed_access_event,
+};
 
 const CONTAINER_ACTION_EVENTS: [(&str, &str); 5] = [
     ("share", "container.grant"),
@@ -67,7 +69,7 @@ pub(crate) fn handle_container_mutation(
         .get(container_id)
         .and_then(|c| c.parent_id.clone());
     let before_move_access = if action == "move" {
-        collect_subtree_user_access(srv, container_id, &descendants)
+        collect_moved_container_user_access(srv, container_id)
     } else {
         Vec::new()
     };
@@ -186,11 +188,13 @@ fn emit_mutation_hints(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn load_and_authorize_target(
     srv: &mut SimServer,
     device_id: &str,
     authed_user: &str,
     cid: &str,
+    event_org_id: &str,
     prev_hash: Option<&str>,
     event_type: &str,
     body: &Value,
@@ -209,12 +213,14 @@ pub(crate) fn load_and_authorize_target(
             &json!({ "code": "forbidden", "error": "Container is revoked" }),
         ));
     }
-    if prev_hash != Some(existing.manifest_hash.as_str()) {
-        return Err(json_response(
-            409,
-            &json!({ "code": "container_mutation_state_stale", "error": "stale manifest head" }),
-        ));
-    }
+    require_org_and_manifest_head(
+        srv,
+        &existing.organization_id,
+        event_org_id,
+        &existing.manifest_hash,
+        prev_hash,
+        "container_mutation_state_stale",
+    )?;
     let min_access = if matches!(event_type, "container.rekey" | "container.recite") {
         "write"
     } else {
@@ -228,7 +234,13 @@ pub(crate) fn load_and_authorize_target(
         ));
     }
     if event_type == "container.move" {
-        validate_move_destination(srv, cid, authed_user, body)?;
+        if existing.parent_id.is_none() {
+            return Err(json_response(
+                400,
+                &json!({ "code": "invalid_request", "error": "Root container cannot be moved" }),
+            ));
+        }
+        validate_move_destination(srv, cid, &existing.organization_id, authed_user, body)?;
     }
     let prev_proj = srv
         .projections
@@ -272,6 +284,7 @@ pub(crate) fn apply_container_mutation_entry(
         device_id,
         authed_user,
         cid,
+        &verified.organization_id,
         verified.previous_manifest_hash.as_deref(),
         event_type,
         body,
@@ -419,6 +432,7 @@ fn commit_updated_container_state(
 fn validate_move_destination(
     srv: &mut SimServer,
     container_id: &str,
+    org_id: &str,
     authed_user: &str,
     body: &Value,
 ) -> Result<(), HttpResponse> {
@@ -431,6 +445,7 @@ fn validate_move_destination(
     require_container_access_and_head(
         srv,
         dest_id,
+        org_id,
         authed_user,
         Some("write"),
         body.get("parentManifestHash").and_then(Value::as_str),

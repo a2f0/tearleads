@@ -162,6 +162,14 @@ impl SimServer {
         }
     }
 
+    /// Returns the latest committed `(version, state_hash)` of `user_id`'s device chain.
+    pub(crate) fn account_chain_head(&self, user_id: &str) -> Option<(i64, String)> {
+        let head = &self.accounts.get(user_id)?.chain.head;
+        let ver = head.get("version")?.as_i64()?;
+        let hash = head.get("stateHash")?.as_str()?.to_owned();
+        Some((ver, hash))
+    }
+
     /// Advances the server's read-model cursor for `organization_id` and returns
     /// the new cursor, if the organization is registered.
     pub fn advance_org_read_model_cursor(&mut self, organization_id: &str) -> Option<String> {
@@ -391,12 +399,31 @@ fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) ->
         .iter()
         .map(|d| d.signing_key_fingerprint.clone())
         .collect();
+    let new_key_epoch = state.get("keyEpoch").and_then(Value::as_u64);
+    let new_enc_pk = link
+        .get("userEncryptionPublicKey")
+        .and_then(Value::as_str)
+        .and_then(decode_canonical_base64);
     account.chain.links.push(link);
     account.chain.head = head.clone();
     account.chain.key_envelopes = field("keyEnvelopes");
     account.chain.sealed_user_keyring = field("sealedUserKeyring");
 
-    // Synchronize the server's active signing keys with the committed device state.
+    // Synchronize the server's active signing keys and org read-model directory entries
+    // with the committed device state.
+    for rm in srv.org_read_models.values_mut() {
+        for user in &mut rm.directory_users {
+            if user.user_id == user_id {
+                user.user_device_state_hash.clone_from(&state_hash);
+                if let Some(ep) = new_key_epoch {
+                    user.user_key_epoch = ep;
+                }
+                if let Some(ref pk) = new_enc_pk {
+                    user.encryption_public_key.clone_from(pk);
+                }
+            }
+        }
+    }
     for pk in &added_keys {
         let _ = srv.register_signing_key(user_id, pk);
     }

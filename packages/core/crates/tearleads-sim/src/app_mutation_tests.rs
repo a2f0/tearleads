@@ -263,19 +263,8 @@ fn server_mutation_routes_reject_forged_access_events_and_unauthorized_actors()
     );
 
     // 4. Bob genuinely signs a `document.link` event targeting Alice's unshared root -> 403.
-    let bob_enroll = world.device(BOB_LAPTOP)?.enrollment()?;
-    let bob_keys = tearleads_engine::auth::device_enrollment::decode_enrollment_keys(&bob_enroll)?;
-    let bob_author = tearleads_engine::sync::mutations::ContainerMutationAuthor {
-        organization_id: world.device(LAPTOP)?.user.organization_id.clone(),
-        signer_user_id: world.device(BOB_LAPTOP)?.user.user_id.clone(),
-        signer_device_id: tearleads_core::canonical::device_signer_name(
-            &bob_keys.device_id,
-            &bob_enroll.chain_state_hash,
-        )
-        .unwrap(),
-        signer_public_key: bob_keys.signing_public_key.clone(),
-        signer_secret_key: bob_keys.signing_secret_key.clone(),
-    };
+    let alice_org_id = world.device(LAPTOP)?.user.organization_id.clone();
+    let bob_author = enrolled_mutation_author(&mut world, BOB_LAPTOP, &alice_org_id)?;
     let doc_body = json!({
         "blobRewraps": [],
         "eventType": "document.link",
@@ -290,7 +279,7 @@ fn server_mutation_routes_reject_forged_access_events_and_unauthorized_actors()
             organization_id: &bob_author.organization_id,
             event_type: "document.link",
             previous_manifest_hash: None,
-            dependency_manifest_hashes: &[root_hash],
+            dependency_manifest_hashes: std::slice::from_ref(&root_hash),
             body: &doc_body,
             event_id: "00000000-0000-4000-8000-000000000098",
             signed_at: "2026-04-01T00:05:00.000Z",
@@ -308,7 +297,35 @@ fn server_mutation_routes_reject_forged_access_events_and_unauthorized_actors()
         403
     );
     assert_eq!(world.server()?.audit.access_event_rejections, 4);
-    Ok(())
+    crate::app_atomicity_tests::assert_parentless_and_wrong_org_rejected(
+        &mut world,
+        &mut http,
+        &bob_author,
+        &bob_tok,
+        &root_id,
+        &root_hash,
+        &doc_body,
+    )
+}
+
+fn enrolled_mutation_author(
+    world: &mut AppWorld,
+    device: &str,
+    organization_id: &str,
+) -> Result<tearleads_engine::sync::mutations::ContainerMutationAuthor, SimError> {
+    let enroll = world.device(device)?.enrollment()?;
+    let keys = tearleads_engine::auth::device_enrollment::decode_enrollment_keys(&enroll)?;
+    Ok(tearleads_engine::sync::mutations::ContainerMutationAuthor {
+        organization_id: organization_id.to_owned(),
+        signer_user_id: world.device(device)?.user.user_id.clone(),
+        signer_device_id: tearleads_core::canonical::device_signer_name(
+            &keys.device_id,
+            &enroll.chain_state_hash,
+        )
+        .unwrap(),
+        signer_public_key: keys.signing_public_key.clone(),
+        signer_secret_key: keys.signing_secret_key.clone(),
+    })
 }
 
 #[test]

@@ -94,10 +94,33 @@ pub(crate) fn handle_mutation_route(
 fn validate_create_parent(
     srv: &mut SimServer,
     authed_user: &str,
+    org_id: &str,
     ctr_body: &Value,
     parent_id: Option<&str>,
 ) -> Result<(), HttpResponse> {
     let Some(pid) = parent_id else {
+        let is_metadata_root = ctr_body.get("systemSlot").and_then(Value::as_str)
+            == Some("sys_v1_organization_metadata");
+        if !is_metadata_root {
+            return Err(json_response(
+                400,
+                &json!({
+                    "code": "invalid_request",
+                    "error": "container create requires a parent",
+                }),
+            ));
+        }
+        let is_admin = srv
+            .org_read_models
+            .get(org_id)
+            .is_some_and(|rm| rm.is_org_admin(authed_user));
+        if !is_admin {
+            srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
+            return Err(json_response(
+                403,
+                &json!({ "code": "forbidden", "error": "Forbidden" }),
+            ));
+        }
         return Ok(());
     };
     let min_level = if ctr_body.get("systemSlot").and_then(Value::as_str).is_some() {
@@ -108,6 +131,7 @@ fn validate_create_parent(
     require_container_access_and_head(
         srv,
         pid,
+        org_id,
         authed_user,
         Some(min_level),
         ctr_body.get("parentManifestHash").and_then(Value::as_str),
@@ -212,7 +236,9 @@ fn handle_create_container_with_metadata(
         .get("parentContainerId")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    if let Err(resp) = validate_create_parent(srv, authed_user, ctr_body, parent_id.as_deref()) {
+    if let Err(resp) =
+        validate_create_parent(srv, authed_user, &org_id, ctr_body, parent_id.as_deref())
+    {
         return resp;
     }
     let (manifest_hash, served_ctr, kek_level, ctr_ack, ctr_state) =

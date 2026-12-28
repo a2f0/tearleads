@@ -10,6 +10,7 @@ use tearleads_client::ports::{
 
 use crate::request_log::{OBJECT_STORE, SimRequestOutcome};
 use crate::rng::{SimClock, format_utc_iso_ms};
+use crate::server_access::user_can_read_document;
 use crate::server_account::handle_account_route;
 use crate::server_discovery::{document_lane, handle_lanes, parent_lane};
 use crate::server_http_blobs::{handle_blob_route, handle_r2_signed_request};
@@ -213,12 +214,14 @@ fn route_api_request(
     {
         return response;
     }
-    let path_no_query = path.split('?').next().unwrap_or(path);
-    if req.method == HttpMethod::Get
-        && path_no_query.starts_with("/documents/")
-        && path_no_query.ends_with("/purge")
-    {
-        return handle_purge_proof(srv, path_no_query);
+    let (path_no_query, query) = path.split_once('?').unwrap_or((path, ""));
+    if req.method == HttpMethod::Get && path_no_query.starts_with("/documents/") {
+        if path_no_query.ends_with("/purge") {
+            return handle_purge_proof(srv, path_no_query);
+        }
+        if path_no_query.ends_with("/dek-log") {
+            return handle_document_dek_log(srv, device_id, &authed_user, path_no_query, query);
+        }
     }
     if path.starts_with("/blobs/") || path.ends_with("/attachments") {
         return handle_blob_route(srv, device_id, req, path);
@@ -333,6 +336,106 @@ fn handle_auth_verify(srv: &mut SimServer, body: &Value) -> HttpResponse {
         }
     }
     json_response(200, &payload)
+}
+
+fn handle_document_dek_log(
+    srv: &mut SimServer,
+    device_id: &str,
+    authed_user: &str,
+    path_no_query: &str,
+    query: &str,
+) -> HttpResponse {
+    let doc_id = path_no_query
+        .strip_prefix("/documents/")
+        .and_then(|s| s.strip_suffix("/dek-log"))
+        .unwrap_or("");
+    let Some(doc) = srv.documents.get(doc_id).cloned() else {
+        return json_response(
+            404,
+            &json!({ "code": "document_not_found", "error": "missing doc" }),
+        );
+    };
+    audit_org_access(srv, device_id, &doc.organization_id);
+    if !user_can_read_document(srv, &doc, authed_user) {
+        return json_response(403, &json!({ "code": "forbidden", "error": "Forbidden" }));
+    }
+    let q_u64 = |name: &str| {
+        query
+            .split('&')
+            .find_map(|p| p.strip_prefix(&format!("{name}=")))
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    let after_epoch = q_u64("afterKeyEpoch");
+    let keyring_for = q_u64("keyringForEpoch");
+    let mut bundles: Vec<Value> = doc.historical_content_key_bundles.clone();
+    if let Some(cur) = srv
+        .projections
+        .documents
+        .get(doc_id)
+        .and_then(|p| p.projection.get("contentKeyBundle"))
+        .filter(|v| v.is_object())
+    {
+        let cur_ep = cur
+            .get("contentKeyEpoch")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if !bundles
+            .iter()
+            .any(|b| b.get("contentKeyEpoch").and_then(Value::as_u64) == Some(cur_ep))
+        {
+            bundles.push(cur.clone());
+        }
+    }
+    bundles.sort_by_key(|b| {
+        b.get("contentKeyEpoch")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    });
+    let epochs: Vec<Value> = bundles
+        .into_iter()
+        .filter_map(|b| {
+            let ep = b.get("contentKeyEpoch").and_then(Value::as_u64)?;
+            if ep <= after_epoch {
+                return None;
+            }
+            let targets: Vec<Value> = b
+                .get("targets")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|t| {
+                    t.get("containerId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|cid| {
+                            doc.linked_container_ids.iter().any(|linked| linked == cid)
+                                && (!srv.has_tracked_container_grants()
+                                    || srv.effective_container_access(cid, authed_user).is_some())
+                        })
+                })
+                .cloned()
+                .collect();
+            let keyring = if keyring_for > 0 && ep == keyring_for {
+                b.get("sealedKeyring").cloned().unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            };
+            Some(json!({
+                "contentKeyCommitment": b.get("contentKeyCommitment").unwrap_or(&Value::Null),
+                "contentKeyEpoch": ep,
+                "linkSetManifestHash": b.get("linkSetManifestHash").unwrap_or(&Value::Null),
+                "predecessorBridge": b.get("predecessorBridge").cloned().unwrap_or(Value::Null),
+                "sealedKeyring": keyring,
+                "signedBundle": b.get("signedBundle").unwrap_or(&Value::Null),
+                "targetHash": b.get("targetHash").unwrap_or(&Value::Null),
+                "targets": targets,
+            }))
+        })
+        .collect();
+    json_response(
+        200,
+        &json!({ "documentId": doc_id, "epochs": epochs, "hasMore": false }),
+    )
 }
 
 fn handle_purge_proof(srv: &SimServer, path: &str) -> HttpResponse {

@@ -311,6 +311,13 @@ fn device_removal_revokes_keys_sessions_and_rotates_personal_org() -> Result<(),
             .server_document_id(&after_note)?
             .is_some()
     );
+    // Device-state commit must refresh directory_users (userKeyEpoch + stateHash)
+    // so admitting a new member after remove_device succeeds without RecipientBehind.
+    assert!(
+        world.server()?.org_read_models[&org_id].directory_users[0].user_key_epoch >= 2,
+        "founder userKeyEpoch in org read model must advance on device removal"
+    );
+    let _post_remove_member = world.add_member_user(&["charlie-after-rm"])?;
     assert_eq!(world.device(LAPTOP)?.security_incident_count()?, 0);
     Ok(())
 }

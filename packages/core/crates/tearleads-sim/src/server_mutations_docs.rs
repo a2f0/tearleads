@@ -8,9 +8,13 @@ use tearleads_core::canonical::compare_canonical_strings;
 
 use crate::server_access::user_can_write_document;
 use crate::server_http::{audit_org_access, json_response};
-use crate::server_mutations_doc_create::{build_doc_kek_targets, derive_doc_manifest_and_bundle};
+use crate::server_mutations_doc_create::{
+    build_doc_kek_targets, derive_doc_manifest_and_bundle, validate_link_set_content_key_bundle,
+};
 use crate::server_types::{SimServer, SimServerDocument};
-use crate::server_verify::{require_container_access_and_head, verify_signed_access_event};
+use crate::server_verify::{
+    require_container_access_and_head, require_org_and_manifest_head, verify_signed_access_event,
+};
 
 pub(crate) fn handle_document_link_set(
     srv: &mut SimServer,
@@ -48,6 +52,7 @@ pub(crate) fn handle_document_link_set(
         device_id,
         authed_user,
         doc_id,
+        &verified.organization_id,
         target_cid,
         is_link,
         verified.previous_manifest_hash.as_deref(),
@@ -59,7 +64,7 @@ pub(crate) fn handle_document_link_set(
     let next_epoch = u64::try_from(doc.access_epoch)
         .unwrap_or(1)
         .saturating_add(1);
-    let (next_hash, served, _) = match derive_doc_manifest_and_bundle(
+    let (next_hash, served, bundle_digest) = match derive_doc_manifest_and_bundle(
         doc_id,
         &doc.organization_id,
         next_epoch,
@@ -74,6 +79,11 @@ pub(crate) fn handle_document_link_set(
         Err(resp) => return resp,
     };
     let req_ckb = req_body.get("contentKeyBundle").unwrap_or(&Value::Null);
+    let (next_ck_epoch, next_target_hash) =
+        match validate_link_set_content_key_bundle(srv, &doc, &next_linked, is_link, req_ckb) {
+            Ok(res) => res,
+            Err(resp) => return resp,
+        };
     commit_document_link_set_update(
         srv,
         device_id,
@@ -85,17 +95,19 @@ pub(crate) fn handle_document_link_set(
         &next_linked,
         served,
         req_ckb,
-        doc.content_key_epoch,
-        &doc.target_hash,
+        next_ck_epoch,
+        &next_target_hash,
         now_iso,
     );
     json_response(
         200,
         &json!({
-            "documentId": doc_id,
-            "manifestHash": next_hash,
+            "id": doc_id,
+            "bundleDigest": bundle_digest,
+            "contentKeyEpoch": next_ck_epoch,
             "eventHash": verified.event_hash,
-            "linkedContainerIds": next_linked,
+            "manifestHash": next_hash,
+            "targetHash": next_target_hash,
         }),
     )
 }
@@ -112,22 +124,10 @@ fn commit_document_link_set_update(
     next_linked: &[String],
     served: Value,
     req_ckb: &Value,
-    prev_ck_epoch: u32,
-    prev_target_hash: &str,
+    next_ck_epoch: u32,
+    next_target_hash: &str,
     now_iso: &str,
 ) {
-    let next_ck_epoch = u32::try_from(
-        req_ckb
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            .unwrap_or(u64::from(prev_ck_epoch)),
-    )
-    .unwrap_or(prev_ck_epoch);
-    let next_target_hash = req_ckb
-        .get("targetHash")
-        .and_then(Value::as_str)
-        .unwrap_or(prev_target_hash)
-        .to_owned();
     let prev_ckb = srv
         .projections
         .documents
@@ -141,7 +141,7 @@ fn commit_document_link_set_update(
         record_historical_ckb(d, prev_ckb, next_ck_epoch);
         d.linked_container_ids = next_linked.to_vec();
         next_hash.clone_into(&mut d.manifest_hash);
-        d.target_hash = next_target_hash;
+        next_target_hash.clone_into(&mut d.target_hash);
         d.content_key_epoch = next_ck_epoch;
         d.access_epoch = d.access_epoch.saturating_add(1);
     }
@@ -301,6 +301,7 @@ fn validate_link_set_request(
     device_id: &str,
     authed_user: &str,
     doc_id: &str,
+    event_org_id: &str,
     target_cid: &str,
     is_link: bool,
     prev_hash: Option<&str>,
@@ -313,12 +314,14 @@ fn validate_link_set_request(
         ));
     };
     audit_org_access(srv, device_id, &doc.organization_id);
-    if prev_hash != Some(doc.manifest_hash.as_str()) {
-        return Err(json_response(
-            409,
-            &json!({ "code": "document_manifest_stale", "error": "stale document manifest" }),
-        ));
-    }
+    require_org_and_manifest_head(
+        srv,
+        &doc.organization_id,
+        event_org_id,
+        &doc.manifest_hash,
+        prev_hash,
+        "document_manifest_stale",
+    )?;
     if !user_can_write_document(srv, &doc, authed_user) {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
         return Err(json_response(
@@ -329,6 +332,7 @@ fn validate_link_set_request(
     require_container_access_and_head(
         srv,
         target_cid,
+        &doc.organization_id,
         authed_user,
         is_link.then_some("write"),
         body.get("containerManifestHash").and_then(Value::as_str),

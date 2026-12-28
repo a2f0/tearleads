@@ -33,6 +33,14 @@ use tearleads_engine::sync::{SyncError, hex_lower};
 use crate::server_http::SIM_API_ORIGIN;
 pub use crate::server_org_read_model_wire::SimPolicyVersion;
 
+/// Parameters for adding a new member to a simulated organization read model.
+pub(crate) struct SimAddMemberInput<'a> {
+    pub(crate) checkpoints: RecipientCheckpoints,
+    pub(crate) founder: (&'a RootKeyMaterial, &'a MemberEncryptionTarget, &'a [u8]),
+    pub(crate) new_member: (&'a RootKeyMaterial, &'a MemberEncryptionTarget),
+    pub(crate) now_iso: &'a str,
+}
+
 /// Directory entry for one organization member served by the read model.
 #[derive(Debug, Clone)]
 pub struct SimOrgDirectoryUser {
@@ -174,22 +182,14 @@ impl SimOrgReadModel {
     }
 
     /// Builds a signed successor `(groupPolicy, organizationPolicy)` request pair
-    /// adding `new_member_user_id` to `Members` without mutating `self`.
+    /// adding `input.new_member_user_id` to `Members` without mutating `self`.
     ///
     /// # Errors
     /// Returns [`SyncError`] if signing or policy construction fails.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build_add_member_compound_request<R: RngPort + ?Sized>(
         &self,
         rng: &mut R,
-        checkpoints: RecipientCheckpoints,
-        founder_root_keys: &RootKeyMaterial,
-        founder_target: &MemberEncryptionTarget,
-        founder_enc_secret_key: &[u8],
-        new_member_user_id: &str,
-        new_member_root_keys: &RootKeyMaterial,
-        new_member_target: &MemberEncryptionTarget,
-        now_iso: &str,
+        input: SimAddMemberInput<'_>,
     ) -> Result<(Value, Value), SyncError> {
         let current_members = self
             .current_members()
@@ -203,19 +203,22 @@ impl SimOrgReadModel {
             .current_admins()
             .ok_or_else(|| SyncError::protocol("missing admins policy"))?
             .to_snapshot();
+        let (founder_root_keys, founder_target, founder_enc_secret_key) = input.founder;
+        let (new_member_root_keys, new_member_target) = input.new_member;
         let signer = PrincipalSigner {
             user_id: &self.user_id,
             device_id: "root",
             signing_public_key: &founder_root_keys.signing_public_key,
             signing_secret_key: &founder_root_keys.signing_secret_key,
-            checkpoints,
+            checkpoints: input.checkpoints,
         };
+        let new_member_uid = new_member_target.user_id.as_str();
         let new_member_proj = PrincipalProjectionEntry {
-            user_id: new_member_user_id.to_owned(),
+            user_id: new_member_uid.to_owned(),
             role: "member".to_owned(),
             identity_bundle_fingerprint: user_identity_bundle_fingerprint(
                 SIM_API_ORIGIN,
-                new_member_user_id,
+                new_member_uid,
                 &new_member_root_keys.signing_public_key,
                 &new_member_root_keys.recovery_public_key,
             ),
@@ -237,7 +240,7 @@ impl SimOrgReadModel {
                 context: GroupPolicyUpdateContext {
                     current: &current_members,
                     external_authority: Some(&current_admins.head),
-                    signed_at: now_iso,
+                    signed_at: input.now_iso,
                     container_mutations: None,
                 },
                 target_member: &new_member_proj,
@@ -261,7 +264,7 @@ impl SimOrgReadModel {
                 admin_projection: &current_admins.projection,
                 admin_targets: std::slice::from_ref(founder_target),
                 signer_encryption_secret_key: Some(founder_enc_secret_key),
-                signed_at: now_iso,
+                signed_at: input.now_iso,
             },
         )?;
         Ok((next_members.request_json, next_org.request_json))
@@ -272,46 +275,31 @@ impl SimOrgReadModel {
     ///
     /// # Errors
     /// Returns [`SyncError`] if signing or policy construction fails.
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_member_for_sim<R: RngPort + ?Sized>(
+    pub(crate) fn add_member_for_sim<R: RngPort + ?Sized>(
         &mut self,
         rng: &mut R,
-        checkpoints: RecipientCheckpoints,
-        founder_root_keys: &RootKeyMaterial,
-        founder_target: &MemberEncryptionTarget,
-        founder_enc_secret_key: &[u8],
-        new_member_user_id: &str,
-        new_member_root_keys: &RootKeyMaterial,
-        new_member_target: &MemberEncryptionTarget,
-        now_iso: &str,
+        input: SimAddMemberInput<'_>,
     ) -> Result<(), SyncError> {
-        let (members_req, org_req) = self.build_add_member_compound_request(
-            rng,
-            checkpoints,
-            founder_root_keys,
-            founder_target,
-            founder_enc_secret_key,
-            new_member_user_id,
-            new_member_root_keys,
-            new_member_target,
-            now_iso,
-        )?;
+        let (new_member_root_keys, new_member_target) = input.new_member;
+        let new_uid = new_member_target.user_id.clone();
+        let sig_fp = hex_lower(&sha256_bytes(&new_member_root_keys.signing_public_key));
+        let enc_fp = hex_lower(&sha256_bytes(&new_member_root_keys.recovery_public_key));
+        let user_key_epoch = new_member_target.user_key_epoch;
+        let user_device_state_hash = new_member_target.user_device_state_hash.clone();
+        let encryption_public_key = new_member_target.public_key.clone();
+        let (members_req, org_req) = self.build_add_member_compound_request(rng, input)?;
         self.member_versions
             .push(SimPolicyVersion::from_request(&members_req)?);
         self.org_versions
             .push(SimPolicyVersion::from_request(&org_req)?);
         self.directory_users.push(SimOrgDirectoryUser {
-            user_id: new_member_user_id.to_owned(),
-            signing_key_fingerprint: hex_lower(&sha256_bytes(
-                &new_member_root_keys.signing_public_key,
-            )),
-            encapsulation_key_fingerprint: hex_lower(&sha256_bytes(
-                &new_member_root_keys.recovery_public_key,
-            )),
+            user_id: new_uid,
+            signing_key_fingerprint: sig_fp,
+            encapsulation_key_fingerprint: enc_fp,
             is_personal_owner: false,
-            user_key_epoch: new_member_target.user_key_epoch,
-            user_device_state_hash: new_member_target.user_device_state_hash.clone(),
-            encryption_public_key: new_member_target.public_key.clone(),
+            user_key_epoch,
+            user_device_state_hash,
+            encryption_public_key,
         });
         let _ = self.advance_cursor();
         Ok(())

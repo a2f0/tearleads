@@ -22,6 +22,7 @@ use crate::app_device::{AppDevice, AppUser, lock_server};
 use crate::app_world::{AppWorld, root_keys};
 use crate::error::SimError;
 use crate::server_http::SIM_API_ORIGIN;
+use crate::server_org_read_model::SimAddMemberInput;
 
 impl AppWorld {
     /// Enrolls an additional user (e.g. Bob or Charlie) with `device_names` and
@@ -67,11 +68,7 @@ impl AppWorld {
                 idx == 0,
             )?);
         }
-        let (founder_target, founder_sk) = member_encryption_target_and_sk(
-            self.devices
-                .first_mut()
-                .ok_or_else(|| SimError::Internal("world has no founder device".to_owned()))?,
-        )?;
+        let (founder_target, founder_sk) = self.founder_target_and_sk()?;
         let first_new = new_devices
             .first_mut()
             .ok_or_else(|| SimError::Internal("member user has no device".to_owned()))?;
@@ -88,14 +85,12 @@ impl AppWorld {
             if let Some(rm) = srv.org_read_models.get_mut(&self.user.organization_id) {
                 rm.add_member_for_sim(
                     &mut self.rng,
-                    checkpoints,
-                    &self.user.root_keys,
-                    &founder_target,
-                    &founder_sk,
-                    &member.user_id,
-                    &member.root_keys,
-                    &member_target,
-                    &now_iso,
+                    SimAddMemberInput {
+                        checkpoints,
+                        founder: (&self.user.root_keys, &founder_target, &founder_sk),
+                        new_member: (&member.root_keys, &member_target),
+                        now_iso: &now_iso,
+                    },
                 )?;
             }
         }
@@ -122,11 +117,7 @@ impl AppWorld {
             user_key_epoch: 1,
             public_key: synthetic_enc.public_key,
         };
-        let (founder_target, founder_sk) = member_encryption_target_and_sk(
-            self.devices
-                .first_mut()
-                .ok_or_else(|| SimError::Internal("world has no founder device".to_owned()))?,
-        )?;
+        let (founder_target, founder_sk) = self.founder_target_and_sk()?;
         let now_iso = self.clock.now_iso();
         let checkpoints = self.vouching_checkpoints_for_new_member(
             &synthetic_uid,
@@ -141,15 +132,29 @@ impl AppWorld {
             .ok_or_else(|| SimError::Internal("missing founder org read model".to_owned()))?;
         Ok(rm.build_add_member_compound_request(
             &mut self.rng,
-            checkpoints,
-            &self.user.root_keys,
-            &founder_target,
-            &founder_sk,
-            &synthetic_uid,
-            &synthetic_keys,
-            &synthetic_target,
-            &now_iso,
+            SimAddMemberInput {
+                checkpoints,
+                founder: (&self.user.root_keys, &founder_target, &founder_sk),
+                new_member: (&synthetic_keys, &synthetic_target),
+                now_iso: &now_iso,
+            },
         )?)
+    }
+
+    fn founder_target_and_sk(
+        &mut self,
+    ) -> Result<(MemberEncryptionTarget, zeroize::Zeroizing<Vec<u8>>), SimError> {
+        let (mut target, sk) = member_encryption_target_and_sk(
+            self.devices
+                .first_mut()
+                .ok_or_else(|| SimError::Internal("world has no founder device".to_owned()))?,
+        )?;
+        if let Some((_, latest_hash)) =
+            lock_server(&self.server)?.account_chain_head(&self.user.user_id)
+        {
+            target.user_device_state_hash = latest_hash;
+        }
+        Ok((target, sk))
     }
 
     fn vouching_checkpoints_for_new_member(
@@ -161,11 +166,27 @@ impl AppWorld {
     ) -> Result<RecipientCheckpoints, SimError> {
         let mut seen = std::collections::BTreeSet::new();
         let mut entries: Vec<VouchingPinEntry> = Vec::new();
+        let server_heads: std::collections::BTreeMap<String, (i64, String)> = {
+            let srv = lock_server(&self.server)?;
+            self.devices
+                .iter()
+                .filter_map(|d| {
+                    srv.account_chain_head(&d.user.user_id)
+                        .map(|h| (d.user.user_id.clone(), h))
+                })
+                .collect()
+        };
         for dev in &mut self.devices {
             if !seen.insert(dev.user.user_id.clone()) {
                 continue;
             }
-            let hash = dev.enrollment()?.chain_state_hash;
+            let (chain_version, state_hash) =
+                if let Some((ver, hash)) = server_heads.get(&dev.user.user_id) {
+                    ((*ver).max(1), hash.clone())
+                } else {
+                    let enroll = dev.enrollment()?;
+                    (enroll.chain_version.max(1), enroll.chain_state_hash)
+                };
             let provenance = if dev.user.user_id == self.user.user_id {
                 IdentityPinProvenance::SelfPin
             } else {
@@ -175,7 +196,8 @@ impl AppWorld {
                 user_id: dev.user.user_id.clone(),
                 signing_pk: dev.user.root_keys.signing_public_key.clone(),
                 recovery_pk: dev.user.root_keys.recovery_public_key.clone(),
-                state_hash: hash,
+                chain_version,
+                state_hash,
                 provenance,
             });
         }
@@ -183,6 +205,7 @@ impl AppWorld {
             user_id: new_uid.to_owned(),
             signing_pk: new_keys.signing_public_key.clone(),
             recovery_pk: new_keys.recovery_public_key.clone(),
+            chain_version: 1,
             state_hash: new_state_hash.to_owned(),
             provenance: IdentityPinProvenance::Link,
         });
@@ -194,6 +217,7 @@ struct VouchingPinEntry {
     user_id: String,
     signing_pk: Vec<u8>,
     recovery_pk: Vec<u8>,
+    chain_version: i64,
     state_hash: String,
     provenance: IdentityPinProvenance,
 }
@@ -252,7 +276,7 @@ fn build_vouching_checkpoints(
                 user_id: entry.user_id.clone(),
                 root_signing_key_fingerprint: sig_fp,
                 root_recovery_key_fingerprint: enc_fp,
-                version: 1,
+                version: entry.chain_version,
                 state_hash: entry.state_hash.clone(),
                 updated_at: now_iso.to_owned(),
             },

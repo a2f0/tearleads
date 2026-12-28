@@ -55,6 +55,7 @@ struct BoleroState {
     bob_has_access: bool,
     ever_revoked_bob: bool,
     accepted_alice_markers: Vec<String>,
+    accepted_bob_markers: Vec<String>,
     created_alice_docs: Vec<(String, String)>,
 }
 
@@ -87,6 +88,7 @@ fn apply_bolero_step(
                 world
                     .device(BOB_A)?
                     .write_text(local_for_shared, &format!("{cur}\n{marker}"))?;
+                state.accepted_bob_markers.push(marker);
             }
         }
         2 => {
@@ -195,6 +197,7 @@ fn run_multiuser_schedule(seed: u64, schedule: &[u8; 10]) -> Result<(), SimError
         bob_has_access: true,
         ever_revoked_bob: false,
         accepted_alice_markers: Vec::new(),
+        accepted_bob_markers: Vec::new(),
         created_alice_docs: Vec::new(),
     };
     for (step_idx, &op) in schedule.iter().enumerate() {
@@ -257,6 +260,14 @@ fn assert_bolero_invariants(world: &mut AppWorld, state: &BoleroState) -> Result
             first_alice_text.contains(marker),
             "accepted Alice write {marker:?} lost from converged text: {first_alice_text:?}"
         );
+    }
+    if !state.ever_revoked_bob {
+        for marker in &state.accepted_bob_markers {
+            assert!(
+                first_alice_text.contains(marker),
+                "accepted Bob write {marker:?} lost from converged text: {first_alice_text:?}"
+            );
+        }
     }
     if state.bob_has_access {
         let bob_text = read_text(world, BOB_A, &state.shared_doc_id).expect("BOB_A shared note");

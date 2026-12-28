@@ -186,6 +186,7 @@ share:
 - **Creating, moving, sharing, and device removal.** `SimServer` serves
   verified `POST /containers/with-metadata-document`, `POST /documents`,
   `POST /documents/:id/link`, `POST /documents/:id/unlink`,
+  `GET /documents/:id/dek-log`,
   `POST /containers/:id/{move,share,rekey,revoke,recite}` (including `409
   container_descendant_rekeys_required` carried descendant rekeys), and
   `PUT /organizations/:id/groups/:gid/policy-commit` alongside

@@ -22,9 +22,7 @@ use tearleads_engine::sync::crypto_records::{
 };
 use tearleads_engine::sync::{artifact_from_json, hex_lower, verify_obligations};
 
-use crate::server_access::{
-    user_can_read_document, user_can_write_document, user_has_container_access,
-};
+use crate::server_access::{user_can_write_document, user_has_container_access};
 use crate::server_http::json_response;
 use crate::server_types::{SimServer, SimServerDocument};
 
@@ -149,53 +147,60 @@ pub(crate) fn verify_auth_challenge_signature(
     Ok(())
 }
 
-/// Authorizes read (and optional bundle-write) access to `doc_id` on
-/// `POST /documents/:id/sync`, matching `syncAccess.ts`.
-pub(crate) fn authorize_doc_sync_access(
+/// Checks that an existing object's organization and manifest head match the
+/// incoming signed `AccessEvent`.
+pub(crate) fn require_org_and_manifest_head(
     srv: &mut SimServer,
-    doc_id: &str,
-    authed_user: &str,
-    requires_write: bool,
+    object_org_id: &str,
+    event_org_id: &str,
+    current_manifest_hash: &str,
+    event_prev_hash: Option<&str>,
+    stale_code: &str,
 ) -> Result<(), HttpResponse> {
-    let Some(doc) = srv.documents.get(doc_id) else {
-        return Ok(());
-    };
-    if requires_write {
-        if !user_can_write_document(srv, doc, authed_user) {
-            srv.audit.write_access_denials = srv.audit.write_access_denials.saturating_add(1);
-            return Err(json_response(
-                403,
-                &json!({ "code": "forbidden", "error": "user lacks write access to document" }),
-            ));
-        }
-    } else if !user_can_read_document(srv, doc, authed_user) {
+    if object_org_id != event_org_id {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
         return Err(json_response(
-            403,
-            &json!({ "code": "forbidden", "error": "Forbidden" }),
+            409,
+            &json!({ "code": "organization_mismatch", "error": "organization mismatch" }),
+        ));
+    }
+    if event_prev_hash != Some(current_manifest_hash) {
+        return Err(json_response(
+            409,
+            &json!({ "code": stale_code, "error": "stale manifest head" }),
         ));
     }
     Ok(())
 }
 
-/// Verifies that `container_id` exists, `authed_user` holds at least `min_level`,
-/// and `expected_manifest_hash` matches the container's current manifest head.
+/// Verifies that `container_id` exists, belongs to `expected_org_id`, `authed_user`
+/// holds at least `min_level`, and `expected_manifest_hash` matches the container's
+/// current manifest head.
 pub(crate) fn require_container_access_and_head(
     srv: &mut SimServer,
     container_id: &str,
+    expected_org_id: &str,
     authed_user: &str,
     min_level: Option<&str>,
     expected_manifest_hash: Option<&str>,
 ) -> Result<(), HttpResponse> {
-    let Some(current_hash) = srv
+    let Some((ctr_org_id, current_hash)) = srv
         .containers
         .get(container_id)
-        .map(|ctr| ctr.manifest_hash.clone())
+        .map(|ctr| (ctr.organization_id.clone(), ctr.manifest_hash.clone()))
     else {
         return Err(json_response(
             404,
             &json!({ "code": "container_not_found", "error": "missing container" }),
         ));
     };
+    if ctr_org_id != expected_org_id {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
+        return Err(json_response(
+            409,
+            &json!({ "code": "organization_mismatch", "error": "Container organization mismatch" }),
+        ));
+    }
     if let Some(level) = min_level
         && !user_has_container_access(srv, container_id, authed_user, level)
     {
