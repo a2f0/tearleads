@@ -15,6 +15,10 @@
 /// Direct Kani proof predicates and harnesses for trust-kernel framing,
 /// canonical ordering, date math, and catch-up guards.
 pub mod kani_proofs;
+/// Direct Kani proof predicates and harnesses for `.tbu` v19 backup table
+/// classification (`SECURITY_ANCHOR_TABLE_NAMES`, `DEVICE_LOCAL_TABLE_NAMES`,
+/// and `KEPT_BY_A_RESTORE`).
+pub mod kani_proofs_backup_tables;
 /// Direct Kani proof predicates and harnesses for pure SQLite/backup checkpoint
 /// transition helpers (`access_manifest`, `principal_policy`, `document_purge`).
 pub mod kani_proofs_checkpoint_decisions;
@@ -24,6 +28,12 @@ pub mod kani_proofs_checkpoints;
 /// Direct Kani proof predicates and harnesses for HTTP slot admission and the
 /// exclusive drain lease.
 pub mod kani_proofs_http_slots;
+/// Direct Kani proof predicates and harnesses for global and organization-scoped
+/// identity pin provenance, supersession, and equivocation rules.
+pub mod kani_proofs_identity_pins;
+/// Direct Kani proof predicates and harnesses for held placement evidence
+/// transitions and fail-closed permanent-deletion placement preconditions.
+pub mod kani_proofs_placements;
 /// Direct Kani proof predicates and harnesses for Sans-I/O sync state machines
 /// (settlement and reconciliation).
 pub mod kani_proofs_sync;

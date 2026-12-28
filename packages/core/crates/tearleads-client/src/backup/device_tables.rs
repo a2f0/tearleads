@@ -1,0 +1,145 @@
+//! Pure, zero-allocation `.tbu` v19 backup table classification shared by
+//! `tearleads-client` security-anchor merges, `tearleads-engine` backup export
+//! and restore, and Kani CBMC proof harnesses.
+
+/// The 8 monotonic security-anchor tables merged on restore (device wins on
+/// conflicts; never dropped or overwritten by an older backup).
+pub const SECURITY_ANCHOR_TABLE_NAMES: &[&str] = &[
+    "access_manifest_checkpoints",
+    "document_purge_checkpoints",
+    "organization_founders",
+    "organization_observed_identity_pins",
+    "principal_grant_retirements",
+    "principal_policy_checkpoints",
+    "security_incidents",
+    "trusted_user_identity_pins",
+];
+
+/// Tables belonging strictly to this install: never exported, and those of a
+/// backup file are ignored. A new table either goes here, into
+/// [`SECURITY_ANCHOR_TABLE_NAMES`], or into the restorable lists tested by
+/// `tearleads-engine`'s `device_tables_tests.rs`.
+pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
+    // What this device has verified, which the server can send again.
+    "container_listed_places",
+    "container_signed_places",
+    "document_discovery_heads",
+    "organization_group_names",
+    "organization_leave_request_checks",
+    "organization_policy_directories",
+    "principal_policy_bundles",
+    "principal_policy_bundle_references",
+    "principal_key_envelope_archive",
+    "principal_history_entries",
+    "principal_history_nodes",
+    "principal_history_prefixes",
+    "principal_history_stages",
+    "user_device_chain_checkpoints",
+    "user_device_enrollments",
+    "verified_access_manifest_bundles",
+    // Where new documents go.
+    "verified_session_roots",
+    // The directory of an organization, and up to where this device has read it. The
+    // server sends only what changed after that.
+    "organization_read_model_state",
+    "organization_read_model_requesters",
+    "organization_read_model_groups",
+    "organization_read_model_group_members",
+    "organization_read_model_directory_users",
+    "organization_read_model_container_grants",
+    // A count of this device's own requests, and answers that name a request by it.
+    "document_discovery_sequence",
+    "pending_document_discoveries",
+    // Signed requests that this device is waiting for. A file can hold one from months
+    // ago, which would be sent again.
+    "organization_provisioning_attempts",
+    "principal_mutation_journal",
+    // What this device has found, repaired or still has to do.
+    "blob_thumbnails",
+    "document_orphan_blob_reclaims",
+    "folders_left_out",
+    "local_repairs",
+    "local_sync_notices",
+    "organization_key_looks",
+    "pending_personal_org_rotations",
+    // What the last restored file says about the server. Nothing has confirmed it.
+    "restored_checkpoints",
+];
+
+/// The device-local tables that keep their rows when a backup is restored. They are
+/// about this device or its open work, and not about the documents that a restore
+/// replaces. Every other table in [`DEVICE_LOCAL_TABLE_NAMES`] starts empty after a
+/// restore.
+pub const KEPT_BY_A_RESTORE: &[&str] = &[
+    "document_discovery_sequence",
+    "folders_left_out",
+    "local_sync_notices",
+    "organization_key_looks",
+    "organization_provisioning_attempts",
+    "pending_personal_org_rotations",
+    "principal_mutation_journal",
+    "user_device_chain_checkpoints",
+    "user_device_enrollments",
+    "verified_session_roots",
+];
+
+/// Closed restore/export disposition for any user table name in the local
+/// SQLite database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupTableDisposition {
+    /// One of the 8 monotonic security-anchor tables: exported and merged on
+    /// restore with local device precedence.
+    SecurityAnchor,
+    /// Strictly device-local: never exported, file rows ignored, local rows
+    /// kept across a restore.
+    DeviceLocalKept,
+    /// Strictly device-local: never exported, file rows ignored, local table
+    /// dropped and recreated empty on restore.
+    DeviceLocalDropped,
+    /// Regular user/document table: exported and restored from the backup file
+    /// (with monotonic regular-row preservation where applicable).
+    Restorable,
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive) names one of the 8
+/// monotonic security-anchor tables.
+#[must_use]
+pub fn is_security_anchor_table_name(name: &str) -> bool {
+    SECURITY_ANCHOR_TABLE_NAMES
+        .iter()
+        .any(|table| table.eq_ignore_ascii_case(name))
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive) is device-local.
+#[must_use]
+pub fn is_device_local_table_name(name: &str) -> bool {
+    DEVICE_LOCAL_TABLE_NAMES
+        .iter()
+        .any(|table| table.eq_ignore_ascii_case(name))
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive) is a device-local table
+/// whose local rows are preserved across a backup restore.
+#[must_use]
+pub fn is_kept_by_restore_table_name(name: &str) -> bool {
+    KEPT_BY_A_RESTORE
+        .iter()
+        .any(|table| table.eq_ignore_ascii_case(name))
+}
+
+/// Classifies `name` (ASCII case-insensitive) into its mutually exclusive
+/// backup export/restore disposition without heap allocation.
+#[must_use]
+pub fn classify_backup_table(name: &str) -> BackupTableDisposition {
+    if is_security_anchor_table_name(name) {
+        BackupTableDisposition::SecurityAnchor
+    } else if is_device_local_table_name(name) {
+        if is_kept_by_restore_table_name(name) {
+            BackupTableDisposition::DeviceLocalKept
+        } else {
+            BackupTableDisposition::DeviceLocalDropped
+        }
+    } else {
+        BackupTableDisposition::Restorable
+    }
+}
