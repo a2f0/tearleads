@@ -173,6 +173,63 @@ fn refuses_tampered_document_manifest_and_records_incident() {
 }
 
 #[test]
+fn refuses_forged_kek_targets_and_content_key_target_hash_and_records_incident() {
+    type TamperCase = (&'static str, fn(&mut Value));
+    let cases: [TamperCase; 6] = [
+        ("forged documentKeyTargetHash", |doc| {
+            doc["documentKekTargets"]["documentKeyTargetHash"] = json!("0".repeat(64));
+        }),
+        ("forged documentKekTargets.targets", |doc| {
+            doc["documentKekTargets"]["targets"][0]["containerKeyEpoch"] = json!(99);
+        }),
+        ("forged linkedContainerKeyEpochIds", |doc| {
+            doc["documentKekTargets"]["linkedContainerKeyEpochIds"] = json!(["forged-epoch"]);
+        }),
+        ("forged linkedContainerManifestHashes", |doc| {
+            doc["documentKekTargets"]["linkedContainerManifestHashes"] = json!(["0".repeat(64)]);
+        }),
+        ("forged documentKekTargets.linkSetManifestHash", |doc| {
+            doc["documentKekTargets"]["linkSetManifestHash"] = json!("a".repeat(64));
+        }),
+        ("forged contentKeyBundle.targetHash", |doc| {
+            doc["contentKeyBundle"]["targetHash"] = json!("f".repeat(64));
+        }),
+    ];
+    for (label, tamper) in cases {
+        let mut world = World::new();
+        let home = make_root_plan(&mut TestRng(21), HOME, FOLDER, &world.alice);
+        let mut doc = document_in(&world.alice, &home.writer_projection);
+        tamper(&mut doc);
+        let doc_resp = encode_document_query_response(&doc);
+        let mut exec = world.lane();
+        let err = run_read(&mut world, &mut exec, DOCUMENT, |req| {
+            assert!(
+                req.url.ends_with("/documents/writer-projections/query"),
+                "{label}: unexpected request {}",
+                req.url
+            );
+            doc_resp.clone()
+        })
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                SyncError::Keying(ref r)
+                    if r.kind
+                        == tearleads_core::keying::KeyingRefusalKind::Verification(
+                            tearleads_core::keying::KeyingVerificationCode::HashMismatch
+                        )
+            ),
+            "{label}: {err:?}"
+        );
+        let recorded = incidents(&mut world);
+        assert_eq!(recorded.len(), 1, "{label}: {recorded:?}");
+        assert_eq!(recorded[0].0, "document.sync", "{label}");
+        assert_eq!(recorded[0].2.as_deref(), Some(DOCUMENT), "{label}");
+    }
+}
+
+#[test]
 fn refuses_tampered_attachment_signature_write_header_or_duplicate_slot_and_records_incident() {
     for mode in ["bad_binding_sig", "bad_write_header", "duplicate_slot"] {
         let mut world = World::new();

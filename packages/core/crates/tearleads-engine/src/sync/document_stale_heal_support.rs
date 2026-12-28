@@ -96,7 +96,7 @@ pub(super) fn resolve_verified_wrap_targets(
 }
 
 /// The document's linked folders, each at its verified head, as key targets.
-pub(super) fn verified_targets(doc_projection: &Value) -> Result<Vec<Value>, SyncError> {
+pub(in crate::sync) fn verified_targets(doc_projection: &Value) -> Result<Vec<Value>, SyncError> {
     let heads = collect_verified_container_heads(doc_projection)?;
     let linked = doc_projection
         .pointer("/documentManifest/state/linkedContainerIds")

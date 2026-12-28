@@ -30,8 +30,9 @@ use super::super::{SyncError, validate_path_segment};
 mod view;
 
 use view::{
-    is_document_unavailable_code, is_keying_incident, map_attachment_verification_incident,
-    projection_has_document_manifest, show_document_access,
+    VerifiedProjectionSummary, is_document_unavailable_code, is_keying_incident,
+    map_attachment_verification_incident, projection_has_document_manifest, show_document_access,
+    verify_projection_summary_fields,
 };
 
 enum DocumentAccessPhase {
@@ -40,9 +41,11 @@ enum DocumentAccessPhase {
     },
     FetchAttachments {
         doc_projection: Value,
+        summary: VerifiedProjectionSummary,
     },
     WarmAttachmentSigners {
         doc_projection: Value,
+        summary: VerifiedProjectionSummary,
         org_id: String,
         bindings: Vec<BlobAttachmentSummaryWire>,
         warmup: PeerChainWarmupStep,
@@ -108,15 +111,25 @@ impl ReadDocumentAccessStepMachine {
             DocumentAccessPhase::FetchProjection { fetch } => {
                 self.step_fetch_projection(deps, fetch, incoming)
             }
-            DocumentAccessPhase::FetchAttachments { doc_projection } => {
-                self.step_fetch_attachments(deps, doc_projection, incoming)
-            }
+            DocumentAccessPhase::FetchAttachments {
+                doc_projection,
+                summary,
+            } => self.step_fetch_attachments(deps, doc_projection, summary, incoming),
             DocumentAccessPhase::WarmAttachmentSigners {
                 doc_projection,
+                summary,
                 org_id,
                 bindings,
                 warmup,
-            } => self.step_warm_signers(deps, doc_projection, org_id, bindings, warmup, incoming),
+            } => self.step_warm_signers(
+                deps,
+                doc_projection,
+                summary,
+                org_id,
+                bindings,
+                warmup,
+                incoming,
+            ),
             DocumentAccessPhase::Done => Err(SyncError::protocol(
                 "ReadDocumentAccessStepMachine stepped after completion",
             )),
@@ -136,6 +149,22 @@ impl ReadDocumentAccessStepMachine {
                 Ok(SyncStepProgress::NeedHttp(req))
             }
             Ok(SyncStepProgress::Done(doc_projection)) => {
+                let summary = match verify_projection_summary_fields(&doc_projection) {
+                    Ok(summary) => summary,
+                    Err(err) => {
+                        record_keying_security_incident(
+                            deps.storage,
+                            Some(deps.env.api_origin),
+                            "document.sync",
+                            "document",
+                            Some(&self.document_id),
+                            projection_org_id(&doc_projection),
+                            &err,
+                            deps.env.now_iso,
+                        );
+                        return Err(err);
+                    }
+                };
                 validate_path_segment(&self.document_id, "documentId")?;
                 let req = deps.env.build_json_request(
                     HttpMethod::Get,
@@ -143,7 +172,10 @@ impl ReadDocumentAccessStepMachine {
                     None,
                     true,
                 )?;
-                self.phase = DocumentAccessPhase::FetchAttachments { doc_projection };
+                self.phase = DocumentAccessPhase::FetchAttachments {
+                    doc_projection,
+                    summary,
+                };
                 Ok(SyncStepProgress::NeedHttp(req))
             }
             // The query itself was answered, so 403/404 reflects document access.
@@ -160,6 +192,7 @@ impl ReadDocumentAccessStepMachine {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         doc_projection: Value,
+        summary: VerifiedProjectionSummary,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
         let raw = require_incoming_response(incoming, "document info attachments")?;
@@ -192,6 +225,7 @@ impl ReadDocumentAccessStepMachine {
         if bindings.is_empty() {
             return Ok(SyncStepProgress::Done(show_document_access(
                 &doc_projection,
+                &summary,
                 &[],
             )));
         }
@@ -204,13 +238,14 @@ impl ReadDocumentAccessStepMachine {
             let fetch = FetchVerifiedProjectionStep::document(self.document_id.clone());
             return self.step_fetch_projection(deps, fetch, None);
         }
-        self.begin_signer_warmup_or_verify(deps, doc_projection, org_id, bindings)
+        self.begin_signer_warmup_or_verify(deps, doc_projection, summary, org_id, bindings)
     }
 
     fn begin_signer_warmup_or_verify<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         doc_projection: Value,
+        summary: VerifiedProjectionSummary,
         org_id: String,
         bindings: Vec<BlobAttachmentSummaryWire>,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
@@ -219,6 +254,7 @@ impl ReadDocumentAccessStepMachine {
             return self.verify_bindings_and_finish(
                 deps,
                 &doc_projection,
+                &summary,
                 &org_id,
                 &bindings,
                 HeldPeople::default(),
@@ -227,13 +263,23 @@ impl ReadDocumentAccessStepMachine {
         let warmup =
             PeerChainWarmupStep::of_all_in(Some(org_id.as_str()), missing, &self.warmed_users)
                 .holding();
-        self.step_warm_signers(deps, doc_projection, org_id, bindings, warmup, None)
+        self.step_warm_signers(
+            deps,
+            doc_projection,
+            summary,
+            org_id,
+            bindings,
+            warmup,
+            None,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn step_warm_signers<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         doc_projection: Value,
+        summary: VerifiedProjectionSummary,
         org_id: String,
         bindings: Vec<BlobAttachmentSummaryWire>,
         mut warmup: PeerChainWarmupStep,
@@ -243,6 +289,7 @@ impl ReadDocumentAccessStepMachine {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = DocumentAccessPhase::WarmAttachmentSigners {
                     doc_projection,
+                    summary,
                     org_id,
                     bindings,
                     warmup,
@@ -251,7 +298,14 @@ impl ReadDocumentAccessStepMachine {
             }
             Ok(SyncStepProgress::Done(())) => {
                 let held = warmup.take_held();
-                self.verify_bindings_and_finish(deps, &doc_projection, &org_id, &bindings, held)
+                self.verify_bindings_and_finish(
+                    deps,
+                    &doc_projection,
+                    &summary,
+                    &org_id,
+                    &bindings,
+                    held,
+                )
             }
             Err(err) => {
                 if is_keying_incident(&err) {
@@ -266,6 +320,7 @@ impl ReadDocumentAccessStepMachine {
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
         doc_projection: &Value,
+        summary: &VerifiedProjectionSummary,
         org_id: &str,
         bindings: &[BlobAttachmentSummaryWire],
         mut held: HeldPeople,
@@ -287,6 +342,7 @@ impl ReadDocumentAccessStepMachine {
         match outcome {
             Ok(()) => Ok(SyncStepProgress::Done(show_document_access(
                 doc_projection,
+                summary,
                 bindings,
             ))),
             Err(err) => {
