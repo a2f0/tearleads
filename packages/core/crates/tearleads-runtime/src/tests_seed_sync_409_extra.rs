@@ -107,6 +107,7 @@ struct DivergentEdit<'a> {
     delete_row_id: &'a str,
     update_row_id: &'a str,
     row_patch: Value,
+    replace_all_fields: bool,
 }
 
 fn apply_divergent_edits(
@@ -146,7 +147,12 @@ fn apply_divergent_edits(
                 "kind": "batch",
                 "edits": [
                     { "kind": "deleteRow", "rowId": edit.delete_row_id },
-                    { "kind": "upsertRow", "rowId": edit.update_row_id, "fields": edit.row_patch, "replaceAllFields": false },
+                    {
+                        "kind": "upsertRow",
+                        "rowId": edit.update_row_id,
+                        "fields": edit.row_patch,
+                        "replaceAllFields": edit.replace_all_fields,
+                    },
                 ],
             },
         }),
@@ -169,35 +175,29 @@ fn divergent_edits_on_both_devices_merge_text_three_way_and_rows_by_id_without_m
     );
 
     // Device A edits Line 1, deletes row 0, edits row 2's text, and syncs first.
-    apply_divergent_edits(
-        &env.host_a,
-        &mut env.state_a,
-        &DivergentEdit {
-            runtime_seed: RUNTIME_SEED,
-            note_local: &note_local,
-            note_text: "Line 1 (A)\nLine 2\nLine 3",
-            todo_local: &todo_local,
-            delete_row_id: &row0_id,
-            update_row_id: &row2_id,
-            row_patch: json!({ "text": "Row two (A)" }),
-        },
-    );
+    let edit_a = DivergentEdit {
+        runtime_seed: RUNTIME_SEED,
+        note_local: &note_local,
+        note_text: "Line 1 (A)\nLine 2\nLine 3",
+        todo_local: &todo_local,
+        delete_row_id: &row0_id,
+        update_row_id: &row2_id,
+        row_patch: json!({ "text": "Row two (A)" }),
+        replace_all_fields: false,
+    };
+    apply_divergent_edits(&env.host_a, &mut env.state_a, &edit_a);
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
 
-    // Device B edits Line 3, deletes row 1, and edits row 2's priority offline BEFORE its 409.
-    apply_divergent_edits(
-        &env.host_b,
-        &mut env.state_b,
-        &DivergentEdit {
-            runtime_seed: RUNTIME_SEED_B,
-            note_local: &note_local,
-            note_text: "Line 1\nLine 2\nLine 3 (B)",
-            todo_local: &todo_local,
-            delete_row_id: &row1_id,
-            update_row_id: &row2_id,
-            row_patch: json!({ "priority": "high" }),
-        },
-    );
+    // Device B edits Line 3, deletes row 1, updates row 2's priority AND clears its `dueDate` offline.
+    let edit_b = DivergentEdit {
+        runtime_seed: RUNTIME_SEED_B,
+        note_text: "Line 1\nLine 2\nLine 3 (B)",
+        delete_row_id: &row1_id,
+        row_patch: json!({ "text": "Row two", "priority": "high", "order": "3" }),
+        replace_all_fields: true,
+        ..edit_a
+    };
+    apply_divergent_edits(&env.host_b, &mut env.state_b, &edit_b);
 
     // Device B syncs (409 -> three-way merge) and Device A pulls.
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
@@ -225,6 +225,12 @@ fn divergent_edits_on_both_devices_merge_text_three_way_and_rows_by_id_without_m
             rows[0].fields.get("priority").map(String::as_str),
             Some("high"),
             "{label} lost B's row2 priority edit"
+        );
+        assert_eq!(
+            rows[0].fields.get("dueDate"),
+            None,
+            "{label} kept row2 dueDate cleared offline by B: {:?}",
+            rows[0].fields
         );
     }
     env.assert_no_voids();
