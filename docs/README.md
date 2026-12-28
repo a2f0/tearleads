@@ -28,6 +28,9 @@ shared terms.
 - [Access plane](access-plane.md): signed
   [access events](./glossary/access.md#access-event), manifests, and
   [effective access](./glossary/access.md#effective-access).
+- [Permissions](permissions.md): container access grants (`read`, `write`,
+  `admin`), organization roles (`Admins`, `Members`), key-custody tiers, and
+  root operator permissions.
 - [Rust core architecture](developer/rust-architecture.md): the multi-crate Rust
   workspace, WASM and native host topologies, and TS-to-Rust bridge singletons;
   see also [Rust, WASM, and Protobuf standards](developer/rust-standards.md),
