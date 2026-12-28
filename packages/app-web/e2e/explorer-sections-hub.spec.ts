@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createFirstIdentity } from "./createFirstIdentity";
-import { switchToWindowedDesktop } from "./windowedDesktop";
+import { appWindow, switchToWindowedDesktop } from "./windowedDesktop";
 
 const ATTACHMENT_NAME = "a-rather-long-attachment-filename.svg";
 
@@ -135,10 +135,7 @@ test("in a window, Back leads from a blob to the list", async ({ page }) => {
   // Load at this width: the page offers windows by the width it drew at.
   await page.goto("/app/explorer/blobs");
   await switchToWindowedDesktop(page);
-  const explorer = page
-    .locator(".pane:not(.pane-hidden)")
-    .first()
-    .getByRole("region", { exact: true, name: "Explorer" });
+  const explorer = appWindow(page, "Explorer");
   await blobButton(explorer).click();
   await expect(explorer.getByText("Blob Metadata")).toBeVisible();
   await explorer.getByRole("button", { exact: true, name: "Back" }).click();

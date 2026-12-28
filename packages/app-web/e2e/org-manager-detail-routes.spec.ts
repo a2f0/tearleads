@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
-import { openSignedInWindowedDesktop } from "./windowedDesktop";
+import { appWindow, openSignedInWindowedDesktop } from "./windowedDesktop";
 
 /*
  * What Org Manager has open is on its route: a user of the roster, and the tab
@@ -126,10 +126,7 @@ test("in a window, Back leads from a user to the roster and stays there", async 
   await page.setViewportSize({ width: 1440, height: 900 });
   await openSignedInWindowedDesktop(page);
   await page.goto("/app/org-manager/directory");
-  const orgManager = page
-    .locator(".pane:not(.pane-hidden)")
-    .first()
-    .getByRole("region", { exact: true, name: "Org Manager" });
+  const orgManager = appWindow(page, "Org Manager");
   const back = orgManager.getByRole("button", { exact: true, name: "Back" });
 
   await rosterRow(orgManager).first().click({ timeout: 60_000 });
