@@ -284,6 +284,7 @@ export {
   updateOrganizationRosterTwoFactorOperation,
 } from "./organizations";
 export {
+  listAccessibleOrganizationPendingBlobDeletionsOperation,
   listOrganizationPendingBlobDeletionsOperation,
   listRootPendingBlobDeletionsOperation,
   type PendingBlobDeletionsQuery,

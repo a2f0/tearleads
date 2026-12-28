@@ -10,6 +10,10 @@ import type {
 import { isUuidV4String } from "@tearleads/validators/util";
 import { type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
+import {
+  containerHasDiscoveryAccess,
+  discoveryGrantSubjects,
+} from "../../workflows/containers/containerDiscoveryAccess";
 import type {
   ContainerWriterProjectionContext,
   PrincipalPolicyReferenceCache,
@@ -20,10 +24,6 @@ import {
   resolveReadableContainerAccessBatch,
 } from "../../workflows/keyingReadAccess";
 import type { ApiServiceRuntime } from "../runtime";
-import {
-  containerHasDiscoveryAccess,
-  discoveryGrantSubjects,
-} from "./containerDiscoveryAccess";
 import { discoveryCursor } from "./discoveryCursor";
 import {
   readDiscoveryKey,

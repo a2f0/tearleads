@@ -9,6 +9,7 @@ const WORKFLOW_METHODS: ReadonlySet<string> = new Set([
   "emptyTrash",
   "remoteAuthWorkflow",
   "remoteContainerMutation",
+  "remoteOrgWorkflow",
 ]);
 
 /** The workflows in flight, by request ID. */
@@ -71,7 +72,8 @@ export function fakeWorkflowEngine(options: {
       }
       const operation =
         command.method === "remoteAuthWorkflow" ||
-        command.method === "remoteContainerMutation"
+        command.method === "remoteContainerMutation" ||
+        command.method === "remoteOrgWorkflow"
           ? command.input.operation
           : command.method;
       dispatched.push(operation);

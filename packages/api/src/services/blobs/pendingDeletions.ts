@@ -7,15 +7,15 @@ import {
 import type { PendingBlobDeletionsResponse } from "@tearleads/validators/response";
 import { z } from "zod";
 import { decodeCursor, encodeCursor } from "../../utils/cursor";
+import { runListAccessiblePendingBlobDeletionsWorkflow } from "../../workflows/blobs/accessiblePendingDeletions";
+import { PendingBlobDeletionsError } from "../../workflows/blobs/pendingDeletionCursor";
 import {
   type PendingBlobDeletionPage,
   runListPendingBlobDeletionsWorkflow,
 } from "../../workflows/blobs/pendingDeletions";
 import type { ApiServiceRuntime } from "../runtime";
 
-export class PendingBlobDeletionsError extends Error {
-  readonly status = 400;
-}
+export { PendingBlobDeletionsError };
 
 function pageInput(query: PendingBlobDeletionsQuery, scope: string) {
   const schema = z.custom<Record<string, unknown>>(isPlainObject).pipe(
@@ -76,4 +76,19 @@ export async function listOrganizationPendingBlobDeletions(
     }),
     scope,
   );
+}
+
+export async function listAccessibleOrganizationPendingBlobDeletions(
+  runtime: ApiServiceRuntime,
+  organizationId: string,
+  userId: string,
+  query: PendingBlobDeletionsQuery,
+): Promise<PendingBlobDeletionsResponse> {
+  return runListAccessiblePendingBlobDeletionsWorkflow(runtime.db, {
+    cursor: query.cursor,
+    cursorHmacKey: runtime.documentSyncCursorHmacKey,
+    limit: query.limit ?? 50,
+    organizationId,
+    userId,
+  });
 }

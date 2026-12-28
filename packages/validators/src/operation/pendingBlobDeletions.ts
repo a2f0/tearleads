@@ -47,17 +47,41 @@ export const listRootPendingBlobDeletionsOperation = defineJsonOperation({
   responses: { 200: PendingBlobDeletionsResponseSchema },
 });
 
-export const listOrganizationPendingBlobDeletionsOperation =
-  defineJsonOperation({
+function defineOrganizationPendingBlobDeletionsOperation<
+  const Id extends string,
+  const Path extends `/${string}`,
+>(spec: {
+  readonly id: Id;
+  readonly summary: string;
+  readonly description: string;
+  readonly path: Path;
+}) {
+  return defineJsonOperation({
     auth: "session",
     ...operationFailures([400, 401, 403, 404, 409, 500]),
+    ...spec,
+    method: "GET",
+    params: OrganizationPathParamsSchema,
+    query: PendingBlobDeletionsQuerySchema,
+    responses: { 200: PendingBlobDeletionsResponseSchema },
+  });
+}
+
+export const listOrganizationPendingBlobDeletionsOperation =
+  defineOrganizationPendingBlobDeletionsOperation({
     id: "organizations.blobs.pendingDeletion.list",
     summary: "List an organization's pending blob deletions",
     description:
       "Requires current verified organization administrator policy. Read-only lifecycle metadata ordered by blob id, including pending physical deletion after pruning. Active, rebound and physically deleted blobs are omitted. Eligibility is a snapshot, not a promised deletion time. Pass nextAfterId as cursor; pages default to 50 and are bounded to 100.",
-    method: "GET",
-    params: OrganizationPathParamsSchema,
     path: "/organizations/{organizationId}/blobs/pending-deletion",
-    query: PendingBlobDeletionsQuerySchema,
-    responses: { 200: PendingBlobDeletionsResponseSchema },
+  });
+
+export const listAccessibleOrganizationPendingBlobDeletionsOperation =
+  defineOrganizationPendingBlobDeletionsOperation({
+    id: "organizations.blobs.pendingDeletion.listAccessible",
+    summary:
+      "List pending blob deletions accessible to a current organization member",
+    description:
+      "Requires current verified direct organization membership and verified read access to at least one live document holding a detached attachment binding for each returned blob. Covers grace-period and eligible blobs only; post-pruning physical-deletion work and blobs without verifiable binding provenance fail closed and are omitted. Active, rebound and physically deleted blobs are omitted. Eligibility is a snapshot, not a promised deletion time. Continuation cursors are sealed to the caller and organization and authority is rechecked on every page; pages default to 50 and are bounded to 100.",
+    path: "/organizations/{organizationId}/blobs/pending-deletion/accessible",
   });

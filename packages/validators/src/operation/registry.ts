@@ -99,6 +99,7 @@ import {
   updateOrganizationRosterTwoFactorOperation,
 } from "./organizations";
 import {
+  listAccessibleOrganizationPendingBlobDeletionsOperation,
   listOrganizationPendingBlobDeletionsOperation,
   listRootPendingBlobDeletionsOperation,
 } from "./pendingBlobDeletions";
@@ -242,6 +243,7 @@ export const protocolOperations: readonly [
   typeof changeStripePlanOperation,
   typeof getOrganizationDataUsageOperation,
   typeof listOrganizationPendingBlobDeletionsOperation,
+  typeof listAccessibleOrganizationPendingBlobDeletionsOperation,
   typeof listRootPendingBlobDeletionsOperation,
   typeof getOrganizationReadModelOperation,
   typeof getOrganizationPolicyHistoryOperation,
@@ -354,6 +356,7 @@ export const protocolOperations: readonly [
   changeStripePlanOperation,
   getOrganizationDataUsageOperation,
   listOrganizationPendingBlobDeletionsOperation,
+  listAccessibleOrganizationPendingBlobDeletionsOperation,
   listRootPendingBlobDeletionsOperation,
   getOrganizationReadModelOperation,
   getOrganizationPolicyHistoryOperation,

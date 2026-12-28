@@ -118,6 +118,7 @@ Read surfaces:
 | Page organization policy history | `GET /organizations/:organizationId/policy-history` |
 | Get organization data usage | `GET /organizations/:organizationId/data-usage` |
 | Page organization pending blob deletions | `GET /organizations/:organizationId/blobs/pending-deletion` |
+| Page accessible organization pending blob deletions | `GET /organizations/:organizationId/blobs/pending-deletion/accessible` |
 | Reconcile the organization read model | `GET /organizations/:organizationId/read-model` |
 
 The [organization](./glossary/principals.md#organization) directory, group list,
