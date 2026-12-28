@@ -274,8 +274,13 @@ export function servedPolicyJson(
     throw new Error("policy must have at least one entry");
   }
   const previousAll = entries.slice(0, -1).map((entry) => entry.entry);
-  const isTruncated = omitHistoryVersion !== undefined && entries.length >= 2;
-  if (isTruncated && afterVersion > 0) {
+  const cutCount =
+    omitHistoryVersion !== undefined &&
+    omitHistoryVersion >= 2 &&
+    omitHistoryVersion <= entries.length
+      ? omitHistoryVersion - 1
+      : null;
+  if (cutCount !== null && afterVersion >= cutCount) {
     return {
       status: 404,
       payload: {
@@ -283,9 +288,10 @@ export function servedPolicyJson(
       },
     };
   }
-  const previousStates = isTruncated
-    ? previousAll.slice(0, 1)
-    : previousAll.slice(afterVersion);
+  const previousStates =
+    cutCount !== null
+      ? previousAll.slice(afterVersion, cutCount)
+      : previousAll.slice(afterVersion);
   return {
     status: 200,
     payload: {
@@ -304,8 +310,8 @@ export function servedPolicyJson(
       },
       previousStates,
       historyPage: {
-        afterVersion: isTruncated ? 0 : afterVersion,
-        nextAfterVersion: isTruncated ? 1 : null,
+        afterVersion,
+        nextAfterVersion: cutCount,
       },
     },
   };

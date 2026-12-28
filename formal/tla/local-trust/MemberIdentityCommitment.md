@@ -86,4 +86,10 @@ against the real `@tearleads/crypto` / Rust `@tearleads/core` verifiers
 `getPrincipalPolicyTransitionMismatch`) for both `group` and `organization`
 projections across `original` and all six single-field mutations on `Receive`
 and `Continue`, checks each trace with TLC, and requires five flipped-outcome
-negative controls to deadlock.
+negative controls to deadlock. The `domain`, `user`, `signingKey`, and `kemKey`
+mutations call `computeUserIdentityBundleFingerprint` directly; because
+production only accepts the wire suites `ML-DSA-87` and `ML-KEM-1024`, the
+`signingSuite` and `kemSuite` alternatives hash the canonical
+`tearleads.identity-link.v1` JSON tuple directly (after asserting byte-for-byte
+agreement with `computeUserIdentityBundleFingerprint` on the production suites)
+and pass those fingerprints to the real projection and transition verifiers.

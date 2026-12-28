@@ -163,10 +163,10 @@ async function runCommitmentScenario(
         : member,
     );
 
-  // Receive(b): delivering a candidate bundle under the signed projection must
-  // accept iff its complete commitment matches the signed projection entry;
-  // substituting the projection entry without re-signing must also fail
-  // `verifyPrincipalPolicyBundle` (Rust `entry.rs` projection-root check).
+  // Receive(b): substituting any single-field mutated bundle into the signed
+  // projection without re-signing must fail `verifyPrincipalPolicyBundle`
+  // (Rust `entry.rs` projection-root check), and the bundle fingerprint itself
+  // must differ from the verified committed projection entry.
   for (const variant of MEMBER_IDENTITY_BUNDLE_VARIANTS) {
     const candidateProjection = projectionFor(variant);
     const verifiedCandidate = await verifyPrincipalPolicyBundle({
@@ -176,11 +176,23 @@ async function runCommitmentScenario(
       },
       signerPublicKeys: [admin],
     });
-    const commitmentMatches =
-      committedMember?.identityBundleFingerprint === fingerprints[variant];
-    const outcome: MemberIdentityOutcome =
-      verifiedCandidate.ok && commitmentMatches ? "accepted" : "refused";
-    expect(outcome).toBe(variant === "original" ? "accepted" : "refused");
+    if (variant === "original") {
+      expect(verifiedCandidate.ok).toBe(true);
+      expect(committedMember?.identityBundleFingerprint).toBe(
+        fingerprints[variant],
+      );
+    } else {
+      expect(verifiedCandidate.ok).toBe(false);
+      if (!verifiedCandidate.ok) {
+        expect(verifiedCandidate.error.code).toBe("hash_mismatch");
+      }
+      expect(committedMember?.identityBundleFingerprint).not.toBe(
+        fingerprints[variant],
+      );
+    }
+    const outcome: MemberIdentityOutcome = verifiedCandidate.ok
+      ? "accepted"
+      : "refused";
     recorder.record({
       action: "Receive",
       bundle: variant,

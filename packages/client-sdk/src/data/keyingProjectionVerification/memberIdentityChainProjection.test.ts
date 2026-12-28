@@ -42,6 +42,7 @@ interface ProjectionCase {
   readonly expectedVouched: readonly MemberIdentityChainUser[];
   readonly expectedStatus: string | null;
   readonly expectedIncidentCode: string | null;
+  readonly expectedErrorContains?: string;
   readonly spec: ChainScenarioSpec;
 }
 
@@ -337,6 +338,7 @@ const CASES: readonly ProjectionCase[] = [
     expectedVouched: [],
     expectedStatus: null,
     expectedIncidentCode: null,
+    expectedErrorContains: "missing history page at version 2",
     spec: {
       admins: ["a"],
       history: BASE_CHAIN,
@@ -395,6 +397,11 @@ for (const item of CASES) {
     expect(result.vouchedUsers).toEqual([...item.expectedVouched]);
     expect(result.status).toBe(item.expectedStatus);
     expect(result.incidentCode).toBe(item.expectedIncidentCode);
+    if (item.expectedErrorContains !== undefined) {
+      expect(result.error).toContain(item.expectedErrorContains);
+    } else {
+      expect(result.error).toBeNull();
+    }
     persistMemberIdentityChainTrace({
       model: "MemberIdentityChain",
       scenario: item.scenario,

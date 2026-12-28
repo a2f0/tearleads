@@ -398,7 +398,7 @@ export async function runChainScenario(
       result.ok && resultStatus !== "unvouched" && resultStatus !== "refused";
     return {
       outcome: admitted ? "accepted" : "refused",
-      vouchedUsers: admitted ? newlyVouched : [],
+      vouchedUsers: newlyVouched,
       status: resultStatus,
       incidentCode: incidents[0]?.code ?? null,
       error: result.ok ? null : (result.error ?? null),
