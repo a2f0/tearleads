@@ -71,37 +71,43 @@ export function needsEditRanges(state: EditRangesState): boolean {
   return state.status !== "loading" && getEditRangeItems(state).length === 0;
 }
 
+function appendPage(
+  { cursor, loaded }: Extract<EditRangesState, { status: "loading" }>,
+  { attributionRevision, items, nextCursor }: DocumentAttributionRangesPage,
+): LoadedEditRanges {
+  return {
+    attributionRevision,
+    items:
+      cursor === null
+        ? items
+        : [...(loaded?.items ?? NO_EDIT_RANGES), ...items],
+    nextCursor,
+  };
+}
+
 export function editRangesTransition(
   state: EditRangesState,
   event: EditRangesEvent,
 ): EditRangesState {
-  if (event.type === "reset") {
-    return INITIAL_EDIT_RANGES_STATE;
+  switch (event.type) {
+    case "reset":
+      return INITIAL_EDIT_RANGES_STATE;
+    case "request":
+      return {
+        cursor: event.cursor,
+        loaded: getLoadedEditRanges(state),
+        requestId: event.requestId,
+        status: "loading",
+      };
+    case "succeed":
+      return state.status === "loading" && state.requestId === event.requestId
+        ? { loaded: appendPage(state, event.page), status: "loaded" }
+        : state;
+    case "fail":
+      return state.status === "loading" && state.requestId === event.requestId
+        ? { error: event.error, loaded: state.loaded, status: "failed" }
+        : state;
+    default:
+      return event satisfies never;
   }
-  if (event.type === "request") {
-    return {
-      cursor: event.cursor,
-      loaded: getLoadedEditRanges(state),
-      requestId: event.requestId,
-      status: "loading",
-    };
-  }
-  if (state.status !== "loading" || state.requestId !== event.requestId) {
-    return state;
-  }
-  if (event.type === "fail") {
-    return { error: event.error, loaded: state.loaded, status: "failed" };
-  }
-  const { attributionRevision, items, nextCursor } = event.page;
-  return {
-    loaded: {
-      attributionRevision,
-      items:
-        state.cursor === null
-          ? items
-          : [...(state.loaded?.items ?? NO_EDIT_RANGES), ...items],
-      nextCursor,
-    },
-    status: "loaded",
-  };
 }

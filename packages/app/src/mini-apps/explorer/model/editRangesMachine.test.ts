@@ -72,35 +72,49 @@ test("the pages read so far stay while the next loads and after it fails", () =>
   expect(peers(failed)).toEqual(["1"]);
 });
 
-test("only the current request can finish", () => {
-  const second = run(
-    { cursor: null, requestId: 1, type: "request" },
-    { cursor: null, requestId: 2, type: "request" },
-  );
-  const late: EditRangesEvent = {
-    page: createPage(["1"]),
-    requestId: 1,
-    type: "succeed",
-  };
-  expect(editRangesTransition(second, late)).toBe(second);
-  expect(
-    editRangesTransition(second, { error: "Late", requestId: 1, type: "fail" }),
-  ).toBe(second);
+const REQUEST_1: EditRangesEvent = {
+  cursor: null,
+  requestId: 1,
+  type: "request",
+};
+const REQUEST_2: EditRangesEvent = { ...REQUEST_1, requestId: 2 };
+const SUCCEED_1: EditRangesEvent = {
+  page: createPage(["1"]),
+  requestId: 1,
+  type: "succeed",
+};
+const FAIL_1: EditRangesEvent = { error: "No", requestId: 1, type: "fail" };
+const RESET: EditRangesEvent = { type: "reset" };
 
-  const reset = run(
-    { cursor: null, requestId: 1, type: "request" },
-    { type: "reset" },
-  );
-  expect(editRangesTransition(reset, late)).toBe(reset);
-  expect(reset.status).toBe("idle");
+test.each<[string, ReadonlyArray<EditRangesEvent>]>([
+  ["idle", []],
+  ["loading another request", [REQUEST_1, REQUEST_2]],
+  ["loading after a reset", [REQUEST_1, RESET, REQUEST_2]],
+  ["reset while loading", [REQUEST_1, RESET]],
+  ["loaded", [REQUEST_1, SUCCEED_1]],
+  ["failed", [REQUEST_1, FAIL_1]],
+])("a request that is not current changes nothing when %s", (_name, events) => {
+  const state = run(...events);
+  expect(editRangesTransition(state, SUCCEED_1)).toBe(state);
+  expect(editRangesTransition(state, FAIL_1)).toBe(state);
+});
+
+test.each<[string, ReadonlyArray<EditRangesEvent>]>([
+  ["loading", [REQUEST_1]],
+  ["loaded", [REQUEST_1, SUCCEED_1]],
+  ["failed", [REQUEST_1, FAIL_1]],
+])("from %s, the list can be read again or dropped", (_name, events) => {
+  const state = run(...events);
+  expect(editRangesTransition(state, REQUEST_2)).toMatchObject({
+    requestId: 2,
+    status: "loading",
+  });
+  expect(editRangesTransition(state, RESET)).toBe(INITIAL_EDIT_RANGES_STATE);
 });
 
 test("the list is read when shown, unless it is here or on its way", () => {
-  const request = { cursor: null, requestId: 1, type: "request" } as const;
   expect(needsEditRanges(INITIAL_EDIT_RANGES_STATE)).toBe(true);
-  expect(needsEditRanges(run(request))).toBe(false);
+  expect(needsEditRanges(run(REQUEST_1))).toBe(false);
   expect(needsEditRanges(run(...FIRST_PAGE))).toBe(false);
-  expect(
-    needsEditRanges(run(request, { error: "No", requestId: 1, type: "fail" })),
-  ).toBe(true);
+  expect(needsEditRanges(run(REQUEST_1, FAIL_1))).toBe(true);
 });
