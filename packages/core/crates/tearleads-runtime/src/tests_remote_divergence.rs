@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_journal::{
@@ -13,10 +13,12 @@ use tearleads_engine::admin::policy_journal::{
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, call_state_ok as call_ok, call_state_raw,
+    deliver_json_envelope as deliver_json, first_send_http_id, setup_sync_host,
+};
 
 struct AlwaysFailHttp;
 
@@ -26,75 +28,8 @@ impl HttpPort for AlwaysFailHttp {
     }
 }
 
-fn call_ok(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    let val: Value = serde_json::from_slice(&resp).unwrap();
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val
-}
-
 fn setup_authed_sync() -> (NativeCallbackHost, WasmEngineState) {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "alice", "deviceId": "dev-a" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": "alice",
-            "token": "tok-1",
-            "issuedAtMs": 1_775_044_800_000_u64,
-            "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
-        }),
-    );
-    (host, state)
-}
-
-fn first_send_http_id(val: &Value) -> u64 {
-    let eff = val["result"]["effects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["type"] == "sendHttp")
-        .expect("expected sendHttp effect");
-    if let Some(b64) = eff["bodyBase64"].as_str() {
-        let _ = decode_canonical_base64(b64).unwrap();
-    }
-    eff["requestId"].as_u64().unwrap()
-}
-
-fn deliver_json(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    request_id: u64,
-    status: u16,
-    body: &Value,
-) -> Value {
-    let bytes = serde_json::to_vec(body).unwrap();
-    call_ok(
-        host,
-        state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": request_id,
-            "status": status,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&bytes),
-        }),
-    )
+    setup_sync_host("alice", "dev-a", Some("tok-1"))
 }
 
 fn sample_group_delete_request(scope: &PrincipalMutationJournalScope) -> Value {
@@ -339,10 +274,7 @@ fn secret_returning_workflows_reject_missing_claim_token_before_http() {
         ),
     ];
     for (method, params) in cases {
-        let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-        let resp: Value =
-            serde_json::from_slice(&dispatch_engine_command_with_state(&host, &mut state, &req))
-                .unwrap();
+        let resp = call_state_raw(&host, &mut state, method, &params);
         assert_eq!(resp["ok"], false, "expected {method} to require claimToken");
         assert_eq!(resp["code"], "invalid_params");
     }

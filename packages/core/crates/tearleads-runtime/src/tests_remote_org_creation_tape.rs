@@ -12,8 +12,7 @@ use tearleads_client::repos::org_ops::{
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
 
-use crate::commands::dispatch_engine_command_with_state;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{FaultySqlHost, NativeCallbackHost};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http};
@@ -22,19 +21,6 @@ use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root, start_sync,
 };
 use crate::tests_remote_unanswered_rotation::pending;
-
-fn call_host_ok<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    let val: Value = serde_json::from_slice(&resp).unwrap();
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val["result"].clone()
-}
 
 fn decode_send_http_body(status: &Value, req_id: u64) -> Value {
     let eff = status["effects"]
@@ -234,7 +220,7 @@ fn storage_failure_during_precommit_refuses_to_send_org_post() {
         locks_per_statement: Cell::new(false),
     };
 
-    let status = call_host_ok(
+    let status = call_ok(
         &host,
         &mut state,
         "remoteOrgWorkflow",

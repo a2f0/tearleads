@@ -1,33 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult};
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
-
-fn call<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    serde_json::from_slice(&dispatch_engine_command_with_state(host, state, &req)).unwrap()
-}
-
-fn call_ok<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let resp = call(host, state, method, params);
-    assert_eq!(resp["ok"], true, "{method} failed: {resp}");
-    resp["result"].clone()
-}
+use crate::test_host::{
+    NativeCallbackHost, call_state_ok_result as call_ok, call_state_raw as call,
+};
 
 /// Wrapper host that fails SQL queries matching `fail_substring` to prove
 /// summary/query paths propagate storage errors instead of swallowing them.

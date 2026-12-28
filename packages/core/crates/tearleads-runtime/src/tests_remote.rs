@@ -6,77 +6,14 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::sync::hex_lower;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
-
-fn call_state(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp).unwrap()
-}
-
-fn call_ok(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let val = call_state(host, state, method, params);
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val
-}
+use crate::test_host::{
+    NativeCallbackHost, call_state_ok as call_ok, call_state_raw as call_state,
+    deliver_json_envelope as deliver_json, setup_sync_host,
+};
 
 fn setup_sync(authenticated: bool) -> (NativeCallbackHost, WasmEngineState) {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" }),
-    );
-    if authenticated {
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "syncSetSession",
-            &json!({
-                "userId": "u-1",
-                "token": "tok-1",
-                "issuedAtMs": 1_775_044_800_000_u64,
-                "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
-            }),
-        );
-    }
-    (host, state)
-}
-
-fn deliver_json(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    request_id: u64,
-    status: u16,
-    body: &Value,
-) -> Value {
-    let bytes = serde_json::to_vec(body).unwrap();
-    call_ok(
-        host,
-        state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": request_id,
-            "status": status,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&bytes),
-        }),
-    )
+    setup_sync_host("u-1", "d-1", authenticated.then_some("tok-1"))
 }
 
 fn first_send_http(val: &Value) -> (u64, String, String) {

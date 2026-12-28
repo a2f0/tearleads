@@ -6,6 +6,7 @@ use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::blobs::BlobError;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -142,20 +143,20 @@ pub(crate) fn call_cmd_raw(host: &NativeCallbackHost, method: &str, params: &Val
     serde_json::from_slice(&resp_bytes).unwrap_or(Value::Null)
 }
 
-pub(crate) fn call_state_raw(
-    host: &NativeCallbackHost,
+pub(crate) fn call_state_raw<H: EngineHostCallbacks>(
+    host: &H,
     state: &mut WasmEngineState,
     method: &str,
     params: &Value,
 ) -> Value {
     let req = serde_json::to_vec(&json!({ "method": method, "params": params }))
-        .unwrap_or_else(|_| b"{}".to_vec());
+        .expect("serialize engine command request");
     let resp_bytes = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp_bytes).unwrap_or(Value::Null)
+    serde_json::from_slice(&resp_bytes).expect("engine response is JSON")
 }
 
-pub(crate) fn call_state_ok(
-    host: &NativeCallbackHost,
+pub(crate) fn call_state_ok<H: EngineHostCallbacks>(
+    host: &H,
     state: &mut WasmEngineState,
     method: &str,
     params: &Value,
@@ -163,6 +164,146 @@ pub(crate) fn call_state_ok(
     let val = call_state_raw(host, state, method, params);
     assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
     val
+}
+
+pub(crate) fn call_state_ok_result<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    method: &str,
+    params: &Value,
+) -> Value {
+    call_state_ok(host, state, method, params)["result"].clone()
+}
+
+pub(crate) fn call_state_result<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    method: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let resp = call_state_raw(host, state, method, params);
+    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
+        Ok(resp.get("result").cloned().unwrap_or(Value::Null))
+    } else {
+        Err(resp
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("command failed")
+            .to_owned())
+    }
+}
+
+pub(crate) fn setup_migrated_host() -> (NativeCallbackHost, WasmEngineState) {
+    let host = NativeCallbackHost::open_memory().expect("open in-memory test host");
+    let mut state = WasmEngineState::new();
+    let _ = call_state_ok(&host, &mut state, "migrateSchema", &json!({}));
+    (host, state)
+}
+
+pub(crate) fn init_sync_session<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    user_id: &str,
+    device_id: &str,
+    token: Option<&str>,
+) {
+    let _ = call_state_ok(
+        host,
+        state,
+        "syncInit",
+        &json!({ "apiOrigin": "https://api.example", "userId": user_id, "deviceId": device_id }),
+    );
+    if let Some(tok) = token {
+        let _ = call_state_ok(
+            host,
+            state,
+            "syncSetSession",
+            &json!({
+                "userId": user_id,
+                "token": tok,
+                "issuedAtMs": 1_775_044_800_000_u64,
+                "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
+            }),
+        );
+    }
+}
+
+pub(crate) fn setup_sync_host(
+    user_id: &str,
+    device_id: &str,
+    token: Option<&str>,
+) -> (NativeCallbackHost, WasmEngineState) {
+    let (host, mut state) = setup_migrated_host();
+    init_sync_session(&host, &mut state, user_id, device_id, token);
+    (host, state)
+}
+
+pub(crate) fn json_http_response_params(request_id: u64, status: u16, body: &Value) -> Value {
+    let bytes = serde_json::to_vec(body).expect("serialize test HTTP JSON body");
+    json!({
+        "requestId": request_id,
+        "status": status,
+        "headers": [{ "name": "content-type", "value": "application/json" }],
+        "bodyBase64": encode_canonical_base64(&bytes),
+    })
+}
+
+pub(crate) fn deliver_json_envelope<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    request_id: u64,
+    status: u16,
+    body: &Value,
+) -> Value {
+    call_state_ok(
+        host,
+        state,
+        "syncDeliverHttpResponse",
+        &json_http_response_params(request_id, status, body),
+    )
+}
+
+pub(crate) fn deliver_json_result<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    request_id: u64,
+    status: u16,
+    body: &Value,
+) -> Value {
+    call_state_ok_result(
+        host,
+        state,
+        "syncDeliverHttpResponse",
+        &json_http_response_params(request_id, status, body),
+    )
+}
+
+pub(crate) fn first_send_http_id(val: &Value) -> u64 {
+    let eff = val["result"]["effects"]
+        .as_array()
+        .expect("effects array")
+        .iter()
+        .find(|e| e["type"] == "sendHttp")
+        .expect("expected sendHttp effect");
+    if let Some(b64) = eff["bodyBase64"].as_str() {
+        let _ = decode_canonical_base64(b64).expect("canonical base64 body");
+    }
+    eff["requestId"].as_u64().expect("requestId u64")
+}
+
+pub(crate) fn slice_rev(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    slice: &str,
+) -> u64 {
+    let res = call_state_ok_result(host, state, "listSliceRevisions", &json!({}));
+    res["revisions"]
+        .as_array()
+        .expect("revisions array")
+        .iter()
+        .find(|entry| entry["slice"].as_str() == Some(slice))
+        .and_then(|entry| entry["revision"].as_u64())
+        .expect("slice revision u64")
 }
 
 /// The folders that the explorer finds for `query`, asked for as the app does.

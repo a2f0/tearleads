@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::ports::{BulkCryptoPort as _, SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
@@ -9,33 +9,13 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, call_state_ok as call_ok, call_state_raw as call_state,
+    deliver_json_envelope, init_sync_session as init_sync_session_for, setup_migrated_host,
+};
 use crate::tests_live_sync_fixtures::LiveActor;
-
-fn call_state(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp).unwrap()
-}
-
-fn call_ok(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let val = call_state(host, state, method, params);
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val
-}
 
 fn exec_raw(
     storage: &mut HostStoragePort<'_, NativeCallbackHost>,
@@ -53,23 +33,7 @@ fn exec_raw(
 }
 
 fn init_sync_session(host: &NativeCallbackHost, state: &mut WasmEngineState) {
-    let _ = call_ok(
-        host,
-        state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" }),
-    );
-    let _ = call_ok(
-        host,
-        state,
-        "syncSetSession",
-        &json!({
-            "userId": "u-1",
-            "token": "tok-1",
-            "issuedAtMs": 1_775_044_800_000_u64,
-            "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
-        }),
-    );
+    init_sync_session_for(host, state, "u-1", "d-1", Some("tok-1"));
 }
 
 fn install_credentials(host: &NativeCallbackHost, state: &mut WasmEngineState) {
@@ -153,9 +117,7 @@ fn seed_delete_guard_rows(host: &NativeCallbackHost) {
 
 #[test]
 fn delete_document_guards_intents_purges_discovery_revalidations_and_preserves_pending_blobs() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let (host, mut state) = setup_migrated_host();
     let key_b64 = encode_canonical_base64(&[0x31_u8; 32]);
     let _ = call_ok(
         &host,
@@ -231,9 +193,7 @@ fn delete_document_guards_intents_purges_discovery_revalidations_and_preserves_p
 
 #[test]
 fn delete_drops_parked_lanes_and_inflight_pause_blocks_projection_delivery() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let (host, mut state) = setup_migrated_host();
     let _ = call_ok(
         &host,
         &mut state,
@@ -263,22 +223,16 @@ fn delete_drops_parked_lanes_and_inflight_pause_blocks_projection_delivery() {
         "setOrgSyncPause",
         &json!({ "organizationId": "org-p", "paused": true }),
     );
-    let body = serde_json::to_vec(&json!({
-        "bundles": {},
-        "omittedBundles": [],
-        "policyEvidenceByOrganization": {},
-        "results": [{ "containerId": "ctr-p", "failure": { "status": 404, "code": "not_found", "error": "x" } }]
-    }))
-    .unwrap();
-    let delivered = call_ok(
+    let delivered = deliver_json_envelope(
         &host,
         &mut state,
-        "syncDeliverHttpResponse",
+        req_id,
+        200,
         &json!({
-            "requestId": req_id,
-            "status": 200,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&body)
+            "bundles": {},
+            "omittedBundles": [],
+            "policyEvidenceByOrganization": {},
+            "results": [{ "containerId": "ctr-p", "failure": { "status": 404, "code": "not_found", "error": "x" } }]
         }),
     );
     assert_eq!(delivered["result"]["lastWorkflowResult"]["ok"], false);
@@ -316,9 +270,7 @@ fn delete_drops_parked_lanes_and_inflight_pause_blocks_projection_delivery() {
 
 #[test]
 fn request_then_delete_then_step_cancels_queued_lane_and_reclaims_pending_blob() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let (host, mut state) = setup_migrated_host();
     let key_b64 = encode_canonical_base64(&[0x44_u8; 32]);
     let _ = call_ok(
         &host,
@@ -394,9 +346,7 @@ fn request_then_delete_then_step_cancels_queued_lane_and_reclaims_pending_blob()
 
 #[test]
 fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_read_pause() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let (host, mut state) = setup_migrated_host();
     let _ = call_ok(
         &host,
         &mut state,
