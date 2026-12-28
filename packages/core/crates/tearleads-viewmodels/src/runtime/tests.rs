@@ -84,6 +84,10 @@ fn resolves_known_host_profiles_and_rejects_unknown_variant() {
         demo.pane_runtime_policy,
         i32::from(PaneRuntimePolicy::Isolated)
     );
+    assert_eq!(
+        demo.preferred_navigation_mode,
+        i32::from(PreferredNavigationMode::Routed)
+    );
 
     let screenshot: ResolveAppHostProfileResponse = call_rpc(
         "tearleads.viewmodels.v1.RuntimeViewModelService/ResolveAppHostProfile",

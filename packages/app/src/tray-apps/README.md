@@ -81,4 +81,4 @@ block several tray apps share goes in `shared/`.
    icon, and place it in the order. Set `defaultEnabled: false` for an app
    that users enable in Settings. A host profile's `trayDefaults`
    ([`AppHostConfig.ts`](../host/AppHostConfig.ts)) starts an app on or off
-   in one deployment: the demo starts with the Layout Switch off.
+   in one deployment.

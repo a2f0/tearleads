@@ -69,7 +69,7 @@ function getRoutedPane(container: HTMLElement, side: "left" | "right") {
   return pane;
 }
 
-test("demo switches at runtime between windowed split and side-by-side tablet bottom-launcher panes", () => {
+test("demo opens in side-by-side tablet bottom-launcher panes and switches at runtime to windowed split", () => {
   const originalWebSocket = globalThis.WebSocket;
   const restoreViewport = mockViewport({ width: 1440 });
   Reflect.set(globalThis, "WebSocket", SilentWebSocket);
@@ -85,20 +85,6 @@ test("demo switches at runtime between windowed split and side-by-side tablet bo
     );
 
     const frame = view.container.querySelector(".tearleads-frame.layout");
-    expect(frame?.classList.contains("layout--demo-peer-split")).toBe(true);
-    expect(frame?.classList.contains("layout--routed")).toBe(false);
-
-    // Re-enabled system tray layout switcher appears in both demo peers.
-    const toRoutedButtons = view.getAllByRole("button", {
-      name: "Switch to iPad / mobile layout",
-    });
-    expect(toRoutedButtons).toHaveLength(2);
-
-    // Toggle to tablet layout at runtime.
-    const firstToggle = toRoutedButtons[0];
-    if (!firstToggle) throw new Error("Expected layout toggle button.");
-    fireEvent.click(firstToggle);
-
     expect(frame?.classList.contains("layout--routed")).toBe(true);
     expect(frame?.classList.contains("layout--split")).toBe(true);
     expect(frame?.classList.contains("layout--demo-peer-split")).toBe(true);
@@ -163,19 +149,32 @@ test("demo switches at runtime between windowed split and side-by-side tablet bo
         ?.textContent,
     ).toBe("System Monitor");
 
-    // Toggle back to windowed layout at runtime.
+    // The system tray's layout switch, in both peers, offers windows.
     const toWindowedButtons = view.getAllByRole("button", {
       name: "Switch to windowed layout",
     });
     expect(toWindowedButtons).toHaveLength(2);
-    const backToggle = toWindowedButtons[0];
-    if (!backToggle) throw new Error("Expected windowed toggle button.");
-    fireEvent.click(backToggle);
+    const toWindowed = toWindowedButtons[0];
+    if (!toWindowed) throw new Error("Expected windowed toggle button.");
+    fireEvent.click(toWindowed);
 
     expect(frame?.classList.contains("layout--routed")).toBe(false);
     expect(frame?.classList.contains("layout--demo-peer-split")).toBe(true);
     expect(
       view.container.querySelectorAll(".pane:not(.pane-hidden)"),
+    ).toHaveLength(2);
+
+    // And back to the tablet panes.
+    const toRoutedButtons = view.getAllByRole("button", {
+      name: "Switch to iPad / mobile layout",
+    });
+    expect(toRoutedButtons).toHaveLength(2);
+    const toRouted = toRoutedButtons[0];
+    if (!toRouted) throw new Error("Expected tablet toggle button.");
+    fireEvent.click(toRouted);
+    expect(frame?.classList.contains("layout--routed")).toBe(true);
+    expect(
+      view.container.querySelectorAll(".routed-pane--tablet"),
     ).toHaveLength(2);
     view.unmount();
   } finally {
