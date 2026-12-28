@@ -158,17 +158,18 @@ signed organization authority descriptor (`TLP-02-R03`,
 
 | Operation | Minimum Role | Enforcement & Notes |
 | --- | --- | --- |
+| Create an organization (`POST /organizations`) | **Any authenticated user** | Authenticated, non-deleted session user with valid root or active-device signatures; replacing a purged personal organization also requires sync eligibility (`409` otherwise, [`createOrganization.ts`](../packages/api/src/workflows/organizations/createOrganization.ts)) |
 | List own memberships, update own membership preferences, submit/withdraw own leave request | **Self (active member)** | Scoped strictly to caller's rows ([`memberships.ts`](../packages/api/src/routes/organizations/memberships.ts)); a leave request may cite any stored `Members` head if every later state still lists the member ([`leaveRequestMembership.ts`](../packages/api/src/workflows/organizations/leaveRequestMembership.ts)), and is refused (`409`) for a personal organization or for the sole administrator ([`memberships.ts`](../packages/api/src/workflows/organizations/memberships.ts)) |
 | Read organization read model (`directory`, `groups`, `groupMemberships`, `grants`, `organizationPolicy`) | **Org member** (`Members` or `Admins`) | Pending `leaveRequest` fields for other members are withheld unless caller is an **org admin** ([`directory.ts`](../packages/api/src/workflows/organizations/directory.ts)) |
 | Read organization data usage & bounded policy history | **Org member** | Direct organization access ([`dataUsage.ts`](../packages/api/src/workflows/organizations/dataUsage.ts), [`policyHistory.ts`](../packages/api/src/workflows/organizations/policyHistory.ts)) |
 | Read organization billing status & native purchase eligibility | **Org member** | Retained active roster members may also read billing while status is `deleting` or `purged` ([`organizationBilling.ts`](../packages/api/src/workflows/billing/organizationBilling.ts), [`nativePurchaseEligibility.ts`](../packages/api/src/workflows/billing/nativePurchaseEligibility.ts)) |
-| Initiate multipart blob upload stage (`POST /blobs/stages/multipart`) | **Org member** | Direct organization access; stage is bound immutably to `organizationId` (`TLP-05-R01`, `TLP-05-R03`) |
-| Update own roster profile document pointer (`PATCH .../roster/:userId`) | **Org member (self)** | Profile document must be valid for the caller in `Roster Profiles` ([`rosterMutation.ts`](../packages/api/src/workflows/organizations/rosterMutation.ts)) |
+| Initiate, inspect, or renew a multipart blob upload stage (`/blobs/stages/multipart*`) | **Org member** | Direct organization access plus the sync billing and seat gate ([`stageAccess.ts`](../packages/api/src/workflows/organizations/stageAccess.ts)); stage is bound immutably to `organizationId` (`TLP-05-R01`, `TLP-05-R03`) |
+| Update own roster profile document pointer (`PUT .../roster/:userId`) | **Org member (self)** | Profile document must be valid for the caller in `Roster Profiles` ([`rosterMutation.ts`](../packages/api/src/workflows/organizations/rosterMutation.ts)) |
 | Read principal policy bundles & member envelopes (`GET /principals/:type/:id/policy*`) | **Org member**, **projection member**, or **grant holder** | Served to active roster members, current projection members, members of any org group (for org/`Admins` bundles), or holders of a verified container grant path referencing the principal ([`principalPolicyReadAuthorization.ts`](../packages/api/src/workflows/principals/principalPolicyReadAuthorization.ts)) |
 | Create or delete custom groups (`POST`/`DELETE /organizations/:id/groups`) | **Org admin** | Atomically advances organization authority descriptor (`TLP-02-R11`, [`createGroup.ts`](../packages/api/src/workflows/organizations/createGroup.ts), [`groups.ts`](../packages/api/src/workflows/organizations/groups.ts)) |
 | Mutate `Admins`, `Members`, or custom group policies; add/change/revoke group container grants | **Org admin** | Atomic `policy-commit` with container rematerialization (`TLP-02-R11`, `TLP-03-R09`); exact replays recheck org-admin access (`TLP-02-R12`) |
-| Update organization profile pointer (`PATCH /organizations/:id/profile`) | **Org admin** | Document must be linked solely to the organization metadata root ([`profileMutation.ts`](../packages/api/src/workflows/organizations/profileMutation.ts)) |
-| Update another member's roster profile pointer (`PATCH .../roster/:userId`) | **Org admin** | Enforced when `sessionUserId !== userId` ([`rosterMutation.ts`](../packages/api/src/workflows/organizations/rosterMutation.ts)) |
+| Update organization profile pointer (`PUT /organizations/:id/profile`) | **Org admin** | Document must be linked solely to the organization metadata root ([`profileMutation.ts`](../packages/api/src/workflows/organizations/profileMutation.ts)) |
+| Update another member's roster profile pointer (`PUT .../roster/:userId`) | **Org admin** | Enforced when `sessionUserId !== userId` ([`rosterMutation.ts`](../packages/api/src/workflows/organizations/rosterMutation.ts)) |
 | Require or clear per-member 2FA (`PUT .../roster/:userId/two-factor`) | **Org admin** | Security setting; does not wait on sync billing (`TLP-02-R10`, [`rosterTwoFactor.ts`](../packages/api/src/workflows/organizations/rosterTwoFactor.ts)) |
 | Read container deletion proofs for group rotations | **Org admin** | Served only for deleted containers whose last state referenced a group ([`containerDeletionProof.ts`](../packages/api/src/workflows/containers/containerDeletionProof.ts), `TLP-06-R06`) |
 | List organization pending blob deletions (`GET /organizations/:id/blobs/pending-deletion`) | **Org admin** | Enforced in [`pendingDeletions.ts`](../packages/api/src/workflows/blobs/pendingDeletions.ts) |
@@ -204,18 +205,29 @@ and seat assignment in
   sync seat for the caller, and satisfied organization 2FA standing. It gates
   container mutations (`container.create` with metadata document, grant,
   revoke, rekey, move, recite, delete), document create/link/unlink/purge and
-  writing syncs, blob multipart staging and bind/detach, group create/delete,
-  and organization or roster profile pointer updates.
-- **Organization entitlement gate (`402 billing_inactive`):**
+  writing syncs, blob multipart staging (initiation, stage status lookups, and
+  part-upload authorization, via
+  [`stageAccess.ts`](../packages/api/src/workflows/organizations/stageAccess.ts),
+  which also returns `409 Organization is being purged` once `deleting` or
+  `purged`), attachment bind/detach, group create/delete, and organization or
+  roster profile pointer updates.
+- **Principal policy gate (`402 billing_inactive`, plus seat check for carried
+  container mutations):**
   [`assertOrganizationIsSyncEntitled`](../packages/api/src/workflows/billing/organizationSyncEligibility.ts)
-  requires an active organization entitlement (without a per-user seat check)
-  on principal policy mutations
-  ([`organizationSync.ts`](../packages/api/src/workflows/principals/organizationSync.ts)).
-- **Read-side endpoint availability (`402 billing_inactive` on purge):**
-  [`assertOrganizationSyncEndpointAvailable`](../packages/api/src/workflows/billing/organizationSyncEligibility.ts)
-  still admits read-only document sync pulls and blob stage lookups while an
-  organization is `local` or lapsed (`disabled`), refusing only once
-  destructive purge begins (`deleting` or `purged`).
+  checks the organization's active sync entitlement (without a per-user seat
+  check) for the policy write itself
+  ([`organizationSync.ts`](../packages/api/src/workflows/principals/organizationSync.ts)),
+  while any container grant rematerializations carried by a `policy-commit`
+  still run through [`assertOrganizationCanSync`](../packages/api/src/workflows/billing/organizationSyncEligibility.ts)
+  and require an assigned seat
+  ([`principalContainerRematerialization.ts`](../packages/api/src/workflows/principals/principalContainerRematerialization.ts)).
+- **Read-only document pull gate (`402 billing_inactive` on purge):**
+  [`assertDocumentSyncBillingAllowed`](../packages/api/src/workflows/billing/organizationSyncEligibility.ts)
+  (with `requireWriteEntitlement: false`, used by
+  [`queryDocumentPullsAuth.ts`](../packages/api/src/workflows/documents/mutations/queryDocumentPullsAuth.ts))
+  still admits read-only document sync pulls while an organization is `local`
+  or lapsed (`disabled`), refusing only once destructive purge begins
+  (`deleting` or `purged`).
 - **Exempt operations:** Billing management routes (billing status, history,
   free trial start, Stripe checkout/plan/cancel/portal, native purchase
   eligibility and claim), per-member 2FA requirement updates, organization
