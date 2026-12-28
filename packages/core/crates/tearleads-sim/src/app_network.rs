@@ -419,19 +419,21 @@ impl AppDevice {
         )
     }
 
-    /// Delivers all buffered HTTP responses to `EngineSyncService/SyncDeliverHttpResponse`
+    /// Delivers all buffered HTTP responses in FIFO order (ignoring
+    /// [`Self::set_http_delivery_mode`]) to `EngineSyncService/SyncDeliverHttpResponse`
     /// (executing any follow-up `SendHttp` effects emitted by step machines) until no
-    /// HTTP arrivals remain, returning the count delivered.
+    /// HTTP arrivals remain, returning the count delivered and the last [`pb::SyncStatus`].
     ///
     /// # Errors
     /// Returns [`SimError`] if an engine RPC fails or HTTP exchanges exceed the bound.
-    pub fn deliver_pending_http(&mut self) -> Result<usize, SimError> {
+    pub fn deliver_pending_http(&mut self) -> Result<(usize, Option<pb::SyncStatus>), SimError> {
         const MAX_HTTP_DELIVERIES: usize = 64;
+        let mut last_status = None;
         for delivered in 0..MAX_HTTP_DELIVERIES {
             let Some(arrival) = self.network.pop_next_http_arrival() else {
-                return Ok(delivered);
+                return Ok((delivered, last_status));
             };
-            let _ = self.deliver_arrival(arrival)?;
+            last_status = Some(self.deliver_arrival(arrival)?);
         }
         Err(SimError::Internal(format!(
             "{}: exceeded {MAX_HTTP_DELIVERIES} chained HTTP deliveries in one sync cycle",

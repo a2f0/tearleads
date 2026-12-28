@@ -8,10 +8,11 @@
 //! key recovery, `DocumentSyncStepMachine`, ML-DSA-87 signing/verification,
 //! Loro reconstruction, FTS5 indexing, and encrypted `ChaCha20` SQLite I/O.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use tearleads_proto::engine::v1 as pb;
-use tearleads_sim::AppWorld;
+use tearleads_sim::{AppWorld, RequestMark};
 
 use crate::bench_case::{BenchCase, BenchCaseMeta, PhasedOp, meta};
 use crate::engine_fixture::{ENGINE_SUITE, method};
@@ -21,11 +22,38 @@ const WORLD_SEED: u64 = 0x7EA2_0401;
 const WRITER: &str = "writer";
 const READER: &str = "reader";
 
+const PROTO_PUSH_BATCH: u32 = 20;
+const PROTO_PULL_BATCH: u32 = 20;
+const PROTO_IDLE_BATCH: u32 = 25;
+
 pub(crate) const PROTO_SYNC_CASES: &[BenchCaseMeta] = &[
-    meta("engine.sync.proto-step-push", 20),
-    meta("engine.sync.proto-step-pull-apply", 20),
-    meta("engine.sync.proto-step-pull-idle", 25),
+    meta("engine.sync.proto-step-push", PROTO_PUSH_BATCH),
+    meta("engine.sync.proto-step-pull-apply", PROTO_PULL_BATCH),
+    meta("engine.sync.proto-step-pull-idle", PROTO_IDLE_BATCH),
 ];
+
+#[derive(Clone, Copy)]
+enum ProtoSyncMode {
+    Push,
+    PullApply,
+    PullIdle,
+}
+
+impl ProtoSyncMode {
+    const fn timed_device(self) -> &'static str {
+        match self {
+            Self::Push | Self::PullIdle => WRITER,
+            Self::PullApply => READER,
+        }
+    }
+
+    const fn devices(self) -> &'static [&'static str] {
+        match self {
+            Self::Push | Self::PullIdle => &[WRITER],
+            Self::PullApply => &[WRITER, READER],
+        }
+    }
+}
 
 fn server_updates(world: &AppWorld, doc_id: &str) -> Result<usize, String> {
     let server = sim("lock server", world.server())?;
@@ -36,15 +64,21 @@ fn server_updates(world: &AppWorld, doc_id: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("simulated server lost document {doc_id}"))
 }
 
-fn drive_document_sync_cycle(world: &mut AppWorld, device_name: &str) -> Result<usize, String> {
+fn drive_document_sync_cycle(
+    world: &mut AppWorld,
+    device_name: &str,
+) -> Result<pb::SyncStatus, String> {
     let device = sim("device lookup", world.device(device_name))?;
-    let _ = sim("proto SyncStep", device.sync_step())?;
-    let mut delivered = sim("deliver HTTP", device.deliver_pending_http())?;
+    let initial = sim("proto SyncStep", device.sync_step())?;
+    let (delivered, final_status) = sim("deliver HTTP", device.deliver_pending_http())?;
+    let status = final_status.unwrap_or(initial);
     if delivered == 0 {
-        let _ = sim("proto follow-up SyncStep", device.sync_step())?;
-        delivered += sim("deliver follow-up HTTP", device.deliver_pending_http())?;
+        return Err(format!(
+            "{device_name}: proto SyncStep emitted no HTTP exchange (lane errors: {:?})",
+            status.last_lane_errors
+        ));
     }
-    Ok(delivered)
+    Ok(status)
 }
 
 /// Settled `AppWorld` rebuilt from the same seed every `period` iterations so
@@ -70,7 +104,7 @@ impl RebuiltAppWorld {
         }
     }
 
-    fn begin(&mut self) -> Result<(&mut AppWorld, String, u64), String> {
+    fn begin(&mut self) -> Result<(String, u64), String> {
         let step = self.iteration % self.period;
         if step == 0 {
             self.world = None;
@@ -86,8 +120,7 @@ impl RebuiltAppWorld {
             self.text = initial_text;
             self.world = Some(world);
         }
-        let doc_id = self.doc_id.clone();
-        Ok((self.current()?, doc_id, step))
+        Ok((self.doc_id.clone(), step))
     }
 
     fn current(&mut self) -> Result<&mut AppWorld, String> {
@@ -106,188 +139,188 @@ impl RebuiltAppWorld {
     }
 }
 
-/// Times a full `EngineSyncService/SyncStep` + `SyncDeliverHttpResponse`
-/// cycle on `writer` (pushing one queued edit or running an idle pull check).
-struct ProtoWriterSync {
+struct ProtoSyncOp {
+    mode: ProtoSyncMode,
     fixture: RebuiltAppWorld,
-    uploads: bool,
     doc_id: String,
     expected_updates: usize,
-    delivered_http: usize,
-}
-
-impl PhasedOp for ProtoWriterSync {
-    fn prepare(&mut self) -> Result<(), String> {
-        let (world, doc_id, step) = self.fixture.begin()?;
-        self.doc_id.clone_from(&doc_id);
-        let device = sim("writer lookup", world.device(WRITER))?;
-        device.discard_pending_ws_frames();
-        if self.uploads {
-            let next_text = self.fixture.next_text(step);
-            let world = self.fixture.current()?;
-            let expected = server_updates(world, &doc_id)? + 1;
-            let writer = sim("writer lookup", world.device(WRITER))?;
-            sim(
-                "local edit without step",
-                writer.write_text_without_step(&doc_id, &next_text),
-            )?;
-            self.expected_updates = expected;
-            return Ok(());
-        }
-        if step == 0 {
-            let first_text = self.fixture.next_text(0);
-            let world = self.fixture.current()?;
-            let writer = sim("writer lookup", world.device(WRITER))?;
-            sim(
-                "seed synced edit",
-                writer.write_text_without_step(&doc_id, &first_text),
-            )?;
-            let _ = drive_document_sync_cycle(world, WRITER)?;
-            let writer = sim("writer lookup", world.device(WRITER))?;
-            writer.discard_pending_ws_frames();
-        }
-        let world = self.fixture.current()?;
-        self.expected_updates = server_updates(world, &doc_id)?;
-        let writer = sim("writer lookup", world.device(WRITER))?;
-        let _ = sim(
-            "queue idle document sync",
-            writer.request_document_sync(&doc_id, &doc_id),
-        )?;
-        Ok(())
-    }
-
-    fn run(&mut self) -> Result<(), String> {
-        let world = self.fixture.current()?;
-        self.delivered_http = drive_document_sync_cycle(world, WRITER)?;
-        Ok(())
-    }
-
-    fn verify(&mut self) -> Result<(), String> {
-        let world = self.fixture.current()?;
-        let committed = server_updates(world, &self.doc_id)?;
-        let delivered = self.delivered_http;
-        self.fixture.finish();
-        if delivered == 0 {
-            return Err("proto SyncStep completed without any HTTP exchange".to_owned());
-        }
-        if committed == self.expected_updates {
-            Ok(())
-        } else {
-            Err(format!(
-                "server holds {committed} updates, expected {}",
-                self.expected_updates
-            ))
-        }
-    }
-}
-
-/// Times `reader`'s `EngineSyncService/SyncStep` + `SyncDeliverHttpResponse`
-/// cycle pulling, verifying, decrypting, applying, and projecting one edit
-/// uploaded by `writer` in untimed setup.
-struct ProtoPullApplySync {
-    fixture: RebuiltAppWorld,
-    doc_id: String,
     expected_text: String,
-    delivered_http: usize,
+    request_mark: Option<RequestMark>,
+    last_lane_errors: HashMap<String, String>,
 }
 
-impl PhasedOp for ProtoPullApplySync {
+impl ProtoSyncOp {
+    fn new(mode: ProtoSyncMode, batch: u32) -> Self {
+        Self {
+            mode,
+            fixture: RebuiltAppWorld::new(mode.devices(), batch),
+            doc_id: String::new(),
+            expected_updates: 0,
+            expected_text: String::new(),
+            request_mark: None,
+            last_lane_errors: HashMap::new(),
+        }
+    }
+}
+
+impl PhasedOp for ProtoSyncOp {
     fn prepare(&mut self) -> Result<(), String> {
-        let (_, doc_id, step) = self.fixture.begin()?;
-        let next_text = self.fixture.next_text(step);
+        let (doc_id, step) = self.fixture.begin()?;
+        self.doc_id.clone_from(&doc_id);
+        match self.mode {
+            ProtoSyncMode::Push => {
+                let next_text = self.fixture.next_text(step);
+                let world = self.fixture.current()?;
+                self.expected_updates = server_updates(world, &doc_id)? + 1;
+                let writer = sim("writer lookup", world.device(WRITER))?;
+                writer.discard_pending_ws_frames();
+                sim(
+                    "local edit without step",
+                    writer.write_text_without_step(&doc_id, &next_text),
+                )?;
+            }
+            ProtoSyncMode::PullApply => {
+                let next_text = self.fixture.next_text(step);
+                let world = self.fixture.current()?;
+                {
+                    let writer = sim("writer lookup", world.device(WRITER))?;
+                    sim(
+                        "writer edit",
+                        writer.write_text_without_step(&doc_id, &next_text),
+                    )?;
+                }
+                let _ = drive_document_sync_cycle(world, WRITER)?;
+                let reader = sim("reader lookup", world.device(READER))?;
+                reader.discard_pending_ws_frames();
+                let _ = sim(
+                    "queue reader document sync",
+                    reader.request_document_sync(&doc_id, &doc_id),
+                )?;
+                self.expected_text = next_text;
+            }
+            ProtoSyncMode::PullIdle => {
+                if step == 0 {
+                    let first_text = self.fixture.next_text(0);
+                    let world = self.fixture.current()?;
+                    {
+                        let writer = sim("writer lookup", world.device(WRITER))?;
+                        sim(
+                            "seed synced edit",
+                            writer.write_text_without_step(&doc_id, &first_text),
+                        )?;
+                    }
+                    let _ = drive_document_sync_cycle(world, WRITER)?;
+                }
+                let world = self.fixture.current()?;
+                self.expected_updates = server_updates(world, &doc_id)?;
+                let writer = sim("writer lookup", world.device(WRITER))?;
+                writer.discard_pending_ws_frames();
+                let _ = sim(
+                    "queue idle document sync",
+                    writer.request_document_sync(&doc_id, &doc_id),
+                )?;
+            }
+        }
         let world = self.fixture.current()?;
-        {
-            let writer = sim("writer lookup", world.device(WRITER))?;
-            sim(
-                "writer edit",
-                writer.write_text_without_step(&doc_id, &next_text),
-            )?;
-        }
-        let pushed = drive_document_sync_cycle(world, WRITER)?;
-        if pushed == 0 {
-            return Err("writer failed to upload edit in prepare".to_owned());
-        }
-        let reader = sim("reader lookup", world.device(READER))?;
-        reader.discard_pending_ws_frames();
-        let _ = sim(
-            "queue reader document sync",
-            reader.request_document_sync(&doc_id, &doc_id),
-        )?;
-        self.doc_id = doc_id;
-        self.expected_text = next_text;
+        self.request_mark = Some(sim("mark requests", world.mark_requests())?);
         Ok(())
     }
 
     fn run(&mut self) -> Result<(), String> {
         let world = self.fixture.current()?;
-        self.delivered_http = drive_document_sync_cycle(world, READER)?;
+        let status = drive_document_sync_cycle(world, self.mode.timed_device())?;
+        self.last_lane_errors = status.last_lane_errors;
         Ok(())
     }
 
     fn verify(&mut self) -> Result<(), String> {
-        let delivered = self.delivered_http;
+        let mark = self
+            .request_mark
+            .take()
+            .ok_or_else(|| "missing request mark from prepare".to_owned())?;
+        let lane_errors = std::mem::take(&mut self.last_lane_errors);
+        let device_name = self.mode.timed_device();
         let world = self.fixture.current()?;
-        let reader = sim("reader lookup", world.device(READER))?;
-        let read: pb::ReadDocumentResponse = sim(
-            "reader ReadDocument",
-            reader.call(
-                method::READ_DOCUMENT,
-                &pb::ReadDocumentRequest {
-                    local_id: self.doc_id.clone(),
-                },
-            ),
-        )?;
-        self.fixture.finish();
-        if delivered == 0 {
-            return Err("reader proto SyncStep completed without any HTTP exchange".to_owned());
+        if !lane_errors.is_empty() {
+            return Err(format!(
+                "{device_name}: proto SyncStep recorded lane errors: {lane_errors:?}"
+            ));
         }
-        if read.text == self.expected_text {
-            Ok(())
-        } else {
-            Err(format!(
-                "reader text mismatch after pull-apply (len {} vs expected {})",
-                read.text.len(),
-                self.expected_text.len()
-            ))
+        {
+            let server = sim("lock server", world.server())?;
+            let sent = server.requests.since(mark, device_name);
+            let hit_doc_sync = sent.iter().any(|req| {
+                req.route.ends_with("/documents/:documentId/sync")
+                    && req.path.contains(&self.doc_id)
+            });
+            if !hit_doc_sync {
+                return Err(format!(
+                    "{device_name}: proto SyncStep did not hit /documents/{}/sync (sent: {:?})",
+                    self.doc_id,
+                    sent.iter().map(|r| r.route.as_str()).collect::<Vec<_>>()
+                ));
+            }
         }
+        match self.mode {
+            ProtoSyncMode::Push | ProtoSyncMode::PullIdle => {
+                let committed = server_updates(world, &self.doc_id)?;
+                self.fixture.finish();
+                if committed != self.expected_updates {
+                    return Err(format!(
+                        "server holds {committed} updates, expected {}",
+                        self.expected_updates
+                    ));
+                }
+            }
+            ProtoSyncMode::PullApply => {
+                let reader = sim("reader lookup", world.device(READER))?;
+                let read: pb::ReadDocumentResponse = sim(
+                    "reader ReadDocument",
+                    reader.call(
+                        method::READ_DOCUMENT,
+                        &pb::ReadDocumentRequest {
+                            local_id: self.doc_id.clone(),
+                        },
+                    ),
+                )?;
+                self.fixture.finish();
+                if read.text != self.expected_text {
+                    return Err(format!(
+                        "reader text mismatch after pull-apply (len {} vs expected {})",
+                        read.text.len(),
+                        self.expected_text.len()
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
 /// Builds the Protobuf `EngineSyncService/SyncStep` benchmark cases.
 pub(crate) fn push_proto_sync_cases(cases: &mut Vec<BenchCase>) {
-    cases.push(BenchCase::phased(
-        "engine.sync.proto-step-push",
-        ENGINE_SUITE,
-        20,
-        ProtoWriterSync {
-            fixture: RebuiltAppWorld::new(&[WRITER], 20),
-            uploads: true,
-            doc_id: String::new(),
-            expected_updates: 0,
-            delivered_http: 0,
-        },
-    ));
-    cases.push(BenchCase::phased(
-        "engine.sync.proto-step-pull-apply",
-        ENGINE_SUITE,
-        20,
-        ProtoPullApplySync {
-            fixture: RebuiltAppWorld::new(&[WRITER, READER], 20),
-            doc_id: String::new(),
-            expected_text: String::new(),
-            delivered_http: 0,
-        },
-    ));
-    cases.push(BenchCase::phased(
-        "engine.sync.proto-step-pull-idle",
-        ENGINE_SUITE,
-        25,
-        ProtoWriterSync {
-            fixture: RebuiltAppWorld::new(&[WRITER], 25),
-            uploads: false,
-            doc_id: String::new(),
-            expected_updates: 0,
-            delivered_http: 0,
-        },
-    ));
+    for (id, mode, batch) in [
+        (
+            "engine.sync.proto-step-push",
+            ProtoSyncMode::Push,
+            PROTO_PUSH_BATCH,
+        ),
+        (
+            "engine.sync.proto-step-pull-apply",
+            ProtoSyncMode::PullApply,
+            PROTO_PULL_BATCH,
+        ),
+        (
+            "engine.sync.proto-step-pull-idle",
+            ProtoSyncMode::PullIdle,
+            PROTO_IDLE_BATCH,
+        ),
+    ] {
+        cases.push(BenchCase::phased(
+            id,
+            ENGINE_SUITE,
+            batch,
+            ProtoSyncOp::new(mode, batch),
+        ));
+    }
 }

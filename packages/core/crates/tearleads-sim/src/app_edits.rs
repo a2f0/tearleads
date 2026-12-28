@@ -1,5 +1,6 @@
 //! Local writes of an app device, made the way the app's editors make them:
-//! through the engine's own commands, each followed by a sync step.
+//! through the engine's own commands, either stepping sync immediately or
+//! leaving the queued update pending (`*_without_step`) for an explicit step.
 
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_proto::engine::v1 as pb;

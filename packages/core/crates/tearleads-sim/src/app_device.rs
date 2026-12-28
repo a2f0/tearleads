@@ -318,8 +318,7 @@ impl AppDevice {
         if self.live_sync() != Some(LiveSync::Running) {
             return Ok(());
         }
-        self.sync_call(rpc!(Sync, SyncStep), &pb::SyncStepRequest {})
-            .map(|_| ())
+        self.sync_step().map(|_| ())
     }
 
     /// Loses the connection, and tells a running sync as the browser's offline

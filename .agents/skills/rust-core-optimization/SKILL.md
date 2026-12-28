@@ -78,11 +78,17 @@ What each command measures:
     Loro commit, the projector, and the FTS5, contact, and calendar indexes),
     `engine.read.*` (listings, FTS5 search, `ReadDocument`), and
     `engine.slice.*` (`GetSliceSnapshot`).
-  - `engine.sync.*` times one `SyncEngine::step` on a `tearleads-sim` device
-    (an on-disk `ChaCha20` SQLite database). The step includes the simulator's
-    in-process server, and its lane executor calls the production push, pull,
-    and apply functions with keys it already holds, so it leaves out the key
-    recovery and projection verification of `DefaultSyncLaneExecutor`.
+  - `engine.sync.document-*` times one `SyncEngine::step` on a `tearleads-sim`
+    `SimDevice` (an on-disk `ChaCha20` SQLite database). The step includes the
+    simulator's in-process server, and its lane executor calls the production
+    push, pull, and apply functions with keys it already holds, so it leaves
+    out the key recovery and projection verification of
+    `DefaultSyncLaneExecutor`.
+  - `engine.sync.proto-step-*` times a full `EngineSyncService/SyncStep` +
+    `SyncDeliverHttpResponse` cycle on a `tearleads-sim` `AppDevice`, covering
+    Protobuf framing, `WasmSyncRuntime`, `DocumentSyncStepMachine`, projection
+    verification, key recovery, ML-DSA-87 signing/verification, Loro
+    reconstruction, FTS5 indexing, and on-disk `ChaCha20` SQLite I/O.
   - A case that writes rebuilds its workspace for every sample batch, in an
     untimed phase, because a write costs more the more history its document
     has. Such a case measures the first writes to a fresh document unless its
