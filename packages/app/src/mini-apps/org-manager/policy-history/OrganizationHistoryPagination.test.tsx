@@ -71,6 +71,15 @@ function Probe({
       >
         Refresh history
       </button>
+      <button
+        type="button"
+        onClick={() => {
+          beginRequest("organizationPolicyHistoryLive");
+          setHistory(page([4, 3], 3));
+        }}
+      >
+        Live refresh
+      </button>
       <PolicyHistorySection
         directory={null}
         history={history}
@@ -114,21 +123,29 @@ test("organization pagination retries failures and carries the exclusive cursor"
   expect(view.queryByRole("alert")).toBeNull();
 });
 
-test("a full organization refresh invalidates a late older page even with the same cursor", async () => {
-  const waiting = Promise.withResolvers<void>();
-  const view = render(
-    <Probe
-      load={async () => {
-        await waiting.promise;
-        return page([2, 1], null);
-      }}
-    />,
-  );
-  fireEvent.click(view.getByRole("button", { name: "Load older changes" }));
-  fireEvent.click(view.getByRole("button", { name: "Refresh history" }));
-  await act(async () => waiting.resolve());
-  expect(listPolicyVersions(view.container)).toEqual([4, 3]);
-});
+test.each([
+  ["Refresh history", [4, 3]],
+  ["Live refresh", [4, 3, 2, 1]],
+] as const)(
+  "%s during older-page pagination produces %j",
+  async (buttonName, expectedVersions) => {
+    const waiting = Promise.withResolvers<void>();
+    const view = render(
+      <Probe
+        load={async () => {
+          await waiting.promise;
+          return page([2, 1], null);
+        }}
+      />,
+    );
+    fireEvent.click(view.getByRole("button", { name: "Load older changes" }));
+    fireEvent.click(view.getByRole("button", { name: buttonName }));
+    await act(async () => waiting.resolve());
+    await waitFor(() =>
+      expect(listPolicyVersions(view.container)).toEqual([...expectedVersions]),
+    );
+  },
+);
 
 test.each([
   null,

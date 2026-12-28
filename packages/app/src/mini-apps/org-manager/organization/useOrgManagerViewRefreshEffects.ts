@@ -1,6 +1,9 @@
 import { useOrgManagerDataUsageRefreshEffect } from "../billing/useOrgManagerDataUsageRefreshEffect";
 import { useOrgManagerGrantsRefreshEffect } from "../grants/useOrgManagerGrantsRefreshEffect";
-import type { RefreshBehaviorOptions } from "../refresh";
+import type {
+  PolicyHistoryRefreshOptions,
+  RefreshBehaviorOptions,
+} from "../refresh";
 import type { OrgManagerView } from "../routes";
 import { useOrgManagerPolicyHistoryRefreshEffect } from "./useOrgManagerPolicyHistoryRefreshEffect";
 
@@ -13,7 +16,7 @@ interface OrgManagerViewRefreshEffectsInput {
   readonly refreshDataUsage: () => Promise<void>;
   readonly refreshGrants: (options?: RefreshBehaviorOptions) => Promise<void>;
   readonly refreshOrganizationPolicyHistory: (
-    options?: RefreshBehaviorOptions,
+    options?: PolicyHistoryRefreshOptions,
   ) => Promise<void>;
   readonly view: OrgManagerView;
 }

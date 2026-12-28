@@ -20,7 +20,7 @@ import {
   beginManagedLoading,
   clearErrorIfRequested,
   getRefreshBehavior,
-  type RefreshBehaviorOptions,
+  type PolicyHistoryRefreshOptions,
   setUnknownError,
 } from "../refresh";
 import {
@@ -192,9 +192,13 @@ interface PolicyHistoryRefreshCallbackInput {
 
 async function runPolicyHistoryRefresh(
   input: PolicyHistoryRefreshCallbackInput,
-  options: RefreshBehaviorOptions,
+  options: PolicyHistoryRefreshOptions,
 ): Promise<void> {
-  const isCurrentRequest = input.beginRequest("organizationPolicyHistory");
+  const isCurrentRequest = input.beginRequest(
+    options.preservePagination
+      ? "organizationPolicyHistoryLive"
+      : "organizationPolicyHistory",
+  );
   if (!isCurrentRequest()) {
     return;
   }
@@ -280,7 +284,7 @@ function usePolicyHistoryRefreshCallback(
   } = input;
 
   return useCallback(
-    (options: RefreshBehaviorOptions = {}) =>
+    (options: PolicyHistoryRefreshOptions = {}) =>
       runPolicyHistoryRefresh(
         {
           actions,
@@ -327,7 +331,7 @@ export function useOrgManagerPolicyHistoryRefresher(
   readonly hydrationStatus: PolicyHistoryHydrationStatus;
   readonly paintLocalOrganizationPolicyHistory: () => Promise<void>;
   readonly refreshOrganizationPolicyHistory: (
-    options?: RefreshBehaviorOptions,
+    options?: PolicyHistoryRefreshOptions,
   ) => Promise<void>;
 } {
   const organizationId = input.appData.auth.organizationId;

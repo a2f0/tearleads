@@ -1,7 +1,7 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import { useEffect, useRef } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
-import type { RefreshBehaviorOptions } from "../refresh";
+import type { PolicyHistoryRefreshOptions } from "../refresh";
 
 interface OrgManagerPolicyHistoryRefreshInput {
   readonly enabled: boolean;
@@ -10,7 +10,7 @@ interface OrgManagerPolicyHistoryRefreshInput {
   readonly paintLocalOrganizationPolicyHistory: () => Promise<void>;
   readonly readModelCursor: string | null;
   readonly refreshOrganizationPolicyHistory: (
-    options?: RefreshBehaviorOptions,
+    options?: PolicyHistoryRefreshOptions,
   ) => Promise<void>;
   readonly scopeKey: string;
   readonly visible: boolean;
@@ -66,6 +66,7 @@ export function useOrgManagerPolicyHistoryRefreshEffect(
       void input.refreshOrganizationPolicyHistory({
         clearError: false,
         manageLoading: false,
+        preservePagination: true,
       });
     }
   }, [

@@ -63,6 +63,7 @@ test("refreshes on entry, scope switch, readModelCursor advance, and reconnect",
   expect(refresh).toHaveBeenLastCalledWith({
     clearError: false,
     manageLoading: false,
+    preservePagination: true,
   });
 
   update({ online: false, readModelCursor: "cursor-2", visible: true });
@@ -73,6 +74,7 @@ test("refreshes on entry, scope switch, readModelCursor advance, and reconnect",
   expect(refresh).toHaveBeenLastCalledWith({
     clearError: false,
     manageLoading: false,
+    preservePagination: true,
   });
 
   update({

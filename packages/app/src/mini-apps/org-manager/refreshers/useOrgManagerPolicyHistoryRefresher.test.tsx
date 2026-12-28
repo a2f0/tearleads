@@ -14,6 +14,44 @@ afterEach(cleanup);
 
 const ORG_ID = "org-a";
 
+function completeHistory(...versions: number[]): OrganizationPolicyHistory {
+  return {
+    ...organizationHistory(
+      ...versions.map((version) => organizationEntry(version)),
+    ),
+    isComplete: true,
+  };
+}
+
+function pendingHistory(version: number): OrganizationPolicyHistory {
+  return {
+    ...organizationHistory(
+      organizationEntry(version, {
+        groupChanges: [
+          groupChange({
+            changes: null,
+            grantChanges: null,
+            groupDetailsStatus: "pending",
+          }),
+        ],
+      }),
+    ),
+    isComplete: false,
+  };
+}
+
+function workflowError(
+  message: string,
+  errorCode: string | null,
+  status: number | null,
+): Error {
+  return Object.assign(new Error(message), {
+    errorCode,
+    name: "EngineRemoteWorkflowError",
+    status,
+  });
+}
+
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -25,6 +63,7 @@ function createDeferred<T>() {
 }
 
 function renderPolicyHistoryRefresher(input: {
+  readonly loadLocalDirectoryAndGroups?: () => Promise<unknown | null>;
   readonly loadLocalPolicyHistory: () => Promise<OrganizationPolicyHistory | null>;
   readonly loadPolicyHistory: () => Promise<OrganizationPolicyHistory | null>;
   readonly online?: boolean;
@@ -52,6 +91,9 @@ function renderPolicyHistoryRefresher(input: {
           settledCount += 1;
         },
         orgManagerActions: {
+          ...(input.loadLocalDirectoryAndGroups
+            ? { loadLocalDirectoryAndGroups: input.loadLocalDirectoryAndGroups }
+            : {}),
           loadLocalPolicyHistory: input.loadLocalPolicyHistory,
           loadPolicyHistory: input.loadPolicyHistory,
         } as unknown as Parameters<
@@ -86,10 +128,7 @@ function renderPolicyHistoryRefresher(input: {
 
 test("paints local verified snapshot offline with zero remote load calls", async () => {
   let remoteCalls = 0;
-  const localPage: OrganizationPolicyHistory = {
-    ...organizationHistory(organizationEntry(2), organizationEntry(1)),
-    isComplete: true,
-  };
+  const localPage = completeHistory(2, 1);
   const { getSettledCount, view } = renderPolicyHistoryRefresher({
     loadLocalPolicyHistory: async () => localPage,
     loadPolicyHistory: async () => {
@@ -113,20 +152,7 @@ test("paints local snapshot first, accepts non-cancelling progressive repaints, 
     ...organizationHistory(organizationEntry(2, { groupChanges: null })),
     isComplete: false,
   };
-  const progressiveLocal: OrganizationPolicyHistory = {
-    ...organizationHistory(
-      organizationEntry(2, {
-        groupChanges: [
-          groupChange({
-            changes: null,
-            grantChanges: null,
-            groupDetailsStatus: "pending",
-          }),
-        ],
-      }),
-    ),
-    isComplete: false,
-  };
+  const progressiveLocal = pendingHistory(2);
   const finalRemote: OrganizationPolicyHistory = {
     ...organizationHistory(
       organizationEntry(2, {
@@ -168,10 +194,7 @@ test("paints local snapshot first, accepts non-cancelling progressive repaints, 
 });
 
 test("retains last-known-good local snapshot on transient null remote decline and clears when purged", async () => {
-  const localPage: OrganizationPolicyHistory = {
-    ...organizationHistory(organizationEntry(1)),
-    isComplete: true,
-  };
+  const localPage = completeHistory(1);
   let retained: OrganizationPolicyHistory | null = localPage;
   const { view } = renderPolicyHistoryRefresher({
     loadLocalPolicyHistory: async () => retained,
@@ -193,10 +216,7 @@ test("retains last-known-good local snapshot on transient null remote decline an
 });
 
 test("keeps verified local snapshot on transient remote rejection but clears on verification refusal", async () => {
-  const localPage: OrganizationPolicyHistory = {
-    ...organizationHistory(organizationEntry(2)),
-    isComplete: true,
-  };
+  const localPage = completeHistory(2);
   let remoteError: Error = new Error("Workflow timed out");
   const { getError, view } = renderPolicyHistoryRefresher({
     loadLocalPolicyHistory: async () => localPage,
@@ -213,12 +233,7 @@ test("keeps verified local snapshot on transient remote rejection but clears on 
   expect(getError()).toBe("Workflow timed out");
 
   // Cryptographic / keying verification refusal clears the view (fail-closed).
-  const refusal = Object.assign(new Error("False group policy"), {
-    errorCode: null,
-    name: "EngineRemoteWorkflowError",
-    status: null,
-  });
-  remoteError = refusal;
+  remoteError = workflowError("False group policy", null, null);
   await act(async () => {
     await view.result.current.refreshOrganizationPolicyHistory();
   });
@@ -227,10 +242,7 @@ test("keeps verified local snapshot on transient remote rejection but clears on 
 });
 
 test("drops in-flight local paint when user scope changes within the same organization", async () => {
-  const stalePage: OrganizationPolicyHistory = {
-    ...organizationHistory(organizationEntry(2)),
-    isComplete: true,
-  };
+  const stalePage = completeHistory(2);
   const localDeferred = createDeferred<OrganizationPolicyHistory | null>();
   const { view } = renderPolicyHistoryRefresher({
     loadLocalPolicyHistory: () => localDeferred.promise,
@@ -257,20 +269,7 @@ test("drops in-flight local paint when user scope changes within the same organi
 });
 
 test("supersedes an earlier in-flight local paint when the remote fallback settles first", async () => {
-  const staleLocal: OrganizationPolicyHistory = {
-    ...organizationHistory(
-      organizationEntry(1, {
-        groupChanges: [
-          groupChange({
-            changes: null,
-            grantChanges: null,
-            groupDetailsStatus: "pending",
-          }),
-        ],
-      }),
-    ),
-    isComplete: false,
-  };
+  const staleLocal = pendingHistory(1);
   const remoteFallback: OrganizationPolicyHistory = organizationHistory(
     organizationEntry(1, { groupChanges: null }),
   );
@@ -308,16 +307,13 @@ test("supersedes an earlier in-flight local paint when the remote fallback settl
 });
 
 test("supersedes an earlier in-flight local paint when a refusal or HTTP 403 clears history", async () => {
-  const localPage: OrganizationPolicyHistory = {
-    ...organizationHistory(organizationEntry(2)),
-    isComplete: true,
-  };
+  const localPage = completeHistory(2);
   let localCall = 0;
-  let remoteRejection: Error = Object.assign(new Error("False group policy"), {
-    errorCode: "false_group_policy",
-    name: "EngineRemoteWorkflowError",
-    status: null,
-  });
+  let remoteRejection = workflowError(
+    "False group policy",
+    "false_group_policy",
+    null,
+  );
   const midReadLocal = createDeferred<OrganizationPolicyHistory | null>();
   const remoteDeferred = createDeferred<OrganizationPolicyHistory | null>();
   const { getError, view } = renderPolicyHistoryRefresher({
@@ -353,11 +349,7 @@ test("supersedes an earlier in-flight local paint when a refusal or HTTP 403 cle
   expect(getError()).toBe("False group policy");
 
   // Plain HTTP 403 (lost access on org or Admins/Members) also fails closed.
-  remoteRejection = Object.assign(new Error("Forbidden"), {
-    errorCode: null,
-    name: "EngineRemoteWorkflowError",
-    status: 403,
-  });
+  remoteRejection = workflowError("Forbidden", null, 403);
   localCall = 0;
   const { getError: getForbiddenError, view: forbiddenView } =
     renderPolicyHistoryRefresher({
@@ -375,24 +367,8 @@ test("supersedes an earlier in-flight local paint when a refusal or HTTP 403 cle
 });
 
 test("settles hydrationStatus to unavailable when a partial local page hits remote rejection or null, then recovers and clears own error", async () => {
-  const partialLocal: OrganizationPolicyHistory = {
-    ...organizationHistory(
-      organizationEntry(2, {
-        groupChanges: [
-          groupChange({
-            changes: null,
-            grantChanges: null,
-            groupDetailsStatus: "pending",
-          }),
-        ],
-      }),
-    ),
-    isComplete: false,
-  };
-  const completePage: OrganizationPolicyHistory = {
-    ...organizationHistory(organizationEntry(2)),
-    isComplete: true,
-  };
+  const partialLocal = pendingHistory(2);
+  const completePage = completeHistory(2);
   let remoteMode: "reject" | "null" | "complete" = "reject";
   const { getError, setErrorMessage, view } = renderPolicyHistoryRefresher({
     loadLocalPolicyHistory: async () => partialLocal,
@@ -445,4 +421,72 @@ test("settles hydrationStatus to unavailable when a partial local page hits remo
     });
   });
   expect(getError()).toBe("Failed to create group");
+});
+
+test("retains displayed history when local head is not held yet on remote null, timeout, or offline, and clears only on purge", async () => {
+  const displayed = completeHistory(2, 1);
+  let localHistory: OrganizationPolicyHistory | null = displayed;
+  let localReadModel: object | null = { directory: { organizationId: ORG_ID } };
+  let remoteMode: "complete" | "null" | "timeout" = "complete";
+
+  const { getError, view } = renderPolicyHistoryRefresher({
+    loadLocalDirectoryAndGroups: async () => localReadModel,
+    loadLocalPolicyHistory: async () => localHistory,
+    loadPolicyHistory: async () => {
+      if (remoteMode === "timeout") {
+        throw new Error("Workflow timed out");
+      }
+      return remoteMode === "null" ? null : displayed;
+    },
+    online: true,
+  });
+
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory();
+  });
+  expect(view.result.current.history).toEqual(displayed);
+
+  // Read model advances to v3 whose policy history is not stored locally yet:
+  // `loadLocalPolicyHistory` returns null while `loadLocalDirectoryAndGroups`
+  // is still present. Remote null, timeout, and offline must keep v2..v1.
+  localHistory = null;
+  remoteMode = "null";
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory({
+      clearError: false,
+      preservePagination: true,
+    });
+  });
+  expect(view.result.current.history).toEqual(displayed);
+  expect(view.result.current.hydrationStatus).toBe("unavailable");
+
+  remoteMode = "timeout";
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory({
+      clearError: false,
+      preservePagination: true,
+    });
+  });
+  expect(view.result.current.history).toEqual(displayed);
+  expect(view.result.current.hydrationStatus).toBe("unavailable");
+  expect(getError()).toBe("Workflow timed out");
+
+  view.rerender({ online: false, scopeKey: `${ORG_ID}:user-a:db-1` });
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory({
+      clearError: false,
+      preservePagination: true,
+    });
+  });
+  expect(view.result.current.history).toEqual(displayed);
+  expect(view.result.current.hydrationStatus).toBe("offline");
+
+  // Authoritative purge removes the local read model -> clears displayed rows.
+  localReadModel = null;
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory({
+      clearError: false,
+    });
+  });
+  expect(view.result.current.history).toBeNull();
 });

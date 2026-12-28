@@ -9,7 +9,10 @@ import {
 export type PolicyHistoryActions = Pick<
   ReturnType<typeof useOrgManagerActions>,
   "loadLocalPolicyHistory" | "loadPolicyHistory"
->;
+> &
+  Partial<
+    Pick<ReturnType<typeof useOrgManagerActions>, "loadLocalDirectoryAndGroups">
+  >;
 
 export interface PolicyHistoryLoadContext {
   readonly actions: PolicyHistoryActions;
@@ -87,9 +90,26 @@ function clearPolicyHistory(ctx: PolicyHistoryLoadContext): void {
 }
 
 /**
- * A null remote reconcile is either a transient decline (offline or session
- * not ready) or an authoritative denial that purged SQLite. Re-reading SQLite
- * distinguishes them: retained rows stay painted; absence clears the view.
+ * `loadLocalPolicyHistory()` returns `null` both when SQLite was purged and
+ * when the org read model has advanced to a head whose policy history is not
+ * stored locally yet. Checking the durable local org read model distinguishes
+ * them: only an absent read model is an authoritative purge.
+ */
+async function isLocalOrgReadModelPresent(
+  actions: PolicyHistoryActions,
+): Promise<boolean> {
+  if (!actions.loadLocalDirectoryAndGroups) {
+    return false;
+  }
+  return (await actions.loadLocalDirectoryAndGroups()) !== null;
+}
+
+/**
+ * A null remote reconcile or transient failure is either a temporary inability
+ * to fetch the latest head or an authoritative denial that purged SQLite.
+ * Re-reading local history and the local org read model distinguishes them:
+ * retained rows (or already-displayed rows when the new head is not stored
+ * locally yet) stay painted; only an authoritative purge clears the view.
  * Returns whether the retained local snapshot is complete.
  */
 async function resolveRetainedPolicyHistory(
@@ -99,23 +119,28 @@ async function resolveRetainedPolicyHistory(
   if (!ctx.isCurrentRequest()) {
     return false;
   }
-  if (retained === null) {
-    clearPolicyHistory(ctx);
+  if (retained !== null) {
+    applyMergedPolicyHistory(ctx.setHistory, retained, "local");
+    return isSettledOrganizationPolicyHistoryPage(retained);
+  }
+  const present = await isLocalOrgReadModelPresent(ctx.actions);
+  if (!ctx.isCurrentRequest()) {
     return false;
   }
-  applyMergedPolicyHistory(ctx.setHistory, retained, "local");
-  return isSettledOrganizationPolicyHistoryPage(retained);
+  if (!present) {
+    clearPolicyHistory(ctx);
+  }
+  return false;
 }
 
 async function handleRemotePolicyHistoryError(
   ctx: PolicyHistoryLoadContext,
-  localLoaded: boolean,
   remoteError: unknown,
 ): Promise<never> {
   if (!ctx.isCurrentRequest()) {
     throw remoteError;
   }
-  if (!localLoaded || isPolicyHistoryRefusal(remoteError)) {
+  if (isPolicyHistoryRefusal(remoteError)) {
     clearPolicyHistory(ctx);
     ctx.onRetainedComplete(false);
     throw remoteError;
@@ -136,7 +161,6 @@ async function handleRemotePolicyHistoryError(
 
 async function reconcileRemotePolicyHistory(
   ctx: PolicyHistoryLoadContext,
-  localLoaded: boolean,
 ): Promise<boolean> {
   try {
     const remotePage = await ctx.actions.loadPolicyHistory();
@@ -153,7 +177,7 @@ async function reconcileRemotePolicyHistory(
     ctx.clearOwnError();
     return isSettledOrganizationPolicyHistoryPage(remotePage);
   } catch (remoteError) {
-    return handleRemotePolicyHistoryError(ctx, localLoaded, remoteError);
+    return handleRemotePolicyHistoryError(ctx, remoteError);
   }
 }
 
@@ -172,17 +196,19 @@ export async function runLocalFirstPolicyHistoryLoad(
   if (!ctx.isCurrentRequest()) {
     return false;
   }
-  const localLoaded = localPage !== null;
   if (localPage !== null) {
     applyMergedPolicyHistory(ctx.setHistory, localPage, "local");
     ctx.markSettled();
   }
   if (!ctx.online) {
-    if (localPage === null) {
-      clearPolicyHistory(ctx);
-      return false;
+    if (localPage !== null) {
+      return isSettledOrganizationPolicyHistoryPage(localPage);
     }
-    return isSettledOrganizationPolicyHistoryPage(localPage);
+    const present = await isLocalOrgReadModelPresent(ctx.actions);
+    if (ctx.isCurrentRequest() && !present) {
+      clearPolicyHistory(ctx);
+    }
+    return false;
   }
-  return reconcileRemotePolicyHistory(ctx, localLoaded);
+  return reconcileRemotePolicyHistory(ctx);
 }

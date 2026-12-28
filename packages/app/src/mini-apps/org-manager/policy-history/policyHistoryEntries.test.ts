@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { mergeOrganizationPolicyHistoryPage } from "./organizationPolicyHistoryPages";
 import {
   ADA_REMOVED,
   ALICE_ADDED,
@@ -7,7 +6,6 @@ import {
   groupEntry,
   NAMES,
   organizationEntry,
-  organizationHistory,
 } from "./policyHistory.testFixtures";
 import {
   describePolicyChanges,
@@ -298,136 +296,4 @@ test("hydration status distinguishes loading, settled unavailable, and offline d
       type: "connectivity_changed",
     }),
   ).toBe("offline");
-});
-
-test("mergeOrganizationPolicyHistoryPage preserves details across 503 fallback and allows subsequent local repaints", () => {
-  const older = organizationEntry(1);
-  const v2 = organizationEntry(2);
-  const v3 = organizationEntry(3);
-  const settledPrevious = {
-    ...organizationHistory(v2, older),
-    nextBeforeVersion: null,
-  };
-  // Local incomplete snapshot for the exact same head must not regress a
-  // settled remote page (e.g. one holding an "unavailable" deleted group).
-  const regressiveLocal = {
-    ...organizationHistory(v2),
-    isComplete: false,
-    nextBeforeVersion: 2,
-  };
-  expect(
-    mergeOrganizationPolicyHistoryPage(
-      settledPrevious,
-      regressiveLocal,
-      "local",
-    ),
-  ).toBe(settledPrevious);
-
-  // A newer incoming newest page preserves contiguous older paginated entries.
-  const incomingNewer = {
-    ...organizationHistory(v3, v2),
-    nextBeforeVersion: 2,
-  };
-  expect(
-    mergeOrganizationPolicyHistoryPage(
-      settledPrevious,
-      incomingNewer,
-      "remote",
-    ),
-  ).toEqual({
-    ...incomingNewer,
-    entries: [v3, v2, older],
-    nextBeforeVersion: null,
-  });
-
-  // Transient 503 remote fallback (omits `isComplete`, has `groupChanges: null`)
-  // lets purely unhydrated `pending` shells settle to `null` ("Group details
-  // unavailable"), preserves entries that already have resolved group details,
-  // and still lets later local progressive repaints upgrade every entry.
-  const partialLocal = {
-    ...organizationHistory(
-      organizationEntry(3, {
-        groupChanges: [
-          groupChange({
-            changes: null,
-            grantChanges: null,
-            groupDetailsStatus: "pending",
-          }),
-        ],
-      }),
-      organizationEntry(2, {
-        groupChanges: [
-          groupChange({ groupDetailsStatus: "ready" }),
-          groupChange({
-            changes: null,
-            grantChanges: null,
-            groupDetailsStatus: "pending",
-            groupId: "group-2",
-          }),
-        ],
-      }),
-    ),
-    isComplete: false,
-  };
-  const remoteFallback = organizationHistory(
-    organizationEntry(3, { groupChanges: null }),
-    organizationEntry(2, { groupChanges: null }),
-  );
-  const afterFallback = mergeOrganizationPolicyHistoryPage(
-    partialLocal,
-    remoteFallback,
-    "remote",
-  );
-  expect(afterFallback.isComplete).toBeUndefined();
-  expect(afterFallback.entries[0]?.groupChanges).toBeNull();
-  expect(afterFallback.entries[1]?.groupChanges).toEqual(
-    partialLocal.entries[1]?.groupChanges,
-  );
-  const firstAfterFallback = afterFallback.entries[0];
-  expect(firstAfterFallback).toBeDefined();
-  if (firstAfterFallback) {
-    expect(describeEntry(firstAfterFallback)).toEqual([
-      POLICY_HISTORY_LABELS.groupDetailsUnavailable,
-    ]);
-  }
-
-  // A bare cold remote fallback (no prior local groupChanges) also shows
-  // "Group details unavailable" rather than "Loading..." and still accepts a
-  // later progressive local repaint.
-  const coldFallback = mergeOrganizationPolicyHistoryPage(
-    null,
-    remoteFallback,
-    "remote",
-  );
-  const firstCold = coldFallback.entries[0];
-  expect(firstCold).toBeDefined();
-  if (firstCold) {
-    expect(describeEntry(firstCold)).toEqual([
-      POLICY_HISTORY_LABELS.groupDetailsUnavailable,
-    ]);
-  }
-  expect(
-    mergeOrganizationPolicyHistoryPage(coldFallback, partialLocal, "local"),
-  ).toEqual(partialLocal);
-
-  const upgradedLocal = {
-    ...organizationHistory(
-      organizationEntry(3, {
-        groupChanges: [groupChange({ groupDetailsStatus: "ready" })],
-      }),
-      organizationEntry(2, {
-        groupChanges: [
-          groupChange({ groupDetailsStatus: "ready" }),
-          groupChange({
-            groupDetailsStatus: "ready",
-            groupId: "group-2",
-          }),
-        ],
-      }),
-    ),
-    isComplete: true,
-  };
-  expect(
-    mergeOrganizationPolicyHistoryPage(afterFallback, upgradedLocal, "local"),
-  ).toEqual(upgradedLocal);
 });
