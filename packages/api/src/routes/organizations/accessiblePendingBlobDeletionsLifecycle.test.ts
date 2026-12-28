@@ -24,6 +24,8 @@ import {
 } from "../../../test/helpers/pureApiContainerOps";
 import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
 import { routeApp } from "../../routeApp";
+import { getDefaultApiServiceRuntime } from "../../services/runtime";
+import { runListAccessiblePendingBlobDeletionsWorkflow } from "../../workflows/blobs/accessiblePendingDeletions";
 
 test("revocation, new grants and organization departure take effect immediately on subsequent pages", async () => {
   const f = await setupSharedPendingDeletionOrgFixture();
@@ -232,4 +234,75 @@ test("multiple former bindings, rebinding, projection tampering and foreign rost
   expect(ownerAccessible.blobs.map((b) => b.blobId)).toContain(
     bobProfileBlob.blobId,
   );
+});
+
+test("pagination skips rejected candidates and resumes cleanly across a scan-cap boundary", async () => {
+  const f = await setupSharedPendingDeletionOrgFixture();
+  const [rejected1, rejected2, accessible1, accessible2] = await Promise.all(
+    [
+      ["20000000-0000-4000-8000-000000000001", f.docPrivate.documentId],
+      ["20000000-0000-4000-8000-000000000002", f.docPrivate.documentId],
+      ["20000000-0000-4000-8000-000000000003", f.docA.documentId],
+      ["20000000-0000-4000-8000-000000000004", f.docA.documentId],
+    ].map(([blobId, documentId]) =>
+      seedDetachedBlobForDocument({
+        blobId: blobId ?? "",
+        documentId: documentId ?? "",
+        organizationId: f.organizationId,
+      }),
+    ),
+  );
+  if (!rejected1 || !rejected2 || !accessible1 || !accessible2) {
+    throw new Error("Expected four seeded blobs");
+  }
+
+  await injectContainerGrantProjection({
+    accessLevel: "read",
+    containerId: f.folderPrivate,
+    userId: f.alice.userId,
+  });
+
+  const firstRoutePage = await fetchAccessiblePendingDeletionsPage(
+    f.organizationId,
+    f.alice,
+    "?limit=1",
+  );
+  expect(firstRoutePage.blobs.map((b) => b.blobId)).toEqual([
+    accessible1.blobId,
+  ]);
+  if (!firstRoutePage.nextAfterId) throw new Error("Expected cursor");
+  const secondRoutePage = await fetchAccessiblePendingDeletionsPage(
+    f.organizationId,
+    f.alice,
+    `?cursor=${encodeURIComponent(firstRoutePage.nextAfterId)}&limit=1`,
+  );
+  expect(secondRoutePage.blobs.map((b) => b.blobId)).toEqual([
+    accessible2.blobId,
+  ]);
+  expect(secondRoutePage.nextAfterId).toBeNull();
+
+  const { documentSyncCursorHmacKey } = getDefaultApiServiceRuntime();
+  const runCapped = (cursor?: string) =>
+    runListAccessiblePendingBlobDeletionsWorkflow(db, {
+      ...(cursor === undefined ? {} : { cursor }),
+      cursorHmacKey: documentSyncCursorHmacKey,
+      limit: 1,
+      maxScannedCandidates: 2,
+      organizationId: f.organizationId,
+      userId: f.alice.userId,
+    });
+  const cappedPage1 = await runCapped();
+  expect(cappedPage1.blobs).toEqual([]);
+  expect(cappedPage1.nextAfterId).toMatch(/^m1\/[A-Za-z0-9_-]{86}$/u);
+  expect(cappedPage1.nextAfterId).not.toContain(rejected1.blobId);
+  expect(cappedPage1.nextAfterId).not.toContain(rejected2.blobId);
+  if (!cappedPage1.nextAfterId) throw new Error("Expected capped cursor");
+
+  const cappedPage2 = await runCapped(cappedPage1.nextAfterId);
+  expect(cappedPage2.blobs.map((b) => b.blobId)).toEqual([accessible1.blobId]);
+  if (!cappedPage2.nextAfterId) throw new Error("Expected second cursor");
+
+  const cappedPage3 = await runCapped(cappedPage2.nextAfterId);
+  expect(cappedPage3.blobs.map((b) => b.blobId)).toEqual([accessible2.blobId]);
+  expect(cappedPage3.nextAfterId).toBeNull();
 });

@@ -136,12 +136,12 @@ export function OrgManagerUsageView({
 }: {
   canSync: boolean | null;
   dataUsage: OrganizationDataUsage | null;
-  isOrgAdmin: boolean;
+  isOrgAdmin: boolean | null;
   organizationId: string;
   pending: boolean;
   selectTab: SelectOrgManagerTab;
   tab: OrgManagerUsageTab;
-  userId?: string | null;
+  userId: string | null;
 }) {
   const idPrefix = useId();
   const scopeKey = `${userId ?? "none"}:${organizationId}:${isOrgAdmin ? "admin" : "accessible"}`;
@@ -161,11 +161,20 @@ export function OrgManagerUsageView({
         idPrefix={idPrefix}
       >
         {tab === "pending-deletion" ? (
-          <OrganizationPendingBlobDeletion
-            key={scopeKey}
-            isOrgAdmin={isOrgAdmin}
-            organizationId={organizationId}
-          />
+          isOrgAdmin === null ? (
+            <MiniAppSection>
+              <MiniAppSectionHeading>
+                <h2>Pending deletion</h2>
+              </MiniAppSectionHeading>
+              <MiniAppStatePanel busy title="Loading pending deletions..." />
+            </MiniAppSection>
+          ) : (
+            <OrganizationPendingBlobDeletion
+              key={scopeKey}
+              isOrgAdmin={isOrgAdmin}
+              organizationId={organizationId}
+            />
+          )
         ) : tab === "synced" ? (
           <DataUsageView
             canSync={canSync}

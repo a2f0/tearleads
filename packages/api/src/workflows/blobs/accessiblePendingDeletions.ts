@@ -38,11 +38,13 @@ import {
 } from "./pendingDeletionCursor";
 
 const MAX_SCANNED_CANDIDATES = 500;
+const MIN_SCAN_BATCH_SIZE = 25;
 
 export interface AccessiblePendingDeletionPageInput {
   readonly cursor?: string | undefined;
   readonly cursorHmacKey: string;
   readonly limit: number;
+  readonly maxScannedCandidates?: number | undefined;
   readonly organizationId: string;
   readonly userId: string;
 }
@@ -273,6 +275,7 @@ async function collectAccessiblePendingPage(input: {
   readonly cursorHmacKey: string;
   readonly initialAfterId: string | undefined;
   readonly limit: number;
+  readonly maxScannedCandidates: number;
   readonly scope: VerificationScope;
 }): Promise<AccessiblePendingBlobDeletionPage> {
   let scanAfterId = input.initialAfterId;
@@ -280,10 +283,14 @@ async function collectAccessiblePendingPage(input: {
   let exhausted = false;
   const verified: PendingBlobDeletion[] = [];
 
-  while (verified.length <= input.limit && scanned < MAX_SCANNED_CANDIDATES) {
+  while (
+    verified.length <= input.limit &&
+    scanned < input.maxScannedCandidates
+  ) {
+    const remainingNeeded = input.limit + 1 - verified.length;
     const batchSize = Math.min(
-      Math.max(input.limit + 1 - verified.length, 1),
-      MAX_SCANNED_CANDIDATES - scanned,
+      Math.max(remainingNeeded, MIN_SCAN_BATCH_SIZE),
+      input.maxScannedCandidates - scanned,
     );
     const candidates = await queryCandidatePendingBlobs({
       afterId: scanAfterId,
@@ -333,6 +340,13 @@ export async function runListAccessiblePendingBlobDeletionsWorkflow(
   input: AccessiblePendingDeletionPageInput,
 ): Promise<AccessiblePendingBlobDeletionPage> {
   const limit = Math.min(100, Math.max(1, Math.trunc(input.limit)));
+  const maxScannedCandidates = Math.max(
+    1,
+    Math.min(
+      MAX_SCANNED_CANDIDATES,
+      Math.trunc(input.maxScannedCandidates ?? MAX_SCANNED_CANDIDATES),
+    ),
+  );
   const rosterProfileSystemSlot = organizationRosterProfileContainerSystemSlot(
     input.organizationId,
   );
@@ -367,6 +381,7 @@ export async function runListAccessiblePendingBlobDeletionsWorkflow(
         cursorHmacKey: input.cursorHmacKey,
         initialAfterId,
         limit,
+        maxScannedCandidates,
         scope: {
           context,
           executor: tx,

@@ -13,6 +13,9 @@ import { usePendingBlobDeletions } from "./usePendingBlobDeletions";
 const DEFAULT_DESCRIPTION =
   "Server snapshot of unreferenced encrypted blobs. Eligibility is not a deletion deadline; maintenance may retry later. Reattaching before collection cancels deletion. This is not a recovery or attachment-history view.";
 
+const CONTINUED_EMPTY_MESSAGE =
+  "No pending deletions matched this page. Select Load more to continue checking.";
+
 export function PendingBlobDeletionView({
   description = DEFAULT_DESCRIPTION,
   emptyMessage,
@@ -26,6 +29,12 @@ export function PendingBlobDeletionView({
 }) {
   const { state, refresh, loadMore } = usePendingBlobDeletions(request);
   const loading = state.status === "idle" || state.status === "loading";
+  const resolvedEmptyMessage =
+    state.status === "ready" &&
+    state.rows.length === 0 &&
+    state.nextAfterId !== null
+      ? CONTINUED_EMPTY_MESSAGE
+      : emptyMessage;
   // Above a host's own Refresh while this view is open, as Org Manager's On
   // device tab does, so the toolbar Refresh reloads the queue.
   useWindowRefreshMenuItem({
@@ -44,7 +53,9 @@ export function PendingBlobDeletionView({
         <MiniAppStatus tone="error">{state.message}</MiniAppStatus>
       ) : (
         <PendingBlobDeletionTable
-          {...(emptyMessage === undefined ? {} : { emptyMessage })}
+          {...(resolvedEmptyMessage === undefined
+            ? {}
+            : { emptyMessage: resolvedEmptyMessage })}
           loading={loading}
           rows={state.status === "idle" ? [] : state.rows}
           showOrganization={showOrganization}

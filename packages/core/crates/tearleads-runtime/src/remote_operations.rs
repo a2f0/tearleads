@@ -161,6 +161,7 @@ remote_operations! {
         // Verified folder, document, and recovery operations.
         ReadFolderAccess = "readFolderAccess" => READ_AND_STORE,
         ReadDocumentAccess = "readDocumentAccess" => READ_AND_STORE,
+        // Queues files for upload as it goes, which attachment sync may be doing.
         RecoverDetachedAttachments = "recoverDetachedAttachments" => EXCLUSIVE,
     }
 }

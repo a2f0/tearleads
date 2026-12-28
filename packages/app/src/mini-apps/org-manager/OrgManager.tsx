@@ -157,7 +157,7 @@ function OrgManagerContent({
           billingMatchesOrganization ? (billing.view?.canSync ?? null) : null
         }
         dataUsage={model.dataUsage}
-        isOrgAdmin={model.isOrgAdmin}
+        isOrgAdmin={model.directory ? model.isOrgAdmin : null}
         organizationId={organizationId}
         pending={model.dataUsagePending}
         selectTab={model.selectTab}
