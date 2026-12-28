@@ -217,7 +217,7 @@ test("staged carried-rekey bounds keep chunk requests small while raising the ca
   expect(CARRIED_REKEY_STAGE_TTL_MS).toBe(15 * 60 * 1000);
   expect(MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG).toBe(8);
 
-  const worstCaseEntry = representativeCarriedRekey({
+  const deepMultiEpochEntry = representativeCarriedRekey({
     keyEpoch: 100,
     pathDepth: MAX_CONTAINER_PATH_LENGTH,
   });
@@ -225,11 +225,13 @@ test("staged carried-rekey bounds keep chunk requests small while raising the ca
     JSON.stringify({
       entries: Array.from({ length: MAX_STAGED_CARRIED_REKEYS_CHUNK }, () => ({
         containerId: "00000000-0000-4000-8000-000000000001",
-        request: worstCaseEntry,
+        request: deepMultiEpochEntry,
       })),
     }),
     "utf8",
   );
-  // Even a worst-case 64-entry chunk fits well inside 1/8 of the 32 MiB ceiling.
+  // A deep multi-epoch (epoch 100, max path length) 64-entry chunk fits well
+  // inside 1/8 of the 32 MiB request ceiling; byte-bounded chunking handles
+  // extreme keyrings near MAX_CONTAINER_KEY_EPOCH (65,536).
   expect(chunkRequestBytes).toBeLessThan(MAX_MULTIPART_BLOB_PART_BYTES / 8);
 });

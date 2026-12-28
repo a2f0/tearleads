@@ -97,9 +97,11 @@ export const MAX_ROTATION_CONTAINER_REKEYS = 256;
 
 /**
  * Maximum carried descendant rekeys uploaded in a single staged chunk request
- * (`#3602`). Keeps every chunk request comfortably inside the 32 MiB upload
- * ceiling and the Worker isolate memory budget even with deep multi-epoch
- * keyrings.
+ * (`#3602`). This is an item-count ceiling sized so typical multi-epoch chunks
+ * stay well under the 32 MiB request body limit; uploads remain additionally
+ * bounded by `MAX_MULTIPART_BLOB_PART_BYTES` (32 MiB), so chunked uploaders
+ * pack fewer entries per chunk when individual keyrings approach
+ * `MAX_CONTAINER_KEY_EPOCH` (65,536).
  */
 export const MAX_STAGED_CARRIED_REKEYS_CHUNK = 64;
 

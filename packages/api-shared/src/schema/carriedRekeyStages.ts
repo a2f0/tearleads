@@ -17,6 +17,7 @@ export type CarriedRekeyStageTargetKind =
 
 export interface CarriedRekeyStagePolicyRef {
   readonly principalId: string;
+  readonly principalType: "group" | "organization";
   readonly stateHash: string;
   readonly version: number;
 }
@@ -33,7 +34,7 @@ export interface CarriedRekeyStageDeviceHeadRef {
  * policy rematerialization (`#3602`).
  *
  * Staging lets large organizations upload carried descendant rekeys in bounded
- * chunks (`MAX_STAGED_CARRIED_REKEYS_CHUNK = 64` up to
+ * chunks (`MAX_STAGED_CARRIED_REKEYS_CHUNK = 64`, up to
  * `MAX_STAGED_CARRIED_REKEYS = 1024`) without exceeding the 32 MiB request body
  * limit or single-request Worker memory ceilings. Nothing becomes visible to
  * committed container or keying state until the committing rotation transaction
@@ -64,8 +65,9 @@ export interface CarriedRekeyStageDeviceHeadRef {
  * Indexes:
  * - `(expiresAt, id)` backs the expiry sweep.
  * - `(organizationId, expiresAt, id)` backs per-organization active stage
- *   counting and organization purge cleanup.
- * - `(ownerUserId, expiresAt, id)` backs owner stage lookups and user cleanup.
+ *   counting and future organization purge cleanup (wired with the first writer).
+ * - `(ownerUserId, expiresAt, id)` backs owner stage lookups and future account
+ *   deletion cleanup (wired with the first writer).
  */
 export const carriedRekeyStages = pgTable(
   "carried_rekey_stages",
@@ -121,10 +123,23 @@ export const carriedRekeyStages = pgTable(
  * - `seqIndex`: Zero-based parent-first application index matching the
  *   container's position in `carried_rekey_stages.expected_container_ids`.
  * - `expectedPreviousManifestHash`: Cited previous container manifest head hash
- *   at the time this entry was signed, used to detect stale entries before
+ *   at the time this entry was signed, used to detect direct staleness before
  *   commit.
+ * - `expectedManifestHash`: Speculative new manifest hash produced by this
+ *   staged entry, cited by any staged child entries below it.
+ * - `expectedKeyEpochId`: Speculative new `containerKeyEpochId` minted by this
+ *   staged entry, cited by staged child entries' `parentKekRef`.
+ * - `expectedParentContainerId`: Immediate parent container id in the
+ *   speculative chain.
+ * - `expectedParentManifestHash`: Parent manifest hash cited by this entry in
+ *   `previousContainerPathRefs` (either a committed ancestor head or an earlier
+ *   staged ancestor's `expectedManifestHash`).
+ * - `expectedParentKeyEpochId`: Parent `containerKeyEpochId` cited by this
+ *   entry's `parentKekRef`, enabling cascading staleness detection when a
+ *   staged parent is re-signed.
  * - `referencedPolicyRefs`: Cited principal policy heads
- *   (`[{ principalId, version, stateHash }]`) checked for staleness.
+ *   (`[{ principalType, principalId, version, stateHash }]`) checked for
+ *   staleness using the `(principalType, principalId, stateHash)` index order.
  * - `referencedDeviceHeads`: Cited user device-state heads
  *   (`[{ userId, version, stateHash }]`) checked for staleness.
  * - `mutationRequest`: Complete signed `ContainerMutationRequest` payload
@@ -147,6 +162,11 @@ export const carriedRekeyStageEntries = pgTable(
     expectedPreviousManifestHash: text(
       "expected_previous_manifest_hash",
     ).notNull(),
+    expectedManifestHash: text("expected_manifest_hash").notNull(),
+    expectedKeyEpochId: text("expected_key_epoch_id").notNull(),
+    expectedParentContainerId: uuid("expected_parent_container_id").notNull(),
+    expectedParentManifestHash: text("expected_parent_manifest_hash").notNull(),
+    expectedParentKeyEpochId: text("expected_parent_key_epoch_id").notNull(),
     referencedPolicyRefs: jsonb("referenced_policy_refs")
       .$type<CarriedRekeyStagePolicyRef[]>()
       .notNull(),

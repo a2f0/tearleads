@@ -395,6 +395,7 @@
 1 staged-carried-rekey-partial-commit-strands-descendant
 1 staged-carried-rekey-incomplete-stage-strands-descendant
 1 staged-carried-rekey-commits-stale-entry
+1 staged-carried-rekey-commits-stale-child-parent-chain
 1 staged-carried-rekey-promotes-expired-stage
 1 staged-carried-rekey-sweep-deletes-live-stage
 1 staged-carried-rekey-replays-promoted-stage

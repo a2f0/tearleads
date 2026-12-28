@@ -1962,7 +1962,57 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Cited previous container manifest head hash\nat the time this entry was signed, used to detect stale entries before\ncommit."
+          "description": "Cited previous container manifest head hash\nat the time this entry was signed, used to detect direct staleness before\ncommit."
+        },
+        {
+          "name": "expected_manifest_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Speculative new manifest hash produced by this\nstaged entry, cited by any staged child entries below it."
+        },
+        {
+          "name": "expected_key_epoch_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Speculative new `containerKeyEpochId` minted by this\nstaged entry, cited by staged child entries' `parentKekRef`."
+        },
+        {
+          "name": "expected_parent_container_id",
+          "type": "uuid",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Immediate parent container id in the\nspeculative chain."
+        },
+        {
+          "name": "expected_parent_manifest_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Parent manifest hash cited by this entry in\n`previousContainerPathRefs` (either a committed ancestor head or an earlier\nstaged ancestor's `expectedManifestHash`)."
+        },
+        {
+          "name": "expected_parent_key_epoch_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Parent `containerKeyEpochId` cited by this\nentry's `parentKekRef`, enabling cascading staleness detection when a\nstaged parent is re-signed."
         },
         {
           "name": "referenced_policy_refs",
@@ -1972,7 +2022,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Cited principal policy heads\n(`[{ principalId, version, stateHash }]`) checked for staleness."
+          "description": "Cited principal policy heads\n(`[{ principalType, principalId, version, stateHash }]`) checked for\nstaleness using the `(principalType, principalId, stateHash)` index order."
         },
         {
           "name": "referenced_device_heads",
@@ -2081,7 +2131,7 @@
       "name": "carried_rekey_stages",
       "kind": "table",
       "source": "packages/api-shared/src/schema/carriedRekeyStages.ts",
-      "description": "Uncommitted carried descendant container rekey stages awaiting atomic\npromotion by a container rotation (`revoke`, `rekey`, `move`) or a principal\npolicy rematerialization (`#3602`).\n\nStaging lets large organizations upload carried descendant rekeys in bounded\nchunks (`MAX_STAGED_CARRIED_REKEYS_CHUNK = 64` up to\n`MAX_STAGED_CARRIED_REKEYS = 1024`) without exceeding the 32 MiB request body\nlimit or single-request Worker memory ceilings. Nothing becomes visible to\ncommitted container or keying state until the committing rotation transaction\nlocks the stage row, verifies ownership, target binding, expiry, completeness,\nand freshness, promotes every entry atomically in parent-first order, and\ndeletes the stage row.\n\nIndexes:\n- `(expiresAt, id)` backs the expiry sweep.\n- `(organizationId, expiresAt, id)` backs per-organization active stage\n  counting and organization purge cleanup.\n- `(ownerUserId, expiresAt, id)` backs owner stage lookups and user cleanup.",
+      "description": "Uncommitted carried descendant container rekey stages awaiting atomic\npromotion by a container rotation (`revoke`, `rekey`, `move`) or a principal\npolicy rematerialization (`#3602`).\n\nStaging lets large organizations upload carried descendant rekeys in bounded\nchunks (`MAX_STAGED_CARRIED_REKEYS_CHUNK = 64`, up to\n`MAX_STAGED_CARRIED_REKEYS = 1024`) without exceeding the 32 MiB request body\nlimit or single-request Worker memory ceilings. Nothing becomes visible to\ncommitted container or keying state until the committing rotation transaction\nlocks the stage row, verifies ownership, target binding, expiry, completeness,\nand freshness, promotes every entry atomically in parent-first order, and\ndeletes the stage row.\n\nIndexes:\n- `(expiresAt, id)` backs the expiry sweep.\n- `(organizationId, expiresAt, id)` backs per-organization active stage\n  counting and future organization purge cleanup (wired with the first writer).\n- `(ownerUserId, expiresAt, id)` backs owner stage lookups and future account\n  deletion cleanup (wired with the first writer).",
       "columns": [
         {
           "name": "id",

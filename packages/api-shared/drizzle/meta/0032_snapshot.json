@@ -1,5 +1,5 @@
 {
-  "id": "977ceed1-280b-41ca-bd00-710d7ecab9c1",
+  "id": "198ebe82-5655-4d45-bb91-f351f3e7ea3e",
   "prevId": "8cd4735d-5e5e-4860-b8d3-474fd76147c3",
   "version": "7",
   "dialect": "postgresql",
@@ -1781,6 +1781,36 @@
         },
         "expected_previous_manifest_hash": {
           "name": "expected_previous_manifest_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expected_manifest_hash": {
+          "name": "expected_manifest_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expected_key_epoch_id": {
+          "name": "expected_key_epoch_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expected_parent_container_id": {
+          "name": "expected_parent_container_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expected_parent_manifest_hash": {
+          "name": "expected_parent_manifest_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expected_parent_key_epoch_id": {
+          "name": "expected_parent_key_epoch_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true
