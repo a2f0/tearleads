@@ -27,7 +27,8 @@ In CI, `Lint` and `lint-static` set `CI_DEFER_PROTOCOL_MODELS=1` so the two
 pure TLC passes run in the dedicated `Protocol models (...)` workflow (with
 `CI_TURBO_PROTOCOL_CACHE=1`), while `lint-static` runs `test:protocol-models`
 and `lint:formal-maps` and `Lint` runs `check:protocol-projection`,
-`check:no-brick-projection`, and `test:protocol-conformance`. Local
+`check:no-brick-projection`, `check:member-identity-projection`, and
+`test:protocol-conformance`. Local
 `bun run check:fast` runs every TLC pass inline.
 
 The repository pins Java 25 LTS and the prebuilt TLA+ tools; TLC requires Java
@@ -77,7 +78,7 @@ that an action and its implementation are semantically equivalent.
 
 ## Trace bridges
 
-Two checks run in the implementation-to-model direction.
+Three checks run in the implementation-to-model direction.
 `bun run check:protocol-projection` (part of `check:fast`) records
 fault-injected runs of the real probe and interest seams and replays them as
 action sequences through `RestartProbeConvergence` with TLC, failing on any
@@ -88,6 +89,14 @@ for the recorded scenarios, negative controls, and boundaries.
 of the real container-path and principal-policy verifiers through
 `NoBrickedDevice` the same way; see its
 [trace projection section](./container-keying/NoBrickedDevice.md#implementation-trace-projection).
+`bun run check:member-identity-projection` (also in `check:fast`) replays
+recorded runs of `@tearleads/crypto`'s bundle-commitment and transition
+verifiers through `MemberIdentityCommitment` and the compiled Rust
+`tearleads-engine-wasm` roster-vouched admission path through
+`MemberIdentityChain`; see
+[MemberIdentityCommitment.md](./local-trust/MemberIdentityCommitment.md#implementation-trace-projection)
+and
+[MemberIdentityChain.md](./local-trust/MemberIdentityChain.md#implementation-trace-projection).
 
 ## Negative controls
 

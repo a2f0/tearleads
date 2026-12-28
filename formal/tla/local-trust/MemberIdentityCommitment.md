@@ -71,4 +71,19 @@ principal-key rotation, and member removal/re-addition are outside this small
 model; the chain model handles distinct membership intervals. No legacy
 projection or migration path is admitted. Production tests, not TLC, must
 establish that malformed fingerprints fail and that both API and client invoke
-the shared transition check. No implementation trace is exported by this model.
+the shared transition check.
+
+## Implementation trace projection
+
+`bun run check:member-identity-projection` (part of `check:fast`, backed by
+[`scripts/protocol/checkMemberIdentityProjection.ts`](../../../scripts/protocol/checkMemberIdentityProjection.ts)
+and
+[`scripts/protocol/memberIdentityTraceModules.ts`](../../../scripts/protocol/memberIdentityTraceModules.ts))
+runs
+[`memberIdentityCommitmentProjection.test.ts`](../../../packages/client-sdk/src/data/keyingProjectionVerification/memberIdentityCommitmentProjection.test.ts)
+against the real `@tearleads/crypto` / Rust `@tearleads/core` verifiers
+(`computeUserIdentityBundleFingerprint`, `verifyPrincipalPolicyBundle`, and
+`getPrincipalPolicyTransitionMismatch`) for both `group` and `organization`
+projections across `original` and all six single-field mutations on `Receive`
+and `Continue`, checks each trace with TLC, and requires five flipped-outcome
+negative controls to deadlock.

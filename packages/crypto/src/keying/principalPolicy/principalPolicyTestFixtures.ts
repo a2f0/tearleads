@@ -55,7 +55,10 @@ export function policyMember(
 }
 
 function projectionWithAdmin(
-  signer: Awaited<ReturnType<typeof createPolicySigner>>,
+  signer: Pick<
+    Awaited<ReturnType<typeof createPolicySigner>>,
+    "identityBundleFingerprint" | "userId"
+  >,
   members: readonly PrincipalStateMember[],
 ): PrincipalProjectionMember[] {
   if (members.some((member) => member.userId !== signer.userId)) {
@@ -100,12 +103,20 @@ export async function signPolicyState(input: {
   readonly keyEpoch?: number;
   readonly memberEnvelopes?: readonly PrincipalStateMemberEnvelope[];
   readonly members: readonly PrincipalStateMember[];
+  readonly payloadCiphertext?: string;
   readonly prevStateHash: string | null;
   readonly principalId: string;
   readonly principalKeyPair?: ReturnType<typeof generateKemSeedAndKeyPair>;
+  readonly principalType?: "group" | "organization";
   readonly projection?: readonly PrincipalProjectionMember[];
   readonly signedAt?: string;
-  readonly signer: Awaited<ReturnType<typeof createPolicySigner>>;
+  readonly signer: Pick<
+    Awaited<ReturnType<typeof createPolicySigner>>,
+    | "identityBundleFingerprint"
+    | "signingKeyFingerprint"
+    | "signingPrivateKey"
+    | "userId"
+  >;
   readonly version: number;
 }): Promise<{
   readonly entry: PrincipalPolicyStateChainEntry;
@@ -141,11 +152,12 @@ export async function signPolicyState(input: {
         ),
       })),
     ));
-  const payloadCiphertext = JSON.stringify({ members: projection });
+  const payloadCiphertext =
+    input.payloadCiphertext ?? JSON.stringify({ members: projection });
   const grants = [...(input.grants ?? [])];
   const state = await signPrincipalState(
     await buildPrincipalStateSigningInput({
-      principalType: "group",
+      principalType: input.principalType ?? "group",
       principalId: input.principalId,
       version: input.version,
       prevStateHash: input.prevStateHash,
