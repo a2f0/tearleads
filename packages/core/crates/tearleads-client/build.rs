@@ -10,9 +10,9 @@ use std::path::PathBuf;
 
 fn is_valid_token(value: &str) -> bool {
     !value.is_empty()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+        })
 }
 
 fn read_json_string(bytes: &[u8], pos: &mut usize) -> Result<String, String> {
@@ -52,12 +52,12 @@ fn parse_flat_string_map(raw: &str) -> Result<Vec<(String, String)>, String> {
     }
     pos += 1;
     let mut entries = Vec::new();
+    skip_ws(bytes, &mut pos);
+    if bytes.get(pos) == Some(&b'}') {
+        return Err("avatar-gallery-slots.json must not be empty".to_owned());
+    }
     loop {
         skip_ws(bytes, &mut pos);
-        if bytes.get(pos) == Some(&b'}') {
-            pos += 1;
-            break;
-        }
         let key = read_json_string(bytes, &mut pos)?;
         skip_ws(bytes, &mut pos);
         if bytes.get(pos) != Some(&b':') {
@@ -68,7 +68,7 @@ fn parse_flat_string_map(raw: &str) -> Result<Vec<(String, String)>, String> {
         let value = read_json_string(bytes, &mut pos)?;
         if !is_valid_token(&key) || !is_valid_token(&value) {
             return Err(format!(
-                "invalid avatar gallery entry '{key}': '{value}' (expected lowercase ASCII/digits/hyphens)"
+                "invalid avatar gallery entry '{key}': '{value}' (expected lowercase ASCII, digits, hyphens, or underscores)"
             ));
         }
         if let Some((prev_key, _)) = entries.last()

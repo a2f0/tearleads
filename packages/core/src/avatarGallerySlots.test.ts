@@ -62,6 +62,8 @@ describe("avatarGallerySlots SSOT", () => {
     const { UPDATE_AVATAR_GALLERY_SLOTS } = process.env;
     if (UPDATE_AVATAR_GALLERY_SLOTS === "1") {
       writeFileSync(TS_PATH, expectedTs, "utf8");
+      expect(readFileSync(TS_PATH, "utf8")).toBe(expectedTs);
+      return;
     }
 
     expect(readFileSync(TS_PATH, "utf8")).toBe(expectedTs);
