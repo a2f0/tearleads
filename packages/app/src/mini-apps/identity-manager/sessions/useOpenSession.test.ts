@@ -59,6 +59,12 @@ test("a session that has ended returns to the list", () => {
   expect(view.closed()).toBe(1);
 });
 
+test("each ended session a link names returns to the list", () => {
+  const view = renderOpenSession({ sessions: [current] });
+  view.update({ sessionId: "another", sessions: [current] });
+  expect(view.closed()).toBe(2);
+});
+
 test.each<[string, Partial<Params>]>([
   ["the list failed to load", { sessionError: "Could not load." }],
   ["signed out", { canManageSessions: false }],

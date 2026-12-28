@@ -143,17 +143,16 @@ export function useOpenSession(
 ): OpenSession {
   const { canManageSessions, closeSession, sessionId, sessions } = input;
   const openSession = resolveOpenSession(input);
-  const hasEnded =
-    sessionId !== null &&
-    canManageSessions &&
-    sessions.length > 0 &&
-    openSession.status === "closed";
+  const endedSessionId =
+    canManageSessions && sessions.length > 0 && openSession.status === "closed"
+      ? sessionId
+      : null;
 
   useEffect(() => {
-    if (hasEnded) {
+    if (endedSessionId !== null) {
       closeSession();
     }
-  }, [closeSession, hasEnded]);
+  }, [closeSession, endedSessionId]);
 
   return openSession;
 }
