@@ -332,9 +332,19 @@ export function resolveOrgManagerRoute(
       groups.length > 0 &&
       resolveOrgManagerSelectedGroupId(selectedGroupId, groups) === null) ||
     (selectedUserId !== null &&
-      users.length > 0 &&
-      !users.some((user) => user.userId === selectedUserId));
+      resolveOrgManagerSelectedUserId(selectedUserId, users) === null);
   return isGone ? orgManagerSectionRoute(route.view) : route;
+}
+
+/** The selected user, unless a roster that has loaded does not have it. */
+export function resolveOrgManagerSelectedUserId(
+  selectedUserId: string | null,
+  users: ReadonlyArray<{ readonly userId: string }>,
+): string | null {
+  return users.length === 0 ||
+    users.some((user) => user.userId === selectedUserId)
+    ? selectedUserId
+    : null;
 }
 
 export function resolveOrgManagerSelectedGroupId(

@@ -91,12 +91,13 @@ export function useOrgManagerRoutedChromeActions({
         : null,
     [importUserDisabled, openImportUserDialog, showImportUser],
   );
+  // A link can name a detail that nobody is signed in to see.
   const detailBackAction = useMemo(
     () =>
-      onDetailBack
+      canLoadAuthenticatedOrgData && onDetailBack
         ? { label: ORG_MANAGER_LABELS.back, onBack: onDetailBack }
         : null,
-    [onDetailBack],
+    [canLoadAuthenticatedOrgData, onDetailBack],
   );
 
   useMiniAppDetailBackAction(detailBackAction);

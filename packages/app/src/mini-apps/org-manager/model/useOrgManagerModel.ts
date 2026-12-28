@@ -246,6 +246,7 @@ export function useOrgManagerModel() {
     orgManagerActions,
     scopeKey: orgManagerScopeKey,
     selectGroup,
+    selectUser,
     selectedGroupIdRef,
     selectedGroupStateHashRef,
     selectedUserIdRef,

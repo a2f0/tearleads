@@ -32,6 +32,7 @@ import {
 import {
   type OrgManagerView,
   resolveOrgManagerSelectedGroupId,
+  resolveOrgManagerSelectedUserId,
 } from "../routes";
 import { useOrgManagerDataUsageRefresher } from "./useOrgManagerDataUsageRefresher";
 import { useOrgManagerGroupDetailsRefresher } from "./useOrgManagerGroupDetailsRefresher";
@@ -105,6 +106,7 @@ interface OrgManagerRefreshersParams {
   orgManagerActions: ReturnType<typeof useOrgManagerActions>;
   scopeKey?: string | undefined;
   selectGroup: (groupId: string | null) => void;
+  selectUser: (userId: string | null) => void;
   selectedGroupIdRef: { current: string | null };
   selectedGroupStateHashRef: { current: string | null };
   selectedUserIdRef: { current: string | null };
@@ -154,6 +156,7 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     orgManagerActions,
     scopeKey,
     selectGroup,
+    selectUser,
     selectedGroupIdRef,
     selectedGroupStateHashRef,
     selectedUserIdRef,
@@ -271,6 +274,17 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
         if (nextSelectedGroupId !== currentSelectedGroupId) {
           selectGroup(nextSelectedGroupId);
         }
+        // Closed here, so that a refresh does not go on to read a user that
+        // this load found gone.
+        if (
+          selectedUserIdRef.current !== null &&
+          resolveOrgManagerSelectedUserId(
+            selectedUserIdRef.current,
+            nextDirectoryState.directory.users,
+          ) === null
+        ) {
+          selectUser(null);
+        }
         return {
           didLoad: true,
           directory: nextDirectoryState.directory,
@@ -326,8 +340,10 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
       orgManagerActions,
       resetDirectoryState,
       selectGroup,
+      selectUser,
       selectedGroupIdRef,
       selectedGroupStateHashRef,
+      selectedUserIdRef,
       setDirectory,
       setError,
       setGroups,

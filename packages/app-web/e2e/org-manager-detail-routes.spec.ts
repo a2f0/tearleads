@@ -144,4 +144,5 @@ test("in a window, Back leads from a user to the roster and stays there", async 
   );
   await back.click();
   await expect(rosterRow(orgManager).first()).toBeVisible();
+  await expect(back).toHaveCount(0);
 });
