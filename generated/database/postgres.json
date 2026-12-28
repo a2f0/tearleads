@@ -33,7 +33,8 @@
     "0028_operator_organization",
     "0029_widen_blob_byte_length",
     "0030_blob_bytes_missing_at",
-    "0031_complex_ronan"
+    "0031_complex_ronan",
+    "0032_carried_rekey_stages"
   ],
   "tables": [
     {
@@ -1913,6 +1914,325 @@
         {
           "name": "blobs_byte_length_range",
           "expression": "\"byte_length\" >= 1 AND \"byte_length\" <= 52429025563",
+          "description": null
+        }
+      ]
+    },
+    {
+      "name": "carried_rekey_stage_entries",
+      "kind": "table",
+      "source": "packages/api-shared/src/schema/carriedRekeyStages.ts",
+      "description": "Individual signed carried descendant `container.rekey` requests staged under\na parent row in `carried_rekey_stages` (`#3602`).\n\nDeleting the parent stage row on promotion, explicit abandon, or expiry sweep\ncascades to remove all staged entries atomically.\n\nIndexes:\n- `(stageId, seqIndex)` enforces deterministic parent-first streaming\n  promotion order.",
+      "columns": [
+        {
+          "name": "stage_id",
+          "type": "uuid",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Parent stage id (`ON DELETE CASCADE`)."
+        },
+        {
+          "name": "container_id",
+          "type": "uuid",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Descendant container id this staged rekey updates."
+        },
+        {
+          "name": "seq_index",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Zero-based parent-first application index matching the\ncontainer's position in `carried_rekey_stages.expected_container_ids`."
+        },
+        {
+          "name": "expected_previous_manifest_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Cited previous container manifest head hash\nat the time this entry was signed, used to detect stale entries before\ncommit."
+        },
+        {
+          "name": "referenced_policy_refs",
+          "type": "jsonb",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Cited principal policy heads\n(`[{ principalId, version, stateHash }]`) checked for staleness."
+        },
+        {
+          "name": "referenced_device_heads",
+          "type": "jsonb",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Cited user device-state heads\n(`[{ userId, version, stateHash }]`) checked for staleness."
+        },
+        {
+          "name": "mutation_request",
+          "type": "jsonb",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Complete signed `ContainerMutationRequest` payload\npromoted inside the committing rotation transaction."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server-side initial upload timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server-side timestamp bumped when a stale entry is re-signed."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "carried_rekey_stage_entries_pk",
+          "columns": [
+            "stage_id",
+            "container_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "carried_rekey_stage_entries_stage_seq_idx",
+          "unique": true,
+          "columns": [
+            "stage_id",
+            "seq_index"
+          ],
+          "where": null,
+          "method": "btree",
+          "description": null
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "carried_rekey_stage_entries_stage_id_carried_rekey_stages_id_fk",
+          "columns": [
+            "stage_id"
+          ],
+          "foreignTable": "carried_rekey_stages",
+          "foreignColumns": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action",
+          "description": null
+        }
+      ],
+      "checks": [
+        {
+          "name": "carried_rekey_stage_entries_seq_index_range",
+          "expression": "\"seq_index\" >= 0 AND \"seq_index\" < 1024",
+          "description": null
+        },
+        {
+          "name": "carried_rekey_stage_entries_policy_refs_check",
+          "expression": "jsonb_typeof(\"referenced_policy_refs\") = 'array'",
+          "description": null
+        },
+        {
+          "name": "carried_rekey_stage_entries_device_heads_check",
+          "expression": "jsonb_typeof(\"referenced_device_heads\") = 'array'",
+          "description": null
+        },
+        {
+          "name": "carried_rekey_stage_entries_request_check",
+          "expression": "jsonb_typeof(\"mutation_request\") = 'object'",
+          "description": null
+        }
+      ]
+    },
+    {
+      "name": "carried_rekey_stages",
+      "kind": "table",
+      "source": "packages/api-shared/src/schema/carriedRekeyStages.ts",
+      "description": "Uncommitted carried descendant container rekey stages awaiting atomic\npromotion by a container rotation (`revoke`, `rekey`, `move`) or a principal\npolicy rematerialization (`#3602`).\n\nStaging lets large organizations upload carried descendant rekeys in bounded\nchunks (`MAX_STAGED_CARRIED_REKEYS_CHUNK = 64` up to\n`MAX_STAGED_CARRIED_REKEYS = 1024`) without exceeding the 32 MiB request body\nlimit or single-request Worker memory ceilings. Nothing becomes visible to\ncommitted container or keying state until the committing rotation transaction\nlocks the stage row, verifies ownership, target binding, expiry, completeness,\nand freshness, promotes every entry atomically in parent-first order, and\ndeletes the stage row.\n\nIndexes:\n- `(expiresAt, id)` backs the expiry sweep.\n- `(organizationId, expiresAt, id)` backs per-organization active stage\n  counting and organization purge cleanup.\n- `(ownerUserId, expiresAt, id)` backs owner stage lookups and user cleanup.",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "notNull": true,
+          "default": "gen_random_uuid()",
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Stable stage id returned to the client."
+        },
+        {
+          "name": "organization_id",
+          "type": "uuid",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Organization namespace checked at upload and promotion."
+        },
+        {
+          "name": "owner_user_id",
+          "type": "uuid",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Authenticated user who created the stage and is allowed to\ninspect, upload chunks to, abandon, or promote it."
+        },
+        {
+          "name": "target_kind",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Committing mutation kind (`container_rotation` or\n`principal_policy`)."
+        },
+        {
+          "name": "target_container_id",
+          "type": "uuid",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Primary container being rotated when\n`targetKind = 'container_rotation'`; `null` otherwise."
+        },
+        {
+          "name": "target_principal_id",
+          "type": "uuid",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Principal being rematerialized when\n`targetKind = 'principal_policy'`; `null` otherwise."
+        },
+        {
+          "name": "expected_container_ids",
+          "type": "jsonb",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Ordered parent-first list of carried descendant\ncontainer ids the stage commits (`1..=1024`, matching\n`MAX_STAGED_CARRIED_REKEYS`)."
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Expiration timestamp after which upload and promotion refuse\nthe stage and the expiry sweep deletes it."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server-side stage creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "notNull": true,
+          "default": "now()",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Server-side timestamp bumped when chunks are uploaded or\nre-signed."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "carried_rekey_stages_expires_at_idx",
+          "unique": false,
+          "columns": [
+            "expires_at",
+            "id"
+          ],
+          "where": null,
+          "method": "btree",
+          "description": null
+        },
+        {
+          "name": "carried_rekey_stages_org_expires_at_idx",
+          "unique": false,
+          "columns": [
+            "organization_id",
+            "expires_at",
+            "id"
+          ],
+          "where": null,
+          "method": "btree",
+          "description": null
+        },
+        {
+          "name": "carried_rekey_stages_owner_expires_at_idx",
+          "unique": false,
+          "columns": [
+            "owner_user_id",
+            "expires_at",
+            "id"
+          ],
+          "where": null,
+          "method": "btree",
+          "description": null
+        }
+      ],
+      "foreignKeys": [],
+      "checks": [
+        {
+          "name": "carried_rekey_stages_target_kind_check",
+          "expression": "(\"target_kind\" = 'container_rotation' AND \"target_container_id\" IS NOT NULL AND \"target_principal_id\" IS NULL) OR (\"target_kind\" = 'principal_policy' AND \"target_principal_id\" IS NOT NULL AND \"target_container_id\" IS NULL)",
+          "description": null
+        },
+        {
+          "name": "carried_rekey_stages_expected_ids_check",
+          "expression": "jsonb_typeof(\"expected_container_ids\") = 'array' AND jsonb_array_length(\"expected_container_ids\") >= 1 AND jsonb_array_length(\"expected_container_ids\") <= 1024",
           "description": null
         }
       ]

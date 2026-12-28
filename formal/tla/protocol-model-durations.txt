@@ -48,6 +48,7 @@
 0 formal/tla/container-keying/ContainerTombstoneRecovery.tla|formal/tla/container-keying/ContainerTombstoneRecovery.cfg
 0 formal/tla/container-keying/InaccessibleIntermediateRepair.tla|formal/tla/container-keying/InaccessibleIntermediateRepair.cfg
 0 formal/tla/container-keying/InaccessibleIntermediateRepair.tla|formal/tla/container-keying/InaccessibleIntermediateSelfRevoke.cfg
+0 formal/tla/container-keying/StagedCarriedRekeys.tla|formal/tla/container-keying/StagedCarriedRekeys.cfg
 0 formal/tla/container-keying/OrganizationDirectoryKey.tla|formal/tla/container-keying/OrganizationDirectoryKey.cfg
 0 formal/tla/container-keying/PrincipalHistory.tla|formal/tla/container-keying/PrincipalHistory.cfg
 0 formal/tla/container-keying/PrincipalHistoryPages.tla|formal/tla/container-keying/PrincipalHistoryPages.cfg

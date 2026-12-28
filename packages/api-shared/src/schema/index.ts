@@ -15,6 +15,13 @@ export {
   blobContentWriteHeaders,
 } from "./blobContentKeys";
 export { attachmentBindings, blobStages, blobs } from "./blobs";
+export {
+  type CarriedRekeyStageDeviceHeadRef,
+  type CarriedRekeyStagePolicyRef,
+  type CarriedRekeyStageTargetKind,
+  carriedRekeyStageEntries,
+  carriedRekeyStages,
+} from "./carriedRekeyStages";
 export { containerKeyEpochs, containerKeyWraps } from "./containerKeying";
 export { containerSyncTombstones, containers } from "./containers";
 export {

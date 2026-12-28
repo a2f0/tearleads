@@ -96,6 +96,26 @@ export const MAX_INLINE_CONTAINER_REKEYS = 16;
 export const MAX_ROTATION_CONTAINER_REKEYS = 256;
 
 /**
+ * Maximum carried descendant rekeys uploaded in a single staged chunk request
+ * (`#3602`). Keeps every chunk request comfortably inside the 32 MiB upload
+ * ceiling and the Worker isolate memory budget even with deep multi-epoch
+ * keyrings.
+ */
+export const MAX_STAGED_CARRIED_REKEYS_CHUNK = 64;
+
+/**
+ * Maximum carried descendant rekeys in one staged rotation (`#3602`), and the
+ * staged organization structural carry ceiling once staged promotion is active.
+ */
+export const MAX_STAGED_CARRIED_REKEYS = 1024;
+
+/** Lifetime of an uncommitted carried-rekey stage before expiry sweep (`#3602`). */
+export const CARRIED_REKEY_STAGE_TTL_MS = 15 * 60 * 1000;
+
+/** Maximum concurrent uncommitted carried-rekey stages per organization (`#3602`). */
+export const MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG = 8;
+
+/**
  * Maximum recipient envelopes one kek-log epoch may serve, applied PER EPOCH
  * so no epoch can be starved by another's width — a starved epoch is
  * indistinguishable from an unaddressed one and would surface as a false

@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
 import { MAX_MULTIPART_BLOB_PART_BYTES } from "./blob";
 import {
+  CARRIED_REKEY_STAGE_TTL_MS,
   isContainerKekKeyringWireRecord,
+  MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG,
   MAX_CONTAINER_KEY_EPOCH,
   MAX_ROTATION_CONTAINER_REKEYS,
   MAX_SEALED_CONTAINER_KEK_KEYRING_BASE64_LENGTH,
+  MAX_STAGED_CARRIED_REKEYS,
+  MAX_STAGED_CARRIED_REKEYS_CHUNK,
   sealedContainerKekKeyringBytes,
 } from "./containerKekKeyringWire";
 import { MAX_CONTAINER_PATH_LENGTH } from "./containerLimits";
@@ -201,4 +205,31 @@ test("MAX_ROTATION_CONTAINER_REKEYS is 256 and a full rotation batch fits comfor
     "utf8",
   );
   expect(maxDepthRequestBytes).toBeLessThan(MAX_MULTIPART_BLOB_PART_BYTES / 2);
+});
+
+test("staged carried-rekey bounds keep chunk requests small while raising the cap past 256", () => {
+  expect(MAX_STAGED_CARRIED_REKEYS_CHUNK).toBe(64);
+  expect(MAX_STAGED_CARRIED_REKEYS).toBe(1024);
+  expect(MAX_STAGED_CARRIED_REKEYS).toBeGreaterThan(
+    MAX_ROTATION_CONTAINER_REKEYS,
+  );
+  expect(MAX_STAGED_CARRIED_REKEYS % MAX_STAGED_CARRIED_REKEYS_CHUNK).toBe(0);
+  expect(CARRIED_REKEY_STAGE_TTL_MS).toBe(15 * 60 * 1000);
+  expect(MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG).toBe(8);
+
+  const worstCaseEntry = representativeCarriedRekey({
+    keyEpoch: 100,
+    pathDepth: MAX_CONTAINER_PATH_LENGTH,
+  });
+  const chunkRequestBytes = Buffer.byteLength(
+    JSON.stringify({
+      entries: Array.from({ length: MAX_STAGED_CARRIED_REKEYS_CHUNK }, () => ({
+        containerId: "00000000-0000-4000-8000-000000000001",
+        request: worstCaseEntry,
+      })),
+    }),
+    "utf8",
+  );
+  // Even a worst-case 64-entry chunk fits well inside 1/8 of the 32 MiB ceiling.
+  expect(chunkRequestBytes).toBeLessThan(MAX_MULTIPART_BLOB_PART_BYTES / 8);
 });
