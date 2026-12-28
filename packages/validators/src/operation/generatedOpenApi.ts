@@ -2477,7 +2477,7 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description 409 conflict returned when a carried-rekey stage is expired, incomplete, stale, target-mismatched, or exceeds the per-organization active stage limit. */
+        /** @description Coded 409 conflict returned when a carried-rekey stage is expired, incomplete, stale, target-mismatched, or exceeds the per-user (4) or per-organization (8) active stage limit. */
         CarriedRekeyStageConflictErrorResponse: {
             /**
              * @description Machine-readable stage conflict code.
@@ -2493,6 +2493,8 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description 409 conflict returned by carried-rekey stage routes: either a coded stage conflict or an uncoded conflict (such as an organization being purged or an invalid target projection state). */
+        CarriedRekeyStageFailureResponse: components["schemas"]["CarriedRekeyStageConflictErrorResponse"] | components["schemas"]["ErrorResponse"];
         /** @description 404 error returned when a carried-rekey stage does not exist or belongs to another user. */
         CarriedRekeyStageNotFoundErrorResponse: {
             /**
@@ -10251,7 +10253,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CarriedRekeyStageConflictErrorResponse"];
+                    "application/json": components["schemas"]["CarriedRekeyStageFailureResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -10345,7 +10347,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CarriedRekeyStageConflictErrorResponse"];
+                    "application/json": components["schemas"]["CarriedRekeyStageFailureResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -10517,7 +10519,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CarriedRekeyStageConflictErrorResponse"];
+                    "application/json": components["schemas"]["CarriedRekeyStageFailureResponse"];
                 };
             };
             /** @description Internal Server Error */

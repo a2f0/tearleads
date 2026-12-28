@@ -47,14 +47,12 @@ type ScheduleItem =
       readonly containerId: string;
       readonly input: MutateContainerInput;
       readonly kind: "inline";
-      readonly order: number;
       readonly parentId: string | null;
     }
   | {
       readonly containerId: string;
       readonly entry: StagedCarriedRekeyEntryMetadata;
       readonly kind: "staged";
-      readonly order: number;
       readonly parentId: string;
     };
 
@@ -80,7 +78,7 @@ function collectScheduleItems(
 } {
   const items: ScheduleItem[] = [];
   const itemByContainerId = new Map<string, ScheduleItem>();
-  for (const [index, entry] of inlineInputs.entries()) {
+  for (const entry of inlineInputs) {
     const containerId = entry.expectedContainerId;
     if (!containerId) {
       throw new ContainerMutationError(
@@ -88,23 +86,32 @@ function collectScheduleItems(
         409,
       );
     }
+    if (itemByContainerId.has(containerId)) {
+      throw new ContainerMutationError(
+        "Principal policy container rematerialization has duplicate containerId",
+        409,
+      );
+    }
     const item: ScheduleItem = {
       containerId,
       input: entry,
       kind: "inline",
-      order: index,
       parentId: inlineParentContainerId(entry.request),
     };
     items.push(item);
     itemByContainerId.set(containerId, item);
   }
-  const inlineOffset = inlineInputs.length;
   for (const entry of stagedEntries) {
+    if (itemByContainerId.has(entry.containerId)) {
+      throw new ContainerMutationError(
+        "Principal policy container rematerialization duplicates staged container",
+        409,
+      );
+    }
     const item: ScheduleItem = {
       containerId: entry.containerId,
       entry,
       kind: "staged",
-      order: inlineOffset + entry.seqIndex,
       parentId: entry.expectedParentContainerId,
     };
     items.push(item);
@@ -113,9 +120,41 @@ function collectScheduleItems(
   return { itemByContainerId, items };
 }
 
+function emitItemWithAncestors(input: {
+  readonly emitted: Set<string>;
+  readonly item: ScheduleItem;
+  readonly itemByContainerId: ReadonlyMap<string, ScheduleItem>;
+  readonly schedule: ScheduleItem[];
+}): void {
+  const chain: ScheduleItem[] = [];
+  const visiting = new Set<string>();
+  let current: ScheduleItem | undefined = input.item;
+  while (current && !input.emitted.has(current.containerId)) {
+    if (visiting.has(current.containerId)) {
+      throw new ContainerMutationError(
+        "Carried rekey stage contains a cyclic parent reference",
+        409,
+      );
+    }
+    visiting.add(current.containerId);
+    chain.push(current);
+    current =
+      current.parentId !== null
+        ? input.itemByContainerId.get(current.parentId)
+        : undefined;
+  }
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    const node = chain[index];
+    if (!node) continue;
+    input.emitted.add(node.containerId);
+    input.schedule.push(node);
+  }
+}
+
 /**
  * Topologically orders inline direct rematerializations and staged carried
- * descendant rekeys parent-first, so interleaved hierarchies
+ * descendant rekeys parent-first, pulling each inline item's unemitted
+ * ancestors immediately before it so interleaved hierarchies
  * (`direct -> staged -> direct`) commit every parent before its children while
  * keeping inline submission order and staged `seqIndex` order intact.
  */
@@ -127,35 +166,10 @@ function buildInterleavedExecutionSchedule(
     inlineInputs,
     stagedEntries,
   );
-  const childrenByParentId = new Map<string, ScheduleItem[]>();
-  const ready: ScheduleItem[] = [];
-  for (const item of items) {
-    if (item.parentId !== null && itemByContainerId.has(item.parentId)) {
-      const children = childrenByParentId.get(item.parentId) ?? [];
-      children.push(item);
-      childrenByParentId.set(item.parentId, children);
-    } else {
-      ready.push(item);
-    }
-  }
-  ready.sort((left, right) => left.order - right.order);
-
+  const emitted = new Set<string>();
   const schedule: ScheduleItem[] = [];
-  while (ready.length > 0) {
-    const next = ready.shift();
-    if (!next) break;
-    schedule.push(next);
-    const children = childrenByParentId.get(next.containerId);
-    if (children && children.length > 0) {
-      ready.push(...children);
-      ready.sort((left, right) => left.order - right.order);
-    }
-  }
-  if (schedule.length !== items.length) {
-    throw new ContainerMutationError(
-      "Carried rekey stage contains a cyclic parent reference",
-      409,
-    );
+  for (const item of items) {
+    emitItemWithAncestors({ emitted, item, itemByContainerId, schedule });
   }
   return schedule;
 }

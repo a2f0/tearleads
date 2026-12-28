@@ -5,7 +5,10 @@ import {
   carriedRekeyStages,
   organizationBilling,
 } from "@tearleads/api-shared/schema";
-import { CARRIED_REKEY_STAGE_ERROR_CODES } from "@tearleads/validators/response";
+import {
+  CARRIED_REKEY_STAGE_ERROR_CODES,
+  CarriedRekeyStageFailureResponseSchema,
+} from "@tearleads/validators/response";
 import {
   MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG,
   MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_USER,
@@ -18,6 +21,7 @@ import {
   createContainerRotationStage,
   getCarriedRekeyStageRequest,
   openContainerRotationStage,
+  uploadCarriedRekeyStageChunkRequest,
 } from "../../../test/helpers/carriedRekeyStages";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
 import { sharePureApiContainer } from "../../../test/helpers/pureApiContainerOps";
@@ -72,6 +76,7 @@ test("read-only members cannot open rotation stages and one writer cannot starve
   expect(writerAOver.status).toBe(409);
   expect(await writerAOver.json()).toMatchObject({
     code: CARRIED_REKEY_STAGE_ERROR_CODES.limitReached,
+    error: "Per-user active carried rekey stage limit reached",
   });
 
   // Owner is NOT starved by Writer A and can fill the remaining org slots.
@@ -87,6 +92,7 @@ test("read-only members cannot open rotation stages and one writer cannot starve
   expect(orgFull.status).toBe(409);
   expect(await orgFull.json()).toMatchObject({
     code: CARRIED_REKEY_STAGE_ERROR_CODES.limitReached,
+    error: "Organization active carried rekey stage limit reached",
   });
 
   // Abandoning one of Writer A's stages frees an org slot so Writer B succeeds.
@@ -179,6 +185,27 @@ test("expiry sweep, org purge, account deletion, and DB bound parity hold", asyn
         stageId: liveStage.stageId,
       }),
     ).rejects.toThrow();
+  }
+
+  // Purging organizations return uncoded 409 on create, get, and chunk upload.
+  await db
+    .update(organizationBilling)
+    .set({ status: "deleting" })
+    .where(eq(organizationBilling.organizationId, tree.organizationId));
+  const purgingResponses = await Promise.all([
+    openContainerRotationStage(tree.owner.token, rootStageSpec),
+    getCarriedRekeyStageRequest(tree.owner.token, liveStage.stageId),
+    uploadCarriedRekeyStageChunkRequest(tree.owner.token, liveStage.stageId, [
+      { containerId: child, request: await tree.bareRekeyRequest(child) },
+    ]),
+  ]);
+  for (const response of purgingResponses) {
+    expect(response.status).toBe(409);
+    const body: unknown = await response.json();
+    expect(CarriedRekeyStageFailureResponseSchema.safeParse(body).success).toBe(
+      true,
+    );
+    expect(body).toEqual({ error: "Organization is being purged" });
   }
 
   // Organization purge deletes stages for the purged org while preserving others.

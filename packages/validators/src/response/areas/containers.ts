@@ -13,6 +13,8 @@ export {
   CarriedRekeyStageConflictErrorCodeSchema,
   type CarriedRekeyStageConflictErrorResponse,
   CarriedRekeyStageConflictErrorResponseSchema,
+  type CarriedRekeyStageFailureResponse,
+  CarriedRekeyStageFailureResponseSchema,
   type CarriedRekeyStageNotFoundErrorResponse,
   CarriedRekeyStageNotFoundErrorResponseSchema,
   type CarriedRekeyStageStatusResponse,

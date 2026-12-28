@@ -149,22 +149,18 @@ function matchInlineOnlyReplayRows(
   });
 }
 
-function matchesNextInlineRow(
-  row: StoredAcknowledgementRow,
-  nextInline: ContainerMutationRequest | undefined,
-): boolean {
-  if (!nextInline) return false;
-  const event = requestEvent(nextInline);
-  if (event.objectKind !== "container" || event.objectId !== row.containerId) {
-    return false;
+function indexInlineRequestsByContainerId(
+  requests: readonly ContainerMutationRequest[],
+): Map<string, ContainerMutationRequest> {
+  const byContainerId = new Map<string, ContainerMutationRequest>();
+  for (const request of requests) {
+    const event = requestEvent(request);
+    if (event.objectKind !== "container" || byContainerId.has(event.objectId)) {
+      throw replayMismatchError();
+    }
+    byContainerId.set(event.objectId, request);
   }
-  if (
-    nextInline.expectedManifestHash !== row.manifestHash ||
-    mutationAcknowledgementRequestSha256(nextInline) !== row.requestSha256
-  ) {
-    throw replayMismatchError();
-  }
-  return true;
+  return byContainerId;
 }
 
 function matchInterleavedStagedReplayRows(input: {
@@ -177,8 +173,9 @@ function matchInterleavedStagedReplayRows(input: {
   if (totalStagedCount <= 0) {
     throw replayIncompleteError();
   }
+  const inlineByContainerId = indexInlineRequestsByContainerId(requests);
+  const matchedInlineIds = new Set<string>();
   const responses: ContainerMutationResponse[] = [];
-  let inlineIndex = 0;
   let stagedCount = 0;
   for (const [index, row] of rows.entries()) {
     if (row.batchIndex !== index) {
@@ -189,8 +186,17 @@ function matchInterleavedStagedReplayRows(input: {
       row.containerId,
       row.manifestHash,
     );
-    if (matchesNextInlineRow(row, requests[inlineIndex])) {
-      inlineIndex += 1;
+    const inlineRequest = inlineByContainerId.get(row.containerId);
+    if (inlineRequest !== undefined) {
+      if (
+        matchedInlineIds.has(row.containerId) ||
+        inlineRequest.expectedManifestHash !== row.manifestHash ||
+        mutationAcknowledgementRequestSha256(inlineRequest) !==
+          row.requestSha256
+      ) {
+        throw replayMismatchError();
+      }
+      matchedInlineIds.add(row.containerId);
       responses.push(storedResponse);
       continue;
     }
@@ -206,7 +212,10 @@ function matchInterleavedStagedReplayRows(input: {
     stagedCount += 1;
     responses.push(storedResponse);
   }
-  if (inlineIndex !== requests.length || stagedCount !== totalStagedCount) {
+  if (
+    matchedInlineIds.size !== requests.length ||
+    stagedCount !== totalStagedCount
+  ) {
     throw replayIncompleteError();
   }
   return responses;

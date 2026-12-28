@@ -6,6 +6,7 @@ import {
 import {
   CARRIED_REKEY_STAGE_ERROR_CODES,
   CarriedRekeyStageConflictErrorResponseSchema,
+  CarriedRekeyStageFailureResponseSchema,
   CarriedRekeyStageNotFoundErrorResponseSchema,
   CarriedRekeyStageStatusResponseSchema,
   ContainerRotationFailureResponseSchema,
@@ -43,7 +44,7 @@ test("carried-rekey stage operations own their shared HTTP contracts", () => {
         body: CreateCarriedRekeyStageRequestSchema,
         responses: { 201: CarriedRekeyStageStatusResponseSchema },
       },
-      { 409: CarriedRekeyStageConflictErrorResponseSchema },
+      { 409: CarriedRekeyStageFailureResponseSchema },
     ],
     [
       getCarriedRekeyStageOperation,
@@ -56,7 +57,7 @@ test("carried-rekey stage operations own their shared HTTP contracts", () => {
       },
       {
         404: CarriedRekeyStageNotFoundErrorResponseSchema,
-        409: CarriedRekeyStageConflictErrorResponseSchema,
+        409: CarriedRekeyStageFailureResponseSchema,
       },
     ],
     [
@@ -71,7 +72,7 @@ test("carried-rekey stage operations own their shared HTTP contracts", () => {
       },
       {
         404: CarriedRekeyStageNotFoundErrorResponseSchema,
-        409: CarriedRekeyStageConflictErrorResponseSchema,
+        409: CarriedRekeyStageFailureResponseSchema,
       },
     ],
     [
@@ -204,6 +205,11 @@ test("carried-rekey stage failure and OpenAPI contracts stay bounded", () => {
       }).success,
     ).toBe(true);
   }
+  expect(
+    CarriedRekeyStageFailureResponseSchema.safeParse({
+      error: "Organization is being purged",
+    }).success,
+  ).toBe(true);
   expect(
     ContainerRotationFailureResponseSchema.safeParse({
       code: CARRIED_REKEY_STAGE_ERROR_CODES.stale,

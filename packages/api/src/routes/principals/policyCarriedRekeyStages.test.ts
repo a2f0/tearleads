@@ -31,6 +31,10 @@ import {
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principalPolicy";
+import {
+  fetchContainerProjection,
+  rekeyPureApiContainer,
+} from "../../../test/helpers/pureApiContainerOps";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
 import { routeApp } from "../../routeApp";
@@ -100,7 +104,24 @@ test("principal policy commit promotes a carried-rekey stage, deletes it, and re
     signer: prepared.owner,
   });
 
-  // Open stage bound to `principal_policy` and upload `upper`.
+  const commitPolicyWithStage = (
+    stageId: string,
+    containerMutations = prepared.containerMutations,
+    request?: typeof requestPreparedPrincipalPolicy,
+  ) =>
+    submitOrganizationGroupPolicyCommit({
+      actor: prepared.owner,
+      groupId,
+      groupPolicy: {
+        ...prepared.signed,
+        carriedRekeyStageId: stageId,
+        containerMutations,
+      },
+      organizationId,
+      ...(request ? { request } : {}),
+    });
+
+  // Open stage bound to `principal_policy`; promoting before upload fails 409 incomplete.
   const stage = await expectCarriedRekeyStageStatus(
     await openCarriedRekeyStage(prepared.owner.token, {
       expectedContainerIds: [upper],
@@ -110,6 +131,13 @@ test("principal policy commit promotes a carried-rekey stage, deletes it, and re
     }),
     201,
   );
+  const incompleteCommit = await commitPolicyWithStage(stage.stageId);
+  expect(incompleteCommit.status).toBe(409);
+  expect(await incompleteCommit.json()).toMatchObject({
+    code: CARRIED_REKEY_STAGE_ERROR_CODES.incomplete,
+    missingContainerIds: [upper],
+  });
+
   const uploadedBody = await expectCarriedRekeyStageStatus(
     await uploadCarriedRekeyStageChunkRequest(
       prepared.owner.token,
@@ -123,17 +151,46 @@ test("principal policy commit promotes a carried-rekey stage, deletes it, and re
   expect(uploadedBody.missingContainerIds).toEqual([]);
   expect(uploadedBody.staleContainerIds).toEqual([]);
 
-  // Mutual exclusion: cannot combine `carriedRekeyStageId` with inline carried rekeys.
-  const mixed = await submitOrganizationGroupPolicyCommit({
-    actor: prepared.owner,
-    groupId,
-    groupPolicy: {
-      ...prepared.signed,
-      carriedRekeyStageId: stage.stageId,
-      containerMutations: [...prepared.containerMutations, carriedUpper],
-    },
-    organizationId,
+  // Concurrently advance `upper` so policy commit returns 409 stale with staleContainerIds.
+  expect(await rekeyPureApiContainer(prepared.owner, upper)).not.toBeNull();
+  const staleCommit = await commitPolicyWithStage(stage.stageId);
+  expect(staleCommit.status).toBe(409);
+  expect(await staleCommit.json()).toMatchObject({
+    code: CARRIED_REKEY_STAGE_ERROR_CODES.stale,
+    staleContainerIds: [upper],
   });
+
+  // Re-sign `upper` from its new head and replace the staged entry.
+  const refreshedUpperProj = await fetchContainerProjection(
+    prepared.owner,
+    upper,
+  );
+  const refreshedCarriedUpper = await buildRekeyRequest({
+    parentKekState: prepared.rootRekey.kekState,
+    previous: refreshedUpperProj.bundle,
+    previousContainerPath: [
+      prepared.rootRekey.bundle,
+      refreshedUpperProj.bundle,
+    ],
+    previousKekState: refreshedUpperProj.kekState,
+    replacementPrincipalPolicy: prepared.nextPolicy,
+    signer: prepared.owner,
+  });
+  const refreshedUpload = await expectCarriedRekeyStageStatus(
+    await uploadCarriedRekeyStageChunkRequest(
+      prepared.owner.token,
+      stage.stageId,
+      [{ containerId: upper, request: refreshedCarriedUpper }],
+    ),
+    200,
+  );
+  expect(refreshedUpload.staleContainerIds).toEqual([]);
+
+  // Mutual exclusion: cannot combine `carriedRekeyStageId` with inline carried rekeys.
+  const mixed = await commitPolicyWithStage(stage.stageId, [
+    ...prepared.containerMutations,
+    carriedUpper,
+  ]);
   expect(mixed.status).toBe(400);
 
   // Target mismatch: committing with a stage targeting a container rotation returns 409.
@@ -146,16 +203,7 @@ test("principal policy commit promotes a carried-rekey stage, deletes it, and re
     }),
     201,
   );
-  const mismatched = await submitOrganizationGroupPolicyCommit({
-    actor: prepared.owner,
-    groupId,
-    groupPolicy: {
-      ...prepared.signed,
-      carriedRekeyStageId: wrongTargetStage.stageId,
-      containerMutations: prepared.containerMutations,
-    },
-    organizationId,
-  });
+  const mismatched = await commitPolicyWithStage(wrongTargetStage.stageId);
   expect(mismatched.status).toBe(409);
   expect(await mismatched.json()).toMatchObject({
     code: CARRIED_REKEY_STAGE_ERROR_CODES.targetMismatch,
@@ -163,20 +211,14 @@ test("principal policy commit promotes a carried-rekey stage, deletes it, and re
 
   // Promote the `principal_policy` stage atomically with the direct rematerializations.
   let originalRequest: { path: string; init: RequestInit } | undefined;
-  const committed = await submitOrganizationGroupPolicyCommit({
-    actor: prepared.owner,
-    groupId,
-    groupPolicy: {
-      ...prepared.signed,
-      carriedRekeyStageId: stage.stageId,
-      containerMutations: prepared.containerMutations,
-    },
-    organizationId,
-    request: (path, init) => {
+  const committed = await commitPolicyWithStage(
+    stage.stageId,
+    prepared.containerMutations,
+    (path, init) => {
       originalRequest = { init, path };
       return requestPreparedPrincipalPolicy(path, init);
     },
-  });
+  );
   expect(committed.status, (await committed.clone().text()).slice(0, 300)).toBe(
     200,
   );

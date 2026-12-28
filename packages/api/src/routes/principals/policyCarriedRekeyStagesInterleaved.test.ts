@@ -47,6 +47,9 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
   const top = await createChildContainer({ parent: root, signer: owner });
   const topBundle = await accessManifestFromContainerResponse(top);
   const topKek = await kekStateFromContainerResponse(top);
+  const sibling = await createChildContainer({ parent: root, signer: owner });
+  const siblingBundle = await accessManifestFromContainerResponse(sibling);
+  const siblingKek = await kekStateFromContainerResponse(sibling);
   const intermediate = await createChildContainer({
     parent: { bundle: topBundle, kekState: topKek },
     parentPath: [root.bundle],
@@ -96,8 +99,8 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
   );
   expect(leafShare.status).toBe(200);
 
-  // Group G holds direct grants on `top` and `grandchild` (skipping `intermediate`),
-  // granted together in policy v2 at a stable keyEpoch.
+  // Group G holds direct grants on `top`, `grandchild` (skipping `intermediate`),
+  // and unrelated `sibling`, granted together in policy v2 at a stable keyEpoch.
   const groupId = crypto.randomUUID();
   const groupKem = generateKemSeedAndKeyPair();
   const initialGroup = await putGroupPrincipalPolicy({
@@ -110,6 +113,7 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
     grants: [
       { accessLevel: "write", containerId: top.containerId },
       { accessLevel: "write", containerId: grandchild.containerId },
+      { accessLevel: "write", containerId: sibling.containerId },
     ],
     keyEpoch: initialGroup.policy.keyEpoch,
     members: initialGroup.policy.projection.map((member) => ({
@@ -141,7 +145,17 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
         principalReference: reference,
         signer: owner,
       });
-      return [topGrant.request, grandchildGrant.request];
+      const siblingGrant = await buildGroupGrantRequestWithBundle({
+        accessLevel: "write",
+        parentKekState: root.kekState,
+        previous: siblingBundle,
+        previousContainerPath: [root.bundle, siblingBundle],
+        previousKekState: siblingKek,
+        principalPolicy: policy,
+        principalReference: reference,
+        signer: owner,
+      });
+      return [topGrant.request, grandchildGrant.request, siblingGrant.request];
     },
     prevStateHash: initialGroup.stateHash,
     principalId: groupId,
@@ -151,19 +165,24 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
   });
   const topSharedRes = grantedBoth.containerMutations[0];
   const grandchildSharedRes = grantedBoth.containerMutations[1];
+  const siblingSharedRes = grantedBoth.containerMutations[2];
   invariant(
-    topSharedRes && grandchildSharedRes,
-    "expected both group grant mutations",
+    topSharedRes && grandchildSharedRes && siblingSharedRes,
+    "expected all three group grant mutations",
   );
   const topShared = await withStoredContainerMutation(topSharedRes);
   const grandchildShared =
     await withStoredContainerMutation(grandchildSharedRes);
+  const siblingShared = await withStoredContainerMutation(siblingSharedRes);
   const topSharedBundle = await accessManifestFromContainerResponse(topShared);
   const topSharedKek = await kekStateFromContainerResponse(topShared);
   const grandchildSharedBundle =
     await accessManifestFromContainerResponse(grandchildShared);
   const grandchildSharedKek =
     await kekStateFromContainerResponse(grandchildShared);
+  const siblingSharedBundle =
+    await accessManifestFromContainerResponse(siblingShared);
+  const siblingSharedKek = await kekStateFromContainerResponse(siblingShared);
 
   // Rotate Group G's key epoch: `top` and `grandchild` are inline direct
   // rematerializations; `intermediate` sits between them in the stage.
@@ -245,6 +264,15 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
     signer: owner,
   });
 
+  const siblingRekeyReq = await buildRekeyRequest({
+    parentKekState: root.kekState,
+    previous: siblingSharedBundle,
+    previousContainerPath: [root.bundle, siblingSharedBundle],
+    previousKekState: siblingSharedKek,
+    replacementPrincipalPolicy: nextPolicy,
+    signer: owner,
+  });
+
   const stage = await expectCarriedRekeyStageStatus(
     await openCarriedRekeyStage(owner.token, {
       expectedContainerIds: [intermediate.containerId],
@@ -261,6 +289,7 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
     200,
   );
 
+  // Submit unrelated `sibling` AFTER `grandchild` in inline order `[top, grandchild, sibling]`.
   let originalRequest: { path: string; init: RequestInit } | undefined;
   const committed = await submitOrganizationGroupPolicyCommit({
     actor: owner,
@@ -268,7 +297,7 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
     groupPolicy: {
       ...signedNext,
       carriedRekeyStageId: stage.stageId,
-      containerMutations: [topRekeyReq, grandchildRekeyReq],
+      containerMutations: [topRekeyReq, grandchildRekeyReq, siblingRekeyReq],
     },
     organizationId,
     request: (path, init) => {
@@ -284,7 +313,8 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
     isCommitOrganizationGroupPolicyResponse(committedBody) && originalRequest,
     "expected interleaved commit response",
   );
-  // Exact topological parent-first order: top (inline) -> intermediate (staged) -> grandchild (inline).
+  // Exact topological parent-first order preserving inline submission order:
+  // top (inline) -> intermediate (staged) -> grandchild (inline) -> sibling (inline).
   expect(
     committedBody.groupPolicy.containerMutations.map(
       (item) => item.containerId,
@@ -293,6 +323,7 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
     top.containerId,
     intermediate.containerId,
     grandchild.containerId,
+    sibling.containerId,
   ]);
   const [intermediateEpoch, grandchildEpoch] = await Promise.all([
     getCurrentContainerKeyEpoch(intermediate.containerId, db),

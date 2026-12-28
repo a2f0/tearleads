@@ -60,9 +60,13 @@ export function carriedRekeyStageExpired(): CarriedRekeyStageError {
   );
 }
 
-export function carriedRekeyStageLimitReached(): CarriedRekeyStageError {
+export function carriedRekeyStageLimitReached(
+  scope: "organization" | "user" = "organization",
+): CarriedRekeyStageError {
   return new CarriedRekeyStageError(
-    "Organization active carried rekey stage limit reached",
+    scope === "user"
+      ? "Per-user active carried rekey stage limit reached"
+      : "Organization active carried rekey stage limit reached",
     409,
     CARRIED_REKEY_STAGE_ERROR_CODES.limitReached,
   );

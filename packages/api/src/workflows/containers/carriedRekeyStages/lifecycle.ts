@@ -191,7 +191,7 @@ async function assertActiveStageQuotas(
     )
     .limit(MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_USER);
   if (userActiveStages.length >= MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_USER) {
-    throw carriedRekeyStageLimitReached();
+    throw carriedRekeyStageLimitReached("user");
   }
 
   const orgActiveStages = await executor
@@ -205,7 +205,7 @@ async function assertActiveStageQuotas(
     )
     .limit(MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG);
   if (orgActiveStages.length >= MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG) {
-    throw carriedRekeyStageLimitReached();
+    throw carriedRekeyStageLimitReached("organization");
   }
 }
 

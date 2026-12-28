@@ -10,6 +10,7 @@ import {
 import {
   CarriedRekeyStageConflictErrorCodeSchema,
   CarriedRekeyStageConflictErrorResponseSchema,
+  CarriedRekeyStageFailureResponseSchema,
   CarriedRekeyStageNotFoundErrorResponseSchema,
   CarriedRekeyStageStatusResponseSchema,
 } from "../response";
@@ -107,7 +108,7 @@ describeSchema(
 
 describeSchema(
   CarriedRekeyStageConflictErrorResponseSchema,
-  "409 conflict returned when a carried-rekey stage is expired, incomplete, stale, target-mismatched, or exceeds the per-organization active stage limit.",
+  "Coded 409 conflict returned when a carried-rekey stage is expired, incomplete, stale, target-mismatched, or exceeds the per-user (4) or per-organization (8) active stage limit.",
   {
     code: "Machine-readable stage conflict code.",
     error: "Human-readable conflict detail.",
@@ -116,4 +117,9 @@ describeSchema(
     staleContainerIds:
       "Parent-first stale container ids (including cascading staged descendants) when `code` is `carried_rekey_stage_stale`.",
   },
+);
+
+describeSchema(
+  CarriedRekeyStageFailureResponseSchema,
+  "409 conflict returned by carried-rekey stage routes: either a coded stage conflict or an uncoded conflict (such as an organization being purged or an invalid target projection state).",
 );

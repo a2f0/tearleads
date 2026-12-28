@@ -6,7 +6,7 @@ import {
   UploadCarriedRekeyStageChunkRequestSchema,
 } from "../request";
 import {
-  CarriedRekeyStageConflictErrorResponseSchema,
+  CarriedRekeyStageFailureResponseSchema,
   CarriedRekeyStageNotFoundErrorResponseSchema,
   CarriedRekeyStageStatusResponseSchema,
   isCarriedRekeyStageStatusResponse,
@@ -32,7 +32,7 @@ const carriedRekeyStageFailures = operationFailures(
   [400, 401, 402, 403, 404, 409, 500],
   {
     404: CarriedRekeyStageNotFoundErrorResponseSchema,
-    409: CarriedRekeyStageConflictErrorResponseSchema,
+    409: CarriedRekeyStageFailureResponseSchema,
   },
 );
 
@@ -40,7 +40,7 @@ export const createCarriedRekeyStageOperation = defineJsonOperation({
   auth: "session",
   body: CreateCarriedRekeyStageRequestSchema,
   ...operationFailures([400, 401, 402, 403, 404, 409, 500], {
-    409: CarriedRekeyStageConflictErrorResponseSchema,
+    409: CarriedRekeyStageFailureResponseSchema,
   }),
   id: "containers.carriedRekeyStages.create",
   summary: "Create a carried descendant rekey stage",

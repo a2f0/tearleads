@@ -981,7 +981,18 @@
           "error"
         ],
         "additionalProperties": {},
-        "description": "409 conflict returned when a carried-rekey stage is expired, incomplete, stale, target-mismatched, or exceeds the per-organization active stage limit."
+        "description": "Coded 409 conflict returned when a carried-rekey stage is expired, incomplete, stale, target-mismatched, or exceeds the per-user (4) or per-organization (8) active stage limit."
+      },
+      "CarriedRekeyStageFailureResponse": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/CarriedRekeyStageConflictErrorResponse"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorResponse"
+          }
+        ],
+        "description": "409 conflict returned by carried-rekey stage routes: either a coded stage conflict or an uncoded conflict (such as an organization being purged or an invalid target projection state)."
       },
       "CarriedRekeyStageNotFoundErrorResponse": {
         "type": "object",
@@ -21176,7 +21187,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CarriedRekeyStageConflictErrorResponse"
+                  "$ref": "#/components/schemas/CarriedRekeyStageFailureResponse"
                 }
               }
             },
@@ -21387,7 +21398,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CarriedRekeyStageConflictErrorResponse"
+                  "$ref": "#/components/schemas/CarriedRekeyStageFailureResponse"
                 }
               }
             },
@@ -21505,7 +21516,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CarriedRekeyStageConflictErrorResponse"
+                  "$ref": "#/components/schemas/CarriedRekeyStageFailureResponse"
                 }
               }
             },

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { arraySchema, loosePlainObject, uuidV4StringSchema } from "../schema";
 import { MAX_STAGED_CARRIED_REKEYS } from "../util";
+import { ErrorResponseSchema } from "./error";
 
 export const CarriedRekeyStageTargetKindSchema = z.literal([
   "container_rotation",
@@ -83,6 +84,15 @@ export const CarriedRekeyStageConflictErrorResponseSchema = loosePlainObject({
 
 export type CarriedRekeyStageConflictErrorResponse = z.infer<
   typeof CarriedRekeyStageConflictErrorResponseSchema
+>;
+
+export const CarriedRekeyStageFailureResponseSchema = z.union([
+  CarriedRekeyStageConflictErrorResponseSchema,
+  ErrorResponseSchema,
+]);
+
+export type CarriedRekeyStageFailureResponse = z.infer<
+  typeof CarriedRekeyStageFailureResponseSchema
 >;
 
 export function isCarriedRekeyStageStatusResponse(
