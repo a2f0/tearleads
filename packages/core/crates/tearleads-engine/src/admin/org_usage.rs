@@ -20,7 +20,8 @@ pub use super::org_device_usage::{
 use super::org_read_model::is_presentation_access_denied;
 pub use super::pending_blobs::{
     PendingBlobDeletion, PendingBlobDeletionStatus, PendingBlobDeletionsPage,
-    PendingBlobDeletionsQuery, list_organization_pending_blob_deletions,
+    PendingBlobDeletionsQuery, list_accessible_organization_pending_blob_deletions,
+    list_organization_pending_blob_deletions,
 };
 use super::wire::{req_array, req_non_empty_str, req_obj, req_str, req_u64};
 use crate::sync::{SyncError, validate_path_segment};

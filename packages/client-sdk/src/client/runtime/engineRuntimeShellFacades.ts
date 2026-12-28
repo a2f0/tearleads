@@ -130,6 +130,7 @@ export function createRetiredOrganizationsFacade(): Organizations {
     deleteGroup: m("deleteGroup"),
     discardUnreadablePolicyMutation: m("discardUnreadablePolicyMutation"),
     listLocalOrganizations: RESOLVE_EMPTY_ARRAY,
+    listAccessiblePendingBlobDeletions: m("listAccessiblePendingBlobDeletions"),
     listPendingBlobDeletions: m("listPendingBlobDeletions"),
     loadAppliedReadModelCursor: RESOLVE_NULL,
     loadDataUsage: m("loadDataUsage"),

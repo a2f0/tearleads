@@ -12,6 +12,7 @@ import { WindowMenuProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { createRef, type ReactElement } from "react";
 import { createStubBackgroundAudioPlayer } from "../../../../../test/helpers/backgroundAudioPlayerStub";
+import { RoutedBlobBrowser } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 import { createHostConfigForTest } from "../../../../../test/helpers/testHostConfig";
 import { NoteEditorFields } from "../../../../document-types/note/NoteEditorFields";
 import { FileDocument } from "../../../../document-types/shared/FileDocument";
@@ -21,7 +22,6 @@ import { AppHostConfigProvider } from "../../../../providers/host/AppHostConfigP
 import { LogProvider } from "../../../../providers/logging/LogProvider";
 import * as Sdk from "../../../../providers/sdk/TearleadsProvider";
 import { DocumentContext } from "../../../../stores/documents/DocumentsProvider";
-import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
 
 /*
  * A file previews alike wherever it is opened: in the Blob Browser, as a file
@@ -111,7 +111,7 @@ function openedFile(mimeType: string, byteLength: number): OpenedFile {
 
 function blobBrowser({ blob, blobStore }: OpenedFile): ReactElement {
   return (
-    <ExplorerBlobBrowserPanel
+    <RoutedBlobBrowser
       blobStore={blobStore}
       loadBlobInfo={async () => ({ rows: [blob], totalCount: 1 })}
       nodes={[]}

@@ -5,11 +5,11 @@ import type {
 import { containers } from "@tearleads/api-shared/schema";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { uuidValue } from "../utils/postgresSql";
 import {
   containerHasDiscoveryAccess,
   discoveryGrantSubjects,
-} from "../services/containers/containerDiscoveryAccess";
-import { uuidValue } from "../utils/postgresSql";
+} from "../workflows/containers/containerDiscoveryAccess";
 import {
   type AuthorizeContainerAccess,
   MAX_PATH_CONTAINERS_PER_AUTHORIZATION,

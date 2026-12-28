@@ -311,6 +311,33 @@ fn decode_flush_personal_org_rotation(
     )))
 }
 
+fn decode_pending_blob_deletions(
+    op: RemoteOrgWorkflowOperation,
+    req: &RemoteOrgWorkflowRequest,
+    organization_id: String,
+) -> Result<OrgWorkflowSpec, EngineProtoError> {
+    let query = PendingBlobDeletionsQuery {
+        cursor: opt_string(req.cursor.as_deref(), "cursor")?,
+        limit: req.limit,
+    };
+    Ok(
+        if matches!(
+            op,
+            RemoteOrgWorkflowOperation::ListAccessiblePendingBlobDeletions
+        ) {
+            OrgWorkflowSpec::ListAccessiblePendingBlobDeletions {
+                organization_id,
+                query,
+            }
+        } else {
+            OrgWorkflowSpec::ListPendingBlobDeletions {
+                organization_id,
+                query,
+            }
+        },
+    )
+}
+
 /// Decodes a typed `RemoteOrgWorkflowRequest`.
 pub(crate) fn decode_remote_org_workflow_request(
     req: &RemoteOrgWorkflowRequest,
@@ -342,14 +369,9 @@ pub(crate) fn decode_remote_org_workflow_request(
             organization_id: org_id()?,
             requester_user_id: requester_id()?,
         },
-        RemoteOrgWorkflowOperation::ListPendingBlobDeletions => {
-            OrgWorkflowSpec::ListPendingBlobDeletions {
-                organization_id: org_id()?,
-                query: PendingBlobDeletionsQuery {
-                    cursor: opt_string(req.cursor.as_deref(), "cursor")?,
-                    limit: req.limit,
-                },
-            }
+        RemoteOrgWorkflowOperation::ListPendingBlobDeletions
+        | RemoteOrgWorkflowOperation::ListAccessiblePendingBlobDeletions => {
+            decode_pending_blob_deletions(op, req, org_id()?)?
         }
         RemoteOrgWorkflowOperation::PolicyJournalRecover => {
             OrgWorkflowSpec::PolicyJournalRecover(Box::new(PolicyJournalRecoverSpec {

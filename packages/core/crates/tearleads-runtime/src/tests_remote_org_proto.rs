@@ -58,6 +58,27 @@ pub(crate) fn sample_signer() -> RemotePrincipalSigner {
 }
 
 #[test]
+fn org_decoder_preserves_accessible_pending_blob_deletions() {
+    let OrgWorkflowSpec::ListAccessiblePendingBlobDeletions {
+        organization_id,
+        query,
+    } = decode_spec(&org_req(
+        RemoteOrgWorkflowOperation::ListAccessiblePendingBlobDeletions,
+        |r| {
+            r.organization_id = Some("org-1".to_owned());
+            r.cursor = Some("m1-cursor".to_owned());
+            r.limit = Some(15);
+        },
+    ))
+    else {
+        panic!("expected ListAccessiblePendingBlobDeletions");
+    };
+    assert_eq!(organization_id, "org-1");
+    assert_eq!(query.cursor.as_deref(), Some("m1-cursor"));
+    assert_eq!(query.limit, Some(15));
+}
+
+#[test]
 fn org_decoder_preserves_sync_usage_deletions_journal_and_membership_fields() {
     assert!(matches!(
         decode_remote_org_workflow_request(

@@ -11,6 +11,10 @@ import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
 import { EngineLobby } from "./engineLobby";
 import { EngineLostError, isEngineLostError } from "./engineLostError";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
+import {
+  bulkRustCommandTimeoutMs,
+  isBulkRustCommand,
+} from "./rustCommandTimeout";
 
 export function defaultRustChannelName(
   openOptions: CoLocatedEngineOpenOptions,
@@ -178,12 +182,18 @@ export class CoLocatedRustCrossTabChannel {
   forward(
     command: CoLocatedRustEngineCommand,
   ): Promise<CoLocatedRustEngineResultPayload> {
-    return this.askLeader(`command "${command.method}"`, (requestId) => ({
-      command,
-      requestId,
-      senderId: this.tabId,
-      type: "command",
-    }));
+    return this.askLeader(
+      `command "${command.method}"`,
+      (requestId) => ({
+        command,
+        requestId,
+        senderId: this.tabId,
+        type: "command",
+      }),
+      isBulkRustCommand(command)
+        ? bulkRustCommandTimeoutMs(this.commandTimeoutMs)
+        : this.commandTimeoutMs,
+    );
   }
 
   forwardDeleteDatabase(
@@ -203,6 +213,7 @@ export class CoLocatedRustCrossTabChannel {
   private askLeader(
     what: string,
     message: (requestId: string) => CoLocatedRustCrossTabMessage,
+    timeoutMs = this.commandTimeoutMs,
   ): Promise<CoLocatedRustEngineResultPayload> {
     this.ensureOpen();
     const requestId = `${this.tabId}:${this.nextForwardId}`;
@@ -212,10 +223,10 @@ export class CoLocatedRustCrossTabChannel {
         this.forwarded.delete(requestId);
         reject(
           new EngineLostError(
-            `Forwarded Rust engine ${what} timed out after ${this.commandTimeoutMs}ms.`,
+            `Forwarded Rust engine ${what} timed out after ${timeoutMs}ms.`,
           ),
         );
-      }, this.commandTimeoutMs);
+      }, timeoutMs);
       this.forwarded.set(requestId, { reject, resolve, timeoutId });
       this.post(message(requestId));
     });

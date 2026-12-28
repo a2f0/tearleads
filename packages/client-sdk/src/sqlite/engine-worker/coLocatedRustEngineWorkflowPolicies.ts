@@ -92,6 +92,7 @@ export const ENGINE_WORKFLOW_POLICIES: {
     flushPersonalOrgRotation: "exclusive",
     importVerifiedUser: "concurrent",
     leaveOrganization: "exclusive",
+    listAccessiblePendingBlobDeletions: "concurrent",
     listPendingBlobDeletions: "concurrent",
     listUserOrganizations: "concurrent",
     loadPolicyHistoryPage: "concurrent",

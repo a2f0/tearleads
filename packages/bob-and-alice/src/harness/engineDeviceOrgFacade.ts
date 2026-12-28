@@ -11,6 +11,7 @@ import {
   createEngineStripeCheckout,
   createEngineStripeCheckoutSession,
   ensureAuthenticatedEngineSyncSession,
+  listEngineAccessiblePendingBlobDeletions,
   listEngineLocalOrganizations,
   listEngineOrgSyncPauses,
   listEnginePendingBlobDeletions,
@@ -199,6 +200,14 @@ export function createEngineOrganizationsFacade(
     },
     listPendingBlobDeletions(organizationId, query) {
       return listEnginePendingBlobDeletions(
+        engine,
+        organizationId,
+        query,
+        sessionCtx,
+      );
+    },
+    listAccessiblePendingBlobDeletions(organizationId, query) {
+      return listEngineAccessiblePendingBlobDeletions(
         engine,
         organizationId,
         query,

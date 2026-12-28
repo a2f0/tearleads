@@ -12,10 +12,13 @@
     clippy::match_wildcard_for_single_variants
 )]
 
-use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy as Policy;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::shared_org_rotation::ROTATION_OPERATION;
 use tearleads_engine::auth::device_management::DeviceFieldUpdate;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
 
 use crate::commands_container_delete_purge::ContainerDeletePurgeSpec;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
@@ -27,28 +30,28 @@ use crate::commands_remote_org_groups_parse::RequestedGroupChange;
 use crate::commands_remote_root::{RootAdminOp, RootAdminSpec};
 use crate::remote_tape::RemoteTapeSpec;
 
-const LOCAL: WorkflowExecutionPolicy = WorkflowExecutionPolicy::LocalOnly;
-const PREEMPT: WorkflowExecutionPolicy = WorkflowExecutionPolicy::PreemptAll;
+const LOCAL: Policy = Policy::LocalOnly;
+const PREEMPT: Policy = Policy::PreemptAll;
 /// Reads and reports, keeping nothing.
-const READ: WorkflowExecutionPolicy = WorkflowExecutionPolicy::ForegroundConcurrent {
+const READ: Policy = Policy::ForegroundConcurrent {
     requires_session: true,
     stores_rows: false,
 };
 /// Reads and keeps the verified answer in local rows.
-const READ_AND_STORE: WorkflowExecutionPolicy = WorkflowExecutionPolicy::ForegroundConcurrent {
+const READ_AND_STORE: Policy = Policy::ForegroundConcurrent {
     requires_session: true,
     stores_rows: true,
 };
 /// Works before sign-in and touches no synced state.
-const SIGNED_OUT_READ: WorkflowExecutionPolicy = WorkflowExecutionPolicy::ForegroundConcurrent {
+const SIGNED_OUT_READ: Policy = Policy::ForegroundConcurrent {
     requires_session: false,
     stores_rows: false,
 };
-const EXCLUSIVE: WorkflowExecutionPolicy = WorkflowExecutionPolicy::ForegroundExclusive {
+const EXCLUSIVE: Policy = Policy::ForegroundExclusive {
     requires_session: true,
 };
 /// Signs in, so it needs no session and runs alone.
-const SIGN_IN: WorkflowExecutionPolicy = WorkflowExecutionPolicy::ForegroundExclusive {
+const SIGN_IN: Policy = Policy::ForegroundExclusive {
     requires_session: false,
 };
 
@@ -75,7 +78,7 @@ macro_rules! remote_operations {
                 }
             }
 
-            pub(crate) const fn policy(self) -> WorkflowExecutionPolicy {
+            pub(crate) const fn policy(self) -> Policy {
                 match self {
                     $(Self::$variant => $policy,)+
                 }
@@ -128,6 +131,7 @@ remote_operations! {
         SyncReadModel = "syncReadModel" => READ_AND_STORE,
         SyncDataUsage = "syncDataUsage" => READ_AND_STORE,
         ListPendingBlobDeletions = "listPendingBlobDeletions" => READ,
+        ListAccessiblePendingBlobDeletions = "listAccessiblePendingBlobDeletions" => READ,
         PolicyJournalRecover = "policyJournalRecover" => EXCLUSIVE,
         CreateOrganization = "createOrganization" => EXCLUSIVE,
         ProvisionOrganization = "provisionOrganization" => EXCLUSIVE,
@@ -154,9 +158,8 @@ remote_operations! {
         Share = "share" => EXCLUSIVE,
         Revoke = "revoke" => EXCLUSIVE,
         VerifyDocumentHistory = "verifyDocumentHistory" => READ_AND_STORE,
-        // Who signed the folder, and the groups that it names, stay checked.
+        // Verified folder, document, and recovery operations.
         ReadFolderAccess = "readFolderAccess" => READ_AND_STORE,
-        // Verified document access, keys, and active attachment bindings stay checked.
         ReadDocumentAccess = "readDocumentAccess" => READ_AND_STORE,
         // Queues files for upload as it goes, which attachment sync may be doing.
         RecoverDetachedAttachments = "recoverDetachedAttachments" => EXCLUSIVE,
@@ -232,6 +235,9 @@ impl OrgWorkflowSpec {
         match self {
             Self::SyncDataUsage { .. } => OrgOperation::SyncDataUsage,
             Self::ListPendingBlobDeletions { .. } => OrgOperation::ListPendingBlobDeletions,
+            Self::ListAccessiblePendingBlobDeletions { .. } => {
+                OrgOperation::ListAccessiblePendingBlobDeletions
+            }
             Self::PolicyJournalRecover(_) => OrgOperation::PolicyJournalRecover,
             Self::FinalizeOrganizationReplacement { .. } => OrgOperation::CreateOrganization,
             #[cfg(feature = "billing")]
@@ -314,13 +320,13 @@ impl RootAdminSpec {
 
 /// Policy of a `/root/*` operation. Anyone but the root identity is refused
 /// before a request is built, so that refusal waits for nothing.
-const fn root_policy(is_root: bool, policy: WorkflowExecutionPolicy) -> WorkflowExecutionPolicy {
+const fn root_policy(is_root: bool, policy: Policy) -> Policy {
     if is_root { policy } else { LOCAL }
 }
 
 impl RemoteTapeSpec {
     /// How this workflow may run.
-    pub(crate) const fn execution_policy(&self) -> WorkflowExecutionPolicy {
+    pub(crate) const fn execution_policy(&self) -> Policy {
         match self {
             Self::ContainerMutation(spec) => spec.operation().policy(),
             Self::ContainerDeletePurge(spec) => spec.operation().policy(),
@@ -337,10 +343,7 @@ impl RemoteTapeSpec {
 
 #[cfg(feature = "billing")]
 mod billing {
-    use super::{
-        EXCLUSIVE, OrgBillingOp, READ, RootBillingAdminOp, RootBillingAdminSpec,
-        WorkflowExecutionPolicy,
-    };
+    use super::{EXCLUSIVE, OrgBillingOp, Policy, READ, RootBillingAdminOp, RootBillingAdminSpec};
 
     remote_operations! {
         BillingOperation("remoteBillingWorkflow") {
@@ -403,14 +406,14 @@ mod billing {
 pub(crate) use billing::{BillingOperation, RootBillingOperation};
 
 /// Records a keying refusal of a remote workflow as a security incident.
-pub(crate) fn record_workflow_keying_incident<S: tearleads_client::ports::StoragePort + ?Sized>(
+pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
-    spec: &crate::remote_tape::RemoteTapeSpec,
-    err: &tearleads_engine::sync::SyncError,
+    spec: &RemoteTapeSpec,
+    err: &SyncError,
     now_iso: &str,
 ) {
-    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+    record_keying_security_incident(
         storage,
         Some(api_origin),
         incident_operation(spec.operation_name()),

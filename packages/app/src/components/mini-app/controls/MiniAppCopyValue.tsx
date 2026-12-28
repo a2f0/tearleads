@@ -37,9 +37,9 @@ export function MiniAppCopyValue({
     >
       <span className="mini-app-copy-value-text">{display}</span>
       {copied ? (
-        <CheckIcon aria-hidden size={14} />
+        <CheckIcon aria-hidden size={18} />
       ) : (
-        <ClipboardIcon aria-hidden size={14} />
+        <ClipboardIcon aria-hidden size={18} />
       )}
     </button>
   );

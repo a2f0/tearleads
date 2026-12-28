@@ -1,3 +1,4 @@
+import type { CalendarItemRow } from "@tearleads/client-sdk";
 import {
   useRegisteredWindowSidebar,
   useWindowSidebar,
@@ -6,7 +7,6 @@ import { useCallback, useMemo } from "react";
 import {
   MiniAppPanel,
   MiniAppRoot,
-  MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
@@ -16,6 +16,7 @@ import {
   useOpenSearchFocusRequest,
 } from "../shared/search/useOpenSearchFocus";
 import { CalendarOverlays } from "./CalendarOverlays";
+import { CalendarStatusBanner } from "./CalendarStatusBanner";
 import {
   type CalendarDateContextMenuHandler,
   useCalendarContextMenu,
@@ -26,57 +27,31 @@ import {
   useCalendarController,
 } from "./hooks/useCalendarController";
 import { useCalendarKeyDownHandler } from "./hooks/useCalendarKeyDownHandler";
-import { isCalendarModalOpenEvent } from "./model/calendarModalMachine";
+import { CalendarItemPanel } from "./item/CalendarItemPanel";
+import {
+  canEditCalendarItem,
+  isCalendarModalOpenEvent,
+} from "./model/calendarModalMachine";
 import type { CalendarRenderedOccurrence } from "./model/calendarViewModel";
 import { CalendarSearchResultsView } from "./search/CalendarSearchResultsView";
 import type { ResolvedCalendarSearchMatch } from "./search/calendarSearchViewModel";
 import { CalendarSidebar } from "./sidebar/CalendarSidebar";
 import { CalendarToolbar } from "./toolbar/CalendarToolbar";
 import { CalendarActiveView } from "./views/CalendarActiveView";
+import { CalendarVisitedOccurrenceProvider } from "./views/CalendarEntryButton";
 import "./Calendar.css";
 
-function CalendarStatusBanner({
-  controller,
-}: {
-  readonly controller: CalendarController;
-}) {
-  const { backfillState, queryState, search } = controller;
-  if (queryState.status === "error") {
-    return (
-      <MiniAppStatus as="span" tone="error">
-        {queryState.message}
-      </MiniAppStatus>
-    );
-  }
-  if (backfillState.status === "error") {
-    return (
-      <MiniAppStatus as="span" tone="error">
-        {backfillState.message}
-      </MiniAppStatus>
-    );
-  }
-  if (backfillState.status === "indexing") {
-    return (
-      <MiniAppStatus as="span">
-        Indexing calendar dates ({backfillState.indexedCount} of{" "}
-        {backfillState.totalCount})…
-      </MiniAppStatus>
-    );
-  }
-  const unhydratedCount = Math.max(
-    queryState.unhydratedDocumentCount,
-    search.searchState.unhydratedDocumentCount,
+/** A date chosen beside an open item shows the calendar at that date. */
+function useSidebarDateSelection(controller: CalendarController) {
+  const { leaveItem, openItem, selectDate } = controller;
+  const itemOpen = openItem.status !== "closed";
+  return useCallback(
+    (dateIso: string) => {
+      selectDate(dateIso);
+      if (itemOpen) leaveItem();
+    },
+    [itemOpen, leaveItem, selectDate],
   );
-  if (unhydratedCount > 0) {
-    return (
-      <MiniAppStatus as="span">
-        {unhydratedCount}{" "}
-        {unhydratedCount === 1 ? "document is" : "documents are"} still
-        downloading; some dates may appear once synced.
-      </MiniAppStatus>
-    );
-  }
-  return null;
 }
 
 function useCalendarSidebarSync(params: {
@@ -102,7 +77,6 @@ function useCalendarSidebarSync(params: {
     hiddenCalendarSet,
     myCalendars,
     preferences,
-    selectDate,
     setWeekStartsOn,
     sharedCalendars,
     todayIso,
@@ -116,6 +90,7 @@ function useCalendarSidebarSync(params: {
       dispatchModal({ source, type: "open-edit-calendar" }),
     [dispatchModal],
   );
+  const handleSelectDate = useSidebarDateSelection(controller);
   const sidebarNode = useMemo(
     () => (
       <CalendarSidebar
@@ -128,7 +103,7 @@ function useCalendarSidebarSync(params: {
         onDateContextMenu={onDateContextMenu}
         onEditCalendar={handleEditCalendar}
         onImportIcs={onImportIcs}
-        onSelectDate={selectDate}
+        onSelectDate={handleSelectDate}
         onSetWeekStartsOn={setWeekStartsOn}
         onToggleCalendar={toggleCalendarVisibility}
         onToggleOverlay={toggleOverlay}
@@ -143,13 +118,13 @@ function useCalendarSidebarSync(params: {
       canCreateCalendar,
       canImportIcs,
       handleEditCalendar,
+      handleSelectDate,
       hiddenCalendarSet,
       myCalendars,
       onCreateCalendar,
       onDateContextMenu,
       onImportIcs,
       overlays,
-      selectDate,
       setWeekStartsOn,
       sharedCalendars,
       todayIso,
@@ -174,6 +149,7 @@ function useCalendarModalActions(params: {
   readonly hasWritableCalendar: boolean;
   readonly selectDate: CalendarController["selectDate"];
   readonly sourcesByLocalId: CalendarController["sourcesByLocalId"];
+  readonly viewItem: CalendarController["viewItem"];
 }) {
   const {
     anchorDate,
@@ -183,6 +159,7 @@ function useCalendarModalActions(params: {
     hasWritableCalendar,
     selectDate,
     sourcesByLocalId,
+    viewItem,
   } = params;
   const dispatchCalendarModal = useCallback<
     CalendarController["dispatchModal"]
@@ -211,32 +188,36 @@ function useCalendarModalActions(params: {
   const openImportIcs = useCallback(() => {
     dispatchCalendarModal({ type: "open-import-ics" });
   }, [dispatchCalendarModal]);
-  const openEntry = useCallback(
-    (entry: CalendarRenderedOccurrence) => {
-      const { item, occurrenceDate } = entry.occurrence;
+  const openItem = useCallback(
+    (item: CalendarItemRow, occurrenceDate: string) => {
       const source = sourcesByLocalId.get(item.localId) ?? null;
-      dispatchCalendarModal({
-        item,
-        occurrenceDate,
-        source,
-        type: "open-item",
-      });
+      if (canEditCalendarItem(item, source)) {
+        dispatchCalendarModal({
+          item,
+          occurrenceDate,
+          source,
+          type: "open-edit-event",
+        });
+      } else {
+        closeContextMenu();
+        viewItem(item, occurrenceDate);
+      }
     },
-    [dispatchCalendarModal, sourcesByLocalId],
+    [closeContextMenu, dispatchCalendarModal, sourcesByLocalId, viewItem],
+  );
+  const openEntry = useCallback(
+    ({ occurrence }: CalendarRenderedOccurrence) =>
+      openItem(occurrence.item, occurrence.occurrenceDate),
+    [openItem],
   );
   const openSearchMatch = useCallback(
     (match: ResolvedCalendarSearchMatch) => {
       const { occurrence, row } = match;
       clearSearch();
       selectDate(occurrence.occurrenceDate);
-      dispatchCalendarModal({
-        item: row,
-        occurrenceDate: occurrence.occurrenceDate,
-        source: sourcesByLocalId.get(row.localId) ?? null,
-        type: "open-item",
-      });
+      openItem(row, occurrence.occurrenceDate);
     },
-    [clearSearch, dispatchCalendarModal, selectDate, sourcesByLocalId],
+    [clearSearch, openItem, selectDate],
   );
 
   return {
@@ -246,6 +227,7 @@ function useCalendarModalActions(params: {
     openCreateEventAt,
     openEntry,
     openImportIcs,
+    openItem,
     openSearchMatch,
   };
 }
@@ -326,6 +308,22 @@ function CalendarMainPanel(params: {
   );
 }
 
+/** The calendar, or in its place the item open from it. */
+function CalendarPane({
+  onEditItem,
+  ...params
+}: Parameters<typeof CalendarMainPanel>[0] &
+  Pick<Parameters<typeof CalendarItemPanel>[0], "onEditItem">) {
+  const { controller } = params;
+  return controller.openItem.status === "closed" ? (
+    <CalendarVisitedOccurrenceProvider value={controller.visitedKey}>
+      <CalendarMainPanel {...params} />
+    </CalendarVisitedOccurrenceProvider>
+  ) : (
+    <CalendarItemPanel controller={controller} onEditItem={onEditItem} />
+  );
+}
+
 function CalendarContent({
   openSearchFocus,
 }: {
@@ -355,6 +353,7 @@ function CalendarContent({
     hasWritableCalendar,
     selectDate,
     sourcesByLocalId: controller.sourcesByLocalId,
+    viewItem: controller.viewItem,
   });
 
   useCalendarChromeActions({
@@ -375,6 +374,7 @@ function CalendarContent({
     goToday,
     hasWritableCalendar,
     isSearchActive: search.isSearchActive,
+    itemOpen: controller.openItem.status !== "closed",
     modalStatus: modal.status,
     setView,
   });
@@ -390,7 +390,7 @@ function CalendarContent({
 
   return (
     <MiniAppRoot className="calendar-app" onKeyDown={handleKeyDown}>
-      <CalendarMainPanel
+      <CalendarPane
         canCreateCalendar={canCreateCalendar}
         controller={controller}
         hasWritableCalendar={hasWritableCalendar}
@@ -398,6 +398,7 @@ function CalendarContent({
         onCreateEvent={modalActions.openCreateEvent}
         onCreateEventAt={modalActions.openCreateEventAt}
         onDateContextMenu={handleDateContextMenu}
+        onEditItem={modalActions.openItem}
         onOpenEntry={modalActions.openEntry}
         onOpenSearchMatch={modalActions.openSearchMatch}
       />

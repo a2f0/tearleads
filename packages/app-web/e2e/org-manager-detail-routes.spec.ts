@@ -1,7 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { expectBesideSidebar } from "./routedSidebar";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
-import { openSignedInWindowedDesktop } from "./windowedDesktop";
+import { appWindow, openSignedInWindowedDesktop } from "./windowedDesktop";
 
 /*
  * What Org Manager has open is on its route: a user of the roster, and the tab
@@ -35,16 +36,10 @@ test("a user opens beside the sections on a tablet, and reopens from a link to a
   await page.setViewportSize({ width: 1180, height: 820 });
   await page.goto("/app/org-manager/directory");
   await openOwner(page);
-
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  const sections = await page.locator(".routed-pane-sidebar").boundingBox();
-  const tabs = await page
-    .getByRole("tablist", { name: "Roster detail sections" })
-    .boundingBox();
-  if (!sections || !tabs) {
-    throw new Error("Expected the sections beside the user.");
-  }
-  expect(tabs.x).toBeGreaterThanOrEqual(sections.x + sections.width);
+  await expectBesideSidebar(
+    page,
+    page.getByRole("tablist", { name: "Roster detail sections" }),
+  );
 
   await tab(page, "Groups").click();
   await expect(page).toHaveURL(USER_GROUPS_PATH);
@@ -126,10 +121,7 @@ test("in a window, Back leads from a user to the roster and stays there", async 
   await page.setViewportSize({ width: 1440, height: 900 });
   await openSignedInWindowedDesktop(page);
   await page.goto("/app/org-manager/directory");
-  const orgManager = page
-    .locator(".pane:not(.pane-hidden)")
-    .first()
-    .getByRole("region", { exact: true, name: "Org Manager" });
+  const orgManager = appWindow(page, "Org Manager");
   const back = orgManager.getByRole("button", { exact: true, name: "Back" });
 
   await rosterRow(orgManager).first().click({ timeout: 60_000 });

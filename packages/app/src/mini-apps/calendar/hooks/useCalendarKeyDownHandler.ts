@@ -21,6 +21,7 @@ export function useCalendarKeyDownHandler(params: {
   readonly goToday: CalendarController["goToday"];
   readonly hasWritableCalendar: boolean;
   readonly isSearchActive: boolean;
+  readonly itemOpen: boolean;
   readonly modalStatus: CalendarController["modal"]["status"];
   readonly setView: CalendarController["setView"];
 }) {
@@ -33,6 +34,7 @@ export function useCalendarKeyDownHandler(params: {
     goToday,
     hasWritableCalendar,
     isSearchActive,
+    itemOpen,
     modalStatus,
     setView,
   } = params;
@@ -40,6 +42,7 @@ export function useCalendarKeyDownHandler(params: {
     (event: ReactKeyboardEvent<HTMLElement>) => {
       if (
         modalStatus !== "closed" ||
+        itemOpen ||
         contextMenuOpen ||
         event.defaultPrevented ||
         event.metaKey ||
@@ -95,6 +98,7 @@ export function useCalendarKeyDownHandler(params: {
       goToday,
       hasWritableCalendar,
       isSearchActive,
+      itemOpen,
       modalStatus,
       setView,
     ],

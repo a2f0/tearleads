@@ -103,6 +103,7 @@ function renderUsageView(input: {
       isOrgAdmin={false}
       organizationId={organizationId}
       pending={false}
+      userId="user-a"
     />
   );
   const result = render(view(input.organizationId ?? "org-a"), {

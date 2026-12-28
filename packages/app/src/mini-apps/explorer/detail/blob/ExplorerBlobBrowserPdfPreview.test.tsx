@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { BlobBytes, BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { cleanup, render, waitFor } from "@testing-library/react";
-import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
+import { RoutedBlobBrowser } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 
 afterEach(cleanup);
 
@@ -32,7 +32,7 @@ function createBlobStore(bytes: BlobBytes | null): BlobStore {
 
 function renderPdfDetail(blobStore: BlobStore) {
   return render(
-    <ExplorerBlobBrowserPanel
+    <RoutedBlobBrowser
       blobStore={blobStore}
       loadBlobInfo={async () => ({ rows: [PDF_BLOB], totalCount: 1 })}
       nodes={[]}

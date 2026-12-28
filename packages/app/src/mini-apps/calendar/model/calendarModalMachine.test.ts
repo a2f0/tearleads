@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import {
+  canEditCalendarItem,
+  findReadOnlyEditedEvent,
   INITIAL_CALENDAR_MODAL_STATE,
   isCalendarModalOpenEvent,
   transitionCalendarModal,
@@ -61,7 +63,7 @@ describe("calendarModalMachine", () => {
       item: EVENT_ITEM,
       occurrenceDate: "2026-06-10",
       source: WRITABLE_SOURCE,
-      type: "open-item",
+      type: "open-edit-event",
     });
     expect(editing).toEqual({
       item: EVENT_ITEM,
@@ -77,21 +79,61 @@ describe("calendarModalMachine", () => {
       ]),
       type: "sources-changed",
     });
-    expect(downgraded.status).toBe("viewing-item");
+    expect(downgraded).toEqual({ status: "closed" });
 
     const closed = transitionCalendarModal(editing, {
       sourcesByLocalId: new Map(),
       type: "sources-changed",
     });
     expect(closed).toEqual({ status: "closed" });
+  });
 
-    const vaultView = transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
-      item: { ...EVENT_ITEM, category: "expiration", rowId: null },
+  test("only a writable calendar's own events are edited", () => {
+    const vaultItem: CalendarItemRow = {
+      ...EVENT_ITEM,
+      category: "expiration",
+      rowId: null,
+    };
+    expect(canEditCalendarItem(EVENT_ITEM, WRITABLE_SOURCE)).toBe(true);
+    expect(canEditCalendarItem(EVENT_ITEM, READONLY_SOURCE)).toBe(false);
+    expect(canEditCalendarItem(EVENT_ITEM, null)).toBe(false);
+    expect(canEditCalendarItem(vaultItem, WRITABLE_SOURCE)).toBe(false);
+    expect(
+      transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
+        item: vaultItem,
+        occurrenceDate: "2026-06-10",
+        source: WRITABLE_SOURCE,
+        type: "open-edit-event",
+      }),
+    ).toBe(INITIAL_CALENDAR_MODAL_STATE);
+  });
+
+  test("finds the edited event whose calendar became read-only", () => {
+    const editing = transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
+      item: EVENT_ITEM,
       occurrenceDate: "2026-06-10",
-      source: null,
-      type: "open-item",
+      source: WRITABLE_SOURCE,
+      type: "open-edit-event",
     });
-    expect(vaultView.status).toBe("viewing-item");
+    const readOnly = new Map([
+      ["cal-1", { ...WRITABLE_SOURCE, canWrite: false }],
+    ]);
+    expect(findReadOnlyEditedEvent(editing, readOnly)).toBe(
+      editing as ReturnType<typeof findReadOnlyEditedEvent>,
+    );
+    expect(findReadOnlyEditedEvent(editing, new Map())).toBeNull();
+    expect(
+      findReadOnlyEditedEvent(editing, new Map([["cal-1", WRITABLE_SOURCE]])),
+    ).toBeNull();
+    // A save on its way settles first.
+    const saving = transitionCalendarModal(editing, {
+      opId: 1,
+      type: "begin-save",
+    });
+    expect(findReadOnlyEditedEvent(saving, readOnly)).toBeNull();
+    expect(
+      findReadOnlyEditedEvent(INITIAL_CALENDAR_MODAL_STATE, readOnly),
+    ).toBeNull();
   });
 
   test("reconciles editing-calendar and creating-event on sources-changed", () => {
@@ -172,7 +214,7 @@ describe("calendarModalMachine", () => {
       item: EVENT_ITEM,
       occurrenceDate: "2026-06-10",
       source: WRITABLE_SOURCE,
-      type: "open-item",
+      type: "open-edit-event",
     });
     state = transitionCalendarModal(state, { opId: 1, type: "begin-save" });
     expect(state.status === "editing-event" && state.phase).toEqual({
@@ -289,7 +331,7 @@ describe("calendarModalMachine", () => {
         item: EVENT_ITEM,
         occurrenceDate: "2026-06-10",
         source: WRITABLE_SOURCE,
-        type: "open-item",
+        type: "open-edit-event",
       }),
     ).toBe(true);
     expect(isCalendarModalOpenEvent({ type: "close" })).toBe(false);

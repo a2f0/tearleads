@@ -11,7 +11,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
+import { RoutedBlobBrowser } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 
 afterEach(cleanup);
 
@@ -99,7 +99,7 @@ function renderBlobBrowser(input: {
 
   return render(
     <WindowMenuProvider>
-      <ExplorerBlobBrowserPanel
+      <RoutedBlobBrowser
         blobStore={input.blobStore ?? createBlobStore()}
         loadBlobInfo={async () => ({ rows, totalCount: rows.length })}
         nodes={[]}

@@ -34,9 +34,9 @@ async function downloadBlobBytes(input: {
 export function useBlobBrowserContextMenu(params: {
   blobStore: BlobStore;
   query: string;
-  selectedBlob: BlobInfo | null;
+  openBlob: BlobInfo | null;
 }) {
-  const { blobStore, query, selectedBlob } = params;
+  const { blobStore, openBlob, query } = params;
   const fileSaver = useFileSaver();
   const [downloadMessage, setDownloadMessage] = useState<string | null>(null);
   // Monotonic id of the most recently started download. A slower earlier read
@@ -50,16 +50,17 @@ export function useBlobBrowserContextMenu(params: {
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<BlobInfo>({ onOpen: clearDownloadMessage });
 
-  const selectedBlobKey = selectedBlob?.key ?? null;
+  const openBlobKey = openBlob?.key ?? null;
 
-  // A stale download message must not linger once the user moves on, so clear
-  // it when the search query or the selected blob changes. Bumping the request
-  // id also invalidates any in-flight download so its late result cannot
-  // re-show a message after the user has navigated away.
+  // A row's menu and a stale download message must not linger once the user
+  // moves on, so clear both when the search query or the open blob changes.
+  // Bumping the request id also invalidates any in-flight download so its late
+  // result cannot re-show a message after the user has navigated away.
   useEffect(() => {
+    closeContextMenu();
     clearDownloadMessage();
     downloadRequestRef.current += 1;
-  }, [query, selectedBlobKey, clearDownloadMessage]);
+  }, [query, openBlobKey, clearDownloadMessage, closeContextMenu]);
 
   const downloadBlob = useCallback(
     (blob: BlobInfo) => {

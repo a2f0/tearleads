@@ -30,12 +30,6 @@ import { useDeviceDataUsage } from "./useDeviceDataUsage";
 const USAGE_TABS: ReadonlyArray<MiniAppTabDescriptor<OrgManagerUsageTab>> = [
   { id: "synced", label: DATA_USAGE_LABELS.usageSyncedTab },
   { id: "device", label: DATA_USAGE_LABELS.usageDeviceTab },
-];
-
-const ADMIN_USAGE_TABS: ReadonlyArray<
-  MiniAppTabDescriptor<OrgManagerUsageTab>
-> = [
-  ...USAGE_TABS,
   { id: "pending-deletion", label: DATA_USAGE_LABELS.usagePendingDeletionTab },
 ];
 
@@ -138,38 +132,50 @@ export function OrgManagerUsageView({
   pending,
   selectTab,
   tab,
+  userId,
 }: {
   canSync: boolean | null;
   dataUsage: OrganizationDataUsage | null;
-  isOrgAdmin: boolean;
+  isOrgAdmin: boolean | null;
   organizationId: string;
   pending: boolean;
   selectTab: SelectOrgManagerTab;
   tab: OrgManagerUsageTab;
+  userId: string | null;
 }) {
   const idPrefix = useId();
-  const visibleTab = tab === "pending-deletion" && !isOrgAdmin ? "synced" : tab;
+  const scopeKey = `${userId ?? "none"}:${organizationId}:${isOrgAdmin ? "admin" : "accessible"}`;
 
   return (
     <div>
       <MiniAppTabList
-        activeTab={visibleTab}
+        activeTab={tab}
         idPrefix={idPrefix}
         label={DATA_USAGE_LABELS.usageTabsLabel}
         onSelect={selectTab}
-        tabs={isOrgAdmin ? ADMIN_USAGE_TABS : USAGE_TABS}
+        tabs={USAGE_TABS}
       />
       <MiniAppTabPanel
-        activeTab={visibleTab}
+        activeTab={tab}
         className="org-manager-detail-tab-panel"
         idPrefix={idPrefix}
       >
-        {visibleTab === "pending-deletion" ? (
-          <OrganizationPendingBlobDeletion
-            key={organizationId}
-            organizationId={organizationId}
-          />
-        ) : visibleTab === "synced" ? (
+        {tab === "pending-deletion" ? (
+          isOrgAdmin === null ? (
+            <MiniAppSection>
+              <MiniAppSectionHeading>
+                <h2>Pending deletion</h2>
+              </MiniAppSectionHeading>
+              <MiniAppStatePanel busy title="Loading pending deletions..." />
+            </MiniAppSection>
+          ) : (
+            <OrganizationPendingBlobDeletion
+              key={scopeKey}
+              isOrgAdmin={isOrgAdmin}
+              organizationId={organizationId}
+            />
+          )
+        ) : tab === "synced" ? (
           <DataUsageView
             canSync={canSync}
             dataUsage={dataUsage}

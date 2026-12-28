@@ -37,15 +37,7 @@ import { BlobInfoGrid } from "./BlobInfoGrid";
 import { BlobInfoTable } from "./BlobInfoTable";
 import type { RenderBlobSyncCell } from "./blobInfoCells";
 import { BLOB_LIST_LABELS, getBlobListPickSubtitle } from "./blobListLabels";
-import {
-  type BlobBrowserRoute,
-  type BlobInfoListState,
-  useBlobBrowserData,
-} from "./blobListState";
-
-// A fresh pick opens on the full, unfiltered list; the deep-link fields only
-// matter for the Explorer's browse route.
-const EMPTY_PICK_ROUTE: BlobBrowserRoute = { blobId: null, storageKey: null };
+import { type BlobInfoListState, useBlobList } from "./blobListState";
 
 const BLOB_LIST_ITEM_VIEW_SWITCH_LABELS: MiniAppItemViewSwitchLabels = {
   grid: BLOB_LIST_LABELS.itemViewSwitchToGrid,
@@ -273,10 +265,7 @@ export function BlobPickSurface(params: {
     (blob: BlobInfo) => isDocumentAttachmentBlobAccepted(slotAccept, blob),
     [slotAccept],
   );
-  const data = useBlobBrowserData({
-    loadBlobInfo: params.loadBlobInfo,
-    route: EMPTY_PICK_ROUTE,
-  });
+  const data = useBlobList({ loadBlobInfo: params.loadBlobInfo });
 
   return (
     <>
