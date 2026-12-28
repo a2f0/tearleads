@@ -95,6 +95,13 @@ function postPushEvent(
   }
 }
 
+function hasLocalSeedingOptInParam(rawParams: string): boolean {
+  return (
+    rawParams.length > 0 &&
+    new URLSearchParams(rawParams).get("allowLocalSeeding") === "1"
+  );
+}
+
 function hasLocalSeedingOptInFlag(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -104,13 +111,15 @@ function hasLocalSeedingOptInFlag(rawUrl: string): boolean {
     const rawHash = parsed.hash.startsWith("#")
       ? parsed.hash.slice(1)
       : parsed.hash;
-    return (
-      rawHash.length > 0 &&
-      new URLSearchParams(rawHash).get("allowLocalSeeding") === "1"
-    );
+    return hasLocalSeedingOptInParam(rawHash);
   } catch {
     return false;
   }
+}
+
+function readWorkerName(): string | null {
+  const name = Reflect.get(globalThis, "name");
+  return typeof name === "string" && name.length > 0 ? name : null;
 }
 
 function readWorkerLocationHref(): string | null {
@@ -125,6 +134,10 @@ function readWorkerLocationHref(): string | null {
 }
 
 function resolveWorkerStartupLocalSeedingOptIn(): boolean {
+  const workerName = readWorkerName();
+  if (workerName !== null && hasLocalSeedingOptInParam(workerName)) {
+    return true;
+  }
   const locationHref = readWorkerLocationHref();
   if (locationHref !== null && hasLocalSeedingOptInFlag(locationHref)) {
     return true;
