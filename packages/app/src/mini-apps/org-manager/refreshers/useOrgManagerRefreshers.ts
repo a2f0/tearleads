@@ -99,9 +99,10 @@ interface OrgManagerRefreshersParams {
   appData: ReturnType<typeof useTearleadsRuntime>;
   beginRequest: BeginRequest;
   canLoadAuthenticatedOrgData: boolean;
+  clearRosterProfileEditRequest: () => void;
+  closeOrganizationDetails: () => void;
   dataUsageRef: { current: OrganizationDataUsage | null };
   orgManagerActions: ReturnType<typeof useOrgManagerActions>;
-  resetSelectedRosterUser: () => void;
   scopeKey?: string | undefined;
   selectGroup: (groupId: string | null) => void;
   selectedGroupIdRef: { current: string | null };
@@ -147,9 +148,10 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     appData,
     beginRequest,
     canLoadAuthenticatedOrgData,
+    clearRosterProfileEditRequest,
+    closeOrganizationDetails,
     dataUsageRef,
     orgManagerActions,
-    resetSelectedRosterUser,
     scopeKey,
     selectGroup,
     selectedGroupIdRef,
@@ -209,10 +211,11 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     setMembers(null);
     setGroupPolicyHistory(null);
     setReadModelCursor(null);
+    setUserDetail(null);
     sendDialogEvent({ type: "reset" });
-    resetSelectedRosterUser();
+    clearRosterProfileEditRequest();
   }, [
-    resetSelectedRosterUser,
+    clearRosterProfileEditRequest,
     sendDialogEvent,
     setDirectory,
     setGroupPolicyHistory,
@@ -220,6 +223,7 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     setMemberGroupId,
     setMembers,
     setReadModelCursor,
+    setUserDetail,
   ]);
 
   const { isAuthenticated, organizationId } = appData.auth;
@@ -310,12 +314,13 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
         load: orgManagerActions.loadLocalDirectoryAndGroups,
         onPurged: () => {
           resetDirectoryState();
-          selectGroup(null);
+          closeOrganizationDetails();
           setError(ORG_MANAGER_LABELS.failedLoadDirectoryGroups);
         },
       });
     },
     [
+      closeOrganizationDetails,
       isAuthenticated,
       organizationId,
       orgManagerActions,

@@ -55,6 +55,8 @@ function createRefresherHarness(input: {
     },
     beginRequest: createOrgManagerRequestGuard(),
     canLoadAuthenticatedOrgData: true,
+    clearRosterProfileEditRequest: noop,
+    closeOrganizationDetails: noop,
     dataUsageRef: { current: null },
     orgManagerActions: {
       loadDirectoryAndGroups: input.loadDirectoryAndGroups,
@@ -67,7 +69,6 @@ function createRefresherHarness(input: {
       },
       loadLocalDirectoryAndGroups: input.loadLocalDirectoryAndGroups,
     },
-    resetSelectedRosterUser: noop,
     selectGroup: noop,
     selectedGroupIdRef,
     selectedGroupStateHashRef: { current: null },

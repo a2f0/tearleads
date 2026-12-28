@@ -26,7 +26,7 @@ const IMPORT_USER_TOOLBAR_ICON = <UserPlusIcon aria-hidden size={18} />;
  * {@link useMiniAppDetailBackAction}, which surfaces the same registration in the
  * windowed toolbar and the compact routed app bar. The caller passes the way back
  * from the open detail, or null where the host's own history goes back (see
- * resolveOrgManagerDetailBack).
+ * chromeOwnsRouteBackedDetailBack).
  *
  * These mirror the same-named File-menu items registered in {@link OrgManager};
  * the menu items stay global, the toolbar buttons are route-scoped.

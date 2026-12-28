@@ -14,14 +14,17 @@ import {
 import type { ContextType } from "react";
 import { mockClipboardWrites } from "../../../../test/helpers/identityLinkResolverTestKit";
 import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
-import { withPolicyHistoryRoute } from "../../../../test/helpers/org-manager/policyHistoryRoute";
+import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { installProfileEditorRuntime } from "../../../../test/helpers/org-manager/profileEditorHarness";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { OrgManagerContext } from "../../../stores/org-manager/OrgManagerProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { OrganizationView } from "./OrganizationView";
 
-const RoutedOrganizationView = withPolicyHistoryRoute(OrganizationView);
+const RoutedOrganizationView = withOrgManagerRoute(OrganizationView, {
+  tab: "profile",
+  view: "organization",
+});
 
 let closeSdkHost = () => {};
 beforeEach(() => {
