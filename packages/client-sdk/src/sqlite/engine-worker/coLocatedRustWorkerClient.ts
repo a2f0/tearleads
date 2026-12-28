@@ -28,14 +28,12 @@ import {
   type CoLocatedEngineOpenOptions,
   stripBlobKeyFromOpenOptions,
 } from "./protocol";
+import { bulkRustCommandTimeoutMs } from "./rustCommandTimeout";
 
 export type {
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustCommandTypes";
-
-import { bulkRustCommandTimeoutMs } from "./rustCommandTimeout";
-
 export type { CoLocatedRustDedicatedWorker } from "./coLocatedRustWorkerProtocol";
 
 export type CoLocatedRustWorkerClientStatus =

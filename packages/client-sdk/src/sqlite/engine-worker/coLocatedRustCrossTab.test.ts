@@ -32,22 +32,26 @@ test("a leader that never answers gets longer for a seed than for a read", async
     }),
     HANDLERS,
   );
-  await expect(
-    channel.forward({ containerId: "ctr-1", method: "listDocuments" }),
-  ).rejects.toThrow(
-    'Forwarded Rust engine command "listDocuments" timed out after 10ms.',
-  );
-  await expect(
-    channel.forward({
-      method: "seedVerifyLocal",
-      params: {
-        assets: {},
-        rootId: "root-1",
-        signingPrivateKeyBase64: "",
-        writerUserId: "user-1",
-      },
-    }),
-  ).rejects.toThrow(
-    'Forwarded Rust engine command "seedVerifyLocal" timed out after 40ms.',
-  );
+  try {
+    await expect(
+      channel.forward({ containerId: "ctr-1", method: "listDocuments" }),
+    ).rejects.toThrow(
+      'Forwarded Rust engine command "listDocuments" timed out after 10ms.',
+    );
+    await expect(
+      channel.forward({
+        method: "seedVerifyLocal",
+        params: {
+          assets: {},
+          rootId: "root-1",
+          signingPrivateKeyBase64: "",
+          writerUserId: "user-1",
+        },
+      }),
+    ).rejects.toThrow(
+      'Forwarded Rust engine command "seedVerifyLocal" timed out after 40ms.',
+    );
+  } finally {
+    channel.close();
+  }
 });
