@@ -249,12 +249,27 @@ test.each([
       await view.findByRole("button", { name: "Linked Note" }),
     );
     await waitFor(() => expect(document.querySelector(".menu")).toBeTruthy());
-    // The blob opened from the list is at hand, so it shows without a new read.
     await follow({ blobId: "blob-1", storageKey: null });
-    expect(view.getByRole("button", { name: "Linked Note" })).toBeTruthy();
+    expect(
+      await view.findByRole("button", { name: "Linked Note" }),
+    ).toBeTruthy();
     expect(document.querySelector(".menu")).toBeNull();
   },
 );
+
+test("Forward reads a blob again after the list was sorted", async () => {
+  const { follow, open, setRows, view } = renderBlobBrowser({
+    rows: [FRONT, BACK],
+    route: LIST,
+  });
+  await open("blob-1");
+  await follow(LIST);
+  fireEvent.click(await view.findByRole("button", { name: "MIME" }));
+  // The list's page may no longer hold the blob, so nothing keeps it current.
+  await setRows([BACK]);
+  await follow({ blobId: "blob-1", storageKey: null });
+  expect(view.queryByText("Blob Metadata")).toBeNull();
+});
 
 test("Forward reads a blob again that another search left out", async () => {
   const { follow, open, setRows, view } = renderBlobBrowser({

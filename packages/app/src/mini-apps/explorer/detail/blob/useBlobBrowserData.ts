@@ -1,5 +1,5 @@
 import type { BlobInfo } from "@tearleads/client-sdk";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ExplorerBlobInfoLoader } from "../../../../stores/explorer/blobInfo";
 import { useBlobList } from "../../../shared/blob-pick/blob-list/blobListState";
 import type { OpenExplorerBlobRoute } from "../../routes";
@@ -67,9 +67,18 @@ export function useBlobBrowserData(params: {
   setRoute: OpenExplorerBlobRoute;
 }) {
   const { route, setRoute } = params;
-  // The blob last opened from the list. It is at hand before its row is, and
-  // stays so when the list's page no longer holds it.
+  // The blob opened from the list. It is at hand before its row is, and stays
+  // so when the list's page no longer holds it.
   const [visitedBlob, setVisitedBlob] = useState<BlobInfo | null>(null);
+  const { blobId, storageKey } = route;
+  // Once left it is read again, for the list may no longer keep it current.
+  useEffect(
+    () =>
+      isBlobListRoute({ blobId, storageKey })
+        ? undefined
+        : () => setVisitedBlob(null),
+    [blobId, storageKey],
+  );
   const openedBlob =
     visitedBlob && matchesRoute(visitedBlob, route) ? visitedBlob : null;
   // A linked blob may be on any page of the list, so the list searches for it,
@@ -98,8 +107,6 @@ export function useBlobBrowserData(params: {
     handleQueryChange: useCallback(
       (query: string) => {
         handleQueryChange(query);
-        // The list may no longer hold it, and so cannot keep it up to date.
-        setVisitedBlob(null);
         // Another search gives up on the link that this one was for.
         if (!isBlobListRoute(route)) {
           setRoute(BLOB_LIST_ROUTE, { replace: true });
