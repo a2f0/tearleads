@@ -23,6 +23,8 @@ billing = ["tearleads-client/billing", "tearleads-engine/billing", "tearleads-pr
 # `--features dev-services` explicitly so those 13 tests keep running;
 # `buildEngineWasm.sh` builds a second engine file with it.
 dev-services = []
+# Non-wasm32 test/fuzzing hooks for `tearleads-fuzz` (disabled in production builds).
+test-support = []
 
 [dependencies]
 loro.workspace = true

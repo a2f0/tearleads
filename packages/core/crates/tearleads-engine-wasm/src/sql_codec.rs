@@ -22,7 +22,7 @@ use crate::host_frame::{
 
 /// One synchronous blob host operation.
 #[derive(Debug, Clone, Copy)]
-pub enum BlobRequest<'a> {
+pub(crate) enum BlobRequest<'a> {
     /// Reads the bytes stored under the key.
     Read,
     /// Stores these bytes under the key.
@@ -33,13 +33,10 @@ pub enum BlobRequest<'a> {
 
 /// Appends a frame body to `out` with `fill`, wiping what was written if it
 /// fails so a rejected request never leaves bindings or plaintext behind.
-///
-/// # Errors
-/// Returns the static frame reason reported by `fill` after zeroizing `out`.
-pub fn fill_frame(
+pub(crate) fn fill_frame(
     out: &mut Vec<u8>,
-    fill: impl FnOnce(&mut Vec<u8>) -> Result<(), &'static str>,
-) -> Result<(), &'static str> {
+    fill: impl FnOnce(&mut Vec<u8>) -> Result<(), FrameError>,
+) -> Result<(), FrameError> {
     out.push(HOST_FRAME_VERSION);
     let filled = fill(out);
     if filled.is_err() {
@@ -75,10 +72,7 @@ fn sql_request_frame(query: &SqlQuery) -> Result<Vec<u8>, FrameError> {
 }
 
 /// Encodes a [`SqlQuery`] as one `host_sql_exec` request frame.
-///
-/// # Errors
-/// Returns [`PortError::InvalidInput`] if any binding is non-finite or exceeds frame limits.
-pub fn encode_sql_request(query: &SqlQuery) -> Result<Vec<u8>, PortError> {
+pub(crate) fn encode_sql_request(query: &SqlQuery) -> Result<Vec<u8>, PortError> {
     sql_request_frame(query).map_err(|reason| PortError::InvalidInput(reason.to_owned()))
 }
 
@@ -146,10 +140,7 @@ fn sql_response_frame(bytes: &[u8]) -> Result<Result<SqlQueryResult, PortError>,
 
 /// Decodes one `host_sql_exec` response frame into [`SqlQueryResult`] or the
 /// [`PortError`] the host reported.
-///
-/// # Errors
-/// Returns [`PortError::Io`] on malformed frames or the host-reported [`PortError`].
-pub fn decode_sql_response(bytes: &[u8]) -> Result<SqlQueryResult, PortError> {
+pub(crate) fn decode_sql_response(bytes: &[u8]) -> Result<SqlQueryResult, PortError> {
     sql_response_frame(bytes)
         .map_err(|reason| PortError::Io(format!("malformed host SQL response frame: {reason}")))?
 }
@@ -174,10 +165,10 @@ fn blob_request_frame(request: BlobRequest<'_>, key: &str) -> Result<Vec<u8>, Fr
 }
 
 /// Encodes one `host_blob_op` request frame for `key`.
-///
-/// # Errors
-/// Returns [`BlobError::Io`] if key or payload lengths exceed `u32` framing limits.
-pub fn encode_blob_request(request: BlobRequest<'_>, key: &str) -> Result<Vec<u8>, BlobError> {
+pub(crate) fn encode_blob_request(
+    request: BlobRequest<'_>,
+    key: &str,
+) -> Result<Vec<u8>, BlobError> {
     blob_request_frame(request, key)
         .map_err(|reason| BlobError::Io(format!("failed to encode blob request: {reason}")))
 }
@@ -209,10 +200,7 @@ fn malformed_blob_response(reason: FrameError) -> BlobError {
 
 /// Decodes the response to a [`BlobRequest::Read`]: the stored bytes, or
 /// `None` when the key is absent.
-///
-/// # Errors
-/// Returns [`BlobError::Io`] on malformed frames or host-reported blob errors.
-pub fn decode_blob_read_response(bytes: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
+pub(crate) fn decode_blob_read_response(bytes: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
     match blob_response_frame(bytes).map_err(malformed_blob_response)? {
         BlobReply::Data(data) => Ok(Some(data.to_vec())),
         BlobReply::NotFound => Ok(None),
@@ -222,10 +210,7 @@ pub fn decode_blob_read_response(bytes: &[u8]) -> Result<Option<Vec<u8>>, BlobEr
 }
 
 /// Decodes the response to a [`BlobRequest::Write`] or [`BlobRequest::Delete`].
-///
-/// # Errors
-/// Returns [`BlobError::Io`] on malformed frames or host-reported blob errors.
-pub fn decode_blob_ack_response(bytes: &[u8]) -> Result<(), BlobError> {
+pub(crate) fn decode_blob_ack_response(bytes: &[u8]) -> Result<(), BlobError> {
     match blob_response_frame(bytes).map_err(malformed_blob_response)? {
         BlobReply::Done => Ok(()),
         BlobReply::Failed(message) => Err(BlobError::Io(message.to_owned())),

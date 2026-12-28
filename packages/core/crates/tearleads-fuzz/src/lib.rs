@@ -67,6 +67,8 @@ mod schema;
 #[cfg(test)]
 mod seeds;
 #[cfg(test)]
+mod seeds_registry;
+#[cfg(test)]
 mod sql_codec;
 #[cfg(test)]
 mod storage_session;

@@ -7,13 +7,11 @@
 //! buffer zeroization.
 
 use tearleads_client::ports::{PortError, SqlQuery, SqlValue};
-use tearleads_engine_wasm::sql_codec::{
-    BlobRequest, decode_blob_ack_response, decode_blob_read_response, decode_sql_response,
-    encode_blob_request, encode_sql_request, fill_frame,
-};
-use tearleads_engine_wasm::sql_codec_host::{
-    HostBlobReply, HostBlobRequest, decode_blob_request, decode_sql_request, encode_blob_response,
-    encode_sql_error_response, encode_sql_ok_response,
+use tearleads_engine_wasm::fuzz_codec::{
+    FuzzBlobRequest, FuzzHostBlobReply, FuzzHostBlobRequest, decode_blob_ack_response,
+    decode_blob_read_response, decode_blob_request, decode_sql_request, decode_sql_response,
+    encode_blob_request, encode_blob_response, encode_sql_error_response, encode_sql_ok_response,
+    encode_sql_request, fill_frame,
 };
 
 fn assert_trailing_byte_rejected<T, E>(bytes: &[u8], decode: fn(&[u8]) -> Result<T, E>) {
@@ -24,6 +22,17 @@ fn assert_trailing_byte_rejected<T, E>(bytes: &[u8], decode: fn(&[u8]) -> Result
         decode(&extended).is_err(),
         "frame decoder must reject trailing bytes after a valid frame"
     );
+}
+
+fn sql_values_bit_equal(left: &SqlValue, right: &SqlValue) -> bool {
+    match (left, right) {
+        (SqlValue::Null, SqlValue::Null) => true,
+        (SqlValue::Integer(a), SqlValue::Integer(b)) => a == b,
+        (SqlValue::Real(a), SqlValue::Real(b)) => a.to_bits() == b.to_bits(),
+        (SqlValue::Text(a), SqlValue::Text(b)) => a == b,
+        (SqlValue::Blob(a), SqlValue::Blob(b)) => a == b,
+        _ => false,
+    }
 }
 
 pub(crate) fn check_host_sql_and_blob_frame_decoders(bytes: &[u8]) {
@@ -68,7 +77,7 @@ fn build_sql_value(tag: u8, int_val: i64, real_bits: u64, text: &str, blob: &[u8
         }
         3 => SqlValue::Text(text.to_owned()),
         4 => SqlValue::Blob(blob.to_vec()),
-        _ => SqlValue::Real(match tag % 3 {
+        _ => SqlValue::Real(match (tag / 6) % 3 {
             0 => f64::NAN,
             1 => f64::INFINITY,
             _ => f64::NEG_INFINITY,
@@ -79,16 +88,16 @@ fn build_sql_value(tag: u8, int_val: i64, real_bits: u64, text: &str, blob: &[u8
 fn check_blob_roundtrip_and_zeroization(blob_key: &str, blob_data: &[u8]) {
     for (req, expected) in [
         (
-            BlobRequest::Read,
-            HostBlobRequest::Read(blob_key.to_owned()),
+            FuzzBlobRequest::Read,
+            FuzzHostBlobRequest::Read(blob_key.to_owned()),
         ),
         (
-            BlobRequest::Write(blob_data),
-            HostBlobRequest::Write(blob_key.to_owned(), blob_data.to_vec()),
+            FuzzBlobRequest::Write(blob_data),
+            FuzzHostBlobRequest::Write(blob_key.to_owned(), blob_data.to_vec()),
         ),
         (
-            BlobRequest::Delete,
-            HostBlobRequest::Delete(blob_key.to_owned()),
+            FuzzBlobRequest::Delete,
+            FuzzHostBlobRequest::Delete(blob_key.to_owned()),
         ),
     ] {
         let frame = encode_blob_request(req, blob_key).unwrap();
@@ -101,22 +110,22 @@ fn check_blob_roundtrip_and_zeroization(blob_key: &str, blob_data: &[u8]) {
         assert_trailing_byte_rejected(&frame, decode_blob_request);
     }
 
-    let data_frame = encode_blob_response(&HostBlobReply::Data(blob_data.to_vec()));
+    let data_frame = encode_blob_response(&FuzzHostBlobReply::Data(blob_data.to_vec()));
     assert_eq!(
         decode_blob_read_response(&data_frame).unwrap(),
         Some(blob_data.to_vec())
     );
     assert!(decode_blob_ack_response(&data_frame).is_err());
 
-    let nf_frame = encode_blob_response(&HostBlobReply::NotFound);
+    let nf_frame = encode_blob_response(&FuzzHostBlobReply::NotFound);
     assert_eq!(decode_blob_read_response(&nf_frame).unwrap(), None);
     assert!(decode_blob_ack_response(&nf_frame).is_err());
 
-    let ok_frame = encode_blob_response(&HostBlobReply::Done);
+    let ok_frame = encode_blob_response(&FuzzHostBlobReply::Done);
     assert!(decode_blob_ack_response(&ok_frame).is_ok());
     assert!(decode_blob_read_response(&ok_frame).is_err());
 
-    let fail_frame = encode_blob_response(&HostBlobReply::Failed(blob_key.to_owned()));
+    let fail_frame = encode_blob_response(&FuzzHostBlobReply::Failed(blob_key.to_owned()));
     assert!(decode_blob_read_response(&fail_frame).is_err());
     assert!(decode_blob_ack_response(&fail_frame).is_err());
 
@@ -181,12 +190,24 @@ fn fuzz_host_sql_and_blob_request_roundtrip_and_zeroization() {
                     let rows = if cols.is_empty() {
                         Vec::new()
                     } else {
-                        vec![bindings]
+                        vec![bindings.clone()]
                     };
                     let ok_frame = encode_sql_ok_response(&cols, &rows, *rows_affected).unwrap();
                     let decoded = decode_sql_response(&ok_frame).unwrap();
                     assert_eq!(decoded.rows_affected, *rows_affected);
                     assert_eq!(decoded.rows.len(), rows.len());
+                    if let Some(decoded_row) = decoded.rows.first() {
+                        for (col, expected_val) in cols.iter().zip(&bindings) {
+                            let actual = decoded_row
+                                .columns
+                                .get(col)
+                                .expect("decoded row must contain every encoded column");
+                            assert!(
+                                sql_values_bit_equal(actual, expected_val),
+                                "decoded cell for {col} diverged from encoded binding"
+                            );
+                        }
+                    }
                     assert_trailing_byte_rejected(&ok_frame, decode_sql_response);
                 }
 

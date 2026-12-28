@@ -99,6 +99,9 @@ mod commands_verified_read;
 mod db_characteristics;
 mod document_placements;
 mod enrollment_retry;
+/// Non-`wasm32` fuzzing and property-test facade over `sql_codec` / `sql_codec_host`.
+#[cfg(all(not(target_arch = "wasm32"), feature = "test-support"))]
+pub mod fuzz_codec;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
 mod host_frame;
@@ -148,11 +151,9 @@ mod session_renewal;
 /// Per-instance session state (installed blob key + persistent sync runtime).
 pub mod session_state;
 mod slice_dirty;
-/// Binary frame codec for synchronous `host_sql_exec` and `host_blob_op` imports.
-pub mod sql_codec;
-/// Host-side inverse binary frame codec (non-`wasm32` hosts only, for tests and fuzzing).
-#[cfg(not(target_arch = "wasm32"))]
-pub mod sql_codec_host;
+mod sql_codec;
+#[cfg(any(test, all(not(target_arch = "wasm32"), feature = "test-support")))]
+mod sql_codec_host;
 mod step_http_port;
 mod sync_background;
 mod sync_cancelled_workflows;

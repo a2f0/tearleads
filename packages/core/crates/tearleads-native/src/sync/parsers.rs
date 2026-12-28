@@ -133,12 +133,12 @@ pub fn extract_and_strip_sync_status(
 /// Detects organizations refused with HTTP 402 directly or inside a batched
 /// `/documents/pulls/query` response body.
 #[must_use]
-pub fn organizations_refused_for_payment(status: u16, url: &str, body: &[u8]) -> Vec<String> {
-    let method = if status == 200 {
-        HttpMethod::Post
-    } else {
-        HttpMethod::Get
-    };
+pub fn organizations_refused_for_payment(
+    method: HttpMethod,
+    status: u16,
+    url: &str,
+    body: &[u8],
+) -> Vec<String> {
     payment_refusals_inner(method, url, status, body)
 }
 
