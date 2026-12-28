@@ -47,12 +47,14 @@ export async function writeCacheFileStream(
   const path = `${prefix}${sanitizeCacheFileName(request.fileName)}`;
   let uri = "";
   let created = false;
+  let attemptedWrite = false;
   try {
     for await (const chunk of request.chunks) {
       if (chunk.byteLength === 0) {
         continue;
       }
       if (!created) {
+        attemptedWrite = true;
         const written = await Filesystem.writeFile({
           data: bytesToBase64(chunk),
           directory: Directory.Cache,
@@ -70,6 +72,7 @@ export async function writeCacheFileStream(
       }
     }
     if (!created) {
+      attemptedWrite = true;
       const written = await Filesystem.writeFile({
         data: "",
         directory: Directory.Cache,
@@ -81,7 +84,7 @@ export async function writeCacheFileStream(
     }
     return { path, uri };
   } catch (error) {
-    if (created) {
+    if (attemptedWrite) {
       await deleteCacheFile(path).catch(() => undefined);
     }
     throw error;

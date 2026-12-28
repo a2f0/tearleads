@@ -124,3 +124,27 @@ test("createElectrobunFileSaver.saveFileStream aborts the server stream when the
     },
   ]);
 });
+
+test("createElectrobunFileSaver.saveFileStream skips opening a server stream when producer fails before first chunk", async () => {
+  const { bridge, jsonCalls, noContentCalls } = makeStubBridge();
+  const saver = createElectrobunFileSaver(bridge);
+  const failingBeforeFirstChunk: AsyncIterable<Uint8Array<ArrayBuffer>> = {
+    [Symbol.asyncIterator]() {
+      return {
+        async next() {
+          throw new Error("staging failed before first chunk");
+        },
+      };
+    },
+  };
+
+  await expect(
+    saver.saveFileStream?.({
+      chunks: failingBeforeFirstChunk,
+      fileName: "never-started.tbu",
+    }),
+  ).rejects.toThrow("staging failed before first chunk");
+
+  expect(jsonCalls).toEqual([]);
+  expect(noContentCalls).toEqual([]);
+});

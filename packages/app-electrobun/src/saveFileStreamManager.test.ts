@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
@@ -198,4 +205,77 @@ test("rejects unauthenticated requests and malformed stream IDs through the nati
     }),
   );
   expect(badStreamId?.status).toBe(400);
+});
+
+test("reclaims orphaned crash-leftover .part files, enforces concurrent begin cap, and commits without overwrite when link is unsupported", async () => {
+  // 1) Orphaned `.tearleads-download-<32hex>.part` older than idleTtlMs is swept on begin, while unrelated files stay untouched.
+  const stalePart = join(
+    downloadsDir,
+    `.tearleads-download-${"b".repeat(32)}.part`,
+  );
+  const unrelatedFile = join(downloadsDir, "keep-me.txt");
+  await writeFile(stalePart, new Uint8Array([1, 2, 3]));
+  await writeFile(unrelatedFile, new Uint8Array([4, 5]));
+  const past = new Date(Date.now() - 60_000);
+  await utimes(stalePart, past, past);
+
+  // 2) Concurrent `begin()` calls cannot overshoot `maxActiveSessions`.
+  const exdevLink = async () => {
+    const err = Object.assign(new Error("cross-device link not permitted"), {
+      code: "EXDEV",
+    });
+    throw err;
+  };
+  const manager = new SaveFileStreamManager({
+    downloadsDir,
+    idleTtlMs: 1_000,
+    linkFile: exdevLink,
+    maxActiveSessions: 2,
+  });
+
+  const results = await Promise.allSettled([
+    manager.begin("r1.tbu"),
+    manager.begin("r2.tbu"),
+    manager.begin("r3.tbu"),
+  ]);
+  const fulfilled = results.filter((entry) => entry.status === "fulfilled");
+  const rejected = results.filter((entry) => entry.status === "rejected");
+  expect(fulfilled).toHaveLength(2);
+  expect(rejected).toHaveLength(1);
+
+  // Stale orphan was removed, unrelated file survived.
+  const remaining = await readdir(downloadsDir);
+  expect(remaining).toContain("keep-me.txt");
+  expect(remaining).not.toContain(`.tearleads-download-${"b".repeat(32)}.part`);
+
+  // 3) Unsupported-link fallback reserves target exclusively and deconflicts without overwriting.
+  const existingTarget = join(downloadsDir, "r1.tbu");
+  await writeFile(existingTarget, new Uint8Array([9, 9]));
+  const firstId = fulfilled[0]?.value.streamId ?? "";
+  await manager.appendChunk(firstId, new Uint8Array([7, 8]));
+  const finished = await manager.finish(firstId);
+  expect(finished.path).toBe(join(downloadsDir, "r1 (1).tbu"));
+  expect([...(await readFile(existingTarget))]).toEqual([9, 9]);
+  expect([...(await readFile(finished.path))]).toEqual([7, 8]);
+  await manager.close();
+});
+
+test("invalidates and cleans up a stream session after an appendChunk write failure so finish returns 404", async () => {
+  const manager = new SaveFileStreamManager({ downloadsDir });
+  const { streamId } = await manager.begin("corrupt.tbu");
+  // Force handle closure underneath to trigger an EBADF write failure.
+  const sessionsMap = Reflect.get(manager, "sessions") as Map<
+    string,
+    { handle: { close(): Promise<void> } }
+  >;
+  await sessionsMap.get(streamId)?.handle.close();
+
+  await expect(
+    manager.appendChunk(streamId, new Uint8Array([1, 2, 3])),
+  ).rejects.toThrow();
+
+  await expect(manager.finish(streamId)).rejects.toThrow(
+    "Unknown or closed file-save stream.",
+  );
+  expect(await readdir(downloadsDir)).toEqual([]);
 });

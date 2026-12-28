@@ -56,33 +56,48 @@ export function createElectrobunFileSaver(
     async saveFileStream(
       request: SaveFileStreamRequest,
     ): Promise<SaveFileStreamOutcome> {
-      const started = await nativeBridgeClient.postJson(
-        ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS.begin,
-        { fileName: request.fileName },
-      );
-      const streamId = parseStreamId(started);
+      // Open the server stream lazily on the first yielded chunk (or once at
+      // EOF for empty streams) so slow pre-stream backup staging never sits
+      // against the main-process idle TTL or creates a `.part` file on failure.
+      let streamId: string | null = null;
+      const ensureStreamStarted = async (): Promise<string> => {
+        if (streamId !== null) {
+          return streamId;
+        }
+        const started = await nativeBridgeClient.postJson(
+          ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS.begin,
+          { fileName: request.fileName },
+        );
+        streamId = parseStreamId(started);
+        return streamId;
+      };
+
       try {
         for await (const chunk of request.chunks) {
           if (chunk.byteLength === 0) {
             continue;
           }
+          const activeStreamId = await ensureStreamStarted();
           await nativeBridgeClient.postBinary(
             ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS.chunk,
             chunk,
-            { [ELECTROBUN_NATIVE_SAVE_FILE_STREAM_ID_HEADER]: streamId },
+            { [ELECTROBUN_NATIVE_SAVE_FILE_STREAM_ID_HEADER]: activeStreamId },
           );
         }
+        const activeStreamId = await ensureStreamStarted();
         await nativeBridgeClient.postJson(
           ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS.finish,
-          { streamId },
+          { streamId: activeStreamId },
         );
         return "saved";
       } catch (error) {
-        await nativeBridgeClient
-          .postJsonNoContent(ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS.abort, {
-            streamId,
-          })
-          .catch(() => undefined);
+        if (streamId !== null) {
+          await nativeBridgeClient
+            .postJsonNoContent(ELECTROBUN_NATIVE_SAVE_FILE_STREAM_PATHS.abort, {
+              streamId,
+            })
+            .catch(() => undefined);
+        }
         throw error;
       }
     },

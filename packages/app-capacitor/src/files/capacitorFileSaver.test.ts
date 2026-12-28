@@ -28,6 +28,7 @@ const fixture: {
   appendCalls: AppendFileCall[];
   appendFailOnCall: number | null;
   writeCalls: WriteFileCall[];
+  writeFailOnCall: number | null;
   shareCalls: ShareCall[];
   deleteCalls: DeleteCall[];
   writeUri: string;
@@ -36,6 +37,7 @@ const fixture: {
   appendCalls: [],
   appendFailOnCall: null,
   writeCalls: [],
+  writeFailOnCall: null,
   shareCalls: [],
   deleteCalls: [],
   writeUri: "file:///cache/download",
@@ -57,6 +59,12 @@ mock.module("@capacitor/filesystem", () => ({
     },
     writeFile: (options: WriteFileCall) => {
       fixture.writeCalls.push(options);
+      if (
+        fixture.writeFailOnCall !== null &&
+        fixture.writeCalls.length === fixture.writeFailOnCall
+      ) {
+        return Promise.reject(new Error("ENOSPC: first chunk failed"));
+      }
       return Promise.resolve({ uri: fixture.writeUri });
     },
     deleteFile: (options: DeleteCall) => {
@@ -87,6 +95,7 @@ afterEach(() => {
   fixture.appendCalls = [];
   fixture.appendFailOnCall = null;
   fixture.writeCalls = [];
+  fixture.writeFailOnCall = null;
   fixture.shareCalls = [];
   fixture.deleteCalls = [];
   fixture.writeUri = "file:///cache/download";
@@ -262,5 +271,22 @@ test("saveFileStream deletes the partial cache file when appendFile fails mid-st
   expect(fixture.shareCalls).toHaveLength(0);
   expect(fixture.deleteCalls).toEqual([
     { directory: "CACHE", path: "partial.tbu" },
+  ]);
+});
+
+test("saveFileStream cleans up any partially written file when the first writeFile fails", async () => {
+  fixture.writeFailOnCall = 1;
+  const saver = createCapacitorFileSaver();
+
+  await expect(
+    saver.saveFileStream?.({
+      chunks: chunksOf([new Uint8Array([1, 2])]),
+      fileName: "first-fail.tbu",
+    }),
+  ).rejects.toThrow("ENOSPC");
+
+  expect(fixture.shareCalls).toHaveLength(0);
+  expect(fixture.deleteCalls).toEqual([
+    { directory: "CACHE", path: "first-fail.tbu" },
   ]);
 });

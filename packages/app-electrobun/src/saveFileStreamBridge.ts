@@ -38,23 +38,50 @@ function errorResponse(error: unknown): Response {
   return textNoStore(errorMessage(error), 500);
 }
 
-async function handleBegin(
+async function readStreamJsonField(
   req: Request,
-  manager: SaveFileStreamManager,
-): Promise<Response> {
+  action: string,
+  field: string,
+): Promise<
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly response: Response }
+> {
   const body = await readBoundedJsonObject(
     req,
     MAX_SAVE_FILE_STREAM_JSON_BYTES,
   );
   if (body === "too-large") {
-    return textNoStore("File-save stream begin payload is too large.", 413);
+    return {
+      ok: false,
+      response: textNoStore(
+        `File-save stream ${action} payload is too large.`,
+        413,
+      ),
+    };
   }
-  const fileName = body ? readRequiredString(body, "fileName") : null;
-  if (!fileName) {
-    return textNoStore("File-save stream begin requires fileName.", 400);
+  const value = body ? readRequiredString(body, field) : null;
+  if (!value) {
+    return {
+      ok: false,
+      response: textNoStore(
+        `File-save stream ${action} requires ${field}.`,
+        400,
+      ),
+    };
+  }
+  return { ok: true, value };
+}
+
+async function handleBegin(
+  req: Request,
+  manager: SaveFileStreamManager,
+): Promise<Response> {
+  const field = await readStreamJsonField(req, "begin", "fileName");
+  if (!field.ok) {
+    return field.response;
   }
   try {
-    return jsonNoStore(await manager.begin(fileName), 201);
+    return jsonNoStore(await manager.begin(field.value), 201);
   } catch (error) {
     return errorResponse(error);
   }
@@ -96,22 +123,15 @@ async function handleStreamLifecycle(
   manager: SaveFileStreamManager,
   action: "finish" | "abort",
 ): Promise<Response> {
-  const body = await readBoundedJsonObject(
-    req,
-    MAX_SAVE_FILE_STREAM_JSON_BYTES,
-  );
-  if (body === "too-large") {
-    return textNoStore(`File-save stream ${action} payload is too large.`, 413);
-  }
-  const streamId = body ? readRequiredString(body, "streamId") : null;
-  if (!streamId) {
-    return textNoStore(`File-save stream ${action} requires streamId.`, 400);
+  const field = await readStreamJsonField(req, action, "streamId");
+  if (!field.ok) {
+    return field.response;
   }
   try {
     if (action === "finish") {
-      return jsonNoStore(await manager.finish(streamId), 200);
+      return jsonNoStore(await manager.finish(field.value), 200);
     }
-    await manager.abort(streamId);
+    await manager.abort(field.value);
     return emptyNoStore(204);
   } catch (error) {
     return errorResponse(error);
