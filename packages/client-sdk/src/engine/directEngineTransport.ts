@@ -59,9 +59,7 @@ export function wrapDirectEngineHostAsAsync(
       if (prop === "protoTransport") {
         return (): CoreAsyncTransport => {
           if (typeof host.protoTransport !== "function") {
-            throw new Error(
-              "DirectEngineHost must provide protoTransport() to execute billing workflows.",
-            );
+            throw new Error("DirectEngineHost must provide protoTransport().");
           }
           const syncTransport = host.protoTransport();
           return {

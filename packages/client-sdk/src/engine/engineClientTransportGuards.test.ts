@@ -160,9 +160,7 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
       tableCount: 1,
       version: "1",
     });
-    expect("then" in wrapped ? Reflect.get(wrapped, "then") : undefined).toBe(
-      undefined,
-    );
+    expect(Reflect.get(wrapped, "then")).toBeUndefined();
     expect(() => wrapped.protoTransport()).toThrow(
       /must provide protoTransport/i,
     );
