@@ -1,27 +1,16 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import {
-  createEngineClient,
-  type EngineSliceStateMap,
-} from "@tearleads/client-sdk";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import type { EngineSliceStateMap } from "@tearleads/client-sdk";
+import { cleanup, waitFor } from "@testing-library/react";
 import {
   createContainerNode,
   createLegacyContainerStoreStub,
   EXPLORER_TEST_SLOTS,
 } from "../../../test/helpers/explorer-store/containerNodeFixtures";
-import { createExplorerSliceTransport } from "../../../test/helpers/explorer-store/engineSliceHarness";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import {
-  type EngineHostContextValue,
-  EngineProvider,
-  useOptionalEngineHost,
-} from "../../providers/engine/EngineProvider";
+  createExplorerSliceTransport,
+  renderExplorerEngineHost,
+} from "../../../test/helpers/explorer-store/engineSliceHarness";
 import { AppFeatureFlagsProvider } from "../../providers/feature-flags/AppFeatureFlagsProvider";
-import { AppCapabilitiesProvider } from "../../providers/host/AppCapabilitiesProvider";
-import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
-import { LocalKeyringLockProvider } from "../../providers/local-keyring/LocalKeyringLockProvider";
-import { LogProvider } from "../../providers/logging/LogProvider";
-import { TearleadsProvider } from "../../providers/sdk/TearleadsProvider";
 import * as DeviceFirstProvider from "../device-first/DeviceFirstProvider";
 import { useExplorerVisibleContainerIds } from "./useExplorerVisibleContainerIds";
 
@@ -94,55 +83,28 @@ test("useExplorerVisibleContainerIds prefers ready engine-slice nodes over legac
   });
   restorers.push(() => deviceFirstSpy.mockRestore());
 
-  const captured: {
-    host: EngineHostContextValue | null;
-    visibleIds: ReadonlySet<string> | null;
-  } = {
-    host: null,
+  const captured: { visibleIds: ReadonlySet<string> | null } = {
     visibleIds: null,
   };
 
   function Probe() {
-    captured.host = useOptionalEngineHost();
     captured.visibleIds = useExplorerVisibleContainerIds();
     return null;
   }
 
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(transport),
-    wsUrl: "ws://localhost:3001/events",
+  const { closeEngine, openEngine } = renderExplorerEngineHost({
+    children: (
+      <AppFeatureFlagsProvider>
+        <Probe />
+      </AppFeatureFlagsProvider>
+    ),
+    transport,
   });
-
-  render(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <AppFeatureFlagsProvider>
-                  <Probe />
-                </AppFeatureFlagsProvider>
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
-  );
 
   // Before the engine opens, the legacy container store supplies visible IDs.
   expect(Array.from(captured.visibleIds ?? [])).toEqual(["folder-legacy-only"]);
 
-  await act(async () => {
-    await captured.host?.open({
-      dbName: "visible-container-ids-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "alice",
-    });
-  });
+  await openEngine("visible-container-ids-test");
 
   // Once the Rust engine slice is ready, its visible nodes replace the legacy
   // store and hidden system slots (Org Metadata) are excluded.
@@ -150,9 +112,7 @@ test("useExplorerVisibleContainerIds prefers ready engine-slice nodes over legac
     expect(Array.from(captured.visibleIds ?? [])).toEqual(["folder-engine"]);
   });
 
-  await act(async () => {
-    await captured.host?.close();
-  });
+  await closeEngine();
 
   await waitFor(() => {
     expect(Array.from(captured.visibleIds ?? [])).toEqual([

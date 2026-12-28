@@ -10,6 +10,7 @@ import {
   type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
 import { act, render } from "@testing-library/react";
+import type { ReactNode } from "react";
 import {
   type EngineHostContextValue,
   EngineProvider,
@@ -87,6 +88,63 @@ export function createExplorerSliceTransport(options: {
   };
 }
 
+export function renderExplorerEngineHost(options: {
+  children: ReactNode;
+  transport: EngineTransport;
+}) {
+  const captured: { host: EngineHostContextValue | null } = { host: null };
+
+  function HostProbe() {
+    captured.host = useOptionalEngineHost();
+    return null;
+  }
+
+  const hostConfig = createHostConfigForTest({
+    apiBaseUrl: "http://localhost:3001",
+    createEngineClient: async () => createEngineClient(options.transport),
+    wsUrl: "ws://localhost:3001/events",
+  });
+
+  const view = render(
+    <AppHostConfigProvider value={hostConfig}>
+      <AppCapabilitiesProvider>
+        <LocalKeyringLockProvider>
+          <LogProvider>
+            <TearleadsProvider>
+              <EngineProvider>
+                <HostProbe />
+                {options.children}
+              </EngineProvider>
+            </TearleadsProvider>
+          </LogProvider>
+        </LocalKeyringLockProvider>
+      </AppCapabilitiesProvider>
+    </AppHostConfigProvider>,
+  );
+
+  return {
+    capturedHost: captured,
+    closeEngine: async () => {
+      await act(async () => {
+        await captured.host?.close();
+      });
+    },
+    openEngine: async (dbName: string) => {
+      await act(async () => {
+        await captured.host?.open({
+          dbName,
+          key: "k",
+          persistence: "memory",
+          scopeKey: "alice",
+        });
+      });
+    },
+    unmount: () => {
+      view.unmount();
+    },
+  };
+}
+
 export function renderExplorerEngineSliceHarness(options: {
   containerId: string;
   legacyStore: ContainerContentsStore;
@@ -146,49 +204,19 @@ export function renderExplorerEngineSliceHarness(options: {
     return null;
   }
 
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(options.transport),
-    wsUrl: "ws://localhost:3001/events",
+  const host = renderExplorerEngineHost({
+    children: (
+      <ExplorerProvider>
+        <Probe />
+      </ExplorerProvider>
+    ),
+    transport: options.transport,
   });
-
-  const view = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <ExplorerProvider>
-                  <Probe />
-                </ExplorerProvider>
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
-  );
 
   return {
     captured,
-    closeEngine: async () => {
-      await act(async () => {
-        await captured.host?.close();
-      });
-    },
-    openEngine: async (dbName: string) => {
-      await act(async () => {
-        await captured.host?.open({
-          dbName,
-          key: "k",
-          persistence: "memory",
-          scopeKey: "alice",
-        });
-      });
-    },
-    unmount: () => {
-      view.unmount();
-    },
+    closeEngine: host.closeEngine,
+    openEngine: host.openEngine,
+    unmount: host.unmount,
   };
 }
