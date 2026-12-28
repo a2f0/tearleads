@@ -5,17 +5,16 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
 use super::MAX_WORKFLOW_HTTP_STEPS;
-use super::error::HttpStatusError;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use super::mutations::carried_rekey_stages::{
     CarriedRekeyStageConflict, CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
     build_create_carried_rekey_stage_body, chunk_staged_carried_rekeys,
     parse_carried_rekey_stage_conflict, parse_carried_rekey_stage_status,
+    should_skip_stage_abandon,
 };
-use super::mutations::wire_types::ContainerMutationPlanHead;
+use super::mutations::wire_types::{ContainerMutationPlanHead, carried_rekey_stage_stale_error};
 use super::mutations::{
-    CODE_CARRIED_REKEY_STAGE_STALE, ContainerRotationPlan, MAX_ROTATION_CONTAINER_REKEYS,
-    MAX_STAGED_CARRIED_REKEYS_CHUNK,
+    ContainerRotationPlan, MAX_ROTATION_CONTAINER_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
 };
 use super::projections_citations::MAX_WRITER_PROJECTION_BATCH_ITEMS;
 use super::step_http::{
@@ -157,16 +156,6 @@ pub(super) fn build_staged_chunks_for_plans(
         ));
     }
     Ok(chunks)
-}
-
-fn stale_stage_conflict_error() -> SyncError {
-    SyncError::HttpStatus(Box::new(HttpStatusError {
-        status: 409,
-        code: Some(CODE_CARRIED_REKEY_STAGE_STALE.to_owned()),
-        message: "carried-rekey stage became stale during chunk upload".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    }))
 }
 
 impl RepairDocumentAncestorsStep {
@@ -335,12 +324,16 @@ impl RepairDocumentAncestorsStep {
         let resp = match decode_step_json_response(raw) {
             Ok(resp) => resp,
             Err(err) => {
+                let skip_abandon = should_skip_stage_abandon(&err);
                 let classified = classify_rekey_error(
                     deps.exec,
                     &upload.ctx.target.projection,
                     &upload.ctx.level.id,
                     err,
                 );
+                if skip_abandon {
+                    return Err(classified);
+                }
                 return self.abandon_stage_then(
                     deps,
                     &upload.stage_id,
@@ -366,7 +359,10 @@ impl RepairDocumentAncestorsStep {
                 deps.exec,
                 &upload.ctx.target.projection,
                 &upload.ctx.level.id,
-                stale_stage_conflict_error(),
+                carried_rekey_stage_stale_error(
+                    "carried-rekey stage became stale during chunk upload",
+                    &status.stale_container_ids,
+                ),
             );
             return self.retry_or_fail_staged_conflict(
                 deps,
@@ -477,7 +473,9 @@ impl RepairDocumentAncestorsStep {
                         }
                     }
                     Err(repair_err) => {
-                        if let Some(stage_id) = stage_id {
+                        if let Some(stage_id) = stage_id
+                            && !should_skip_stage_abandon(repair_err.as_sync_error())
+                        {
                             self.abandon_stage_then(
                                 deps,
                                 &stage_id,

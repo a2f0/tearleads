@@ -165,7 +165,8 @@ fn may_try_again(err: &SyncError) -> bool {
     let is_about_people = matches!(
         err,
         SyncError::RecipientBehind(_) | SyncError::PeopleUnread(_) | SyncError::SignersUnread(_)
-    ) || err.is_http_status(409);
+    ) || (err.is_http_status(409)
+        && !super::mutations::is_retryable_stage_conflict(err));
     !is_about_people && err.is_temporary()
 }
 

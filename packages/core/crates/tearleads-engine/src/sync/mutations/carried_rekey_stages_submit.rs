@@ -26,6 +26,7 @@ use super::carried_rekeys::{
 };
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::projection_verify::is_missing_projection_signer;
+use super::wire_types::carried_rekey_stage_stale_error;
 use super::wire_types::{ContainerMutationPlanHead, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
 
@@ -270,8 +271,9 @@ where
         for round in 0..=MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
             if !pending_stale.is_empty() {
                 if round == MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
-                    return Err(SyncError::protocol(
+                    return Err(carried_rekey_stage_stale_error(
                         "carried-rekey stage remained stale after max re-sign rounds",
+                        &pending_stale,
                     ));
                 }
                 let to_upload = resign_stale_staged_descendants(
@@ -317,8 +319,9 @@ where
                 }
             }
         }
-        Err(SyncError::protocol(
+        Err(carried_rekey_stage_stale_error(
             "carried-rekey stage promotion exhausted retry rounds",
+            &pending_stale,
         ))
     })();
 

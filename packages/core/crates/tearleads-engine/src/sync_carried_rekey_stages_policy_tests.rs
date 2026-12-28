@@ -240,7 +240,7 @@ fn run_staged_policy_commit_handles_commit_incomplete_stale_refusal_and_outcome_
     assert_eq!(unknown.unwrap(), FakeOutcome::Unknown);
     assert_eq!(log.deleted_stages, Vec::<String>::new());
 
-    // 5. Inline child invalidated during stale re-sign (Ok(None)) -> one DELETE + Err.
+    // 5. Inline child invalidated during stale re-sign (Ok(None)) -> one DELETE + retryable 409.
     let (err, log, _) = run_fake(
         vec![SubmitAction::Refuse(
             "stale",
@@ -250,6 +250,10 @@ fn run_staged_policy_commit_handles_commit_incomplete_stale_refusal_and_outcome_
         )],
         None,
     );
-    assert!(err.is_err());
+    let err = err.unwrap_err();
+    assert!(
+        err.is_conflict_with_code(crate::sync::mutations::CODE_CARRIED_REKEY_STAGE_STALE),
+        "expected retryable 409 carried_rekey_stage_stale, got {err:?}"
+    );
     assert_eq!(log.deleted_stages, vec!["stage-pol-1"]);
 }

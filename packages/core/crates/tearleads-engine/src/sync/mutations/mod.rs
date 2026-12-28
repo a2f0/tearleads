@@ -136,6 +136,7 @@ pub use self::plan_share::{
     ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
 };
 pub use self::purge_limits::purge_request_limit;
+pub(crate) use self::wire_types::is_retryable_stage_conflict;
 pub(crate) use self::workflows_context::{
     fetch_single_container_projection, query_single_container_projection,
 };

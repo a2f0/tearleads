@@ -17,7 +17,9 @@ use super::carried_rekey_stages::{
     upload_carried_rekey_stage_chunks,
 };
 use super::carried_rekeys::path_container_ids;
-use super::wire_types::{ContainerMutationPlanHead, MAX_ROTATION_CONTAINER_REKEYS};
+use super::wire_types::{
+    ContainerMutationPlanHead, MAX_ROTATION_CONTAINER_REKEYS, carried_rekey_stage_stale_error,
+};
 
 /// Returns `true` when a `principal_policy` commit should offload its carried
 /// descendant rekeys into a carried-rekey stage: at least one carried entry
@@ -214,6 +216,86 @@ enum StageLoopEnd<T> {
     AbandonStage(T),
 }
 
+fn drive_staged_policy_loop<'c, D: PolicyStageDriver<'c>>(
+    driver: &mut D,
+    stage_id: &str,
+    inline_requests: &[Value],
+    carried_entries: &[(String, Value)],
+) -> Result<StageLoopEnd<D::Outcome>, SyncError> {
+    let initial_status =
+        upload_carried_rekey_stage_chunks(driver.sync_client_mut(), stage_id, carried_entries)?;
+    let mut pending_stale = initial_status.stale_container_ids;
+
+    for round in 0..=MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
+        if !pending_stale.is_empty() {
+            if round == MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
+                return Err(carried_rekey_stage_stale_error(
+                    "carried-rekey stage remained stale after max re-sign rounds",
+                    &pending_stale,
+                ));
+            }
+            let Some(to_upload) = driver.resign_stale(&pending_stale)? else {
+                return Err(carried_rekey_stage_stale_error(
+                    "stale staged ancestor invalidated inline principal policy mutation",
+                    &pending_stale,
+                ));
+            };
+            let status =
+                upload_carried_rekey_stage_chunks(driver.sync_client_mut(), stage_id, &to_upload)?;
+            pending_stale = status.stale_container_ids;
+            continue;
+        }
+
+        match driver.submit(stage_id, inline_requests)? {
+            StagedPolicySubmitOutcome::Committed(outcome)
+            | StagedPolicySubmitOutcome::OutcomeUnknown(outcome) => {
+                return Ok(StageLoopEnd::KeepStage(outcome));
+            }
+            StagedPolicySubmitOutcome::InitialRefusal { outcome, conflict }
+                if round < MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS =>
+            {
+                if let Some(conflict) = conflict {
+                    match conflict {
+                        CarriedRekeyStageConflict::Stale {
+                            stale_container_ids,
+                        } => {
+                            pending_stale = stale_container_ids;
+                            continue;
+                        }
+                        CarriedRekeyStageConflict::Incomplete {
+                            missing_container_ids,
+                        } => {
+                            if let Some(missing_entries) =
+                                driver.collect_missing(&missing_container_ids)
+                            {
+                                let status = upload_carried_rekey_stage_chunks(
+                                    driver.sync_client_mut(),
+                                    stage_id,
+                                    &missing_entries,
+                                )?;
+                                pending_stale = status.stale_container_ids;
+                                continue;
+                            }
+                        }
+                        CarriedRekeyStageConflict::Expired
+                        | CarriedRekeyStageConflict::LimitReached
+                        | CarriedRekeyStageConflict::NotFound
+                        | CarriedRekeyStageConflict::TargetMismatch => {}
+                    }
+                }
+                return Ok(StageLoopEnd::AbandonStage(outcome));
+            }
+            StagedPolicySubmitOutcome::InitialRefusal { outcome, .. } => {
+                return Ok(StageLoopEnd::AbandonStage(outcome));
+            }
+        }
+    }
+    Err(carried_rekey_stage_stale_error(
+        "staged principal policy commit exhausted retry rounds",
+        &pending_stale,
+    ))
+}
+
 /// Executes the full `principal_policy` carried-rekey stage lifecycle:
 /// open -> chunked upload -> promote with bounded `stale` / `incomplete`
 /// recovery -> best-effort `DELETE` abandon on every definite refusal or error
@@ -239,85 +321,7 @@ pub fn run_staged_policy_commit<'c, D: PolicyStageDriver<'c>>(
     )?;
     let stage_id = opened.stage_id;
 
-    let result = (|| -> Result<StageLoopEnd<D::Outcome>, SyncError> {
-        let initial_status = upload_carried_rekey_stage_chunks(
-            driver.sync_client_mut(),
-            &stage_id,
-            carried_entries,
-        )?;
-        let mut pending_stale = initial_status.stale_container_ids;
-
-        for round in 0..=MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
-            if !pending_stale.is_empty() {
-                if round == MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
-                    return Err(SyncError::protocol(
-                        "carried-rekey stage remained stale after max re-sign rounds",
-                    ));
-                }
-                let Some(to_upload) = driver.resign_stale(&pending_stale)? else {
-                    return Err(SyncError::protocol(
-                        "stale staged ancestor invalidated inline principal policy mutation",
-                    ));
-                };
-                let status = upload_carried_rekey_stage_chunks(
-                    driver.sync_client_mut(),
-                    &stage_id,
-                    &to_upload,
-                )?;
-                pending_stale = status.stale_container_ids;
-                continue;
-            }
-
-            match driver.submit(&stage_id, inline_requests)? {
-                StagedPolicySubmitOutcome::Committed(outcome)
-                | StagedPolicySubmitOutcome::OutcomeUnknown(outcome) => {
-                    return Ok(StageLoopEnd::KeepStage(outcome));
-                }
-                StagedPolicySubmitOutcome::InitialRefusal { outcome, conflict }
-                    if round < MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS =>
-                {
-                    if let Some(conflict) = conflict {
-                        match conflict {
-                            CarriedRekeyStageConflict::Stale {
-                                stale_container_ids,
-                            } => {
-                                pending_stale = stale_container_ids;
-                                continue;
-                            }
-                            CarriedRekeyStageConflict::Incomplete {
-                                missing_container_ids,
-                            } => {
-                                if let Some(missing_entries) =
-                                    driver.collect_missing(&missing_container_ids)
-                                {
-                                    let status = upload_carried_rekey_stage_chunks(
-                                        driver.sync_client_mut(),
-                                        &stage_id,
-                                        &missing_entries,
-                                    )?;
-                                    pending_stale = status.stale_container_ids;
-                                    continue;
-                                }
-                            }
-                            CarriedRekeyStageConflict::Expired
-                            | CarriedRekeyStageConflict::LimitReached
-                            | CarriedRekeyStageConflict::NotFound
-                            | CarriedRekeyStageConflict::TargetMismatch => {}
-                        }
-                    }
-                    return Ok(StageLoopEnd::AbandonStage(outcome));
-                }
-                StagedPolicySubmitOutcome::InitialRefusal { outcome, .. } => {
-                    return Ok(StageLoopEnd::AbandonStage(outcome));
-                }
-            }
-        }
-        Err(SyncError::protocol(
-            "staged principal policy commit exhausted retry rounds",
-        ))
-    })();
-
-    match result {
+    match drive_staged_policy_loop(driver, &stage_id, inline_requests, carried_entries) {
         Ok(StageLoopEnd::KeepStage(outcome)) => Ok(outcome),
         Ok(StageLoopEnd::AbandonStage(outcome)) => {
             abandon_carried_rekey_stage_best_effort(driver.sync_client_mut(), &stage_id)?;

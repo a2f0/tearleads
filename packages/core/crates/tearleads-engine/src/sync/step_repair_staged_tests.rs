@@ -399,3 +399,6 @@ fn step_repair_abandons_stage_before_refreshing_stale_cited_policy() {
     assert_eq!(stale_trace.deleted_stages, vec!["stage-1"]);
     assert!(stale_trace.events.contains(&"create:stage-2".to_owned()));
 }
+
+#[path = "step_repair_staged_people_tests.rs"]
+mod people_tests;

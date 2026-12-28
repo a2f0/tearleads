@@ -322,9 +322,9 @@ impl RepairDocumentAncestorsStep {
                         && estimated_carried_rekey_steps(unique_ids.len())
                             > self.spent.left_for_recites()
                     {
-                        return Err(SyncError::protocol(
-                            "carried descendant rekeys exceed remaining optional repair budget",
-                        )
+                        return Err(SyncError::ContainerKekRepairRequired {
+                            container_id: ctx.level.id.clone(),
+                        }
                         .into());
                     }
                     return Ok(Some(self.query_descendants(deps, ctx, unique_ids)?));
@@ -381,6 +381,16 @@ impl RepairDocumentAncestorsStep {
                     carried_plans.iter().map(|p| p.request.clone()).collect();
                 if should_stage_carried_rekeys(&carried_reqs) {
                     let chunks = build_staged_chunks_for_plans(&unique_ids, &carried_plans)?;
+                    // Re-check optional budget with actual chunk count for byte-threshold stages.
+                    if self.keys_can_wait
+                        && matches!(ctx.level.needed_by, NeededBy::People(_))
+                        && chunks.len().saturating_add(2) > self.spent.left_for_recites()
+                    {
+                        return Err(SyncError::ContainerKekRepairRequired {
+                            container_id: ctx.level.id.clone(),
+                        }
+                        .into());
+                    }
                     let create_req =
                         build_stage_create_request(deps, &ctx.primary_plan, &unique_ids)?;
                     self.phase = RepairPhase::CarriedStage(StagedRepairPhase::Create(Box::new(
