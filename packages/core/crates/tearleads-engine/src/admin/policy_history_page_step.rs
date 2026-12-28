@@ -28,7 +28,7 @@ use super::policy_history_page::{PageGroups, PageWindow, encode_unavailable};
 pub use super::policy_history_page_cache::is_org_policy_window_warm;
 use super::policy_history_page_cache::{load_pinned_local_org_summary, resolve_local_page_groups};
 use super::policy_history_page_held::{
-    cached_prefix_group_heads_all_held, entries_of, load_cached_directory_prefix,
+    entries_of, load_cached_directory_prefix, longest_held_cached_directory_prefix,
     plan_directory_group_reads,
 };
 use super::policy_history_page_parallel::ParallelGroupReads;
@@ -225,16 +225,8 @@ impl PolicyHistoryPageReadStep {
                     .map(VerifiedReadProgress::Done);
             }
         }
-        let (cached_prefix, after_version) = if !cached.is_complete
-            && let Some(cached_max) = cached.max_version
-            && cached_max >= 1
-            && cached_max < window.before_version.saturating_sub(1)
-            && cached_prefix_group_heads_all_held(storage, &org_id, &window, &cached.bound)?
-        {
-            (cached.bound, Some(cached_max))
-        } else {
-            (Vec::new(), None)
-        };
+        let (cached_prefix, after_version) =
+            longest_held_cached_directory_prefix(storage, &org_id, &window, &cached.bound)?;
         let path = organization_policy_history_path(
             &org_id,
             &state_hash,

@@ -12,6 +12,7 @@ import { listPolicyVersions } from "../../../../test/helpers/org-manager/policyH
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
 import { useOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGuard";
 import { useOrgManagerOrganizationHistoryRefresher } from "../refreshers/useOrgManagerOrganizationHistoryRefresher";
+import { useOrgManagerPolicyHistoryRefresher } from "../refreshers/useOrgManagerPolicyHistoryRefresher";
 import { PolicyHistorySection } from "./PolicyHistory";
 
 afterEach(cleanup);
@@ -50,26 +51,57 @@ function Probe({
   );
   const [error, setError] = useState<string | null>(null);
   const beginRequest = useOrgManagerRequestGuard("org-a");
+  const orgManagerActions = {
+    loadLocalDirectoryAndGroups: async () => ({}),
+    loadLocalPolicyHistory: async () => null,
+    loadPolicyHistory: load,
+  } as unknown as ReturnType<typeof useOrgManagerActions>;
   const loadMore = useOrgManagerOrganizationHistoryRefresher({
     beginRequest,
     history,
     setError,
     setOrganizationPolicyHistory: setHistory,
-    orgManagerActions: { loadPolicyHistory: load } as ReturnType<
-      typeof useOrgManagerActions
-    >,
+    orgManagerActions,
   });
+  const { refreshOrganizationPolicyHistory } =
+    useOrgManagerPolicyHistoryRefresher({
+      appData: {
+        auth: { isAuthenticated: true, organizationId: "org-a" },
+        state: { online: true },
+      } as unknown as Parameters<
+        typeof useOrgManagerPolicyHistoryRefresher
+      >[0]["appData"],
+      beginRequest,
+      canLoadAuthenticatedOrgData: true,
+      markOrganizationPolicyHistorySettled: () => undefined,
+      orgManagerActions,
+      scopeKey: "org-a",
+      setError,
+      setLoading: () => undefined,
+      setOrganizationPolicyHistory: setHistory,
+    });
   return (
     <>
       {error ? <p role="alert">{error}</p> : null}
       <button
         type="button"
         onClick={() => {
-          beginRequest("organizationPolicyHistory");
-          setHistory(page([4, 3], 3));
+          void refreshOrganizationPolicyHistory();
         }}
       >
         Refresh history
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void refreshOrganizationPolicyHistory({
+            clearError: false,
+            manageLoading: false,
+            preservePagination: true,
+          });
+        }}
+      >
+        Live refresh
       </button>
       <PolicyHistorySection
         directory={null}
@@ -114,21 +146,35 @@ test("organization pagination retries failures and carries the exclusive cursor"
   expect(view.queryByRole("alert")).toBeNull();
 });
 
-test("a full organization refresh invalidates a late older page even with the same cursor", async () => {
-  const waiting = Promise.withResolvers<void>();
-  const view = render(
-    <Probe
-      load={async () => {
-        await waiting.promise;
-        return page([2, 1], null);
-      }}
-    />,
-  );
-  fireEvent.click(view.getByRole("button", { name: "Load older changes" }));
-  fireEvent.click(view.getByRole("button", { name: "Refresh history" }));
-  await act(async () => waiting.resolve());
-  expect(listPolicyVersions(view.container)).toEqual([4, 3]);
-});
+test.each([
+  ["Refresh history", [4, 3]],
+  ["Live refresh", [4, 3, 2, 1]],
+] as const)(
+  "%s during older-page pagination produces %j",
+  async (buttonName, expectedVersions) => {
+    const waiting = Promise.withResolvers<void>();
+    const view = render(
+      <Probe
+        load={async (beforeVersion) => {
+          if (beforeVersion === undefined) {
+            return page([4, 3], 3);
+          }
+          await waiting.promise;
+          return page([2, 1], null);
+        }}
+      />,
+    );
+    fireEvent.click(view.getByRole("button", { name: "Load older changes" }));
+    fireEvent.click(view.getByRole("button", { name: buttonName }));
+    await waitFor(() =>
+      expect(listPolicyVersions(view.container)).toEqual([4, 3]),
+    );
+    await act(async () => waiting.resolve());
+    await waitFor(() =>
+      expect(listPolicyVersions(view.container)).toEqual([...expectedVersions]),
+    );
+  },
+);
 
 test.each([
   null,

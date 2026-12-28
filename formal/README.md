@@ -25,8 +25,8 @@ cryptographic verification, database constraints, or integration tests.
   ancestor recovery, attachment binding, local trust anchors, and realtime
   delivery. Each model carries at least one single-rule negative control, an
   executable abstraction map checked by `bun run lint:formal-maps`, and (for
-  `RestartProbeConvergence` and `NoBrickedDevice`) implementation-to-model trace
-  projections.
+  `RestartProbeConvergence`, `NoBrickedDevice`, `MemberIdentityCommitment`, and
+  `MemberIdentityChain`) implementation-to-model trace projections.
 - **Lean 4 proofs ([`lean/`](./lean/README.md))** prove properties over
   arbitrary sizes and histories—every Merkle tree size for transparency
   inclusion and consistency, arbitrary container path lengths, checkpoint
@@ -81,6 +81,7 @@ bun run check:protocol-models
 bun run check:protocol-negative-controls
 bun run check:protocol-projection
 bun run check:no-brick-projection
+bun run check:member-identity-projection
 bun run lint:formal-maps
 bun run test:protocol-conformance
 ```

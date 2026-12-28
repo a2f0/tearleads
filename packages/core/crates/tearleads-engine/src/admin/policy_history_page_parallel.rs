@@ -46,7 +46,15 @@ pub enum PolicyHistoryParallelProgress {
         reset_siblings: bool,
     },
     /// Completed reading the full page; any sibling slots should be dropped.
-    Done(Value),
+    Done {
+        /// Encoded page JSON.
+        page: Value,
+        /// `true` iff this step verified and persisted new history entries or
+        /// directories to SQLite (used to emit progressive UI notifications
+        /// without looping on 0-HTTP warm reads, unanswered fallbacks, or
+        /// withheld deleted-group responses).
+        progressed: bool,
+    },
 }
 
 pub(super) struct InFlightGroupRead {
@@ -129,7 +137,7 @@ impl PolicyHistoryPageReadStep {
         match phase {
             Phase::Start | Phase::History(_) => {
                 let single_incoming = incoming.map(|(_, result)| result);
-                let answered = single_incoming.is_some();
+                let answered = single_incoming.as_ref().is_some_and(Result::is_ok);
                 self.phase = phase;
                 match self.step(storage, api_origin, now_iso, single_incoming)? {
                     VerifiedReadProgress::Get(path) => {
@@ -142,9 +150,10 @@ impl PolicyHistoryPageReadStep {
                             reset_siblings: false,
                         })
                     }
-                    VerifiedReadProgress::Done(page) => {
-                        Ok(PolicyHistoryParallelProgress::Done(page))
-                    }
+                    VerifiedReadProgress::Done(page) => Ok(PolicyHistoryParallelProgress::Done {
+                        page,
+                        progressed: answered,
+                    }),
                 }
             }
             Phase::AwaitDirectories {
@@ -157,9 +166,12 @@ impl PolicyHistoryPageReadStep {
                     && is_unanswered(err)
                 {
                     return match self.read.before_version {
-                        None => window
-                            .encode_organization(None)
-                            .map(PolicyHistoryParallelProgress::Done),
+                        None => window.encode_organization(None).map(|page| {
+                            PolicyHistoryParallelProgress::Done {
+                                page,
+                                progressed: false,
+                            }
+                        }),
                         Some(_) => Err(single_incoming
                             .and_then(Result::err)
                             .unwrap_or_else(|| SyncError::protocol("missing error"))),
@@ -212,7 +224,7 @@ impl PolicyHistoryPageReadStep {
                 progressed,
                 reset_siblings: true,
             },
-            done @ PolicyHistoryParallelProgress::Done(_) => done,
+            done @ PolicyHistoryParallelProgress::Done { .. } => done,
         })
     }
 
@@ -252,11 +264,12 @@ impl PolicyHistoryPageReadStep {
             && is_unanswered(err)
         {
             return match self.read.before_version {
-                None => parallel
-                    .reads
-                    .window
-                    .encode_organization(None)
-                    .map(PolicyHistoryParallelProgress::Done),
+                None => parallel.reads.window.encode_organization(None).map(|page| {
+                    PolicyHistoryParallelProgress::Done {
+                        page,
+                        progressed: false,
+                    }
+                }),
                 Some(_) => Err(answer
                     .err()
                     .unwrap_or_else(|| SyncError::protocol("missing error"))),
@@ -340,7 +353,7 @@ impl PolicyHistoryPageReadStep {
                     .reads
                     .window
                     .encode_organization(Some(&parallel.reads.groups))
-                    .map(PolicyHistoryParallelProgress::Done);
+                    .map(|page| PolicyHistoryParallelProgress::Done { page, progressed });
             }
             if parallel.admins_in_flight.is_some()
                 || parallel.reads.queue.is_empty()

@@ -48,6 +48,7 @@
     "check:protocol-projection": "bun scripts/protocol/checkRestartProbeProjection.ts",
     "check:protocol-negative-controls": "bun scripts/protocol/checkProtocolNegativeControls.ts",
     "check:no-brick-projection": "bun scripts/protocol/checkNoBrickProjection.ts",
+    "check:member-identity-projection": "bun scripts/protocol/checkMemberIdentityProjection.ts",
     "lint:formal-maps": "bun scripts/protocol/lintFormalAbstractionMaps.ts",
     "clean:local-caches": "bun scripts/dev/cleanLocalCaches.ts",
     "clean:local-caches:deps": "bun scripts/dev/cleanLocalCaches.ts --include-node-modules",

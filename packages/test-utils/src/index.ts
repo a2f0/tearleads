@@ -35,6 +35,21 @@ export { createTransportFaultHarness } from "./createTransportFaultHarness";
 export { createTransportGate, type TransportGate } from "./createTransportGate";
 export { readEngineWasm } from "./engineWasmGuard";
 export {
+  createMemberIdentityCommitmentTraceRecorder,
+  MEMBER_IDENTITY_BUNDLE_VARIANTS,
+  type MemberIdentityBundleVariant,
+  type MemberIdentityChainModelScenario,
+  type MemberIdentityChainTrace,
+  type MemberIdentityChainUser,
+  type MemberIdentityCommitmentTrace,
+  type MemberIdentityCommitmentTraceRecorder,
+  type MemberIdentityCommitmentTraceStep,
+  type MemberIdentityOutcome,
+  type MemberIdentityPrincipalKind,
+  persistMemberIdentityChainTrace,
+  persistMemberIdentityCommitmentTrace,
+} from "./memberIdentityTrace";
+export {
   createNoBrickTraceRecorder,
   type NoBrickOutcome,
   type NoBrickProjection,

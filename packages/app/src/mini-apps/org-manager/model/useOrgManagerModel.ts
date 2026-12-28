@@ -231,6 +231,8 @@ export function useOrgManagerModel() {
   }, [rosterActions.clearRosterProfileEditRequest, selectUser]);
   const {
     invalidateSelectedGroupDetails,
+    organizationPolicyHistoryHydration,
+    paintLocalOrganizationPolicyHistory,
     refreshDataUsage,
     refreshDirectoryAndGroups,
     refreshGrants,
@@ -246,6 +248,7 @@ export function useOrgManagerModel() {
     dataUsageRef,
     orgManagerActions,
     resetSelectedRosterUser,
+    scopeKey: orgManagerScopeKey,
     selectGroup,
     selectedGroupIdRef,
     selectedGroupStateHashRef,
@@ -286,6 +289,8 @@ export function useOrgManagerModel() {
   });
   useOrgManagerViewRefreshEffects({
     enabled: canLoadAuthenticatedOrgData,
+    online: appData.state.online,
+    paintLocalOrganizationPolicyHistory,
     readModelCursor,
     refreshDataUsage,
     refreshGrants,
@@ -443,6 +448,7 @@ export function useOrgManagerModel() {
     dataUsagePending,
     grantsPending,
     groupDetailsPending,
+    organizationPolicyHistoryHydration,
     organizationPolicyHistoryPending,
     loading,
     loadingUserDetail,

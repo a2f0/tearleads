@@ -370,6 +370,10 @@ includes the ones marked *fast*.
   that. CI splits the models across three runners with `PROTOCOL_MODEL_SHARD`.
 - `bun run check:protocol-projection` (*fast*): the implementation-trace
   projection, which needs the same Java and TLA+ tools.
+- `bun run check:member-identity-projection` (*fast*): the
+  `MemberIdentityCommitment` and `MemberIdentityChain` implementation-trace
+  projections, which need the same Java and TLA+ tools plus the built
+  `@tearleads/core` engine WASM bundle (`bun run --cwd packages/core build:engine-wasm:app`).
 - `bun run test:rust-live-api`: build `tearleads-native`, boot
   `@tearleads/api/test-runtime`, PGlite, and a real WebSocket
   `RealtimeGateway`, and run the `tearleads-native`, `tearleads-host`,

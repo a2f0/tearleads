@@ -417,3 +417,79 @@ test("a detail header shows an epoch transition only when its direct predecessor
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   }
 });
+
+test("pending group details render loading copy and update an open detail modal live on hydration", () => {
+  const deletedGroup = groupChange({
+    changes: null,
+    changeType: "deleted",
+    grantChanges: null,
+    groupDetailsStatus: "unavailable",
+    groupId: "gone-group",
+  });
+  const pendingHistory = {
+    ...organizationHistory(
+      organizationEntry(2, {
+        groupChanges: [
+          groupChange({
+            changes: null,
+            grantChanges: null,
+            groupDetailsStatus: "pending",
+          }),
+          deletedGroup,
+        ],
+      }),
+    ),
+    isComplete: false,
+  };
+  const view = render(
+    section({ history: pendingHistory, hydrationStatus: "loading" }),
+  );
+  const row = within(getPolicyVersionRow(view.container, 2));
+  expect(
+    row.getByText(POLICY_HISTORY_LABELS.groupDetailsLoadingNotice),
+  ).toBeTruthy();
+
+  const dialog = openVersion(view, 2);
+  expect(
+    within(dialog).getByText(POLICY_HISTORY_LABELS.groupDetailsLoading),
+  ).toBeTruthy();
+  expect(
+    within(dialog).getByText(POLICY_HISTORY_LABELS.groupDetailsGone),
+  ).toBeTruthy();
+
+  for (const [hydrationStatus, label] of [
+    ["unavailable", POLICY_HISTORY_LABELS.groupDetailsUnavailable],
+    ["offline", POLICY_HISTORY_LABELS.groupDetailsOffline],
+  ] as const) {
+    view.rerender(section({ history: pendingHistory, hydrationStatus }));
+    expect(
+      within(getPolicyVersionDialog(view.container, 2)).getByText(label),
+    ).toBeTruthy();
+  }
+
+  const readyHistory = {
+    ...organizationHistory(
+      organizationEntry(2, {
+        groupChanges: [
+          groupChange({ groupDetailsStatus: "ready" }),
+          deletedGroup,
+        ],
+      }),
+    ),
+    isComplete: true,
+  };
+  view.rerender(section({ history: readyHistory, hydrationStatus: "ready" }));
+
+  const updatedDialog = getPolicyVersionDialog(view.container, 2);
+  expect(
+    within(updatedDialog).queryByText(
+      POLICY_HISTORY_LABELS.groupDetailsLoading,
+    ),
+  ).toBeNull();
+  expect(detailValues(updatedDialog, POLICY_HISTORY_LABELS.added)).toEqual([
+    "Alice (member-user), member",
+  ]);
+  expect(
+    within(updatedDialog).getByText(POLICY_HISTORY_LABELS.groupDetailsGone),
+  ).toBeTruthy();
+});

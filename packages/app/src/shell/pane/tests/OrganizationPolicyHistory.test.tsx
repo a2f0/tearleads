@@ -18,16 +18,22 @@ import {
   openOrgManager,
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
+  listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
-  getPolicyVersionDialog,
-  getPolicyVersionRow,
+  inspectPolicyVersionDialog,
   listPolicyVersions,
+  openOrganizationPolicyHistoryTab,
 } from "../../../../test/helpers/org-manager/policyHistoryTable";
-import { cleanupPaneTestEnvironment } from "../../../../test/helpers/paneTestUtils";
+import { setLifecycleNetworkMode } from "../../../../test/helpers/paneLifecycleTestUtils";
+import {
+  cleanupPaneTestEnvironment,
+  waitForPaneRuntimeToSettle,
+} from "../../../../test/helpers/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 const UNAVAILABLE =
   /Policy history hasn't synced yet|Group change details are unavailable/u;
@@ -75,34 +81,54 @@ async function readHistory(pane: HTMLElement, newestVersion: number) {
   expect(within(pane).queryByText(UNAVAILABLE)).toBeNull();
 }
 
-/** Opens a version's detail from its row. */
-async function openVersion(
+async function provisionFounderPane() {
+  useTestApiAppHandlers();
+  const view = renderDualPane({ autoProvisionRight: false });
+  const founder = getPaneRoot(view, "left");
+  await waitForSinglePaneProvisioning(founder);
+  return { founder, view };
+}
+
+async function openOrganizationHistory(
   pane: HTMLElement,
-  version: number,
-): Promise<HTMLElement> {
-  await click(getPolicyVersionRow(pane, version));
-  return getPolicyVersionDialog(pane, version);
+  expectedVersions: number[],
+): Promise<void> {
+  await openOrganizationPolicyHistoryTab(pane);
+  const newest = expectedVersions[0];
+  if (newest === undefined) {
+    throw new Error("Expected at least one policy version.");
+  }
+  await waitFor(() => expect(listPolicyVersions(pane)[0]).toBe(newest), {
+    timeout: 20_000,
+  });
+  expect(within(pane).queryByText(UNAVAILABLE)).toBeNull();
+  expect(listPolicyVersions(pane)).toEqual(expectedVersions);
+}
+
+async function verifyFoundingAndGroupHistory(
+  pane: HTMLElement,
+  groupName: string,
+  extraFoundingCheck?: (dialog: HTMLElement) => void,
+): Promise<void> {
+  await inspectPolicyVersionDialog(pane, 1, (founding) => {
+    extraFoundingCheck?.(founding);
+    expect(within(founding).getAllByText(/^Group created: /u)).toHaveLength(2);
+  });
+  await openGroup(pane, groupName);
+  await readHistory(pane, 1);
 }
 
 test(
   "a new account can read how its organization and groups were founded",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane({ autoProvisionRight: false });
-    const pane = getPaneRoot(view, "left");
-    await waitForSinglePaneProvisioning(pane);
+    const { founder: pane } = await provisionFounderPane();
     await openOrgManager(pane);
 
-    await openSection(pane, "Organization");
-    await readHistory(pane, 1);
-    const founding = await openVersion(pane, 1);
-    expect(within(founding).getByText("Group created: Admins")).toBeTruthy();
-    expect(within(founding).getByText("Group created: Members")).toBeTruthy();
-    expect(within(founding).getAllByText(/^Group created: /u)).toHaveLength(2);
-    await click(within(founding).getByRole("button", { name: "Close" }));
-
-    await openGroup(pane, "Admins");
-    await readHistory(pane, 1);
+    await openOrganizationHistory(pane, [1]);
+    await verifyFoundingAndGroupHistory(pane, "Admins", (founding) => {
+      expect(within(founding).getByText("Group created: Admins")).toBeTruthy();
+      expect(within(founding).getByText("Group created: Members")).toBeTruthy();
+    });
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
 );
@@ -110,11 +136,8 @@ test(
 test(
   "a recovered device that holds no history reads it from the server",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane({ autoProvisionRight: false });
-    const founder = getPaneRoot(view, "left");
+    const { founder, view } = await provisionFounderPane();
     const recovered = getPaneRoot(view, "right");
-    await waitForSinglePaneProvisioning(founder);
     await createOrganizationGroup(founder, "Team");
 
     const recoveryKey = await downloadPaneRecoveryKey(founder);
@@ -127,22 +150,41 @@ test(
     );
 
     await openOrgManager(recovered);
-    await openSection(recovered, "Organization");
-    await readHistory(recovered, 2);
-    expect(listPolicyVersions(recovered)).toEqual([2, 1]);
+    await openOrganizationHistory(recovered, [2, 1]);
     // The new device reads the group name after the history, and the row that
     // showed its id until then takes it up.
     await within(recovered).findByText("Group created: Team", undefined, {
       timeout: 20_000,
     });
-    // The two groups the organization was founded with.
-    const founding = await openVersion(recovered, 1);
-    expect(within(founding).getAllByText(/^Group created: /u)).toHaveLength(2);
-    await click(within(founding).getByRole("button", { name: "Close" }));
+    // The two groups the organization was founded with, plus Team citing Admins.
+    await verifyFoundingAndGroupHistory(recovered, "Team");
+  },
+  DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
+);
 
-    // Team's states cite Admins.
-    await openGroup(recovered, "Team");
-    await readHistory(recovered, 1);
+test(
+  "a warm organization opens Policy history completely offline with zero HTTP requests",
+  async () => {
+    const { founder: pane } = await provisionFounderPane();
+    await waitForPersonalBootstrap(1);
+    await createOrganizationGroup(pane, "Offline Warm Team");
+    await waitForPaneRuntimeToSettle();
+
+    // Pin offline mode before ever opening the Policy history tab.
+    await setLifecycleNetworkMode(pane, true);
+    await waitFor(() =>
+      expect(within(pane).getByText("offline (manual)")).toBeTruthy(),
+    );
+
+    const beforeOfflineOpen = listProxiedApiRequests().length;
+    await openOrganizationHistory(pane, [2, 1]);
+    await inspectPolicyVersionDialog(pane, 2, (detail) => {
+      expect(
+        within(detail).getByText("Group created: Offline Warm Team"),
+      ).toBeTruthy();
+    });
+    await waitForPaneRuntimeToSettle();
+    expect(listProxiedApiRequests().slice(beforeOfflineOpen)).toEqual([]);
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
 );

@@ -64,6 +64,7 @@ run_fast_checks_workspace() {
   step_timings_run architecture-tests bun run test:architecture
   step_timings_run docs-diagrams bun run lint:diagrams
   step_timings_run no-brick-projection bun run check:no-brick-projection
+  step_timings_run member-identity-projection bun run check:member-identity-projection
   step_timings_run protocol-projection bun run check:protocol-projection
   step_timings_run protocol-conformance bun run test:protocol-conformance
 }

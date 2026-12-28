@@ -225,9 +225,11 @@ export interface EngineWasmSyncStatus {
   readonly pendingAttachmentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
   readonly lastWorkflowResult: EngineWasmSyncWorkflowResult | null;
   /**
-   * Results of every workflow that going offline or signing out cancelled in
-   * this turn. `lastWorkflowResult` repeats the first, unless the command that
-   * cancelled them was itself a workflow.
+   * Additional workflow results settled in this turn alongside
+   * `lastWorkflowResult` — both workflows cancelled by going offline, signing
+   * out, or resetting, and any secondary foreground read that finished while
+   * topping up parallel slots. `lastWorkflowResult` repeats the first cancelled
+   * result unless the command that triggered them was itself a workflow.
    */
   readonly cancelledWorkflowResults?: ReadonlyArray<EngineWasmSyncWorkflowResult>;
   readonly effects: ReadonlyArray<EngineWasmHostEffect>;

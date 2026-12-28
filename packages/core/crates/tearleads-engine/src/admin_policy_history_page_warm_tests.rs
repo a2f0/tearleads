@@ -73,19 +73,28 @@ fn warm_org_policy_page_serves_offline_with_zero_http_including_projection_only_
     assert_eq!(warm_non_admin, first);
 }
 
-#[test]
-fn plus_one_org_version_uses_delta_org_delta_directory_and_single_delta_group() {
+fn warm_team_then_commit_v5(
+    dir_name: &str,
+) -> (
+    World,
+    TempTestDir,
+    tearleads_sqlite::NativeSqliteConnection,
+    crate::admin_policy_history_page_fixtures::Server,
+) {
     let mut world = World::with_team();
     let mut server = world.server();
-    let dir = TempTestDir::new("history-page-delta-v5");
+    let dir = TempTestDir::new(dir_name);
     let mut device = new_device(&dir);
-
-    // Warm up to v4.
     let _ = server.read(&mut device, world.read(None)).unwrap();
-
-    // Commit v5 (only Team's grant changes).
     world.commit("regrant", &grant("write"));
-    let mut server_v5 = world.server();
+    let server_v5 = world.server();
+    (world, dir, device, server_v5)
+}
+
+#[test]
+fn plus_one_org_version_uses_delta_org_delta_directory_and_single_delta_group() {
+    let (world, _dir, mut device, mut server_v5) =
+        warm_team_then_commit_v5("history-page-delta-v5");
 
     let page_v5 = server_v5.read(&mut device, world.read(None)).unwrap();
     assert_eq!(versions(&page_v5), [5, 4, 3, 2, 1]);
@@ -209,7 +218,9 @@ fn parallel_group_verification_runs_admins_first_then_fans_out_up_to_four() {
             assert_eq!(dispatch.len(), 1);
             pending.extend(dispatch);
         }
-        PolicyHistoryParallelProgress::Done(_) => panic!("cold device cannot finish in 0 HTTP"),
+        PolicyHistoryParallelProgress::Done { .. } => {
+            panic!("cold device cannot finish in 0 HTTP")
+        }
     }
 
     let admins_hash = server.newest_hash(ADMINS);
@@ -244,7 +255,13 @@ fn parallel_group_verification_runs_admins_first_then_fans_out_up_to_four() {
                 pending.extend(dispatch);
                 assert!(pending.len() <= MAX_PARALLEL_GROUP_READS);
             }
-            PolicyHistoryParallelProgress::Done(page) => break page,
+            PolicyHistoryParallelProgress::Done { page, progressed } => {
+                assert!(
+                    progressed,
+                    "final verified group answer must report progressed"
+                );
+                break page;
+            }
         }
     };
 
@@ -343,7 +360,7 @@ fn local_snapshot_reports_none_then_partial_pending_then_ready() {
 }
 
 #[test]
-fn deleted_group_withheld_by_server_reports_unavailable_status() {
+fn deleted_group_withheld_by_server_reports_unavailable_status_and_no_progress() {
     let mut del_world = World::with_team();
     del_world.commit_to(OTHER_TEAM, "create-other", &create());
     del_world.commit("regrant", &grant("write"));
@@ -352,11 +369,71 @@ fn deleted_group_withheld_by_server_reports_unavailable_status() {
     let dir_del = TempTestDir::new("history-page-deleted-unavail");
     let mut dev_del = new_device(&dir_del);
     del_server.sync_checkpoint(&mut dev_del, TEAM);
-    let del_page = del_server
-        .read(&mut dev_del, del_world.read(Some(6)))
-        .unwrap();
+    let mut step = PolicyHistoryPageReadStep::new(del_world.read(Some(6)));
+    let mut pending = VecDeque::new();
+    let mut incoming = None;
+    let (del_page, final_progressed) = loop {
+        match step
+            .step_parallel(&mut dev_del, ORIGIN, SIGNED_AT, incoming, 4)
+            .unwrap()
+        {
+            PolicyHistoryParallelProgress::Waiting { dispatch, .. } => {
+                for item in dispatch {
+                    if item.1.contains(TEAM) {
+                        pending.push_back(item);
+                    } else {
+                        pending.push_front(item);
+                    }
+                }
+                let (slot_id, path) = pending.pop_front().unwrap();
+                incoming = Some((slot_id, del_server.answer(&path)));
+            }
+            PolicyHistoryParallelProgress::Done { page, progressed } => break (page, progressed),
+        }
+    };
     let withheld = group_change(&del_page["entries"][1], TEAM);
     assert_eq!(withheld["groupDetailsStatus"], "unavailable");
     assert_eq!(withheld["changes"], Value::Null);
     assert_eq!(withheld["grantChanges"], Value::Null);
+    assert!(
+        !final_progressed,
+        "final withheld deleted-group response must report progressed: false"
+    );
+}
+
+#[test]
+fn warmer_replay_from_start_preserves_after_version_delta_on_plus_one_group_edit() {
+    use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
+    use std::collections::BTreeMap;
+
+    let (world, _dir, mut device, mut server_v5) =
+        warm_team_then_commit_v5("history-page-warmer-replay-delta");
+    // Simulate `OrganizationCheckRun` replaying `PolicyHistoryPageReadStep` from
+    // `Phase::Start` after each HTTP answer with a recorded-response cache.
+    let mut recorded: BTreeMap<String, Value> = BTreeMap::new();
+    let page = loop {
+        let mut step = PolicyHistoryPageReadStep::new(world.read(None));
+        let mut incoming = None;
+        let outcome = loop {
+            match step.step(&mut device, ORIGIN, SIGNED_AT, incoming).unwrap() {
+                VerifiedReadProgress::Done(page) => break Some(page),
+                VerifiedReadProgress::Get(path) => {
+                    if let Some(cached) = recorded.get(&path) {
+                        incoming = Some(Ok(cached.clone()));
+                        continue;
+                    }
+                    let answer = server_v5.answer(&path).unwrap();
+                    let _ = recorded.insert(path, answer);
+                    break None;
+                }
+            }
+        };
+        if let Some(page) = outcome {
+            break page;
+        }
+    };
+    assert_eq!(versions(&page), [5, 4, 3, 2, 1]);
+    assert_eq!(server_v5.asked.len(), 3, "{:?}", server_v5.asked);
+    assert_eq!(query(&server_v5.asked[1], "beforeVersion"), "6");
+    assert_eq!(query(&server_v5.asked[1], "afterVersion"), "4");
 }
