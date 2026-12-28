@@ -9,7 +9,7 @@ the contract and the host supplies the adapter.
 | Contract | How the host supplies it | Who calls it |
 | --- | --- | --- |
 | `Logger` ([`logger.ts`](logger.ts)) | `createEngineRuntimeShell({ logger })`. Without one, `log` is a no-op and `logError` writes to the console through `logErrorToConsole`. | The SDK, for diagnostics |
-| `FileSaver` ([`fileSaver.ts`](fileSaver.ts)) | The app's `AppHostConfig` carries one per shell: the web shell clicks a hidden download link, Capacitor writes the file and opens the share sheet, and Electrobun writes to the Downloads folder. | The app's download actions. The SDK only defines the contract, so it stays React-free and every shell can implement it. |
+| `FileSaver` ([`fileSaver.ts`](fileSaver.ts)) | The app's `AppHostConfig` carries one per shell: the web shell clicks a hidden download link (or streams through `showSaveFilePicker` / chunked `Blob` via optional `saveFileStream`), Capacitor writes the file and opens the share sheet, and Electrobun writes to the Downloads folder. | The app's download actions. The SDK only defines the contract and `saveFileStreamToSaver` fallback, so it stays React-free and every shell can implement it. |
 
 A contract that one facade consumes stays beside that facade instead:
 
