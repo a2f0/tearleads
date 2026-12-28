@@ -64,9 +64,9 @@ export interface AppHostProfile {
   readonly features: AppHostFeatureFlags;
   readonly paneRuntimePolicy: PaneRuntimePolicy;
   /**
-   * The layout when neither the host nor the user's switch forces one. The
-   * demo prefers windows, for its side-by-side peers, wherever the screen can
-   * show them; the regular app opens in the routed (iPad / phone) shell.
+   * The layout when neither the host nor the user's switch forces one. Every
+   * profile opens in the routed (iPad / phone) shell; the demo shows its two
+   * peers side by side there wherever the screen is wide enough.
    */
   readonly preferredNavigationMode: NavigationMode;
   /**

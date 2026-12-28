@@ -34,9 +34,9 @@ pub enum PaneRuntimePolicy {
 /// Preferred layout navigation mode declared by a host profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreferredNavigationMode {
-    /// Routed mobile/desktop shell.
+    /// Routed iPad / phone shell.
     Routed,
-    /// Windowed multi-pane desktop/demo shell.
+    /// Windowed desktop shell.
     Windowed,
 }
 
@@ -125,7 +125,7 @@ pub fn resolve_app_host_profile(variant: &str) -> Result<AppHostProfileSpec, Vie
             variant_id: "demo",
             default_split: true,
             pane_runtime_policy: PaneRuntimePolicy::Isolated,
-            preferred_navigation_mode: PreferredNavigationMode::Windowed,
+            preferred_navigation_mode: PreferredNavigationMode::Routed,
             windows_maximized: true,
             features: AppHostFeatureFlags {
                 auto_generate_identity: true,

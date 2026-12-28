@@ -36,11 +36,7 @@ async function openSystemMonitor(pane: Locator): Promise<void> {
   const statusTab = pane.getByRole("tab", { name: "Status" });
   if ((await statusTab.count()) === 0) {
     await pane.getByRole("button", { name: "Menu", exact: true }).click();
-    await pane
-      .page()
-      .locator(".menu")
-      .getByRole("button", { name: "System Monitor" })
-      .click();
+    await pane.getByRole("link", { name: "System Monitor" }).click();
   }
   await expect(statusTab).toBeVisible({ timeout: 30_000 });
 }

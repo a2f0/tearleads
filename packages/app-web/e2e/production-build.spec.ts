@@ -10,27 +10,10 @@ import { testReleaseUpdate } from "./releaseUpdateTests";
 
 async function assertDemoLayout(page: Page): Promise<void> {
   const originalViewport = page.viewportSize();
-  await expect(page.locator(".layout--demo-peer-split")).toBeVisible();
-  // Both peers' trays are up, each with the runtime layout switch.
-  const toRoutedButtons = page.getByRole("button", {
-    name: "Switch to iPad / mobile layout",
-  });
-  await expect(toRoutedButtons).toHaveCount(2);
-  // Each peer's pane opens its app maximized, filling the pane.
-  const panes = page.locator(".pane:not(.pane-hidden)");
-  await expect(panes).toHaveCount(2);
-  for (const pane of await panes.all()) {
-    await expect(pane.locator("section.window")).toHaveClass(
-      /window--maximized/,
-    );
-  }
-
-  // Runtime toggle switches both peers into side-by-side tablet panes with
-  // bottom launchers, and back to windows without dropping either peer.
-  await toRoutedButtons.first().click();
-  await expect(
-    page.locator(".layout--demo-peer-split.layout--routed"),
-  ).toBeVisible();
+  // The demo opens both peers in side-by-side tablet panes with bottom
+  // launchers.
+  const tabletSplit = page.locator(".layout--demo-peer-split.layout--routed");
+  await expect(tabletSplit).toBeVisible();
   const routedPanes = page.locator(".routed-pane--tablet");
   await expect(routedPanes).toHaveCount(2);
   for (const pane of await routedPanes.all()) {
@@ -42,12 +25,30 @@ async function assertDemoLayout(page: Page): Promise<void> {
   await expect(
     page.locator(".pane-right .routed-pane-taskbar-start"),
   ).toHaveText("Peer 2");
+
+  // Both peers' trays carry the runtime layout switch. It shows both peers in
+  // windows, each app maximized to fill its pane, and back in tablet panes
+  // without dropping either peer.
+  const toWindowedButtons = page.getByRole("button", {
+    name: "Switch to windowed layout",
+  });
+  await expect(toWindowedButtons).toHaveCount(2);
+  await toWindowedButtons.first().click();
+  await expect(tabletSplit).toHaveCount(0);
+  await expect(page.locator(".layout--demo-peer-split")).toBeVisible();
+  const panes = page.locator(".pane:not(.pane-hidden)");
+  await expect(panes).toHaveCount(2);
+  for (const pane of await panes.all()) {
+    await expect(pane.locator("section.window")).toHaveClass(
+      /window--maximized/,
+    );
+  }
   await page
-    .getByRole("button", { name: "Switch to windowed layout" })
+    .getByRole("button", { name: "Switch to iPad / mobile layout" })
     .first()
     .click();
-  await expect(page.locator(".layout--demo-peer-split")).toBeVisible();
-  await expect(page.locator(".pane:not(.pane-hidden)")).toHaveCount(2);
+  await expect(tabletSplit).toBeVisible();
+  await expect(routedPanes).toHaveCount(2);
 
   // Below 1024px the demo collapses to one routed peer at a time with a peer
   // switcher in the taskbar, then returns to the split when widened.
@@ -60,7 +61,7 @@ async function assertDemoLayout(page: Page): Promise<void> {
   await expect(page.locator(".routed-pane.pane-right")).toBeVisible();
   await expect(page.locator(".routed-pane.pane-left")).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(page.locator(".layout--demo-peer-split")).toBeVisible();
+  await expect(tabletSplit).toBeVisible();
   if (originalViewport) {
     await page.setViewportSize(originalViewport);
   }
