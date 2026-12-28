@@ -291,9 +291,9 @@ or `createOrganization`. The user then sees an error and can try again.
 
 ## Settled and removed
 
-All three groups below were verified against live engine paths and their
-uncalled repository functions and types were removed (while keeping the SQLite
-tables intact for database compatibility and cache clearing via
+All three groups below were checked against the live engine paths and tests,
+and their uncalled repository functions and types were removed (while keeping
+the SQLite tables intact for database compatibility and cache clearing via
 `clear_principal_policy_caches` and `remote_reset_clear.rs`):
 
 - **Older group keys (removed):** `upsert_principal_key_envelope_archive`,
@@ -302,20 +302,29 @@ tables intact for database compatibility and cache clearing via
   `retain_principal_policy_bundle`, and `find_indexed_bundle_heads` (plus
   `PrincipalKeyEnvelopeArchiveRow` and `KeyEnvelopeCandidate`). Sync
   ([`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs))
-  and roster vouching
-  ([`roster_vouching.rs`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs))
-  fetch, verify, and unwrap historical group member envelopes on demand from
-  the server whenever a projection cites an older group state, while
+  fetches, verifies, and unwraps historical group member envelopes on demand
+  from the server when a projection cites an older group state (covered by
+  [`step_container_restore_group_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_container_restore_group_tests.rs)
+  and
+  [`step_machine_detach_policy_security_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_machine_detach_policy_security_tests.rs));
+  [`roster_vouching.rs`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs)
+  fetches and verifies historical `Members` envelopes separately for admission
+  proof without unwrapping keys, while
   [`policy_snapshot.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_snapshot.rs)
-  opens the current key for group mutations.
+  opens the current key for group mutations. Whether a rotation could still
+  leave an older folder unreadable if the server no longer serves those
+  historical envelopes remains an open server-retention boundary, not a gap the
+  removed local archive fixed.
 - **A damaged saved policy history (removed):**
   `discard_principal_history_prefix` and `discard_principal_history_stage`. The
   engine [reads a damaged policy
-  again](../principals/principal-history-recovery.md#what-protects-it),
-  overwrites the rejected prefix via `save_principal_history_prefix`, and
-  clears all derived policy/history cache tables on Rebuild Sync State via
-  `clear_principal_policy_caches`
+  again](../principals/principal-history-recovery.md#what-protects-it) and
+  overwrites the rejected prefix via `save_principal_history_prefix`
   ([`admin_damaged_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_damaged_policy_tests.rs)).
+  Damage in the earlier states of a saved multi-page policy is not repaired
+  automatically during normal sync; **Rebuild Sync State** clears all derived
+  policy and history cache tables via `clear_principal_policy_caches` so they
+  verify fresh from the first page.
 - **Reusing saved folder evidence after a restart (removed):**
   `list_org_kek_level_headers`, `list_recent_org_manifest_bundles`,
   `drop_held_manifest_bundles_matching_digest`, and

@@ -32,7 +32,7 @@ pub struct VerifiedAccessManifestBundle {
     pub epoch: i64,
     /// Serialized verified bundle JSON.
     pub bundle_json: String,
-    /// Canonical SHA-256 digest of the bundle payload (used for CAS & dedup).
+    /// Canonical SHA-256 digest of the bundle payload (used for touch-first dedup).
     pub bundle_digest: String,
     /// ISO-8601 timestamp when last verified/touched.
     pub verified_at: String,

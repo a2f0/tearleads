@@ -148,6 +148,8 @@ fn assert_prune_preserves_bundle_state_hash(
         .map(|row| row.state_hash)
         .collect();
     assert!(!kept.contains("sh-4-unreferenced"));
+    assert!(kept.contains("sh-1"));
+    assert!(kept.contains("sh-2"));
     assert!(kept.contains("sh-3"));
     assert!(kept.contains("sh-4"));
     assert!(kept.contains("sh-5"));
