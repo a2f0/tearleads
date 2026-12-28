@@ -229,23 +229,46 @@ test("a row's menu closes when Back or Forward opens a blob", async () => {
   expect(document.querySelector(".menu")).toBeNull();
 });
 
-test("a document's menu closes when Back leads to another blob", async () => {
-  const references = [createTestBlobReference()];
-  const { follow, open, view } = renderBlobBrowser({
-    rows: [
-      { ...FRONT, references },
-      { ...BACK, references },
-    ],
+test.each([
+  { bytes: "other bytes", storageKey: "storage-2" },
+  { bytes: "the same bytes", storageKey: "storage-1" },
+])(
+  "a document's menu closes when Back leads to a blob of $bytes",
+  async ({ storageKey }) => {
+    const references = [createTestBlobReference()];
+    const { follow, open, view } = renderBlobBrowser({
+      rows: [
+        { ...FRONT, references },
+        { ...BACK, references, storageKey },
+      ],
+      route: LIST,
+    });
+    await open("blob-1");
+    await follow({ blobId: "blob-2", storageKey: null });
+    fireEvent.contextMenu(
+      await view.findByRole("button", { name: "Linked Note" }),
+    );
+    await waitFor(() => expect(document.querySelector(".menu")).toBeTruthy());
+    // The blob opened from the list is at hand, so it shows without a new read.
+    await follow({ blobId: "blob-1", storageKey: null });
+    expect(view.getByRole("button", { name: "Linked Note" })).toBeTruthy();
+    expect(document.querySelector(".menu")).toBeNull();
+  },
+);
+
+test("Forward reads a blob again that another search left out", async () => {
+  const { follow, open, setRows, view } = renderBlobBrowser({
+    rows: [FRONT, BACK],
     route: LIST,
   });
   await open("blob-1");
-  await follow({ blobId: "blob-2", storageKey: null });
-  fireEvent.contextMenu(
-    await view.findByRole("button", { name: "Linked Note" }),
+  await follow(LIST);
+  fireEvent.change(getSearch(view), { target: { value: "blob-2" } });
+  await waitFor(() =>
+    expect(view.queryByRole("button", { name: "blob-1" })).toBeNull(),
   );
-  await waitFor(() => expect(document.querySelector(".menu")).toBeTruthy());
-  // The blob opened from the list is at hand, so it shows without a new read.
+  await setRows([{ ...FRONT, mimeType: "image/png" }, BACK]);
   await follow({ blobId: "blob-1", storageKey: null });
-  expect(view.getByRole("button", { name: "Linked Note" })).toBeTruthy();
-  expect(document.querySelector(".menu")).toBeNull();
+  expect(await view.findByText("image/png")).toBeTruthy();
+  expect(view.queryByText("text/plain")).toBeNull();
 });

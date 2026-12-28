@@ -98,6 +98,8 @@ export function useBlobBrowserData(params: {
     handleQueryChange: useCallback(
       (query: string) => {
         handleQueryChange(query);
+        // The list may no longer hold it, and so cannot keep it up to date.
+        setVisitedBlob(null);
         // Another search gives up on the link that this one was for.
         if (!isBlobListRoute(route)) {
           setRoute(BLOB_LIST_ROUTE, { replace: true });

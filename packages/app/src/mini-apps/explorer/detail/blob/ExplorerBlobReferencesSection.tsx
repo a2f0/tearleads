@@ -8,7 +8,7 @@ import {
   MenuItem,
   useContextMenuState,
 } from "@tearleads/windowing";
-import { type MouseEvent, useMemo } from "react";
+import { type MouseEvent, useEffect, useMemo } from "react";
 import { getStoredIconComponent } from "../../../../components/icons/storedIcon";
 import { FileIcon, InfoIcon } from "../../../../components/icons/themedIcons";
 import {
@@ -355,6 +355,9 @@ export function BlobReferencesSection(params: {
   const columns = useMemo(() => getBlobReferenceColumns(compact), [compact]);
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<BlobReferenceContextTarget>();
+  const blobKey = params.blob.key;
+  // Back can swap the blob under an open menu, which is not the new blob's.
+  useEffect(closeContextMenu, [blobKey, closeContextMenu]);
   const keyboard = useKeyboardListNavigation({
     canFocusItem: (reference) => reference.containerId !== null,
     getItemKey: getBlobReferenceKey,
