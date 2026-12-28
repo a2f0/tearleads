@@ -52,6 +52,13 @@ fn raw_get_sync_status(handle: u64) -> i32 {
     rc
 }
 
+fn open_tsan_session(handle: u64, origin: &str, tag: &str) {
+    let user = format!("u-tsan-{tag}");
+    let device = format!("d-tsan-{tag}");
+    let token = format!("tok-tsan-{tag}-0123456789");
+    start_sync_session(handle, origin, &user, &device, &token);
+}
+
 #[test]
 fn concurrent_pollers_reconfigure_and_close_race_cleanly() {
     for _ in 0..4 {
@@ -115,13 +122,7 @@ fn concurrent_drain_cancel_proto_call_and_close_teardown() {
             json!({ "enabled": true, "apiOrigin": origin, "httpTimeoutMs": 2000 }).to_string();
         let (rc, epoch) = enable_native_sync_epoch(handle, &cfg);
         assert_eq!(rc, 0);
-        start_sync_session(
-            handle,
-            &origin,
-            "u-tsan-drain",
-            "d-tsan-drain",
-            "tok-tsan-drain-0123456789",
-        );
+        open_tsan_session(handle, &origin, "drain");
 
         let poller = thread::spawn(move || {
             loop {
@@ -161,13 +162,7 @@ fn concurrent_multi_closer_race_succeeds_exactly_once() {
     let handle = open_seeded_handle();
     let cfg = json!({ "enabled": true, "apiOrigin": origin }).to_string();
     assert_eq!(enable_native_sync(handle, &cfg), 0);
-    start_sync_session(
-        handle,
-        &origin,
-        "u-tsan-close",
-        "d-tsan-close",
-        "tok-tsan-close-0123456789",
-    );
+    open_tsan_session(handle, &origin, "close");
     let _ = sync_step(handle);
 
     let go = Arc::new(AtomicBool::new(false));

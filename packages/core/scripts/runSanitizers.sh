@@ -103,32 +103,33 @@ resolve_java_home() {
 
 CLANG_BIN="$(resolve_clang)"
 
-SANITIZER_TMP_DIRS=()
-cleanup_tmp_dirs() {
-  if [ "${#SANITIZER_TMP_DIRS[@]}" -eq 0 ]; then
+SANITIZER_TMP_PATHS=()
+cleanup_tmp_paths() {
+  if [ "${#SANITIZER_TMP_PATHS[@]}" -eq 0 ]; then
     return 0
   fi
-  local dir
-  for dir in "${SANITIZER_TMP_DIRS[@]}"; do
-    if [ -n "$dir" ] && [ -d "$dir" ]; then
-      rm -rf "$dir"
+  local path
+  for path in "${SANITIZER_TMP_PATHS[@]}"; do
+    if [ -n "$path" ] && [ -e "$path" ]; then
+      rm -rf "$path"
     fi
   done
 }
-trap cleanup_tmp_dirs EXIT
+trap cleanup_tmp_paths EXIT
 
-# Run a cargo test command and fail if the filter matches zero passing tests.
+# Stream cargo test output live and fail if the filter matches zero passing tests.
 run_checked_cargo_test() {
-  local output status
+  local log_file status
+  log_file="$(mktemp "${TMPDIR:-/tmp}/tearleads-san-log.XXXXXX")"
+  SANITIZER_TMP_PATHS+=("$log_file")
   set +e
-  output="$("$@" 2>&1)"
-  status=$?
+  "$@" 2>&1 | tee "$log_file"
+  status="${PIPESTATUS[0]}"
   set -e
-  printf '%s\n' "$output"
   if [ "$status" -ne 0 ]; then
     return "$status"
   fi
-  if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed;' <<< "$output"; then
+  if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed;' "$log_file"; then
     echo "error: cargo test filter matched zero passing tests: $*" >&2
     return 1
   fi
@@ -141,7 +142,7 @@ run_checked_cargo_test() {
 clang_matches_rustc_asan() {
   local probe_dir probe_c probe_o c_sym rust_asan_lib
   probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/tearleads-asan-probe.XXXXXX")"
-  SANITIZER_TMP_DIRS+=("$probe_dir")
+  SANITIZER_TMP_PATHS+=("$probe_dir")
   probe_c="$probe_dir/probe.c"
   probe_o="$probe_dir/probe.o"
   printf 'int probe(int x) { return x + 1; }\n' > "$probe_c"
@@ -158,6 +159,21 @@ clang_matches_rustc_asan() {
     fi
   done
   return 1
+}
+
+run_asan_suite() {
+  local target_dir="$1" c_san_flags="$2" asan_opts="$3"
+  shift 3
+  CC="$CLANG_BIN" \
+  CFLAGS="$c_san_flags" \
+  ASAN_OPTIONS="$asan_opts" \
+  UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
+  RUSTFLAGS="-Zsanitizer=address -Clinker=$CLANG_BIN" \
+    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
+      --manifest-path "$PKG_ROOT/Cargo.toml" \
+      --target "$HOST_TARGET" \
+      --target-dir "$target_dir" \
+      "$@"
 }
 
 run_asan() {
@@ -180,38 +196,9 @@ run_asan() {
   # on Linux (and Miri also enforces leak freedom on the pure-Rust ABI suites).
   local native_full_asan_opts="halt_on_error=1:abort_on_error=1:detect_leaks=0"
 
-  CC="$CLANG_BIN" \
-  CFLAGS="$c_san_flags" \
-  ASAN_OPTIONS="$strict_asan_opts" \
-  UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
-  RUSTFLAGS="-Zsanitizer=address -Clinker=$CLANG_BIN" \
-    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
-      --manifest-path "$PKG_ROOT/Cargo.toml" \
-      --target "$HOST_TARGET" \
-      --target-dir "$target_dir" \
-      -p tearleads-sqlite
-
-  CC="$CLANG_BIN" \
-  CFLAGS="$c_san_flags" \
-  ASAN_OPTIONS="$strict_asan_opts" \
-  UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
-  RUSTFLAGS="-Zsanitizer=address -Clinker=$CLANG_BIN" \
-    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
-      --manifest-path "$PKG_ROOT/Cargo.toml" \
-      --target "$HOST_TARGET" \
-      --target-dir "$target_dir" \
-      -p tearleads-native --lib buffer::tests
-
-  CC="$CLANG_BIN" \
-  CFLAGS="$c_san_flags" \
-  ASAN_OPTIONS="$native_full_asan_opts" \
-  UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
-  RUSTFLAGS="-Zsanitizer=address -Clinker=$CLANG_BIN" \
-    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
-      --manifest-path "$PKG_ROOT/Cargo.toml" \
-      --target "$HOST_TARGET" \
-      --target-dir "$target_dir" \
-      -p tearleads-native --lib
+  run_asan_suite "$target_dir" "$c_san_flags" "$strict_asan_opts" -p tearleads-sqlite
+  run_asan_suite "$target_dir" "$c_san_flags" "$strict_asan_opts" -p tearleads-native --lib buffer::tests
+  run_asan_suite "$target_dir" "$c_san_flags" "$native_full_asan_opts" -p tearleads-native --lib
 }
 
 run_jni() {
@@ -236,7 +223,7 @@ run_jni() {
 
   echo "=== Host JNI C harness under ASan + UBSan (tearleads_jni.c) ==="
   work_dir="$(mktemp -d "${TMPDIR:-/tmp}/tearleads-jni-san.XXXXXX")"
-  SANITIZER_TMP_DIRS+=("$work_dir")
+  SANITIZER_TMP_PATHS+=("$work_dir")
   bin_path="$work_dir/tearleads_jni_test"
 
   if clang_matches_rustc_asan; then
@@ -245,6 +232,7 @@ run_jni() {
     cargo_rustflags="-Zsanitizer=address -Clinker=$CLANG_BIN"
     extra_link_flags=("-Wl,-rpath,$RUST_LIB_DIR")
   else
+    echo "note: clang ASan ABI differs from ${SANITIZER_TOOLCHAIN}; instrumenting tearleads_jni.c under ASan+UBSan against uninstrumented libtearleads_native (Rust side covered by asan mode)"
     target_dir="${SANITIZER_JNI_TARGET_DIR:-${SANITIZER_TARGET_DIR:+${SANITIZER_TARGET_DIR}-jni}}"
     target_dir="${target_dir:-$PKG_ROOT/target/san-jni}"
   fi
@@ -287,32 +275,28 @@ run_jni() {
     "$bin_path"
 }
 
+run_tsan_suite() {
+  local target_dir="$1" c_tsan_flags="$2"
+  shift 2
+  CC="$CLANG_BIN" \
+  CFLAGS="$c_tsan_flags" \
+  TSAN_OPTIONS="halt_on_error=1" \
+  RUSTFLAGS="-Zsanitizer=thread -Clinker=$CLANG_BIN" \
+    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
+      -Zbuild-std=std,panic_unwind \
+      --manifest-path "$PKG_ROOT/Cargo.toml" \
+      --target "$HOST_TARGET" \
+      --target-dir "$target_dir" \
+      "$@"
+}
+
 run_tsan() {
   local target_dir="${SANITIZER_TARGET_DIR:-$PKG_ROOT/target/san-tsan}"
   local c_tsan_flags="-fsanitize=thread -fno-omit-frame-pointer"
   echo "=== TSan (${SANITIZER_TOOLCHAIN}, ${HOST_TARGET}, CC=${CLANG_BIN}, C=${c_tsan_flags}) ==="
 
-  CC="$CLANG_BIN" \
-  CFLAGS="$c_tsan_flags" \
-  TSAN_OPTIONS="halt_on_error=1" \
-  RUSTFLAGS="-Zsanitizer=thread -Clinker=$CLANG_BIN" \
-    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
-      -Zbuild-std=std,panic_unwind \
-      --manifest-path "$PKG_ROOT/Cargo.toml" \
-      --target "$HOST_TARGET" \
-      --target-dir "$target_dir" \
-      -p tearleads-sqlite --lib thread_tests
-
-  CC="$CLANG_BIN" \
-  CFLAGS="$c_tsan_flags" \
-  TSAN_OPTIONS="halt_on_error=1" \
-  RUSTFLAGS="-Zsanitizer=thread -Clinker=$CLANG_BIN" \
-    run_checked_cargo_test cargo +"$SANITIZER_TOOLCHAIN" test \
-      -Zbuild-std=std,panic_unwind \
-      --manifest-path "$PKG_ROOT/Cargo.toml" \
-      --target "$HOST_TARGET" \
-      --target-dir "$target_dir" \
-      -p tearleads-native --lib sync::
+  run_tsan_suite "$target_dir" "$c_tsan_flags" -p tearleads-sqlite --lib thread_tests
+  run_tsan_suite "$target_dir" "$c_tsan_flags" -p tearleads-native --lib sync::
 }
 
 case "$MODE" in

@@ -30,19 +30,21 @@ if [ -n "$MIRI_TARGET_DIR" ]; then
   COMMON_FLAGS+=(--target-dir "$MIRI_TARGET_DIR")
 fi
 
+MIRI_LOG="$(mktemp "${TMPDIR:-/tmp}/tearleads-miri-log.XXXXXX")"
+trap 'rm -f "$MIRI_LOG"' EXIT
+
 run_miri_test() {
   local miri_flags="$1"
   shift
-  local output status
+  local status
   set +e
-  output="$(MIRIFLAGS="$miri_flags" cargo +"$MIRI_TOOLCHAIN" miri test "${COMMON_FLAGS[@]}" "$@" 2>&1)"
-  status=$?
+  MIRIFLAGS="$miri_flags" cargo +"$MIRI_TOOLCHAIN" miri test "${COMMON_FLAGS[@]}" "$@" 2>&1 | tee "$MIRI_LOG"
+  status="${PIPESTATUS[0]}"
   set -e
-  printf '%s\n' "$output"
   if [ "$status" -ne 0 ]; then
     return "$status"
   fi
-  if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed;' <<< "$output"; then
+  if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed;' "$MIRI_LOG"; then
     echo "error: Miri filter matched zero passing tests: $*" >&2
     return 1
   fi
