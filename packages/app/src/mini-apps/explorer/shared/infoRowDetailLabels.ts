@@ -1,6 +1,7 @@
-/** Get Info's row detail: the dialog a table row opens with its full fields. */
+/** Get Info's row detail: a table row in full, in place of its table. */
 export const EXPLORER_INFO_ROW_DETAIL_LABELS = {
   infoRowDetailAttachmentTitle: "Attachment",
+  infoRowDetailBackAction: "Back to List",
   infoRowDetailBindingRow: "Binding",
   infoRowDetailContainerIdRow: "Container ID",
   infoRowDetailContainerRow: "Container",
@@ -10,6 +11,7 @@ export const EXPLORER_INFO_ROW_DETAIL_LABELS = {
   infoRowDetailKeyEpochIdRow: "Key Epoch ID",
   infoRowDetailLaneIdRow: "Lane ID",
   infoRowDetailManifestHashRow: "Manifest Hash",
+  infoRowDetailNotLoaded: "The linked row is not in this list yet.",
   infoRowDetailOpenBlobAction: "Open in Blob Browser",
   infoRowDetailPathEntryTitle: "Path Entry",
   infoRowDetailStorageKeyRow: "Storage Key",

@@ -190,6 +190,7 @@ function useExplorerRoutedBackAction({
   model: ExplorerModel;
   route: ExplorerModel["routeState"]["route"];
 }) {
+  const { infoNavigation } = model.routeState;
   const ownsDetailBack = chromeOwnsRouteBackedDetailBack({ historyCanGoBack });
   const backAction = useMemo(() => {
     // Every branch below is route-backed, so wherever the host offers a Back
@@ -198,6 +199,13 @@ function useExplorerRoutedBackAction({
     // {@link chromeOwnsRouteBackedDetailBack}.
     if (!ownsDetailBack) {
       return null;
+    }
+
+    if (infoNavigation.place.rowKey !== null) {
+      return {
+        label: EXPLORER_LABELS.infoRowDetailBackAction,
+        onBack: infoNavigation.closeInfoRow,
+      };
     }
 
     // Each exit REPLACES the dead-end route it leaves. This branch only runs
@@ -258,6 +266,7 @@ function useExplorerRoutedBackAction({
         return null;
     }
   }, [
+    infoNavigation,
     model.routeState.navigateBackFromBlobBrowser,
     model.routeState.openOutgoingRoute,
     model.routeState.openSyncLanesRoute,

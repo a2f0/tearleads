@@ -10,9 +10,11 @@ import {
   MiniAppTabPanel,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
+import type { ExplorerInfoTabOf } from "../../model/explorerInfoPlace";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { ExplorerIconTab } from "../ExplorerIconTab";
+import { useExplorerInfoTab } from "../row-detail/ExplorerInfoNavigation";
 import {
   ExplorerContainerInfoActions,
   ExplorerContainerInfoHeader,
@@ -29,11 +31,12 @@ import {
   ExplorerContainerInfoPrincipalGrantsSection,
 } from "./ExplorerContainerInfoSharingSections";
 import {
-  type ContainerInfoTabId,
   type ExplorerContainerInfoPanelProps,
   type ExplorerContainerInfoShareDraft,
   useExplorerContainerInfoPanelState,
 } from "./useExplorerContainerInfoPanelState";
+
+type ContainerInfoTabId = ExplorerInfoTabOf<"container-info">;
 
 const CONTAINER_INFO_TABS: ReadonlyArray<
   MiniAppTabDescriptor<ContainerInfoTabId>
@@ -258,19 +261,19 @@ function ExplorerContainerInfoTabPanel(params: {
 }
 
 function ExplorerContainerInfoFrame(params: {
+  activeTab: ContainerInfoTabId;
   panel: ExplorerContainerInfoPanelProps;
   state: ReturnType<typeof useExplorerContainerInfoPanelState>;
+  setActiveTab: (tab: ContainerInfoTabId) => void;
   tabIdPrefix: string;
 }) {
-  const { panel, state, tabIdPrefix } = params;
+  const { activeTab, panel, setActiveTab, state, tabIdPrefix } = params;
   const {
-    activeTab,
     containerInfo,
     containerInfoError,
     handleShareWithPeer,
     isLoadingContainerInfo,
     isSubmitting,
-    setActiveTab,
     setPanelError,
     shareDraft,
   } = state;
@@ -320,6 +323,10 @@ export function ExplorerContainerInfoPanel(
   params: ExplorerContainerInfoPanelProps,
 ) {
   const state = useExplorerContainerInfoPanelState(params);
+  const [activeTab, setActiveTab] = useExplorerInfoTab(
+    CONTAINER_INFO_TABS,
+    "general",
+  );
   const tabIdPrefix = useId();
   const { isSubmitting, shareDraft, submitState } = state;
 
@@ -340,7 +347,9 @@ export function ExplorerContainerInfoPanel(
       ) : null}
       {/* Keep the General field's save owner mounted during sharing. */}
       <ExplorerContainerInfoFrame
+        activeTab={activeTab}
         panel={params}
+        setActiveTab={setActiveTab}
         state={state}
         tabIdPrefix={tabIdPrefix}
       />
@@ -360,7 +369,7 @@ export function ExplorerContainerInfoPanel(
         showShareButton={
           !isSubmitting &&
           params.canShareContainer &&
-          state.activeTab === "sharing" &&
+          activeTab === "sharing" &&
           Boolean(state.containerInfo?.remoteInfo)
         }
       />

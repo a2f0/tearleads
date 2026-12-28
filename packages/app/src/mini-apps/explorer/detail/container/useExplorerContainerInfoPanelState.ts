@@ -3,13 +3,7 @@ import type {
   ContainerShareAccessLevel,
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
-import {
-  type FormEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useState,
-} from "react";
+import { type FormEvent, type ReactNode, useCallback, useState } from "react";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
@@ -77,9 +71,6 @@ export interface ExplorerContainerInfoPanelProps {
   // The session the panel shares in; a share pending across a switch stops.
   shareScope: ExplorerShareScope;
 }
-
-export type ContainerInfoTabId =
-  "general" | "icon" | "sharing" | "security" | "sync";
 
 // The form submits whichever recipient kind is chosen; the demo peer button
 // shares outside the form with the default permission.
@@ -207,7 +198,6 @@ export function useExplorerContainerInfoPanelState(
   params: ExplorerContainerInfoPanelProps,
 ) {
   const { containerId } = params;
-  const [activeTab, setActiveTab] = useState<ContainerInfoTabId>("general");
   const infoState = useExplorerContainerInfo({
     containerId,
     loadContainerInfo: params.loadContainerInfo,
@@ -239,12 +229,7 @@ export function useExplorerContainerInfoPanelState(
     setSubmitState,
   });
 
-  useEffect(() => {
-    setActiveTab("general");
-  }, [containerId]);
-
   return {
-    activeTab,
     containerInfo: infoState.containerInfo,
     containerInfoError: infoState.containerInfoError,
     handleShare: submissions.handleShare,
@@ -252,7 +237,6 @@ export function useExplorerContainerInfoPanelState(
     isLoadingContainerInfo: infoState.isLoadingContainerInfo,
     isSubmitting,
     panelError: infoState.panelError,
-    setActiveTab,
     setPanelError: infoState.setPanelError,
     shareDraft: draftState.shareDraft,
     submitState,
