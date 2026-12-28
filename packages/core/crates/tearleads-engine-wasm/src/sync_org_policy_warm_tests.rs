@@ -414,7 +414,8 @@ fn restore_remote_reset_and_unread_group_names_error_keep_bg_sync_and_warmer_con
     assert!(state.sync.as_ref().unwrap().org_read_model_syncs.has_due(0));
 
     // 3. Storage error in list_unread_group_names rests warmer instead of marking settled.
-    let (host_b, mut state_b, fixture_b, _wf_b, mut inflight_b) = start_six_group_parallel_fanout();
+    let (host_b, mut state_b, fixture_b, _wf_b, mut inflight_b, _) =
+        start_six_group_parallel_fanout(false);
     while let Some((req_id, url)) = inflight_b.pop() {
         let group = fixture_b
             .groups

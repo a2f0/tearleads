@@ -167,9 +167,15 @@ fn a_page_names_the_signer_and_the_change_of_every_version() {
         }])
     );
     assert_eq!(page["entries"][1]["version"], 1);
-    // A view that reloads whenever data changes would ask again forever.
+    // Emits only the narrow non-slice org-policy-history progress key (never org-manager).
     let effects = done["effects"].as_array().unwrap();
-    assert!(effects.iter().all(|e| e["type"] != "invalidateSlices"));
+    let invalidated: Vec<&str> = effects
+        .iter()
+        .filter(|e| e["type"] == "invalidateSlices")
+        .flat_map(|e| e["sliceKeys"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(invalidated, vec!["org-policy-history"]);
 }
 
 #[test]
@@ -184,4 +190,67 @@ fn a_page_whose_signature_does_not_verify_is_refused() {
     let request = first_http(&started).0;
     let done = deliver_json(&host, &mut state, request, 200, &answer);
     assert_eq!(done["lastWorkflowResult"]["ok"], false, "{done}");
+}
+
+#[test]
+fn pump_parallel_policy_reads_tops_up_queued_group_and_guards_restore_and_user_switch() {
+    // 1. Positive dispatch: another foreground read holds slot 4 (so 3 parallel group slots run
+    //    and 2 remain queued). Freeing slot 4 lets pump_parallel_policy_reads dispatch 1 queued
+    //    group without exceeding MAX_FOREGROUND_CONCURRENT_HTTP = 4.
+    let (host, mut state, _fixture, _wf_id, _inflight, other_req) =
+        parallel::start_six_group_parallel_fanout(true);
+    let sync = state.sync.as_mut().unwrap();
+    let _ = sync.driver.take_matching_http(other_req.unwrap());
+    let mut pump_effects = Vec::new();
+    assert!(
+        sync.pump_parallel_policy_reads(&host, &mut pump_effects)
+            .is_none()
+    );
+    let sent_count = pump_effects
+        .iter()
+        .filter(|e| matches!(e, tearleads_client::execution::HostEffect::SendHttp { .. }))
+        .count();
+    assert_eq!(
+        sent_count, 1,
+        "expected exactly 1 queued group dispatched: {pump_effects:?}"
+    );
+    assert_eq!(sync.driver.active_http_request_ids().len(), 4);
+
+    // 2. Pre-restore guard: with 3 slots in flight + 2 queued, note_restore prevents pumping.
+    let (h_r, mut st_r, _fix_r, _wf_r, _inf_r, other_r) =
+        parallel::start_six_group_parallel_fanout(true);
+    st_r.note_restore(&h_r);
+    let sync_r = st_r.sync.as_mut().unwrap();
+    let _ = sync_r.driver.take_matching_http(other_r.unwrap());
+    let mut restore_effects = Vec::new();
+    assert!(
+        sync_r
+            .pump_parallel_policy_reads(&h_r, &mut restore_effects)
+            .is_none()
+    );
+    assert!(
+        restore_effects.is_empty(),
+        "pre-restore workflow must not dispatch queued groups: {restore_effects:?}"
+    );
+
+    // 3. Mismatched session user guard: with 3 slots in flight + 2 queued, another user is skipped.
+    let (h2, mut st2, _fix2, wf_id2, _inf2, other2) =
+        parallel::start_six_group_parallel_fanout(true);
+    let sync2 = st2.sync.as_mut().unwrap();
+    let _ = sync2.driver.take_matching_http(other2.unwrap());
+    sync2
+        .parallel_policy_reads
+        .get_mut(&wf_id2)
+        .unwrap()
+        .session_user_id = Some("other-user".to_owned());
+    let mut user_effects = Vec::new();
+    assert!(
+        sync2
+            .pump_parallel_policy_reads(&h2, &mut user_effects)
+            .is_none()
+    );
+    assert!(
+        user_effects.is_empty(),
+        "mismatched-user workflow must not dispatch queued groups: {user_effects:?}"
+    );
 }

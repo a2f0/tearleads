@@ -195,12 +195,15 @@ impl WasmSyncRuntime {
         if self.available_parallel_foreground_slots(now_ms) == 0 {
             return None;
         }
+        let current_user = self.session_user_id();
         let queued_ids: Vec<u64> = self
             .parallel_policy_reads
             .iter()
             .filter_map(|(&wf_id, wf)| {
-                (wf_id >= self.first_request_since_restore && wf.step.has_queued_parallel_groups())
-                    .then_some(wf_id)
+                (wf_id >= self.first_request_since_restore
+                    && wf.session_user_id == current_user
+                    && wf.step.has_queued_parallel_groups())
+                .then_some(wf_id)
             })
             .collect();
         for wf_id in queued_ids {
@@ -280,6 +283,9 @@ impl WasmSyncRuntime {
                 None
             }
             Ok(PolicyHistoryParallelProgress::Done(page)) => {
+                if answered {
+                    push_invalidation_effect(effects, &[ORG_POLICY_HISTORY_PROGRESS_KEY]);
+                }
                 let _ = self
                     .driver
                     .drop_remote_workflow_removing_effects(workflow_id, effects);

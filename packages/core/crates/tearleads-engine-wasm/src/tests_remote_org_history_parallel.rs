@@ -192,13 +192,17 @@ pub(crate) fn install_alice_signer(
     .unwrap();
 }
 
-pub(crate) fn start_six_group_parallel_fanout() -> (
+pub(crate) type FanoutSlots = Vec<(u64, String)>;
+pub(crate) type FanoutState = (
     NativeCallbackHost,
     WasmEngineState,
     SixGroupOrgFixture,
     u64,
-    Vec<(u64, String)>,
-) {
+    FanoutSlots,
+    Option<u64>,
+);
+
+pub(crate) fn start_six_group_parallel_fanout(hold_one_slot: bool) -> FanoutState {
     let (host, mut state) = setup_sync(true);
     let alice = gen_keys(0x91);
     install_alice_signer(&host, &mut state, &alice);
@@ -253,7 +257,22 @@ pub(crate) fn start_six_group_parallel_fanout() -> (
     assert_eq!(admin_reqs.len(), 1);
     assert!(admin_reqs[0].1.contains(&fixture.groups[0].head.state_hash));
 
-    // 4. Deliver Admins -> fans out 4 concurrent group reads (leaving 5th queued).
+    let other_req = hold_one_slot.then(|| {
+        let extra = call_ok(
+            &host,
+            &mut state,
+            "remoteOrgWorkflow",
+            &json!({
+                "operation": "importVerifiedUser",
+                "userId": "99999999-9999-4999-8999-999999999999",
+                "provenance": "link",
+                "useCachedPin": true,
+            }),
+        );
+        send_http_effects(&extra)[0].0
+    });
+
+    // 4. Deliver Admins -> fans out up to 4 concurrent group reads (3 if another slot is held).
     let after_admins = deliver_json(
         &host,
         &mut state,
@@ -266,11 +285,8 @@ pub(crate) fn start_six_group_parallel_fanout() -> (
         vec!["org-policy-history".to_owned()]
     );
     let fanout = send_http_effects(&after_admins);
-    assert_eq!(
-        fanout.len(),
-        4,
-        "expected 4-way parallel fan-out: {fanout:?}"
-    );
+    let expected_fanout = if hold_one_slot { 3 } else { 4 };
+    assert_eq!(fanout.len(), expected_fanout, "{fanout:?}");
     assert_eq!(
         after_admins["activeHttpRequestIds"]
             .as_array()
@@ -278,16 +294,12 @@ pub(crate) fn start_six_group_parallel_fanout() -> (
             .len(),
         4
     );
-    assert_eq!(
-        after_admins["activeForegroundWorkflowIds"]
-            .as_array()
-            .unwrap(),
-        &[json!(wf_id)],
-        "workflow id must be deduplicated across parallel slots"
-    );
+    if !hold_one_slot {
+        assert_eq!(after_admins["activeForegroundWorkflowIds"], json!([wf_id]));
+    }
     assert_eq!(after_admins["canStartForegroundConcurrent"], false);
 
-    (host, state, fixture, wf_id, fanout)
+    (host, state, fixture, wf_id, fanout, other_req)
 }
 
 fn find_group<'a>(fixture: &'a SixGroupOrgFixture, url: &str) -> &'a SignedPrincipalPolicyOutput {
@@ -333,7 +345,8 @@ fn read_local_org_page(
 
 #[test]
 fn parallel_org_history_caps_at_four_slots_invalidates_progressively_and_serves_local_warm() {
-    let (host, mut state, fixture, _wf_id, mut inflight) = start_six_group_parallel_fanout();
+    let (host, mut state, fixture, _wf_id, mut inflight, _) =
+        start_six_group_parallel_fanout(false);
 
     // Local snapshot while 5 groups are still pending shows directories + Admins Ready + others Pending.
     let mid_local = read_local_org_page(&host, &mut state, &fixture.org.head.state_hash);
@@ -375,7 +388,10 @@ fn parallel_org_history_caps_at_four_slots_invalidates_progressively_and_serves_
         }
     }
     assert_eq!(final_status["lastWorkflowResult"]["ok"], true);
-    assert_eq!(invalidated_slices(&final_status), Vec::<String>::new());
+    assert_eq!(
+        invalidated_slices(&final_status),
+        vec!["org-policy-history".to_owned()]
+    );
     assert_eq!(final_status["activeHttpRequestIds"], json!([]));
     assert_eq!(final_status["activeForegroundWorkflowIds"], json!([]));
 
@@ -402,12 +418,13 @@ fn parallel_org_history_caps_at_four_slots_invalidates_progressively_and_serves_
     );
     assert_eq!(warm["lastWorkflowResult"]["ok"], true);
     assert_eq!(send_http_effects(&warm), Vec::<(u64, String)>::new());
+    assert_eq!(invalidated_slices(&warm), Vec::<String>::new());
 }
 
 #[test]
 fn parallel_org_history_cancels_all_sibling_slots_atomically_on_refusal_offline_and_logout() {
     // 1. Terminal refusal on 1 of 4 parallel slots clears all sibling slots immediately.
-    let (host, mut state, fixture, _wf_id, inflight) = start_six_group_parallel_fanout();
+    let (host, mut state, fixture, _wf_id, inflight, _) = start_six_group_parallel_fanout(false);
     let (bad_req, bad_url) = inflight[0].clone();
     let group = find_group(&fixture, &bad_url);
     let mut forged = single_version_history_json(group);
@@ -426,7 +443,7 @@ fn parallel_org_history_cancels_all_sibling_slots_atomically_on_refusal_offline_
         ("syncSetOnline", json!({ "online": false })),
         ("syncLogout", json!({ "revokeSession": false })),
     ] {
-        let (h, mut st, _fix, wf_id, _inflight) = start_six_group_parallel_fanout();
+        let (h, mut st, _fix, wf_id, _inflight, _) = start_six_group_parallel_fanout(false);
         let res = call_ok(&h, &mut st, cmd, &params);
         let cancelled = res["cancelledWorkflowResults"].as_array().unwrap();
         assert_eq!(
@@ -442,7 +459,7 @@ fn parallel_org_history_cancels_all_sibling_slots_atomically_on_refusal_offline_
 #[test]
 fn parallel_org_history_cancels_all_sibling_slots_on_session_refusal_and_restore() {
     // 1. Session refusal (401) on 1 of 4 parallel slots fails the workflow once and drops siblings.
-    let (host, mut state, fixture, wf_id, inflight) = start_six_group_parallel_fanout();
+    let (host, mut state, fixture, wf_id, inflight, _) = start_six_group_parallel_fanout(false);
     let refused = deliver_json(
         &host,
         &mut state,
@@ -458,21 +475,9 @@ fn parallel_org_history_cancels_all_sibling_slots_on_session_refusal_and_restore
         deliver_group(&host, &mut state, &fixture, &inflight[1])["lastWorkflowResult"].is_null()
     );
 
-    // 2. Backup restore while 4 parallel slots are in flight + 1 queued: pump with a free slot
-    //    must not dispatch the queued group, and delivery emits 1 replay_diverged + drops siblings.
-    let (h2, mut st2, fix2, wf_id2, inflight2) = start_six_group_parallel_fanout();
+    // 2. Backup restore while 4 parallel slots are in flight emits 1 replay_diverged + drops siblings.
+    let (h2, mut st2, fix2, wf_id2, inflight2, _) = start_six_group_parallel_fanout(false);
     st2.note_restore(&h2);
-    let mut pump_effects = Vec::new();
-    let sync = st2.sync.as_mut().unwrap();
-    let _ = sync.driver.take_matching_http(inflight2[3].0);
-    assert!(
-        sync.pump_parallel_policy_reads(&h2, &mut pump_effects)
-            .is_none()
-    );
-    assert!(
-        pump_effects.is_empty(),
-        "pre-restore workflow must not dispatch queued groups: {pump_effects:?}"
-    );
     let restored = deliver_group(&h2, &mut st2, &fix2, &inflight2[0]);
     assert_eq!(restored["lastWorkflowResult"]["ok"], false);
     assert_eq!(restored["lastWorkflowResult"]["requestId"], wf_id2);
