@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -256,6 +256,26 @@ function resolveCoreDeps(
   };
 }
 
+const NATIVE_MANIFEST_FILE_PATTERN = /^[0-9a-f]{64}\.json$/u;
+
+function hasExistingNativeManifests(manifestDir: string): boolean {
+  try {
+    const stat = lstatSync(manifestDir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  try {
+    return readdirSync(manifestDir).some((entry) =>
+      NATIVE_MANIFEST_FILE_PATTERN.test(entry),
+    );
+  } catch {
+    return true;
+  }
+}
+
 function resolveNativeHostPaths(
   userDataDir: string,
   checkExists: typeof existsSync,
@@ -266,7 +286,8 @@ function resolveNativeHostPaths(
   const legacyBlobsDir = join(userDataDir, "native-blobs");
   const keystoreStateFile = join(userDataDir, ELECTROBUN_KEYSTORE_STATE_FILE);
   const keystoreModeFile = join(userDataDir, ELECTROBUN_KEYSTORE_MODE_FILE);
-  const hasExistingKeystoreMarker = checkExists(keystoreStateFile);
+  const hasExistingKeystoreMarker =
+    checkExists(keystoreStateFile) || hasExistingNativeManifests(manifestDir);
   return {
     engineDir,
     hasExistingKeystoreMarker,

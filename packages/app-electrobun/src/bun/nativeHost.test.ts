@@ -206,7 +206,10 @@ describe("createElectrobunNativeHost boot policy", () => {
       await rm(existingDir, { force: true, recursive: true });
     }
 
-    // A locked Linux keyring stays fail-closed on nativeKeystore=true.
+    // A locked Linux keyring stays fail-closed on nativeKeystore=true, and if a
+    // native manifest was persisted during that boot (before any OS keychain
+    // key was written), a subsequent boot with Secret Service unavailable must
+    // still pin os-keychain so the migrated manifest stays reachable.
     const lockedDir = await mkdtemp(join(tmpdir(), "tearleads-linux-locked-"));
     try {
       const lockedKeychain: NativeKeychainBackend = {
@@ -221,7 +224,56 @@ describe("createElectrobunNativeHost boot policy", () => {
         createDeps({ keychainBackend: lockedKeychain, platform: "linux" }),
       );
       expect(lockedHost.bridgeConfig.nativeKeystore).toBe(true);
+      const scopeHash = "d".repeat(64);
+      const savedManifest = JSON.stringify({ format: "migrated", version: 1 });
+      const saveRes = await lockedHost.handleRequest(
+        new Request(
+          `http://127.0.0.1:3002${ELECTROBUN_NATIVE_MANIFEST_PATHS.createIfAbsent}`,
+          {
+            body: JSON.stringify({ manifestJson: savedManifest, scopeHash }),
+            headers: {
+              "content-type": "application/json",
+              host: "127.0.0.1:3002",
+              origin: "http://127.0.0.1:3002",
+              [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]:
+                lockedHost.bridgeConfig.token,
+            },
+            method: "POST",
+          },
+        ),
+      );
+      expect(saveRes?.status).toBe(200);
       await lockedHost.close();
+
+      // Reboot with Secret Service unavailable: must stay in os-keychain mode
+      // and continue serving the migrated native manifest.
+      const rebootedHost = createElectrobunNativeHost(
+        { ...BASE_OPTIONS, userDataDir: lockedDir },
+        createDeps({
+          keychainBackend: unavailableKeychain,
+          platform: "linux",
+        }),
+      );
+      expect(rebootedHost.bridgeConfig.nativeKeystore).toBe(true);
+      const loadRes = await rebootedHost.handleRequest(
+        new Request(
+          `http://127.0.0.1:3002${ELECTROBUN_NATIVE_MANIFEST_PATHS.load}`,
+          {
+            body: JSON.stringify({ scopeHash }),
+            headers: {
+              "content-type": "application/json",
+              host: "127.0.0.1:3002",
+              origin: "http://127.0.0.1:3002",
+              [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]:
+                rebootedHost.bridgeConfig.token,
+            },
+            method: "POST",
+          },
+        ),
+      );
+      expect(loadRes?.status).toBe(200);
+      expect(await loadRes?.json()).toEqual({ manifestJson: savedManifest });
+      await rebootedHost.close();
     } finally {
       await rm(lockedDir, { force: true, recursive: true });
     }
