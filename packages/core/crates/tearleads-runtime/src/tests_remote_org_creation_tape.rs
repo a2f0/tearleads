@@ -14,7 +14,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::{FaultySqlHost, NativeCallbackHost, call_state_ok_result as call_host_ok};
+use crate::test_host::{FaultySqlHost, NativeCallbackHost};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http};
 use crate::tests_remote_org_removed_device::{enrollment, remove_from_a_phone};
 use crate::tests_remote_pairing_fixtures::{
@@ -220,7 +220,7 @@ fn storage_failure_during_precommit_refuses_to_send_org_post() {
         locks_per_statement: Cell::new(false),
     };
 
-    let status = call_host_ok(
+    let status = call_ok(
         &host,
         &mut state,
         "remoteOrgWorkflow",

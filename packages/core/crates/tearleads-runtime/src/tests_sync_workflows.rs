@@ -7,7 +7,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
     NativeCallbackHost, call_state_ok as call_ok, call_state_raw as call_state,
-    json_http_response_params,
+    json_http_response_params, setup_sync_host,
 };
 
 fn list_sessions(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
@@ -35,27 +35,7 @@ fn answer_sessions(
 }
 
 fn setup_authenticated_sync() -> (NativeCallbackHost, WasmEngineState) {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": "u-1",
-            "token": "tok-1",
-            "issuedAtMs": 1_775_044_800_000_u64,
-            "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
-        }),
-    );
-    (host, state)
+    setup_sync_host("u-1", "d-1", Some("tok-1"))
 }
 
 fn setup_paused_and_active_orgs() -> (NativeCallbackHost, WasmEngineState) {

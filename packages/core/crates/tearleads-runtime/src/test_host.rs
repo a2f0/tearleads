@@ -150,9 +150,9 @@ pub(crate) fn call_state_raw<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Value {
     let req = serde_json::to_vec(&json!({ "method": method, "params": params }))
-        .unwrap_or_else(|_| b"{}".to_vec());
+        .expect("serialize engine command request");
     let resp_bytes = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp_bytes).unwrap_or(Value::Null)
+    serde_json::from_slice(&resp_bytes).expect("engine response is JSON")
 }
 
 pub(crate) fn call_state_ok<H: EngineHostCallbacks>(
