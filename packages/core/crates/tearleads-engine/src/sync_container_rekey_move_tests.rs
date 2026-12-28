@@ -191,6 +191,35 @@ fn verify_rekey_override_lineage(
     rk2
 }
 
+fn assert_verified_move_access(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    moved: &crate::sync::mutations::RotatedContainerResult,
+    expected_parent: &str,
+    expected_level: &str,
+) {
+    assert_eq!(
+        moved.ack.primary.parent_id.as_deref(),
+        Some(expected_parent)
+    );
+    assert_eq!(
+        tearleads_client::repos::listed_places::find_signed_access(
+            db,
+            &moved.ack.primary.container_id
+        )
+        .unwrap(),
+        Some(expected_level)
+    );
+    assert_eq!(
+        tearleads_client::repos::listed_places::compare_listed_access(
+            db,
+            &moved.ack.primary.container_id,
+            "read",
+        )
+        .unwrap(),
+        Some(expected_level)
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn verify_move_replay_and_depth_guard(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
@@ -250,7 +279,7 @@ fn verify_move_replay_and_depth_guard(
             MovedContainerOutcome::AlreadyApplied(_) => panic!("expected fresh move"),
         }
     };
-    assert_eq!(moved.ack.primary.parent_id.as_deref(), Some("ctr-root-b"));
+    assert_verified_move_access(db, &moved, "ctr-root-b", "admin");
 
     // Replay move against already-moved projection -> AlreadyApplied with ZERO POST /move!
     let moved_proj = moved.writer_projection.clone();

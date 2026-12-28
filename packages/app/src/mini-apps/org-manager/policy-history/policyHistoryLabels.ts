@@ -27,6 +27,8 @@ export const POLICY_HISTORY_LABELS = {
   signedBy: "Signed by",
   stateHash: "State hash",
   version: "Version",
+  versionNotLoaded:
+    "This version isn't part of the policy history loaded so far.",
 } as const;
 
 const GROUP_CHANGE_LABELS = {

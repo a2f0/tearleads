@@ -173,6 +173,9 @@ impl SyncEngine {
         for cid in &outcome.roster_profile_admin_promoted_ids {
             self.request_document_lane_crawl(cid.clone());
         }
+        for (cid, doc_id) in &outcome.metadata_sync_container_ids {
+            self.request_metadata_document_sync(cid.clone(), doc_id.clone());
+        }
         if outcome.owes_restoration {
             self.request_container_restorations();
         }
@@ -340,9 +343,6 @@ impl SyncEngine {
         self.request_listed_followups(&done.listed);
         if done.listed.woken_create_intents {
             self.request_local_intents_replay();
-        }
-        for (cid, doc_id) in &done.listed.metadata_sync_container_ids {
-            self.request_metadata_document_sync(cid.clone(), doc_id.clone());
         }
         for cid in &done.listed.hydrated_container_ids {
             self.request_container_crawl(Some(cid.clone()));

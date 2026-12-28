@@ -20,13 +20,18 @@ import {
 import { compactFingerprint, EMPTY_PROFILE_DISPLAY_NAMES } from "../display";
 import { GrantSections } from "../grants/GrantSections";
 import type { NamedGrant, NamedGrants } from "../grants/namedGrants";
+import type { OpenPolicyHistoryRoute } from "../hooks/useOrgManagerRoute";
 import {
   getOrgManagerEpochLabel,
   groupDisplayName,
   ORG_MANAGER_LABELS,
 } from "../labels";
 import { PolicyHistorySection } from "../policy-history/PolicyHistory";
-import type { OrgManagerGrantRouteRef } from "../routes";
+import { selectPolicyHistoryTab } from "../policy-history/selectPolicyHistoryTab";
+import type {
+  OrgManagerGrantRouteRef,
+  OrgManagerPolicyHistoryRoute,
+} from "../routes";
 import { GroupAddMemberToolbar } from "./GroupAddMemberToolbar";
 import { GroupMembers } from "./GroupMembers";
 import { useGroupMemberAction } from "./useGroupMemberAction";
@@ -137,6 +142,40 @@ function GroupDetailHeader({
   );
 }
 
+/** A personal organization's owner, whom its built-in groups never lose. */
+function getProtectedUserId(
+  group: OrganizationGroupSummary,
+  directory: OrganizationDirectory | null,
+): string | null {
+  const owner = group.isBuiltin
+    ? directory?.users.find((user) => user.isPersonalOrganizationOwner)
+    : undefined;
+  return owner?.userId ?? null;
+}
+
+/** The policy history is on the route; the tabs beside it are not. */
+function useGroupDetailTab(
+  policyHistoryRoute: OrgManagerPolicyHistoryRoute | null,
+  openPolicyHistoryRoute: OpenPolicyHistoryRoute,
+) {
+  const [unroutedTab, setUnroutedTab] =
+    useState<Exclude<GroupDetailTabId, "policy-history">>("members");
+  const activeTab: GroupDetailTabId = policyHistoryRoute
+    ? "policy-history"
+    : unroutedTab;
+  const selectTab = (tab: GroupDetailTabId) => {
+    if (tab !== "policy-history") {
+      setUnroutedTab(tab);
+    }
+    selectPolicyHistoryTab({
+      openPolicyHistoryRoute,
+      policyHistoryRoute,
+      selected: tab === "policy-history",
+    });
+  };
+  return { activeTab, selectTab };
+}
+
 export function GroupDetailSection({
   addUser,
   addUserId,
@@ -155,7 +194,9 @@ export function GroupDetailSection({
   pending,
   openGrantRoute,
   openGroupContextMenu,
+  openPolicyHistoryRoute,
   openRosterUser,
+  policyHistoryRoute,
   profileDisplayNamesByUserId = EMPTY_PROFILE_DISPLAY_NAMES,
   removeMember,
   revokeGrant,
@@ -183,7 +224,9 @@ export function GroupDetailSection({
     event: MouseEvent<HTMLElement>,
     groupId: string | null,
   ) => void;
+  openPolicyHistoryRoute: OpenPolicyHistoryRoute;
   openRosterUser: (userId: string) => void;
+  policyHistoryRoute: OrgManagerPolicyHistoryRoute | null;
   profileDisplayNamesByUserId?: ReadonlyMap<string, string> | undefined;
   removeMember: (userId: string) => void | Promise<void>;
   revokeGrant: (grant: NamedGrant) => void;
@@ -192,7 +235,10 @@ export function GroupDetailSection({
   userId: string | null;
 }) {
   const idPrefix = useId();
-  const [activeTab, setActiveTab] = useState<GroupDetailTabId>("members");
+  const { activeTab, selectTab } = useGroupDetailTab(
+    policyHistoryRoute,
+    openPolicyHistoryRoute,
+  );
   const memberAction = useGroupMemberAction(selectedGroup.groupId);
 
   return (
@@ -205,7 +251,7 @@ export function GroupDetailSection({
         activeTab={activeTab}
         idPrefix={idPrefix}
         label={ORG_MANAGER_LABELS.groupDetailTabsLabel}
-        onSelect={setActiveTab}
+        onSelect={selectTab}
         tabs={GROUP_DETAIL_TABS}
       />
       <MiniAppTabPanel
@@ -241,13 +287,7 @@ export function GroupDetailSection({
                 mutating={mutating}
                 openRosterUser={openRosterUser}
                 profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-                protectedUserId={
-                  selectedGroup.isBuiltin
-                    ? (directory?.users.find(
-                        (user) => user.isPersonalOrganizationOwner,
-                      )?.userId ?? null)
-                    : null
-                }
+                protectedUserId={getProtectedUserId(selectedGroup, directory)}
                 protectSelf={selectedGroup.isBuiltin}
                 removeMember={(removedUserId) =>
                   void memberAction.remove(removedUserId, () =>
@@ -260,13 +300,15 @@ export function GroupDetailSection({
             </MiniAppSection>
           </>
         ) : null}
-        {activeTab === "policy-history" ? (
+        {policyHistoryRoute ? (
           <PolicyHistorySection
             directory={directory}
             history={groupPolicyHistory}
             loadMore={loadMoreGroupHistory}
+            openRoute={openPolicyHistoryRoute}
             pending={pending}
             profileDisplayNamesByUserId={profileDisplayNamesByUserId}
+            route={policyHistoryRoute}
           />
         ) : null}
         {activeTab === "grants" ? (

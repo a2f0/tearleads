@@ -157,7 +157,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     held: &mut HeldProjectionCitations,
-    exec: &DefaultSyncLaneExecutor,
+    exec: &mut DefaultSyncLaneExecutor,
     spec: &GroupCommitSpec,
     organization_state_hash: &str,
     name: &str,
@@ -174,7 +174,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
     let mut signers = exec.signers_for_org(Some(organization_id)).into_owned();
     let client = client.as_sync_client_mut();
     let found = find_metadata_container(storage, client, held, &directory)?;
-    let container = current_metadata_container(
+    let (container, signed_access) = current_metadata_container(
         storage,
         client,
         held,
@@ -184,6 +184,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         &mut signers,
         now_iso,
     )?;
+    exec.record_signed_access_side_effects(signed_access);
     let crypto = &PureRustBulkCrypto;
     let keys = open_container_keys(
         storage,
@@ -215,7 +216,7 @@ fn change_to_author<'a, H: EngineHostCallbacks>(
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     held: &mut HeldProjectionCitations,
-    exec: &DefaultSyncLaneExecutor,
+    exec: &mut DefaultSyncLaneExecutor,
     spec: &'a GroupCommitSpec,
     organization_state_hash: &str,
     user_targets: &StringMap<UserEncryptionTarget>,

@@ -24,14 +24,9 @@ function OrgManagerRoutedChromeHarness({
   canLoadAuthenticatedOrgData = true,
   loading = false,
   mutating = false,
-  onBackFromGrantDetail = noop,
-  onBackFromGroupDetail = noop,
-  onBackFromRosterDetail = noop,
+  onDetailBack = null,
   onImportUser = noop,
   onNewGroup = noop,
-  showGrantDetailBackAction = false,
-  showGroupDetailBackAction = false,
-  showRosterDetailBackAction = false,
   view,
 }: {
   canCreateGroup?: boolean;
@@ -39,14 +34,9 @@ function OrgManagerRoutedChromeHarness({
   canLoadAuthenticatedOrgData?: boolean;
   loading?: boolean;
   mutating?: boolean;
-  onBackFromGrantDetail?: () => void;
-  onBackFromGroupDetail?: () => void;
-  onBackFromRosterDetail?: () => void;
+  onDetailBack?: (() => void) | null;
   onImportUser?: () => void;
   onNewGroup?: () => void;
-  showGrantDetailBackAction?: boolean;
-  showGroupDetailBackAction?: boolean;
-  showRosterDetailBackAction?: boolean;
   view: OrgManagerView;
 }) {
   useOrgManagerRoutedChromeActions({
@@ -55,14 +45,9 @@ function OrgManagerRoutedChromeHarness({
     canLoadAuthenticatedOrgData,
     loading,
     mutating,
-    onBackFromGrantDetail,
-    onBackFromGroupDetail,
-    onBackFromRosterDetail,
+    onDetailBack,
     openCreateGroupDialog: onNewGroup,
     openImportUserDialog: onImportUser,
-    showGrantDetailBackAction,
-    showGroupDetailBackAction,
-    showRosterDetailBackAction,
     view,
   });
 
@@ -123,44 +108,17 @@ test.each([
   },
 );
 
-test.each([
-  {
-    label: "roster",
-    props: (onBack: () => void): HarnessProps => ({
-      onBackFromRosterDetail: onBack,
-      showRosterDetailBackAction: true,
-      view: "directory",
-    }),
-  },
-  {
-    label: "group",
-    props: (onBack: () => void): HarnessProps => ({
-      onBackFromGroupDetail: onBack,
-      showGroupDetailBackAction: true,
-      view: "groups",
-    }),
-  },
-  {
-    label: "grant",
-    props: (onBack: () => void): HarnessProps => ({
-      onBackFromGrantDetail: onBack,
-      showGrantDetailBackAction: true,
-      view: "grants",
-    }),
-  },
-])("$label detail exposes a Back chrome action", async ({ props }) => {
+test("an open detail exposes a Back chrome action", async () => {
   const invoked: string[] = [];
+  const goBack = () => invoked.push("back");
   const view = renderChrome(
-    <OrgManagerRoutedChromeHarness {...props(() => invoked.push("back"))} />,
+    <OrgManagerRoutedChromeHarness onDetailBack={goBack} view="organization" />,
   );
 
-  await waitFor(() => {
-    expect(
-      view.getByRole("button", { name: ORG_MANAGER_LABELS.back }),
-    ).toBeTruthy();
+  const back = await view.findByRole("button", {
+    name: ORG_MANAGER_LABELS.back,
   });
-
-  fireEvent.click(view.getByRole("button", { name: ORG_MANAGER_LABELS.back }));
+  fireEvent.click(back);
   expect(invoked).toEqual(["back"]);
 });
 

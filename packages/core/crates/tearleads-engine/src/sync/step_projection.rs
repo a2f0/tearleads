@@ -456,9 +456,7 @@ impl FetchVerifiedProjectionStep {
     ) -> Result<(), SyncError> {
         let served = extras.iter().map(|(_, extra)| extra);
         let served: Vec<&Value> = std::iter::once(&projection).chain(served).collect();
-        let mut sub = Box::new(GroupPolicyWarmupStep::for_projections(deps, &served));
-        sub.held = held;
-        sub.read_founders_of(deps, &served)?;
+        let sub = Box::new(GroupPolicyWarmupStep::for_served(deps, &served, held)?);
         self.phase = ProjectionStepPhase::WarmGroupPolicies {
             projection,
             extras,

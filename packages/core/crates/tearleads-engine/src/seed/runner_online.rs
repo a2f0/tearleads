@@ -258,14 +258,9 @@ fn rebind_online_input<'a>(
         signing_private_key: input.signing_private_key,
         epoch1_user_encryption_secret_key: input.epoch1_user_encryption_secret_key,
         mutation_ctx: ContainerMutationContext {
-            author: input.mutation_ctx.author,
-            caller_keys: input.mutation_ctx.caller_keys,
             user_targets,
-            user_chain_histories: input.mutation_ctx.user_chain_histories,
             group_policies,
-            unread_groups: input.mutation_ctx.unread_groups,
-            signer_public_keys: input.mutation_ctx.signer_public_keys,
-            now_iso: input.mutation_ctx.now_iso,
+            ..input.mutation_ctx
         },
         container_projections: input.container_projections,
         known_keks: input.known_keks,

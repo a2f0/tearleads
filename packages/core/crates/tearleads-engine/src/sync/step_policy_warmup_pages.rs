@@ -7,6 +7,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
 use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
+use tearleads_client::repos::listed_places::find_listed_access;
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
 };
@@ -331,6 +332,28 @@ impl GroupPolicyWarmupStep {
             .insert(scope, std::mem::take(&mut read.local_prefix));
     }
 
+    /// Prepares policy and founder warmup for served projections, forcing a
+    /// fresh server read of any group referenced along a path whose folder has
+    /// an unsettled `listed_access_level` discrepancy.
+    pub(super) fn for_served<P: StepPorts>(
+        deps: &mut StepRuntimeDeps<'_, P>,
+        served: &[&Value],
+        held: super::held_people::HeldPeople,
+    ) -> Result<Self, SyncError> {
+        let mut step = Self::for_projections(deps, served);
+        let mut force_ids = tearleads_core::canonical::StringSet::new();
+        for projection in served {
+            collect_listed_access_group_ids(deps.storage, projection, &mut force_ids)?;
+        }
+        for id in &force_ids {
+            let _ = step.working_policies.remove(id);
+        }
+        step.force_refresh_ids = force_ids;
+        step.held = held;
+        step.read_founders_of(deps, served)?;
+        Ok(step)
+    }
+
     /// Reads the current policy of each group of `outdated` (forcing a refresh
     /// even if cached), plus any group in `referenced` that the executor does
     /// not yet satisfy (including missing `member_identities` for held signers).
@@ -416,4 +439,58 @@ pub(super) fn verify_group_bundle_core(
     let policy_ref = parse_verified_group_policy_ref(bundle, &head.principal_id)?;
     unwrap_current_group_kem_key(bundle, &policy_ref, author_uid, working_caller)?;
     Ok((ver_i64, head.state_hash, policy_ref))
+}
+
+fn collect_path_listed_access_groups<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    path: &[Value],
+    out: &mut tearleads_core::canonical::StringSet,
+) -> Result<(), SyncError> {
+    let mut has_listed_access = false;
+    for cid in path
+        .iter()
+        .filter_map(|b| b.pointer("/state/containerId").and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+    {
+        if find_listed_access(storage, cid)?.is_some() {
+            has_listed_access = true;
+            break;
+        }
+    }
+    if !has_listed_access {
+        return Ok(());
+    }
+    for head in path
+        .iter()
+        .filter_map(|b| b.pointer("/state/referencedPrincipalHeads")?.as_array())
+        .flatten()
+    {
+        if head.get("principalType").and_then(Value::as_str) == Some("group")
+            && let Some(pid) = head.get("principalId").and_then(Value::as_str)
+        {
+            let _ = out.insert(pid.to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn collect_listed_access_group_ids<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+    out: &mut tearleads_core::canonical::StringSet,
+) -> Result<(), SyncError> {
+    if let Some(path) = projection.get("path").and_then(Value::as_array) {
+        collect_path_listed_access_groups(storage, path, out)?;
+    }
+    if let Some(auth_paths) = projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+    {
+        for entry in auth_paths {
+            if let Some(path) = entry.get("path").and_then(Value::as_array) {
+                collect_path_listed_access_groups(storage, path, out)?;
+            }
+        }
+    }
+    Ok(())
 }

@@ -259,6 +259,7 @@ impl WasmSyncRuntime {
             }
             _ => None,
         };
+        let sync_succeeded = matches!(step_res, Ok(SyncStepProgress::Done(())));
         let outcome = match step_res {
             Ok(SyncStepProgress::NeedHttp(request)) => {
                 let request_id = self.driver.alloc_request_id();
@@ -298,7 +299,13 @@ impl WasmSyncRuntime {
             }
         };
         if let Some((container_id, document_id)) = read_name
-            && self.on_container_name_synced(host, &container_id, &document_id, now_ms)
+            && self.on_container_name_synced(
+                host,
+                &container_id,
+                &document_id,
+                sync_succeeded,
+                now_ms,
+            )
         {
             effects.push(live_sync_invalidation_effect());
         }

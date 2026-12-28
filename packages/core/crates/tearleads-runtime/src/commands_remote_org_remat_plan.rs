@@ -60,6 +60,8 @@ pub(crate) struct RematMutationInputs<'a> {
     pub(crate) user_chain_histories: Option<&'a StringMap<TrustedUserChainHistory>>,
     pub(crate) caller_keys: &'a CallerUnwrapKeys,
     pub(crate) group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
+    pub(crate) signed_access_sink:
+        &'a std::cell::RefCell<tearleads_engine::sync::executor::SignedAccessSideEffects>,
     pub(crate) now_iso: &'a str,
 }
 
@@ -73,6 +75,7 @@ impl RematMutationInputs<'_> {
             group_policies: self.group_policies,
             unread_groups: None,
             signer_public_keys: signers,
+            signed_access_sink: Some(self.signed_access_sink),
             now_iso: self.now_iso,
         }
     }
@@ -97,6 +100,9 @@ fn verify_projections_batch<H: EngineHostCallbacks>(
     warmed_chains: &mut Vec<(Option<String>, Vec<u8>, SyncedUserDeviceChain)>,
     author: &ContainerMutationAuthor,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    signed_access_sink: &std::cell::RefCell<
+        tearleads_engine::sync::executor::SignedAccessSideEffects,
+    >,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let proj_refs: Vec<&Value> = ids.iter().filter_map(|id| raw.get(id)).collect();
@@ -123,7 +129,7 @@ fn verify_projections_batch<H: EngineHostCallbacks>(
             group_policies,
             now_iso,
         ) {
-            Ok(()) => {}
+            Ok(sa) => signed_access_sink.borrow_mut().merge(sa),
             Err(err) if is_missing_projection_signer(&err) => unread_signers.push(id.clone()),
             Err(err) => return Err(err),
         }
@@ -160,6 +166,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
         ports.warmed_chains,
         inputs.author,
         inputs.group_policies,
+        inputs.signed_access_sink,
         inputs.now_iso,
     )?;
     deletions.prove(
@@ -332,14 +339,8 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
     let mut member_policies = ctx.group_policies.clone();
     let _ = member_policies.insert(before.principal_id.clone(), before.clone());
     let member_ctx = ContainerMutationContext {
-        author: ctx.author,
-        caller_keys: ctx.caller_keys,
-        user_targets: ctx.user_targets,
-        user_chain_histories: ctx.user_chain_histories,
         group_policies: &member_policies,
-        unread_groups: None,
-        signer_public_keys: ctx.signer_public_keys,
-        now_iso: ctx.now_iso,
+        ..*ctx
     };
     plan_group_grants_batch(
         rng,
@@ -415,6 +416,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
         ports.warmed_chains,
         inputs.author,
         inputs.group_policies,
+        inputs.signed_access_sink,
         inputs.now_iso,
     )?;
     let crypto = &PureRustBulkCrypto;

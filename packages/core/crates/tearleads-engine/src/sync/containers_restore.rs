@@ -10,6 +10,7 @@ use tearleads_client::repos::container_roles::{
     SignedContainerIdentity, confirm_container_identity,
 };
 use tearleads_client::repos::containers::clear_container_tombstone_if_generation;
+use tearleads_client::repos::listed_places::{SignedDirectAccess, record_signed_access_level};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -167,6 +168,12 @@ pub(in crate::sync) fn show_restored_container<S: StoragePort + ?Sized>(
             return Ok(false);
         }
         let _ = clear_container_tombstone_if_generation(tx, &owed.container_id, owed.generation)?;
+        record_signed_access_level(
+            tx,
+            &verified.id,
+            &verified.effective_access_level,
+            SignedDirectAccess::Unknown,
+        )?;
         apply_listed_containers_in_tx(
             tx,
             &ParentLanePageApplyOptions {

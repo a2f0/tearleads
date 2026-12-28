@@ -1,6 +1,7 @@
 //! What every container mutation works with, and how it accepts a folder.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::fmt;
 
 use serde_json::Value;
@@ -10,6 +11,7 @@ use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
+use super::super::executor_types::SignedAccessSideEffects;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
@@ -44,6 +46,8 @@ pub struct ContainerMutationContext<'a> {
     pub unread_groups: Option<&'a StringSet>,
     /// Trusted ML-DSA-87 public keys for verifying projections.
     pub signer_public_keys: &'a super::super::WriterKeyMap,
+    /// Optional collector for signed-access side effects produced while accepting projections.
+    pub signed_access_sink: Option<&'a RefCell<SignedAccessSideEffects>>,
     /// Current ISO-8601 UTC timestamp for signatures and SQLite rows.
     pub now_iso: &'a str,
 }
@@ -98,17 +102,49 @@ impl ContainerMutationContext<'_> {
             self.group_policies,
             self.now_iso,
         );
-        accepted.map_err(|err| match self.unread_groups {
-            Some(unread) => explain_refused_folder(
+        match accepted {
+            Ok(side_effects) => {
+                if let Some(sink) = self.signed_access_sink {
+                    sink.borrow_mut().merge(side_effects);
+                }
+                Ok(())
+            }
+            Err(err) => Err(match self.unread_groups {
+                Some(unread) => explain_refused_folder(
+                    storage,
+                    err,
+                    projection,
+                    &self.author.organization_id,
+                    self.group_policies,
+                    unread,
+                ),
+                None => err,
+            }),
+        }
+    }
+
+    /// Persists verified caller access from an acknowledged local projection
+    /// (such as a committed move, rekey, revoke, or create) and merges any
+    /// side effects into [`Self::signed_access_sink`].
+    pub(crate) fn confirm_signed_access<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        projection: &Value,
+    ) -> Result<(), SyncError> {
+        let side_effects =
+            super::super::containers::container_roles::confirm_signed_projection_access(
                 storage,
-                err,
                 projection,
-                &self.author.organization_id,
+                &self.author.signer_user_id,
                 self.group_policies,
-                unread,
-            ),
-            None => err,
-        })
+                None,
+                None,
+                self.now_iso,
+            )?;
+        if let Some(sink) = self.signed_access_sink {
+            sink.borrow_mut().merge(side_effects);
+        }
+        Ok(())
     }
 
     /// [`Self::accept`] for a document and the containers it is linked to, whose

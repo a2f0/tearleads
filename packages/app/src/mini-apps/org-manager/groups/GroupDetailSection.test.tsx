@@ -13,6 +13,7 @@ import {
   within,
 } from "@testing-library/react";
 import { useState } from "react";
+import { withPolicyHistoryRoute } from "../../../../test/helpers/org-manager/policyHistoryRoute";
 import type { NamedGrants } from "../grants/namedGrants";
 import {
   groupDisplayName,
@@ -20,6 +21,8 @@ import {
   ORG_MANAGER_LABELS,
 } from "../labels";
 import { GroupDetailSection } from "./GroupDetailSection";
+
+const RoutedGroupDetailSection = withPolicyHistoryRoute(GroupDetailSection);
 
 afterEach(cleanup);
 
@@ -120,7 +123,7 @@ test("member controls hide for non-admins and protect owner and self in built-in
     ["owner", "peer"].filter(
       (userId) => !openRemoveItemFor(view, userId).hasAttribute("disabled"),
     );
-  const view = render(<GroupDetailSection {...props} />);
+  const view = render(<RoutedGroupDetailSection {...props} />);
   expect(
     within(memberRowFor(view, "owner")).getByTitle(
       ORG_MANAGER_LABELS.personalOrganizationOwnerProtection,
@@ -133,14 +136,14 @@ test("member controls hide for non-admins and protect owner and self in built-in
   // Built-in: neither the owner nor the signed-in user can be removed here.
   expect(removableUserIds()).toEqual([]);
   view.rerender(
-    <GroupDetailSection
+    <RoutedGroupDetailSection
       {...props}
       selectedGroup={{ ...group, isBuiltin: false, name: "Operators" }}
     />,
   );
   // Regular group: both rows, including the signed-in user, are removable.
   expect(removableUserIds()).toEqual(["owner", "peer"]);
-  view.rerender(<GroupDetailSection {...props} mutating />);
+  view.rerender(<RoutedGroupDetailSection {...props} mutating />);
   expect(removableUserIds()).toEqual([]);
   const add = view.getByRole("button", { name: ORG_MANAGER_LABELS.add });
   expect(add.hasAttribute("disabled")).toBe(true);
@@ -149,7 +152,7 @@ test("member controls hide for non-admins and protect owner and self in built-in
   // not disabled, while the member list stays readable.
   for (const selectedGroup of [group, { ...group, isBuiltin: false }]) {
     view.rerender(
-      <GroupDetailSection
+      <RoutedGroupDetailSection
         {...props}
         canMutateSelectedGroup={false}
         selectedGroup={selectedGroup}
@@ -184,7 +187,7 @@ test("the roster picker leads with names and distinguishes duplicate names by ID
     ),
     setAddUserId: (userId: string) => picked.push(userId),
   };
-  const view = render(<GroupDetailSection {...props} />);
+  const view = render(<RoutedGroupDetailSection {...props} />);
   const picker = view.getByRole("combobox", { name: "Roster user" });
   fireEvent.click(picker);
   const options = view.getAllByRole("option");
@@ -204,7 +207,10 @@ test("the roster picker leads with names and distinguishes duplicate names by ID
   fireEvent.click(options[1] as HTMLElement);
   expect(picked).toEqual(["second-roster-user-000002"]);
   view.rerender(
-    <GroupDetailSection {...props} addUserId="second-roster-user-000002" />,
+    <RoutedGroupDetailSection
+      {...props}
+      addUserId="second-roster-user-000002"
+    />,
   );
   expect(picker.textContent).toBe("Alex Smith");
   expect(view.queryAllByRole("option")).toHaveLength(0);
@@ -216,7 +222,7 @@ test("the roster picker falls back to IDs and keeps identity-link entry availabl
   function Harness({ mutating = false }: { mutating?: boolean }) {
     const [value, setValue] = useState("");
     return (
-      <GroupDetailSection
+      <RoutedGroupDetailSection
         {...memberControlProps}
         addableUsers={[{ ...owner, userId }]}
         addUser={() => {
@@ -271,7 +277,7 @@ test("removing a member from its row menu marks only that row until it settles",
   const removal = Promise.withResolvers<void>();
   const removedUserIds: string[] = [];
   const view = render(
-    <GroupDetailSection
+    <RoutedGroupDetailSection
       {...memberControlProps}
       removeMember={(removedUserId) => {
         removedUserIds.push(removedUserId);
@@ -315,7 +321,7 @@ test("removing a member from its row menu marks only that row until it settles",
 test("a right-click on a member row opens the same menu as its kebab", () => {
   const removedUserIds: string[] = [];
   const view = render(
-    <GroupDetailSection
+    <RoutedGroupDetailSection
       {...memberControlProps}
       removeMember={(removedUserId) => {
         removedUserIds.push(removedUserId);
@@ -334,7 +340,7 @@ test("a right-click on a member row opens the same menu as its kebab", () => {
 
 test("an open member menu does not carry over to another group", () => {
   const view = render(
-    <GroupDetailSection
+    <RoutedGroupDetailSection
       {...memberControlProps}
       selectedGroup={{ ...group, isBuiltin: false, name: "Operators" }}
     />,
@@ -344,7 +350,7 @@ test("an open member menu does not carry over to another group", () => {
   // The next group holds the same member, so only the group can tell the
   // two menus apart.
   view.rerender(
-    <GroupDetailSection
+    <RoutedGroupDetailSection
       {...memberControlProps}
       selectedGroup={{
         ...group,
@@ -362,29 +368,9 @@ test("an open member menu does not carry over to another group", () => {
 
 test("a group whose signed name does not open shows a placeholder", () => {
   const view = render(
-    <GroupDetailSection
-      addUser={() => undefined}
-      addUserId=""
-      addableUsers={[]}
-      canMutateSelectedGroup={false}
-      canRevokeGrants={false}
-      directory={null}
-      grants={null}
-      grantsPending={false}
-      groupPolicyHistory={null}
-      memberGroupId={null}
-      members={null}
-      memberUserIds={new Set()}
-      mutating={false}
-      openGrantRoute={() => undefined}
-      openGroupContextMenu={() => undefined}
-      openRosterUser={() => undefined}
-      pending={false}
-      removeMember={() => undefined}
-      revokeGrant={() => undefined}
+    <RoutedGroupDetailSection
+      {...memberControlProps}
       selectedGroup={{ ...group, name: "", nameUnreadable: true }}
-      setAddUserId={() => undefined}
-      userId="user-1"
     />,
   );
   expect(view.getByText(ORG_MANAGER_LABELS.unreadableGroupName)).toBeTruthy();
@@ -412,7 +398,7 @@ test("group detail separates members, policy history, and grants into tabs", () 
     organizationId: group.organizationId,
   };
   const view = render(
-    <GroupDetailSection
+    <RoutedGroupDetailSection
       addUser={() => undefined}
       addUserId=""
       addableUsers={[]}

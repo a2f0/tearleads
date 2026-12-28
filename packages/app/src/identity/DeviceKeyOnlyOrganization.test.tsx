@@ -20,7 +20,7 @@ import {
   useTestApiAppHandlers,
 } from "../../test/helpers/msw/server";
 import {
-  getPolicyVersionDialog,
+  getPolicyVersionDetail,
   getPolicyVersionRow,
   listPolicyVersions,
 } from "../../test/helpers/org-manager/policyHistoryTable";
@@ -72,7 +72,7 @@ async function expectReadableHistory(pane: HTMLElement) {
     fireEvent.click(getPolicyVersionRow(pane, 1));
   });
   expect(
-    within(getPolicyVersionDialog(pane, 1)).getAllByText(/^Group created: /u),
+    within(getPolicyVersionDetail(pane, 1)).getAllByText(/^Group created: /u),
   ).toHaveLength(2);
 }
 

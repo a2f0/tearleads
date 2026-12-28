@@ -203,11 +203,20 @@
   margin-bottom: var(--space-sm);
 }
 
-.org-manager-organization-id {
+/* An id beside its copy button. */
+.org-manager-copyable-id {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
   min-width: 0;
+}
+
+.org-manager-copyable-id > span {
+  min-width: 0;
+}
+
+.org-manager-policy-version {
+  gap: var(--space-md);
 }
 
 .org-manager-detail-tab-panel {

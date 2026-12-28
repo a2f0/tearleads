@@ -90,6 +90,9 @@ pub fn apply_reconcile_outcome_to_crawl(
         target.access_changed = true;
     }
     target.woken_create_intents |= reconciled.woken_folder_moves;
+    target
+        .metadata_sync_container_ids
+        .extend(reconciled.metadata_sync_container_ids);
     target.updated_document_count = target
         .updated_document_count
         .saturating_add(reconciled.access.updated_document_count);

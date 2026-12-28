@@ -206,7 +206,7 @@ fn collect_rotation_signer<H: EngineHostCallbacks>(
     }
 }
 
-fn apply_rotation_effects<H: EngineHostCallbacks>(
+pub(crate) fn apply_rotation_effects<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     mut executor: Option<&mut DefaultSyncLaneExecutor>,
     organization_id: &str,
@@ -238,6 +238,7 @@ fn apply_rotation_effects<H: EngineHostCallbacks>(
         if !effects.evicted_container_ids.is_empty() {
             exec.evict_container_projections(&effects.evicted_container_ids);
         }
+        exec.record_signed_access_side_effects(effects.signed_access.clone());
     }
 }
 

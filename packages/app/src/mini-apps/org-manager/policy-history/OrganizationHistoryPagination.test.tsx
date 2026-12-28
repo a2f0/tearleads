@@ -8,12 +8,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
+import { RoutedPolicyHistorySection } from "../../../../test/helpers/org-manager/policyHistoryRoute";
 import { listPolicyVersions } from "../../../../test/helpers/org-manager/policyHistoryTable";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
 import { useOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGuard";
 import { useOrgManagerOrganizationHistoryRefresher } from "../refreshers/useOrgManagerOrganizationHistoryRefresher";
 import { useOrgManagerPolicyHistoryRefresher } from "../refreshers/useOrgManagerPolicyHistoryRefresher";
-import { PolicyHistorySection } from "./PolicyHistory";
 
 afterEach(cleanup);
 
@@ -103,7 +103,7 @@ function Probe({
       >
         Live refresh
       </button>
-      <PolicyHistorySection
+      <RoutedPolicyHistorySection
         directory={null}
         history={history}
         loadMore={loadMore}

@@ -43,7 +43,9 @@ fn a_device_that_never_saw_the_container_cannot_tell_an_older_state() {
     );
     let signers = signer_keys_for(&[&world.alice]);
     let (author, none) = (world.alice.author, StringMap::new());
-    let accept = |db: &mut _| accept_container_projection(db, &fork, &author, &signers, &none, NOW);
+    let accept = |db: &mut _| {
+        accept_container_projection(db, &fork, &author, &signers, &none, NOW).map(drop)
+    };
     accept(&mut World::new().db).unwrap();
     assert_refused(
         "fork",

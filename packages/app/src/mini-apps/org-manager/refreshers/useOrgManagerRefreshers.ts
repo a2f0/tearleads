@@ -211,10 +211,8 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     setReadModelCursor(null);
     sendDialogEvent({ type: "reset" });
     resetSelectedRosterUser();
-    selectGroup(null);
   }, [
     resetSelectedRosterUser,
-    selectGroup,
     sendDialogEvent,
     setDirectory,
     setGroupPolicyHistory,
@@ -312,6 +310,7 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
         load: orgManagerActions.loadLocalDirectoryAndGroups,
         onPurged: () => {
           resetDirectoryState();
+          selectGroup(null);
           setError(ORG_MANAGER_LABELS.failedLoadDirectoryGroups);
         },
       });

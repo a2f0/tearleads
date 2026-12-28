@@ -453,6 +453,7 @@ pub(crate) fn make_ctx<'a>(
         group_policies,
         unread_groups: None,
         signer_public_keys,
+        signed_access_sink: None,
         now_iso: "2026-04-01T00:00:00.000Z",
     }
 }

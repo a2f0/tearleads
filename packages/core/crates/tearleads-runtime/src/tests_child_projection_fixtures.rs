@@ -67,7 +67,7 @@ fn build_fixture_kek_entry(
     }
     for reader in readers {
         let (wrap, target) = match reader {
-            Reader::Admin(user) | Reader::Read(user) => {
+            Reader::Admin(user) | Reader::Write(user) | Reader::Read(user) => {
                 let (wrap, _, target) =
                     build_container_user_wrap(rng, key_epoch_id, manifest_hash, user, kek).unwrap();
                 (wrap, target)
@@ -97,6 +97,8 @@ fn build_fixture_kek_entry(
 pub(crate) enum Reader<'a> {
     /// A user with a direct admin grant.
     Admin(&'a UserEncryptionTarget),
+    /// A user with a direct write grant.
+    Write(&'a UserEncryptionTarget),
     /// A user with a direct read-only grant.
     Read(&'a UserEncryptionTarget),
     /// A group and its access level.
@@ -111,6 +113,10 @@ fn build_fixture_grants_and_heads(readers: &[Reader<'_>]) -> [Vec<Value>; 3] {
             Reader::Admin(user) => {
                 users.push(user.referenced_user_device_head_json());
                 ("user", &user.user_id, "admin")
+            }
+            Reader::Write(user) => {
+                users.push(user.referenced_user_device_head_json());
+                ("user", &user.user_id, "write")
             }
             Reader::Read(user) => {
                 users.push(user.referenced_user_device_head_json());

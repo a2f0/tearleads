@@ -76,6 +76,8 @@ pub struct PersonalOrgRotationEffects {
     /// Whether a saved change that the server refused was settled. Whoever shows groups or
     /// notices has to look again, also if nothing was rotated.
     pub settled_change: bool,
+    /// Verified signed-access side effects produced while accepting rotated projections.
+    pub signed_access: crate::sync::executor::SignedAccessSideEffects,
 }
 
 impl std::fmt::Debug for PersonalOrgRotationEffects {
@@ -85,7 +87,7 @@ impl std::fmt::Debug for PersonalOrgRotationEffects {
             .field("evicted_container_ids", &self.evicted_container_ids)
             .field("committed_requests", &self.committed_requests.len())
             .field("settled_change", &self.settled_change)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

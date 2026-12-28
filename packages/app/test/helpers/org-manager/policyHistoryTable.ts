@@ -31,14 +31,33 @@ export function getPolicyVersionRow(
   return row;
 }
 
-/** The dialog a version's row opens. */
-export function getPolicyVersionDialog(
+/** The detail a version's row opens in the list's place. */
+export function getPolicyVersionDetail(
   scope: HTMLElement,
   version: number,
 ): HTMLElement {
-  return within(scope).getByRole("dialog", {
+  return within(scope).getByRole("region", {
     name: getPolicyVersionLabel(version),
   });
+}
+
+/** Opens a version from its row in the list. */
+export function openPolicyVersion(
+  scope: HTMLElement,
+  version: number,
+): HTMLElement {
+  fireEvent.click(getPolicyVersionRow(scope, version));
+  return getPolicyVersionDetail(scope, version);
+}
+
+/** A version's values under `label`, in order. */
+export function getPolicyVersionValues(
+  detail: HTMLElement,
+  label: string,
+): string[] {
+  return within(detail)
+    .queryAllByText(label, { selector: "dt" })
+    .map((term) => term.nextElementSibling?.textContent ?? "");
 }
 
 /** Switches an open Org Manager to Organization → Policy history. */
@@ -60,20 +79,18 @@ export async function openOrganizationPolicyHistoryTab(
   });
 }
 
-/** Opens a version's detail dialog from its row, runs `inspect`, and closes it. */
-export async function inspectPolicyVersionDialog(
+/** Opens a version from its row, runs `inspect`, and returns to the list. */
+export async function inspectPolicyVersionDetail(
   scope: HTMLElement,
   version: number,
-  inspect: (dialog: HTMLElement) => void,
+  inspect: (detail: HTMLElement) => void,
 ): Promise<void> {
   const row = getPolicyVersionRow(scope, version);
   await act(async () => {
     fireEvent.click(row);
   });
-  const dialog = getPolicyVersionDialog(scope, version);
-  inspect(dialog);
-  const close = within(dialog).getByRole("button", { name: "Close" });
+  inspect(getPolicyVersionDetail(scope, version));
   await act(async () => {
-    fireEvent.click(close);
+    fireEvent.click(within(scope).getByRole("tab", { name: "Policy history" }));
   });
 }

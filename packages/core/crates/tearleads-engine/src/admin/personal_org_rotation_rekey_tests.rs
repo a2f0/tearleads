@@ -271,6 +271,7 @@ fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() 
         group_policies: &groups,
         unread_groups: None,
         signer_public_keys: &signers,
+        signed_access_sink: None,
         now_iso: "2026-06-02T00:00:00.000Z",
     };
     let make_state = |proj| RekeyPlanState {

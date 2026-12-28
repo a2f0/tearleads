@@ -1,17 +1,24 @@
 //! Document effective-access recomputation, container-metadata access sync,
 //! and `Roster Profiles` admin-promotion helpers for [`super::container_access`].
 
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::container::derive_organization_roster_profile_container_system_slot;
 
 use crate::ports::{SqlValue, StoragePort};
 
+use super::container_access::{RootAccessReconcileOutcome, propagate_access_change_in_tx};
+use super::containers::{ContainerRecord, get_container};
 use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
+use super::listed_places::{
+    SignedAccessInfo, SignedDirectAccess, find_signed_access, record_signed_access_level,
+};
 use super::watermarks::{
     ContainerSyncLane, DocumentLaneRevalidation, delete_container_sync_watermark,
     request_document_lane_revalidations,
 };
-use super::{RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint,
+};
 
 /// Local `documents.app_kind` for per-container metadata CRDT documents.
 ///
@@ -63,6 +70,107 @@ pub(super) fn is_roster_profiles_container(
         .ok()
         .as_deref()
         == Some(slot)
+}
+
+pub(super) fn record_roster_admin_promotion(
+    ctr: &ContainerRecord,
+    prev_level: &str,
+    new_level: &str,
+    promoted: &mut Vec<String>,
+) {
+    if normalize_effective_access_level(prev_level) != "admin"
+        && new_level == "admin"
+        && is_roster_profiles_container(&ctr.organization_id, ctr.system_slot.as_deref())
+        && !promoted.contains(&ctr.id)
+    {
+        promoted.push(ctr.id.clone());
+    }
+}
+
+pub(super) fn build_index(containers: &[ContainerRecord]) -> Vec<(&str, usize)> {
+    let mut index: Vec<(&str, usize)> = containers
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.as_str(), i))
+        .collect();
+    tearleads_core::canonical::sort_stable_by(&mut index, |a, b| a.0.cmp(b.0));
+    index
+}
+
+pub(super) fn find_index(index: &[(&str, usize)], id: &str) -> Option<usize> {
+    index
+        .binary_search_by(|(k, _)| (*k).cmp(id))
+        .ok()
+        .and_then(|pos| index.get(pos).map(|&(_, idx)| idx))
+}
+
+pub(super) fn child_propagated_level(
+    child: &ContainerRecord,
+    parent_id: &str,
+    old_level: &'static str,
+    parent_level: &'static str,
+    signed_access: &StringMap<SignedAccessInfo>,
+    listed_places: &StringMap<Option<String>>,
+    verified_ancestors: bool,
+) -> &'static str {
+    if let Some(info) = signed_access.get(child.id.as_str()) {
+        if verified_ancestors
+            && !listed_places.contains_key(child.id.as_str())
+            && info.parent_id.as_deref() == Some(parent_id)
+        {
+            return match info.direct {
+                SignedDirectAccess::Inherited => parent_level,
+                SignedDirectAccess::Direct(direct) => {
+                    if access_level_rank(parent_level) >= access_level_rank(direct) {
+                        parent_level
+                    } else {
+                        direct
+                    }
+                }
+                SignedDirectAccess::Unknown => {
+                    if access_level_rank(parent_level) > access_level_rank(info.effective) {
+                        parent_level
+                    } else {
+                        info.effective
+                    }
+                }
+            };
+        }
+        return info.effective;
+    }
+    if child.root_lane_member && access_level_rank(old_level) >= access_level_rank(parent_level) {
+        old_level
+    } else {
+        parent_level
+    }
+}
+
+pub(super) fn apply_propagated_access_updates<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    descendant_updates: &[Vec<SqlValue>],
+    signed_updates: &[Vec<SqlValue>],
+) -> Result<(), RepoError> {
+    if !descendant_updates.is_empty() {
+        let _ = tx.exec_many(
+            r#"UPDATE "containers"
+               SET effective_access_level = ?1, local_updated_at = ?2
+               WHERE id = ?3"#,
+            descendant_updates,
+        )?;
+    }
+    if !signed_updates.is_empty() {
+        let _ = tx.exec_many(
+            r#"UPDATE "container_signed_places"
+               SET effective_access_level = ?2,
+                   listed_access_level = CASE
+                       WHEN listed_access_level = ?2 THEN NULL
+                       ELSE listed_access_level
+                   END
+               WHERE id = ?1"#,
+            signed_updates,
+        )?;
+    }
+    Ok(())
 }
 
 fn server_placement_baseline_links_sql(
@@ -311,4 +419,75 @@ pub(super) fn finalize_access_change_side_effects<S: StoragePort + ?Sized>(
         request_document_lane_revalidations(tx, &owed)?;
     }
     Ok(())
+}
+
+/// Persists verified signed `effective_access_level` and direct-grant entries
+/// from a signed container path, corrects any disagreeing synced `containers`
+/// rows, and propagates verified access changes down unverified or eligible
+/// signed descendants, linked documents, and `Roster Profiles` admin promotions.
+///
+/// # Errors
+/// Returns [`RepoError`] on SQLite storage or row-decoding failure.
+pub fn confirm_container_signed_access<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    entries: &[(&str, &str, SignedDirectAccess)],
+    paused_org_ids: &StringSet,
+    revalidation_revision: &str,
+    now_iso: &str,
+) -> Result<RootAccessReconcileOutcome, RepoError> {
+    if entries.is_empty() {
+        return Ok(RootAccessReconcileOutcome::default());
+    }
+    run_in_savepoint(storage, "confirm_container_signed_access", |tx| {
+        let mut seeds: Vec<(&str, &'static str)> = Vec::new();
+        let mut updated_roots: Vec<String> = Vec::new();
+        for &(container_id, raw_level, direct_access) in entries {
+            let level = normalize_effective_access_level(raw_level);
+            let prev_signed = find_signed_access(tx, container_id)?;
+            record_signed_access_level(tx, container_id, level, direct_access)?;
+            let Some(existing) = get_container(tx, container_id)? else {
+                continue;
+            };
+            if existing.server_created_at.is_none()
+                || paused_org_ids.contains(&existing.organization_id)
+            {
+                continue;
+            }
+            let prev = normalize_effective_access_level(&existing.effective_access_level);
+            if prev != level {
+                let _ = exec_sql(
+                    tx,
+                    r#"UPDATE "containers"
+                       SET effective_access_level = ?1, local_updated_at = ?2
+                       WHERE id = ?3"#,
+                    vec![
+                        SqlValue::Text(level.to_owned()),
+                        SqlValue::Text(now_iso.to_owned()),
+                        SqlValue::Text(container_id.to_owned()),
+                    ],
+                )?;
+                updated_roots.push(container_id.to_owned());
+                seeds.push((container_id, prev));
+            } else if prev_signed != Some(level) {
+                seeds.push((container_id, prev));
+            }
+        }
+        if seeds.is_empty() {
+            return Ok(RootAccessReconcileOutcome::default());
+        }
+        let mut outcome = propagate_access_change_in_tx(
+            tx,
+            &seeds,
+            paused_org_ids,
+            true,
+            revalidation_revision,
+            now_iso,
+        )?;
+        for cid in updated_roots {
+            if !outcome.updated_container_ids.contains(&cid) {
+                outcome.updated_container_ids.push(cid);
+            }
+        }
+        Ok(outcome)
+    })
 }

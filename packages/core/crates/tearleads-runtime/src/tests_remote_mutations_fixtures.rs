@@ -137,6 +137,23 @@ pub(crate) fn build_move_ack(req: &Value, prev_state: &Value) -> Value {
     build_share_ack(req, prev_state)
 }
 
+fn wrap_targets(req: &Value) -> Value {
+    const KEYS: [&str; 4] = [
+        "recipientKind",
+        "recipientId",
+        "recipientKeyEpochId",
+        "recipientKeyFingerprint",
+    ];
+    Value::Array(
+        req["wraps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| Value::Object(KEYS.iter().map(|&k| (k.to_owned(), w[k].clone())).collect()))
+            .collect(),
+    )
+}
+
 /// The server's acknowledgement of a share, rekey, removal, or move of a container in
 /// `prev_state`.
 pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
@@ -144,18 +161,7 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
     let full = bundle_after(req, prev_state);
     let keyring_hash =
         (!keyring.is_null()).then(|| compute_container_kek_keyring_hash(keyring).unwrap());
-    let targets: Vec<Value> = req["wraps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|w| {
-            json!({
-                "recipientKind": w["recipientKind"], "recipientId": w["recipientId"],
-                "recipientKeyEpochId": w["recipientKeyEpochId"],
-                "recipientKeyFingerprint": w["recipientKeyFingerprint"],
-            })
-        })
-        .collect();
+    let targets = wrap_targets(req);
     json!({
         "bundleDigest": compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap()).unwrap(),
         "containerId": event["objectId"], "organizationId": event["organizationId"],
@@ -166,7 +172,7 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
             "containerKeyEpoch": key_epoch["keyEpoch"], "containerKeyEpochId": key_epoch["id"],
             "keyEpochHash": compute_container_key_epoch_hash(key_epoch).unwrap(),
             "keyringHash": keyring_hash,
-            "keyTargetHash": compute_container_kek_recipient_target_hash(&Value::Array(targets)).unwrap(),
+            "keyTargetHash": compute_container_kek_recipient_target_hash(&targets).unwrap(),
             "parentContainerKeyEpochId": key_epoch["parentContainerKeyEpochId"],
         },
     })
@@ -251,6 +257,45 @@ pub(crate) fn with_new_key(
     )
     .unwrap()
     .writer_projection
+}
+
+/// Applies an acknowledged container share or rekey request to a full projection.
+pub(crate) fn apply_mutation_to_projection(
+    proj: &mut Value,
+    req: &Value,
+    ack: &Value,
+    include_targets: bool,
+) {
+    let idx = proj["path"].as_array().unwrap().len() - 1;
+    let prev_leaf = proj["path"][idx].clone();
+    let next_bundle = bundle_after(req, &prev_leaf["state"]);
+    let mut history = vec![prev_leaf];
+    if let Some(prev_hist) = proj["containerKeks"][idx]["containerManifestHistory"].as_array() {
+        history.extend(prev_hist.iter().cloned());
+    }
+    proj["path"][idx] = next_bundle.clone();
+    let mut kek = proj["containerKeks"][idx].clone();
+    kek["accessManifestHash"] = next_bundle["manifestHash"].clone();
+    kek["containerManifestHistory"] = Value::Array(history);
+    kek["keyEpoch"] = req["keyEpoch"].clone();
+    kek["keyring"] = req["keyring"].clone();
+    kek["recipientTargets"] = if include_targets {
+        wrap_targets(req)
+    } else {
+        Value::Null
+    };
+    kek["wraps"] = req["wraps"].clone();
+    for field in [
+        "containerKeyEpoch",
+        "containerKeyEpochId",
+        "keyEpochHash",
+        "keyringHash",
+        "keyTargetHash",
+        "parentContainerKeyEpochId",
+    ] {
+        kek[field] = ack["containerKek"][field].clone();
+    }
+    proj["containerKeks"][idx] = kek;
 }
 
 /// The server's answer to a query for the folder that `proj` describes.

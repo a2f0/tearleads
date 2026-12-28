@@ -234,7 +234,7 @@ test("demo App starts split without global header controls", () => {
   view.unmount();
 });
 
-test("demo App defaults to its peer split on desktop", () => {
+test("demo App defaults to its tablet peer split on desktop", () => {
   const originalWidth = window.innerWidth;
   const originalMatchMedia = window.matchMedia;
   Reflect.set(window, "innerWidth", 1440);
@@ -260,7 +260,7 @@ test("demo App defaults to its peer split on desktop", () => {
     );
 
     expect(
-      view.container.querySelector(".layout--demo-peer-split"),
+      view.container.querySelector(".layout--demo-peer-split.layout--routed"),
     ).toBeTruthy();
     view.unmount();
   } finally {

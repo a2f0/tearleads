@@ -153,6 +153,7 @@ where
         &ack,
         ctx.now_iso,
     )?;
+    ctx.confirm_signed_access(storage, &ctr_plan.writer_projection)?;
     settle_created_metadata_seed(
         storage,
         container_id,

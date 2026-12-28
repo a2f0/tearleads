@@ -373,12 +373,11 @@ impl DocumentSyncStepMachine {
             held = cached_head_for_sync(deps.exec, deps.storage, &self.document_id)?;
         }
         if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-            held = super::containers::container_roles::accept_held_name(
-                deps.storage,
+            held = super::containers::container_roles::accept_held_name_for_step(
+                deps,
                 held,
                 &self.local_id,
                 &self.document_id,
-                deps.env.now_iso,
             )?;
         }
         if let Some(ref proj) = held

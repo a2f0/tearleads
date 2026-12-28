@@ -7,8 +7,9 @@ use serde_json::json;
 use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentSyncStatus};
 
 use crate::tests_mutations::ROOT_ID;
+use crate::tests_refused_move_world::access::ManagedWorld;
 use crate::tests_refused_move_world::{
-    DEST, ELSEWHERE, FOLDER, NOTHING, OTHER, World, listed, restored, root_ids_item, sent,
+    DEST, ELSEWHERE, FOLDER, NOTHING, OTHER, World, listed, restored, sent,
 };
 
 #[test]
@@ -52,16 +53,39 @@ fn a_renewed_session_leaves_a_refused_move_parked() {
 #[test]
 fn access_coming_back_sends_a_refused_move_again_once() {
     for (folder, less, enough) in [(FOLDER, "write", "admin"), (DEST, "read", "write")] {
-        let mut world = World::with_refused_move();
-        let lost = world.list(vec![listed(folder, ROOT_ID, less)]);
-        assert_eq!(lost, NOTHING, "losing access sends nothing");
-        world.assert_parked(FOLDER);
+        let mut managed = ManagedWorld::with_refused_move("read", Some("admin"));
 
-        let back = world.list(vec![listed(folder, ROOT_ID, enough)]);
-        assert_eq!(back, [sent(FOLDER)]);
-        world.assert_parked(FOLDER);
+        assert_eq!(
+            managed.world.list(vec![listed(folder, ROOT_ID, less)]),
+            NOTHING
+        );
+        assert_eq!(managed.level(folder), "admin", "unsigned downgrade refused");
+
+        managed.set_signed_access(folder, less);
+        assert_eq!(
+            managed.world.list(vec![listed(folder, ROOT_ID, less)]),
+            NOTHING,
+            "losing access sends nothing"
+        );
+        assert_eq!(managed.level(folder), less);
+        managed.world.assert_parked(FOLDER);
+
+        assert_eq!(
+            managed.world.list(vec![listed(folder, ROOT_ID, enough)]),
+            NOTHING,
+            "unsigned inflation must not wake move"
+        );
+        assert_eq!(managed.level(folder), less);
+
+        managed.set_signed_access(folder, enough);
+        assert_eq!(
+            managed.world.list(vec![listed(folder, ROOT_ID, enough)]),
+            [sent(FOLDER)]
+        );
+        assert_eq!(managed.level(folder), enough);
+        managed.world.assert_parked(FOLDER);
         for _ in 0..3 {
-            let same = world.list(vec![listed(folder, ROOT_ID, enough)]);
+            let same = managed.world.list(vec![listed(folder, ROOT_ID, enough)]);
             assert_eq!(same, NOTHING, "the same level again is no new cause");
         }
     }
@@ -94,37 +118,6 @@ fn a_woken_move_fetches_both_folders_again() {
             .iter()
             .any(|path| path.ends_with("/containers/writer-projections/query")),
         "no fresh copies before the move: {sent:?}"
-    );
-}
-
-#[test]
-fn a_warm_root_membership_sweep_restoring_access_wakes_a_refused_move() {
-    let mut world = World::with_refused_move();
-    // Downgrade `ROOT_ID` (propagating `"read"` to `FOLDER` and `DEST`) via full
-    // root listing, then run a warm paired `idsOnly` root-membership sweep that
-    // restores `ROOT_ID` to `"admin"` without emitting a full container summary.
-    let mut root_read = listed(ROOT_ID, ROOT_ID, "read");
-    root_read["parentId"] = serde_json::Value::Null;
-    world.server.listed = vec![root_read];
-    let _ = world.call("syncRequestCrawl", &json!({}));
-    assert_eq!(world.run(), NOTHING, "downgrading access sends nothing");
-    world.assert_parked(FOLDER);
-
-    world.save_root_watermark();
-    world.server.root_ids_items = vec![root_ids_item(ROOT_ID, "admin")];
-    let _ = world.call("syncRequestCrawl", &json!({}));
-    assert_eq!(
-        world.run(),
-        [sent(FOLDER)],
-        "warm idsOnly root-membership sweep restoring access must wake refused move"
-    );
-    world.assert_parked(FOLDER);
-
-    let _ = world.call("syncRequestCrawl", &json!({}));
-    assert_eq!(
-        world.run(),
-        NOTHING,
-        "repeating the same restored level wakes nothing"
     );
 }
 

@@ -410,6 +410,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 group_policies: acct.sync.executor.group_policies(),
                 unread_groups: None,
                 signer_public_keys: acct.sync.executor.signer_public_keys(),
+                signed_access_sink: None,
                 now_iso: &now_iso,
             };
             let created = create_container(

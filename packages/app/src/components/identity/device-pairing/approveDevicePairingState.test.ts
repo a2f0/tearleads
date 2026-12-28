@@ -102,7 +102,11 @@ test("failures return to retryable step with error message", () => {
     request: req1,
     type: "inspect-failed",
   });
-  expect(state).toEqual({ error: "Expired", status: "entering" });
+  expect(state).toEqual({
+    autoScan: false,
+    error: "Expired",
+    status: "entering",
+  });
 
   const req2 = Symbol("inspect-2");
   state = transitionApproveDevicePairing(state, {
@@ -140,4 +144,39 @@ test("failures return to retryable step with error message", () => {
     label: "Spare phone",
     status: "confirming",
   });
+});
+
+test("back from confirming disables autoScan while reset re-enables it", () => {
+  const req = Symbol("inspect");
+  let state = transitionApproveDevicePairing(
+    INITIAL_APPROVE_DEVICE_PAIRING_STATE,
+    { request: req, type: "inspect" },
+  );
+  // back is ignored outside confirming.
+  expect(transitionApproveDevicePairing(state, { type: "back" })).toBe(state);
+
+  state = transitionApproveDevicePairing(state, {
+    candidate,
+    request: req,
+    type: "inspected",
+  });
+  expect(transitionApproveDevicePairing(state, { type: "back" })).toEqual({
+    autoScan: false,
+    error: null,
+    status: "entering",
+  });
+
+  const approveReq = Symbol("approve");
+  state = transitionApproveDevicePairing(state, {
+    request: approveReq,
+    type: "approve",
+  });
+  state = transitionApproveDevicePairing(state, {
+    deviceId: candidate.deviceId,
+    request: approveReq,
+    type: "approved",
+  });
+  expect(transitionApproveDevicePairing(state, { type: "reset" })).toEqual(
+    INITIAL_APPROVE_DEVICE_PAIRING_STATE,
+  );
 });

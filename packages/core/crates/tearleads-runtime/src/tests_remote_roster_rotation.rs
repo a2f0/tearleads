@@ -242,3 +242,55 @@ fn the_refusal_of_a_folder_names_no_group() {
     assert_eq!(refusal["containerId"], "folder");
     assert_eq!(refusal["groupId"], json!(null));
 }
+
+#[test]
+fn apply_rotation_effects_records_signed_access_and_wakes_refused_move() {
+    use tearleads_engine::sync::executor::SignedAccessSideEffects;
+
+    let (host, mut state, actor) = setup_authed_engine(false);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncInstallCredentials",
+        &actor.credentials_json(crate::tests_live_sync::RUNTIME_SEED),
+    );
+    let effects = PersonalOrgRotationEffects {
+        signed_access: SignedAccessSideEffects {
+            access_changed: true,
+            woken_folder_moves: true,
+            roster_profile_admin_promoted_ids: Vec::new(),
+        },
+        ..PersonalOrgRotationEffects::default()
+    };
+    let rt = state.sync.as_mut().unwrap();
+    {
+        let mut storage = HostStoragePort::new(&host);
+        crate::commands_remote_org_admission::apply_rotation_effects(
+            &mut storage,
+            rt.executor.as_mut(),
+            ORG_ID,
+            &tearleads_core::canonical::StringMap::new(),
+            &effects,
+            "2026-04-08T00:00:00.000Z",
+        );
+    }
+    let mut host_effects = Vec::new();
+    rt.settle_refuted_role_followups(&host, 1_780_000_000_000, &mut host_effects);
+    let has_slice = |key: &str| {
+        host_effects.iter().any(|effect| match effect {
+            tearleads_client::execution::HostEffect::InvalidateSlices { slice_keys } => {
+                slice_keys.iter().any(|k| k == key)
+            }
+            _ => false,
+        })
+    };
+    assert!(has_slice("containers"), "missing containers invalidation");
+    assert!(has_slice("sync-queues"), "missing sync-queues invalidation");
+    assert!(
+        rt.executor
+            .as_mut()
+            .unwrap()
+            .take_signed_access_side_effects()
+            .is_empty()
+    );
+}
