@@ -26,19 +26,7 @@ pub struct AvatarAttachment<'a> {
     pub content_sha256: &'a str,
 }
 
-/// The gallery slot whose photos a document kind may choose as its avatar;
-/// `None` for kinds without a photo gallery. Matches each app definition's
-/// `photos.slotId`, which `rustDocumentProjectorAvatar.test.ts` in
-/// `packages/app-domain` checks.
-#[must_use]
-pub fn avatar_gallery_slot(document_kind: &str) -> Option<&'static str> {
-    match document_kind {
-        "contact" => Some("contact-photos"),
-        "vehicle" => Some("vehicle-photos"),
-        "appliance" | "tool" => Some("equipment-photos"),
-        _ => None,
-    }
-}
+include!(concat!(env!("OUT_DIR"), "/avatar_gallery_slots.rs"));
 
 /// Copies `avatarPhotoSlotId` into projected `fields` when present on photo-slot
 /// kinds, preserving field-level issue ordering ahead of any `rows[*]` issues.
@@ -223,6 +211,18 @@ mod tests {
                 resolve_avatar_slot_id(kind, &chosen(slot), &attachments),
                 Some(slot.to_owned())
             );
+        }
+    }
+
+    #[test]
+    fn avatar_gallery_slots_registry_covers_only_registered_kinds() {
+        assert_ne!(AVATAR_GALLERY_SLOTS, []);
+        for &(kind, slot) in AVATAR_GALLERY_SLOTS {
+            assert!(
+                crate::projectors::ALL_REGISTERED_DOCUMENT_KINDS.contains(&kind),
+                "avatar-gallery-slots.json references unregistered document kind '{kind}'"
+            );
+            assert_eq!(avatar_gallery_slot(kind), Some(slot));
         }
     }
 

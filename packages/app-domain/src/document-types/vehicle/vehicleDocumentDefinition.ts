@@ -1,4 +1,5 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
+import { AVATAR_GALLERY_SLOT_BY_KIND } from "@tearleads/core";
 import { readStringFieldValues } from "../../utils/rustDocumentProjector";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import {
@@ -62,7 +63,7 @@ export function readVehicleFieldValues(
 const untitledTitle = "Untitled vehicle";
 
 const VEHICLE_PHOTOS: DocumentPhotoSlotCapability = {
-  slotId: "vehicle-photos",
+  slotId: AVATAR_GALLERY_SLOT_BY_KIND.vehicle,
 };
 
 export const VEHICLE_SLOTS: ReadonlyArray<DocumentAttachmentSlot> = [
