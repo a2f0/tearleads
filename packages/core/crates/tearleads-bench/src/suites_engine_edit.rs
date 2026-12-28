@@ -1,7 +1,8 @@
 //! Interactive note editing benchmarks: `OpenDocumentSession`, then
 //! `ApplyDocumentSessionEdit` keystrokes committed at once, staged, and
-//! flushed, through the Loro commit, the note projector, and the FTS5 index;
-//! plus `SaveDocument`, the write path that needs no session.
+//! flushed, through the Loro commit and note projector (with deferred FTS5
+//! reindexing flushed on demand by `SearchDocuments`); plus `SaveDocument`,
+//! the write path that needs no session.
 //!
 //! Every case rebuilds its workspace per sample batch (see
 //! [`MutatingCall`]), so a keystroke case measures the first keystrokes of a
@@ -34,6 +35,7 @@ pub(crate) const EDIT_CASES: &[BenchCaseMeta] = &[
     meta("engine.edit.note-splice-immediate-after-200-edits", 10),
     meta("engine.edit.note-splice-staged", 50),
     meta("engine.edit.note-flush-staged-16", 25),
+    meta("engine.edit.note-search-flushes-deferred-fts5", 25),
     meta("engine.edit.save-document-note", 50),
 ];
 
@@ -309,9 +311,57 @@ fn push_save_document(cases: &mut Vec<BenchCase>) {
     ));
 }
 
+/// `SearchDocuments` after a committed session edit whose FTS5 word + trigram
+/// reindexing was deferred (`#4571`), measuring the on-demand FTS5 flush cost.
+fn push_deferred_search_flush(cases: &mut Vec<BenchCase>) {
+    let base_len = note_len();
+    let token = |step: u64| format!("ftsbench{step:03}");
+    cases.push(MutatingCall::case(
+        "engine.edit.note-search-flushes-deferred-fts5",
+        25,
+        note_session,
+        move |engine, step| {
+            let insert = format!(" {}", token(step));
+            let offset = base_len + step * u64::try_from(insert.len()).unwrap_or(0);
+            let edited = engine.call_raw(&edit_envelope(
+                NOTE_ID,
+                Edit::SpliceText(pb::SpliceTextSessionEdit {
+                    pos: offset,
+                    delete_len: 0,
+                    insert,
+                    encoding: pb::TextSpliceEncoding::Unicode.into(),
+                }),
+                pb::DocumentSessionCommitMode::Immediate,
+            ))?;
+            expect_payload(&edited)?;
+            let mut query = pb::SearchDocumentsRequest::default();
+            query.query = token(step);
+            query.limit = Some(10);
+            Ok(encode_envelope(method::SEARCH_DOCUMENTS, &query))
+        },
+        move |_, step, found: pb::SearchDocumentsResponse| {
+            let matched = found.items.iter().any(|item| {
+                matches!(
+                    &item.item,
+                    Some(pb::search_result_item::Item::Document(doc)) if doc.local_id == NOTE_ID
+                )
+            });
+            if matched {
+                Ok(())
+            } else {
+                Err(format!(
+                    "deferred FTS5 search for {} did not return {NOTE_ID}",
+                    token(step)
+                ))
+            }
+        },
+    ));
+}
+
 /// Builds the note editing cases.
 pub(crate) fn push_edit_cases(cases: &mut Vec<BenchCase>) {
     push_open_session(cases);
     push_keystroke_cases(cases);
+    push_deferred_search_flush(cases);
     push_save_document(cases);
 }

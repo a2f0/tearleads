@@ -27,7 +27,7 @@ use tearleads_proto::engine::v1 as pb;
 use crate::app_device_genesis::register_genesis_device;
 
 use crate::app_host::{AppBlobs, AppHost};
-use crate::app_network::{AppNetwork, Arrival};
+use crate::app_network::AppNetwork;
 use crate::app_rpc::{AppEngine, rpc};
 use crate::error::SimError;
 use crate::rng::{SimClock, SimRng};
@@ -408,47 +408,7 @@ impl AppDevice {
         let Some(arrival) = self.network.next_arrival() else {
             return Ok(false);
         };
-        match arrival {
-            Arrival::HttpResponse(request_id, response) => self.sync_call(
-                rpc!(Sync, SyncDeliverHttpResponse),
-                &pb::SyncDeliverHttpResponseRequest {
-                    request_id,
-                    status: u32::from(response.status),
-                    headers: response
-                        .headers
-                        .into_iter()
-                        .map(|header| pb::SyncHttpHeader {
-                            name: header.name,
-                            value: header.value,
-                        })
-                        .collect(),
-                    body: response.body,
-                },
-            ),
-            Arrival::HttpFailure(request_id, message) => self.sync_call(
-                rpc!(Sync, SyncDeliverHttpError),
-                &pb::SyncDeliverHttpErrorRequest {
-                    request_id,
-                    message,
-                    response_rejected: false,
-                },
-            ),
-            Arrival::SocketOpened => {
-                self.sync_call(rpc!(Sync, SyncOnWsOpen), &pb::SyncOnWsOpenRequest {})
-            }
-            Arrival::SocketFrame(text) => self.sync_call(
-                rpc!(Sync, SyncOnWsFrame),
-                &pb::SyncOnWsFrameRequest { text },
-            ),
-            Arrival::SocketClosed(code) => self.sync_call(
-                rpc!(Sync, SyncOnWsClose),
-                &pb::SyncOnWsCloseRequest { code: Some(code) },
-            ),
-            Arrival::Timer(timer_id) => self.sync_call(
-                rpc!(Sync, SyncOnTimer),
-                &pb::SyncOnTimerRequest { timer_id },
-            ),
-        }?;
+        self.deliver_arrival(arrival)?;
         Ok(true)
     }
 

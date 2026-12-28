@@ -14,6 +14,7 @@ use tearleads_proto::engine::v1::host_effect::Effect;
 use tearleads_proto::engine::v1::send_web_socket_effect::Frame;
 
 use crate::app_device::AppDevice;
+use crate::app_rpc::rpc;
 use crate::error::SimError;
 use crate::rng::{SimClock, SimRng};
 use crate::server_http::SimHttpPort;
@@ -262,6 +263,26 @@ impl AppNetwork {
         self.timers.values().min().copied()
     }
 
+    /// Pops only the next buffered HTTP response or failure, leaving socket
+    /// frames and timers undisturbed.
+    pub(crate) fn pop_next_http_arrival(&mut self) -> Option<Arrival> {
+        let idx = self.arrivals.iter().position(|arrival| {
+            matches!(
+                arrival,
+                Arrival::HttpResponse(..) | Arrival::HttpFailure(..)
+            )
+        })?;
+        self.arrivals.remove(idx)
+    }
+
+    /// Discards queued server WebSocket frames so a benchmark or harness can
+    /// trigger an explicit document sync step directly.
+    pub(crate) fn discard_pending_ws_frames(&mut self) {
+        self.arrivals
+            .retain(|arrival| !matches!(arrival, Arrival::SocketFrame(_)));
+        while self.socket.pop_next_server_frame().is_some() {}
+    }
+
     /// Closes the socket from the network side, and tells the engine.
     pub(crate) fn lose_socket(&mut self) {
         if self.socket.state() != WebSocketState::Closed {
@@ -324,5 +345,102 @@ impl AppDevice {
     #[must_use]
     pub fn initial_session_token(&self) -> &str {
         &self.session.token
+    }
+
+    pub(crate) fn deliver_arrival(&mut self, arrival: Arrival) -> Result<pb::SyncStatus, SimError> {
+        match arrival {
+            Arrival::HttpResponse(request_id, response) => self.sync_call(
+                rpc!(Sync, SyncDeliverHttpResponse),
+                &pb::SyncDeliverHttpResponseRequest {
+                    request_id,
+                    status: u32::from(response.status),
+                    headers: response
+                        .headers
+                        .into_iter()
+                        .map(|header| pb::SyncHttpHeader {
+                            name: header.name,
+                            value: header.value,
+                        })
+                        .collect(),
+                    body: response.body,
+                },
+            ),
+            Arrival::HttpFailure(request_id, message) => self.sync_call(
+                rpc!(Sync, SyncDeliverHttpError),
+                &pb::SyncDeliverHttpErrorRequest {
+                    request_id,
+                    message,
+                    response_rejected: false,
+                },
+            ),
+            Arrival::SocketOpened => {
+                self.sync_call(rpc!(Sync, SyncOnWsOpen), &pb::SyncOnWsOpenRequest {})
+            }
+            Arrival::SocketFrame(text) => self.sync_call(
+                rpc!(Sync, SyncOnWsFrame),
+                &pb::SyncOnWsFrameRequest { text },
+            ),
+            Arrival::SocketClosed(code) => self.sync_call(
+                rpc!(Sync, SyncOnWsClose),
+                &pb::SyncOnWsCloseRequest { code: Some(code) },
+            ),
+            Arrival::Timer(timer_id) => self.sync_call(
+                rpc!(Sync, SyncOnTimer),
+                &pb::SyncOnTimerRequest { timer_id },
+            ),
+        }
+    }
+
+    /// Runs one `EngineSyncService/SyncStep` RPC and executes its emitted host effects.
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if the app is closed or the engine refuses the step.
+    pub fn sync_step(&mut self) -> Result<pb::SyncStatus, SimError> {
+        self.sync_call(rpc!(Sync, SyncStep), &pb::SyncStepRequest {})
+    }
+
+    /// Queues a document sync lane via `EngineSyncService/SyncRequestDocumentSync`
+    /// without executing a step yet.
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if the app is closed or sync is not initialized.
+    pub fn request_document_sync(
+        &mut self,
+        local_id: &str,
+        document_id: &str,
+    ) -> Result<pb::SyncStatus, SimError> {
+        self.sync_call(
+            rpc!(Sync, SyncRequestDocumentSync),
+            &pb::SyncRequestDocumentSyncRequest {
+                local_id: local_id.to_owned(),
+                document_id: document_id.to_owned(),
+                if_needed: false,
+            },
+        )
+    }
+
+    /// Delivers all buffered HTTP responses to `EngineSyncService/SyncDeliverHttpResponse`
+    /// (executing any follow-up `SendHttp` effects emitted by step machines) until no
+    /// HTTP arrivals remain, returning the count delivered.
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if an engine RPC fails or HTTP exchanges exceed the bound.
+    pub fn deliver_pending_http(&mut self) -> Result<usize, SimError> {
+        const MAX_HTTP_DELIVERIES: usize = 64;
+        for delivered in 0..MAX_HTTP_DELIVERIES {
+            let Some(arrival) = self.network.pop_next_http_arrival() else {
+                return Ok(delivered);
+            };
+            let _ = self.deliver_arrival(arrival)?;
+        }
+        Err(SimError::Internal(format!(
+            "{}: exceeded {MAX_HTTP_DELIVERIES} chained HTTP deliveries in one sync cycle",
+            self.name()
+        )))
+    }
+
+    /// Discards queued server WebSocket frames without delivering them to the engine.
+    pub fn discard_pending_ws_frames(&mut self) {
+        self.network.discard_pending_ws_frames();
     }
 }
