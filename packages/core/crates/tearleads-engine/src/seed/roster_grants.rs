@@ -365,14 +365,9 @@ where
     let merged_policies =
         merge_group_policies_with_named(mutation_ctx.group_policies, group_policies_by_name);
     let effective_ctx = ContainerMutationContext {
-        author: mutation_ctx.author,
-        caller_keys: mutation_ctx.caller_keys,
-        user_targets: mutation_ctx.user_targets,
-        user_chain_histories: mutation_ctx.user_chain_histories,
         group_policies: &merged_policies,
         unread_groups: None,
-        signer_public_keys: mutation_ctx.signer_public_keys,
-        now_iso: mutation_ctx.now_iso,
+        ..*mutation_ctx
     };
 
     let mut granted = 0_usize;

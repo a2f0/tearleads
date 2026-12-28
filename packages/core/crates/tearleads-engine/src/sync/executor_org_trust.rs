@@ -7,15 +7,13 @@ use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
-use zeroize::Zeroizing;
 
 use super::DefaultSyncLaneExecutor;
 use crate::sync::SyncError;
 use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::document_sync_types::WriterKeyIdentity;
 use crate::sync::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
-use crate::sync::mutations::author::{ContainerMutationAuthor, UserEncryptionTarget};
-use crate::sync::mutations::workflows::ContainerMutationContext;
+use crate::sync::mutations::author::UserEncryptionTarget;
 use crate::sync::people_with_newer_keys::AskedPeopleEvent;
 use crate::sync::{WriterKeyMap, f64_to_u64, hex_lower};
 
@@ -146,8 +144,6 @@ fn evict_user_from_maps(
         | chains.remove(user_id).is_some()
         | targets.remove(user_id).is_some()
 }
-
-type KekCache = StringMap<Zeroizing<[u8; 32]>>;
 
 impl ScopedUserTrust {
     fn evict_user(&mut self, user_id: &str) -> bool {
@@ -418,47 +414,6 @@ impl DefaultSyncLaneExecutor {
             trusted_chain_histories: self.chain_histories_for_org(organization_id),
             user_targets: self.user_targets_for_org(organization_id),
         }
-    }
-
-    #[inline(never)]
-    fn run_org_mutation_context(
-        &mut self,
-        author: &ContainerMutationAuthor,
-        now_iso: &str,
-        run: &mut dyn FnMut(&ContainerMutationContext<'_>, &mut KekCache),
-    ) {
-        let mut known_keks = std::mem::take(&mut self.known_container_keks);
-        let scope = self.trust_scope_for_org(Some(&author.organization_id));
-        let ctx = ContainerMutationContext {
-            author,
-            caller_keys: &self.caller_keys,
-            user_targets: scope.user_targets.as_ref(),
-            user_chain_histories: Some(scope.trusted_chain_histories.as_ref()),
-            group_policies: &self.group_policies,
-            unread_groups: None,
-            signer_public_keys: scope.signer_public_keys.as_ref(),
-            now_iso,
-        };
-        run(&ctx, &mut known_keks);
-        drop(scope);
-        self.known_container_keks = known_keks;
-    }
-
-    /// Runs `f` with an org-scoped [`ContainerMutationContext`] and mutable cached KEKs.
-    pub(in crate::sync) fn with_org_mutation_context<T>(
-        &mut self,
-        author: &ContainerMutationAuthor,
-        now_iso: &str,
-        f: impl FnOnce(&ContainerMutationContext<'_>, &mut KekCache) -> Result<T, SyncError>,
-    ) -> Result<T, SyncError> {
-        let mut f = Some(f);
-        let mut out = Err(SyncError::protocol("org mutation context did not run"));
-        self.run_org_mutation_context(author, now_iso, &mut |ctx, keks| {
-            if let Some(run) = f.take() {
-                out = run(ctx, keks);
-            }
-        });
-        out
     }
 
     /// Drops kept key-look chains behind `reasons` or `organization_id`'s effective chains.

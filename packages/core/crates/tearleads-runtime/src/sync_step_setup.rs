@@ -196,7 +196,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
         self.engine.settle_lane(&admitted.key, admitted.token);
-        if self.on_container_name_synced(host, container_id, document_id, now_ms) {
+        if self.on_container_name_synced(host, container_id, document_id, false, now_ms) {
             effects.push(crate::sync_step_lanes::live_sync_invalidation_effect());
         }
         LaneStartOutcome::Settled

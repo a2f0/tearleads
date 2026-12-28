@@ -45,6 +45,7 @@ use crate::sync::{SyncError, hex_lower};
 
 const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
 
+#[derive(Default)]
 pub(super) struct RekeyPlanState {
     pub(super) projections_by_id: BTreeMap<String, Value>,
     pub(super) authored_paths: Vec<Value>,
@@ -249,6 +250,15 @@ fn author_of(
     }
 }
 
+fn policies_with_target(
+    base: &StringMap<GroupPrincipalPolicyRef>,
+    target: &GroupPrincipalPolicyRef,
+) -> StringMap<GroupPrincipalPolicyRef> {
+    let mut map = base.clone();
+    let _ = map.insert(target.principal_id.clone(), target.clone());
+    map
+}
+
 /// Plans container KEK rekeys for all containers granted to the rotated group,
 /// submits the journaled compound `{ groupPolicy, organizationPolicy }` commit
 /// with carried-descendant retries, verifies & persists container acks, and
@@ -285,6 +295,7 @@ where
     C: BulkCryptoPort + ?Sized,
 {
     let author = author_of(actor, organization_id);
+    let sink = std::cell::RefCell::default();
     let ctx = ContainerMutationContext {
         author: &author,
         caller_keys,
@@ -293,97 +304,95 @@ where
         group_policies,
         unread_groups: Some(&trust.unreadable_groups),
         signer_public_keys: &trust.writer_signers,
+        signed_access_sink: Some(&sink),
         now_iso,
     };
-    let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
-    let granted = StringSet::from_iter(ids.iter().cloned());
-    let mut before_policies = group_policies.clone();
-    let target = target_policy_before.clone();
-    let _ = before_policies.insert(target.principal_id.clone(), target);
-    let before = GroupsNow {
-        policies: &before_policies,
-        members_id,
-    };
-    let mut proven = ProvenDeletions::default();
-    let mut served = fetch_verified_projections(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        &ids,
-        &granted,
-        Some(before),
-        &mut proven,
-        &ctx,
-    )?;
-    let mut temp_keks = StringMap::new();
-    renew_returned_ancestors(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        &ids,
-        &granted,
-        &mut proven,
-        &ctx,
-        before,
-        &mut served,
-        &mut temp_keks,
-        &mut effects.evicted_container_ids,
-    )?;
-    if !proven.without_grant.is_empty() {
-        return Ok(proven.without_grant);
-    }
-    report_returned_folders(
-        storage,
-        served.values(),
-        group_policies,
-        &[group_id],
-        client.as_sync_client().api_origin(),
-        now_iso,
-    );
-    let ids: Vec<String> = served.keys().cloned().collect();
-    let mut plan_state = RekeyPlanState {
-        projections_by_id: served,
-        authored_paths: Vec::new(),
-        temp_keks,
-        heads: Vec::new(),
-        requests: Vec::new(),
-    };
-    plan_rekeys_for_ids(storage, crypto, rng, &ctx, &ids, &mut plan_state)?;
-
-    let response = submit_with_carried_rekeys(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        actor,
-        organization_id,
-        group_id,
-        group_policy_req,
-        org_policy_req,
-        &ctx,
-        &mut plan_state,
-        effects,
-    )?;
-    persist_committed_acks(
-        storage,
-        client,
-        rng,
-        organization_id,
-        &ctx,
-        &plan_state.heads,
-        &response,
-        now_iso,
-        effects,
-    )?;
-    for (ep, kek) in plan_state.temp_keks {
-        let _ = effects.new_keks.insert(ep, kek);
-    }
-    Ok(StringSet::new())
+    let res = (|| -> Result<StringSet, SyncError> {
+        let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
+        let granted = StringSet::from_iter(ids.iter().cloned());
+        let before_policies = policies_with_target(group_policies, target_policy_before);
+        let before = GroupsNow {
+            policies: &before_policies,
+            members_id,
+        };
+        let mut proven = ProvenDeletions::default();
+        let mut served = fetch_verified_projections(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &ids,
+            &granted,
+            Some(before),
+            &mut proven,
+            &ctx,
+        )?;
+        let mut temp_keks = StringMap::new();
+        renew_returned_ancestors(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            &ids,
+            &granted,
+            &mut proven,
+            &ctx,
+            before,
+            &mut served,
+            &mut temp_keks,
+            &mut effects.evicted_container_ids,
+        )?;
+        if !proven.without_grant.is_empty() {
+            return Ok(proven.without_grant);
+        }
+        report_returned_folders(
+            storage,
+            served.values(),
+            group_policies,
+            &[group_id],
+            client.as_sync_client().api_origin(),
+            now_iso,
+        );
+        let ids: Vec<String> = served.keys().cloned().collect();
+        let mut plan_state = RekeyPlanState {
+            projections_by_id: served,
+            temp_keks,
+            ..Default::default()
+        };
+        plan_rekeys_for_ids(storage, crypto, rng, &ctx, &ids, &mut plan_state)?;
+        let response = submit_with_carried_rekeys(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            actor,
+            organization_id,
+            group_id,
+            group_policy_req,
+            org_policy_req,
+            &ctx,
+            &mut plan_state,
+            effects,
+        )?;
+        persist_committed_acks(
+            storage,
+            client,
+            rng,
+            organization_id,
+            &ctx,
+            &plan_state.heads,
+            &response,
+            now_iso,
+            effects,
+        )?;
+        effects.new_keks.extend(plan_state.temp_keks);
+        Ok(StringSet::new())
+    })();
+    effects.signed_access.merge(sink.into_inner());
+    res
 }
 
 #[allow(clippy::too_many_arguments)]

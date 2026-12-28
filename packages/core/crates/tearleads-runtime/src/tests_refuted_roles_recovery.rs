@@ -159,6 +159,7 @@ fn failed_metadata_sync_on_unverified_remote_folder_does_not_release_held_doc() 
         &host,
         "unverified-remote",
         "meta-unverified",
+        true,
         1_775_520_000_000,
     );
     assert!(

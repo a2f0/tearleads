@@ -72,7 +72,7 @@ fn a_claim_from_an_earlier_session_is_looked_into_at_the_next_start() {
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
     let sync = state.sync.as_mut().unwrap();
     assert!(sync.pending_ack_discovery_recovery);
-    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
     assert!(!is_create_held(&mut storage));
 }
 
@@ -127,6 +127,7 @@ fn a_refresh_still_checks_a_listed_role_while_another_listing_is_refused() {
         &host,
         FOLDER_ID,
         LISTED_NAME,
+        true,
         host.now_ms(),
     );
     assert!(
@@ -159,7 +160,7 @@ fn a_role_that_was_claimed_among_the_roots_holds_no_create_for_good() {
 
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
     let sync = state.sync.as_mut().unwrap();
-    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
     assert!(!is_create_held(&mut storage));
 }
 
@@ -197,7 +198,7 @@ fn a_role_from_a_page_before_a_failed_one_holds_no_create_for_good() {
         seed_held_create(&mut storage);
         save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
         let sync = state.sync.as_mut().unwrap();
-        sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+        sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
         let is_held = is_create_held(&mut storage);
         assert!(
             !is_held,
@@ -235,7 +236,7 @@ fn a_refresh_waits_for_a_role_that_is_claimed_among_the_roots() {
     let mut storage = HostStoragePort::new(&host);
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
     let sync = state.sync.as_mut().unwrap();
-    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
     assert!(sync.root_listing_refresh.is_confirmed());
 }
 
@@ -275,7 +276,7 @@ fn a_refresh_waits_for_a_role_that_arrives_after_its_parents_listing() {
     let mut storage = HostStoragePort::new(&host);
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
     let sync = state.sync.as_mut().unwrap();
-    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
     assert!(sync.root_listing_refresh.is_confirmed());
 }
 

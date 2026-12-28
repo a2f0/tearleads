@@ -142,3 +142,16 @@ pub(super) fn step_34_add_document_sync_reconcile_lost_ops<S: StoragePort + ?Siz
     }
     Ok(())
 }
+
+pub(super) fn step_35_add_container_signed_access<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    for column in [
+        "effective_access_level",
+        "direct_access_level",
+        "listed_access_level",
+    ] {
+        add_column_if_missing(storage, "container_signed_places", column, "TEXT")?;
+    }
+    Ok(())
+}

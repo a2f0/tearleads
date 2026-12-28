@@ -204,6 +204,7 @@ impl WasmSyncRuntime {
             }
             SignedReadOutcome::Notes(done) => {
                 self.engine.record_held_placements(done, now_ms);
+                self.settle_refuted_role_followups(host, now_ms, effects);
                 if !done.settled_document_ids.is_empty() {
                     effects.push(live_sync_invalidation_effect());
                 }

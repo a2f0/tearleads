@@ -255,10 +255,10 @@ fn a_held_create_goes_on_once_the_role_that_held_it_is_refuted() {
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
     let sync = state.sync.as_mut().unwrap();
 
-    sync.on_container_name_synced(&host, "other", "meta-other", host.now_ms());
+    sync.on_container_name_synced(&host, "other", "meta-other", true, host.now_ms());
     assert!(is_create_held(&mut storage));
 
-    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, host.now_ms());
+    sync.on_container_name_synced(&host, FOLDER_ID, LISTED_NAME, true, host.now_ms());
     assert!(!is_create_held(&mut storage));
 }
 

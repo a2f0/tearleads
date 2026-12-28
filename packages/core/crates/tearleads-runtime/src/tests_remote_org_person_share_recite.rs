@@ -16,7 +16,8 @@ use tearleads_engine::sync::projections_wire::{
 use super::super::super::deleted_folders::store_folder;
 use super::super::*;
 use crate::tests_remote_mutations_fixtures::{
-    behind_its_parent, build_recite_ack, build_share_ack, bundle_after, full_projection,
+    apply_mutation_to_projection, behind_its_parent, build_recite_ack, build_share_ack,
+    full_projection,
 };
 
 fn pin_bundle_row(
@@ -56,32 +57,7 @@ fn pin_bundle_row(
 }
 
 fn apply_rekey_to_projection(proj: &mut Value, req: &Value, ack: &Value) {
-    let idx = proj["path"].as_array().unwrap().len() - 1;
-    let prev_leaf = proj["path"][idx].clone();
-    let next_bundle = bundle_after(req, &prev_leaf["state"]);
-    let mut history = vec![prev_leaf];
-    if let Some(prev_hist) = proj["containerKeks"][idx]["containerManifestHistory"].as_array() {
-        history.extend(prev_hist.iter().cloned());
-    }
-    proj["path"][idx] = next_bundle.clone();
-    let mut kek = proj["containerKeks"][idx].clone();
-    kek["accessManifestHash"] = next_bundle["manifestHash"].clone();
-    kek["containerManifestHistory"] = Value::Array(history);
-    kek["keyEpoch"] = req["keyEpoch"].clone();
-    kek["keyring"] = req["keyring"].clone();
-    kek["recipientTargets"] = Value::Null;
-    kek["wraps"] = req["wraps"].clone();
-    for field in [
-        "containerKeyEpoch",
-        "containerKeyEpochId",
-        "keyEpochHash",
-        "keyringHash",
-        "keyTargetHash",
-        "parentContainerKeyEpochId",
-    ] {
-        kek[field] = ack["containerKek"][field].clone();
-    }
-    proj["containerKeks"][idx] = kek;
+    apply_mutation_to_projection(proj, req, ack, false);
 }
 
 const MID_ID: &str = "aaaa0001-1111-4111-8111-111111111111";

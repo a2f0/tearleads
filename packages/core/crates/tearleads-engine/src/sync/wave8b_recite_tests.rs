@@ -140,6 +140,7 @@ fn run_wave8b_recite<F: FnMut(&tearleads_client::ports::HttpRequest) -> HttpResp
         group_policies: &group_policies,
         unread_groups: None,
         signer_public_keys: signers,
+        signed_access_sink: None,
         now_iso: SEC_ENV.now_iso,
     };
     recite_held_pinned_descendants(db, &mut client, rng, ORG_ID, &["ctr-root".to_owned()], &ctx)

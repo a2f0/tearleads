@@ -90,6 +90,18 @@ fn overwrite_local_levels_for_ids_only_probe(
                 ],
             })
             .unwrap();
+        let _ = db
+            .exec(&SqlQuery {
+                sql: r#"UPDATE "container_signed_places"
+                        SET effective_access_level = ?1, listed_access_level = NULL
+                        WHERE id = ?2"#
+                    .to_owned(),
+                bindings: vec![
+                    SqlValue::Text(stale_level.to_owned()),
+                    SqlValue::Text(cid.to_owned()),
+                ],
+            })
+            .unwrap();
     }
     let _ = db
         .exec(&SqlQuery {

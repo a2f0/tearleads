@@ -262,14 +262,10 @@ pub(super) fn build_remat_verify_ctx<'a>(
     merged_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
 ) -> ContainerMutationContext<'a> {
     ContainerMutationContext {
-        author: base.author,
-        caller_keys: base.caller_keys,
         user_targets: merged_users,
-        user_chain_histories: base.user_chain_histories,
         group_policies: merged_policies,
         unread_groups: None,
-        signer_public_keys: base.signer_public_keys,
-        now_iso: base.now_iso,
+        ..*base
     }
 }
 

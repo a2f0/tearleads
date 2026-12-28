@@ -92,12 +92,17 @@ impl WasmSyncRuntime {
         }
         let workflow_id = self.driver.alloc_request_id();
         let now_ms = host.now_ms();
+        let mut effects = Vec::new();
         let request = match self.step_read(host, now_ms, &mut read, None) {
             Ok(SyncStepProgress::NeedHttp(request)) => request,
             Ok(SyncStepProgress::Done(payload)) => {
-                return Ok((Vec::new(), Some(read.finished(workflow_id, true, payload))));
+                self.settle_refuted_role_followups(host, now_ms, &mut effects);
+                return Ok((effects, Some(read.finished(workflow_id, true, payload))));
             }
-            Err(err) => return Ok((Vec::new(), Some(read.refused(workflow_id, &err)))),
+            Err(err) => {
+                self.settle_refuted_role_followups(host, now_ms, &mut effects);
+                return Ok((effects, Some(read.refused(workflow_id, &err))));
+            }
         };
         let op = RemoteWorkflowOpState::SteppedRead(Box::new(SteppedReadOpState {
             workflow_id,
@@ -107,7 +112,6 @@ impl WasmSyncRuntime {
             asked: request.clone(),
             attempts: 1,
         }));
-        let mut effects = Vec::new();
         self.start_foreground_http(
             PendingHttpOp::RemoteWorkflow(Box::new(op)),
             request,
@@ -160,9 +164,13 @@ impl WasmSyncRuntime {
                 None
             }
             Ok(SyncStepProgress::Done(payload)) => {
+                self.settle_refuted_role_followups(host, now_ms, effects);
                 Some(st.read.finished(workflow_id, true, payload))
             }
-            Err(err) => Some(st.read.refused(workflow_id, &err)),
+            Err(err) => {
+                self.settle_refuted_role_followups(host, now_ms, effects);
+                Some(st.read.refused(workflow_id, &err))
+            }
         }
     }
 

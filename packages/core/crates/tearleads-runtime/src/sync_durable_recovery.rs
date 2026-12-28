@@ -334,15 +334,15 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Asks for the names that were never read, and for those of folders whose listed
-    /// role or place no signed head settled before the last session ended. Those come
-    /// first, and also if an earlier read failed: until then, the account gets no folder
-    /// for the role, and a folder in doubt cannot be deleted for good.
+    /// Enqueues unread folder names and folders with unsettled role, place, or
+    /// access claims first, even after a prior read failure.
     fn enqueue_unhydrated_container_metadata<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
         let Ok(meta_res) = storage.exec(&SqlQuery {
             sql: r#"WITH claimed(id) AS (
                       SELECT container_id FROM "container_role_claims"
                       UNION SELECT id FROM "container_listed_places"
+                      UNION SELECT id FROM "container_signed_places"
+                        WHERE listed_access_level IS NOT NULL
                     )
                     SELECT c.id, c.metadata_document_id
                     FROM "containers" c

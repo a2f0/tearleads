@@ -155,7 +155,9 @@ impl WasmSyncRuntime {
         if ok
             && matches!(
                 st.run.spec,
-                RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_)
+                RemoteTapeSpec::ContainerMutation(_)
+                    | RemoteTapeSpec::ContainerDeletePurge(_)
+                    | RemoteTapeSpec::OrgWorkflow(_)
             )
         {
             self.settle_refuted_role_followups(host, host.now_ms(), effects);

@@ -3,13 +3,20 @@
 
 use super::super::{TableCategory, TableDefinition, TableKind};
 
-/// Place and readers of each folder, from its newest signed head that this device has verified.
-/// Nothing signs a folder listing, so `containers.parent_id` can say something else.
+/// Place, readers, and verified effective access of each folder, from its newest signed head
+/// that this device has verified. Nothing signs a folder listing, so `containers.parent_id`
+/// and `containers.effective_access_level` can say something else until checked against it.
 ///
 /// Columns:
 /// - `id`: The folder.
 /// - `parent_id`: Its signed parent, or null for a root.
 /// - `readers`: JSON array of those whom the head grants access, as `<subject type>:<subject id>`.
+/// - `effective_access_level`: Caller's verified effective access level (`read`, `write`, `admin`)
+///   computed from the signed container path, or null when not yet verified for the caller.
+/// - `direct_access_level`: Caller's verified direct grant level on this folder (`read`, `write`,
+///   `admin`), empty string when verified inherited with no direct grant, or null when unknown.
+/// - `listed_access_level`: Differing `effectiveAccessLevel` advertised by an unsigned listing
+///   while the signed head still says `effective_access_level`, or null when in agreement.
 const CONTAINER_SIGNED_PLACES: TableDefinition = TableDefinition {
     name: "container_signed_places",
     kind: TableKind::Table,
@@ -17,10 +24,17 @@ const CONTAINER_SIGNED_PLACES: TableDefinition = TableDefinition {
     create_sql: r#"CREATE TABLE IF NOT EXISTS "container_signed_places" (
   "id" TEXT NOT NULL PRIMARY KEY,
   "parent_id" TEXT,
-  "readers" TEXT NOT NULL
+  "readers" TEXT NOT NULL,
+  "effective_access_level" TEXT,
+  "direct_access_level" TEXT,
+  "listed_access_level" TEXT
 )"#,
     indexes: &[],
-    required_columns: &[],
+    required_columns: &[
+        "effective_access_level",
+        "direct_access_level",
+        "listed_access_level",
+    ],
 };
 
 /// Where a listing shows a folder, while its newest verified head says otherwise.
