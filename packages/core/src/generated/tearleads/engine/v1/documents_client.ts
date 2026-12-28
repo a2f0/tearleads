@@ -98,6 +98,8 @@ export function createEngineDocumentServiceClient(transport: CoreWasmTransport):
     purgeDocument(request) {
       assertWellFormedString("local id", request?.localId);
       assertWellFormedString("document id", request?.documentId);
+      assertWellFormedString("expected container id", request?.expectedContainerId);
+      assertWellFormedString("expected trash id", request?.expectedTrashId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/PurgeDocument", PurgeDocumentRequestSchema, PurgeDocumentResponseSchema, request);
     },
     relinkDocument(request) {
@@ -244,6 +246,8 @@ export function createAsyncEngineDocumentServiceClient(transport: CoreAsyncTrans
     async purgeDocument(request) {
       assertWellFormedString("local id", request?.localId);
       assertWellFormedString("document id", request?.documentId);
+      assertWellFormedString("expected container id", request?.expectedContainerId);
+      assertWellFormedString("expected trash id", request?.expectedTrashId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/PurgeDocument", PurgeDocumentRequestSchema, PurgeDocumentResponseSchema, request);
     },
     async relinkDocument(request) {

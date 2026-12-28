@@ -204,7 +204,18 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
           localId: "sess-1",
         });
 
-        const purged = engine.purgeDocument("sess-1");
+        const refusedWrongFolder = engine.purgeDocument("sess-1", undefined, {
+          expectedContainerId: f1.container.id,
+        });
+        expect(refusedWrongFolder).toMatchObject({
+          deleted: false,
+          documentId: "sess-1",
+          mode: "local",
+        });
+
+        const purged = engine.purgeDocument("sess-1", undefined, {
+          expectedContainerId: f2.container.id,
+        });
         expect(purged).toMatchObject({
           deleted: true,
           documentId: "sess-1",

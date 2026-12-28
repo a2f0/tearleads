@@ -82,6 +82,11 @@ export function renderSelectedDocumentActionsHarness(params: {
 }) {
   const { documentSummaries, nodes, rulesContext } = params;
   const moves: Array<MoveDocumentToContainerInput> = [];
+  const purges: Array<{
+    readonly expectedContainerId?: string | null | undefined;
+    readonly expectedTrashId?: string | null | undefined;
+    readonly note: DocumentSummary;
+  }> = [];
   const linkedContainerIdsByDocumentId =
     params.linkedContainerIdsByDocumentId ??
     new Map(
@@ -98,6 +103,16 @@ export function renderSelectedDocumentActionsHarness(params: {
       return {
         linksChanged: false,
         note: { ...input.note, containerId: input.targetContainerId },
+      };
+    },
+    purgeDocument: async (
+      input: Parameters<ContainerDocumentLinks["purgeDocument"]>[0],
+    ) => {
+      purges.push(input);
+      return {
+        documentId: input.note.documentId ?? input.note.id,
+        purgedAt: "2026-12-28T00:00:00.000Z",
+        reclaimedBlobStorageKeys: [],
       };
     },
   } as unknown as ContainerDocumentLinks;
@@ -126,7 +141,7 @@ export function renderSelectedDocumentActionsHarness(params: {
     }),
   );
 
-  return { moves, view };
+  return { moves, purges, view };
 }
 
 export function createDestroyedWorkerLoader() {

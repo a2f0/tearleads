@@ -49,11 +49,17 @@ export function moveExplorerNote(params: {
 
 export function purgeExplorerNote(params: {
   appData: ContainerDocumentLinks;
+  expectedContainerId?: string | null | undefined;
+  expectedTrashId?: string | null | undefined;
   note: DocumentSummary;
 }) {
-  const { appData, note } = params;
+  const { appData, expectedContainerId, expectedTrashId, note } = params;
 
-  return appData.purgeDocument({ note });
+  return appData.purgeDocument({
+    ...(expectedContainerId !== undefined ? { expectedContainerId } : {}),
+    ...(expectedTrashId !== undefined ? { expectedTrashId } : {}),
+    note,
+  });
 }
 
 export function linkExplorerNote(params: {

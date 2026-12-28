@@ -347,6 +347,12 @@ message ListDocumentHistoryResponse {
 message PurgeDocumentRequest {
   string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   optional string document_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  // The folder from which the user invoked permanent deletion; pins the
+  // expected folder instead of re-reading hydrated local links.
+  optional string expected_container_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  // The enclosing Trash folder shown when the user invoked permanent deletion;
+  // pins the signed Trash precondition even if an enclosing subfolder left Trash.
+  optional string expected_trash_id = 4 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message LocalPurgeDocumentResult {

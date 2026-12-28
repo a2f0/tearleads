@@ -191,6 +191,33 @@ function useMoveDocumentAction(params: MoveDocumentActionParams) {
   );
 }
 
+function canPurgeResolvedDocument(params: {
+  appData: ContainerDocumentLinks;
+  document: DocumentSummary;
+  nodes: ReadonlyArray<ContainerNode>;
+  rulesContext: ExplorerContainerRulesContext;
+}): boolean {
+  const { appData, document, nodes, rulesContext } = params;
+  // The pinned self contact can never be purged, even if it is already parked
+  // under Trash — purge destroys the document server-side by id.
+  if (!canMutateDocumentByIdentity(rulesContext, document)) return false;
+  if (
+    document.containerId !== null &&
+    !canPurgeDocumentFromContainerNode(
+      document,
+      nodes.find((node) => node.id === document.containerId),
+    )
+  ) {
+    return false;
+  }
+  // A never-synced document purges locally; a synced one needs an
+  // authenticated, online session for the server delete — mirror the move
+  // action's branching so the action matches the menu-enable gate.
+  return document.documentId === null
+    ? canMutateUnsyncedSelectedDocument(appData)
+    : canMutateSelectedDocument(appData);
+}
+
 function usePurgeDocumentAction(params: {
   appData: ContainerDocumentLinks;
   documentSummaries: ReadonlyArray<DocumentSummary>;
@@ -207,7 +234,11 @@ function usePurgeDocumentAction(params: {
   } = params;
 
   return useCallback(
-    async (documentId: string, sourceContainerId?: string) => {
+    async (
+      documentId: string,
+      sourceContainerId?: string,
+      expectedTrashId?: string,
+    ) => {
       const existingDocument = await resolveExplorerActionDocument({
         sourceContainerId,
         documentSummaries,
@@ -222,33 +253,23 @@ function usePurgeDocumentAction(params: {
       );
       if (!admission) return null;
       return admission.runWhenCurrent(() => {
-        // The pinned self contact can never be purged, even if it is already
-        // parked under Trash — purge destroys the document server-side by id.
-        if (!canMutateDocumentByIdentity(rulesContext, existingDocument)) {
-          return null;
-        }
         if (
-          existingDocument.containerId !== null &&
-          !canPurgeDocumentFromContainerNode(
-            existingDocument,
-            nodes.find((node) => node.id === existingDocument.containerId),
-          )
+          !canPurgeResolvedDocument({
+            appData,
+            document: existingDocument,
+            nodes,
+            rulesContext,
+          })
         ) {
           return null;
         }
-
-        // A never-synced document purges locally; a synced one needs an
-        // authenticated, online session for the server delete — mirror the move
-        // action's branching so the action matches the menu-enable gate.
-        const canPurgeDocument =
-          existingDocument.documentId === null
-            ? canMutateUnsyncedSelectedDocument(appData)
-            : canMutateSelectedDocument(appData);
-        if (!canPurgeDocument) {
-          return null;
-        }
-
-        return purgeExplorerNote({ appData, note: existingDocument });
+        return purgeExplorerNote({
+          appData,
+          expectedContainerId:
+            sourceContainerId ?? existingDocument.containerId,
+          ...(expectedTrashId !== undefined ? { expectedTrashId } : {}),
+          note: existingDocument,
+        });
       });
     },
     [appData, documentSummaries, loadDocumentSummary, nodes, rulesContext],

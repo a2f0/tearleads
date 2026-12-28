@@ -56,6 +56,8 @@ type DeletePurgeCommand =
   | ContainerPurgeCommand
   | {
       readonly documentId?: string;
+      readonly expectedContainerId?: string;
+      readonly expectedTrashId?: string;
       readonly localId: string;
       readonly method: "purgeDocument";
     };

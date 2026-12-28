@@ -343,6 +343,8 @@ fn proto_documents_local_and_remote_purge() -> TestRes {
         &PurgeDocumentRequest {
             local_id: "doc-local-purge".to_owned(),
             document_id: None,
+            expected_container_id: None,
+            expected_trash_id: None,
         },
     )?;
     assert!(matches!(
@@ -383,6 +385,8 @@ fn proto_documents_local_and_remote_purge() -> TestRes {
         &PurgeDocumentRequest {
             local_id: "doc-remote-purge".to_owned(),
             document_id: Some("srv-doc-1".to_owned()),
+            expected_container_id: None,
+            expected_trash_id: None,
         },
     )?;
     let Some(purge_document_response::Outcome::RemoteSyncStatus(status)) = remote_res.outcome

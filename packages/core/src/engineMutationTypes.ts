@@ -113,6 +113,11 @@ export type EnginePurgeContainerResult =
       readonly syncStatus: EngineWasmSyncStatus;
     };
 
+export interface EnginePurgeDocumentOptions {
+  readonly expectedContainerId?: string;
+  readonly expectedTrashId?: string;
+}
+
 export type EnginePurgeDocumentResult =
   | {
       readonly mode: "local";
@@ -317,6 +322,7 @@ export interface EngineMutationMethods {
   purgeDocument(
     localId: string,
     documentId?: string,
+    options?: EnginePurgeDocumentOptions,
   ): EnginePurgeDocumentResult;
   copyDocument(params: EngineCopyDocumentInput): EngineCopyDocumentResult;
   relinkDocument(params: EngineRelinkDocumentInput): EngineRelinkDocumentResult;

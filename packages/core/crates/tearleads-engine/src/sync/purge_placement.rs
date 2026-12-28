@@ -8,7 +8,7 @@
 use std::sync::OnceLock;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::documents::get_document_projection;
@@ -27,9 +27,7 @@ use super::http::SyncHttpClient;
 use super::mutations::{is_trash_container, is_trash_slot};
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
-use super::step_doc_purge::RecoverDocumentPurgeStep;
-use super::step_http::run_step_machine_blocking;
-use super::step_projection_checkpoints::record_keying_security_incident;
+pub(super) use super::purge_settle::settle_document_reported_gone;
 
 /// What became of a document that the user asked to delete permanently.
 #[derive(Debug, Clone)]
@@ -123,28 +121,83 @@ impl ExpectedPurgePlacement {
         local_id: &str,
         document_id: &str,
     ) -> Result<Self, RepoError> {
-        let mut folders = tearleads_core::canonical::StringSet::from_iter(
-            list_shown_document_container_links(storage, document_id)?,
-        );
-        if folders.is_empty()
-            && let Some(primary) =
-                get_document_projection(storage, local_id)?.and_then(|p| p.container_id)
-        {
-            folders.insert(primary);
-        }
-        let mut trash_id = None;
-        for folder in &folders {
-            trash_id = enclosing_trash(storage, folder)?;
-            if trash_id.is_some() {
-                break;
+        Self::document_in(storage, local_id, document_id, None, None)
+    }
+
+    /// One document with optional caller-bound folder and enclosing Trash preconditions
+    /// (for example, captured from an Explorer Trash context menu before background sync
+    /// could hydrate a remote restore or subfolder move out of Trash).
+    ///
+    /// When `expected_container_id` is `Some`, only that folder is expected instead of
+    /// reading current local SQLite links. When `expected_trash_id` is `Some`, the
+    /// verified signed path must pass through that signed Trash container even if local
+    /// hydration already moved an enclosing subfolder out of Trash.
+    ///
+    /// # Errors
+    /// Returns [`RepoError`] on SQLite failure.
+    pub fn document_in<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        local_id: &str,
+        document_id: &str,
+        expected_container_id: Option<&str>,
+        expected_trash_id: Option<&str>,
+    ) -> Result<Self, RepoError> {
+        let folders = if let Some(folder) = expected_container_id {
+            StringSet::from_iter([folder.to_owned()])
+        } else {
+            let mut found =
+                StringSet::from_iter(list_shown_document_container_links(storage, document_id)?);
+            if found.is_empty()
+                && let Some(primary) =
+                    get_document_projection(storage, local_id)?.and_then(|p| p.container_id)
+            {
+                found.insert(primary);
             }
-        }
+            found
+        };
+        let trash_id = if let Some(trash) = expected_trash_id {
+            Some(trash.to_owned())
+        } else {
+            let mut found = None;
+            for folder in &folders {
+                found = enclosing_trash(storage, folder)?;
+                if found.is_some() {
+                    break;
+                }
+            }
+            found
+        };
         Ok(Self {
             folders,
             root: None,
             trash_id,
             let_go_at: OnceLock::new(),
         })
+    }
+
+    /// Whether a never-sent local document still sits exclusively in any caller-bound
+    /// `expected_container_id` and under any caller-bound `expected_trash_id`.
+    ///
+    /// # Errors
+    /// Returns [`RepoError`] on SQLite failure.
+    pub fn local_document_matches<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        local_id: &str,
+        expected_container_id: Option<&str>,
+        expected_trash_id: Option<&str>,
+    ) -> Result<bool, RepoError> {
+        if expected_container_id.is_none() && expected_trash_id.is_none() {
+            return Ok(true);
+        }
+        let current = Self::document(storage, local_id, local_id)?.folders;
+        let folders_match = expected_container_id
+            .is_none_or(|expected| current.iter().all(|folder| folder == expected));
+        let all_match =
+            folders_match && all_in_enclosing_trash(storage, &current, expected_trash_id)?;
+        Ok(document_remains_in_purge_selection(
+            current.is_empty(),
+            all_match,
+        ))
     }
 
     /// The same place for one document, or none if this device shows it in no expected
@@ -157,10 +210,9 @@ impl ExpectedPurgePlacement {
     ) -> Result<Self, RepoError> {
         if self.let_go_at.get() != Some(&requests) {
             let now = Self::document(storage, local_id, document_id)?.folders;
-            if !document_remains_in_purge_selection(
-                now.is_empty(),
-                now.iter().all(|folder| self.folders.contains(folder)),
-            ) {
+            let all_in_expected = now.iter().all(|folder| self.folders.contains(folder))
+                && all_in_enclosing_trash(storage, &now, self.trash_id.as_deref())?;
+            if !document_remains_in_purge_selection(now.is_empty(), all_in_expected) {
                 return Ok(self.narrowed_to(StringSet::new()));
             }
             let _ = self.let_go_at.set(requests);
@@ -365,6 +417,7 @@ pub(super) fn enclosing_trash<S: StoragePort + ?Sized>(
     folder: &str,
 ) -> Result<Option<String>, RepoError> {
     let mut seen = StringSet::new();
+    let mut chain = Vec::new();
     let mut next = Some(folder.to_owned());
     while let Some(id) = next {
         let Some(container) = get_container(storage, &id)? else {
@@ -373,77 +426,45 @@ pub(super) fn enclosing_trash<S: StoragePort + ?Sized>(
         if is_trash_container(&container) {
             return Ok(Some(id));
         }
-        next = container.parent_id.filter(|_| seen.insert(id));
+        next = container.parent_id.clone().filter(|_| seen.insert(id));
+        chain.push(container);
+    }
+    // Pre-registration (or freshly registered, unstamped) unsent local Trash
+    // rows still carry `organization_id == ""` while their slot matches the
+    // root's stamped organization id or its planned registration id.
+    if let Some(root) = chain.last().filter(|node| node.parent_id.is_none()) {
+        let local_org_id = if root.organization_id.is_empty() {
+            crate::auth::derive_registration_organization_id(&root.id)
+        } else {
+            root.organization_id.clone()
+        };
+        for container in &chain {
+            if container.organization_id.is_empty()
+                && container.server_created_at.is_none()
+                && container
+                    .system_slot
+                    .as_deref()
+                    .is_some_and(|slot| is_trash_slot(slot, &local_org_id))
+            {
+                return Ok(Some(container.id.clone()));
+            }
+        }
     }
     Ok(None)
 }
 
-/// Settles a document that the server says is gone. That answer is unsigned, so
-/// only a verified purge proof counts: it removes the local copy, or moves one
-/// with unsent changes to Recovery. Returns whether there was such a proof.
-/// Without one, the copy stays, and a proof that was refused is recorded as the
-/// document's own sync records it.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn settle_document_reported_gone<S, H, K, C, R>(
-    exec: &mut DefaultSyncLaneExecutor,
+fn all_in_enclosing_trash<S: StoragePort + ?Sized>(
     storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    local_id: &str,
-    document_id: &str,
-    now_iso: &str,
-) -> Result<bool, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let mut step = RecoverDocumentPurgeStep::new(
-        "documents".to_owned(),
-        local_id.to_owned(),
-        document_id.to_owned(),
-    );
-    let mut warmed_users = StringSet::new();
-    match run_step_machine_blocking(
-        exec,
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        now_iso,
-        |deps, incoming| step.step(deps, incoming, &mut warmed_users),
-    ) {
-        Ok(_) => Ok(true),
-        Err(ref err)
-            if err.is_http_status(404)
-                || matches!(
-                    err,
-                    SyncError::MissingPurgeProof
-                        | SyncError::Keying(_)
-                        | SyncError::Crypto(_)
-                        | SyncError::Protocol(_)
-                        | SyncError::Repo(
-                            RepoError::RollbackDetected(_) | RepoError::EquivocationDetected(_),
-                        )
-                ) =>
-        {
-            record_keying_security_incident(
-                storage,
-                Some(client.api_origin()),
-                "document.sync",
-                "document",
-                Some(document_id),
-                None,
-                err,
-                now_iso,
-            );
-            Ok(false)
+    folders: &StringSet,
+    expected_trash_id: Option<&str>,
+) -> Result<bool, RepoError> {
+    let Some(expected_trash) = expected_trash_id else {
+        return Ok(true);
+    };
+    for folder in folders {
+        if enclosing_trash(storage, folder)?.as_deref() != Some(expected_trash) {
+            return Ok(false);
         }
-        Err(err) => Err(err),
     }
+    Ok(true)
 }

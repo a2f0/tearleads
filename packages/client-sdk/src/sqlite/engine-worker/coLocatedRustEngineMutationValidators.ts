@@ -276,7 +276,9 @@ const MUTATION_METHOD_VALIDATORS: ReadonlyMap<
     "purgeDocument",
     (obj) =>
       isNonEmptyString(prop(obj, "localId")) &&
-      isOptStr(prop(obj, "documentId")),
+      isOptStr(prop(obj, "documentId")) &&
+      isOptStr(prop(obj, "expectedContainerId")) &&
+      isOptStr(prop(obj, "expectedTrashId")),
   ],
   [
     "copyDocument",

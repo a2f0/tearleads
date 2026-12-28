@@ -56,6 +56,7 @@ export type {
   EngineMoveContainerResult,
   EngineMutationMethods,
   EnginePurgeContainerResult,
+  EnginePurgeDocumentOptions,
   EnginePurgeDocumentResult,
   EngineRelinkDocumentInput,
   EngineRelinkDocumentResult,

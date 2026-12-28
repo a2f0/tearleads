@@ -7,6 +7,7 @@ import type {
 import type {
   EngineCopyDocumentInput,
   EngineCopyDocumentResult,
+  EnginePurgeDocumentOptions,
   EnginePurgeDocumentResult,
   EngineRelinkDocumentInput,
   EngineRelinkDocumentResult,
@@ -246,6 +247,23 @@ export function mapDocumentHistoryItem(
     status: item.status,
     ...(item.updateData !== undefined ? { updateData: item.updateData } : {}),
     updateId: item.updateId ?? null,
+  };
+}
+
+export function buildPurgeDocumentRequest(
+  localId: string,
+  documentId?: string,
+  options?: EnginePurgeDocumentOptions,
+) {
+  return {
+    ...(documentId !== undefined ? { documentId } : {}),
+    ...(options?.expectedContainerId !== undefined
+      ? { expectedContainerId: options.expectedContainerId }
+      : {}),
+    ...(options?.expectedTrashId !== undefined
+      ? { expectedTrashId: options.expectedTrashId }
+      : {}),
+    localId,
   };
 }
 

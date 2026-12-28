@@ -7,6 +7,7 @@ import {
   buildCopyDocumentRequest,
   buildInspectDocumentBlameRequest,
   buildListDocumentHistoryRequest,
+  buildPurgeDocumentRequest,
   buildRelinkDocumentRequest,
   buildRestoreDocumentContentRequest,
   buildRunIndexBackfillBatchRequest,
@@ -99,12 +100,11 @@ export function createDocumentProtoMethods(
         .listDocuments({ containerId })
         .documents.map(mapDocumentSummary);
     },
-    purgeDocument(localId, documentId) {
+    purgeDocument(localId, documentId, options) {
       return mapPurgeDocumentResponse(
-        clients.documents.purgeDocument({
-          ...(documentId !== undefined ? { documentId } : {}),
-          localId,
-        }),
+        clients.documents.purgeDocument(
+          buildPurgeDocumentRequest(localId, documentId, options),
+        ),
       );
     },
     readDocument(localId) {
@@ -195,12 +195,11 @@ export function createAsyncDocumentProtoMethods(
         await clients.documents.listDocuments({ containerId })
       ).documents.map(mapDocumentSummary);
     },
-    async purgeDocument(localId, documentId) {
+    async purgeDocument(localId, documentId, options) {
       return mapPurgeDocumentResponse(
-        await clients.documents.purgeDocument({
-          ...(documentId !== undefined ? { documentId } : {}),
-          localId,
-        }),
+        await clients.documents.purgeDocument(
+          buildPurgeDocumentRequest(localId, documentId, options),
+        ),
       );
     },
     async readDocument(localId) {

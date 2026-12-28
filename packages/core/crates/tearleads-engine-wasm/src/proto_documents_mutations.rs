@@ -180,8 +180,21 @@ pub(crate) fn handle_purge_document<H: EngineHostCallbacks>(
 ) -> Result<PurgeDocumentResponse, EngineProtoError> {
     let local_id = require_non_empty(&request.local_id, "localId")?;
     let document_id = validate_opt_non_empty(request.document_id.as_deref(), "documentId")?;
-    let outcome = purge_document_core(ctx.host, ctx.state, local_id, document_id)
-        .map_err(EngineProtoError::from_cmd_err)?;
+    let expected_container_id = validate_opt_non_empty(
+        request.expected_container_id.as_deref(),
+        "expectedContainerId",
+    )?;
+    let expected_trash_id =
+        validate_opt_non_empty(request.expected_trash_id.as_deref(), "expectedTrashId")?;
+    let outcome = purge_document_core(
+        ctx.host,
+        ctx.state,
+        local_id,
+        document_id,
+        expected_container_id,
+        expected_trash_id,
+    )
+    .map_err(EngineProtoError::from_cmd_err)?;
     let _ = reconcile_editing_sessions_refresh(ctx);
     match outcome {
         PurgeDocumentOutcome::Local {

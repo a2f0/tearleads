@@ -167,8 +167,17 @@ async function purgeEngineDocument(
   input: Parameters<ContainerDocumentLinks["purgeDocument"]>[0],
 ): Promise<PurgeDocumentResult | null> {
   const { documentId, id: localId } = input.note;
+  const expectedContainerId = input.expectedContainerId ?? undefined;
+  const expectedTrashId = input.expectedTrashId ?? undefined;
+  const hasPlacementConstraint =
+    expectedContainerId !== undefined || expectedTrashId !== undefined;
+  // Placement-constrained purges always route through `purgeDocument` (sharing
+  // the exclusive workflow queue with `emptyTrash`/`purgeContainer`) so the
+  // engine atomically checks `expectedContainerId`/`expectedTrashId` whether
+  // the note is still local-only or was uploaded in the meantime.
   if (
     documentId === null &&
+    !hasPlacementConstraint &&
     (await deleteEngineLocalDocument(client, localId, "never-sent"))
   ) {
     return {
@@ -183,6 +192,8 @@ async function purgeEngineDocument(
       client,
       {
         ...(documentId === null ? {} : { documentId }),
+        ...(expectedContainerId !== undefined ? { expectedContainerId } : {}),
+        ...(expectedTrashId !== undefined ? { expectedTrashId } : {}),
         localId,
         method: "purgeDocument",
       },

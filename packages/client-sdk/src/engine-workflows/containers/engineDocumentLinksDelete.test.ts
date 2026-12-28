@@ -88,6 +88,24 @@ test("a note that was sent since the user saw it is deleted on the server as wel
   });
 });
 
+test("purgeDocument forwards menu folder and Trash bindings directly to the engine", async () => {
+  const { commands, links } = linksOver(true);
+  const purged = await links.purgeDocument({
+    expectedContainerId: "sub",
+    expectedTrashId: "trash",
+    note: neverSent,
+  });
+  expect(purged?.documentId).toBe("server-1");
+  expect(commands).toEqual([
+    {
+      expectedContainerId: "sub",
+      expectedTrashId: "trash",
+      localId: "note-1",
+      method: "purgeDocument",
+    },
+  ]);
+});
+
 test("a copy that has changed since the user saw it is not discarded", async () => {
   const { commands, links } = linksOver(false);
   expect(await links.discardLocalOnlyDocument("note-1")).toBe(false);

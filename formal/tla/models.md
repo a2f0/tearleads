@@ -354,8 +354,8 @@ user-selected subtree. See the
 
 [`local-trust/TrashPurgePlacement.tla`](./local-trust/TrashPurgePlacement.tla)
 models single-document Trash purge against concurrent restores, subfolder moves
-out of Trash, hydration, and local hides, reproducing #4105 when menu folder or
-Trash bindings drop. See the [mapping](./local-trust/TrashPurgePlacement.md).
+out of Trash, hydration, and local hides, verifying the menu folder and Trash
+preconditions (#4105). See the [mapping](./local-trust/TrashPurgePlacement.md).
 
 ### Typed Place Consent
 
