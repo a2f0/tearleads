@@ -54,6 +54,55 @@ fn merge_three_way_text_covers_disjoint_conflicts_shared_inserts_newlines_and_ov
             "L\n1\nM\n2\n3",
             "R\nL\n1\nM\n2\n3",
         ),
+        (
+            "remote inserts before local edit",
+            "1\n2",
+            "R\n1\n2",
+            "1L\n2",
+            "R\n1L\n2",
+        ),
+        (
+            "remote inserts before local delete",
+            "1\n2",
+            "R\n1\n2",
+            "2",
+            "R\n2",
+        ),
+        (
+            "local inserts before remote edit",
+            "1\n2",
+            "1R\n2",
+            "L\n1\n2",
+            "L\n1R\n2",
+        ),
+        (
+            "local inserts before remote delete",
+            "1\n2",
+            "2",
+            "L\n1\n2",
+            "L\n2",
+        ),
+        (
+            "shared insert before local edit",
+            "1\n2",
+            "X\n1\n2",
+            "X\n1L\n2",
+            "X\n1L\n2",
+        ),
+        (
+            "remote inserts anchor line before local delete",
+            "1\n2",
+            "2\n1\n2",
+            "2",
+            "2\n2",
+        ),
+        (
+            "local inserts anchor line before remote delete",
+            "1\n2",
+            "2",
+            "2\n1\n2",
+            "2\n2",
+        ),
     ];
     for (name, base, remote, local, expected) in cases {
         assert_eq!(
@@ -62,7 +111,10 @@ fn merge_three_way_text_covers_disjoint_conflicts_shared_inserts_newlines_and_ov
             "{name}"
         );
     }
+}
 
+#[test]
+fn merge_three_way_text_scales_linearly_for_oversized_notes() {
     // Oversized note (> 500x500 > MAX_LCS_CELLS) with repeated blank lines next
     // to a remote edit, a remote delete, and a local edit.
     let base_lines: Vec<String> = (0..600)

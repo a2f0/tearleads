@@ -111,9 +111,6 @@ pub(super) fn persist_seeded_document_local<S: StoragePort + ?Sized>(
                 params.local_id
             )));
         }
-        if let Some(row) = queued_initial {
-            append_history_updates(tx, std::slice::from_ref(row))?;
-        }
         replace_document_container_links(
             tx,
             link_key,
@@ -122,9 +119,6 @@ pub(super) fn persist_seeded_document_local<S: StoragePort + ?Sized>(
         )?;
         for rec in blob_records {
             upsert_attachment_blob_projection(tx, rec)?;
-        }
-        for pending in pending_attachments {
-            upsert_pending_attachment(tx, pending)?;
         }
         let _ = materialize_document_projections(
             tx,
@@ -138,6 +132,12 @@ pub(super) fn persist_seeded_document_local<S: StoragePort + ?Sized>(
                 updated_at: params.timestamp_iso,
             },
         )?;
+        if let Some(row) = queued_initial {
+            append_history_updates(tx, std::slice::from_ref(row))?;
+        }
+        for pending in pending_attachments {
+            upsert_pending_attachment(tx, pending)?;
+        }
         Ok(())
     })?;
     Ok(())

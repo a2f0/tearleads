@@ -199,24 +199,56 @@ fn next_common_anchor(
     (remote_by_base.len(), remote_len, local_len)
 }
 
+fn build_anchor_map(base: &[&str], side: &[&str]) -> Vec<Option<usize>> {
+    let mut map = vec![None; base.len()];
+    for (base_idx, side_idx) in line_anchors(base, side) {
+        if let Some(slot) = map.get_mut(base_idx) {
+            *slot = Some(side_idx);
+        }
+    }
+    map
+}
+
+fn try_emit_prefix<'a>(
+    (side_mid, side_at, side_idx): (&[&'a str], Option<usize>, &mut usize),
+    (other_mid, other_at, other_idx, other_by_base): (
+        &[&'a str],
+        Option<usize>,
+        &mut usize,
+        &[Option<usize>],
+    ),
+    bi: usize,
+    out: &mut Vec<&'a str>,
+) -> bool {
+    if !(other_at == Some(*other_idx) || other_at.is_none()) {
+        return false;
+    }
+    let Some(next) = side_at.filter(|&v| v > *side_idx) else {
+        return false;
+    };
+    let inserted = side_mid.get(*side_idx..next).unwrap_or(&[]);
+    out.extend_from_slice(inserted);
+    if other_at.is_none() {
+        let (_, other_end) = next_anchor_from(other_by_base, bi, other_mid.len());
+        if other_mid
+            .get(*other_idx..other_end)
+            .is_some_and(|rest| rest.starts_with(inserted))
+        {
+            *other_idx += inserted.len();
+        }
+    }
+    *side_idx = next;
+    true
+}
+
 fn merge_mid_lines<'a>(
     base_mid: &[&'a str],
     remote_mid: &[&'a str],
     local_mid: &[&'a str],
     out: &mut Vec<&'a str>,
 ) {
-    let mut remote_by_base = vec![None; base_mid.len()];
-    for (base_idx, remote_idx) in line_anchors(base_mid, remote_mid) {
-        if let Some(slot) = remote_by_base.get_mut(base_idx) {
-            *slot = Some(remote_idx);
-        }
-    }
-    let mut local_by_base = vec![None; base_mid.len()];
-    for (base_idx, local_idx) in line_anchors(base_mid, local_mid) {
-        if let Some(slot) = local_by_base.get_mut(base_idx) {
-            *slot = Some(local_idx);
-        }
-    }
+    let remote_by_base = build_anchor_map(base_mid, remote_mid);
+    let local_by_base = build_anchor_map(base_mid, local_mid);
     let (mut bi, mut ri, mut li) = (0, 0, 0);
     while bi < base_mid.len() {
         let r_at = remote_by_base.get(bi).copied().flatten();
@@ -228,18 +260,17 @@ fn merge_mid_lines<'a>(
             (bi, ri, li) = (bi + 1, ri + 1, li + 1);
             continue;
         }
-        if l_at == Some(li)
-            && let Some(r_next) = r_at.filter(|&v| v > ri)
-        {
-            out.extend_from_slice(remote_mid.get(ri..r_next).unwrap_or(&[]));
-            ri = r_next;
-            continue;
-        }
-        if r_at == Some(ri)
-            && let Some(l_next) = l_at.filter(|&v| v > li)
-        {
-            out.extend_from_slice(local_mid.get(li..l_next).unwrap_or(&[]));
-            li = l_next;
+        if try_emit_prefix(
+            (remote_mid, r_at, &mut ri),
+            (local_mid, l_at, &mut li, &local_by_base),
+            bi,
+            out,
+        ) || try_emit_prefix(
+            (local_mid, l_at, &mut li),
+            (remote_mid, r_at, &mut ri, &remote_by_base),
+            bi,
+            out,
+        ) {
             continue;
         }
         let (br, r_end) = next_anchor_from(&remote_by_base, bi, remote_mid.len());

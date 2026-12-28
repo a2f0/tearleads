@@ -12,6 +12,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::typed_places::choose_folders;
 use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 
 use crate::editing::container_metadata_ops::{MetadataEditSpec, persist_container_metadata_edit};
@@ -217,6 +218,7 @@ fn queue_unsynced_document_folder_link<S: StoragePort + ?Sized>(
         if !links.iter().any(|c| c == folder_id) {
             links.push(folder_id.to_owned());
             let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
+            choose_folders(tx, &row.local_id, &link_refs)?;
             replace_document_container_links(tx, &row.local_id, &link_refs, timestamp_iso)?;
         }
         let existing_intent =

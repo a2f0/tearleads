@@ -57,6 +57,7 @@ pub(crate) struct SeedSyncServer {
     pub(crate) commit_then_fail_next_doc_sync_push: BTreeMap<String, u16>,
     pub(crate) force_incomplete_pull_doc: Option<String>,
     pub(crate) extra_empty_pull_pages: BTreeMap<String, usize>,
+    pub(crate) users: BTreeMap<String, (Value, Value)>,
     pub(crate) next_stage_id: u64,
 }
 
@@ -69,25 +70,26 @@ impl SeedSyncServer {
     }
 
     pub(crate) fn register_container_from_batch(&mut self, batch: &Value) {
-        let bundles = batch["bundles"]
+        let bundles: BTreeMap<String, Value> = batch["bundles"]
             .as_object()
             .unwrap()
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let res = &batch["results"][0];
-        let cid = res["containerId"].as_str().unwrap().to_owned();
-        let meta_doc_id = res["projection"]["metadataDocumentId"]
-            .as_str()
-            .map(str::to_owned);
-        self.containers.insert(
-            cid,
-            StoredContainer {
-                proj_wire: res["projection"].clone(),
-                bundles,
-                meta_doc_id,
-            },
-        );
+        for res in batch["results"].as_array().unwrap() {
+            let cid = res["containerId"].as_str().unwrap().to_owned();
+            let meta_doc_id = res["projection"]["metadataDocumentId"]
+                .as_str()
+                .map(str::to_owned);
+            self.containers.insert(
+                cid,
+                StoredContainer {
+                    proj_wire: res["projection"].clone(),
+                    bundles: bundles.clone(),
+                    meta_doc_id,
+                },
+            );
+        }
     }
 
     pub(crate) fn register_doc_from_batch(&mut self, batch: &Value) {
@@ -213,6 +215,22 @@ impl SeedSyncServer {
         }
         if path.ends_with("/auth/ws-ticket") {
             return (200, vec![], json!({ "ticket": "ws-seed-1" }));
+        }
+        if method == "GET"
+            && let Some(uid) = path.strip_prefix("/auth/user-identity/")
+            && let Some((identity, _)) = self.users.get(uid)
+        {
+            return (200, vec![], identity.clone());
+        }
+        if method == "GET"
+            && let Some(uid) = path.strip_prefix("/auth/device-states/")
+            && let Some((_, devices)) = self.users.get(uid)
+        {
+            let mut resp = devices.clone();
+            if url.contains("afterVersion=1") {
+                resp["links"] = json!([]);
+            }
+            return (200, vec![], resp);
         }
         assert_eq!(
             format!("{method} {url}"),
