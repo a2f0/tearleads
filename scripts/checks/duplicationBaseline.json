@@ -157,7 +157,7 @@
     "packages/core/crates/tearleads-fuzz/src": 210,
     "packages/core/crates/tearleads-host/src": 352,
     "packages/core/crates/tearleads-native/src": 319,
-    "packages/core/crates/tearleads-runtime/src": 5335,
+    "packages/core/crates/tearleads-runtime/src": 5337,
     "packages/core/crates/tearleads-sim/src": 231,
     "packages/core/crates/tearleads-sqlite/src": 654,
     "packages/core/crates/tearleads-viewmodels/src/documents": 237,

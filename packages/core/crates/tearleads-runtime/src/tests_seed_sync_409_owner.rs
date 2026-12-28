@@ -37,7 +37,7 @@ use super::mock_server::SeedSyncServer;
 use super::reconcile_409::{RUNTIME_SEED_B, load_doc};
 use super::{pump_until_idle, sha256_hex};
 
-fn owner_seed_assets(email: &str, include_extra_photo_and_row: bool) -> Value {
+pub(super) fn owner_seed_assets(email: &str, include_extra_photo_and_row: bool) -> Value {
     let rows = if include_extra_photo_and_row {
         json!([
             { "recordType": "phone", "label": "Home", "value": "555-0100" },
@@ -130,7 +130,7 @@ impl OwnerTwoDeviceHarness {
         })
     }
 
-    fn seed_a(&mut self, email: &str, include_extra: bool) -> Value {
+    pub(super) fn seed_a(&mut self, email: &str, include_extra: bool) -> Value {
         let params = self.seed_params(&owner_seed_assets(email, include_extra));
         call_ok(
             &self.host_a,
@@ -140,7 +140,7 @@ impl OwnerTwoDeviceHarness {
         )
     }
 
-    fn seed_b(&mut self, email: &str, include_extra: bool) -> Value {
+    pub(super) fn seed_b(&mut self, email: &str, include_extra: bool) -> Value {
         let params = self.seed_params(&owner_seed_assets(email, include_extra));
         call_ok(
             &self.host_b,
@@ -205,7 +205,7 @@ pub(super) fn edit_open_doc(
     );
 }
 
-fn customize_bootstrapped_you_on_b(
+pub(super) fn customize_bootstrapped_you_on_b(
     host_b: &NativeCallbackHost,
     state_b: &mut WasmEngineState,
     contacts_id: &str,

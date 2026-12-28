@@ -23,6 +23,8 @@ mod cases;
 pub(crate) mod mock_server;
 #[path = "tests_seed_sync_409.rs"]
 mod reconcile_409;
+#[path = "tests_seed_sync_409_attachments.rs"]
+mod reconcile_409_attachments;
 #[path = "tests_seed_sync_409_extra.rs"]
 mod reconcile_409_extra;
 #[path = "tests_seed_sync_409_owner.rs"]
@@ -390,4 +392,58 @@ fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_40
         call_ok(&host, &mut state, "seedVerifyLocal", &verify_params)["verified"],
         true
     );
+}
+
+impl SeedSyncServer {
+    pub(crate) fn handle_lanes_and_auth(
+        &self,
+        method: &str,
+        url: &str,
+        path: &str,
+        body: &Value,
+    ) -> Option<mock_server::HttpReply> {
+        if method == "POST"
+            && (path == "/containers/parent-lanes/query" || path == "/containers/documents/query")
+        {
+            let results: Vec<Value> = body["lanes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|lane| {
+                    json!({
+                        "laneId": lane["laneId"],
+                        "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
+                    })
+                })
+                .collect();
+            return Some((200, vec![], json!({ "results": results })));
+        }
+        if path.contains("/organization-memberships") {
+            return Some((
+                200,
+                vec![],
+                json!({ "memberships": [], "revision": "rev-0" }),
+            ));
+        }
+        if path.ends_with("/auth/ws-ticket") {
+            return Some((200, vec![], json!({ "ticket": "ws-seed-1" })));
+        }
+        if method == "GET"
+            && let Some(uid) = path.strip_prefix("/auth/user-identity/")
+            && let Some((identity, _)) = self.users.get(uid)
+        {
+            return Some((200, vec![], identity.clone()));
+        }
+        if method == "GET"
+            && let Some(uid) = path.strip_prefix("/auth/device-states/")
+            && let Some((_, devices)) = self.users.get(uid)
+        {
+            let mut resp = devices.clone();
+            if url.contains("afterVersion=1") {
+                resp["links"] = json!([]);
+            }
+            return Some((200, vec![], resp));
+        }
+        None
+    }
 }

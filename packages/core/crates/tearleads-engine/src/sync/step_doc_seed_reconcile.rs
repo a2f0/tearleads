@@ -20,7 +20,9 @@ use crate::crdt::{
     decode_base64, decode_version_vector, encode_encoded_version_vector, encode_version_vector,
     export_full_history_snapshot, export_updates_since, import_snapshot, satisfies_version_vector,
 };
-use crate::editing::{DOCUMENTS_APP_KIND, read_stored_document_icon};
+use crate::editing::{
+    DOCUMENTS_APP_KIND, persist_attachment_projections_in_tx, read_stored_document_icon,
+};
 use crate::materializer::{DocumentMaterializationInput, materialize_pulled_document_projections};
 
 use super::super::SyncError;
@@ -186,6 +188,9 @@ fn commit_adopted_seed_replacement_cas<S: StoragePort + ?Sized>(
                 updated_at: commit.now_iso,
             },
         )?;
+        if commit.app_kind == DOCUMENTS_APP_KIND {
+            persist_attachment_projections_in_tx(tx, doc, commit.local_id, &[], commit.now_iso)?;
+        }
         Ok(true)
     })
     .map_err(SyncError::from)

@@ -38,7 +38,10 @@ pub(crate) struct StoredDoc {
     pub(crate) content_key_bundle: Value,
     pub(crate) kek_targets: Value,
     pub(crate) updates: Vec<Value>,
+    pub(crate) attachments: BTreeMap<String, Value>,
 }
+
+pub(crate) type HttpReply = (u16, Vec<(&'static str, &'static str)>, Value);
 
 #[derive(Default)]
 pub(crate) struct SeedSyncServer {
@@ -54,6 +57,7 @@ pub(crate) struct SeedSyncServer {
     pub(crate) events_order: Vec<String>,
     pub(crate) purge_probes: Vec<String>,
     pub(crate) fail_next_doc_sync_push: BTreeMap<String, u16>,
+    pub(crate) fail_next_doc_sync_any: BTreeMap<String, u16>,
     pub(crate) commit_then_fail_next_doc_sync_push: BTreeMap<String, u16>,
     pub(crate) force_incomplete_pull_doc: Option<String>,
     pub(crate) extra_empty_pull_pages: BTreeMap<String, usize>,
@@ -129,16 +133,12 @@ impl SeedSyncServer {
                 content_key_bundle: proj["contentKeyBundle"].clone(),
                 kek_targets: proj["documentKekTargets"].clone(),
                 updates: Vec::new(),
+                attachments: BTreeMap::new(),
             },
         );
     }
 
-    pub(crate) fn handle(
-        &mut self,
-        method: &str,
-        url: &str,
-        body: &Value,
-    ) -> (u16, Vec<(&'static str, &'static str)>, Value) {
+    pub(crate) fn handle(&mut self, method: &str, url: &str, body: &Value) -> HttpReply {
         let path = url.strip_prefix("https://api.example").unwrap_or(url);
         if path.ends_with("/purge") {
             self.purge_probes.push(path.to_owned());
@@ -147,90 +147,30 @@ impl SeedSyncServer {
                 "unexpected purge probe (indicates 404 document_not_found regression): {path}"
             );
         }
-        if method == "POST" && path == "/containers/writer-projections/query" {
-            return (200, vec![], self.query_container_projections(body));
-        }
-        if method == "POST" && path == "/containers/with-metadata-document" {
-            return self.create_container_with_meta(body);
-        }
-        if method == "POST" && path == "/documents" {
-            return self.create_document(body);
-        }
-        if method == "POST" && path == "/documents/writer-projections/query" {
-            return (200, vec![], self.query_doc_projections(body));
-        }
-        if method == "POST" && path == "/documents/pulls/query" {
-            return (200, vec![], self.handle_doc_pulls_batch(body));
-        }
-        if method == "POST" && path.starts_with("/documents/") && path.ends_with("/sync") {
-            let doc_id = path
-                .strip_prefix("/documents/")
-                .unwrap()
-                .strip_suffix("/sync")
-                .unwrap();
-            return self.dispatch_doc_sync(doc_id, body);
-        }
-        if method == "POST" && path.starts_with("/documents/") && path.ends_with("/link") {
-            let doc_id = path
-                .strip_prefix("/documents/")
-                .unwrap()
-                .strip_suffix("/link")
-                .unwrap();
-            return (200, vec![], self.handle_doc_link(doc_id, body));
-        }
-        if method == "POST" && path == "/blobs/stages/multipart" {
-            return (200, vec![], self.handle_multipart_stage(body));
-        }
-        if method == "PUT" && url.starts_with("https://r2.example/upload/") {
-            return (200, vec![("etag", "\"etag-1\"")], json!({}));
-        }
-        if method == "POST" && path.contains("/attachment-bindings") {
-            return (200, vec![], self.handle_attachment_bind(path, body));
-        }
-        if method == "GET" && path.starts_with("/documents/") && path.ends_with("/attachments") {
-            return (200, vec![], json!([]));
-        }
-        if method == "POST"
-            && (path == "/containers/parent-lanes/query" || path == "/containers/documents/query")
-        {
-            let results: Vec<Value> = body["lanes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|lane| {
-                    json!({
-                        "laneId": lane["laneId"],
-                        "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
-                    })
-                })
-                .collect();
-            return (200, vec![], json!({ "results": results }));
-        }
-        if path.contains("/organization-memberships") {
-            return (
-                200,
-                vec![],
-                json!({ "memberships": [], "revision": "rev-0" }),
-            );
-        }
-        if path.ends_with("/auth/ws-ticket") {
-            return (200, vec![], json!({ "ticket": "ws-seed-1" }));
-        }
-        if method == "GET"
-            && let Some(uid) = path.strip_prefix("/auth/user-identity/")
-            && let Some((identity, _)) = self.users.get(uid)
-        {
-            return (200, vec![], identity.clone());
-        }
-        if method == "GET"
-            && let Some(uid) = path.strip_prefix("/auth/device-states/")
-            && let Some((_, devices)) = self.users.get(uid)
-        {
-            let mut resp = devices.clone();
-            if url.contains("afterVersion=1") {
-                resp["links"] = json!([]);
+        match (method, path) {
+            ("POST", "/containers/writer-projections/query") => {
+                return (200, vec![], self.query_container_projections(body));
             }
-            return (200, vec![], resp);
+            ("POST", "/containers/with-metadata-document") => {
+                return self.create_container_with_meta(body);
+            }
+            ("POST", "/documents") => return self.create_document(body),
+            ("POST", "/documents/writer-projections/query") => {
+                return (200, vec![], self.query_doc_projections(body));
+            }
+            ("POST", "/documents/pulls/query") => {
+                return (200, vec![], self.handle_doc_pulls_batch(body));
+            }
+            ("POST", "/blobs/stages/multipart") => {
+                return (200, vec![], self.handle_multipart_stage(body));
+            }
+            _ => {}
+        }
+        if let Some(reply) = self.handle_doc_and_attachment_routes(method, url, path, body) {
+            return reply;
+        }
+        if let Some(reply) = self.handle_lanes_and_auth(method, url, path, body) {
+            return reply;
         }
         assert_eq!(
             format!("{method} {url}"),
@@ -238,6 +178,46 @@ impl SeedSyncServer {
             "unexpected HTTP request in SeedSyncServer"
         );
         (500, vec![], json!({}))
+    }
+
+    fn handle_doc_and_attachment_routes(
+        &mut self,
+        method: &str,
+        url: &str,
+        path: &str,
+        body: &Value,
+    ) -> Option<HttpReply> {
+        if method == "POST"
+            && let Some(doc_id) = path
+                .strip_prefix("/documents/")
+                .and_then(|s| s.strip_suffix("/sync"))
+        {
+            return Some(self.dispatch_doc_sync(doc_id, body));
+        }
+        if method == "POST"
+            && let Some(doc_id) = path
+                .strip_prefix("/documents/")
+                .and_then(|s| s.strip_suffix("/link"))
+        {
+            return Some((200, vec![], self.handle_doc_link(doc_id, body)));
+        }
+        if method == "PUT" && url.starts_with("https://r2.example/upload/") {
+            return Some((200, vec![("etag", "\"etag-1\"")], json!({})));
+        }
+        if method == "POST" && path.contains("/attachment-bindings/") && path.ends_with("/detach") {
+            return Some((200, vec![], self.handle_attachment_detach(path, body)));
+        }
+        if method == "POST" && path.contains("/attachment-bindings") {
+            return Some((200, vec![], self.handle_attachment_bind(path, body)));
+        }
+        if method == "GET"
+            && let Some(doc_id) = path
+                .strip_prefix("/documents/")
+                .and_then(|s| s.strip_suffix("/attachments"))
+        {
+            return Some((200, vec![], self.list_doc_attachments(doc_id)));
+        }
+        None
     }
 
     fn handle_multipart_stage(&mut self, body: &Value) -> Value {

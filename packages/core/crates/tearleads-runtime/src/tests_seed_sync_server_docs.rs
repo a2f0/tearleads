@@ -81,7 +81,7 @@ pub(crate) fn mock_attachment_bind_response(blob_id: &str, body: &Value) -> Valu
         "blobId": blob_id,
         "documentId": body["body"]["documentId"],
         "slotId": body["body"]["slotId"],
-        "previousBindingId": Value::Null,
+        "previousBindingId": body["body"].get("expectedBindingId").cloned().unwrap_or(Value::Null),
         "documentManifestHash": body["body"]["documentManifestHash"],
         "blobAccessManifestHash": body["stagedBlob"]["writeHeader"]["accessManifestHash"],
         "blobKeyTargetHash": body["contentKeyBundle"]["targetHash"],
@@ -174,6 +174,7 @@ impl SeedSyncServer {
                 content_key_bundle: ckb,
                 kek_targets,
                 updates: initial_updates,
+                attachments: BTreeMap::new(),
             },
         );
         ack
@@ -259,6 +260,13 @@ impl SeedSyncServer {
         doc_id: &str,
         body: &Value,
     ) -> (u16, Vec<(&'static str, &'static str)>, Value) {
+        if let Some(status) = self.fail_next_doc_sync_any.remove(doc_id) {
+            return (
+                status,
+                vec![],
+                json!({ "error": "injected_transient_sync_failure" }),
+            );
+        }
         let has_outgoing = body["outgoingUpdates"]
             .as_array()
             .is_some_and(|a| !a.is_empty());
@@ -422,7 +430,63 @@ impl SeedSyncServer {
             .to_owned();
         let doc_id = body["body"]["documentId"].as_str().unwrap().to_owned();
         let slot_id = body["body"]["slotId"].as_str().unwrap().to_owned();
+        let ack = mock_attachment_bind_response(&blob_id, body);
+        let summary = json!({
+            "bindingId": ack["bindingId"],
+            "blobId": blob_id,
+            "slotId": slot_id,
+            "previousBindingId": ack["previousBindingId"],
+            "documentManifestHash": body["body"]["documentManifestHash"],
+            "bindingEvent": {
+                "body": body["body"],
+                "event": body["event"],
+                "eventHash": ack["eventHash"],
+            },
+            "writeHeader": body["stagedBlob"]["writeHeader"],
+            "blobKekTargets": {
+                "blobKeyTargetHash": body["contentKeyBundle"]["targetHash"],
+                "targets": body["contentKeyBundle"]["targets"],
+            },
+            "writeAuthorization": {
+                "blobKeyTargetHash": body["contentKeyBundle"]["targetHash"],
+                "targets": body["contentKeyBundle"]["targets"],
+            },
+            "contentKeyBundle": body["contentKeyBundle"],
+            "bytesMissing": false,
+        });
+        if let Some(doc) = self.docs.get_mut(&doc_id) {
+            doc.attachments.insert(slot_id.clone(), summary);
+        }
         self.bound_attachments.push((doc_id, slot_id));
-        mock_attachment_bind_response(&blob_id, body)
+        ack
+    }
+
+    pub(super) fn handle_attachment_detach(&mut self, path: &str, body: &Value) -> Value {
+        let doc_id = body["body"]["documentId"].as_str().unwrap_or_default();
+        let slot_id = body["body"]["slotId"].as_str().unwrap_or_default();
+        let binding_id = body["body"]["bindingId"].as_str().unwrap_or_default();
+        let blob_id = path
+            .split("/blobs/")
+            .nth(1)
+            .and_then(|s| s.split('/').next())
+            .unwrap_or_default();
+        if let Some(doc) = self.docs.get_mut(doc_id) {
+            doc.attachments.remove(slot_id);
+        }
+        json!({
+            "bindingId": binding_id,
+            "blobId": blob_id,
+            "documentId": doc_id,
+            "slotId": slot_id,
+        })
+    }
+
+    pub(super) fn list_doc_attachments(&self, doc_id: &str) -> Value {
+        let items: Vec<Value> = self
+            .docs
+            .get(doc_id)
+            .map(|doc| doc.attachments.values().cloned().collect())
+            .unwrap_or_default();
+        Value::Array(items)
     }
 }

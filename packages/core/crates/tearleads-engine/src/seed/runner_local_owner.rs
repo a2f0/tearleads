@@ -157,6 +157,14 @@ where
     Ok(())
 }
 
+/// Matches `step_doc_seed_reconcile`'s unsynced predicate so a document
+/// adopted via `409` (`document_id: Some`, `last_commit_lsn: None`,
+/// `committed_version: None`) keeps `seed-owner:` tagging and its pre-merge
+/// checkpoint intact until its first successful sync completes.
+fn is_never_synced_document(existing: &DocumentRecord) -> bool {
+    existing.last_commit_lsn.is_none() && existing.committed_version.is_none()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn merge_existing_owner_self_contact_local<S, B>(
     storage: &mut S,
@@ -196,6 +204,7 @@ where
     if recon.checkpoint.is_none() && recon.tail_rows.is_empty() {
         return Ok(0);
     }
+    let never_synced = is_never_synced_document(existing);
     let tag_matches = read_seed_tag(&recon.doc).as_deref() == Some(seed_tag);
     // A synced self-contact whose seedTag already matches needs no local merge
     // or re-upload; any unhydrated server blobs are fetched by normal hydration.
@@ -206,13 +215,13 @@ where
     let (held_slots, detached_slots) = collect_projection_slot_sets(storage, local_id)?;
 
     let pre_merge_vv = encode_version_vector(&recon.doc);
-    let export_base_vv = if existing.document_id.is_none() {
+    let export_base_vv = if never_synced {
         resolve_export_base_version(existing, &recon.doc)?
     } else {
         pre_merge_vv.clone()
     };
     let mut queued_rows = Vec::new();
-    if existing.document_id.is_none() && export_base_vv != pre_merge_vv {
+    if never_synced && export_base_vv != pre_merge_vv {
         push_owner_delta(
             &mut queued_rows,
             &mut rng,
@@ -276,9 +285,10 @@ where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
 {
+    let never_synced = is_never_synced_document(existing);
     let end_vv = encode_version_vector(&recon.doc);
     let eligible_slots = eligible_owner_blob_slots(
-        existing.document_id.is_none(),
+        never_synced,
         slots_before,
         collect_attachment_slot_ids(&recon.doc),
     );
@@ -291,11 +301,7 @@ where
         timestamp_iso,
     )?;
     if pre_merge_vv != end_vv {
-        let prefix = if existing.document_id.is_none() {
-            "seed-owner"
-        } else {
-            "local"
-        };
+        let prefix = if never_synced { "seed-owner" } else { "local" };
         push_owner_delta(
             queued_rows,
             rng,
@@ -309,10 +315,10 @@ where
     if queued_rows.is_empty() && blob_records.is_empty() {
         return Ok(0);
     }
-    let snapshot = if existing.document_id.is_some() {
-        export_full_history_snapshot(&recon.doc)?
-    } else {
+    let snapshot = if never_synced {
         Vec::new()
+    } else {
+        export_full_history_snapshot(&recon.doc)?
     };
     let expected_rev = recon.checkpoint.as_ref().map(|c| c.revision.as_str());
     let next_rev = expected_rev.map_or_else(
@@ -418,9 +424,10 @@ fn persist_owner_merge_local<S: StoragePort + ?Sized>(
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
     let doc_id_owned = existing.document_id.clone();
+    let never_synced = is_never_synced_document(existing);
     run_in_savepoint(storage, "seed_merge_owner_self_contact", |tx| {
         if !queued_rows.is_empty() {
-            if doc_id_owned.is_some() {
+            if !never_synced {
                 let saved = save_history_checkpoint_cas(
                     tx,
                     &DocumentHistoryCheckpoint {
