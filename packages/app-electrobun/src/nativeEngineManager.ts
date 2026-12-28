@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { rm, unlink } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type NativeEngineHost,
@@ -9,7 +9,11 @@ import {
   openNativeMemoryEngine,
   openNativePersistentEngine,
 } from "@tearleads/core/native";
-import { NativeEngineEventPump } from "./nativeEngineEventHub";
+import { errorMessage } from "./nativeBridgeHttp";
+import {
+  NativeEngineEventPump,
+  type NativeEngineEventsPollResult,
+} from "./nativeEngineEventHub";
 import { deriveNativeSqliteKey } from "./nativeEngineKey";
 import {
   parseDeleteDbName,
@@ -41,6 +45,13 @@ export interface NativeEngineManagerOptions {
   readonly backend?: NativeEngineBackend | undefined;
   readonly engineDir: string;
   readonly onWipeSiblingStorage?: (() => Promise<void>) | undefined;
+  /**
+   * Maximum milliseconds a sync-enabled connection may remain without an
+   * active `/engine/events` poll before being closed automatically (default
+   * 10 s), preventing orphaned `NativeSyncDriver` threads from outliving a
+   * crashed or reloaded renderer (e.g. behind a PIN lock screen).
+   */
+  readonly syncLeaseGraceMs?: number | undefined;
 }
 
 export interface NativeEngineRpcRequest {
@@ -80,27 +91,6 @@ function sha256Hex(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) {
-    return error.message;
-  }
-  return String(error);
-}
-
-async function unlinkIfPresent(filePath: string): Promise<void> {
-  try {
-    await unlink(filePath);
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null
-        ? Reflect.get(error, "code")
-        : undefined;
-    if (code !== "ENOENT") {
-      throw error;
-    }
-  }
-}
-
 /**
  * Manages full native Rust Tearleads engine handles (`libtearleads_native` ABI
  * v7) in the Electrobun Bun main process, co-locating encrypted SQLite,
@@ -116,12 +106,14 @@ export class NativeEngineManager {
     PersistentEngineTarget
   >();
   private readonly onWipeSiblingStorage: (() => Promise<void>) | undefined;
+  private readonly syncLeaseGraceMs: number | undefined;
   private operationQueue: Promise<void> = Promise.resolve();
   private pendingPersistentOpens = 0;
 
   constructor(options: NativeEngineManagerOptions) {
     this.engineDir = options.engineDir;
     this.onWipeSiblingStorage = options.onWipeSiblingStorage;
+    this.syncLeaseGraceMs = options.syncLeaseGraceMs;
     this.backend = options.backend ?? {
       openMemory: (openOptions) => openNativeMemoryEngine(openOptions),
       openPersistent: (databaseFile, key, blobDirectory, openOptions) =>
@@ -221,12 +213,17 @@ export class NativeEngineManager {
     expectedEpoch: number,
     timeoutMs: number,
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<NativeEngineEventsPollResult> {
     const active = this.connections.get(connectionId);
     if (!active) {
-      return Promise.resolve(
-        JSON.stringify({ closed: true, epoch: expectedEpoch, events: [] }),
-      );
+      return Promise.resolve({
+        ok: true,
+        payloadJson: JSON.stringify({
+          closed: true,
+          epoch: expectedEpoch,
+          events: [],
+        }),
+      });
     }
     return active.events.waitForEvents(expectedEpoch, timeoutMs, signal);
   }
@@ -339,6 +336,29 @@ export class NativeEngineManager {
     }
   }
 
+  private registerConnection(
+    connectionId: string,
+    engine: NativeEngineHandle,
+    target: PersistentEngineTarget | null,
+  ): void {
+    let active!: ActiveEngineConnection;
+    const events = new NativeEngineEventPump(
+      (epoch, timeoutMs) => engine.pollEventsJson(epoch, timeoutMs),
+      {
+        leaseGraceMs: this.syncLeaseGraceMs,
+        onLeaseExpired: () => {
+          void this.enqueue(async () => {
+            if (this.connections.get(connectionId) === active) {
+              this.closeConnection(connectionId);
+            }
+          });
+        },
+      },
+    );
+    active = { engine, events, target };
+    this.connections.set(connectionId, active);
+  }
+
   private handleOpen(
     connectionId: string,
     rawParams: unknown,
@@ -354,13 +374,7 @@ export class NativeEngineManager {
           ? { runtimePeerSeed: params.runtimePeerSeed }
           : {},
       );
-      this.connections.set(connectionId, {
-        engine,
-        events: new NativeEngineEventPump((epoch, timeoutMs) =>
-          engine.pollEventsJson(epoch, timeoutMs),
-        ),
-        target: null,
-      });
+      this.registerConnection(connectionId, engine, null);
       return { ok: true };
     }
 
@@ -415,13 +429,7 @@ export class NativeEngineManager {
           ? { runtimePeerSeed: params.runtimePeerSeed }
           : {}),
       });
-      this.connections.set(connectionId, {
-        engine,
-        events: new NativeEngineEventPump((epoch, timeoutMs) =>
-          engine.pollEventsJson(epoch, timeoutMs),
-        ),
-        target,
-      });
+      this.registerConnection(connectionId, engine, target);
       this.lastPersistentTargetByConnection.set(connectionId, target);
       return { ok: true };
     } finally {
@@ -464,10 +472,10 @@ export class NativeEngineManager {
         }
       }
       await Promise.all([
-        unlinkIfPresent(target.dbFile),
-        unlinkIfPresent(`${target.dbFile}-journal`),
-        unlinkIfPresent(`${target.dbFile}-wal`),
-        unlinkIfPresent(`${target.dbFile}-shm`),
+        rm(target.dbFile, { force: true }),
+        rm(`${target.dbFile}-journal`, { force: true }),
+        rm(`${target.dbFile}-wal`, { force: true }),
+        rm(`${target.dbFile}-shm`, { force: true }),
         rm(target.blobDir, { force: true, recursive: true }),
       ]);
     }

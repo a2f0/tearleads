@@ -40,7 +40,7 @@ import type { NativeManifestManager } from "./nativeManifestManager";
 // Upper bound for the Electrobun Bun HTTP server's `maxRequestBodySize`,
 // giving headroom above MAX_ENGINE_PROTO_REQUEST_BYTES (360 MiB) for binary
 // Protobuf engine payloads on `/engine/proto`.
-export const MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES = 368 * 1024 * 1024;
+const MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES = 368 * 1024 * 1024;
 /**
  * Upper bound (in seconds) for Bun's `serve({ idleTimeout })` on the loopback
  * bridge server. Must stay strictly above `MAX_ENGINE_EVENTS_POLL_TIMEOUT_MS`
@@ -48,6 +48,11 @@ export const MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES = 368 * 1024 * 1024;
  * 10 s default before responding.
  */
 export const ELECTROBUN_BRIDGE_SERVER_IDLE_TIMEOUT_SECONDS = 30;
+/** Shared `Bun.serve` limits applied by the Electrobun main-process server. */
+export const ELECTROBUN_APP_SERVER_DEFAULTS = {
+  idleTimeout: ELECTROBUN_BRIDGE_SERVER_IDLE_TIMEOUT_SECONDS,
+  maxRequestBodySize: MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES,
+} as const;
 // Tight cap for the JSON lifecycle endpoint (`ping`, `open`, `close`, `delete`,
 // `wipeStorage`), which no longer carries document, blob, or backup payloads.
 const MAX_ENGINE_JSON_REQUEST_BYTES = 64 * 1024;
@@ -231,13 +236,16 @@ async function handleEngineEventsRequest(
       400,
     );
   }
-  const payloadJson = await checked.engineManager.waitForEvents(
+  const result = await checked.engineManager.waitForEvents(
     checked.connectionId,
     params.epoch,
     params.timeoutMs,
     req.signal,
   );
-  return new Response(payloadJson, {
+  if (!result.ok) {
+    return textNoStore(result.message, 500);
+  }
+  return new Response(result.payloadJson, {
     headers: {
       ...NO_STORE_HEADERS,
       "Content-Type": "application/json",

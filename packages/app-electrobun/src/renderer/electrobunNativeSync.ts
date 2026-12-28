@@ -18,10 +18,11 @@ import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 const MAX_BUFFERED_PUSH_EVENTS = 1024;
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
 const DEFAULT_RETRY_DELAY_MS = 250;
+const MAX_RETRY_DELAY_MS = 2_000;
+const SYNC_ERROR_FAILURE_THRESHOLD = 3;
 
 export interface ElectrobunNativeSyncBridge {
   readonly close: () => Promise<void>;
-  readonly epoch: number;
   readonly transport: NativeSyncTransportSource;
 }
 
@@ -117,6 +118,46 @@ async function runNativeSyncPollStep(input: {
   return "continue";
 }
 
+const REPEATED_POLL_FAILURE_MESSAGE =
+  "Electrobun native Rust sync event poll failed repeatedly.";
+
+async function runNativeSyncPollLoop(input: {
+  readonly bridge: ElectrobunNativeBridgeClient;
+  readonly connectionId: string;
+  readonly deliver: (events: readonly NativeSyncPushEvent[]) => void;
+  readonly epoch: number;
+  readonly isPolling: () => boolean;
+  readonly onServerClosed: () => void;
+  readonly pollTimeoutMs: number;
+  readonly retryDelayMs: number;
+  readonly signal: AbortSignal;
+}): Promise<void> {
+  let consecutiveFailures = 0;
+  const maxRetryDelay = Math.max(input.retryDelayMs, MAX_RETRY_DELAY_MS);
+  while (input.isPolling()) {
+    const outcome = await runNativeSyncPollStep(input);
+    if (outcome === "stop") {
+      input.onServerClosed();
+      break;
+    }
+    if (outcome === "retry") {
+      consecutiveFailures += 1;
+      if (consecutiveFailures === SYNC_ERROR_FAILURE_THRESHOLD) {
+        input.deliver([
+          { message: REPEATED_POLL_FAILURE_MESSAGE, type: "syncError" },
+        ]);
+      }
+      const backoff = Math.min(
+        maxRetryDelay,
+        input.retryDelayMs * 2 ** (consecutiveFailures - 1),
+      );
+      await sleepAbortable(backoff, input.signal);
+      continue;
+    }
+    consecutiveFailures = 0;
+  }
+}
+
 /**
  * Enables the in-process Rust `NativeSyncDriver` on `connectionId` inside the
  * Electrobun Bun main process and pumps pushed sync events into a
@@ -166,28 +207,21 @@ export async function setupElectrobunNativeSync(
     }
   };
 
-  const pollLoop = (async () => {
-    while (isPolling()) {
-      const outcome = await runNativeSyncPollStep({
-        bridge,
-        connectionId,
-        deliver,
-        epoch,
-        isPolling,
-        pollTimeoutMs,
-        signal: abortController.signal,
-      });
-      if (outcome === "stop") {
-        state = transitionElectrobunNativeSyncState(state, {
-          type: "server-closed",
-        }).state;
-        break;
-      }
-      if (outcome === "retry") {
-        await sleepAbortable(retryDelayMs, abortController.signal);
-      }
-    }
-  })();
+  const pollLoop = runNativeSyncPollLoop({
+    bridge,
+    connectionId,
+    deliver,
+    epoch,
+    isPolling,
+    onServerClosed: () => {
+      state = transitionElectrobunNativeSyncState(state, {
+        type: "server-closed",
+      }).state;
+    },
+    pollTimeoutMs,
+    retryDelayMs,
+    signal: abortController.signal,
+  });
 
   return {
     async close() {
@@ -200,7 +234,6 @@ export async function setupElectrobunNativeSync(
       transition.abortToCancel?.abort();
       await pollLoop.catch(() => undefined);
     },
-    epoch,
     transport: {
       subscribe(listener) {
         if (isClosed()) {

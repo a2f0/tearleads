@@ -122,11 +122,36 @@ export async function createElectrobunNativeEngineClient(
     throw error;
   }
 
+  // Release the main-process NativeSyncDriver and decrypted SQLite handle
+  // immediately when the WebView reloads or navigates (e.g. onto a PIN lock
+  // screen) so an orphaned sync driver cannot continue running behind the lock.
+  let pageHideCleanup: (() => void) | null = null;
+  const pageHideHost =
+    typeof globalThis.addEventListener === "function" &&
+    typeof globalThis.removeEventListener === "function"
+      ? globalThis
+      : null;
+  if (pageHideHost) {
+    const onPageHide = () => {
+      pageHideCleanup?.();
+      void nativeSync.close();
+      void closeElectrobunNativeConnection(bridge, connectionId).catch(
+        () => undefined,
+      );
+    };
+    pageHideHost.addEventListener("pagehide", onPageHide);
+    pageHideCleanup = () => {
+      pageHideCleanup = null;
+      pageHideHost.removeEventListener("pagehide", onPageHide);
+    };
+  }
+
   const transport = createRemoteEngineTransport(
     {
       callRawProto: (requestBytes) =>
         callElectrobunNativeEngine(bridge, connectionId, requestBytes),
       async close() {
+        pageHideCleanup?.();
         try {
           await nativeSync.close();
         } finally {

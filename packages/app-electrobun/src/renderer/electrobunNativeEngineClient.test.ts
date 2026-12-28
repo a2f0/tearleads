@@ -292,7 +292,7 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
     expect(calls[4]?.params).toEqual({ dbName: "/app-identity-other.db" });
   });
 
-  test("retries transient poll errors, backs off on mismatched epoch, and aborts cleanly during backoff", async () => {
+  test("retries transient poll errors with exponential backoff, surfaces syncError on 3rd consecutive failure, and aborts cleanly", async () => {
     let pollAttempt = 0;
     const pollTimestamps: number[] = [];
     const bridge = makeStubBridge(async (path, payload) => {
@@ -316,6 +316,9 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
         return "not-an-object";
       }
       if (pollAttempt === 3) {
+        throw new Error("third consecutive failure");
+      }
+      if (pollAttempt === 4) {
         return {
           closed: false,
           epoch: 4,
@@ -327,33 +330,109 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
 
     const nativeSync = await setupElectrobunNativeSync(bridge, "conn-retry", {
       pollTimeoutMs: 500,
-      retryDelayMs: 40,
+      retryDelayMs: 30,
     });
-    const received: string[] = [];
+    const receivedTraces: string[] = [];
+    const receivedErrors: string[] = [];
     nativeSync.transport.subscribe((ev) => {
       if (ev.type === "syncTrace") {
-        received.push(ev.message);
+        receivedTraces.push(ev.message);
+      } else if (ev.type === "syncError") {
+        receivedErrors.push(ev.message);
       }
     });
 
     const deadline = Date.now() + 2_000;
-    while (Date.now() < deadline && received.length === 0) {
+    while (Date.now() < deadline && receivedTraces.length === 0) {
       await Bun.sleep(10);
     }
-    expect(received).toEqual(["recovered-after-retry"]);
-    expect(pollAttempt).toBeGreaterThanOrEqual(3);
-    // Both failure retry (1->2) and malformed epoch backoff (2->3) waited ~retryDelayMs.
-    expect(
-      (pollTimestamps[1] ?? 0) - (pollTimestamps[0] ?? 0),
-    ).toBeGreaterThanOrEqual(25);
-    expect(
-      (pollTimestamps[2] ?? 0) - (pollTimestamps[1] ?? 0),
-    ).toBeGreaterThanOrEqual(25);
+    expect(receivedTraces).toEqual(["recovered-after-retry"]);
+    expect(receivedErrors).toEqual([
+      "Electrobun native Rust sync event poll failed repeatedly.",
+    ]);
+    expect(pollAttempt).toBeGreaterThanOrEqual(4);
+    // Exponential backoff grows from ~30 ms -> ~60 ms -> ~120 ms across 3 failures.
+    const delay1 = (pollTimestamps[1] ?? 0) - (pollTimestamps[0] ?? 0);
+    const delay2 = (pollTimestamps[2] ?? 0) - (pollTimestamps[1] ?? 0);
+    const delay3 = (pollTimestamps[3] ?? 0) - (pollTimestamps[2] ?? 0);
+    expect(delay1).toBeGreaterThanOrEqual(20);
+    expect(delay2).toBeGreaterThanOrEqual(45);
+    expect(delay3).toBeGreaterThanOrEqual(90);
 
-    // Wait briefly so attempt 4 enters backoff sleep, then close must cancel promptly.
+    // Wait briefly so attempt 5 enters backoff sleep, then close must cancel promptly.
     await Bun.sleep(15);
     const closeStart = Date.now();
     await nativeSync.close();
     expect(Date.now() - closeStart).toBeLessThan(200);
+  });
+
+  test("releases main-process handle immediately on pagehide and unregisters listener on close", async () => {
+    const closeCalls: Array<{
+      readonly connectionId: unknown;
+      readonly keepalive: boolean | undefined;
+    }> = [];
+    let pollAborted = false;
+    const bridge = makeStubBridge(async (path, payload, options) => {
+      if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
+        return await new Promise((resolve) => {
+          options?.signal?.addEventListener(
+            "abort",
+            () => {
+              pollAborted = true;
+              resolve({ closed: false, epoch: 1, events: [] });
+            },
+            { once: true },
+          );
+        });
+      }
+      const method =
+        typeof payload === "object" && payload !== null
+          ? Reflect.get(payload, "method")
+          : null;
+      if (method === "enableNativeSync") {
+        return { epoch: 1, ok: true };
+      }
+      if (method === "close") {
+        closeCalls.push({
+          connectionId:
+            typeof payload === "object" && payload !== null
+              ? Reflect.get(payload, "connectionId")
+              : null,
+          keepalive: options?.keepalive,
+        });
+      }
+      return { ok: true };
+    });
+
+    const client1 = await createElectrobunNativeEngineClient(bridge, {
+      dbName: "reload-db",
+      key: "reload-key",
+      persistence: "memory",
+      scopeKey: "scope-reload",
+    });
+    await Bun.sleep(10);
+
+    // Simulating WebView reload (pagehide) aborts polling and sends keepalive close.
+    globalThis.dispatchEvent(new Event("pagehide"));
+    await Bun.sleep(10);
+    expect(pollAborted).toBe(true);
+    expect(closeCalls).toHaveLength(1);
+    expect(closeCalls[0]?.keepalive).toBe(true);
+    await client1.close();
+
+    // Closing normally unregisters the pagehide listener so later pagehide events
+    // do not issue extra closes.
+    closeCalls.length = 0;
+    const client2 = await createElectrobunNativeEngineClient(bridge, {
+      dbName: "normal-close-db",
+      key: "normal-close-key",
+      persistence: "memory",
+      scopeKey: "scope-normal-close",
+    });
+    await client2.close();
+    expect(closeCalls).toHaveLength(1);
+    globalThis.dispatchEvent(new Event("pagehide"));
+    await Bun.sleep(10);
+    expect(closeCalls).toHaveLength(1);
   });
 });
