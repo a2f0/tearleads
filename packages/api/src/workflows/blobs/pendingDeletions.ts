@@ -39,6 +39,38 @@ export interface PendingBlobDeletionPage {
   readonly afterId: string | null;
 }
 
+export interface PendingBlobDeletionRow {
+  readonly blobId: string;
+  readonly organizationId: string;
+  readonly byteLength: number;
+  readonly status: PendingBlobDeletion["status"];
+  readonly dereferencedAt: Date | null;
+  readonly reclaimAttemptedAt: Date | null;
+  readonly prunedAt: Date | null;
+  readonly objectDeleteAttemptedAt: Date | null;
+}
+
+export function toPendingBlobDeletion(
+  row: PendingBlobDeletionRow,
+): PendingBlobDeletion {
+  return {
+    blobId: row.blobId,
+    organizationId: row.organizationId,
+    byteLength: row.byteLength,
+    status: row.status,
+    dereferencedAt: row.dereferencedAt?.toISOString() ?? null,
+    eligibleAfter:
+      row.dereferencedAt === null
+        ? null
+        : new Date(
+            row.dereferencedAt.getTime() + DEFAULT_BLOB_GC_GRACE_PERIOD_MS,
+          ).toISOString(),
+    reclaimAttemptedAt: row.reclaimAttemptedAt?.toISOString() ?? null,
+    prunedAt: row.prunedAt?.toISOString() ?? null,
+    objectDeleteAttemptedAt: row.objectDeleteAttemptedAt?.toISOString() ?? null,
+  };
+}
+
 const fields = {
   blobId: blobAuditObjects.blobId,
   organizationId: blobAuditObjects.organizationId,
@@ -116,23 +148,7 @@ async function loadPendingDeletions(
     .limit(limit + 1);
   const page = rows.slice(0, limit);
   return {
-    blobs: page.map((row) => ({
-      blobId: row.blobId,
-      organizationId: row.organizationId,
-      byteLength: row.byteLength,
-      status: row.status,
-      dereferencedAt: row.dereferencedAt?.toISOString() ?? null,
-      eligibleAfter:
-        row.dereferencedAt === null
-          ? null
-          : new Date(
-              row.dereferencedAt.getTime() + DEFAULT_BLOB_GC_GRACE_PERIOD_MS,
-            ).toISOString(),
-      reclaimAttemptedAt: row.reclaimAttemptedAt?.toISOString() ?? null,
-      prunedAt: row.prunedAt?.toISOString() ?? null,
-      objectDeleteAttemptedAt:
-        row.objectDeleteAttemptedAt?.toISOString() ?? null,
-    })),
+    blobs: page.map(toPendingBlobDeletion),
     afterId: rows.length > limit ? (page.at(-1)?.blobId ?? null) : null,
   };
 }

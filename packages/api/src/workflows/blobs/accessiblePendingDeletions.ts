@@ -25,17 +25,19 @@ import {
 import { resolveReadableContainerAccessBatch } from "../keyingReadAccess";
 import { requireDirectOrganizationAccess } from "../organizations/access";
 import {
-  type CandidateBlobRow,
   loadForeignRosterProfileDocumentIds,
-  queryCandidateDetachedBindings,
   queryCandidatePendingBlobs,
-  toPendingBlobDeletion,
+  queryCandidateProvenanceDocuments,
 } from "./accessiblePendingDeletionQueries";
 import {
   openMemberPendingDeletionCursor,
   PendingBlobDeletionsError,
   sealMemberPendingDeletionCursor,
 } from "./pendingDeletionCursor";
+import {
+  type PendingBlobDeletionRow,
+  toPendingBlobDeletion,
+} from "./pendingDeletions";
 
 const MAX_SCANNED_CANDIDATES = 500;
 const MIN_SCAN_BATCH_SIZE = 25;
@@ -249,22 +251,20 @@ async function verifyReadableCandidateDocuments(
 
 async function verifyCandidateBatch(
   scope: VerificationScope,
-  candidates: readonly CandidateBlobRow[],
+  candidates: readonly PendingBlobDeletionRow[],
 ): Promise<PendingBlobDeletion[]> {
-  const bindingsByBlobId = await queryCandidateDetachedBindings({
-    blobIds: candidates.map((row) => row.blobId),
+  const provenanceDocsByBlobId = await queryCandidateProvenanceDocuments({
+    candidates,
     executor: scope.executor,
-    organizationId: scope.organizationId,
-    rosterProfileSystemSlot: scope.rosterProfileSystemSlot,
-    userId: scope.userId,
+    scope,
   });
   const readableDocIds = await verifyReadableCandidateDocuments(
     scope,
-    Array.from(bindingsByBlobId.values()).flat(),
+    Array.from(provenanceDocsByBlobId.values()).flat(),
   );
   return candidates
     .filter((candidate) =>
-      (bindingsByBlobId.get(candidate.blobId) ?? []).some((docId) =>
+      (provenanceDocsByBlobId.get(candidate.blobId) ?? []).some((docId) =>
         readableDocIds.has(docId),
       ),
     )
@@ -296,9 +296,7 @@ async function collectAccessiblePendingPage(input: {
       afterId: scanAfterId,
       batchSize,
       executor: input.scope.executor,
-      organizationId: input.scope.organizationId,
-      rosterProfileSystemSlot: input.scope.rosterProfileSystemSlot,
-      userId: input.scope.userId,
+      scope: input.scope,
     });
     if (candidates.length === 0) {
       exhausted = true;

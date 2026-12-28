@@ -5,6 +5,7 @@ import {
   accessManifestHeads,
   accessManifests,
   attachmentBindings,
+  blobDeletionDocumentProvenance,
   blobs,
   documentContentKeyEpochs,
   documentContentKeyTargets,
@@ -77,6 +78,13 @@ async function deleteDocumentAttachmentRows(input: {
   await input.executor
     .delete(attachmentBindings)
     .where(inArray(attachmentBindings.documentId, [...input.documentIds]));
+  await input.executor
+    .delete(blobDeletionDocumentProvenance)
+    .where(
+      inArray(blobDeletionDocumentProvenance.documentId, [
+        ...input.documentIds,
+      ]),
+    );
   if (input.orphanedBlobIds.length > 0) {
     // The caller already holds these rows' locks, taken in UUID order with the
     // rest of the document's blobs (`resolveOrphanedBlobIds`), so this update

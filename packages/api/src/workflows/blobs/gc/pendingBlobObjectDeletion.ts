@@ -2,9 +2,12 @@ import type {
   ApiDatabase,
   DatabaseSession,
 } from "@tearleads/api-shared/postgres";
-import { blobAuditObjects } from "@tearleads/api-shared/schema";
-import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
-import { wallClockNowExpression } from "../../../utils/postgresSql";
+import {
+  blobAuditObjects,
+  blobDeletionDocumentProvenance,
+} from "@tearleads/api-shared/schema";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { uuidValue, wallClockNowExpression } from "../../../utils/postgresSql";
 import { selectFairBlobWorkCandidates } from "./fairBlobWorkSelection";
 
 const DEFAULT_LIMIT = 100;
@@ -145,28 +148,34 @@ export async function recordBlobObjectDeletionAttempt(
   return updated.length > 0;
 }
 
-/** Record physical deletion without erasing immutable blob audit metadata. */
+/**
+ * Record physical deletion without erasing immutable blob audit metadata, and
+ * atomically clear transient post-pruning document provenance for the blob.
+ */
 export async function recordBlobObjectDeleted(
   db: DatabaseSession,
   input: PendingBlobObjectDeletion,
 ): Promise<void> {
-  const updated = await db
-    .update(blobAuditObjects)
-    .set({
-      liveStorageKey: null,
-      objectDeletedAt: wallClockNowExpression(),
-    })
-    .where(
-      and(
-        eq(blobAuditObjects.blobId, input.blobId),
-        eq(blobAuditObjects.organizationId, input.organizationId),
-        eq(blobAuditObjects.liveStorageKey, input.storageKey),
-        isNotNull(blobAuditObjects.prunedAt),
-        isNull(blobAuditObjects.objectDeletedAt),
-      ),
+  const result = await db.execute(sql`
+    with updated as (
+      update ${blobAuditObjects}
+      set
+        live_storage_key = null,
+        object_deleted_at = ${wallClockNowExpression()}
+      where blob_id = ${uuidValue(input.blobId)}
+        and organization_id = ${uuidValue(input.organizationId)}
+        and live_storage_key = ${input.storageKey}
+        and pruned_at is not null
+        and object_deleted_at is null
+      returning blob_id
+    ),
+    deleted_provenance as (
+      delete from ${blobDeletionDocumentProvenance}
+      where blob_id in (select blob_id from updated)
     )
-    .returning({ blobId: blobAuditObjects.blobId });
-  if (updated.length > 0) {
+    select blob_id as "blobId" from updated
+  `);
+  if (result.rows.length > 0) {
     return;
   }
 
@@ -187,6 +196,17 @@ export async function recordBlobObjectDeleted(
     )
     .limit(1);
   if (current?.liveStorageKey === null && current.objectDeletedAt !== null) {
+    await db
+      .delete(blobDeletionDocumentProvenance)
+      .where(
+        and(
+          eq(blobDeletionDocumentProvenance.blobId, input.blobId),
+          eq(
+            blobDeletionDocumentProvenance.organizationId,
+            input.organizationId,
+          ),
+        ),
+      );
     return;
   }
   throw new Error(`Blob ${input.blobId} deletion acknowledgement was rejected`);

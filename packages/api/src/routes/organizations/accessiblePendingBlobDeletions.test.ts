@@ -6,7 +6,9 @@ import {
   adminPendingDeletionPath,
   authHeaders,
   fetchAccessiblePendingDeletionsPage,
+  listProvenanceDocumentIds,
   seedDetachedBlobForDocument,
+  seedLegacyPrunedBlob,
   setupSharedPendingDeletionOrgFixture,
 } from "../../../test/helpers/blobs/accessiblePendingDeletionFixtures";
 import {
@@ -19,12 +21,15 @@ import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps"
 import { registeredUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import { DEFAULT_BLOB_GC_GRACE_PERIOD_MS } from "../../workflows/blobs/gc/gracePeriod";
-import { recordBlobObjectDeleted } from "../../workflows/blobs/gc/pendingBlobObjectDeletion";
+import {
+  recordBlobObjectDeleted,
+  recordBlobObjectDeletionAttempt,
+} from "../../workflows/blobs/gc/pendingBlobObjectDeletion";
 import { runReclaimDereferencedBlobsWorkflow } from "../../workflows/blobs/gc/reclaimDereferencedBlobs";
 
 const GRACE = DEFAULT_BLOB_GC_GRACE_PERIOD_MS;
 
-test("ordinary members see only their authorized subset while unrelated, pruned and provenance-less blobs stay hidden", async () => {
+test("ordinary members see authorized live and provenance-backed pruned blobs while unrelated and legacy rows stay hidden", async () => {
   const f = await setupSharedPendingDeletionOrgFixture();
   const otherOrg = await registeredRoot();
   const otherOrgId = asVerifiedContainerManifest(otherOrg.root.bundle).state
@@ -58,6 +63,9 @@ test("ordinary members see only their authorized subset while unrelated, pruned 
     organizationId: f.organizationId,
   });
   const noProvenanceBlob = await seedPendingBlobDeletion(db, f.organizationId);
+  const legacyPrunedBlob = await seedLegacyPrunedBlob({
+    organizationId: f.organizationId,
+  });
   const prunedAliceBlob = await seedDetachedBlobForDocument({
     ageMs: 2 * GRACE,
     documentId: f.docA.documentId,
@@ -72,6 +80,16 @@ test("ordinary members see only their authorized subset while unrelated, pruned 
     blobIds: [prunedAliceBlob.blobId],
   });
   expect(reclaimed.reclaimedBlobIds).toEqual([prunedAliceBlob.blobId]);
+  expect(await listProvenanceDocumentIds(prunedAliceBlob.blobId)).toEqual([
+    f.docA.documentId,
+  ]);
+  expect(
+    await recordBlobObjectDeletionAttempt(db, {
+      blobId: prunedAliceBlob.blobId,
+      organizationId: f.organizationId,
+      storageKey: prunedAliceBlob.storageKey,
+    }),
+  ).toBe(true);
 
   expect(
     (await routeApp.request(accessiblePendingDeletionPath(f.organizationId)))
@@ -102,7 +120,7 @@ test("ordinary members see only their authorized subset while unrelated, pruned 
   );
   expect(alicePage.nextAfterId).toBeNull();
   expect(alicePage.blobs.map((b) => b.blobId).sort()).toEqual(
-    [aliceGrace.blobId, aliceEligible.blobId].sort(),
+    [aliceGrace.blobId, aliceEligible.blobId, prunedAliceBlob.blobId].sort(),
   );
   expect(
     alicePage.blobs.find((b) => b.blobId === aliceGrace.blobId)?.status,
@@ -110,13 +128,23 @@ test("ordinary members see only their authorized subset while unrelated, pruned 
   expect(
     alicePage.blobs.find((b) => b.blobId === aliceEligible.blobId)?.status,
   ).toBe("eligible");
+  const prunedRow = alicePage.blobs.find(
+    (b) => b.blobId === prunedAliceBlob.blobId,
+  );
+  expect(prunedRow?.status).toBe("deletion-pending");
+  expect(prunedRow?.dereferencedAt).toBeNull();
+  expect(prunedRow?.eligibleAfter).toBeNull();
+  expect(prunedRow?.reclaimAttemptedAt).toBeNull();
+  expect(prunedRow?.prunedAt).toEqual(expect.any(String));
+  expect(prunedRow?.objectDeleteAttemptedAt).toEqual(expect.any(String));
   for (const forbidden of [
     bobBlob.blobId,
     privateBlob.blobId,
     noProvenanceBlob.blobId,
-    prunedAliceBlob.blobId,
+    legacyPrunedBlob.blobId,
     foreignOrgBlob.blobId,
     aliceGrace.storageKey,
+    prunedAliceBlob.storageKey,
     "sha256",
   ]) {
     expect(aliceRaw).not.toContain(forbidden);
@@ -143,11 +171,15 @@ test("ordinary members see only their authorized subset while unrelated, pruned 
       bobBlob.blobId,
       privateBlob.blobId,
       noProvenanceBlob.blobId,
+      legacyPrunedBlob.blobId,
       prunedAliceBlob.blobId,
     ].sort(),
   );
   expect(
     adminPage.blobs.find((b) => b.blobId === prunedAliceBlob.blobId)?.status,
+  ).toBe("deletion-pending");
+  expect(
+    adminPage.blobs.find((b) => b.blobId === legacyPrunedBlob.blobId)?.status,
   ).toBe("deletion-pending");
 
   await recordBlobObjectDeleted(db, {
@@ -155,6 +187,14 @@ test("ordinary members see only their authorized subset while unrelated, pruned 
     organizationId: f.organizationId,
     storageKey: prunedAliceBlob.storageKey,
   });
+  expect(await listProvenanceDocumentIds(prunedAliceBlob.blobId)).toEqual([]);
+  const aliceAfterDelete = await fetchAccessiblePendingDeletionsPage(
+    f.organizationId,
+    f.alice,
+  );
+  expect(aliceAfterDelete.blobs.map((b) => b.blobId).sort()).toEqual(
+    [aliceGrace.blobId, aliceEligible.blobId].sort(),
+  );
   const adminAfterDelete = PendingBlobDeletionsResponseSchema.parse(
     await (
       await routeApp.request(adminPendingDeletionPath(f.organizationId), {
@@ -243,4 +283,76 @@ test("sealed cursors reject cross-user, cross-org, forged and outsider requests 
   );
   expect(second.blobs.map((b) => b.blobId)).toEqual([blob2.blobId]);
   expect(second.nextAfterId).toBeNull();
+});
+
+test("mixed live and deletion-pending rows paginate in strict blobId order without duplicates or gaps", async () => {
+  const f = await setupSharedPendingDeletionOrgFixture();
+  const blob1Grace = await seedDetachedBlobForDocument({
+    blobId: "30000000-0000-4000-8000-000000000001",
+    documentId: f.docA.documentId,
+    organizationId: f.organizationId,
+  });
+  const blob2Pruned = await seedDetachedBlobForDocument({
+    ageMs: 2 * GRACE,
+    blobId: "30000000-0000-4000-8000-000000000002",
+    documentId: f.docA.documentId,
+    organizationId: f.organizationId,
+  });
+  const blob3PrivatePruned = await seedDetachedBlobForDocument({
+    ageMs: 2 * GRACE,
+    blobId: "30000000-0000-4000-8000-000000000003",
+    documentId: f.docPrivate.documentId,
+    organizationId: f.organizationId,
+  });
+  const blob4Eligible = await seedDetachedBlobForDocument({
+    ageMs: 2 * GRACE,
+    blobId: "30000000-0000-4000-8000-000000000004",
+    documentId: f.docA.documentId,
+    organizationId: f.organizationId,
+  });
+  await seedLegacyPrunedBlob({
+    blobId: "30000000-0000-4000-8000-000000000005",
+    organizationId: f.organizationId,
+  });
+  const blob6Pruned = await seedDetachedBlobForDocument({
+    ageMs: 2 * GRACE,
+    blobId: "30000000-0000-4000-8000-000000000006",
+    documentId: f.docA.documentId,
+    organizationId: f.organizationId,
+  });
+
+  await runReclaimDereferencedBlobsWorkflow(db, {
+    blobIds: [
+      blob2Pruned.blobId,
+      blob3PrivatePruned.blobId,
+      blob6Pruned.blobId,
+    ],
+  });
+
+  const collected: Array<{ blobId: string; status: string }> = [];
+  let cursor: string | null = null;
+  for (let pageIndex = 0; pageIndex < 6; pageIndex += 1) {
+    const query =
+      cursor === null
+        ? "?limit=1"
+        : `?cursor=${encodeURIComponent(cursor)}&limit=1`;
+    const page = await fetchAccessiblePendingDeletionsPage(
+      f.organizationId,
+      f.alice,
+      query,
+    );
+    collected.push(
+      ...page.blobs.map((b) => ({ blobId: b.blobId, status: b.status })),
+    );
+    cursor = page.nextAfterId;
+    if (cursor === null) break;
+  }
+
+  expect(cursor).toBeNull();
+  expect(collected).toEqual([
+    { blobId: blob1Grace.blobId, status: "grace-period" },
+    { blobId: blob2Pruned.blobId, status: "deletion-pending" },
+    { blobId: blob4Eligible.blobId, status: "eligible" },
+    { blobId: blob6Pruned.blobId, status: "deletion-pending" },
+  ]);
 });

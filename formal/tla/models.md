@@ -423,66 +423,11 @@ client skip a change. See the
 
 ## Blob Attachments
 
-Models under [`blob-attachments/`](./blob-attachments).
-
-### Existing Blob Source Authority
-
-[BlobSourceAuthority](./blob-attachments/BlobSourceAuthority.md) models existing
-ciphertext binding with original-author or source-read authority in addition
-to destination-write authority.
-
-### Attachment Bind Access-State Concurrency
-
-[`blob-attachments/AttachmentBindAccessState.tla`](./blob-attachments/AttachmentBindAccessState.tla)
-models an upload racing concurrent container recitations, group policy commits,
-KEK rotations, or document link changes between staging and binding: the API
-refuses stale container/document heads or KEK targets with
-`409 attachment_access_state_stale` while preserving the completed DEK-encrypted
-stage, and the uploader evicts its cached projection, re-wraps the same content
-key, drops any carried `documentSync`, re-signs, and retries without opening a
-second multipart stage ([mapping](./blob-attachments/AttachmentBindAccessState.md)).
-
-### Attachment Bind and Detach Document Versions
-
-[`blob-attachments/AttachmentBindDocumentVersion.tla`](./blob-attachments/AttachmentBindDocumentVersion.tla)
-models an upload racing another device's edits to its slot: the API refuses a
-bind whose checked document version lacks a committed update, so an edit that
-commits first always wins, and the uploader converges by its own pulls once
-edits stop ([mapping](./blob-attachments/AttachmentBindDocumentVersion.md)).
-[`AttachmentRemovedSlotDetach.tla`](./blob-attachments/AttachmentRemovedSlotDetach.tla)
-models a removal that syncs after the bind, detached at a version holding
-every committed op once the bind's own unsent ops are committed
-([mapping](./blob-attachments/AttachmentRemovedSlotDetach.md)). Both let a
-writer overclaim a span every reader voids: the bind or detach carries the
-client's processed cursor, the API weighs only updates after it, and each
-still settles.
-
-### Pending Attachment Detach
-
-[`blob-attachments/PendingAttachmentDetach.tla`](./blob-attachments/PendingAttachmentDetach.tla)
-models a bind that commits before its response reaches the client or local
-settlement finishes: removing the slot must preserve a detached row that the
-current store's detach pass sees, before and after a restart. See the
-[mapping and boundaries](./blob-attachments/PendingAttachmentDetach.md).
-
-### Attachment Re-add Reconciliation
-
-[`blob-attachments/AttachmentReaddReconcile.tla`](./blob-attachments/AttachmentReaddReconcile.tla)
-models a removed slot coming back around the detach of its binding: another
-device binding its re-add before the content update that records it, a merge
-recording the slot again, a staged re-add that rolls back, and a restart. The
-marker detaches its own copy's binding, or another blob's once a pull shows
-the slot still removed, and settles against committed history before the
-detach and again after it lands, so a re-add keeps or regains a binding and
-its bytes, other bytes free the slot's first download, and a removal that
-stands is cleaned up whichever copy it binds. See the
-[mapping and boundaries](./blob-attachments/AttachmentReaddReconcile.md).
-
-### Stage Promotion and Server Reclamation
-
-[StagePromotion](./blob-attachments/StagePromotion.md) models
-[staging](../../docs/glossary/content.md#blob-stage), promotion, the sweep and stage
-cleanup across the database and object store.
+Models under [`blob-attachments/`](./blob-attachments), summarized in its
+[index](./blob-attachments/README.md): existing blob source authority, bind
+access-state concurrency, bind and detach document versions, pending attachment
+detach, re-add reconciliation, stage promotion and server reclamation, and
+member-scoped pending blob deletion visibility.
 
 ## Backup and Restore
 
