@@ -93,6 +93,15 @@ export type EngineRemoteContainerMutationInput =
     }
   | {
       readonly claimToken?: string;
+      /**
+       * Reads verified document manifest, authorizing paths, keys, and active
+       * attachment bindings. Answers with `status` `"read"` or `"unavailable"`.
+       */
+      readonly operation: "readDocumentAccess";
+      readonly documentId: string;
+    }
+  | {
+      readonly claimToken?: string;
       readonly operation: "verifyDocumentHistory";
       readonly localId: string;
       readonly documentId: string;

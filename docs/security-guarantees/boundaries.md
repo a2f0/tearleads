@@ -374,13 +374,15 @@ Result: detected and fail closed for clients that require the verifier outputs
 before encrypting. Clients that trust projection rows directly remain outside
 this guarantee.
 
-The app's Get Info shows who can open a folder by the same rule: the engine
-checks the folder and each one above it before the page gets a name. An answer
-that leaves a grant out no longer fits its signature, so Get Info shows an error
-and the app records a security incident. A server can still withhold a newer
-state, as [above](#rollback-and-split-view). Get Info of a document is not
-checked this way yet. What it shows of the document's folders, keys and
-attachments is what the server says, and the app encrypts nothing by it.
+The app's Get Info shows both folders and documents by the same rule: the engine
+checks the folder and each one above it, and for a document checks its signed
+manifest, authorizing paths, content-key bundle, local checkpoints, and every
+active attachment binding's signature and write authorization before the page
+gets a single field. A tampered or rolled-back answer is refused, Get Info shows
+an error, and the engine records a security incident in its local ledger. A
+server can still withhold a newer state, as [above](#rollback-and-split-view).
+Edit attribution shown on Document Info's Attribution tab remains a server-indexed
+summary filtered locally by this device's final void verdicts.
 
 ### Substituted First-Contact Signer Key
 

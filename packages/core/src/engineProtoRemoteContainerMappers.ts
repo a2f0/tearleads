@@ -35,6 +35,11 @@ export function buildRemoteContainerMutationRequest(
       target.containerId = payload.containerId;
       return;
     }
+    if (payload.operation === "readDocumentAccess") {
+      target.operation = RemoteContainerMutationOperation.READ_DOCUMENT_ACCESS;
+      target.documentId = payload.documentId;
+      return;
+    }
     if (payload.operation === "recoverDetachedAttachments") {
       target.operation =
         RemoteContainerMutationOperation.RECOVER_DETACHED_ATTACHMENTS;

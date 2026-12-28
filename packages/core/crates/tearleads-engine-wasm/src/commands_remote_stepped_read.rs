@@ -11,6 +11,7 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::current_folder::document_access::ReadDocumentAccessStepMachine;
 use tearleads_engine::sync::current_folder::folder_access::ReadFolderAccessStepMachine;
 use tearleads_engine::sync::http::DEFAULT_MAX_PREPARATION_ATTEMPTS;
 use tearleads_engine::sync::http_preparation::is_preparation_pending;
@@ -36,6 +37,7 @@ pub(crate) enum SteppedRead {
     /// Writes no rows of the note.
     DocumentHistory(VerifyDocumentHistoryStepMachine),
     FolderAccess(Box<ReadFolderAccessStepMachine>),
+    DocumentAccess(Box<ReadDocumentAccessStepMachine>),
 }
 
 impl SteppedRead {
@@ -43,6 +45,7 @@ impl SteppedRead {
         match self {
             Self::DocumentHistory(_) => ContainerOperation::VerifyDocumentHistory,
             Self::FolderAccess(_) => ContainerOperation::ReadFolderAccess,
+            Self::DocumentAccess(_) => ContainerOperation::ReadDocumentAccess,
         }
     }
 
@@ -163,20 +166,28 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Why a folder is not read: the sync of its organization is paused.
+    /// Why a folder or document is not read: the sync of its organization is paused.
     fn paused_folder<H: EngineHostCallbacks>(
         &self,
         host: &H,
         read: &SteppedRead,
     ) -> Result<Option<String>, SyncError> {
-        let SteppedRead::FolderAccess(folder) = read else {
-            return Ok(None);
-        };
-        let id = folder.container_id();
-        let is_paused = self
-            .engine
-            .is_container_org_blocked(&mut HostStoragePort::new(host), id)?;
-        Ok(is_paused.then(|| format!("sync is paused for container '{id}'")))
+        let mut storage = HostStoragePort::new(host);
+        match read {
+            SteppedRead::DocumentHistory(_) => Ok(None),
+            SteppedRead::FolderAccess(folder) => {
+                let id = folder.container_id();
+                let is_paused = self.engine.is_container_org_blocked(&mut storage, id)?;
+                Ok(is_paused.then(|| format!("sync is paused for container '{id}'")))
+            }
+            SteppedRead::DocumentAccess(doc) => {
+                let id = doc.document_id();
+                let is_paused = self
+                    .engine
+                    .is_document_keys_org_blocked(&mut storage, id, id)?;
+                Ok(is_paused.then(|| format!("sync is paused for document '{id}'")))
+            }
+        }
     }
 
     /// Repeats a request that the server was not ready to answer, in the session as it is now.
@@ -233,6 +244,7 @@ impl WasmSyncRuntime {
         match read {
             SteppedRead::DocumentHistory(machine) => machine.step(&mut deps, incoming),
             SteppedRead::FolderAccess(machine) => machine.step(&mut deps, incoming),
+            SteppedRead::DocumentAccess(machine) => machine.step(&mut deps, incoming),
         }
     }
 }

@@ -6,10 +6,55 @@ use tearleads_engine::sync::http::DEFAULT_MAX_PREPARATION_ATTEMPTS;
 use super::*;
 use crate::tests_remote_auth_ops::call_raw;
 
-fn bearer(step: &Value) -> &Value {
+pub(super) fn bearer(step: &Value) -> &Value {
     let headers = step["effects"][0]["headers"].as_array().unwrap();
     let header = headers.iter().find(|h| h["name"] == "Authorization");
     &header.unwrap()["value"]
+}
+
+pub(super) fn assert_read_requires_live_sync(read_payload: &Value) {
+    let mut groups = Groups::signed_out();
+    let method = "remoteContainerMutation";
+    let refused = call_raw(&groups.host, &mut groups.state, method, read_payload);
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused.to_string().contains("installed sync credentials"));
+    groups.install_credentials();
+    let asked = call_ok(&groups.host, &mut groups.state, method, read_payload);
+    let _ = first_http(&asked);
+}
+
+pub(super) fn assert_preparation_retries_and_renews_token(
+    shared: &mut Shared,
+    mut ask: impl FnMut(&mut Shared) -> Value,
+) -> Value {
+    let pending = json!({ "code": "principal_history_preparation_pending", "committed": false });
+    let wait = |shared: &mut Shared, step: &Value| {
+        let (id, ..) = first_http(step);
+        let Groups { host, state, .. } = &mut shared.groups;
+        deliver_json(host, state, id, 202, &pending)
+    };
+    let mut next = ask(shared);
+    let (workflow, _, url, body) = first_http(&next);
+    for _ in 1..DEFAULT_MAX_PREPARATION_ATTEMPTS {
+        next = wait(shared, &next);
+        let (_, _, again, same) = first_http(&next);
+        assert_eq!((again, same), (url.clone(), body.clone()));
+    }
+    let gone = wait(shared, &next);
+    assert_eq!(gone["effects"], json!([]), "{gone}");
+    let read = &gone["lastWorkflowResult"];
+    assert_eq!(read["ok"], false, "{read}");
+    assert_eq!(read["requestId"], json!(workflow));
+
+    let next = ask(shared);
+    let engine = &mut shared.groups.state.sync.as_mut().unwrap().engine;
+    let mut renewed = engine.session().unwrap().clone();
+    renewed.token = "tok-renewed".to_owned();
+    engine.replace_session_snapshot(Some(renewed));
+    assert_ne!(bearer(&next), "Bearer tok-renewed");
+    let retried = wait(shared, &next);
+    assert_eq!(bearer(&retried), "Bearer tok-renewed");
+    retried
 }
 
 /// What the server answers for `folder` if it leaves out what the folder gives Bob. Nobody
@@ -47,7 +92,7 @@ impl Shared {
         panic!("the read does not end: {next}");
     }
 
-    fn incidents(&self) -> Vec<(String, Option<String>)> {
+    pub(super) fn incidents(&self) -> Vec<(String, Option<String>)> {
         let mut storage = HostStoragePort::new(&self.groups.host);
         let found = list_security_incidents(&mut storage, 10).unwrap();
         found
@@ -156,34 +201,7 @@ fn a_folder_that_the_server_does_not_hand_out_is_told_from_a_failure() {
 #[test]
 fn a_folder_that_the_server_still_prepares_is_asked_for_again() {
     let mut shared = Shared::new();
-    let pending = json!({ "code": "principal_history_preparation_pending", "committed": false });
-    let wait = |shared: &mut Shared, step: &Value| {
-        let (id, ..) = first_http(step);
-        let Groups { host, state, .. } = &mut shared.groups;
-        deliver_json(host, state, id, 202, &pending)
-    };
-    let mut next = shared.ask_folder();
-    let (workflow, _, url, body) = first_http(&next);
-    for _ in 1..DEFAULT_MAX_PREPARATION_ATTEMPTS {
-        next = wait(&mut shared, &next);
-        let (_, _, again, same) = first_http(&next);
-        assert_eq!((again, same), (url.clone(), body.clone()));
-    }
-    let gone = wait(&mut shared, &next);
-    assert_eq!(gone["effects"], json!([]), "{gone}");
-    let read = &gone["lastWorkflowResult"];
-    assert_eq!(read["ok"], false, "{read}");
-    assert_eq!(read["requestId"], json!(workflow));
-
-    // Meanwhile the session may have been renewed.
-    let mut next = shared.ask_folder();
-    let engine = &mut shared.groups.state.sync.as_mut().unwrap().engine;
-    let mut renewed = engine.session().unwrap().clone();
-    renewed.token = "tok-renewed".to_owned();
-    engine.replace_session_snapshot(Some(renewed));
-    assert_ne!(bearer(&next), "Bearer tok-renewed");
-    next = wait(&mut shared, &next);
-    assert_eq!(bearer(&next), "Bearer tok-renewed");
+    let mut next = assert_preparation_retries_and_renews_token(&mut shared, Shared::ask_folder);
     let folder = served(&shared.projection);
     next = shared.serve(&folder, &next);
     let read = shared.groups.serve_policies(&shared.server, next).0;
@@ -226,13 +244,8 @@ fn a_folder_read_stops_if_its_organization_is_paused_meanwhile() {
 /// text, and waits.
 #[test]
 fn a_folder_read_needs_live_sync() {
-    let mut groups = Groups::signed_out();
-    let read = json!({ "operation": "readFolderAccess", "containerId": CONTAINER_ID });
-    let method = "remoteContainerMutation";
-    let refused = call_raw(&groups.host, &mut groups.state, method, &read);
-    assert_eq!(refused["ok"], false, "{refused}");
-    assert!(refused.to_string().contains("installed sync credentials"));
-    groups.install_credentials();
-    let asked = call_ok(&groups.host, &mut groups.state, method, &read);
-    let _ = first_http(&asked);
+    assert_read_requires_live_sync(&json!({
+        "operation": "readFolderAccess",
+        "containerId": CONTAINER_ID,
+    }));
 }

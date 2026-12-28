@@ -371,7 +371,6 @@ function createShellFacades(core: ReturnType<typeof createShellCoreServices>) {
       documentsRuntime,
       idleDeviceFirst,
       loadDocumentFinalVoidUpdateIds: core.loadDocumentFinalVoidUpdateIds,
-      reportSecurityIncident: core.security.report,
     }),
     deviceFirst,
     devices: createRetiredDevicesFacade(),

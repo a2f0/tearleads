@@ -4,7 +4,6 @@ import {
   DEFAULT_DOCUMENT_ID,
   type DeviceFirst,
   type DocumentHistory,
-  type DocumentInfo,
   type DocumentStore,
   type DocumentSummary,
   type Documents,
@@ -17,13 +16,10 @@ import {
   getOrCreateEngineContainerContentsStore,
   getOrCreateEngineDocumentStore,
   listEngineAllDocuments,
-  loadEngineDocumentSummary,
   openEngineDocumentHistory,
   withEngineWorkflowInfraOverlay,
 } from "@tearleads/client-sdk/engine-workflows";
 import {
-  hydrateEngineDocumentBlame,
-  loadEngineLocalDocumentInfo,
   preloadAllHistoryStops,
   verifyHistoryViaEngine,
 } from "./engineDeviceAttribution";
@@ -45,28 +41,6 @@ export interface EngineDataFacades {
   readonly deviceFirst: DeviceFirst;
   readonly disposeOpenHandles: () => void;
   readonly documents: Documents;
-}
-
-async function loadEngineDocumentInfoWithAttribution(
-  deps: EngineAuthFacadeDeps,
-  input: Parameters<ContainerContents["loadDocumentInfo"]>[0],
-): Promise<DocumentInfo> {
-  const { engine, shell } = deps;
-  const summary = await loadEngineDocumentSummary(engine, input.localId);
-  const documentId = summary?.documentId ?? null;
-  if (documentId) {
-    shell.containerContents
-      .workflowRuntime()
-      .apiClient.evictDocumentWriterProjection?.(documentId);
-  }
-  const localDocumentInfo =
-    input.localDocumentInfo ??
-    (await loadEngineLocalDocumentInfo(engine, input.localId));
-  const info = await shell.containerContents.loadDocumentInfo({
-    ...input,
-    localDocumentInfo,
-  });
-  return hydrateEngineDocumentBlame(engine, input.localId, info);
 }
 
 function createContainerContentsFacade(
@@ -126,9 +100,6 @@ function createContainerContentsFacade(
         shell.containerContents.documentQueries(),
         shell.logError,
       );
-    },
-    loadDocumentInfo(input): Promise<DocumentInfo> {
-      return loadEngineDocumentInfoWithAttribution(deps, input);
     },
     openTree,
     workflowRuntime() {

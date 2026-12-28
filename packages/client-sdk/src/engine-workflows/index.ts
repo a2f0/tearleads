@@ -287,6 +287,12 @@ export {
   runEngineShareContainerWithUser,
 } from "./org/engineContainerShareWorkflow";
 export {
+  buildVerifiedDocumentInfoRemoteDetails,
+  type EngineDocumentAccess,
+  type EngineDocumentAccessDetails,
+  runEngineReadDocumentAccess,
+} from "./org/engineDocumentAccess";
+export {
   type EngineFolderAccess,
   type EngineFolderAccessLevel,
   runEngineReadFolderAccess,

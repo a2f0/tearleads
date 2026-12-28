@@ -15,9 +15,11 @@ type EngineSyncState = Extract<
 >["state"];
 
 import {
+  buildVerifiedDocumentInfoRemoteDetails,
   listEngineDocumentFinalVoidUpdateIds,
   loadEngineDocumentSummary,
   parseSyncRefusalCode,
+  runEngineReadDocumentAccess,
 } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { listEngineBlobInfo } from "../../providers/engine/engineThumbnails";
@@ -320,6 +322,32 @@ async function hydrateEngineDocumentBlame(
   };
 }
 
+function emptyDocumentInfo(localId: string): DocumentInfo {
+  return {
+    attachments: [],
+    local: {
+      ...NO_SECURITY_VALUES,
+      accessStateHash: null,
+      containerId: null,
+      documentId: null,
+      documentKind: null,
+      icon: null,
+      localId,
+      pendingAttachmentByteLength: 0,
+      pendingAttachmentCount: 0,
+      pendingUpdateCount: 0,
+      syncFailureAttemptedAt: null,
+      syncFailureCode: null,
+      syncFailureMessage: null,
+      syncStatus: "local-only",
+      title: null,
+      updatedAt: null,
+      voidUpdateCount: 0,
+    },
+    remoteInfo: null,
+  };
+}
+
 export function useExplorerDocumentInfoLoader(input: {
   readonly appData: Pick<RuntimeSnapshot, "auth" | "state">;
   readonly documentContainerId?: string | null | undefined;
@@ -360,40 +388,39 @@ export function useExplorerDocumentInfoLoader(input: {
       void refreshKey;
       const remoteInfoMode = isAuthenticated && online ? "if-synced" : "never";
       if (!engineClient) {
-        return {
-          attachments: [],
-          local: {
-            ...NO_SECURITY_VALUES,
-            accessStateHash: null,
-            containerId: null,
-            documentId: null,
-            documentKind: null,
-            icon: null,
-            localId,
-            pendingAttachmentByteLength: 0,
-            pendingAttachmentCount: 0,
-            pendingUpdateCount: 0,
-            syncFailureAttemptedAt: null,
-            syncFailureCode: null,
-            syncFailureMessage: null,
-            syncStatus: "local-only",
-            title: null,
-            updatedAt: null,
-            voidUpdateCount: 0,
-          },
-          remoteInfo: null,
-        };
+        return emptyDocumentInfo(localId);
       }
       const localDocumentInfo = await loadEngineLocalDocumentInfo(
         engineClient,
         localId,
       );
-      const info = await containerContents.loadDocumentInfo({
-        attributionRequestKey: refreshKey,
-        localDocumentInfo,
-        localId,
-        remoteInfoMode,
-      });
+      const remoteDocumentId = localDocumentInfo.local.documentId;
+      if (remoteInfoMode === "never" || !remoteDocumentId) {
+        return {
+          attachments: localDocumentInfo.attachments,
+          local: localDocumentInfo.local,
+          remoteInfo: null,
+        };
+      }
+      const [access, attribution] = await Promise.all([
+        runEngineReadDocumentAccess(engineClient, remoteDocumentId),
+        containerContents
+          .loadDocumentEditAttribution(remoteDocumentId, refreshKey)
+          .catch(() => null),
+      ]);
+      if (access.status === "unavailable") {
+        throw new Error(
+          "This document no longer exists, or you no longer have access to it.",
+        );
+      }
+      const info: DocumentInfo = {
+        attachments: localDocumentInfo.attachments,
+        local: localDocumentInfo.local,
+        remoteInfo: buildVerifiedDocumentInfoRemoteDetails({
+          access,
+          attribution,
+        }),
+      };
       return hydrateEngineDocumentBlame(engineClient, localId, info);
     },
     [containerContents, engineClient, isAuthenticated, online, refreshKey],

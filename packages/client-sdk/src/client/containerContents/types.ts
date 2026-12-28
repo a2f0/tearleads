@@ -29,12 +29,6 @@ import type {
   BlobInfoList,
 } from "../../workflows/container-contents/info/blobInfoTypes";
 import type {
-  DocumentInfo,
-  DocumentInfoAttachment,
-  DocumentInfoLocalDetails,
-  DocumentInfoRemoteMode,
-} from "../../workflows/container-contents/info/documentInfoTypes";
-import type {
   DocumentSearchInput,
   DocumentSearchResult,
 } from "../../workflows/container-contents/search/searchTypes";
@@ -113,19 +107,6 @@ export interface CopyDocumentToContainerResult {
   readonly localId: string;
   readonly skippedAttachmentNames: ReadonlyArray<string>;
   readonly summary: DocumentSummary;
-}
-
-export interface DocumentInfoInput {
-  attributionRequestKey?: string | undefined;
-  localDocumentInfo?:
-    | {
-        readonly attachments: DocumentInfoAttachment[];
-        readonly contentSnapshot: string | null;
-        readonly local: DocumentInfoLocalDetails;
-      }
-    | undefined;
-  localId: string;
-  remoteInfoMode?: DocumentInfoRemoteMode | undefined;
 }
 
 export type MergeDocumentSummary = (nextDocument: DocumentSummary) => void;
@@ -237,9 +218,9 @@ export interface ContainerContents {
     localId: string;
     documentId?: string | null | undefined;
   }): void;
-  loadDocumentInfo(input: DocumentInfoInput): Promise<DocumentInfo>;
   loadDocumentEditAttribution(
     documentId: string,
+    requestKey?: string | undefined,
   ): Promise<DocumentEditAttributionResponse | null>;
   loadDocumentAttributionRanges(
     input: DocumentAttributionRangesInput,

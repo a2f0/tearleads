@@ -17,6 +17,10 @@ use super::step_recipient_refresh::MutationPorts;
 use super::verified_read::as_contradiction;
 use super::vouched_users::of_devices;
 
+/// Verified document access, keying, and attachment details for Get Info.
+#[path = "document_access.rs"]
+pub mod document_access;
+
 /// Who can open a folder, for a page that shows it.
 #[path = "folder_access.rs"]
 pub mod folder_access;

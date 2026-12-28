@@ -106,9 +106,11 @@ pub(super) fn verify_document_manifest_chain_with_core(
             )?
         };
         if derived_state != *claimed_state {
-            return Err(SyncError::Crypto(
-                "served document bundle state disagrees with tearleads-core derived state"
-                    .to_owned(),
+            return Err(SyncError::Keying(
+                tearleads_core::keying::KeyingRefusal::verification(
+                    tearleads_core::keying::KeyingVerificationCode::HashMismatch,
+                    "served document bundle state disagrees with tearleads-core derived state",
+                ),
             ));
         }
         record_document_chain_floors(&dep_paths, &mut floor_by_container_id);

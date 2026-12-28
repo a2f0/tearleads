@@ -156,6 +156,8 @@ remote_operations! {
         VerifyDocumentHistory = "verifyDocumentHistory" => READ_AND_STORE,
         // Who signed the folder, and the groups that it names, stay checked.
         ReadFolderAccess = "readFolderAccess" => READ_AND_STORE,
+        // Verified document access, keys, and active attachment bindings stay checked.
+        ReadDocumentAccess = "readDocumentAccess" => READ_AND_STORE,
         // Queues files for upload as it goes, which attachment sync may be doing.
         RecoverDetachedAttachments = "recoverDetachedAttachments" => EXCLUSIVE,
     }

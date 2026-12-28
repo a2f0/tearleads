@@ -1,3 +1,4 @@
+import { runEngineReadDocumentAccess } from "@tearleads/client-sdk/engine-workflows";
 import {
   type AccessLevel,
   AccessModel,
@@ -442,17 +443,12 @@ export class World {
   ): Promise<number> {
     trace(`contentKeyEpoch`);
     const device = primary(actor);
-    const localId = await device.sdk.documents.findLocalIdByDocumentId(
+    const access = await runEngineReadDocumentAccess(
+      device.engine,
       document.documentId,
     );
-    if (!localId) throw device.failure(`does not hold the document`);
-    const info = await device.sdk.containerContents.loadDocumentInfo({
-      localId,
-      remoteInfoMode: "if-synced",
-    });
-    const epoch = info.remoteInfo?.contentKeyEpoch;
-    if (epoch === undefined) throw new Error("No content-key epoch");
-    return epoch;
+    if (access.status !== "read") throw new Error("No content-key epoch");
+    return access.contentKeyEpoch;
   }
 
   /**

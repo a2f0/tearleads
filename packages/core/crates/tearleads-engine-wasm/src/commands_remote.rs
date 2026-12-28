@@ -7,6 +7,7 @@ use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::current_folder::document_access::ReadDocumentAccessStepMachine;
 use tearleads_engine::sync::current_folder::folder_access::ReadFolderAccessStepMachine;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::step_doc_verify::VerifyDocumentHistoryStepMachine;
@@ -83,6 +84,10 @@ pub(crate) fn start_container_mutation_decoded_raw<H: EngineHostCallbacks>(
         DecodedRemoteContainerMutation::ReadFolderAccess { container_id } => {
             let read = Box::new(ReadFolderAccessStepMachine::new(container_id));
             require_sync(state)?.start_stepped_read(host, SteppedRead::FolderAccess(read))
+        }
+        DecodedRemoteContainerMutation::ReadDocumentAccess { document_id } => {
+            let read = Box::new(ReadDocumentAccessStepMachine::new(document_id));
+            require_sync(state)?.start_stepped_read(host, SteppedRead::DocumentAccess(read))
         }
         DecodedRemoteContainerMutation::RecoverDetachedAttachments {
             local_id,

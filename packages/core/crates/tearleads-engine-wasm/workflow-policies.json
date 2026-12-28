@@ -43,6 +43,7 @@
     "startTrial": "exclusive"
   },
   "remoteContainerMutation": {
+    "readDocumentAccess": "concurrent",
     "readFolderAccess": "concurrent",
     "recoverDetachedAttachments": "exclusive",
     "revoke": "exclusive",

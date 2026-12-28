@@ -10,8 +10,6 @@ import type {
 import type { SyncRefusalCode } from "../../../data/sync/syncAttention";
 import type { ContainerDocumentObjectSyncStatus } from "../syncState";
 
-export type DocumentInfoRemoteMode = "if-synced" | "never";
-
 export interface DocumentInfoLocalDetails {
   /** Null until the hash of the signed state is known. */
   accessEpoch: number | null;
