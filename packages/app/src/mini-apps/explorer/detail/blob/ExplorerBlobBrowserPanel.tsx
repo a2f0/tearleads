@@ -100,7 +100,8 @@ function BlobBrowserBrowseScreen(params: {
             blobStore={params.blobStore}
             containerNamesById={containerNamesById}
             downloadMessage={downloadMessage}
-            key={openBlob.storageKey}
+            // Nothing open over one blob, such as a menu, is left over the next.
+            key={`${params.route.blobId ?? ""}:${params.route.storageKey ?? ""}`}
             onDownload={downloadBlob}
             openDocumentInfoRoute={params.openDocumentInfoRoute}
             previewRefreshTrigger={params.loadBlobInfo}
