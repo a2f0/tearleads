@@ -21,9 +21,9 @@ export function rowWritersByPeer(
   };
 }
 
-/** What an attribution dialog says after its times: created, then updated. */
-export function writersInAttribution(dialog: HTMLElement): string[] {
-  return within(dialog)
+/** What a row's attribution says after its times: created, then updated. */
+export function writersInAttribution(attribution: HTMLElement): string[] {
+  return within(attribution)
     .getAllByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/u)
     .map((line) => (line.textContent ?? "").slice("2026-07-16 08:30".length));
 }
