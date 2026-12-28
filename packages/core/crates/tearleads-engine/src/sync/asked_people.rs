@@ -302,9 +302,14 @@ impl SpentOnKeys {
 
     /// How many best-effort descendant recitations a repair may still send
     /// within [`MAX_REQUESTS_FOR_KEYS`], preserving headroom for the caller's
-    /// main mutation inside the 64-step workflow cap.
+    /// main mutation inside [`MAX_WORKFLOW_HTTP_STEPS`].
     pub(in crate::sync) const fn left_for_recites(self) -> usize {
         MAX_REQUESTS_FOR_KEYS.saturating_sub(self.requests)
+    }
+
+    /// Total HTTP requests spent by this repair pass so far.
+    pub(in crate::sync) const fn requests_sent(self) -> usize {
+        self.requests
     }
 
     /// Ensures the tracked request count is at least `requests` (e.g. when a

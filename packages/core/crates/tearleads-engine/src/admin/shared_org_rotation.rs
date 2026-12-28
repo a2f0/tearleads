@@ -27,14 +27,14 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 /// Names a rotation in the security incidents it causes.
 pub const ROTATION_OPERATION: &str = "principal.group.rotate";
 
-/// A run begins nothing new after this many requests. One command may send 64,
-/// and the rotation of a group needs some of them. The rest of the app waits
-/// while a command runs.
+/// A run begins nothing new after this many requests. One command may send up
+/// to `MAX_WORKFLOW_HTTP_STEPS` (128), and the rotation of a group needs some
+/// of them. The rest of the app waits while a command runs.
 const REQUESTS_PER_RUN: usize = 24;
 /// What is left for the members after a long history of the organization.
 const REQUESTS_AFTER_HISTORIES: usize = 8;
-/// Hard ceiling below the 64-step remote tape limit so a look yields and
-/// commits verified history before running out of steps.
+/// Hard ceiling below `MAX_WORKFLOW_HTTP_STEPS` so a look yields and commits
+/// verified history before running out of steps.
 const MAX_REQUESTS_PER_RUN: usize = 48;
 
 /// How far a run of [`rotate_stale_shared_org_groups`] got.

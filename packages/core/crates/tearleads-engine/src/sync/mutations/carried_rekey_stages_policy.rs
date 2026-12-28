@@ -13,7 +13,7 @@ use super::super::http::SyncHttpClient;
 use super::carried_rekey_stages::{
     CARRIED_REKEY_STAGE_INLINE_MAX_BYTES, CarriedRekeyStageConflict, CarriedRekeyStageTarget,
     MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS, abandon_carried_rekey_stage_best_effort,
-    open_carried_rekey_stage, should_stage_carried_rekeys_with_limits,
+    open_carried_rekey_stage, should_skip_stage_abandon, should_stage_carried_rekeys_with_limits,
     upload_carried_rekey_stage_chunks,
 };
 use super::carried_rekeys::path_container_ids;
@@ -324,7 +324,7 @@ pub fn run_staged_policy_commit<'c, D: PolicyStageDriver<'c>>(
             Ok(outcome)
         }
         Err(err) => {
-            if !err.blocks_best_effort_followup() {
+            if !should_skip_stage_abandon(&err) {
                 abandon_carried_rekey_stage_best_effort(driver.sync_client_mut(), &stage_id)?;
             }
             Err(err)

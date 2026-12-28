@@ -17,7 +17,8 @@ use super::ack_verify::parse_and_verify_container_rotation_ack;
 use super::carried_rekey_stages::{
     CarriedRekeyStageConflict, CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
     abandon_carried_rekey_stage_best_effort, open_carried_rekey_stage,
-    parse_carried_rekey_stage_conflict, upload_carried_rekey_stage_chunks,
+    parse_carried_rekey_stage_conflict, should_skip_stage_abandon,
+    upload_carried_rekey_stage_chunks,
 };
 use super::carried_rekeys::{
     SubmittedContainerRotation, check_unread_people_of_folders,
@@ -322,7 +323,7 @@ where
     })();
 
     if let Err(ref err) = run
-        && !err.blocks_best_effort_followup()
+        && !should_skip_stage_abandon(err)
     {
         abandon_carried_rekey_stage_best_effort(client, &stage_id)?;
     }

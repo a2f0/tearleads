@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpMethod, HttpPort};
+use tearleads_client::ports::{HttpMethod, HttpPort, HttpResponse};
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
@@ -20,8 +20,8 @@ use crate::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 
 use super::mutations::{
-    CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, MAX_ROTATION_CONTAINER_REKEYS,
-    rebase_container_writer_projection,
+    CODE_CARRIED_REKEY_STAGE_STALE, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
+    MAX_ROTATION_CONTAINER_REKEYS, rebase_container_writer_projection,
 };
 use super::projections_wire::HeldProjectionCitations;
 use super::recite_test_fixtures::apply_rekey_ack;
@@ -104,6 +104,7 @@ enum Mode {
     FailChunk2With500,
     StaleOnFirstStageChunk1,
     PromoteStaleUserKeyOnce,
+    PromoteStageStaleOnce,
 }
 
 fn build_staged_promote_ack(
@@ -185,6 +186,53 @@ fn handle_query_post(
     encode_container_query_response(&projs)
 }
 
+fn handle_promote_conflict_injection(
+    mode: Mode,
+    child_ids: &[String],
+    injected: &Arc<Mutex<bool>>,
+    trace: &Arc<Mutex<Trace>>,
+) -> Option<HttpResponse> {
+    if !matches!(
+        mode,
+        Mode::PromoteStaleUserKeyOnce | Mode::PromoteStageStaleOnce
+    ) {
+        return None;
+    }
+    let mut did = injected.lock().unwrap();
+    if *did {
+        return None;
+    }
+    *did = true;
+    if matches!(mode, Mode::PromoteStageStaleOnce) {
+        trace
+            .lock()
+            .unwrap()
+            .events
+            .push("promote:409-stage-stale".to_owned());
+        return Some(status_resp(
+            409,
+            &json!({
+                "code": CODE_CARRIED_REKEY_STAGE_STALE,
+                "error": "stale stage",
+                "staleContainerIds": [child_ids[0]]
+            }),
+        ));
+    }
+    trace
+        .lock()
+        .unwrap()
+        .events
+        .push("promote:409-user-stale".to_owned());
+    Some(status_resp(
+        409,
+        &json!({
+            "code": "user_key_epoch_stale",
+            "error": "stale user key",
+            "userIds": ["alice"]
+        }),
+    ))
+}
+
 fn make_repair_http(
     tree: &StagedRepairTree,
     mode: Mode,
@@ -258,24 +306,8 @@ fn make_repair_http(
             );
         }
         assert!(body.get("containerRekeys").is_none());
-        if matches!(mode, Mode::PromoteStaleUserKeyOnce) {
-            let mut did = injected.lock().unwrap();
-            if !*did {
-                *did = true;
-                trace
-                    .lock()
-                    .unwrap()
-                    .events
-                    .push("promote:409-user-stale".to_owned());
-                return status_resp(
-                    409,
-                    &json!({
-                        "code": "user_key_epoch_stale",
-                        "error": "stale user key",
-                        "userIds": ["alice"]
-                    }),
-                );
-            }
+        if let Some(resp) = handle_promote_conflict_injection(mode, &child_ids, &injected, &trace) {
+            return resp;
         }
         let ack = build_staged_promote_ack(
             &body,
@@ -359,4 +391,11 @@ fn step_repair_abandons_stage_before_refreshing_stale_cited_policy() {
         .position(|e| e == "refresh:user")
         .unwrap();
     assert!(delete_pos < refresh_pos, "{:?}", trace.events);
+
+    // Promote-time 409 carried_rekey_stage_stale abandons stage-1, refetches
+    // ctr-child, opens stage-2, and completes cleanly.
+    let (ok_res, stale_trace) = run_repair_with_mode(Mode::PromoteStageStaleOnce);
+    assert!(ok_res.is_ok(), "{ok_res:?}");
+    assert_eq!(stale_trace.deleted_stages, vec!["stage-1"]);
+    assert!(stale_trace.events.contains(&"create:stage-2".to_owned()));
 }

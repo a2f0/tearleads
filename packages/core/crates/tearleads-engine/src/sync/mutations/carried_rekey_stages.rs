@@ -422,6 +422,25 @@ where
         .ok_or_else(|| SyncError::protocol("carried-rekey stage chunk upload produced no status"))
 }
 
+/// Returns `true` only when issuing a best-effort `DELETE` stage abandon would
+/// diverge a yielding step tape or fail against an unusable session, account,
+/// or local storage. Transient HTTP errors (`408`/`429`/`5xx`) and network
+/// errors still attempt abandonment so uncommitted stages do not exhaust the
+/// server's per-user stage quota for 15 minutes.
+#[must_use]
+pub(crate) fn should_skip_stage_abandon(err: &SyncError) -> bool {
+    err.is_step_http_yield()
+        || err.is_storage_full()
+        || matches!(
+            err,
+            SyncError::SessionActorChanged(_)
+                | SyncError::TwoFactorRequired(_)
+                | SyncError::AccountDeleted(_)
+                | SyncError::AccountSuspended(_)
+        )
+        || matches!(err, SyncError::HttpStatus(http) if http.status == 401)
+}
+
 /// Best-effort `DELETE /containers/carried-rekey-stages/{stageId}` used when a
 /// staged rotation or policy commit aborts before promotion.
 ///

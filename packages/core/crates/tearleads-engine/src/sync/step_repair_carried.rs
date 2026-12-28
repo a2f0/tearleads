@@ -40,10 +40,10 @@ use super::step_projection_checkpoints::enforce_container_projection_checkpoint;
 use super::step_projection_signers::{apply_accepted_trust, retain_staged_for_group_refs};
 use super::step_recipient_refresh::{DeferredSignerRefreshStep, OutdatedRecipients};
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
-use super::step_repair_people::OnFailure;
+use super::step_repair_people::NeededBy;
 use super::step_repair_staged::{
-    AfterStageAbandon, StagedRepairCreate, StagedRepairPhase, build_stage_create_request,
-    build_staged_chunks_for_plans,
+    StagedRepairCreate, StagedRepairPhase, build_stage_create_request,
+    build_staged_chunks_for_plans, estimated_carried_rekey_steps,
 };
 use super::step_repair_targets::{RepairStepError, classify_rekey_error};
 use super::vouched_users::VouchedUsers;
@@ -317,6 +317,16 @@ impl RepairDocumentAncestorsStep {
                     && !required_ids.is_empty()
                 {
                     let unique_ids = validate_descendant_ids(&required_ids)?;
+                    if self.keys_can_wait
+                        && matches!(ctx.level.needed_by, NeededBy::People(_))
+                        && estimated_carried_rekey_steps(unique_ids.len())
+                            > self.spent.left_for_recites()
+                    {
+                        return Err(SyncError::protocol(
+                            "carried descendant rekeys exceed remaining optional repair budget",
+                        )
+                        .into());
+                    }
                     return Ok(Some(self.query_descendants(deps, ctx, unique_ids)?));
                 }
                 self.handle_rekey_refusal(deps, ctx, err)?;
@@ -408,67 +418,6 @@ impl RepairDocumentAncestorsStep {
                 &ctx.level.id,
                 err,
             )),
-        }
-    }
-
-    pub(super) fn handle_carried_rekey_post<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        ctx: Box<RekeyContext>,
-        carried_plans: &[ContainerRotationPlan],
-        stage_id: Option<String>,
-        raw: Result<HttpResponse, PortError>,
-    ) -> Result<Option<HttpRequest>, RepairStepError> {
-        match decode_step_json_response(raw) {
-            Ok(resp) => {
-                let carried_heads: Vec<ContainerMutationPlanHead> =
-                    carried_plans.iter().map(|p| p.head.clone()).collect();
-                let ack = parse_and_verify_container_rotation_ack(
-                    &ctx.primary_plan.head,
-                    &carried_heads,
-                    &resp,
-                )?;
-                commit_rotation_ack(deps, &ctx.primary_plan, carried_plans, &ack)?;
-                self.record_repaired_ack(&ack);
-                self.phase = RepairPhase::RefreshTarget {
-                    sub: Box::new(FetchVerifiedProjectionStep::container(
-                        ctx.target.container_id.clone(),
-                    )),
-                    target: ctx.target,
-                };
-                Ok(None)
-            }
-            Err(err) => {
-                let on_failure = ctx.level.needed_by.on_failure(OnFailure::ReadAgain);
-                match self.handle_rekey_refusal(deps, ctx, err) {
-                    Ok(()) => {
-                        if let Some(stage_id) = stage_id {
-                            let next = std::mem::replace(&mut self.phase, RepairPhase::NextTarget);
-                            let next_on_failure = next.on_failure();
-                            self.abandon_stage_then(
-                                deps,
-                                &stage_id,
-                                next_on_failure,
-                                AfterStageAbandon::Resume(Box::new(next)),
-                            )
-                        } else {
-                            Ok(None)
-                        }
-                    }
-                    Err(repair_err) => {
-                        if let Some(stage_id) = stage_id {
-                            self.abandon_stage_then(
-                                deps,
-                                &stage_id,
-                                on_failure,
-                                AfterStageAbandon::Fail(Box::new(repair_err)),
-                            )
-                        } else {
-                            Err(repair_err)
-                        }
-                    }
-                }
-            }
         }
     }
 }

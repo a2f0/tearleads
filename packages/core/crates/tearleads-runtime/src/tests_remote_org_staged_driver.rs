@@ -47,6 +47,7 @@ enum GroupDriverCase {
     Commit,
     Refuse409,
     Unknown500,
+    Chunk500,
 }
 
 fn json_http_resp(status: u16, body: &Value) -> HttpResponse {
@@ -87,6 +88,9 @@ fn answer_group_stage_req(req: &HttpRequest, case: GroupDriverCase) -> HttpRespo
         );
     }
     if req.method == HttpMethod::Put && req.url.ends_with("/stage-grp-1/chunks") {
+        if matches!(case, GroupDriverCase::Chunk500) {
+            return json_http_resp(500, &json!({ "error": "chunk failed" }));
+        }
         return json_http_resp(
             200,
             &json!({
@@ -143,7 +147,9 @@ fn answer_group_stage_req(req: &HttpRequest, case: GroupDriverCase) -> HttpRespo
             409,
             &json!({ "code": "principal_policy_conflict", "error": "conflict" }),
         ),
-        GroupDriverCase::Unknown500 => json_http_resp(500, &json!({ "error": "server error" })),
+        GroupDriverCase::Unknown500 | GroupDriverCase::Chunk500 => {
+            json_http_resp(500, &json!({ "error": "server error" }))
+        }
     }
 }
 
@@ -262,7 +268,10 @@ fn exec_sql<S: StoragePort + ?Sized>(storage: &mut S, sql: &str) {
 
 fn run_group_driver_case(
     case: GroupDriverCase,
-) -> (JournalSubmitOutcome, Vec<(HttpMethod, String)>) {
+) -> (
+    Result<JournalSubmitOutcome, tearleads_engine::sync::SyncError>,
+    Vec<(HttpMethod, String)>,
+) {
     let host = NativeCallbackHost::open_memory().unwrap();
     let (author, spec, base_compound) = make_group_driver_spec(&host);
     let (user_targets, group_policies) = (StringMap::new(), StringMap::new());
@@ -338,19 +347,22 @@ fn run_group_driver_case(
             continue;
         }
         exec_sql(&mut storage, "RELEASE SAVEPOINT staged_group_test");
-        return (outcome.unwrap(), seen);
+        return (outcome, seen);
     }
 }
 
 #[test]
 fn group_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_outcome_unknown() {
     let (ok, seen) = run_group_driver_case(GroupDriverCase::Commit);
-    assert!(matches!(ok, JournalSubmitOutcome::Committed { .. }));
+    assert!(matches!(
+        ok.unwrap(),
+        JournalSubmitOutcome::Committed { .. }
+    ));
     assert!(!seen.iter().any(|(m, _)| *m == HttpMethod::Delete));
 
     let (refused, seen) = run_group_driver_case(GroupDriverCase::Refuse409);
     assert!(matches!(
-        refused,
+        refused.unwrap(),
         JournalSubmitOutcome::InitialRefusal { .. }
     ));
     assert_eq!(
@@ -362,7 +374,7 @@ fn group_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_outcom
 
     let (unknown, seen) = run_group_driver_case(GroupDriverCase::Unknown500);
     assert!(matches!(
-        unknown,
+        unknown.unwrap(),
         JournalSubmitOutcome::OutcomeUnknown { .. }
     ));
     assert_eq!(
@@ -371,5 +383,15 @@ fn group_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_outcom
             .count(),
         0,
         "OutcomeUnknown must leave stage alive for journal replay"
+    );
+
+    let (chunk_err, seen) = run_group_driver_case(GroupDriverCase::Chunk500);
+    assert!(chunk_err.is_err());
+    assert_eq!(
+        seen.iter()
+            .filter(|(m, _)| *m == HttpMethod::Delete)
+            .count(),
+        1,
+        "chunk 500 must still abandon stage-grp-1"
     );
 }

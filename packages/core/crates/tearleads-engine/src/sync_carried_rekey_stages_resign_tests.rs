@@ -351,3 +351,88 @@ fn staged_rotation_resigns_cascading_stale_recovers_incomplete_and_abandons_on_a
     assert!(err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_EXPIRED));
     assert!(*abandoned.lock().unwrap());
 }
+
+#[test]
+fn staged_rotation_abandons_stage_after_chunk_500_error() {
+    let dir = TempTestDir::new("ctr-stage-500");
+    let mut db = open_chacha_db(&dir, "client-500.db", 6);
+    let crypto = PureRustBulkCrypto;
+    let mut actor_rng = TestRng(83);
+    let mut rng = SplitMixRng(0x5e71_0500_feed_babe);
+    let alice = UserActor::new(&mut actor_rng, "org-1", "alice", "dev-a");
+    let root = make_root_plan(&mut actor_rng, "org-1", "ctr-root", &alice);
+    let caller_keys = alice.caller_keys();
+    let user_targets = StringMap::from([("alice".to_owned(), alice.target.clone())]);
+    let group_policies = StringMap::new();
+    let signer_keys = signer_keys_for(&[&alice]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
+    let empty_keks = StringMap::new();
+    let fix = build_mid_leaf_fixture(&mut rng, &root.writer_projection, &alice, &ctx);
+    let initial_served = BTreeMap::from([
+        ("ctr-mid".to_owned(), fix.mid_proj.clone()),
+        ("ctr-leaf".to_owned(), fix.leaf_proj.clone()),
+    ]);
+    let expected_ids = vec!["ctr-mid".to_owned(), "ctr-leaf".to_owned()];
+    let mut query_http = DynamicMockHttp::new({
+        let (mid_p, leaf_p) = (fix.mid_proj, fix.leaf_proj);
+        move |_| encode_container_query_response(&[&mid_p, &leaf_p])
+    });
+    let (clock, mut held) = (FixedClock(8_000), HeldProjectionCitations::default());
+    let chunk_plans = plan_carried_descendant_rekeys(
+        &mut db,
+        &mut authed_mock_client(&mut query_http, &clock),
+        &crypto,
+        &mut rng,
+        &mut held,
+        &fix.primary_plan,
+        &expected_ids,
+        &ctx,
+        &empty_keks,
+    )
+    .unwrap();
+    let chunk_abandoned = Arc::new(Mutex::new(false));
+    let mut chunk_500_http = DynamicMockHttp::new({
+        let chunk_abandoned = Arc::clone(&chunk_abandoned);
+        move |req| {
+            if req.method == HttpMethod::Post
+                && req.url.ends_with("/containers/carried-rekey-stages")
+            {
+                return json_resp(201, &stage_status_json("stage-500", false));
+            }
+            if req.method == HttpMethod::Put {
+                return status_resp(500, &json!({ "error": "transient chunk 500" }));
+            }
+            if req.method == HttpMethod::Delete && req.url.ends_with("/stage-500") {
+                *chunk_abandoned.lock().unwrap() = true;
+                return json_resp(204, &Value::Null);
+            }
+            panic!("unexpected request: {:?} {}", req.method, req.url);
+        }
+    });
+    let chunk_err = submit_staged_rotation_carrying_descendants(
+        &mut db,
+        &mut authed_mock_client(&mut chunk_500_http, &clock),
+        &crypto,
+        &mut rng,
+        &mut held,
+        "/containers/ctr-root/rekey",
+        &fix.primary_plan,
+        &expected_ids,
+        initial_served,
+        chunk_plans,
+        &ctx,
+        &empty_keks,
+    )
+    .unwrap_err();
+    assert!(chunk_err.is_http_status(500));
+    assert!(
+        *chunk_abandoned.lock().unwrap(),
+        "chunk 500 must abandon stage-500"
+    );
+}

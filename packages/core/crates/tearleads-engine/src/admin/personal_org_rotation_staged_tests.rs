@@ -83,6 +83,7 @@ enum CommitBehavior {
     Commit,
     Refuse409,
     Unknown500,
+    Chunk500,
 }
 
 #[derive(Default)]
@@ -122,6 +123,9 @@ fn make_personal_stage_http(
         if req.method == HttpMethod::Put && req.url.ends_with("/stage-pers-1/chunks") {
             let len = body["entries"].as_array().unwrap().len();
             trace.lock().unwrap().chunk_sizes.push(len);
+            if matches!(behavior, CommitBehavior::Chunk500) {
+                return status_resp(500, &json!({ "error": "chunk failed" }));
+            }
             return json_resp(
                 200,
                 &json!({
@@ -184,7 +188,9 @@ fn make_personal_stage_http(
                 409,
                 &json!({ "code": "principal_policy_conflict", "error": "conflict" }),
             ),
-            CommitBehavior::Unknown500 => status_resp(500, &json!({ "error": "server error" })),
+            CommitBehavior::Unknown500 | CommitBehavior::Chunk500 => {
+                status_resp(500, &json!({ "error": "server error" }))
+            }
         }
     })
 }
@@ -326,5 +332,13 @@ fn personal_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_out
         trace.deleted_stages,
         Vec::<String>::new(),
         "OutcomeUnknown must leave stage-pers-1 alive for journal replay"
+    );
+
+    let (chunk_err, trace) = run_personal_driver_case(CommitBehavior::Chunk500);
+    assert!(chunk_err.is_err());
+    assert_eq!(
+        trace.deleted_stages,
+        vec!["stage-pers-1"],
+        "chunk 500 failure must still abandon stage-pers-1"
     );
 }

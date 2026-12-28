@@ -4,21 +4,41 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
+use super::MAX_WORKFLOW_HTTP_STEPS;
 use super::error::HttpStatusError;
+use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use super::mutations::carried_rekey_stages::{
-    CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
+    CarriedRekeyStageConflict, CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
     build_create_carried_rekey_stage_body, chunk_staged_carried_rekeys,
-    parse_carried_rekey_stage_status,
+    parse_carried_rekey_stage_conflict, parse_carried_rekey_stage_status,
 };
-use super::mutations::{CODE_CARRIED_REKEY_STAGE_STALE, ContainerRotationPlan};
+use super::mutations::wire_types::ContainerMutationPlanHead;
+use super::mutations::{
+    CODE_CARRIED_REKEY_STAGE_STALE, ContainerRotationPlan, MAX_ROTATION_CONTAINER_REKEYS,
+    MAX_STAGED_CARRIED_REKEYS_CHUNK,
+};
+use super::projections_citations::MAX_WRITER_PROJECTION_BATCH_ITEMS;
 use super::step_http::{
     StepPorts, StepRuntimeDeps, decode_step_json_response, require_incoming_response,
 };
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::{RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
-use super::step_repair_people::OnFailure;
+use super::step_repair_carried::commit_rotation_ack;
+use super::step_repair_people::{NeededBy, OnFailure};
 use super::step_repair_targets::{RepairStepError, classify_rekey_error};
 use super::{SyncError, validate_path_segment};
+
+/// Conservative HTTP request estimate to query, upload (if staged), and submit
+/// `descendant_count` carried descendant rekeys.
+pub(super) const fn estimated_carried_rekey_steps(descendant_count: usize) -> usize {
+    let query_pages = descendant_count.div_ceil(MAX_WRITER_PROJECTION_BATCH_ITEMS);
+    let stage_steps = if descendant_count > MAX_ROTATION_CONTAINER_REKEYS {
+        1_usize.saturating_add(descendant_count.div_ceil(MAX_STAGED_CARRIED_REKEYS_CHUNK))
+    } else {
+        0
+    };
+    query_pages.saturating_add(stage_steps).saturating_add(1)
+}
 
 /// Continuation executed once a best-effort `DELETE` stage abandonment settles.
 pub(super) enum AfterStageAbandon {
@@ -178,6 +198,63 @@ impl RepairDocumentAncestorsStep {
         }
     }
 
+    pub(super) fn has_budget_for_staged_retry(
+        &self,
+        needed_by: &NeededBy,
+        carried_count: usize,
+    ) -> bool {
+        // abandon + fetch level + initial 409 rekey + carried work + refresh target
+        let retry_steps = estimated_carried_rekey_steps(carried_count).saturating_add(4);
+        if self.keys_can_wait && matches!(needed_by, NeededBy::People(_)) {
+            return retry_steps <= self.spent.left_for_recites();
+        }
+        self.spent.requests_sent().saturating_add(retry_steps) <= MAX_WORKFLOW_HTTP_STEPS
+    }
+
+    pub(super) fn retry_or_fail_staged_conflict<P: StepPorts>(
+        &mut self,
+        deps: &StepRuntimeDeps<'_, P>,
+        ctx: RekeyContext,
+        stage_id: &str,
+        carried_count: usize,
+        on_failure: OnFailure,
+        fallback_error: RepairStepError,
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
+        let mut level = ctx.level;
+        if level.stage_stale_retries < MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS
+            && self.has_budget_for_staged_retry(&level.needed_by, carried_count)
+        {
+            level.stage_stale_retries = level.stage_stale_retries.saturating_add(1);
+            let next_phase = RepairPhase::FetchStaleLevelContainer {
+                sub: Box::new(FetchVerifiedProjectionStep::container(level.id.clone())),
+                target: ctx.target,
+                level,
+            };
+            return self.abandon_stage_then(
+                deps,
+                stage_id,
+                on_failure,
+                AfterStageAbandon::Resume(Box::new(next_phase)),
+            );
+        }
+        self.abandon_stage_then(
+            deps,
+            stage_id,
+            on_failure,
+            AfterStageAbandon::Fail(Box::new(fallback_error)),
+        )
+    }
+
+    pub(super) fn is_retryable_stage_promote_conflict(err: &SyncError) -> bool {
+        matches!(
+            parse_carried_rekey_stage_conflict(err),
+            Ok(Some(
+                CarriedRekeyStageConflict::Stale { .. }
+                    | CarriedRekeyStageConflict::Incomplete { .. }
+            ))
+        )
+    }
+
     pub(super) fn abandon_stage_then<P: StepPorts>(
         &mut self,
         deps: &StepRuntimeDeps<'_, P>,
@@ -284,32 +361,20 @@ impl RepairDocumentAncestorsStep {
             }
         };
         if !status.stale_container_ids.is_empty() {
-            let mut level = upload.ctx.level;
-            if level.stage_stale_retries < MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
-                level.stage_stale_retries = level.stage_stale_retries.saturating_add(1);
-                let next_phase = RepairPhase::FetchStaleLevelContainer {
-                    sub: Box::new(FetchVerifiedProjectionStep::container(level.id.clone())),
-                    target: upload.ctx.target,
-                    level,
-                };
-                return self.abandon_stage_then(
-                    deps,
-                    &upload.stage_id,
-                    on_failure,
-                    AfterStageAbandon::Resume(Box::new(next_phase)),
-                );
-            }
+            let carried_count = upload.carried_plans.len();
             let err = classify_rekey_error(
                 deps.exec,
                 &upload.ctx.target.projection,
-                &level.id,
+                &upload.ctx.level.id,
                 stale_stage_conflict_error(),
             );
-            return self.abandon_stage_then(
+            return self.retry_or_fail_staged_conflict(
                 deps,
+                *upload.ctx,
                 &upload.stage_id,
+                carried_count,
                 on_failure,
-                AfterStageAbandon::Fail(Box::new(err)),
+                err,
             );
         }
         if let Some(chunk) = upload.chunks.get(upload.next_chunk) {
@@ -350,5 +415,81 @@ impl RepairDocumentAncestorsStep {
             stage_id: Some(upload.stage_id),
         };
         Ok(Some(promote_req))
+    }
+
+    pub(super) fn handle_carried_rekey_post<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        ctx: Box<RekeyContext>,
+        carried_plans: &[ContainerRotationPlan],
+        stage_id: Option<String>,
+        raw: Result<HttpResponse, PortError>,
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
+        match decode_step_json_response(raw) {
+            Ok(resp) => {
+                let carried_heads: Vec<ContainerMutationPlanHead> =
+                    carried_plans.iter().map(|p| p.head.clone()).collect();
+                let ack = parse_and_verify_container_rotation_ack(
+                    &ctx.primary_plan.head,
+                    &carried_heads,
+                    &resp,
+                )?;
+                commit_rotation_ack(deps, &ctx.primary_plan, carried_plans, &ack)?;
+                self.record_repaired_ack(&ack);
+                self.phase = RepairPhase::RefreshTarget {
+                    sub: Box::new(FetchVerifiedProjectionStep::container(
+                        ctx.target.container_id.clone(),
+                    )),
+                    target: ctx.target,
+                };
+                Ok(None)
+            }
+            Err(err) => {
+                if let Some(ref sid) = stage_id
+                    && Self::is_retryable_stage_promote_conflict(&err)
+                {
+                    let on_failure = ctx.level.needed_by.on_failure(OnFailure::KeepKeys);
+                    let fallback =
+                        classify_rekey_error(deps.exec, &ctx.target.projection, &ctx.level.id, err);
+                    return self.retry_or_fail_staged_conflict(
+                        deps,
+                        *ctx,
+                        sid,
+                        carried_plans.len(),
+                        on_failure,
+                        fallback,
+                    );
+                }
+                let on_failure = ctx.level.needed_by.on_failure(OnFailure::ReadAgain);
+                match self.handle_rekey_refusal(deps, ctx, err) {
+                    Ok(()) => {
+                        if let Some(stage_id) = stage_id {
+                            let next = std::mem::replace(&mut self.phase, RepairPhase::NextTarget);
+                            let next_on_failure = next.on_failure();
+                            self.abandon_stage_then(
+                                deps,
+                                &stage_id,
+                                next_on_failure,
+                                AfterStageAbandon::Resume(Box::new(next)),
+                            )
+                        } else {
+                            Ok(None)
+                        }
+                    }
+                    Err(repair_err) => {
+                        if let Some(stage_id) = stage_id {
+                            self.abandon_stage_then(
+                                deps,
+                                &stage_id,
+                                on_failure,
+                                AfterStageAbandon::Fail(Box::new(repair_err)),
+                            )
+                        } else {
+                            Err(repair_err)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
