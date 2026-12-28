@@ -8,10 +8,14 @@ use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
-use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::document_runtime::{
     IntentLinkOperation, list_intent_link_targets, rekey_intent_link_targets,
     replace_intent_link_targets,
+};
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE,
+    REFUTED_FOLDER_ROLE_REFUSAL_CODE, replace_document_container_links, set_document_sync_failure,
 };
 use tearleads_client::repos::intent_ops::{delete_local_intent_by_lane_subject, get_local_intent};
 use tearleads_client::repos::intents::{
@@ -20,15 +24,17 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::typed_places::choose_shown_folders;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
 
+use crate::auth::derive_stable_document_id;
 use crate::sync::document_write::random_uuid_v4;
 
 use super::EditingError;
 use super::document_relink::RelinkDocumentResult;
 use super::document_relink_intent::{
-    ParkedPlacementState, classify_parked_placement_state, fallback_primary_container,
-    is_replayable_placement_intent, load_placed_document, write_relink_projections,
+    DocumentPlacementIntentWrite, ParkedPlacementState, classify_parked_placement_state,
+    fallback_primary_container, is_replayable_placement_intent, load_placed_document,
+    write_document_placement_intent, write_relink_projections,
 };
 
 /// Whether the user has cancelled this move, so that only a read is left to do.
@@ -144,6 +150,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: R
         intent_enqueued: false,
     };
     let Some(server_doc_id) = result.document_id.clone() else {
+        cancel_unsynced_placement_intent(storage, &mut result, now_iso)?;
         return Ok(result);
     };
 
@@ -231,4 +238,144 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: R
         Ok(()) => Ok(result),
         Err(repo_err) => Err(inner_err.unwrap_or_else(|| EditingError::from(repo_err))),
     }
+}
+
+fn cancel_unsynced_placement_intent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    result: &mut RelinkDocumentResult,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let planned_doc_id = derive_stable_document_id(&result.local_id);
+    let removed = run_in_savepoint(storage, "cancel_unsynced_placement", |tx| {
+        let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, &planned_doc_id)?
+        else {
+            return Ok(false);
+        };
+        if prev.local_id.as_deref() != Some(result.local_id.as_str()) {
+            return Ok(false);
+        }
+        let _ = delete_local_intent_by_lane_subject(
+            tx,
+            LocalIntentLane::DocumentPlacement,
+            &planned_doc_id,
+        )?;
+        replace_document_container_links(tx, &result.local_id, &[], now_iso)?;
+        Ok(true)
+    })?;
+    if removed {
+        result.changed = true;
+        result.linked_container_ids = if result.primary_container_id.is_empty() {
+            Vec::new()
+        } else {
+            vec![result.primary_container_id.clone()]
+        };
+    }
+    Ok(())
+}
+
+pub(crate) struct UnsyncedRelinkFinish<'a> {
+    pub(crate) doc_row: &'a DocumentRecord,
+    pub(crate) moved: bool,
+    pub(crate) primary_container_id: &'a str,
+    pub(crate) next_links: &'a StringSet,
+    pub(crate) target_records: &'a StringMap<ContainerRecord>,
+    pub(crate) next_intent_id: &'a str,
+    pub(crate) now_iso: &'a str,
+}
+
+pub(crate) fn finish_unsynced_document_relink<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    spec: &UnsyncedRelinkFinish<'_>,
+) -> Result<bool, RepoError> {
+    clear_foreign_create_failure_on_move(tx, spec.doc_row, spec.moved, spec.now_iso)?;
+    reconcile_unsynced_placement_intent(tx, spec)
+}
+
+fn clear_foreign_create_failure_on_move<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    doc_row: &DocumentRecord,
+    moved: bool,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    if moved
+        && matches!(
+            doc_row.sync_failure,
+            DocumentSyncFailure::Failed { code: Some(ref c), .. }
+                if c == FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE || c == REFUTED_FOLDER_ROLE_REFUSAL_CODE
+        )
+    {
+        let _ = set_document_sync_failure(
+            tx,
+            &doc_row.app_kind,
+            &doc_row.local_id,
+            &DocumentSyncFailure::None,
+            now_iso,
+        )?;
+    }
+    Ok(())
+}
+
+/// Reconciles or deletes any pre-promotion `document.placement` intent queued
+/// under `derive_stable_document_id(local_id)` (e.g., from device-first
+/// Continuity seeding) when an unsynced document is moved or unlinked before
+/// its first upload.
+fn reconcile_unsynced_placement_intent<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    spec: &UnsyncedRelinkFinish<'_>,
+) -> Result<bool, RepoError> {
+    let local_id = spec.doc_row.local_id.as_str();
+    let planned_doc_id = derive_stable_document_id(local_id);
+    let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, &planned_doc_id)?
+    else {
+        return Ok(false);
+    };
+    if prev.local_id.as_deref() != Some(local_id) {
+        return Ok(false);
+    }
+    let mut extra_targets: Vec<(IntentLinkOperation, String)> = spec
+        .next_links
+        .iter()
+        .filter(|cid| cid.as_str() != spec.primary_container_id)
+        .map(|cid| (IntentLinkOperation::Link, cid.clone()))
+        .collect();
+    tearleads_core::canonical::sort_stable_by(&mut extra_targets, |a, b| {
+        compare_canonical_strings(&a.1, &b.1)
+    });
+    let Some((_, first_target)) = extra_targets.first() else {
+        let _ = delete_local_intent_by_lane_subject(
+            tx,
+            LocalIntentLane::DocumentPlacement,
+            &planned_doc_id,
+        )?;
+        return Ok(false);
+    };
+    let mut blocked_by_local_target = false;
+    for (_, cid) in &extra_targets {
+        let is_local = match spec.target_records.get(cid) {
+            Some(ctr) => ctr.server_created_at.is_none(),
+            None => get_container(tx, cid)?.is_some_and(|c| c.server_created_at.is_none()),
+        };
+        if is_local {
+            blocked_by_local_target = true;
+            break;
+        }
+    }
+    write_document_placement_intent(
+        tx,
+        DocumentPlacementIntentWrite {
+            intent_id: spec.next_intent_id,
+            old_intent_id: &prev.id,
+            intent_type: "document.link",
+            server_doc_id: &planned_doc_id,
+            local_id,
+            target_container_id: first_target,
+            source_container_id: None,
+            replace_linked_containers: false,
+            blocked_by_local_target,
+            created_at: prev.created_at,
+            now_iso: spec.now_iso,
+            targets: &extra_targets,
+        },
+    )?;
+    Ok(true)
 }

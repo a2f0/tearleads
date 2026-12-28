@@ -36,13 +36,18 @@ pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
     organization_id: &str,
     additions: &[SeedNoteAddition],
     signing_private_key: &[u8],
+    runtime_peer_seed: Option<&str>,
     sync_mode: LocalSeedSyncMode,
     timestamp_iso: &str,
 ) -> Result<usize, SeedError> {
     let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
         return Ok(0);
     };
-    let doc = create_document(format!("local-note-addition:{local_id}").as_bytes())?;
+    let peer_seed = match runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
+        Some(rt) => format!("local-note-addition:{rt}:{local_id}"),
+        None => format!("local-note-addition:{local_id}"),
+    };
+    let doc = create_document(peer_seed.as_bytes())?;
     import_snapshot(&doc, &decode_base64(&cp.snapshot)?)?;
     let before_vv = encode_version_vector(&doc);
     let mut applied = 0_usize;
@@ -62,6 +67,7 @@ pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
             &before_vv,
             &cp.revision,
             signing_private_key,
+            runtime_peer_seed,
             sync_mode,
             timestamp_iso,
         )?;
@@ -83,13 +89,18 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
     signing_private_key: &[u8],
     writer_user_id: &str,
+    runtime_peer_seed: Option<&str>,
     sync_mode: LocalSeedSyncMode,
     timestamp_iso: &str,
 ) -> Result<usize, SeedError> {
     let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
         return Ok(0);
     };
-    let doc = create_document(format!("local-file-addition:{local_id}").as_bytes())?;
+    let peer_seed = match runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
+        Some(rt) => format!("local-file-addition:{rt}:{local_id}"),
+        None => format!("local-file-addition:{local_id}"),
+    };
+    let doc = create_document(peer_seed.as_bytes())?;
     import_snapshot(&doc, &decode_base64(&cp.snapshot)?)?;
     let before_vv = encode_version_vector(&doc);
     let mut resolved = Vec::with_capacity(additions.len());
@@ -136,6 +147,7 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
             &before_vv,
             &cp.revision,
             signing_private_key,
+            runtime_peer_seed,
             sync_mode,
             timestamp_iso,
         )?;
@@ -153,6 +165,7 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
     before_vv: &str,
     prev_revision: &str,
     signing_private_key: &[u8],
+    runtime_peer_seed: Option<&str>,
     sync_mode: LocalSeedSyncMode,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
@@ -166,11 +179,15 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
             None
         } else {
             let meta = get_import_blob_metadata(&delta)?;
+            let salt = match runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
+                Some(rt) => format!("{timestamp_iso}:{rt}"),
+                None => timestamp_iso.to_owned(),
+            };
             let mut rng = SeedDeterministicRng::new(
                 signing_private_key,
                 "seed-doc-addition",
                 local_id,
-                timestamp_iso,
+                &salt,
             );
             let update_id = random_uuid_v4(&mut rng)?;
             Some(DocumentHistoryUpdate {

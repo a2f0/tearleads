@@ -223,6 +223,10 @@ impl SeedSyncServer {
             .flatten()
             .filter_map(|u| u["id"].as_str().map(str::to_owned))
             .collect();
+        for uid in &committed {
+            self.accepted_sync_updates
+                .push((doc_id.to_owned(), uid.clone()));
+        }
         mock_doc_sync_response(doc_id, "0/2", "tracked", &committed)
     }
 

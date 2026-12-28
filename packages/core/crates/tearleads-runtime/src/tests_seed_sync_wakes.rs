@@ -1,12 +1,10 @@
-//! Targeted wakeup and ordering guard tests for outbound attachments
-//! (`finish_completed_document_sync`, manual `syncRequestCrawl { resetBackoff: true }`)
-//! and `is_placement_intent_blocked` on unpromoted local documents.
+//! Targeted wakeup tests for outbound attachments
+//! (`finish_completed_document_sync` and manual `syncRequestCrawl { resetBackoff: true }`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
-use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::host_bridge::HostStoragePort;
 use crate::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, setup_authed_engine};
@@ -14,12 +12,10 @@ use crate::tests_live_sync_attach::seed_doc_with_pending_attachment;
 use crate::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
-use crate::tests_mutations::{ROOT_ID, upsert_root};
-use crate::tests_seed_local::install_blob_key;
 
 use super::mock_server::SeedSyncServer;
 use super::mock_server::docs::mock_doc_sync_response;
-use super::{pump_until_idle, sha256_hex};
+use super::pump_until_idle;
 
 fn clear_queued_updates(host: &crate::test_host::NativeCallbackHost, local_id: &str) {
     let mut storage = HostStoragePort::new(host);
@@ -175,123 +171,4 @@ fn manual_sync_now_wakes_durable_pending_attachments() {
         })
         .unwrap();
     assert_eq!(remaining.rows.len(), 0);
-}
-
-fn linked_note_seed_assets() -> Value {
-    let seed_json = json!({
-        "schemaVersion": 10,
-        "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-        "notes": [{ "id": "shared-note", "text": "Promote before link" }],
-        "folders": [{ "name": "Target", "linkedDocuments": ["shared-note"], "notes": [], "files": [] }]
-    })
-    .to_string();
-    let expectations = r#"{"schemaVersion":10}"#.to_owned();
-    let manifest = json!({
-        "files": [
-            { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": sha256_hex(seed_json.as_bytes()) },
-            { "path": "tearleads/expectations.json", "bytes": expectations.len(), "sha256": sha256_hex(expectations.as_bytes()) }
-        ]
-    })
-    .to_string();
-    json!({
-        "manifest.json": encode_canonical_base64(manifest.as_bytes()),
-        "tearleads/seed.json": encode_canonical_base64(seed_json.as_bytes()),
-        "tearleads/expectations.json": encode_canonical_base64(expectations.as_bytes()),
-    })
-}
-
-#[test]
-fn placement_intent_waits_for_local_document_promotion_even_when_target_folder_is_synced() {
-    use tearleads_engine::seed::deterministic::{derive_stable_document_id, seed_folder_id};
-
-    let (host, mut state, actor) = setup_authed_engine(true);
-    install_blob_key(&host, &mut state, true);
-    upsert_root(&host, &mut state);
-
-    let signing_sk = &actor.author.signer_secret_key;
-    let target_folder_id = seed_folder_id(signing_sk, ROOT_ID, "Target").unwrap();
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({
-            "id": target_folder_id, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "displayName": "Target", "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-        }),
-    );
-
-    let mut server = SeedSyncServer::new();
-    {
-        let mut rng = crate::host_bridge::HostRng::new(&host);
-        let root_fix = crate::tests_child_projection_fixtures::build_container_fixture(
-            &mut rng, ORG_ID, ROOT_ID, &actor,
-        );
-        let target_fix = crate::tests_child_projection_fixtures::build_container_fixture_impl(
-            &mut rng,
-            ORG_ID,
-            &target_folder_id,
-            Some((ROOT_ID, &root_fix)),
-            None,
-            &actor,
-            None,
-        );
-        server.register_container_from_batch(
-            &crate::tests_child_projection_fixtures::projection_batch(ORG_ID, &[&root_fix]),
-        );
-        server.register_container_from_batch(
-            &crate::tests_child_projection_fixtures::projection_batch(
-                ORG_ID,
-                &[&root_fix, &target_fix],
-            ),
-        );
-    }
-
-    let seeded = call_ok(
-        &host,
-        &mut state,
-        "seedLocalContinuity",
-        &json!({
-            "organizationId": ORG_ID, "rootId": ROOT_ID,
-            "writerUserId": crate::tests_live_sync::USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
-            "assets": linked_note_seed_assets(),
-        }),
-    );
-    let dataset_sha = seeded["datasetSha256"].as_str().unwrap();
-    let note_local = tearleads_engine::seed::deterministic::seed_local_id(
-        signing_sk,
-        ROOT_ID,
-        dataset_sha,
-        "note/0",
-    )
-    .unwrap();
-    let note_doc_id = derive_stable_document_id(&note_local);
-    {
-        let mut storage = HostStoragePort::new(&host);
-        let intent = tearleads_client::repos::intent_ops::get_local_intent(
-            &mut storage,
-            tearleads_client::repos::intents::LocalIntentLane::DocumentPlacement,
-            &note_doc_id,
-        )
-        .unwrap()
-        .expect("placement intent");
-        assert_eq!(
-            intent.sync_status,
-            tearleads_client::repos::intents::LocalIntentSyncStatus::Pending
-        );
-    }
-
-    pump_until_idle(&host, &mut state, &mut server);
-    let create_pos = server
-        .events_order
-        .iter()
-        .position(|e| e == &format!("create_doc:{note_doc_id}"))
-        .expect("note must be created");
-    let link_pos = server
-        .events_order
-        .iter()
-        .position(|e| e == &format!("link_doc:{note_doc_id}"))
-        .expect("note must be linked");
-    assert!(create_pos < link_pos, "{:?}", server.events_order);
 }

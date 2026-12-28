@@ -26,17 +26,18 @@ pub(super) fn build_queued_initial_seed_update(
     signing_private_key: &[u8],
     local_id: &str,
     timestamp_iso: &str,
+    runtime_peer_seed: Option<&str>,
     updates: &[u8],
 ) -> Result<Option<DocumentHistoryUpdate>, SeedError> {
     if updates.is_empty() {
         return Ok(None);
     }
-    let mut rng = SeedDeterministicRng::new(
-        signing_private_key,
-        "seed-doc-initial",
-        local_id,
-        timestamp_iso,
-    );
+    let salt = match runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
+        Some(rt) => format!("{timestamp_iso}:{rt}"),
+        None => timestamp_iso.to_owned(),
+    };
+    let mut rng =
+        SeedDeterministicRng::new(signing_private_key, "seed-doc-initial", local_id, &salt);
     let update_id = random_uuid_v4(&mut rng)?;
     let meta = get_import_blob_metadata(updates)?;
     Ok(Some(DocumentHistoryUpdate {

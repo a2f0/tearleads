@@ -239,6 +239,7 @@ fn verify_content_tolerates_absent_todo_assignee_across_non_roster_to_roster_seq
             signing_private_key: &[61_u8; 32],
             writer_user_id: "user-maya",
             timestamp_iso: "2026-04-01T00:00:00.000Z",
+            runtime_peer_seed: None,
             strict_validation: true,
         })
         .unwrap()

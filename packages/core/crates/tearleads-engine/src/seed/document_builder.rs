@@ -56,6 +56,10 @@ pub struct SeedDocumentBuildInput<'a> {
     pub writer_user_id: &'a str,
     /// Canonical ISO-8601 timestamp stamped on row attribution (`@createdAt`, `@updatedAt`).
     pub timestamp_iso: &'a str,
+    /// Optional per-device/per-run peer seed mixed into the Loro peer ID and
+    /// queued update UUID so concurrent devices seeding the same document never
+    /// emit conflicting operations under the same `(peer_id, counter)`.
+    pub runtime_peer_seed: Option<&'a str>,
     /// When `true` (default), fails if `project_document_state` reports any validation issues.
     pub strict_validation: bool,
 }
@@ -70,6 +74,7 @@ impl std::fmt::Debug for SeedDocumentBuildInput<'_> {
             .field("signing_private_key", &"<redacted>")
             .field("writer_user_id", &self.writer_user_id)
             .field("timestamp_iso", &self.timestamp_iso)
+            .field("runtime_peer_seed", &self.runtime_peer_seed)
             .field("strict_validation", &self.strict_validation)
             .finish()
     }
@@ -117,7 +122,10 @@ impl std::fmt::Debug for BuiltSeedDocument {
 pub fn build_seeded_loro_document(
     input: &SeedDocumentBuildInput<'_>,
 ) -> Result<BuiltSeedDocument, SeedError> {
-    let peer_seed = format!("seed:{}:{}", input.local_id, input.document.key);
+    let peer_seed = match input.runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
+        Some(rt) => format!("seed:{rt}:{}:{}", input.local_id, input.document.key),
+        None => format!("seed:{}:{}", input.local_id, input.document.key),
+    };
     let doc = create_document(peer_seed.as_bytes())?;
     initialize_document_kind(&doc, &input.document.kind)?;
 
@@ -253,7 +261,9 @@ pub enum LocalSeedDocumentOutcome {
 pub struct LocalSeedDocumentParams<'a> {
     /// Local document ID.
     pub local_id: &'a str,
-    /// Optional stable remote document ID (`None` for purely local offline demo seeds).
+    /// Optional stable remote document ID (`None` for device-first syncable
+    /// seeds that promote via `POST /documents`; `Some(...)` for `OfflineOnly`
+    /// seeds).
     pub document_id: Option<&'a str>,
     /// Container ID to place the document in.
     pub container_id: &'a str,
@@ -321,6 +331,7 @@ where
             build_input.signing_private_key,
             params.local_id,
             params.timestamp_iso,
+            build_input.runtime_peer_seed,
             &built.updates,
         )?
     } else {

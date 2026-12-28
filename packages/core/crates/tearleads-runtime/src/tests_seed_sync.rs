@@ -17,6 +17,8 @@ use tearleads_engine::seed::deterministic::{
 };
 use tearleads_engine::sync::hex_lower;
 
+#[path = "tests_seed_sync_cases.rs"]
+mod cases;
 #[path = "tests_seed_sync_server.rs"]
 pub(crate) mod mock_server;
 #[path = "tests_seed_sync_wakes.rs"]

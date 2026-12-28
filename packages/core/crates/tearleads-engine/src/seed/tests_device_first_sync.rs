@@ -18,6 +18,8 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 
 use crate::blobs::MemoryBlobStore;
+use crate::crdt::{decode_base64, import_update_slice};
+use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_container};
 
 use super::SeedError;
@@ -330,4 +332,107 @@ fn second_device_uuid_keyed_docs_are_skipped_without_duplicates() {
     assert!(get_container(&mut h.db, &garage_id).unwrap().is_some());
     let rosa_links = list_document_container_links(&mut h.db, &rosa_server_id).unwrap();
     assert!(rosa_links.contains(&garage_id));
+}
+
+fn additions_source() -> MemoryAssetSource {
+    let seed_json = json!({
+        "schemaVersion": 10,
+        "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        "contacts": [
+            {
+                "id": "rosa",
+                "fields": { "firstName": "Rosa", "lastName": "Diaz" },
+                "rows": [{ "recordType": "email", "label": "Home", "value": "rosa@example.test" }]
+            }
+        ],
+        "groups": [{ "name": "Editors", "members": ["rosa"] }],
+        "folders": [
+            {
+                "name": "Shared",
+                "grants": [{ "group": "Editors", "access": "write" }],
+                "notes": [{
+                    "text": "Plan\n- Pack bag",
+                    "additions": [{ "author": "rosa", "text": "\n- Bring charger" }]
+                }],
+                "files": [{
+                    "kind": "todo_list",
+                    "fields": { "listName": "Errands" },
+                    "attachments": [],
+                    "rows": [{ "text": "Buy milk", "priority": "high", "dueOffsetDays": "2", "order": "1" }],
+                    "additions": [{
+                        "author": "rosa",
+                        "rows": [{ "text": "Pick up mail", "priority": "low", "dueOffsetDays": "4", "order": "2" }]
+                    }]
+                }]
+            }
+        ]
+    })
+    .to_string();
+    build_v10_memory_source(seed_json, &[])
+}
+
+#[test]
+fn two_devices_with_different_clocks_and_peer_seeds_merge_without_reused_op_id() {
+    let (mut dev_a, key) = V9LocalHarness::new("seed-two-dev-a", "dev-a.db", 106, 64);
+    let (mut dev_b, _) = V9LocalHarness::new("seed-two-dev-b", "dev-b.db", 107, 64);
+    dev_a.clock = FixedClock(1_775_001_600_000); // 2026-04-01
+    dev_b.clock = FixedClock(1_775_088_000_000); // 2026-04-02
+
+    let mut src_a = additions_source();
+    let mut src_b = additions_source();
+    let mut in_a = v9_local_input(&key, "device-alpha");
+    in_a.apply_member_additions = true;
+    in_a.reference_date = Some("2026-04-01");
+    let mut in_b = v9_local_input(&key, "device-beta");
+    in_b.apply_member_additions = true;
+    in_b.reference_date = Some("2026-04-02");
+
+    let rep_a = dev_a.seed(&mut src_a, &in_a);
+    let rep_b = dev_b.seed(&mut src_b, &in_b);
+    assert_eq!(rep_a.note_additions_applied, 1);
+    assert_eq!(rep_a.file_additions_applied, 1);
+    assert_eq!(rep_b.note_additions_applied, 1);
+    assert_eq!(rep_b.file_additions_applied, 1);
+
+    for (doc_key, expected_updates) in [
+        ("contact/0", 1_usize),
+        ("folder/0/note/0", 2_usize),
+        ("folder/0/file/0", 2_usize),
+    ] {
+        let local_id = seed_local_id(&key, "root-1", &rep_a.dataset_sha256, doc_key).unwrap();
+        let q_a = list_queued_history_updates(&mut dev_a.db, "documents", &local_id).unwrap();
+        let q_b = list_queued_history_updates(&mut dev_b.db, "documents", &local_id).unwrap();
+        assert_eq!(q_a.len(), expected_updates, "dev_a {doc_key}");
+        assert_eq!(q_b.len(), expected_updates, "dev_b {doc_key}");
+        for row_a in &q_a {
+            assert!(
+                q_b.iter().all(|row_b| row_b.id != row_a.id),
+                "update_id collision for {doc_key}"
+            );
+        }
+
+        let recon_a = reconstruct_document_from_storage(&mut dev_a.db, "documents", &local_id, 1)
+            .unwrap()
+            .doc;
+        let recon_b = reconstruct_document_from_storage(&mut dev_b.db, "documents", &local_id, 2)
+            .unwrap()
+            .doc;
+        let peers_a: Vec<u64> = recon_a.oplog_vv().keys().copied().collect();
+        let peers_b: Vec<u64> = recon_b.oplog_vv().keys().copied().collect();
+        assert!(
+            peers_a.iter().all(|p| !peers_b.contains(p)),
+            "peer_id collision on {doc_key}: a={peers_a:?} b={peers_b:?}"
+        );
+
+        // Cross-importing each device's queued updates into the other device's LoroDoc
+        // must succeed with zero `ReusedOperationId` errors.
+        for row in &q_a {
+            import_update_slice(&recon_b, &decode_base64(&row.update_data).unwrap())
+                .unwrap_or_else(|e| panic!("import A->B failed for {doc_key}: {e}"));
+        }
+        for row in &q_b {
+            import_update_slice(&recon_a, &decode_base64(&row.update_data).unwrap())
+                .unwrap_or_else(|e| panic!("import B->A failed for {doc_key}: {e}"));
+        }
+    }
 }

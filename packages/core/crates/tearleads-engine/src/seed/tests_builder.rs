@@ -257,6 +257,7 @@ fn builds_and_projects_all_26_registered_document_kinds_with_zero_issues() {
             signing_private_key: &key,
             writer_user_id: "user-ada",
             timestamp_iso: "2026-04-01T00:00:00.000Z",
+            runtime_peer_seed: None,
             strict_validation: true,
         };
         if *kind == "note" {
@@ -307,6 +308,7 @@ fn strict_builder_rejects_projector_validation_errors() {
         signing_private_key: &[3_u8; 32],
         writer_user_id: "user-ada",
         timestamp_iso: "2026-04-01T00:00:00.000Z",
+        runtime_peer_seed: None,
         strict_validation: true,
     })
     .unwrap_err();

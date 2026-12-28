@@ -85,6 +85,7 @@ where
             signing_private_key: input.signing_private_key,
             writer_user_id: input.writer_user_id,
             timestamp_iso,
+            runtime_peer_seed: input.runtime_peer_seed,
             strict_validation: true,
         },
     )?;
@@ -220,6 +221,7 @@ where
                     input.organization_id,
                     &note.additions,
                     input.signing_private_key,
+                    input.runtime_peer_seed,
                     input.sync_mode,
                     timestamp_iso,
                 )?;
@@ -266,6 +268,7 @@ where
                     resolve_assignee,
                     input.signing_private_key,
                     input.writer_user_id,
+                    input.runtime_peer_seed,
                     input.sync_mode,
                     timestamp_iso,
                 )?;
@@ -343,6 +346,7 @@ where
             resolve_assignee,
             input.signing_private_key,
             input.writer_user_id,
+            input.runtime_peer_seed,
             input.sync_mode,
             timestamp_iso,
         )?;
