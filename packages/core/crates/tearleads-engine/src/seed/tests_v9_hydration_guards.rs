@@ -5,36 +5,35 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use tearleads_client::projectors::RawFieldValue;
-use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
-    upsert_document,
+    DocumentRecord, get_document, replace_document_container_links, upsert_document,
 };
-use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, list_queued_history_updates, save_history_checkpoint_cas,
-};
+use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_core::canonical::StringMap;
 
-use crate::blobs::MemoryBlobStore;
 use crate::crdt::document_shape::{
     initialize_document_kind, list_document_attachments, read_document_kind,
     read_raw_structured_fields, write_structured_fields,
 };
 use crate::crdt::{
-    create_document_with_peer_id, decode_base64, empty_version_vector, encode_base64,
-    encode_version_vector, export_full_history_snapshot,
+    create_document_with_peer_id, decode_base64, empty_version_vector, encode_version_vector,
 };
 use crate::editing::{
     CONTAINER_METADATA_APP_KIND, DocumentSessionManager, OpenDocumentSessionOptions,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
+use crate::test_support::TestRng;
 
-use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_system_container_id};
-use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
+use super::deterministic::{derive_stable_document_id, seed_folder_id};
+use super::runner::SeedContinuityLocalInput;
 use super::tests_v9::build_v9_showcase_source;
-use super::verify::{VerifySeedLocalInput, verify_seed_local};
+use super::tests_v9_helpers::{
+    V9LocalHarness, read_container_meta_string, save_v9_doc_checkpoint, v9_base_doc_record,
+    v9_folder_record, v9_local_input, v9_verify_input,
+};
+use super::verify::VerifySeedLocalInput;
 
 fn seed_input<'a>(
     key: &'a [u8; 32],
@@ -42,70 +41,29 @@ fn seed_input<'a>(
     peer_seed: &'a str,
 ) -> SeedContinuityLocalInput<'a> {
     SeedContinuityLocalInput {
-        organization_id: "org-1",
-        root_id: "root-1",
-        writer_user_id: "user-maya",
-        signing_private_key: key,
-        epoch1_user_encryption_secret_key: None,
-        reference_date: Some("2026-04-01"),
-        apply_member_additions: false,
         owner_self_contact_local_id: self_local,
-        owner_encapsulation_public_key_b64: None,
-        runtime_peer_seed: Some(peer_seed),
+        ..v9_local_input(key, peer_seed)
     }
 }
 
 fn verify_input<'a>(key: &'a [u8; 32], self_local: Option<&'a str>) -> VerifySeedLocalInput<'a> {
     VerifySeedLocalInput {
-        root_id: "root-1",
-        writer_user_id: "user-maya",
-        signing_private_key: key,
-        epoch1_user_encryption_secret_key: None,
-        verify_folders_reference_date: Some("2026-04-01"),
-        expect_member_additions: false,
         owner_self_contact_local_id: self_local,
-        owner_encapsulation_public_key_b64: None,
-    }
-}
-
-fn remote_folder_record(id: &str, parent_id: &str) -> ContainerRecord {
-    ContainerRecord {
-        id: id.to_owned(),
-        organization_id: "org-1".to_owned(),
-        parent_id: Some(parent_id.to_owned()),
-        system_slot: None,
-        metadata_document_id: Some(format!("meta-{id}")),
-        effective_access_level: "admin".to_owned(),
-        display_name: None,
-        icon: None,
-        root_lane_member: false,
-        local_created_at: "2026-03-01T00:00:00.000Z".to_owned(),
-        local_updated_at: "2026-03-01T00:00:00.000Z".to_owned(),
-        server_created_at: Some("2026-03-01T00:00:00.000Z".to_owned()),
-        server_updated_at: Some("2026-03-01T00:00:00.000Z".to_owned()),
+        ..v9_verify_input(key)
     }
 }
 
 fn remote_doc_record(app_kind: &str, local_id: &str, doc_id: &str, vv: String) -> DocumentRecord {
-    DocumentRecord {
-        app_kind: app_kind.to_owned(),
-        local_id: local_id.to_owned(),
-        document_id: Some(doc_id.to_owned()),
-        access_epoch: 1,
-        access_state_hash: Some("manifest-hash-1".to_owned()),
-        effective_access_level: "admin".to_owned(),
-        last_commit_lsn: None,
-        pending_base_version: None,
-        pull_continuation: None,
-        peer_salt: Some("salt".to_owned()),
-        committed_version: None,
-        recovery_generation: 0,
-        recovery_document_id: None,
-        snapshot_end_version: vv,
-        restored_from_backup: false,
-        sync_failure: DocumentSyncFailure::None,
-        updated_at: "2026-03-01T00:00:00.000Z".to_owned(),
-    }
+    let mut rec = v9_base_doc_record(
+        app_kind,
+        local_id,
+        Some(doc_id.to_owned()),
+        vv,
+        "2026-03-01T00:00:00.000Z",
+    );
+    rec.access_state_hash = Some("manifest-hash-1".to_owned());
+    rec.peer_salt = Some("salt".to_owned());
+    rec
 }
 
 fn seed_downloaded_folder_meta(
@@ -117,42 +75,29 @@ fn seed_downloaded_folder_meta(
     doc.get_map("container").insert("name", name).unwrap();
     doc.commit();
     let vv = encode_version_vector(&doc);
-    let snap = encode_base64(&export_full_history_snapshot(&doc).unwrap());
     upsert_document(
         db,
         &remote_doc_record(
             CONTAINER_METADATA_APP_KIND,
             folder_id,
             &format!("meta-{folder_id}"),
-            vv.clone(),
+            vv,
         ),
     )
     .unwrap();
-    let _ = save_history_checkpoint_cas(
+    save_v9_doc_checkpoint(
         db,
-        &DocumentHistoryCheckpoint {
-            app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-            local_id: folder_id.to_owned(),
-            snapshot: snap,
-            end_version_vector: vv,
-            revision: "remote-meta-v1".to_owned(),
-            updated_at: "2026-03-02T00:00:00.000Z".to_owned(),
-        },
-        None,
-    )
-    .unwrap();
+        CONTAINER_METADATA_APP_KIND,
+        folder_id,
+        &doc,
+        "remote-meta-v1",
+        "2026-03-02T00:00:00.000Z",
+    );
 }
 
 #[test]
 fn local_seed_merges_and_verifies_uuid_keyed_owner_self_contact() {
-    let dir = TempTestDir::new("seed-v9-uuid-owner-merge");
-    let mut db = open_chacha_db(&dir, "uuid-owner.db", 91);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
-    let key = [51_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
-    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
-    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let (mut h, key) = V9LocalHarness::new("seed-v9-uuid-owner-merge", "uuid-owner.db", 91, 51);
 
     let self_local = "self_contact_v1_seconddevice01";
     let owner_doc_id = derive_stable_document_id(self_local);
@@ -165,32 +110,26 @@ fn local_seed_merges_and_verifies_uuid_keyed_owner_self_contact() {
     write_structured_fields(&doc, &initial).unwrap();
     doc.commit();
     let vv = encode_version_vector(&doc);
-    let snap = encode_base64(&export_full_history_snapshot(&doc).unwrap());
     upsert_document(
-        &mut db,
-        &remote_doc_record("documents", &owner_doc_id, &owner_doc_id, vv.clone()),
+        &mut h.db,
+        &remote_doc_record("documents", &owner_doc_id, &owner_doc_id, vv),
     )
     .unwrap();
-    let _ = save_history_checkpoint_cas(
-        &mut db,
-        &DocumentHistoryCheckpoint {
-            app_kind: "documents".to_owned(),
-            local_id: owner_doc_id.clone(),
-            snapshot: snap,
-            end_version_vector: vv,
-            revision: "remote-v1".to_owned(),
-            updated_at: "2026-03-01T00:00:00.000Z".to_owned(),
-        },
-        None,
-    )
-    .unwrap();
+    save_v9_doc_checkpoint(
+        &mut h.db,
+        "documents",
+        &owner_doc_id,
+        &doc,
+        "remote-v1",
+        "2026-03-01T00:00:00.000Z",
+    );
     let _ = materialize_document_projections(
-        &mut db,
+        &mut h.db,
         &doc,
         &DocumentMaterializationInput {
             local_id: &owner_doc_id,
             document_id: Some(&owner_doc_id),
-            container_id: Some(&contacts_id),
+            container_id: Some(&h.contacts_id),
             organization_id: Some("org-1"),
             icon: None,
             updated_at: "2026-03-01T00:00:00.000Z",
@@ -198,76 +137,69 @@ fn local_seed_merges_and_verifies_uuid_keyed_owner_self_contact() {
     )
     .unwrap();
     replace_document_container_links(
-        &mut db,
+        &mut h.db,
         &owner_doc_id,
-        &[contacts_id.as_str()],
+        &[h.contacts_id.as_str()],
         "2026-03-01T00:00:00.000Z",
     )
     .unwrap();
 
     let mut source = build_v9_showcase_source();
     let input = seed_input(&key, Some(self_local), "device-2-uuid-owner");
-    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let _ = h.seed(&mut source, &input);
 
     // Must NOT create a duplicate row keyed by `self_contact_v1_*`.
     assert!(
-        get_document(&mut db, "documents", self_local)
+        get_document(&mut h.db, "documents", self_local)
             .unwrap()
             .is_none()
     );
-    let recon = reconstruct_document_from_storage(&mut db, "documents", &owner_doc_id, 1).unwrap();
+    let recon =
+        reconstruct_document_from_storage(&mut h.db, "documents", &owner_doc_id, 1).unwrap();
     let fields = read_raw_structured_fields(&recon.doc);
     assert_eq!(
         fields.get("firstName"),
         Some(&RawFieldValue::String("Maya".to_owned()))
     );
     assert_eq!(list_document_attachments(&recon.doc).len(), 2);
-    let _ = verify_seed_local(
-        &mut db,
-        &mut blobs,
-        &mut source,
-        &verify_input(&key, Some(self_local)),
-    )
-    .unwrap();
+    let _ = h.verify(&mut source, &verify_input(&key, Some(self_local)));
 }
 
 #[test]
 fn local_seed_skips_undownloaded_remote_owner_self_contact() {
-    let dir = TempTestDir::new("seed-v9-undownloaded-owner");
-    let mut db = open_chacha_db(&dir, "undownloaded-owner.db", 92);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
-    let key = [52_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
-    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
-    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let (mut h, key) = V9LocalHarness::new(
+        "seed-v9-undownloaded-owner",
+        "undownloaded-owner.db",
+        92,
+        52,
+    );
 
     let self_local = "self_contact_v1_seconddevice02";
     let owner_doc_id = derive_stable_document_id(self_local);
     // Listed remote row with empty snapshot and no checkpoint/tail yet.
     upsert_document(
-        &mut db,
+        &mut h.db,
         &remote_doc_record("documents", &owner_doc_id, &owner_doc_id, String::new()),
     )
     .unwrap();
 
     let mut source = build_v9_showcase_source();
     let input = seed_input(&key, Some(self_local), "device-2-undownloaded");
-    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let _ = h.seed(&mut source, &input);
 
     assert!(
-        get_document(&mut db, "documents", self_local)
+        get_document(&mut h.db, "documents", self_local)
             .unwrap()
             .is_none()
     );
     assert_eq!(
-        list_queued_history_updates(&mut db, "documents", &owner_doc_id)
+        list_queued_history_updates(&mut h.db, "documents", &owner_doc_id)
             .unwrap()
             .len(),
         0
     );
     assert_eq!(
-        get_document(&mut db, "documents", &owner_doc_id)
+        get_document(&mut h.db, "documents", &owner_doc_id)
             .unwrap()
             .unwrap()
             .snapshot_end_version,
@@ -275,25 +207,13 @@ fn local_seed_skips_undownloaded_remote_owner_self_contact() {
     );
     // Immediate post-seed verification must tolerate the deliberately skipped
     // undownloaded remote self-contact instead of failing before hydration finishes.
-    let _ = verify_seed_local(
-        &mut db,
-        &mut blobs,
-        &mut source,
-        &verify_input(&key, Some(self_local)),
-    )
-    .unwrap();
+    let _ = h.verify(&mut source, &verify_input(&key, Some(self_local)));
 }
 
 #[test]
 fn local_seed_renames_uuid_keyed_organization_profile_in_place() {
-    let dir = TempTestDir::new("seed-v9-uuid-org-profile");
-    let mut db = open_chacha_db(&dir, "uuid-org-profile.db", 94);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
-    let key = [54_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
-    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
-    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let (mut h, key) =
+        V9LocalHarness::new("seed-v9-uuid-org-profile", "uuid-org-profile.db", 94, 54);
 
     let org_preferred = "org-profile:org-1";
     let org_doc_id = derive_stable_document_id(org_preferred);
@@ -304,36 +224,30 @@ fn local_seed_renames_uuid_keyed_organization_profile_in_place() {
     write_structured_fields(&doc, &initial).unwrap();
     doc.commit();
     let vv = encode_version_vector(&doc);
-    let snap = encode_base64(&export_full_history_snapshot(&doc).unwrap());
     upsert_document(
-        &mut db,
-        &remote_doc_record("documents", &org_doc_id, &org_doc_id, vv.clone()),
+        &mut h.db,
+        &remote_doc_record("documents", &org_doc_id, &org_doc_id, vv),
     )
     .unwrap();
-    let _ = save_history_checkpoint_cas(
-        &mut db,
-        &DocumentHistoryCheckpoint {
-            app_kind: "documents".to_owned(),
-            local_id: org_doc_id.clone(),
-            snapshot: snap,
-            end_version_vector: vv,
-            revision: "remote-org-v1".to_owned(),
-            updated_at: "2026-03-01T00:00:00.000Z".to_owned(),
-        },
-        None,
-    )
-    .unwrap();
+    save_v9_doc_checkpoint(
+        &mut h.db,
+        "documents",
+        &org_doc_id,
+        &doc,
+        "remote-org-v1",
+        "2026-03-01T00:00:00.000Z",
+    );
 
     let mut source = build_v9_showcase_source();
     let input = seed_input(&key, None, "device-2-uuid-org");
-    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let _ = h.seed(&mut source, &input);
 
     assert!(
-        get_document(&mut db, "documents", org_preferred)
+        get_document(&mut h.db, "documents", org_preferred)
             .unwrap()
             .is_none()
     );
-    let recon = reconstruct_document_from_storage(&mut db, "documents", &org_doc_id, 1).unwrap();
+    let recon = reconstruct_document_from_storage(&mut h.db, "documents", &org_doc_id, 1).unwrap();
     assert_eq!(
         read_raw_structured_fields(&recon.doc).get("name"),
         Some(&RawFieldValue::String("Reyes-Okafor Household".to_owned()))
@@ -342,14 +256,12 @@ fn local_seed_renames_uuid_keyed_organization_profile_in_place() {
 
 #[test]
 fn local_seed_merges_deferred_birth_you_contact_without_stranding_initial_edits() {
-    let dir = TempTestDir::new("seed-v9-deferred-birth-you");
-    let mut db = open_chacha_db(&dir, "deferred-birth-you.db", 95);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
-    let key = [55_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
-    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
-    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let (mut h, key) = V9LocalHarness::new(
+        "seed-v9-deferred-birth-you",
+        "deferred-birth-you.db",
+        95,
+        55,
+    );
 
     // Create unsynced `"You"` self-contact exactly as systemBootstrapRun /
     // contactStoreInitialization does before Contacts syncs (`defer_initial_update = true`).
@@ -359,7 +271,7 @@ fn local_seed_merges_deferred_birth_you_contact_without_stranding_initial_edits(
     let mut opts =
         OpenDocumentSessionOptions::new(self_local.to_owned(), 95, "2026-04-01T00:00:00.000Z");
     opts.document_kind = "contact".to_owned();
-    opts.container_id = Some(contacts_id.clone());
+    opts.container_id = Some(h.contacts_id.clone());
     opts.organization_id = Some("org-1".to_owned());
     opts.create_if_missing = true;
     opts.defer_initial_update = true;
@@ -367,9 +279,9 @@ fn local_seed_merges_deferred_birth_you_contact_without_stranding_initial_edits(
         .insert("firstName".to_owned(), "You".to_owned());
     opts.initial_fields
         .insert("isSelf".to_owned(), "1".to_owned());
-    let _ = mgr.open_session(&mut db, &mut rng, &opts).unwrap();
+    let _ = mgr.open_session(&mut h.db, &mut rng, &opts).unwrap();
     assert_eq!(
-        list_queued_history_updates(&mut db, "documents", self_local)
+        list_queued_history_updates(&mut h.db, "documents", self_local)
             .unwrap()
             .len(),
         0
@@ -377,12 +289,12 @@ fn local_seed_merges_deferred_birth_you_contact_without_stranding_initial_edits(
 
     let mut source = build_v9_showcase_source();
     let input = seed_input(&key, Some(self_local), "device-deferred-birth");
-    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let _ = h.seed(&mut source, &input);
 
     // Replay ONLY the queued updates onto an empty LoroDoc (as a remote peer
     // downloading from `POST /documents` does). Without exporting from the stored
     // `pending_base_version`, the held birth (`document_kind`, `isSelf`) is stranded.
-    let queued = list_queued_history_updates(&mut db, "documents", self_local).unwrap();
+    let queued = list_queued_history_updates(&mut h.db, "documents", self_local).unwrap();
     assert_ne!(queued.len(), 0);
     let replayed = loro::LoroDoc::new();
     for row in &queued {
@@ -407,22 +319,32 @@ fn local_seed_merges_deferred_birth_you_contact_without_stranding_initial_edits(
 
 #[test]
 fn local_seed_skips_icon_and_primary_doc_when_remote_folder_metadata_undownloaded() {
-    let dir = TempTestDir::new("seed-v9-undownloaded-folder-meta");
-    let mut db = open_chacha_db(&dir, "undownloaded-folder-meta.db", 93);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
-    let key = [53_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
-    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
-    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let (mut h, key) = V9LocalHarness::new(
+        "seed-v9-undownloaded-folder-meta",
+        "undownloaded-folder-meta.db",
+        93,
+        53,
+    );
 
     let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
     let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
-    upsert_container(&mut db, &remote_folder_record(&family_id, "root-1")).unwrap();
-    upsert_container(&mut db, &remote_folder_record(&mom_id, &family_id)).unwrap();
+    for (id, parent) in [(&family_id, "root-1"), (&mom_id, family_id.as_str())] {
+        upsert_container(
+            &mut h.db,
+            &v9_folder_record(
+                id,
+                parent,
+                None,
+                Some(format!("meta-{id}")),
+                "2026-03-01T00:00:00.000Z",
+                Some("2026-03-01T00:00:00.000Z"),
+            ),
+        )
+        .unwrap();
+    }
     // Mom has an empty-vv metadata placeholder row; Family has none at all.
     upsert_document(
-        &mut db,
+        &mut h.db,
         &remote_doc_record(
             CONTAINER_METADATA_APP_KIND,
             &mom_id,
@@ -434,22 +356,25 @@ fn local_seed_skips_icon_and_primary_doc_when_remote_folder_metadata_undownloade
 
     let mut source = build_v9_showcase_source();
     let input = seed_input(&key, None, "device-2-folder-meta");
-    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let _ = h.seed(&mut source, &input);
 
     // Neither folder may have queued metadata writes before remote metadata downloads.
     assert_eq!(
-        get_container(&mut db, &family_id).unwrap().unwrap().icon,
+        get_container(&mut h.db, &family_id).unwrap().unwrap().icon,
         None
     );
-    assert_eq!(get_container(&mut db, &mom_id).unwrap().unwrap().icon, None);
     assert_eq!(
-        list_queued_history_updates(&mut db, CONTAINER_METADATA_APP_KIND, &family_id)
+        get_container(&mut h.db, &mom_id).unwrap().unwrap().icon,
+        None
+    );
+    assert_eq!(
+        list_queued_history_updates(&mut h.db, CONTAINER_METADATA_APP_KIND, &family_id)
             .unwrap()
             .len(),
         0
     );
     assert_eq!(
-        list_queued_history_updates(&mut db, CONTAINER_METADATA_APP_KIND, &mom_id)
+        list_queued_history_updates(&mut h.db, CONTAINER_METADATA_APP_KIND, &mom_id)
             .unwrap()
             .len(),
         0
@@ -457,12 +382,12 @@ fn local_seed_skips_icon_and_primary_doc_when_remote_folder_metadata_undownloade
 
     // Once remote metadata finishes downloading (non-empty vv, unset icon/primaryDocumentId),
     // a subsequent reseed backfills both icon and primaryDocumentId cleanly.
-    seed_downloaded_folder_meta(&mut db, &family_id, "Family");
-    seed_downloaded_folder_meta(&mut db, &mom_id, "Mom");
-    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    seed_downloaded_folder_meta(&mut h.db, &family_id, "Family");
+    seed_downloaded_folder_meta(&mut h.db, &mom_id, "Mom");
+    let _ = h.seed(&mut source, &input);
 
     assert_eq!(
-        get_container(&mut db, &family_id)
+        get_container(&mut h.db, &family_id)
             .unwrap()
             .unwrap()
             .icon
@@ -470,19 +395,13 @@ fn local_seed_skips_icon_and_primary_doc_when_remote_folder_metadata_undownloade
         Some("theme:users")
     );
     assert_eq!(
-        get_container(&mut db, &mom_id)
+        get_container(&mut h.db, &mom_id)
             .unwrap()
             .unwrap()
             .icon
             .as_deref(),
         Some("theme:user")
     );
-    let mom_recon =
-        reconstruct_document_from_storage(&mut db, CONTAINER_METADATA_APP_KIND, &mom_id, 1)
-            .unwrap();
-    let primary = match mom_recon.doc.get_map("container").get("primaryDocumentId") {
-        Some(loro::ValueOrContainer::Value(loro::LoroValue::String(s))) => Some((*s).clone()),
-        _ => None,
-    };
+    let primary = read_container_meta_string(&mut h.db, &mom_id, "primaryDocumentId");
     assert!(primary.as_deref().is_some_and(|s| !s.is_empty()));
 }

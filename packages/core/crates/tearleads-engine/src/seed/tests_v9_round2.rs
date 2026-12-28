@@ -6,33 +6,33 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use tearleads_client::projectors::RawFieldValue;
-use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
-};
-use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
+use tearleads_client::repos::attachments::list_attachment_blob_projections;
+use tearleads_client::repos::containers::{get_container, upsert_container};
+use tearleads_client::repos::documents::{replace_document_container_links, upsert_document};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_core::canonical::StringMap;
 
-use crate::blobs::MemoryBlobStore;
 use crate::crdt::document_shape::{
     DocumentAttachment, add_document_attachments, initialize_document_kind,
     list_document_attachments, read_raw_structured_fields, write_structured_fields,
 };
-use crate::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector,
-    export_full_history_snapshot,
-};
+use crate::crdt::{create_document_with_peer_id, encode_version_vector};
+use crate::editing::DocumentSessionEdit;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_container};
 
-use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_system_container_id};
-use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
+use super::deterministic::{derive_stable_document_id, seed_folder_id};
+use super::runner::SeedContinuityLocalInput;
 use super::tests_v9::build_v9_showcase_source;
-use super::tests_v9_repairs::minimal_owner_and_todo_source;
-use super::verify::{VerifySeedLocalInput, verify_seed_local};
+use super::tests_v9_helpers::{
+    V9LocalHarness, apply_v9_session_edit, delete_attachment_projection, save_v9_doc_checkpoint,
+    v9_base_doc_record, v9_folder_record, v9_local_input, v9_verify_input,
+};
+use super::tests_v9_repairs::{
+    minimal_owner_and_todo_source, minimal_owner_and_todo_source_with_email,
+};
+use super::verify::VerifySeedLocalInput;
 
 fn seed_customised_self_contact(
     db: &mut impl tearleads_client::ports::StoragePort,
@@ -64,46 +64,27 @@ fn seed_customised_self_contact(
         }],
     )
     .unwrap();
-    let snap = export_full_history_snapshot(&doc).unwrap();
     let vv = encode_version_vector(&doc);
     let doc_id = derive_stable_document_id(local_id);
-    upsert_document(
+    let mut record = v9_base_doc_record(
+        "documents",
+        local_id,
+        Some(doc_id.clone()),
+        vv.clone(),
+        "2026-04-01T00:00:00.000Z",
+    );
+    record.access_state_hash = Some("hash-custom".to_owned());
+    record.last_commit_lsn = Some("0/5".to_owned());
+    record.pending_base_version = Some(vv.clone());
+    record.committed_version = Some(vv);
+    upsert_document(db, &record).unwrap();
+    save_v9_doc_checkpoint(
         db,
-        &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: Some(doc_id.clone()),
-            access_epoch: 1,
-            access_state_hash: Some("hash-custom".to_owned()),
-            effective_access_level: "admin".to_owned(),
-            last_commit_lsn: Some("0/5".to_owned()),
-            pending_base_version: Some(vv.clone()),
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: Some(vv.clone()),
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: vv.clone(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
-        },
-    )
-    .unwrap();
-    assert!(
-        save_history_checkpoint_cas(
-            db,
-            &DocumentHistoryCheckpoint {
-                app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                snapshot: encode_base64(&snap),
-                end_version_vector: vv,
-                revision: "rev-custom".to_owned(),
-                updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
-            },
-            None,
-        )
-        .unwrap()
+        "documents",
+        local_id,
+        &doc,
+        "rev-custom",
+        "2026-04-01T00:00:00.000Z",
     );
     replace_document_container_links(db, &doc_id, &[contacts_id], "2026-04-01T00:00:00.000Z")
         .unwrap();
@@ -125,33 +106,20 @@ fn seed_customised_self_contact(
 
 #[test]
 fn local_seed_preserves_customised_self_contact_fields_and_extra_attachments_and_verifies() {
-    let dir = TempTestDir::new("seed-v9-custom-self");
-    let mut db = open_chacha_db(&dir, "custom-self.db", 91);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
-    let key = [51_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
-    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
-    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let (mut h, key) = V9LocalHarness::new("seed-v9-custom-self", "custom-self.db", 91, 51);
     let self_local = "self_contact_v1_customfp";
-    let _ = seed_customised_self_contact(&mut db, self_local, &contacts_id, "user-maya", "enc-1");
+    let _ =
+        seed_customised_self_contact(&mut h.db, self_local, &h.contacts_id, "user-maya", "enc-1");
 
     let mut source = minimal_owner_and_todo_source();
     let input = SeedContinuityLocalInput {
-        organization_id: "org-1",
-        root_id: "root-1",
-        writer_user_id: "user-maya",
-        signing_private_key: &key,
-        epoch1_user_encryption_secret_key: None,
-        reference_date: Some("2026-04-01"),
-        apply_member_additions: false,
         owner_self_contact_local_id: Some(self_local),
         owner_encapsulation_public_key_b64: Some("enc-1"),
-        runtime_peer_seed: Some("device-seed-custom"),
+        ..v9_local_input(&key, "device-seed-custom")
     };
-    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let _ = h.seed(&mut source, &input);
 
-    let recon = reconstruct_document_from_storage(&mut db, "documents", self_local, 1).unwrap();
+    let recon = reconstruct_document_from_storage(&mut h.db, "documents", self_local, 1).unwrap();
     let fields = read_raw_structured_fields(&recon.doc);
     assert_eq!(
         fields.get("firstName"),
@@ -181,76 +149,43 @@ fn local_seed_preserves_customised_self_contact_fields_and_extra_attachments_and
     assert!(atts.iter().any(|a| a.slot_id == "user-custom-photo"));
 
     // Verification must succeed on the merged customised self-contact.
-    let verified = verify_seed_local(
-        &mut db,
-        &mut blobs,
+    let verified = h.verify(
         &mut source,
         &VerifySeedLocalInput {
-            root_id: "root-1",
-            writer_user_id: "user-maya",
-            signing_private_key: &key,
-            epoch1_user_encryption_secret_key: None,
-            verify_folders_reference_date: Some("2026-04-01"),
-            expect_member_additions: false,
             owner_self_contact_local_id: Some(self_local),
             owner_encapsulation_public_key_b64: Some("enc-1"),
+            ..v9_verify_input(&key)
         },
-    )
-    .unwrap();
+    );
     assert!(verified.documents_verified >= 3);
 }
 
 #[test]
 fn local_seed_backfills_missing_folder_icon_on_v8_to_v9_reseed_and_queues_placement_intent() {
-    let dir = TempTestDir::new("seed-v9-v8-reseed");
-    let mut db = open_chacha_db(&dir, "v8-reseed.db", 92);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
-    let key = [52_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
-    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
-    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let (mut h, key) = V9LocalHarness::new("seed-v9-v8-reseed", "v8-reseed.db", 92, 52);
 
     // Pre-seed a v8 `Family` folder with `icon: None` at the deterministic folder ID.
     let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
     upsert_container(
-        &mut db,
-        &ContainerRecord {
-            id: family_id.clone(),
-            organization_id: "org-1".to_owned(),
-            parent_id: Some("root-1".to_owned()),
-            system_slot: None,
-            metadata_document_id: None,
-            effective_access_level: "admin".to_owned(),
-            display_name: Some("Family".to_owned()),
-            icon: None,
-            root_lane_member: false,
-            local_created_at: "2026-01-01T00:00:00.000Z".to_owned(),
-            local_updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
+        &mut h.db,
+        &v9_folder_record(
+            &family_id,
+            "root-1",
+            Some("Family"),
+            None,
+            "2026-01-01T00:00:00.000Z",
+            None,
+        ),
     )
     .unwrap();
 
     // Seed v9 showcase dataset (Family has icon `theme:users` and links Rosa -> Family/Health/Mom).
     let mut source = build_v9_showcase_source();
-    let input = SeedContinuityLocalInput {
-        organization_id: "org-1",
-        root_id: "root-1",
-        writer_user_id: "user-maya",
-        signing_private_key: &key,
-        epoch1_user_encryption_secret_key: None,
-        reference_date: Some("2026-04-01"),
-        apply_member_additions: false,
-        owner_self_contact_local_id: None,
-        owner_encapsulation_public_key_b64: None,
-        runtime_peer_seed: Some("device-seed-v8-reseed"),
-    };
-    let report = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let input = v9_local_input(&key, "device-seed-v8-reseed");
+    let report = h.seed(&mut source, &input);
     assert_eq!(report.folders_existing, 1);
     assert_eq!(
-        get_container(&mut db, &family_id)
+        get_container(&mut h.db, &family_id)
             .unwrap()
             .unwrap()
             .icon
@@ -260,22 +195,7 @@ fn local_seed_backfills_missing_folder_icon_on_v8_to_v9_reseed_and_queues_placem
     );
 
     // `verify_seed_local` must succeed on the upgraded v8->v9 workspace.
-    let _ = verify_seed_local(
-        &mut db,
-        &mut blobs,
-        &mut source,
-        &VerifySeedLocalInput {
-            root_id: "root-1",
-            writer_user_id: "user-maya",
-            signing_private_key: &key,
-            epoch1_user_encryption_secret_key: None,
-            verify_folders_reference_date: Some("2026-04-01"),
-            expect_member_additions: false,
-            owner_self_contact_local_id: None,
-            owner_encapsulation_public_key_b64: None,
-        },
-    )
-    .unwrap();
+    let _ = h.verify(&mut source, &v9_verify_input(&key));
 
     // Linked document (`rosa-reyes`, which has a deterministic server document_id) must
     // have a durable `document.placement` local intent queued so multi-folder links sync.
@@ -284,7 +204,7 @@ fn local_seed_backfills_missing_folder_icon_on_v8_to_v9_reseed_and_queues_placem
             .unwrap();
     let rosa_doc_id = derive_stable_document_id(&rosa_local);
     let intent =
-        get_local_intent(&mut db, LocalIntentLane::DocumentPlacement, &rosa_doc_id).unwrap();
+        get_local_intent(&mut h.db, LocalIntentLane::DocumentPlacement, &rosa_doc_id).unwrap();
     assert!(
         intent.is_some(),
         "expected durable document.placement intent for linked document {rosa_doc_id}"
@@ -310,17 +230,20 @@ fn verify_content_tolerates_absent_todo_assignee_across_non_roster_to_roster_seq
     let no_roster =
         resolve_seed_document_for_account(&raw_todo, &doc_id, "2026-04-01", &|_| None).unwrap();
     let tag = continuity_seed_tag(&no_roster, &[]);
-    let built = build_seeded_loro_document(&SeedDocumentBuildInput {
-        local_id,
-        document: &no_roster,
-        attachments: &[],
-        seed_tag: Some(&tag),
-        signing_private_key: &[61_u8; 32],
-        writer_user_id: "user-maya",
-        timestamp_iso: "2026-04-01T00:00:00.000Z",
-        strict_validation: true,
-    })
-    .unwrap();
+    let build_for = |document| {
+        build_seeded_loro_document(&SeedDocumentBuildInput {
+            local_id,
+            document,
+            attachments: &[],
+            seed_tag: Some(&tag),
+            signing_private_key: &[61_u8; 32],
+            writer_user_id: "user-maya",
+            timestamp_iso: "2026-04-01T00:00:00.000Z",
+            strict_validation: true,
+        })
+        .unwrap()
+    };
+    let built = build_for(&no_roster);
 
     // Step 2: verified WITH `--roster` admitted member `carlos-reyes` -> `"user-carlos"`.
     let with_roster = resolve_seed_document_for_account(&raw_todo, &doc_id, "2026-04-01", &|cid| {
@@ -331,17 +254,7 @@ fn verify_content_tolerates_absent_todo_assignee_across_non_roster_to_roster_seq
 
     // Tampering with a PRESENT assignee (e.g., seeded with `"user-carlos"` vs `"user-other"`)
     // must still fail verification.
-    let built_with_assignee = build_seeded_loro_document(&SeedDocumentBuildInput {
-        local_id,
-        document: &with_roster,
-        attachments: &[],
-        seed_tag: Some(&tag),
-        signing_private_key: &[61_u8; 32],
-        writer_user_id: "user-maya",
-        timestamp_iso: "2026-04-01T00:00:00.000Z",
-        strict_validation: true,
-    })
-    .unwrap();
+    let built_with_assignee = build_for(&with_roster);
     let wrong_roster =
         resolve_seed_document_for_account(&raw_todo, &doc_id, "2026-04-01", &|cid| {
             (cid == "carlos-reyes").then(|| "user-wrong".to_owned())
@@ -359,136 +272,56 @@ fn verify_content_tolerates_absent_todo_assignee_across_non_roster_to_roster_seq
     );
 }
 
-fn remove_owner_photo_via_session(
-    db: &mut impl tearleads_client::ports::StoragePort,
-    self_local: &str,
-    contacts_id: &str,
-    slot_id: &str,
-) {
-    use crate::editing::{
-        DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager,
-        OpenDocumentSessionOptions,
-    };
-    use crate::test_support::TestRng;
-    let mut mgr = DocumentSessionManager::new();
-    let mut rng = TestRng(93);
-    let mut opts =
-        OpenDocumentSessionOptions::new(self_local.to_owned(), 93, "2026-04-02T00:00:00.000Z");
-    opts.container_id = Some(contacts_id.to_owned());
-    opts.organization_id = Some("org-1".to_owned());
-    let _ = mgr.open_session(db, &mut rng, &opts).unwrap();
-    let _ = mgr
-        .apply_edit(
-            db,
-            &mut rng,
-            self_local,
-            &DocumentSessionEdit::RemoveAttachments {
-                slot_ids: vec![slot_id.to_owned()],
-            },
-            DocumentSessionCommitMode::Immediate,
-            "2026-04-02T00:00:01.000Z",
-        )
-        .unwrap();
-}
-
 #[test]
 fn local_seed_respects_removed_owner_photo_across_same_tag_second_device_changed_tag_and_verify() {
-    use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-    use tearleads_client::repos::attachments::list_attachment_blob_projections;
-
-    let dir = TempTestDir::new("seed-v9-detached-owner-photo");
-    let mut db = open_chacha_db(&dir, "detached-owner.db", 93);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
-    let key = [53_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
-    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
-    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let (mut h, key) =
+        V9LocalHarness::new("seed-v9-detached-owner-photo", "detached-owner.db", 93, 53);
     let self_local = "self_contact_v1_detachfp";
     let mut source = minimal_owner_and_todo_source();
     let input = SeedContinuityLocalInput {
-        organization_id: "org-1",
-        root_id: "root-1",
-        writer_user_id: "user-maya",
-        signing_private_key: &key,
-        epoch1_user_encryption_secret_key: None,
-        reference_date: Some("2026-04-01"),
-        apply_member_additions: false,
         owner_self_contact_local_id: Some(self_local),
         owner_encapsulation_public_key_b64: Some("enc-1"),
-        runtime_peer_seed: Some("device-seed-detach"),
+        ..v9_local_input(&key, "device-seed-detach")
     };
     let verify_in = VerifySeedLocalInput {
-        root_id: "root-1",
-        writer_user_id: "user-maya",
-        signing_private_key: &key,
-        epoch1_user_encryption_secret_key: None,
-        verify_folders_reference_date: Some("2026-04-01"),
-        expect_member_additions: false,
         owner_self_contact_local_id: Some(self_local),
         owner_encapsulation_public_key_b64: Some("enc-1"),
+        ..v9_verify_input(&key)
     };
-    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let _ = h.seed(&mut source, &input);
 
     // Remove the non-portrait photo through the real editing session path.
-    let projs_before = list_attachment_blob_projections(&mut db, self_local).unwrap();
+    let projs_before = list_attachment_blob_projections(&mut h.db, self_local).unwrap();
     let removed_slot = projs_before
         .iter()
         .find(|p| p.slot_id != "contact-photos:portrait")
         .unwrap()
         .slot_id
         .clone();
-    remove_owner_photo_via_session(&mut db, self_local, &contacts_id, &removed_slot);
+    apply_v9_session_edit(
+        &mut h.db,
+        self_local,
+        &h.contacts_id,
+        93,
+        &DocumentSessionEdit::RemoveAttachments {
+            slot_ids: vec![removed_slot.clone()],
+        },
+    );
 
     // 1. Same-dataset reseed on device 1 preserves removal and passes verify.
-    assert_eq!(
-        seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input)
-            .unwrap()
-            .attachments_written,
-        0
-    );
-    assert_eq!(
-        verify_seed_local(&mut db, &mut blobs, &mut source, &verify_in)
-            .unwrap()
-            .attachments_verified,
-        1
-    );
+    assert_eq!(h.seed(&mut source, &input).attachments_written, 0);
+    assert_eq!(h.verify(&mut source, &verify_in).attachments_verified, 1);
 
     // 2. Changed seed_tag on device 1 skips detached slot in Loro and blobs, and verifies.
-    let mut updated =
-        super::tests_v9_repairs::minimal_owner_and_todo_source_with_email("maya.v2@reyes.example");
-    assert_eq!(
-        seed_continuity_local(&mut db, &mut blobs, &clock, &mut updated, &input)
-            .unwrap()
-            .attachments_written,
-        0
-    );
-    let recon = reconstruct_document_from_storage(&mut db, "documents", self_local, 1).unwrap();
+    let mut updated = minimal_owner_and_todo_source_with_email("maya.v2@reyes.example");
+    assert_eq!(h.seed(&mut updated, &input).attachments_written, 0);
+    let recon = reconstruct_document_from_storage(&mut h.db, "documents", self_local, 1).unwrap();
     assert_eq!(list_document_attachments(&recon.doc).len(), 1);
-    assert_eq!(
-        verify_seed_local(&mut db, &mut blobs, &mut updated, &verify_in)
-            .unwrap()
-            .attachments_verified,
-        1
-    );
+    assert_eq!(h.verify(&mut updated, &verify_in).attachments_verified, 1);
 
     // 3. Second device (no local detached_at row, matching seed_tag) must not revive it.
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_attachment_blob_projection" WHERE local_id = ?1 AND slot_id = ?2"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(self_local.to_owned()),
-                SqlValue::Text(removed_slot),
-            ],
-        })
-        .unwrap();
-    assert_eq!(
-        seed_continuity_local(&mut db, &mut blobs, &clock, &mut updated, &input)
-            .unwrap()
-            .attachments_written,
-        0
-    );
-    let recon2 = reconstruct_document_from_storage(&mut db, "documents", self_local, 1).unwrap();
+    delete_attachment_projection(&mut h.db, self_local, &removed_slot);
+    assert_eq!(h.seed(&mut updated, &input).attachments_written, 0);
+    let recon2 = reconstruct_document_from_storage(&mut h.db, "documents", self_local, 1).unwrap();
     assert_eq!(list_document_attachments(&recon2.doc).len(), 1);
 }

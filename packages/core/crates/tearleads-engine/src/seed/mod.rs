@@ -113,6 +113,8 @@ mod tests_v9_external_shares;
 #[cfg(test)]
 mod tests_v9_folder_icons;
 #[cfg(test)]
+mod tests_v9_helpers;
+#[cfg(test)]
 mod tests_v9_hydration_guards;
 #[cfg(test)]
 mod tests_v9_owner_merge;

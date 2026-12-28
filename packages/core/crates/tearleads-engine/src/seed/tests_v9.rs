@@ -14,18 +14,17 @@ use tearleads_client::repos::history::{
     HistoryUpdateState, get_history_checkpoint, list_queued_history_updates,
 };
 
-use crate::blobs::MemoryBlobStore;
 use crate::crdt::document_shape::list_document_rows;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_container};
 
 use super::container_metadata::CONTAINER_METADATA_APP_KIND;
-use super::deterministic::{
-    derive_stable_document_id, seed_digest_bytes, seed_digest_str, seed_folder_id, seed_local_id,
-};
-use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
+use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local_id};
+use super::runner::SeedContinuityLocalInput;
 use super::spec::{MemoryAssetSource, load_continuity_assets, parse_seed_spec_json};
-use super::verify::{VerifySeedLocalInput, verify_seed_local};
+use super::tests_v9_helpers::{
+    V9LocalHarness, build_v10_memory_source, v9_local_input, v9_verify_input,
+};
+use super::verify::VerifySeedLocalInput;
 
 fn v9_showcase_folders_json() -> Value {
     json!([{
@@ -151,32 +150,18 @@ pub(super) fn build_v9_showcase_source() -> MemoryAssetSource {
     })
     .to_string();
 
-    let maya = b"PNG-MAYA-AVATAR".to_vec();
-    let rosa = b"PNG-ROSA-AVATAR".to_vec();
-    let dinner = b"JPG-FAMILY-DINNER".to_vec();
-    let mark = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec();
-    let expectations = r#"{"schemaVersion":10}"#.to_owned();
-    let manifest = json!({
-        "files": [
-            { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": seed_digest_str(&seed_json) },
-            { "path": "tearleads/expectations.json", "bytes": expectations.len(), "sha256": seed_digest_str(&expectations) },
-            { "path": "tearleads/maya.png", "bytes": maya.len(), "sha256": seed_digest_bytes(&maya) },
-            { "path": "tearleads/rosa.png", "bytes": rosa.len(), "sha256": seed_digest_bytes(&rosa) },
-            { "path": "tearleads/dinner.jpg", "bytes": dinner.len(), "sha256": seed_digest_bytes(&dinner) },
-            { "path": "tearleads/mark.svg", "bytes": mark.len(), "sha256": seed_digest_bytes(&mark) }
-        ]
-    })
-    .to_string();
-
-    let mut src = MemoryAssetSource::new();
-    src.insert("manifest.json", manifest.into_bytes());
-    src.insert("tearleads/seed.json", seed_json.into_bytes());
-    src.insert("tearleads/expectations.json", expectations.into_bytes());
-    src.insert("tearleads/maya.png", maya);
-    src.insert("tearleads/rosa.png", rosa);
-    src.insert("tearleads/dinner.jpg", dinner);
-    src.insert("tearleads/mark.svg", mark);
-    src
+    build_v10_memory_source(
+        seed_json,
+        &[
+            ("maya.png", b"PNG-MAYA-AVATAR".to_vec()),
+            ("rosa.png", b"PNG-ROSA-AVATAR".to_vec()),
+            ("dinner.jpg", b"JPG-FAMILY-DINNER".to_vec()),
+            (
+                "mark.svg",
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec(),
+            ),
+        ],
+    )
 }
 
 fn assert_v9_org_and_folders(
@@ -287,69 +272,54 @@ fn assert_v9_todo_and_calendar(db: &mut impl StoragePort, key: &[u8; 32], datase
 
 #[test]
 fn schema_v9_local_seed_and_verify_covers_all_features_and_is_multiday_idempotent() {
-    let dir = TempTestDir::new("seed-v9-showcase");
-    let mut db = open_chacha_db(&dir, "v9.db", 71);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
+    let (mut h, key) = V9LocalHarness::root_only("seed-v9-showcase", "v9.db", 71, 21);
     let mut source = build_v9_showcase_source();
-    let key = [21_u8; 32];
     let enc_key = [22_u8; 32];
     let self_local_id = "self_contact_v1_deadbeef";
     let enc_pub_b64 = "QUFB";
-    seed_container(&mut db, "root-1", "org-1", None, true);
 
     let input_day1 = SeedContinuityLocalInput {
-        organization_id: "org-1",
-        root_id: "root-1",
-        writer_user_id: "user-maya",
-        signing_private_key: &key,
         epoch1_user_encryption_secret_key: Some(&enc_key),
-        reference_date: Some("2026-04-01"),
         apply_member_additions: true,
         owner_self_contact_local_id: Some(self_local_id),
         owner_encapsulation_public_key_b64: Some(enc_pub_b64),
-        runtime_peer_seed: Some("device-seed-a"),
+        ..v9_local_input(&key, "device-seed-a")
     };
-    let r1 = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input_day1).unwrap();
+    let r1 = h.seed(&mut source, &input_day1);
     assert_eq!(r1.documents_created, 9);
     assert_eq!(r1.folders_created, 2);
     assert_eq!(r1.file_additions_applied, 2);
 
     let loaded = load_continuity_assets(&mut source).unwrap();
     assert_v9_org_and_folders(
-        &mut db,
+        &mut h.db,
         &key,
         &loaded.dataset_sha256,
         &r1.contacts_container_id,
         self_local_id,
     );
-    assert_v9_todo_and_calendar(&mut db, &key, &loaded.dataset_sha256);
+    assert_v9_todo_and_calendar(&mut h.db, &key, &loaded.dataset_sha256);
 
     let input_day2 = SeedContinuityLocalInput {
         reference_date: Some("2026-04-02"),
         ..input_day1
     };
-    let r2 = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input_day2).unwrap();
+    let r2 = h.seed(&mut source, &input_day2);
     assert_eq!(r2.documents_created, 0);
     assert_eq!(r2.documents_skipped_existing, 9);
     assert_eq!(r2.file_additions_applied, 0);
 
-    let verify_report = verify_seed_local(
-        &mut db,
-        &mut blobs,
+    let verify_report = h.verify(
         &mut source,
         &VerifySeedLocalInput {
-            root_id: "root-1",
-            writer_user_id: "user-maya",
-            signing_private_key: &key,
             epoch1_user_encryption_secret_key: Some(&enc_key),
             verify_folders_reference_date: Some("2026-04-02"),
             expect_member_additions: true,
             owner_self_contact_local_id: Some(self_local_id),
             owner_encapsulation_public_key_b64: Some(enc_pub_b64),
+            ..v9_verify_input(&key)
         },
-    )
-    .unwrap();
+    );
     assert_eq!(verify_report.documents_verified, 9);
     assert_eq!(verify_report.folders_verified, 2);
 }
@@ -408,57 +378,43 @@ fn schema_v9_validation_rejects_invalid_v9_fields() {
 
 #[test]
 fn local_seeding_skips_member_additions_on_remotely_purged_folder_docs() {
-    let dir = TempTestDir::new("seed-local-purged-adds");
-    let mut db = open_chacha_db(&dir, "purged-adds.db", 13);
-    let mut blobs = MemoryBlobStore::new();
-    let clock = FixedClock(1_775_001_600_000);
+    let (mut h, key) =
+        V9LocalHarness::root_only("seed-local-purged-adds", "purged-adds.db", 13, 12);
     let mut source = super::tests_spec::build_sample_continuity_source();
-    let key = [12_u8; 32];
-    seed_container(&mut db, "root-1", "org-1", None, true);
 
     let base_input = SeedContinuityLocalInput {
-        organization_id: "org-1",
-        root_id: "root-1",
         writer_user_id: "user-owner",
-        signing_private_key: &key,
         epoch1_user_encryption_secret_key: Some(&[13_u8; 32]),
-        reference_date: Some("2026-04-01"),
-        apply_member_additions: false,
-        owner_self_contact_local_id: None,
-        owner_encapsulation_public_key_b64: None,
         runtime_peer_seed: None,
+        ..v9_local_input(&key, "")
     };
-    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &base_input).unwrap();
+    let _ = h.seed(&mut source, &base_input);
 
     let loaded = load_continuity_assets(&mut source).unwrap();
     let folder_note_id =
         seed_local_id(&key, "root-1", &loaded.dataset_sha256, "folder/0/note/0").unwrap();
-    let before_cp = get_history_checkpoint(&mut db, "documents", &folder_note_id)
+    let before_cp = get_history_checkpoint(&mut h.db, "documents", &folder_note_id)
         .unwrap()
         .unwrap();
-    let mut purged_row = get_document(&mut db, "documents", &folder_note_id)
+    let mut purged_row = get_document(&mut h.db, "documents", &folder_note_id)
         .unwrap()
         .unwrap();
     purged_row.sync_failure = DocumentSyncFailure::RemotelyPurged {
         message: "purged".to_owned(),
         attempted_at: "2026-04-01T00:00:00.000Z".to_owned(),
     };
-    upsert_document(&mut db, &purged_row).unwrap();
+    upsert_document(&mut h.db, &purged_row).unwrap();
 
-    let with_adds = seed_continuity_local(
-        &mut db,
-        &mut blobs,
-        &clock,
+    let with_adds = h.seed(
         &mut source,
         &SeedContinuityLocalInput {
             apply_member_additions: true,
             ..base_input
         },
-    )
-    .unwrap();
+    );
     assert_eq!(with_adds.documents_skipped_purged, 1);
     assert_eq!(with_adds.note_additions_applied, 0);
-    let after_cp = get_history_checkpoint(&mut db, "documents", &folder_note_id)
+    let after_cp = get_history_checkpoint(&mut h.db, "documents", &folder_note_id)
         .unwrap()
         .unwrap();
     assert_eq!(after_cp.snapshot, before_cp.snapshot);
