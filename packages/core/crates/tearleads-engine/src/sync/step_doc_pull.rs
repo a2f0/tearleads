@@ -8,6 +8,8 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 use super::containers::container_roles::require_signed_name;
+use super::document_loro_isolation::claim_foreign_loro_windows_for_exec;
+use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
@@ -15,11 +17,10 @@ use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::held_people::HeldPeople;
 use super::step_doc_pull_apply::{
     PrimaryBatchOutcome, apply_recovery_frontier_override, build_batch_pull_http_request,
-    decode_batch_pull_results,
+    build_pull_page_request, decode_batch_pull_results,
 };
 use super::step_doc_pull_dek::{
     CommittedFrontierState, DekRecoveryState, PullPageContext, begin_dek_recovery,
-    build_pull_page_request,
 };
 use super::step_doc_verify::{VerifyScratchState, build_raw_pull_frontier};
 use super::step_http::{
@@ -358,6 +359,16 @@ impl DrainPullPagesStep {
                 None,
             )
         } else {
+            let _ = claim_foreign_loro_windows_for_exec(
+                deps.exec,
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                DOCUMENT_VERDICT_JUDGE,
+                deps.env.now_ms,
+                deps.env.now_iso,
+            )?;
             let doc_peer_id =
                 deps.exec
                     .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
@@ -382,6 +393,7 @@ impl DrainPullPagesStep {
             && !want_cf
             && self.verify.is_none()
             && self.recovery_start_vvs.is_empty()
+            && frontier.max_page_updates.is_none()
         {
             if let Some(cached) = deps.exec.take_prefetched_doc_pull(
                 &self.document_id,

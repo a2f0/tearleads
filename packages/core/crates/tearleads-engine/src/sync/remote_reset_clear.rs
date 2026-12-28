@@ -3,6 +3,7 @@
 
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::attachments::forget_started_uploads;
+use tearleads_client::repos::document_runtime::delete_document_loro_state;
 use tearleads_client::repos::typed_places::{forget_typed_places, keep_places_of_all_unsent_work};
 
 use super::remote_reset_plans::{build_reset_plans, queue_document_content};
@@ -242,6 +243,7 @@ fn forget_sent_updates<S: StoragePort + ?Sized>(
             bindings: document(),
         })?;
     }
+    delete_document_loro_state(tx, app_kind, &[local_id.to_owned()])?;
     Ok(())
 }
 

@@ -17,6 +17,7 @@ use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::coordinator::{SyncEngineConfig, SyncEngineLifecycle};
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::derive_record_peer_id;
+use tearleads_engine::sync::document_push::random_uuid_v4;
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::hex_lower;
@@ -33,7 +34,7 @@ use crate::commands_remote_containers_parse::{
     parse_author, parse_caller_keys, parse_group_policies, parse_known_keks,
     parse_signer_public_keys, parse_user_targets,
 };
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync_stored_device::{EnrolledDevice, own_device};
 
@@ -327,6 +328,11 @@ pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
 
     let mut executor =
         DefaultSyncLaneExecutor::new(author, caller_keys, cfg.app_kind.clone(), peer_id);
+    if runtime.executor.is_none()
+        && let Ok(lifetime_id) = random_uuid_v4(&mut HostRng::new(host))
+    {
+        executor.set_loro_lifetime_id(lifetime_id);
+    }
     executor.set_runtime_peer_seed(Some(input.runtime_peer_seed));
     for target in user_targets.into_values_vec() {
         executor.register_user_target(target);

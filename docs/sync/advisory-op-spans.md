@@ -110,82 +110,78 @@ lets the read windows close; each reload counts the update once more ([runtime
 restart](../developer/client-sdk/runtime-behavior.md#runtime-restart)).
 
 A payload can also kill the process outright (an out-of-memory crash, or a
-renderer crash) rather than throw. Document sync reads a page inside a read
-window: a local row naming the page's unsettled updates, committed once the
-reader's history is built, before the first update is read, and deleted by the
-page's save. Each process lifetime holds a Web Lock named after it, so the
-next lifetime knows a window whose lock is gone was left by a dead one. A
-window that held one update, in a lifetime that met no runtime failure,
-records one `loro_runtime` attempt toward it, so a killing payload is voided
-after three deaths. Any other window says nothing about one update: its
-updates become suspects, and the document pulls one update a page
-(`maxPageUpdates: 1`) until it has passed them, so a later death names the
-update alone. Documents sync in parallel, so a window counts only while it is
-its lifetime's only open one: opening a second stops every window of that
-lifetime counting, in every database it has open, and a death then isolates
-them all. Each sync pass holds a window of its own and settles only that one,
-so a stale pass still running after the store moved to another database
-cannot close the window of the pass that replaced it. Container metadata and a
-founding view read served updates in windows of their own, claimed and isolated
-the same way; such a window closes once its Loro work on the page is over,
-since it saves no page. A history verifier's window charges a death to nothing
-([window kinds](../limits-hard.md#loro-runtime)). A window
-the process outlives, closed by a save or settled without one, clears the
-`loro_runtime` attempts counted toward the updates it read, except one the
-runtime failed on inside it, and except in a history window: the process read
-them and lived, so deaths months apart never add up to a void. A window whose
-page's Loro work, or its save, threw clears none. A final void stands. Every
-read of served updates is inside a window. A caller of the import judge that
-opens none, as a host may, marks the lifetime failed once it reads an update, so
-its death counts toward no update. A document isolating suspects waits to read
-until its window would be the lifetime's only one;
-after 30 seconds it reads beside the others, and counts nothing. A lifetime
-that ends while the app is hidden, with a window open, leaves a `localStorage`
-marker, and its window counts nothing and isolates nothing: the user closed
-the app, which says nothing about the update. A lifetime that met a runtime
-failure anywhere, with a window open, leaves a marker too, and its window
-isolates instead of counting, since the module may be unusable. A lifetime
-that cannot delete a window's row keeps its failure marker too, so its death
-isolates that row's updates. A host that cannot keep these markers (no working
-`localStorage` or page visibility) opens windows that count nothing, since a
-close could not be told from a death; a death there isolates. A lifetime's
-markers stay until a claim finds none of its windows left in the database.
-A lifetime that could not settle a window keeps them for good, since its
-windows may stand in a database that claim cannot see. A host without
-Web Locks, or whose lock request is refused, opens no window. Ephemeral
-(`--ephemeral`) CLI runs use an in-memory database whose windows die with the
-process; persistent CLI runs store encrypted `state.db` on disk behind an
-exclusive process lock (`StoreLock` in
-[`store_lock.rs`](../../packages/core/crates/tearleads-host/src/store_lock.rs)
-for `tearleads-host`), and the native CLI supplies no `navigator.locks` lock
-manager
-([`subsystems/loro.rs`](../../packages/core/crates/tearleads-client/src/subsystems/loro.rs)),
-so CLI runs open no read windows regardless of the process store lock. Any
-other host whose database outlives its process must hold a lifetime lock or
-mark its clean exits.
+renderer crash) rather than throw. Document sync reads a page inside a durable
+read window (`document_loro_windows`, managed by
+[`document_loro_isolation.rs`](../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs)
+and
+[`document_loro_lifetime.rs`](../../packages/core/crates/tearleads-engine/src/sync/document_loro_lifetime.rs)):
+a local row naming the page's unsettled updates, committed once the reader's
+history is built, before the first update is read, and deleted atomically by
+the page's save. Each executor runs under a `LoroWindowPolicy` matching what
+its host can distinguish:
 
-Five residuals remain. An honest update that fails the runtime, or ends the
-process while the app is visible, in three separate process lifetimes on one
-device, with no read of it the process outlived between them, is void on that
-device. A window opens once the reader's history is
-built and closes with the page's save, which imports the update, so a visible
-death inside it counts toward the update whatever caused it: Loro work on
-local or accepted data the process runs meanwhile (the editor, a live apply,
+- `LoroWindowPolicy::Disabled`: CLI runs (`tearleads-cli`) open no read or
+  history windows and claim no orphans. Ephemeral (`--ephemeral`) CLI runs use
+  an in-memory database whose windows die with the process; persistent CLI runs
+  store encrypted `state.db` on disk behind an exclusive process lock
+  (`StoreLock` in
+  [`store_lock.rs`](../../packages/core/crates/tearleads-host/src/store_lock.rs))
+  with no interactive hidden-exit distinction, so CLI runs open no read windows
+  regardless of the store lock.
+- `LoroWindowPolicy::IsolateOnly` (the default for persistent hosts without
+  hidden-exit attribution): opens read windows with `counts = false`, so an
+  unexpected process death isolates the page's updates into
+  `document_loro_isolation` and pulls one update per page (`maxPageUpdates: 1`,
+  up to 4,096 single-update pages per sync) without charging `loro_runtime`
+  attempts when a user hides or closes the app (`HiddenKill`).
+- `LoroWindowPolicy::CountVisibleDeaths`: for hosts that supply ended-hidden
+  and ended-failed lifetime markers (`note_ended_hidden_lifetime`,
+  `note_ended_failed_lifetime`) and clean-exit attribution. Under this policy,
+  an ended lifetime's read window that held one update, met no runtime failure
+  (`LoroLifetimeStatus::Failed`), and was its lifetime's only open window
+  counts one `loro_runtime` attempt toward that update, voiding a killing
+  payload after three deaths; a window from a hidden lifetime is discarded
+  without counting or isolating; and a window from a failed lifetime or holding
+  multiple updates isolates its updates instead of counting.
+
+Documents sync in parallel, so a window counts only while it is its lifetime's
+only open one: opening a second stops every open window of that lifetime
+counting (`mark_loro_windows_not_counting`), and a death then isolates them
+all. Each sync pass holds a window of its own and CAS-deletes only that row, so
+a stale pass cannot close another pass's window. Container metadata pulls read
+inside the same read windows. A history verifier's window (`history`, in
+[`step_doc_verify.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs))
+claims foreign orphans first, returns `unavailable` (`unsettled`) on an
+isolating scope, skips final `loro_runtime` voids already recorded under the
+running judge without decrypting or importing them, charges a death to nothing,
+never clobbers a concurrent `read` window, and closes even on error
+([window kinds](../limits-hard.md#loro-runtime)). A read window the process
+outlives clears the `loro_runtime` attempts of accepted updates on save
+(`delete_accepted_voids`): the process read them and lived, so deaths months
+apart never add up to a void. A window whose page failed clears none. A final
+void stands. Browser and native shells currently run under the default
+`LoroWindowPolicy::IsolateOnly`; enabling `CountVisibleDeaths` on a host
+requires wiring clean-exit and hidden-lifetime markers so a user-ended process
+never spends an update's attempts.
+
+Four residuals remain. Under `CountVisibleDeaths`, an honest update that fails
+the runtime, or ends the process while the app is visible, in three separate
+process lifetimes on one device, with no read of it the process outlived
+between them, is void on that device. A window opens once the reader's history
+is built and closes with the page's save, which imports the update, so a
+visible death inside it counts toward the update whatever caused it: Loro work
+on local or accepted data the process runs meanwhile (the editor, a live apply,
 another document's reader history being built), the document's own size while
 saving, or a killer read by another tab that shares the browser process. A
-claim counts at most one attempt per update, so
-tabs that die together in one browser process count one. While an update is
-unsettled, the device applies nothing served after it on that document and
-cannot bind attachments to it, for up to three process lifetimes; its own
-writes still push and settle. The live apply after a page's save opens no
-window, so a payload that kills the process there records no attempt.
-
-And a founding view reads history the device already accepted, so the
-deaths it counts can void an update the live document holds. The device keeps
-that update's operations, which every other device holds too, and stops
-vouching for it: its founding view and edit attribution leave it out, while
-editing, syncing, unlinking, and content-key rotation continue normally, and a
-pull that serves the update again voids it without a read.
+claim counts at most one attempt per update, so tabs that die together in one
+browser process count one. While an update is unsettled, the device applies
+nothing served after it on that document and cannot bind attachments to it (for
+up to three visible process lifetimes under `CountVisibleDeaths`, or without a
+lifetime bound under the current default `IsolateOnly` until the host enables
+`CountVisibleDeaths` or the decoder/data changes); its own writes still push
+and settle. The live apply after a page's save opens no window, so a payload
+that kills the process there records no attempt. Founding views do not open
+read windows in the Rust engine.
 
 ## Peer Ownership
 
