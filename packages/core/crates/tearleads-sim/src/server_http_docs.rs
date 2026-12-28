@@ -9,6 +9,10 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_types::{SimCommittedDocUpdate, SimServer};
+use crate::server_verify::{
+    MinLsnStatus, check_min_lsn, invalid_min_lsn_response, min_lsn_unsatisfied_response,
+    verify_outgoing_updates_auth_and_headers,
+};
 
 /// Most updates one pull page carries, like the real API's count limit. The
 /// real API also ends a page at a byte limit, which the simulator has not.
@@ -47,6 +51,12 @@ pub(crate) fn handle_document_sync(
 
     if let Some(conflict_resp) = maybe_inject_sync_conflict(srv, device_id, !outgoing.is_empty()) {
         return conflict_resp;
+    }
+    let min_lsn = body.get("minLsn").and_then(Value::as_str);
+    match check_min_lsn(srv, device_id, min_lsn) {
+        MinLsnStatus::Satisfied => {}
+        MinLsnStatus::Lagging => return min_lsn_unsatisfied_response(),
+        MinLsnStatus::Invalid => return invalid_min_lsn_response(),
     }
     let content_key_epoch = body
         .get("contentKeyEpoch")
@@ -102,11 +112,36 @@ pub(crate) fn handle_document_pulls(
         .cloned()
         .unwrap_or_default();
     let mut results = Vec::new();
+    let mut deferred_count = 0_usize;
+    let mut non_deferred_count = 0_usize;
     for item in items {
         let doc_id = item.get("documentId").and_then(Value::as_str).unwrap_or("");
         if let Some(org) = srv.documents.get(doc_id).map(|d| d.organization_id.clone()) {
             audit_org_access(srv, device_id, &org);
         }
+        let min_lsn = item.get("minLsn").and_then(Value::as_str);
+        if srv.documents.contains_key(doc_id) {
+            match check_min_lsn(srv, device_id, min_lsn) {
+                MinLsnStatus::Satisfied => {}
+                MinLsnStatus::Lagging => {
+                    deferred_count += 1;
+                    results.push(json!({ "documentId": doc_id, "deferred": true }));
+                    continue;
+                }
+                MinLsnStatus::Invalid => {
+                    non_deferred_count += 1;
+                    results.push(json!({
+                        "documentId": doc_id,
+                        "failure": {
+                            "status": 400,
+                            "body": { "code": "invalid_request", "error": "invalid minLsn" },
+                        },
+                    }));
+                    continue;
+                }
+            }
+        }
+        non_deferred_count += 1;
         let pulled = build_sync_pull_response(srv, doc_id, &item, &[], None);
         let answer: Value = serde_json::from_slice(&pulled.body).unwrap_or(Value::Null);
         results.push(if pulled.status == 200 {
@@ -117,6 +152,9 @@ pub(crate) fn handle_document_pulls(
                 "failure": { "status": pulled.status, "body": answer },
             })
         });
+    }
+    if deferred_count > 0 && non_deferred_count == 0 {
+        return min_lsn_unsatisfied_response();
     }
     json_response(200, &json!({ "results": results }))
 }
@@ -226,6 +264,7 @@ fn apply_outgoing_updates(
     now_iso: &str,
 ) -> Result<PushedUpdates, HttpResponse> {
     let mut pushed = PushedUpdates::default();
+    verify_outgoing_updates_auth_and_headers(srv, doc_id, authed_user, outgoing)?;
     if let Some(refusal) = refuse_outgoing_updates(srv, doc_id, outgoing) {
         return Err(refusal);
     }

@@ -28,16 +28,9 @@ struct Api {
 
 fn folder(id: &str, parent: Option<&str>) -> SimServerContainer {
     SimServerContainer {
-        id: id.to_owned(),
-        organization_id: "org".to_owned(),
-        parent_id: parent.map(str::to_owned),
-        manifest_hash: String::new(),
-        key_epoch_id: String::new(),
-        revoked: false,
-        restoration_id: None,
         metadata_document_id: format!("{id}-name"),
-        updated_at: NOW.to_owned(),
         discovery_order: 0,
+        ..SimServerContainer::test_stub(id, "org", parent, NOW)
     }
 }
 
@@ -68,19 +61,8 @@ impl Api {
         server.documents.insert(
             id.to_owned(),
             SimServerDocument {
-                id: id.to_owned(),
-                organization_id: "org".to_owned(),
-                linked_container_ids: vec![folder.to_owned()],
-                manifest_hash: String::new(),
-                target_hash: String::new(),
-                content_key_epoch: 1,
-                access_epoch: 1,
-                updates: Vec::new(),
-                update_ids: std::collections::BTreeSet::new(),
-                latest_version_vector: String::new(),
-                purge_proof: None,
-                updated_at: NOW.to_owned(),
                 discovery_order: 0,
+                ..SimServerDocument::test_stub(id, "org", folder, NOW)
             },
         );
         server.touch_document(id, NOW);

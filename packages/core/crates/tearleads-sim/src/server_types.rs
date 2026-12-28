@@ -44,6 +44,13 @@ pub struct FaultSchedule {
     pub forge_already_bound_adoptions: u32,
     /// Optional forged attachment binding served by `GET /documents/{id}/attachments`.
     pub forged_already_bound_by_doc: BTreeMap<String, SimAttachmentBinding>,
+    /// Optional WAL LSN ceiling simulated on a lagging read replica (`minLsn > ceiling` returns `503`).
+    pub replica_lsn_ceiling: Option<u64>,
+    /// Per-device count of `minLsn`-carrying requests that transiently hit a lagging replica.
+    pub replica_lag_responses_remaining: BTreeMap<String, u32>,
+    /// Per-device count of next authenticated requests whose bearer token is expired on arrival
+    /// (returning `401 session_refresh_required`).
+    pub expire_next_session_requests: BTreeMap<String, u32>,
 }
 
 /// Simulated container metadata stored on the server.
@@ -201,6 +208,14 @@ pub struct SimAuditLog {
     pub device_paused_orgs: BTreeMap<String, BTreeSet<String>>,
     /// Per-device `Unread`/`Failed` pause state (blocks ALL orgs when `true`).
     pub device_pauses_unreadable: BTreeMap<String, bool>,
+    /// Count of `/auth/verify` requests rejected for bad/missing challenges or ML-DSA-87 signatures.
+    pub auth_signature_rejections: u64,
+    /// Count of `POST /documents/:id/sync` writes rejected for missing access or bad `WriteHeader`s.
+    pub write_header_rejections: u64,
+    /// Count of requests rejected with `401 session_refresh_required`.
+    pub session_refresh_rejections: u64,
+    /// Count of requests or batch items rejected/deferred for an unsatisfied `minLsn`.
+    pub min_lsn_rejections: u64,
 }
 
 /// Complete stateful simulated Tearleads server shared across all simulated devices.
@@ -210,10 +225,22 @@ pub struct SimServer {
     pub next_seq: u64,
     /// Active sessions (`bearer_token -> user_id`).
     pub sessions: BTreeMap<String, String>,
+    /// Expired session tokens that return `401 session_refresh_required` on use.
+    pub expired_sessions: BTreeSet<String>,
     /// Active single-use WS tickets (`ticket -> user_id`).
     pub ws_tickets: BTreeMap<String, String>,
-    /// Known ML-DSA-87 device public key fingerprints (`fingerprint -> user_id`).
+    /// Known ML-DSA-87 device/root public key fingerprints (`fingerprint -> user_id`).
     pub user_by_fingerprint: BTreeMap<String, String>,
+    /// Registered ML-DSA-87 public keys (`fingerprint -> 2592-byte public key`).
+    pub signing_public_keys: BTreeMap<String, Vec<u8>>,
+    /// Outstanding one-time auth challenges (`fingerprint -> 64-hex challenge`).
+    pub pending_auth_challenges: BTreeMap<String, String>,
+    /// Explicit container write grants (`container_id -> user_ids`). When populated for a
+    /// container, server-side write checks enforce membership in this set.
+    pub container_write_grants: BTreeMap<String, BTreeSet<String>>,
+    /// When `true`, `POST /documents/:id/sync` verifies container write access and
+    /// ML-DSA-87 `WriteHeader` signatures/hashes on every outgoing update.
+    pub enforce_write_verification: bool,
     /// Containers keyed by container ID.
     pub containers: BTreeMap<String, SimServerContainer>,
     /// Documents keyed by document ID.
@@ -273,5 +300,112 @@ impl SimServer {
         self.containers
             .values()
             .any(|container| container.metadata_document_id == document_id)
+    }
+
+    /// Registers an ML-DSA-87 signing public key for `user_id`, enabling
+    /// server-side auth challenge and `WriteHeader` verification.
+    pub fn register_signing_key(&mut self, user_id: &str, public_key: &[u8]) -> String {
+        let fp = tearleads_engine::sync::hex_lower(&tearleads_core::hash::sha256_bytes(public_key));
+        self.user_by_fingerprint
+            .insert(fp.clone(), user_id.to_owned());
+        self.signing_public_keys
+            .insert(fp.clone(), public_key.to_vec());
+        self.enforce_write_verification = true;
+        fp
+    }
+
+    /// Revokes a signing key fingerprint so future auth challenges and write
+    /// headers signed by it are rejected by the server.
+    pub fn revoke_signing_key(&mut self, fingerprint: &str) {
+        self.signing_public_keys.remove(fingerprint);
+        self.user_by_fingerprint.remove(fingerprint);
+        self.pending_auth_challenges.remove(fingerprint);
+    }
+
+    /// Grants `user_id` write access to `container_id` for server-side access checks.
+    pub fn grant_container_write(&mut self, container_id: &str, user_id: &str) {
+        self.container_write_grants
+            .entry(container_id.to_owned())
+            .or_default()
+            .insert(user_id.to_owned());
+    }
+
+    /// Revokes `user_id`'s write grant on `container_id`.
+    pub fn revoke_container_write(&mut self, container_id: &str, user_id: &str) {
+        if let Some(grants) = self.container_write_grants.get_mut(container_id) {
+            grants.remove(user_id);
+        }
+    }
+
+    /// Expires a single active bearer token so its next use returns
+    /// `401 session_refresh_required`.
+    pub fn expire_session(&mut self, token: &str) -> bool {
+        if self.sessions.remove(token).is_some() {
+            self.expired_sessions.insert(token.to_owned());
+            return true;
+        }
+        false
+    }
+
+    /// Expires every active bearer token belonging to `user_id`, returning how
+    /// many sessions were expired.
+    pub fn expire_user_sessions(&mut self, user_id: &str) -> usize {
+        let tokens: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|&(_, uid)| uid == user_id)
+            .map(|(tok, _)| tok.clone())
+            .collect();
+        let count = tokens.len();
+        for tok in tokens {
+            self.sessions.remove(&tok);
+            self.expired_sessions.insert(tok);
+        }
+        count
+    }
+
+    /// Formats the server's current monotonic sequence counter as a WAL LSN (`0/{HEX}`).
+    #[must_use]
+    pub fn current_lsn(&self) -> String {
+        format!("0/{:X}", self.next_seq)
+    }
+}
+
+#[cfg(test)]
+impl SimServerContainer {
+    pub(crate) fn test_stub(id: &str, org_id: &str, parent_id: Option<&str>, now: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            organization_id: org_id.to_owned(),
+            parent_id: parent_id.map(str::to_owned),
+            manifest_hash: String::new(),
+            key_epoch_id: String::new(),
+            revoked: false,
+            restoration_id: None,
+            metadata_document_id: format!("meta-{id}"),
+            updated_at: now.to_owned(),
+            discovery_order: 1,
+        }
+    }
+}
+
+#[cfg(test)]
+impl SimServerDocument {
+    pub(crate) fn test_stub(id: &str, org_id: &str, container_id: &str, now: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            organization_id: org_id.to_owned(),
+            linked_container_ids: vec![container_id.to_owned()],
+            manifest_hash: String::new(),
+            target_hash: String::new(),
+            content_key_epoch: 1,
+            access_epoch: 1,
+            updates: Vec::new(),
+            update_ids: BTreeSet::new(),
+            latest_version_vector: String::new(),
+            purge_proof: None,
+            updated_at: now.to_owned(),
+            discovery_order: 2,
+        }
     }
 }

@@ -390,8 +390,8 @@ fn seed_server_state(
         .map_err(|_| SimError::Internal("server lock poisoned".to_owned()))?;
     srv.next_seq = 2;
     for id in identities {
-        srv.user_by_fingerprint
-            .insert(id.signing_fingerprint.clone(), id.user_id.clone());
+        let _ = srv.register_signing_key(&id.user_id, &id.signing_public_key);
+        srv.grant_container_write(SIM_CONTAINER_ID, &id.user_id);
     }
     srv.containers.insert(
         SIM_CONTAINER_ID.to_owned(),

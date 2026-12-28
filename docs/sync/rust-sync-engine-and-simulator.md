@@ -177,18 +177,30 @@ share:
   app's request-volume tests are higher.
 - **Creating and moving.** `AppWorld` publishes folders and documents on the
   server. `POST /documents`, `/containers/with-metadata-document`, `/link`,
-  `/unlink` and `/move` are not served.
-- **Authorization.** A bearer token must name a session, and nothing else is
-  checked: not access, not signatures, not write headers. Sessions are opened
-  without the sign-in exchange and never expire. Only a refusal by the device
-  means anything here.
-- **Hints.** Only `document_update_created` is sent, for an update and for a
-  file bound to a document. A folder or note that `AppWorld` adds, a move, a
-  detached file, or a membership change reaches a device when it lists, not live.
+  `/unlink` and `/move` are not served yet.
+- **Authorization.** `SimServer` verifies ML-DSA-87 `/auth/challenge` +
+  `/auth/verify` signatures, models session expiry and `401
+  session_refresh_required` renewal, and verifies container write grants and
+  `WriteHeader` ML-DSA-87 signatures/hashes on `POST /documents/:documentId/sync`
+  when signing keys are registered (default in `AppWorld` and `SimCluster`).
+  Full principal-policy and container-manifest chain validation on server write
+  routes still belongs to the real API.
+- **Hints.** `SimServer` broadcasts `document_update_created` (for edits,
+  attachment binds, and attachment detaches) and exposes emitters for
+  `container_mutation_created`, `container_children_changed`,
+  `container_path_changed`, `document_mutation_created`, `shared_with_you`,
+  `organization_memberships_changed`, `organization_read_model_changed`,
+  `organization_read_model_access_revoked`, and `user_key_epoch_changed`.
+  Seeding helpers on `AppWorld` (`add_folder`, `add_note`) remain silent unless
+  the test emits the corresponding hint.
 - **Pull pages.** A page ends at 64 updates, never at a byte limit, and starts
   after `processedThroughUpdateId` without looking at version vectors.
 - **Projections.** Every manifest bundle is served in full, even one that the
   device says it holds, so response sizes mean nothing.
-- **Timing.** The server handles a request when it is sent and answers in
-  order, one simulated millisecond per delivery. There is no rate limit, no
-  replica lag behind `minLsn`, and no race between two requests.
+- **Timing.** By default the server handles requests on send and delivers
+  answers in FIFO order (`HttpDeliveryMode::Fifo`), one simulated millisecond
+  per delivery. Tests can opt into `HttpDeliveryMode::ReverseResponses`,
+  `HttpDeliveryMode::SeededShuffle`, pre-execution request holds
+  (`hold_http_matching` / `release_held_http*`), and simulated replica lag
+  (`replica_lsn_ceiling` / `replica_lag_responses_remaining` enforcing
+  `minLsn`). There is still no HTTP rate limit.
