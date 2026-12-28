@@ -13,22 +13,33 @@ use crate::host_frame::{
 
 /// One decoded `host_blob_op` request.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum HostBlobRequest {
+pub enum HostBlobRequest {
+    /// Read blob bytes for the given key.
     Read(String),
+    /// Write blob bytes for the given key.
     Write(String, Vec<u8>),
+    /// Delete the blob stored under the given key.
     Delete(String),
 }
 
 /// What a host answers a `host_blob_op` request with.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum HostBlobReply {
+pub enum HostBlobReply {
+    /// Write or delete completed cleanly.
     Done,
+    /// Read returned the stored bytes.
     Data(Vec<u8>),
+    /// Read found no stored blob for the key.
     NotFound,
+    /// Operation failed with a host error message.
     Failed(String),
 }
 
-pub(crate) fn decode_sql_request(bytes: &[u8]) -> Result<SqlQuery, FrameError> {
+/// Decodes one `host_sql_exec` request frame produced by [`crate::sql_codec::encode_sql_request`].
+///
+/// # Errors
+/// Returns a static reason if the frame version, lengths, tags, UTF-8, or trailing bytes are invalid.
+pub fn decode_sql_request(bytes: &[u8]) -> Result<SqlQuery, FrameError> {
     let mut reader = FrameReader::open(bytes)?;
     let sql = reader.text()?.to_owned();
     let binding_count = reader.count()?;
@@ -43,7 +54,11 @@ pub(crate) fn decode_sql_request(bytes: &[u8]) -> Result<SqlQuery, FrameError> {
     Ok(SqlQuery { sql, bindings })
 }
 
-pub(crate) fn encode_sql_ok_response(
+/// Encodes one successful `host_sql_exec` response frame.
+///
+/// # Errors
+/// Returns a static reason if row widths disagree with columns or a value is non-finite.
+pub fn encode_sql_ok_response(
     columns: &[String],
     rows: &[Vec<SqlValue>],
     rows_affected: u64,
@@ -69,7 +84,9 @@ pub(crate) fn encode_sql_ok_response(
     Ok(out)
 }
 
-pub(crate) fn encode_sql_error_response(error: &PortError) -> Vec<u8> {
+/// Encodes one error `host_sql_exec` response frame from a [`PortError`].
+#[must_use]
+pub fn encode_sql_error_response(error: &PortError) -> Vec<u8> {
     let (status, message) = match error {
         PortError::Busy(message) => (SQL_STATUS_BUSY, message),
         PortError::Unavailable(message) => (SQL_STATUS_UNAVAILABLE, message),
@@ -82,7 +99,11 @@ pub(crate) fn encode_sql_error_response(error: &PortError) -> Vec<u8> {
     out
 }
 
-pub(crate) fn decode_blob_request(bytes: &[u8]) -> Result<HostBlobRequest, FrameError> {
+/// Decodes one `host_blob_op` request frame produced by [`crate::sql_codec::encode_blob_request`].
+///
+/// # Errors
+/// Returns a static reason if the version, op byte, lengths, UTF-8, or trailing bytes are invalid.
+pub fn decode_blob_request(bytes: &[u8]) -> Result<HostBlobRequest, FrameError> {
     let mut reader = FrameReader::open(bytes)?;
     let op = reader.u8()?;
     let key = reader.text()?.to_owned();
@@ -96,7 +117,9 @@ pub(crate) fn decode_blob_request(bytes: &[u8]) -> Result<HostBlobRequest, Frame
     Ok(request)
 }
 
-pub(crate) fn encode_blob_response(reply: &HostBlobReply) -> Vec<u8> {
+/// Encodes one `host_blob_op` response frame from a [`HostBlobReply`].
+#[must_use]
+pub fn encode_blob_response(reply: &HostBlobReply) -> Vec<u8> {
     let mut out = vec![HOST_FRAME_VERSION];
     match reply {
         HostBlobReply::Done => out.push(BLOB_STATUS_OK),

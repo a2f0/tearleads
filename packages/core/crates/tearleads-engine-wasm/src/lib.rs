@@ -148,9 +148,11 @@ mod session_renewal;
 /// Per-instance session state (installed blob key + persistent sync runtime).
 pub mod session_state;
 mod slice_dirty;
-mod sql_codec;
-#[cfg(test)]
-mod sql_codec_host;
+/// Binary frame codec for synchronous `host_sql_exec` and `host_blob_op` imports.
+pub mod sql_codec;
+/// Host-side inverse binary frame codec (non-`wasm32` hosts only, for tests and fuzzing).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sql_codec_host;
 mod step_http_port;
 mod sync_background;
 mod sync_cancelled_workflows;

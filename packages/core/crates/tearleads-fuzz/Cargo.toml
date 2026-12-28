@@ -15,6 +15,7 @@ billing = [
     "tearleads-engine/billing",
     "tearleads-engine-wasm/billing",
     "tearleads-ffi/billing",
+    "tearleads-native/billing",
     "tearleads-proto/billing",
 ]
 
@@ -31,6 +32,7 @@ tearleads-engine = { path = "../tearleads-engine", default-features = false }
 # schemas, and the nightly run builds this crate without the rest of the workspace.
 tearleads-engine-wasm = { path = "../tearleads-engine-wasm", default-features = false, features = ["dev-services"] }
 tearleads-ffi = { path = "../tearleads-ffi", default-features = false }
+tearleads-native = { path = "../tearleads-native", default-features = false }
 tearleads-proto = { path = "../tearleads-proto", default-features = false }
 
 [lints]

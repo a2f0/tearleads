@@ -20,14 +20,20 @@ use std::path::{Path, PathBuf};
 use bolero::TypeGenerator;
 use bolero::generator::bolero_generator::driver::{ByteSliceDriver, Options};
 use tearleads_core::canonical::parse_canonical_json;
+use tearleads_engine::admin::org_read_model::parse_org_read_model_page;
 use tearleads_engine::sync::http::canonical_auth_origin;
+use tearleads_engine::sync::purge_selection::PurgeSelection;
 use tearleads_engine::sync::ws_codec::parse_ws_server_message;
+use tearleads_engine_wasm::sql_codec::decode_sql_response;
+use tearleads_native::sync_parsers::{
+    parse_background_sync_request_json, parse_native_sync_config_json,
+};
 use tearleads_proto::Message as _;
 use tearleads_proto::v1::RpcRequest;
 
 use crate::{
-    attachments, backup, canonical, client_and_viewmodels, crypto, engine, keying, rpc_dispatch,
-    schema, storage_session, transparency,
+    attachments, backup, canonical, client_and_viewmodels, crypto, engine, keying, native_sync_abi,
+    phase4_intents, rpc_dispatch, schema, sql_codec, storage_session, transparency,
 };
 
 struct SeedTargetSpec {
@@ -233,6 +239,45 @@ const SEED_TARGETS: &[SeedTargetSpec] = &[
                 |ops| storage_session::check_storage_session_monotonic_revisions(ops),
                 |ops| ops.len() >= 3 && ops.iter().any(|op| !op.1) && ops.iter().any(|op| op.1),
             )
+        },
+    },
+    SeedTargetSpec {
+        file_name: "host-sql-blob-frames.hex",
+        target_path: "sql_codec::fuzz_host_sql_and_blob_frame_decoders_never_panic",
+        replay: |bytes| {
+            sql_codec::check_host_sql_and_blob_frame_decoders(bytes);
+            decode_sql_response(bytes).is_ok()
+        },
+    },
+    SeedTargetSpec {
+        file_name: "native-sync-abi-json.hex",
+        target_path: "native_sync_abi::fuzz_native_sync_config_and_background_request_json",
+        replay: |bytes| {
+            native_sync_abi::check_native_sync_config_and_background_request_json(bytes);
+            parse_native_sync_config_json(bytes).is_ok()
+                || parse_background_sync_request_json(bytes).is_ok()
+        },
+    },
+    SeedTargetSpec {
+        file_name: "phase4-plain-intent-proto.hex",
+        target_path: "phase4_intents::fuzz_phase4_plain_intent_org_share_and_placement_proto",
+        replay: |bytes| {
+            phase4_intents::check_phase4_plain_intent_proto(bytes);
+            bytes.len() > 2 && bytes[0] == 0
+        },
+    },
+    SeedTargetSpec {
+        file_name: "phase4-org-read-model-and-purge.hex",
+        target_path: "phase4_intents::fuzz_phase4_org_read_model_and_purge_selection_parsers",
+        replay: |bytes| {
+            phase4_intents::check_phase4_org_read_model_and_purge_selection(bytes);
+            core::str::from_utf8(bytes).is_ok_and(|text| {
+                serde_json::from_str::<serde_json::Value>(text)
+                    .ok()
+                    .and_then(|v| parse_org_read_model_page(&v, "org-fuzz").ok())
+                    .is_some()
+                    || PurgeSelection::resume(text, "folder-root", false).is_ok()
+            })
         },
     },
     SeedTargetSpec {
