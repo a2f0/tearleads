@@ -1,3 +1,4 @@
+import { useMiniAppRouteState } from "@tearleads/windowing";
 import { useId, useState } from "react";
 import {
   ArrowsClockwiseIcon,
@@ -22,14 +23,18 @@ import type { BackupProgress } from "../../providers/db/useLocalBackupOperations
 import { formatByteSize } from "../../utils/formatByteSize";
 import { useBackupRestore } from "./BackupRestoreController";
 import { droppedFilesMessage, droppedMovesMessage } from "./leftOutMessages";
+import {
+  type BackupRestoreTab,
+  DEFAULT_BACKUP_RESTORE_TAB,
+  formatBackupRestoreRouteSegments,
+  parseBackupRestoreRouteSegments,
+} from "./routes";
 import "./BackupRestore.css";
 
 type BackupRestoreModel = ReturnType<typeof useBackupRestore>;
 
-type BackupRestoreTabId = "backup" | "restore";
-
 const BACKUP_RESTORE_TABS: ReadonlyArray<
-  MiniAppTabDescriptor<BackupRestoreTabId>
+  MiniAppTabDescriptor<BackupRestoreTab>
 > = [
   { id: "backup", label: "Backup" },
   { id: "restore", label: "Restore" },
@@ -269,7 +274,16 @@ export function BackupRestore() {
   const model = useBackupRestore();
   const busy = model.busy !== null;
   const idPrefix = useId();
-  const [activeTab, setActiveTab] = useState<BackupRestoreTabId>("backup");
+  const [localTab, setLocalTab] = useState<BackupRestoreTab>(
+    DEFAULT_BACKUP_RESTORE_TAB,
+  );
+  const { route: activeTab, setRoute: setActiveTab } = useMiniAppRouteState({
+    appId: "backup-restore",
+    formatRouteSegments: formatBackupRestoreRouteSegments,
+    localRoute: localTab,
+    parseRouteSegments: parseBackupRestoreRouteSegments,
+    setLocalRoute: setLocalTab,
+  });
 
   return (
     <MiniAppRoot className="backup-restore">
@@ -287,7 +301,7 @@ export function BackupRestore() {
           activeTab={activeTab}
           idPrefix={idPrefix}
           label={BACKUP_RESTORE_TABS_LABEL}
-          onSelect={setActiveTab}
+          onSelect={(tab) => setActiveTab(tab, { replace: true })}
           tabs={BACKUP_RESTORE_TABS}
         />
         <MiniAppTabPanel activeTab={activeTab} idPrefix={idPrefix}>

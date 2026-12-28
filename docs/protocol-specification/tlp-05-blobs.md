@@ -8,7 +8,9 @@ A blob's object key and binary chunk layout are specified in
 
 ## Blob Stage Protocol
 
-Blob bytes **MUST** be staged in object storage before attachment binding via:
+Blob bytes **MUST** be staged in object storage before attachment binding (see
+[permissions.md](../permissions.md#container-document-and-blob-permission-matrix)
+for staging, bind, detach, and read authorization) via:
 
 - `POST /blobs/stages/multipart`
 - `GET /blobs/stages/multipart/:stageId`

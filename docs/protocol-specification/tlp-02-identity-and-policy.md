@@ -68,7 +68,9 @@ not only an account create call.
   authority driving active roster state (disabled
   [roster rows](../glossary/principals.md#organization-roster-entry) may remain
   visible without access). The organization principal policy remains signed
-  principal state, not the product role source for org-manager.
+  principal state, not the product role source for org-manager. For the full
+  role and key-custody permission matrices, see
+  [permissions.md](../permissions.md#organization-roles).
 
 ### Challenge-Response, Sessions, And Device Signers (`TLP-02-R04` – `TLP-02-R06`)
 

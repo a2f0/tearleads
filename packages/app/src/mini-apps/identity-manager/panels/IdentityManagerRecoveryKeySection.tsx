@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { RecoveryKeyBackupControls } from "../../../components/identity/recovery-key/RecoveryKeyBackupControls";
 import { IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS } from "../../../components/identity/recovery-key/recoveryKeyDisclosure";
 import {
@@ -18,23 +18,42 @@ import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import { useRecoveryKeyRestore } from "../actions/useRecoveryKeyRestore";
 import { RecoveryKeyRestoreForm } from "../recovery/RecoveryKeyRestoreForm";
+import type { RecoveryKeyTab } from "../routes";
 
-type RecoveryKeyTabId = "backup" | "recovery";
-const RECOVERY_KEY_TABS: ReadonlyArray<MiniAppTabDescriptor<RecoveryKeyTabId>> =
-  [
-    { id: "backup", label: "Backup" },
-    { id: "recovery", label: "Recovery" },
-  ];
+const RECOVERY_KEY_TABS: ReadonlyArray<MiniAppTabDescriptor<RecoveryKeyTab>> = [
+  { id: "backup", label: "Backup" },
+  { id: "recovery", label: "Recovery" },
+];
+
+/**
+ * Runs as the shown tab changes, however it does: the tab list, Back, or a
+ * link. Before paint, so that the next tab never shows what the last one left.
+ */
+function useTabChange(
+  tab: RecoveryKeyTab,
+  onChange: (tab: RecoveryKeyTab) => void,
+) {
+  const shownTabRef = useRef(tab);
+  useLayoutEffect(() => {
+    if (shownTabRef.current !== tab) {
+      shownTabRef.current = tab;
+      onChange(tab);
+    }
+  });
+}
 
 export function IdentityManagerRecoveryKeySection({
+  activeTab,
   locked = false,
+  selectTab,
 }: {
+  readonly activeTab: RecoveryKeyTab;
   readonly locked?: boolean;
+  readonly selectTab: (tab: RecoveryKeyTab) => void;
 }) {
   const { seedPhrase, signingFingerprint, signingKeyPair } = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
   const idPrefix = useId();
-  const [activeTab, setActiveTab] = useState<RecoveryKeyTabId>("backup");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const feedback: RecoveryKeyFeedback = { setError, setStatus };
@@ -44,6 +63,17 @@ export function IdentityManagerRecoveryKeySection({
     IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS,
   );
   const restore = useRecoveryKeyRestore(feedback);
+  useTabChange(activeTab, (tab) => {
+    disclosure.hide();
+    disclosure.cancelDisclosure();
+    setError(null);
+    if (tab === "recovery") {
+      setStatus(null);
+    } else {
+      restore.setRestorePassphrase("");
+      restore.clearPendingTwoFactor();
+    }
+  });
 
   return (
     <MiniAppSection>
@@ -56,20 +86,7 @@ export function IdentityManagerRecoveryKeySection({
         activeTab={activeTab}
         idPrefix={idPrefix}
         label="Recovery key sections"
-        onSelect={(tab) => {
-          if (tab === activeTab) return;
-          disclosure.hide();
-          disclosure.cancelDisclosure();
-          setError(null);
-          if (tab === "recovery") {
-            setStatus(null);
-          }
-          if (tab !== "recovery") {
-            restore.setRestorePassphrase("");
-            restore.clearPendingTwoFactor();
-          }
-          setActiveTab(tab);
-        }}
+        onSelect={selectTab}
         tabs={RECOVERY_KEY_TABS}
       />
       <MiniAppTabPanel activeTab={activeTab} idPrefix={idPrefix}>
