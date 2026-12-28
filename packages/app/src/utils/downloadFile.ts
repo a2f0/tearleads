@@ -22,11 +22,13 @@ type ShowSaveFilePickerFn = (options?: {
   readonly suggestedName?: string;
 }) => Promise<BrowserFileSystemFileHandle>;
 
+function isShowSaveFilePicker(value: unknown): value is ShowSaveFilePickerFn {
+  return typeof value === "function";
+}
+
 function getShowSaveFilePicker(): ShowSaveFilePickerFn | null {
   const candidate: unknown = Reflect.get(globalThis, "showSaveFilePicker");
-  return typeof candidate === "function"
-    ? (candidate as ShowSaveFilePickerFn)
-    : null;
+  return isShowSaveFilePicker(candidate) ? candidate : null;
 }
 
 function errorName(error: unknown): string | null {
@@ -84,6 +86,28 @@ async function removeEmptyPlaceholderFileBestEffort(
   }
 }
 
+async function writeChunksToFileHandle(
+  handle: BrowserFileSystemFileHandle,
+  chunks: AsyncIterable<Uint8Array<ArrayBuffer>>,
+): Promise<void> {
+  let writable: BrowserFileSystemWritableStream | null = null;
+  try {
+    writable = await handle.createWritable();
+    for await (const chunk of chunks) {
+      if (chunk.byteLength > 0) {
+        await writable.write(chunk);
+      }
+    }
+    await writable.close();
+  } catch (writeError: unknown) {
+    if (writable !== null) {
+      await writable.abort(writeError).catch(() => undefined);
+    }
+    await removeEmptyPlaceholderFileBestEffort(handle);
+    throw writeError;
+  }
+}
+
 async function saveStreamViaFilePicker(
   picker: ShowSaveFilePickerFn,
   request: SaveFileStreamRequest,
@@ -101,20 +125,8 @@ async function saveStreamViaFilePicker(
     throw pickerError;
   }
 
-  const writable = await handle.createWritable();
-  try {
-    for await (const chunk of request.chunks) {
-      if (chunk.byteLength > 0) {
-        await writable.write(chunk);
-      }
-    }
-    await writable.close();
-    return "saved";
-  } catch (writeError: unknown) {
-    await writable.abort(writeError).catch(() => undefined);
-    await removeEmptyPlaceholderFileBestEffort(handle);
-    throw writeError;
-  }
+  await writeChunksToFileHandle(handle, request.chunks);
+  return "saved";
 }
 
 /**

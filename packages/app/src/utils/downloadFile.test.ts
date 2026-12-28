@@ -177,6 +177,32 @@ test("createBrowserFileSaver.saveFileStream preserves non-empty pre-existing fil
   expect(removed).toBe(false);
 });
 
+test("createBrowserFileSaver.saveFileStream removes empty placeholder when createWritable rejects", async () => {
+  let removed = false;
+
+  Reflect.set(globalThis, "showSaveFilePicker", async () => ({
+    async createWritable() {
+      throw new Error("permission revoked");
+    },
+    async getFile() {
+      return { size: 0 };
+    },
+    async remove() {
+      removed = true;
+    },
+  }));
+
+  const saver = createBrowserFileSaver();
+  await expect(
+    saver.saveFileStream?.({
+      chunks: chunksOf([new Uint8Array([1])]),
+      fileName: "locked.tbu",
+    }),
+  ).rejects.toThrow("permission revoked");
+
+  expect(removed).toBe(true);
+});
+
 test("createBrowserFileSaver.saveFileStream falls back to chunked Blob download on SecurityError", async () => {
   const capturedBlobs: Blob[] = [];
   const createObjectUrl = spyOn(URL, "createObjectURL").mockImplementation(
