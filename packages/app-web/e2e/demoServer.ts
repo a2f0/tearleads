@@ -9,3 +9,8 @@ const { APP_WEB_DEMO_PORT = "3112" } = process.env;
 
 export const DEMO_APP_PORT = APP_WEB_DEMO_PORT;
 export const DEMO_APP_URL = `http://127.0.0.1:${APP_WEB_DEMO_PORT}`;
+/**
+ * The first demo boot signs both peers in and shares between them (~80 API
+ * requests); a busy CI runner needs more than 30 seconds for that.
+ */
+export const DEMO_BOOTSTRAP_SYNC_TIMEOUT_MS = 90_000;

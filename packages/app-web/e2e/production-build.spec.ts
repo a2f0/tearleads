@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { DEMO_BOOTSTRAP_SYNC_TIMEOUT_MS } from "./demoServer";
 import { cjkPdf, uploadAndOpenPdf } from "./pdfFixtures";
 import { menuButton, PAGE_CORE, waitForServiceWorker } from "./productionPage";
 import { observeProductionSentry } from "./productionSentryAssertions";
@@ -208,21 +209,31 @@ function testDemoContinuitySeeding(site: () => ProductionSite): void {
   test("continuity seeding works when the engine worker comes from the service worker", async ({
     page,
   }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(150_000 + DEMO_BOOTSTRAP_SYNC_TIMEOUT_MS);
     site().setApiOrigin(SIGNED_IN_API_URL);
     try {
       await page.goto(site().origin);
       const leftPane = page.locator(".pane-left");
+      const rightPane = page.locator(".pane-right");
       await expect(leftPane).toBeVisible();
+      await expect(rightPane).toBeVisible();
       await waitForServiceWorker(page);
-      // Wait for initial registration and bootstrap sync to settle before
-      // reloading so in-flight POSTs are not aborted mid-flight (see demo-reload).
-      await expect(
-        leftPane.getByRole("button", {
-          exact: true,
-          name: "All changes synced",
-        }),
-      ).toBeVisible({ timeout: 60_000 });
+      // Wait for both peers' initial registration and bootstrap sync to settle
+      // before reloading so in-flight POSTs are not aborted mid-flight (see demo-reload).
+      await Promise.all([
+        expect(
+          leftPane.getByRole("button", {
+            exact: true,
+            name: "All changes synced",
+          }),
+        ).toBeVisible({ timeout: DEMO_BOOTSTRAP_SYNC_TIMEOUT_MS }),
+        expect(
+          rightPane.getByRole("button", {
+            exact: true,
+            name: "All changes synced",
+          }),
+        ).toBeVisible({ timeout: DEMO_BOOTSTRAP_SYNC_TIMEOUT_MS }),
+      ]);
 
       // Reload under the controlling service worker so /engine/*/engine-worker.js
       // is served from Cache Storage (whose cached Response.url has no #fragment).
