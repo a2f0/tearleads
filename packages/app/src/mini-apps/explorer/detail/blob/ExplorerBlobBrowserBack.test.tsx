@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import type { BlobInfo } from "@tearleads/client-sdk";
 import {
   useWindowBackActionValue,
@@ -13,7 +13,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { EMPTY_BLOB_STORE } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
-import { createTestBlobRow } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
+import {
+  createTestBlobRow,
+  RoutedBlobBrowser,
+} from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 import { BLOB_LIST_LABELS } from "../../../shared/blob-pick/blob-list/blobListLabels";
 import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
 import type { BlobBrowserRoute } from "./useBlobBrowserData";
@@ -49,6 +52,7 @@ function renderBlobBrowser(initial: {
   route: BlobBrowserRoute;
 }) {
   const moves: Array<BlobBrowserRoute & { replace: boolean }> = [];
+  const searches: string[] = [];
   let { route, rows } = initial;
   const createElement = () => {
     const loaded = rows;
@@ -57,6 +61,7 @@ function renderBlobBrowser(initial: {
         <ExplorerBlobBrowserPanel
           blobStore={EMPTY_BLOB_STORE}
           loadBlobInfo={async ({ query = "" } = {}) => {
+            searches.push(query);
             const found = loaded.filter((blob) =>
               [blob.name, blob.blobId, blob.storageKey].some((text) =>
                 text?.includes(query),
@@ -90,6 +95,7 @@ function renderBlobBrowser(initial: {
       return update();
     },
     moves,
+    searches,
     open: async (blobId: string) => {
       fireEvent.click(await view.findByRole("button", { name: blobId }));
       await update();
@@ -144,7 +150,7 @@ test("a link opens its blob, and leaves the list as it was", async () => {
 });
 
 test("a linked blob opens once it is here, unless another search is made", async () => {
-  const { moves, setRows, update, view } = renderBlobBrowser({
+  const { moves, searches, setRows, update, view } = renderBlobBrowser({
     rows: [FRONT],
     route: { blobId: "blob-2", storageKey: null },
   });
@@ -154,6 +160,7 @@ test("a linked blob opens once it is here, unless another search is made", async
   expect(await view.findByText("Blob Metadata")).toBeTruthy();
 
   await setRows([FRONT]);
+  searches.length = 0;
   fireEvent.change(getSearch(view), {
     target: { value: "front" },
   });
@@ -161,6 +168,8 @@ test("a linked blob opens once it is here, unless another search is made", async
   await update();
   expect(await view.findByRole("button", { name: "blob-1" })).toBeTruthy();
   expect(getSearchText(view)).toBe("front");
+  // The whole list is not read on the way from the one search to the other.
+  expect(new Set(searches)).toEqual(new Set(["front"]));
 });
 
 test("an open blob that uploads stays open under its new id", async () => {
@@ -178,4 +187,38 @@ test("an open blob that uploads stays open under its new id", async () => {
   ]);
   expect((await view.findAllByText("blob-3")).length).toBeGreaterThan(0);
   expect(view.getByText("Blob Metadata")).toBeTruthy();
+});
+
+test("correcting a link's search leaves the caret where it is", async () => {
+  const view = render(
+    <RoutedBlobBrowser
+      blobStore={EMPTY_BLOB_STORE}
+      loadBlobInfo={async () => ({ rows: [], totalCount: 0 })}
+      nodes={[]}
+      onCancelBlobPick={() => undefined}
+      online
+      openDocumentInfoRoute={() => undefined}
+      route={{ blobId: "blob-2", storageKey: null }}
+      selectDocumentProjection={() => undefined}
+    />,
+  );
+  await act(async () => undefined);
+  const search = getSearch(view);
+  if (!(search instanceof HTMLInputElement)) throw new Error("No search box");
+  search.focus();
+  const moveCaret = spyOn(search, "setSelectionRange");
+  fireEvent.change(search, { target: { value: "blob-1-2" } });
+  await act(async () => undefined);
+  expect(getSearchText(view)).toBe("blob-1-2");
+  expect(document.activeElement).toBe(search);
+  expect(moveCaret).not.toHaveBeenCalled();
+});
+
+test("a row's menu closes when Back or Forward opens a blob", async () => {
+  const { follow, view } = renderBlobBrowser({ rows: [FRONT], route: LIST });
+  fireEvent.contextMenu(await view.findByRole("button", { name: "blob-1" }));
+  expect(view.getByText("Download")).toBeTruthy();
+  await follow({ blobId: "blob-1", storageKey: null });
+  expect(view.getByText("Blob Metadata")).toBeTruthy();
+  expect(document.querySelector(".menu")).toBeNull();
 });

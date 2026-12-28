@@ -220,6 +220,10 @@ export function useBlobList(params: {
   });
   const isWindowPending = blobInfo.offset !== offset;
   const isResettingWindow = isWindowPending && offset === 0;
+  const { setImmediateQuery, setQuery } = search;
+  // Typed over a link's search, a query runs at once: waiting would run the
+  // list's own search in between.
+  const handleQueryChange = linkQuery === null ? setQuery : setImmediateQuery;
   const handleSort = useCallback((key: BlobInfoSortKey) => {
     setSort((currentSort) => getNextBlobInfoSort(currentSort, key));
   }, []);
@@ -227,7 +231,7 @@ export function useBlobList(params: {
   return {
     ...list,
     blobInfo,
-    handleQueryChange: search.setQuery,
+    handleQueryChange,
     handleSort,
     isWindowPending,
     query: linkQuery ?? search.query,

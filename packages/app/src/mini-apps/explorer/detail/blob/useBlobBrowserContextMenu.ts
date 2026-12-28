@@ -52,14 +52,15 @@ export function useBlobBrowserContextMenu(params: {
 
   const openBlobKey = openBlob?.key ?? null;
 
-  // A stale download message must not linger once the user moves on, so clear
-  // it when the search query or the open blob changes. Bumping the request
-  // id also invalidates any in-flight download so its late result cannot
-  // re-show a message after the user has navigated away.
+  // A row's menu and a stale download message must not linger once the user
+  // moves on, so clear both when the search query or the open blob changes.
+  // Bumping the request id also invalidates any in-flight download so its late
+  // result cannot re-show a message after the user has navigated away.
   useEffect(() => {
+    closeContextMenu();
     clearDownloadMessage();
     downloadRequestRef.current += 1;
-  }, [query, openBlobKey, clearDownloadMessage]);
+  }, [query, openBlobKey, clearDownloadMessage, closeContextMenu]);
 
   const downloadBlob = useCallback(
     (blob: BlobInfo) => {
