@@ -7,7 +7,9 @@
 //! merged by three-way line diff (text), row ID (per-field, including deletions),
 //! field key, and attachment slot ID so neither device's offline work is lost.
 
-use loro::LoroDoc;
+use std::ops::ControlFlow;
+
+use loro::{ContainerID, ContainerType, Frontiers, LoroDoc, LoroValue, ValueOrContainer};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState,
 };
@@ -15,17 +17,18 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use crate::crdt::document_shape::{
-    DocumentRowAttribution, RawFieldValue, add_document_attachments, delete_document_row,
-    list_document_attachments, list_document_rows, read_document_text, read_raw_structured_fields,
-    remove_document_attachments, replace_document_row, set_document_text, upsert_document_row,
-    write_structured_fields,
+    DOCUMENT_FIELDS_MAP_KEY, DocumentRowAttribution, RawFieldValue, add_document_attachments,
+    delete_document_row, list_document_attachments, list_document_rows, read_document_text,
+    read_raw_structured_fields, remove_document_attachments, replace_document_row,
+    set_document_text, upsert_document_row, write_structured_fields,
 };
 use crate::crdt::{
     EngineCrdtError, carry_edits, create_document_with_peer_id, decode_base64,
-    decode_version_vector, encode_version_vector, export_full_history_snapshot, import_snapshot,
-    import_updates, satisfies_version_vector,
+    decode_version_vector, encode_version_vector, export_full_history_snapshot,
+    get_import_blob_metadata, import_snapshot, import_updates, satisfies_version_vector,
 };
 use crate::editing::{read_stored_document_icon, write_stored_document_icon};
+use crate::seed::deterministic::SeedProvenance;
 use crate::seed::documents::append_note_addition;
 
 use super::super::super::SyncError;
@@ -42,11 +45,98 @@ pub(super) fn clone_doc_with_peer(src: &LoroDoc, peer_id: u64) -> Result<LoroDoc
     Ok(cloned)
 }
 
+/// Collects every row `@id` that is currently present OR ever existed in `doc`'s
+/// Loro history (including rows later removed by `delete_document_row`), so an
+/// untouched `seed-add:` on another device never resurrects a deleted addition row.
+fn historical_row_ids(doc: &LoroDoc) -> StringSet {
+    let mut ids: StringSet = list_document_rows(doc).into_iter().map(|r| r.id).collect();
+    let frontiers: Vec<_> = doc.oplog_frontiers().iter().collect();
+    let mut map_cids = Vec::new();
+    let _ = doc.travel_change_ancestors(&frontiers, &mut |meta| {
+        for cid in doc.get_changed_containers_in(meta.id, meta.len) {
+            if matches!(
+                cid,
+                ContainerID::Normal {
+                    container_type: ContainerType::Map,
+                    ..
+                }
+            ) {
+                map_cids.push(cid);
+            }
+        }
+        ControlFlow::Continue(())
+    });
+    for cid in map_cids {
+        let map = doc.get_map(cid);
+        if let Some(ValueOrContainer::Value(LoroValue::String(row_id))) = map.get("@id")
+            && !row_id.is_empty()
+        {
+            ids.insert(row_id.as_ref().to_owned());
+        }
+    }
+    ids
+}
+
+/// Applies ONLY genuinely missing deterministic seed additions (`base_doc` ->
+/// `full_doc`) onto `target`, never overwriting remote edits or resurrecting
+/// remote deletions of addition fields or rows.
+fn reapply_seed_addition_diff(
+    target: &LoroDoc,
+    base_doc: &LoroDoc,
+    full_doc: &LoroDoc,
+) -> Result<(), SyncError> {
+    let (base_text, full_text) = (read_document_text(base_doc), read_document_text(full_doc));
+    if full_text != base_text
+        && let Some(addition) = full_text
+            .strip_prefix(&base_text)
+            .map(|s| s.trim_start_matches('\n'))
+            .filter(|s| !s.is_empty())
+        && let Some(next) = append_note_addition(&read_document_text(target), addition)
+    {
+        set_document_text(target, &next)?;
+    }
+    let base_fields = read_raw_structured_fields(base_doc);
+    let target_fields = read_raw_structured_fields(target);
+    let target_fields_map = target.get_map(DOCUMENT_FIELDS_MAP_KEY);
+    let mut patch = StringMap::new();
+    for (key, val) in read_raw_structured_fields(full_doc) {
+        if base_fields.get(key.as_str()) == Some(&val) {
+            continue;
+        }
+        let target_untouched = if base_fields.contains_key(key.as_str()) {
+            target_fields.get(key.as_str()) == base_fields.get(key.as_str())
+        } else {
+            target_fields_map.get_last_editor(key.as_str()).is_none()
+        };
+        if target_untouched && let RawFieldValue::String(s) = val {
+            let _ = patch.insert(key, Some(s));
+        }
+    }
+    if !patch.is_empty() {
+        write_structured_fields(target, &patch)?;
+    }
+    let base_rows: StringSet = list_document_rows(base_doc)
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    let seen_target_rows = historical_row_ids(target);
+    for row in list_document_rows(full_doc) {
+        if !base_rows.contains(row.id.as_str()) && !seen_target_rows.contains(row.id.as_str()) {
+            let attr = DocumentRowAttribution {
+                user_id: row.updated_by,
+                at: row.updated_at,
+            };
+            upsert_document_row(target, &row.id, &row.fields, &attr)?;
+        }
+    }
+    target.commit();
+    Ok(())
+}
+
 /// Re-applies any `seed-add:` additions (note text suffix, structured field
 /// updates, or new rows) that were baked into a `seed-*+add` checkpoint (i.e.
 /// covered by `cp_end_vv`) and are absent from `target`, without duplicating
-/// founding content. Later `seed-add:` rows built on top of post-seed `local:`
-/// edits are excluded here and carried forward by `replay_post_seed_edits`.
+/// founding content or resurrecting remote edits/deletions.
 pub(super) fn reapply_missing_seed_additions(
     target: &LoroDoc,
     cp_end_vv: &str,
@@ -55,11 +145,11 @@ pub(super) fn reapply_missing_seed_additions(
     let mut init_blobs = Vec::new();
     let mut add_blobs = Vec::new();
     for u in tail {
-        match crate::seed::deterministic::SeedProvenance::parse_update_id(&u.id) {
-            Some(crate::seed::deterministic::SeedProvenance::Initial) => {
+        match SeedProvenance::parse_update_id(&u.id) {
+            Some(SeedProvenance::Initial) => {
                 init_blobs.push(Zeroizing::new(decode_base64(&u.update_data)?));
             }
-            Some(crate::seed::deterministic::SeedProvenance::Addition)
+            Some(SeedProvenance::Addition)
                 if let HistoryUpdateState::QueuedLocal {
                     partial: Some(ref range),
                     ..
@@ -79,52 +169,7 @@ pub(super) fn reapply_missing_seed_additions(
     let local_full = LoroDoc::new();
     import_updates(&local_full, &init_blobs)?;
     import_updates(&local_full, &add_blobs)?;
-
-    let (base_text, full_text) = (
-        read_document_text(&local_base),
-        read_document_text(&local_full),
-    );
-    if full_text != base_text
-        && let Some(addition) = full_text
-            .strip_prefix(&base_text)
-            .map(|s| s.trim_start_matches('\n'))
-            .filter(|s| !s.is_empty())
-        && let Some(next) = append_note_addition(&read_document_text(target), addition)
-    {
-        set_document_text(target, &next)?;
-    }
-    let base_fields = read_raw_structured_fields(&local_base);
-    let target_fields = read_raw_structured_fields(target);
-    let mut patch = StringMap::new();
-    for (key, val) in read_raw_structured_fields(&local_full) {
-        if base_fields.get(key.as_str()) != Some(&val)
-            && target_fields.get(key.as_str()) == base_fields.get(key.as_str())
-            && let RawFieldValue::String(s) = val
-        {
-            let _ = patch.insert(key, Some(s));
-        }
-    }
-    if !patch.is_empty() {
-        write_structured_fields(target, &patch)?;
-    }
-    let base_rows: StringSet = list_document_rows(&local_base)
-        .into_iter()
-        .map(|r| r.id)
-        .collect();
-    let target_rows: StringSet = list_document_rows(target)
-        .into_iter()
-        .map(|r| r.id)
-        .collect();
-    for row in list_document_rows(&local_full) {
-        if !base_rows.contains(row.id.as_str()) && !target_rows.contains(row.id.as_str()) {
-            let attr = DocumentRowAttribution {
-                user_id: row.updated_by,
-                at: row.updated_at,
-            };
-            upsert_document_row(target, &row.id, &row.fields, &attr)?;
-        }
-    }
-    Ok(())
+    reapply_seed_addition_diff(target, &local_base, &local_full)
 }
 
 fn merge_fields_three_way(
@@ -270,40 +315,30 @@ fn replay_post_seed_semantic(
     Ok(())
 }
 
-/// Replays ONLY the edits made after `cp.end_version_vector` onto `working`,
-/// leaving out discarded local `seed-init:` operations. Uses positional Loro
-/// `carry_edits` ONLY when `working`'s text and row ID order still match the
-/// local seed checkpoint verbatim; otherwise merges by three-way text diff, row
-/// ID, field key, and attachment slot ID.
-pub(super) fn replay_post_seed_edits(
+/// Carries local edits (`base_doc` -> `local_doc`, starting at `from`) onto
+/// `working`, using positional Loro `carry_edits` ONLY when `working`'s text
+/// and row ID order match `base_doc` verbatim and container IDs still align;
+/// otherwise merges semantically by diff3 text, icon, fields, row ID, and
+/// attachment slot ID.
+pub(crate) fn carry_or_merge_doc_edits(
     working: &mut LoroDoc,
-    cp: &DocumentHistoryCheckpoint,
+    base_doc: &LoroDoc,
     local_doc: &LoroDoc,
+    from: &Frontiers,
     write_peer: u64,
 ) -> Result<(), SyncError> {
-    local_doc.commit();
-    let local_end_vv = encode_version_vector(local_doc);
-    if satisfies_version_vector(Some(&cp.end_version_vector), &local_end_vv)? {
-        return Ok(());
-    }
-    let seed_doc = LoroDoc::new();
-    if !cp.snapshot.is_empty() {
-        import_snapshot(&seed_doc, &Zeroizing::new(decode_base64(&cp.snapshot)?))?;
-    }
-    let same_text = read_document_text(working) == read_document_text(&seed_doc);
+    let same_text = read_document_text(working) == read_document_text(base_doc);
     let working_row_ids: Vec<String> = list_document_rows(working)
         .into_iter()
         .map(|r| r.id)
         .collect();
-    let seed_row_ids: Vec<String> = list_document_rows(&seed_doc)
+    let base_row_ids: Vec<String> = list_document_rows(base_doc)
         .into_iter()
         .map(|r| r.id)
         .collect();
-    if same_text && working_row_ids == seed_row_ids {
-        let seed_vv = decode_version_vector(Some(&cp.end_version_vector))?;
-        let from = local_doc.vv_to_frontiers(&seed_vv);
+    if same_text && working_row_ids == base_row_ids {
         let diff = local_doc
-            .diff(&from, &local_doc.oplog_frontiers())
+            .diff(from, &local_doc.oplog_frontiers())
             .map_err(EngineCrdtError::from)?;
         let candidate = clone_doc_with_peer(working, write_peer)?;
         if carry_edits(&candidate, &diff).is_ok() {
@@ -312,7 +347,87 @@ pub(super) fn replay_post_seed_edits(
             return Ok(());
         }
     }
-    replay_post_seed_semantic(working, &seed_doc, local_doc)
+    replay_post_seed_semantic(working, base_doc, local_doc)
+}
+
+/// Replays ONLY post-checkpoint edits onto `working`, separating uncompacted
+/// `seed-add:` tail rows (applied via `reapply_seed_addition_diff` so untouched
+/// additions never overwrite or resurrect remote edits/deletions) from user
+/// edit segments (merged via `carry_or_merge_doc_edits`).
+pub(super) fn replay_post_seed_edits(
+    working: &mut LoroDoc,
+    cp: &DocumentHistoryCheckpoint,
+    tail: &[DocumentHistoryUpdate],
+    local_doc: &LoroDoc,
+    write_peer: u64,
+) -> Result<(), SyncError> {
+    local_doc.commit();
+    let local_end_vv = encode_version_vector(local_doc);
+    if satisfies_version_vector(Some(&cp.end_version_vector), &local_end_vv)? {
+        return Ok(());
+    }
+    let cur = LoroDoc::new();
+    if !cp.snapshot.is_empty() {
+        import_snapshot(&cur, &Zeroizing::new(decode_base64(&cp.snapshot)?))?;
+    }
+    let ordered = owner::order_tail_causally(Some(cp), tail)?;
+    let mut post_cp: Vec<&DocumentHistoryUpdate> = Vec::new();
+    for row in ordered {
+        if SeedProvenance::Initial.matches_update_id(&row.id) {
+            continue;
+        }
+        let covered = if let HistoryUpdateState::QueuedLocal {
+            partial: Some(range),
+            ..
+        } = &row.state
+        {
+            satisfies_version_vector(Some(&cp.end_version_vector), &range.end_version_vector)?
+        } else {
+            let blob = Zeroizing::new(decode_base64(&row.update_data)?);
+            let meta = get_import_blob_metadata(&blob)?;
+            satisfies_version_vector(
+                Some(&cp.end_version_vector),
+                &meta.partial_end_version_vector,
+            )?
+        };
+        if !covered {
+            post_cp.push(row);
+        }
+    }
+    if post_cp.is_empty() {
+        let seed_vv = decode_version_vector(Some(&cp.end_version_vector))?;
+        let from = local_doc.vv_to_frontiers(&seed_vv);
+        return carry_or_merge_doc_edits(working, &cur, local_doc, &from, write_peer);
+    }
+    let mut idx = 0;
+    while idx < post_cp.len() {
+        let Some(&row) = post_cp.get(idx) else {
+            break;
+        };
+        if SeedProvenance::Addition.matches_update_id(&row.id) {
+            let before_add = clone_doc_with_peer(&cur, 1)?;
+            owner::import_row_into(&cur, row)?;
+            reapply_seed_addition_diff(working, &before_add, &cur)?;
+            idx += 1;
+            continue;
+        }
+        if SeedProvenance::is_seed_update(&row.id) {
+            owner::import_row_into(&cur, row)?;
+            idx += 1;
+            continue;
+        }
+        let before = clone_doc_with_peer(&cur, 1)?;
+        let from = cur.oplog_frontiers();
+        while let Some(&edit_row) = post_cp
+            .get(idx)
+            .filter(|r| !SeedProvenance::is_seed_update(&r.id))
+        {
+            owner::import_row_into(&cur, edit_row)?;
+            idx += 1;
+        }
+        carry_or_merge_doc_edits(working, &before, &cur, &from, write_peer)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

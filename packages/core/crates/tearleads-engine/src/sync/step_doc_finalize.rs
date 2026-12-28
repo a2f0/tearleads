@@ -39,6 +39,8 @@ pub(super) mod lost_ops;
 #[path = "step_doc_seed_reconcile.rs"]
 mod seed_reconcile;
 
+pub(crate) use seed_reconcile::carry_or_merge_doc_edits;
+
 impl DocumentSyncStepMachine {
     /// Audits each newly arrived live server projection against any persisted
     /// content-key pin, skipping cached projections and deduplicating a rewind

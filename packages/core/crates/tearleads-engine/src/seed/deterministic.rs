@@ -383,4 +383,14 @@ impl SeedProvenance {
             None
         }
     }
+
+    #[must_use]
+    pub(crate) fn matches_update_id(self, id: &str) -> bool {
+        Self::parse_update_id(id) == Some(self)
+    }
+
+    #[must_use]
+    pub(crate) fn is_seed_update(id: &str) -> bool {
+        Self::parse_update_id(id).is_some()
+    }
 }

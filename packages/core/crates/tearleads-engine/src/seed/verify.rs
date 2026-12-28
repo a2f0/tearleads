@@ -442,7 +442,6 @@ where
         &link_key,
         expected_folder,
         &founding_spec.key,
-        is_owner,
     )?;
     if stored.checkpoint.is_none() && stored.tail_rows.is_empty() {
         return Err(SeedError::VerificationFailed(format!(

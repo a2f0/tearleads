@@ -24,6 +24,7 @@ use crate::editing::{
     DOCUMENTS_APP_KIND, persist_attachment_projections_in_tx, read_stored_document_icon,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_pulled_document_projections};
+use crate::seed::deterministic::SeedProvenance;
 
 use super::super::SyncError;
 use super::super::document_write::random_uuid_v4;
@@ -38,6 +39,8 @@ use super::super::tail_settlement::reconstruct_document_from_storage;
 
 #[path = "step_doc_seed_merge.rs"]
 mod seed_merge;
+
+pub(crate) use seed_merge::carry_or_merge_doc_edits;
 
 const MAX_SEED_VERIFY_CONTINUATIONS: u32 = 128;
 
@@ -107,17 +110,16 @@ fn load_adopted_seed_state<S: StoragePort + ?Sized>(
         return Ok(None);
     }
     let cp = get_history_checkpoint(storage, app_kind, local_id)?;
-    let mode = if queued.iter().any(|u| {
-        crate::seed::deterministic::SeedProvenance::parse_update_id(&u.id)
-            == Some(crate::seed::deterministic::SeedProvenance::OwnerMerge)
-    }) {
+    let mode = if queued
+        .iter()
+        .any(|u| SeedProvenance::OwnerMerge.matches_update_id(&u.id))
+    {
         AdoptedSeedMode::OwnerMerge(cp)
     } else if let Some(cp) = cp
         && is_pure_seed_revision(&cp.revision)
-        && queued.iter().any(|u| {
-            crate::seed::deterministic::SeedProvenance::parse_update_id(&u.id)
-                == Some(crate::seed::deterministic::SeedProvenance::Initial)
-        })
+        && queued
+            .iter()
+            .any(|u| SeedProvenance::Initial.matches_update_id(&u.id))
     {
         AdoptedSeedMode::PureSeed(cp)
     } else {
@@ -373,35 +375,14 @@ impl DocumentSyncStepMachine {
                 sample_fresh_peer_salt_for_step(deps, signed, old_peer, &self.local_id)?;
             (Some(salt), peer)
         };
-        let mut working = seed_merge::clone_doc_with_peer(signed, write_peer)?;
-        match resolved {
-            ResolvedAdoptedSeed::PureSeed { cp } => {
-                if let Some(tag) = owner_version_tag {
-                    let seed_doc = LoroDoc::new();
-                    if !cp.snapshot.is_empty() {
-                        import_snapshot(&seed_doc, &Zeroizing::new(decode_base64(&cp.snapshot)?))?;
-                    }
-                    seed_merge::owner::merge_owner_seed_version_onto(&working, &seed_doc, tag)?;
-                } else if cp.revision.ends_with("+add") {
-                    seed_merge::reapply_missing_seed_additions(
-                        &working,
-                        &cp.end_version_vector,
-                        &tail,
-                    )?;
-                }
-                seed_merge::replay_post_seed_edits(&mut working, cp, &local_recon.doc, write_peer)?;
-            }
-            ResolvedAdoptedSeed::OwnerMerge { plan, .. } => {
-                if let Some(tag) = owner_version_tag {
-                    seed_merge::owner::merge_owner_seed_version_onto(
-                        &working,
-                        &plan.latest_seed_doc,
-                        tag,
-                    )?;
-                }
-                seed_merge::owner::replay_owner_merge_plan(&working, plan)?;
-            }
-        }
+        let working = build_reconciled_working_doc(
+            signed,
+            write_peer,
+            resolved,
+            &tail,
+            &local_recon.doc,
+            owner_version_tag,
+        )?;
 
         let unsent = if working.oplog_vv() == *signed_ops {
             Zeroizing::new(Vec::new())
@@ -451,4 +432,40 @@ impl DocumentSyncStepMachine {
         }
         Ok(None)
     }
+}
+
+fn build_reconciled_working_doc(
+    signed: &LoroDoc,
+    write_peer: u64,
+    resolved: &ResolvedAdoptedSeed,
+    tail: &[DocumentHistoryUpdate],
+    local_doc: &LoroDoc,
+    owner_version_tag: Option<&str>,
+) -> Result<LoroDoc, SyncError> {
+    let mut working = seed_merge::clone_doc_with_peer(signed, write_peer)?;
+    match resolved {
+        ResolvedAdoptedSeed::PureSeed { cp } => {
+            if let Some(tag) = owner_version_tag {
+                let seed_doc = LoroDoc::new();
+                if !cp.snapshot.is_empty() {
+                    import_snapshot(&seed_doc, &Zeroizing::new(decode_base64(&cp.snapshot)?))?;
+                }
+                seed_merge::owner::merge_owner_seed_version_onto(&working, &seed_doc, tag)?;
+            } else if cp.revision.ends_with("+add") {
+                seed_merge::reapply_missing_seed_additions(&working, &cp.end_version_vector, tail)?;
+            }
+            seed_merge::replay_post_seed_edits(&mut working, cp, tail, local_doc, write_peer)?;
+        }
+        ResolvedAdoptedSeed::OwnerMerge { plan, .. } => {
+            if let Some(tag) = owner_version_tag {
+                seed_merge::owner::merge_owner_seed_version_onto(
+                    &working,
+                    &plan.latest_seed_doc,
+                    tag,
+                )?;
+            }
+            seed_merge::owner::replay_owner_merge_plan(&working, plan)?;
+        }
+    }
+    Ok(working)
 }

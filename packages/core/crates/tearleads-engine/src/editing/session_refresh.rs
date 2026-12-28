@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::{
-    carry_edits, decode_base64, decode_version_vector, empty_version_vector, encode_version_vector,
+    decode_base64, decode_version_vector, empty_version_vector, encode_version_vector,
     export_updates_since, import_snapshot, import_updates, merge_version_vectors,
     satisfies_version_vector,
 };
@@ -118,7 +118,7 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
                 .unwrap_or(true));
     if was_rebased {
         let old_vv = doc.oplog_vv();
-        let next_doc = LoroDoc::new();
+        let mut next_doc = LoroDoc::new();
         merge_storage_history_into_doc(storage, &next_doc, app_kind, local_id)?;
         let committed_vv = decode_version_vector(fresh.committed_version.as_deref())?;
         let rebased_peer = if fresh.peer_salt.as_deref() == prev_peer_salt {
@@ -138,10 +138,16 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
             doc.commit();
             let durable_vv = decode_version_vector(Some(last_durable_version))?;
             let from = doc.vv_to_frontiers(&durable_vv);
-            let diff = doc
-                .diff(&from, &doc.oplog_frontiers())
+            let durable_doc = doc
+                .fork_at(&from)
                 .map_err(|err| EditingError::Crdt(err.into()))?;
-            carry_edits(&next_doc, &diff)?;
+            crate::sync::carry_or_merge_doc_edits(
+                &mut next_doc,
+                &durable_doc,
+                doc,
+                &from,
+                rebased_peer,
+            )?;
             next_doc.commit();
         }
         next_durable.clone_from(&fresh.snapshot_end_version);

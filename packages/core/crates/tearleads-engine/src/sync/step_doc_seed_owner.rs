@@ -18,6 +18,7 @@ use crate::crdt::{
     import_updates, satisfies_version_vector,
 };
 use crate::editing::{read_stored_document_icon, write_stored_document_icon};
+use crate::seed::deterministic::SeedProvenance;
 use crate::seed::documents::AVATAR_PHOTO_FIELD;
 use crate::seed::owner_merge::{
     OWNER_SEEDED_FIELDS_KEY, OWNER_SEEDED_ROWS_KEY, OWNER_SEEDED_SLOTS_KEY, read_owner_seeded_set,
@@ -60,7 +61,7 @@ pub(in crate::sync::step_doc_finalize::seed_reconcile) struct OwnerMergeReplayPl
     pub(in crate::sync::step_doc_finalize::seed_reconcile) latest_seed_doc: LoroDoc,
 }
 
-fn import_row_into(doc: &LoroDoc, row: &DocumentHistoryUpdate) -> Result<(), SyncError> {
+pub(super) fn import_row_into(doc: &LoroDoc, row: &DocumentHistoryUpdate) -> Result<(), SyncError> {
     let blob = Zeroizing::new(decode_base64(&row.update_data)?);
     import_updates(doc, &[blob])?;
     Ok(())
@@ -69,7 +70,7 @@ fn import_row_into(doc: &LoroDoc, row: &DocumentHistoryUpdate) -> Result<(), Syn
 /// Orders `tail` rows causally using each blob's `dependency_version_vector`
 /// (cross-peer `start_frontiers`), so backward clock jumps in `created_at`
 /// across distinct device/seed peers never trigger `UnresolvedDependencies`.
-fn order_tail_causally<'a>(
+pub(super) fn order_tail_causally<'a>(
     cp: Option<&DocumentHistoryCheckpoint>,
     tail: &'a [DocumentHistoryUpdate],
 ) -> Result<Vec<&'a DocumentHistoryUpdate>, SyncError> {
@@ -90,7 +91,7 @@ fn order_tail_causally<'a>(
             satisfies_version_vector(Some(&cur_vv), dep_vv).unwrap_or(false)
         }) else {
             return Err(SyncError::Protocol(
-                "owner-merge history tail has unresolved causal dependencies".to_owned(),
+                "history tail has unresolved causal dependencies".to_owned(),
             ));
         };
         let (row, blob, _) = decoded.remove(idx);
@@ -105,24 +106,25 @@ pub(in crate::sync::step_doc_finalize::seed_reconcile) fn build_owner_merge_plan
     tail: &[DocumentHistoryUpdate],
 ) -> Result<Option<OwnerMergeReplayPlan>, SyncError> {
     let tail = order_tail_causally(cp, tail)?;
-    let Some(first_owner) = tail.iter().position(|u| {
-        crate::seed::deterministic::SeedProvenance::parse_update_id(&u.id)
-            == Some(crate::seed::deterministic::SeedProvenance::OwnerMerge)
-    }) else {
+    let Some(first_owner) = tail
+        .iter()
+        .position(|u| SeedProvenance::OwnerMerge.matches_update_id(&u.id))
+    else {
         return Ok(None);
     };
-    let Some(last_owner) = tail.iter().rposition(|u| {
-        crate::seed::deterministic::SeedProvenance::parse_update_id(&u.id)
-            == Some(crate::seed::deterministic::SeedProvenance::OwnerMerge)
-    }) else {
+    let Some(last_owner) = tail
+        .iter()
+        .rposition(|u| SeedProvenance::OwnerMerge.matches_update_id(&u.id))
+    else {
         return Ok(None);
     };
     let has_pure_seed_cp = cp.is_some_and(|c| {
         c.revision.starts_with("seed-")
-            && tail.get(..first_owner).unwrap_or(&[]).iter().any(|u| {
-                crate::seed::deterministic::SeedProvenance::parse_update_id(&u.id)
-                    == Some(crate::seed::deterministic::SeedProvenance::Initial)
-            })
+            && tail
+                .get(..first_owner)
+                .unwrap_or(&[])
+                .iter()
+                .any(|u| SeedProvenance::Initial.matches_update_id(&u.id))
     });
     let cur = LoroDoc::new();
     if let Some(c) = cp.filter(|c| !c.snapshot.is_empty()) {
@@ -157,7 +159,7 @@ pub(in crate::sync::step_doc_finalize::seed_reconcile) fn build_owner_merge_plan
         let Some(&row) = tail.get(idx) else {
             break;
         };
-        if crate::seed::deterministic::SeedProvenance::parse_update_id(&row.id).is_some() {
+        if SeedProvenance::is_seed_update(&row.id) {
             import_row_into(&cur, row)?;
             if idx == last_owner {
                 lineage_vv = encode_version_vector(&cur);
@@ -167,9 +169,10 @@ pub(in crate::sync::step_doc_finalize::seed_reconcile) fn build_owner_merge_plan
             continue;
         }
         let before = clone_doc_with_peer(&cur, 1)?;
-        while let Some(&edit_row) = tail.get(idx).filter(|r| {
-            crate::seed::deterministic::SeedProvenance::parse_update_id(&r.id).is_none()
-        }) {
+        while let Some(&edit_row) = tail
+            .get(idx)
+            .filter(|r| !SeedProvenance::is_seed_update(&r.id))
+        {
             import_row_into(&cur, edit_row)?;
             idx += 1;
         }

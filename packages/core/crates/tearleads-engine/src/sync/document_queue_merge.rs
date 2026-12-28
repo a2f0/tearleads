@@ -98,7 +98,7 @@ fn collect_merge_groups(queued: &[DocumentHistoryUpdate]) -> Vec<MergeGroup<'_>>
     for row in queued.iter().take(MAX_ROWS_PER_PASS) {
         // Keep seeded initial/addition/owner-merge rows distinct from each
         // other and from user edits until adopted-seed reconciliation finishes.
-        if crate::seed::deterministic::SeedProvenance::parse_update_id(&row.id).is_some() {
+        if crate::seed::deterministic::SeedProvenance::is_seed_update(&row.id) {
             close_run(&mut run, &mut groups);
             continue;
         }

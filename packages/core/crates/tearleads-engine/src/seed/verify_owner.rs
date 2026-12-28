@@ -270,14 +270,13 @@ pub(super) fn assert_local_seed_placement<S: StoragePort + ?Sized>(
     link_key: &str,
     expected_folder: &str,
     fixture_key: &str,
-    is_owner: bool,
 ) -> Result<(), SeedError> {
     let proj = get_document_projection(storage, &doc_row.local_id)?.ok_or_else(|| {
         SeedError::VerificationFailed(format!("Missing projection: {fixture_key}"))
     })?;
     let discovered_in = proj.container_id.as_deref().unwrap_or("");
     let links = list_document_container_links(storage, link_key)?;
-    let placement_ok = if is_owner && doc_row.document_id.is_none() && links.is_empty() {
+    let placement_ok = if doc_row.document_id.is_none() && links.is_empty() {
         discovered_in == expected_folder
     } else {
         super::verify::has_seed_placement(&links, discovered_in, expected_folder)
