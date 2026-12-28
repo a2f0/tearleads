@@ -171,8 +171,8 @@ test("leaving a page closes its policy history", () => {
   expect(result.current.route.policyHistory).toBeNull();
 });
 
-// The directory reset clears the selected group whenever the database or the
-// session settles, which must not close a linked organization version.
+// The groups view can leave a group selected behind the organization's page. It
+// is cleared when a directory loads without it, which concerns only the group.
 test("clearing the selected group keeps the organization's policy history", () => {
   const { result } = renderHook(() => useOrgManagerRoute({ groups }));
   act(() => result.current.setView("organization"));
@@ -183,3 +183,34 @@ test("clearing the selected group keeps the organization's policy history", () =
 
   expect(result.current.route.policyHistory).toEqual({ stateHash: "state-1" });
 });
+
+test.each(["organization", "groups"] as const)(
+  "leaving an organization closes its details on %s, keeping the section",
+  (view) => {
+    const { result } = renderHook(
+      () => ({
+        path: useMiniAppRouteSegments("org-manager"),
+        route: useOrgManagerRoute({ groups }),
+      }),
+      { wrapper: RoutedWrapper },
+    );
+    act(() =>
+      view === "groups"
+        ? result.current.route.openGroupRoute("admins")
+        : result.current.route.setView(view),
+    );
+    act(() =>
+      result.current.route.openPolicyHistoryRoute(
+        { stateHash: "state-1" },
+        { replace: true },
+      ),
+    );
+
+    act(() => result.current.route.closeOrganizationDetails());
+    expect(result.current.path.pathSegments).toEqual([view]);
+
+    // The version's entry was replaced: Back leaves for the section menu.
+    act(() => result.current.path.goBack());
+    expect(result.current.path.pathSegments).toEqual([]);
+  },
+);

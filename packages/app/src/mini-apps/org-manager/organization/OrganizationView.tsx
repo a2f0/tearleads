@@ -3,7 +3,7 @@ import type {
   OrganizationGroupSummary,
   OrganizationPolicyHistory,
 } from "@tearleads/client-sdk";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   MiniAppClipboardButton,
   MiniAppHeader,
@@ -67,17 +67,9 @@ export function OrganizationView({
     : "profile";
   const [organizationName, setOrganizationName] = useState<string | null>(null);
 
-  // Only a change of organization returns to its profile: the first one shown
-  // may have been opened by a link to its policy history.
-  const shownOrganizationIdRef = useRef(organizationId);
   useEffect(() => {
-    if (shownOrganizationIdRef.current === organizationId) {
-      return;
-    }
-    shownOrganizationIdRef.current = organizationId;
     setOrganizationName(null);
-    openPolicyHistoryRoute(null, { replace: true });
-  }, [openPolicyHistoryRoute, organizationId]);
+  }, [organizationId]);
 
   return (
     <section className="org-manager-panel org-manager-profile-panel">

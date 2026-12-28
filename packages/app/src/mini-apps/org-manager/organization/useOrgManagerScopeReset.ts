@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 
 interface OrgManagerScopeResetInput {
   readonly closeContextMenu: () => void;
-  readonly closeGroup: () => void;
+  readonly closeOrganizationDetails: () => void;
   readonly organizationId: string | null;
   readonly resetDirectoryState: () => void;
   readonly scopeKey: string;
@@ -15,9 +15,9 @@ interface OrgManagerScopeResetInput {
 }
 
 /**
- * Clears view state only when the selected organization scope changes. The open
- * group is on the route, so it closes only when its organization is left: the
- * scope also changes while the app starts, before a link's group has loaded.
+ * Clears view state only when the selected organization scope changes. What the
+ * route has open closes only when its organization is left: the scope also
+ * changes while the app starts, before a link's group or version has loaded.
  */
 export function useOrgManagerScopeReset(
   input: OrgManagerScopeResetInput,
@@ -36,7 +36,7 @@ export function useOrgManagerScopeReset(
       previousOrganizationId !== null &&
       previousOrganizationId !== input.organizationId
     ) {
-      input.closeGroup();
+      input.closeOrganizationDetails();
     }
     input.setOrganizationPolicyHistory(null);
     input.setGrants(null);

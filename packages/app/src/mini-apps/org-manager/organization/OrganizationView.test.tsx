@@ -187,31 +187,6 @@ test("a quick tab switch does not restart profile document creation", async () =
   expect(ensureCount).toBe(1);
 });
 
-test("changing organizations returns to the Profile tab", async () => {
-  const view = renderOrganizationView();
-  const tabs = view.getByRole("tablist", {
-    name: ORG_MANAGER_LABELS.organizationDetailTabsLabel,
-  });
-
-  fireEvent.click(
-    within(tabs).getByRole("tab", { name: ORG_MANAGER_LABELS.policyHistory }),
-  );
-  await act(async () => {
-    view.rerender(
-      organizationViewElement({ organizationId: "organization-2" }),
-    );
-  });
-
-  expect(
-    within(tabs)
-      .getByRole("tab", { name: ORG_MANAGER_LABELS.profile })
-      .getAttribute("aria-selected"),
-  ).toBe("true");
-  expect(view.getByRole("tabpanel").textContent).toContain(
-    ORG_MANAGER_LABELS.loadingOrganizationProfile,
-  );
-});
-
 test("changing organizations starts a new profile document lookup", async () => {
   let ensureCount = 0;
   const actions = {

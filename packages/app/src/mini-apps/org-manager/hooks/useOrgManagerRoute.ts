@@ -27,6 +27,8 @@ export type OpenPolicyHistoryRoute = (
 ) => void;
 
 interface OrgManagerRouteState {
+  /** Closes what the section shows of an organization that has been left. */
+  closeOrganizationDetails: () => void;
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
   openGroupRoute: (groupId: string | null) => void;
   openPolicyHistoryRoute: OpenPolicyHistoryRoute;
@@ -128,7 +130,21 @@ function useOrgManagerRouteActions(
     [routeRef, setRoute],
   );
 
+  const closeOrganizationDetails = useCallback(() => {
+    const nextRoute = {
+      policyHistory: null,
+      selectedGrantRef: null,
+      selectedGroupId: null,
+      view: routeRef.current.view,
+    };
+    if (!areOrgManagerRoutesEqual(routeRef.current, nextRoute)) {
+      // Replaced, so Back does not return to the other organization's details.
+      setRoute(nextRoute, { replace: true });
+    }
+  }, [routeRef, setRoute]);
+
   return {
+    closeOrganizationDetails,
     openGrantRoute,
     openGroupRoute,
     openPolicyHistoryRoute,
