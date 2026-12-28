@@ -169,4 +169,75 @@ describe("NativeEngineEventPump", () => {
     expect(expired).toBe(1);
     pump.close();
   });
+
+  test("disables pump without arming lease when closure is first seen at long-poll timeout", async () => {
+    let pollCount = 0;
+    let leaseExpired = 0;
+    const pump = new NativeEngineEventPump(
+      (epoch) => {
+        pollCount += 1;
+        // First two immediate polls (for w1 and w2) are empty; final poll on w1
+        // timeout reports closed: true.
+        const closed = pollCount >= 3;
+        return JSON.stringify({ closed, epoch, events: [] });
+      },
+      {
+        leaseGraceMs: 30,
+        onLeaseExpired: () => {
+          leaseExpired += 1;
+        },
+      },
+    );
+    pump.setEpoch(1);
+    const w1 = pump.waitForEvents(1, 25);
+    const w2 = pump.waitForEvents(1, 5_000);
+    expect(parseOkPoll(await w1)).toEqual({
+      closed: true,
+      epoch: 1,
+      events: [],
+    });
+    expect(parseOkPoll(await w2)).toEqual({
+      closed: true,
+      epoch: 1,
+      events: [],
+    });
+    await Bun.sleep(60);
+    expect(leaseExpired).toBe(0);
+    pump.close();
+  });
+
+  test("renews lease on markActivity and invalidates stale expiry generations", async () => {
+    const expiredGenerations: number[] = [];
+    const pump = new NativeEngineEventPump(
+      (epoch) => JSON.stringify({ closed: false, epoch, events: [] }),
+      {
+        leaseGraceMs: 55,
+        onLeaseExpired: (generation) => {
+          expiredGenerations.push(generation);
+        },
+      },
+    );
+    pump.setEpoch(1);
+
+    // Periodic markActivity (simulating proto calls) keeps the lease alive well
+    // past leaseGraceMs.
+    for (let i = 0; i < 4; i += 1) {
+      await Bun.sleep(25);
+      pump.markActivity();
+    }
+    expect(expiredGenerations).toEqual([]);
+
+    // Once idle, lease expires; a returning poll invalidates that generation.
+    await Bun.sleep(80);
+    expect(expiredGenerations).toHaveLength(1);
+    const expiredGen = expiredGenerations[0] ?? -1;
+    expect(pump.isLeaseExpired(expiredGen)).toBe(true);
+
+    const ac = new AbortController();
+    const parked = pump.waitForEvents(1, 5_000, ac.signal);
+    expect(pump.isLeaseExpired(expiredGen)).toBe(false);
+    ac.abort();
+    await parked;
+    pump.close();
+  });
 });

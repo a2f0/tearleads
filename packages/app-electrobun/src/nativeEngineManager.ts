@@ -45,12 +45,7 @@ export interface NativeEngineManagerOptions {
   readonly backend?: NativeEngineBackend | undefined;
   readonly engineDir: string;
   readonly onWipeSiblingStorage?: (() => Promise<void>) | undefined;
-  /**
-   * Maximum milliseconds a sync-enabled connection may remain without an
-   * active `/engine/events` poll before being closed automatically (default
-   * 10 s), preventing orphaned `NativeSyncDriver` threads from outliving a
-   * crashed or reloaded renderer (e.g. behind a PIN lock screen).
-   */
+  /** Milliseconds an idle sync-enabled handle waits without poll/proto activity before closing (default 10 s). */
   readonly syncLeaseGraceMs?: number | undefined;
 }
 
@@ -346,9 +341,13 @@ export class NativeEngineManager {
       (epoch, timeoutMs) => engine.pollEventsJson(epoch, timeoutMs),
       {
         leaseGraceMs: this.syncLeaseGraceMs,
-        onLeaseExpired: () => {
+        onLeaseExpired: (generation) => {
           void this.enqueue(async () => {
-            if (this.connections.get(connectionId) === active) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            if (
+              this.connections.get(connectionId) === active &&
+              active.events.isLeaseExpired(generation)
+            ) {
               this.closeConnection(connectionId);
             }
           });

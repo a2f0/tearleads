@@ -355,4 +355,124 @@ describe("handleEngineEventsRequest HTTP validation and Bun.serve idle timeout",
       manager.closeAll();
     }
   });
+
+  test("keeps sync handle alive across proto traffic and cancels queued close when a poll returns", async () => {
+    let liveClosed = 0;
+    const manager = await createStubSyncManager({
+      onClose: () => {
+        liveClosed += 1;
+      },
+      syncLeaseGraceMs: 55,
+    });
+    try {
+      await manager.handleRequest({
+        connectionId: "live-1",
+        method: "open",
+        params: {
+          cipher: "chacha20",
+          dbName: "live-db",
+          key: "",
+          persistence: "memory",
+        },
+      });
+      expect(
+        await manager.handleRequest({
+          connectionId: "live-1",
+          method: "enableNativeSync",
+          params: { enabled: true },
+        }),
+      ).toEqual({ epoch: 1, ok: true });
+
+      // Proto RPC activity keeps the lease alive across >2x syncLeaseGraceMs.
+      for (let i = 0; i < 4; i += 1) {
+        await Bun.sleep(30);
+        expect(
+          await manager.handleProtoCall("live-1", new Uint8Array([i])),
+        ).toMatchObject({ ok: true });
+      }
+      expect(liveClosed).toBe(0);
+    } finally {
+      manager.closeAll();
+    }
+
+    // Prove that when another connection's slow callRawProto blocks the event
+    // loop past syncLeaseGraceMs so the lease timer fires, a poll arriving on
+    // the connection before the yielded queued close runs cancels the close.
+    let raceClosed = 0;
+    const raceDir = await mkdtemp(join(tmpdir(), "tearleads-eb-race-"));
+    tempDirs.push(raceDir);
+    let openIndex = 0;
+    const blocker = new NativeEngineManager({
+      backend: {
+        openMemory: () => {
+          const isBlocker = openIndex === 1;
+          openIndex += 1;
+          return {
+            ...createStubNativeSyncHandleMethods(),
+            callRawProto: () => {
+              if (isBlocker) {
+                const until = Date.now() + 65;
+                while (Date.now() < until) {
+                  // Intentional busy-wait simulating slow native FFI call.
+                }
+              }
+              return new Uint8Array([9]);
+            },
+            close() {
+              if (!isBlocker) {
+                raceClosed += 1;
+              }
+            },
+            enableNativeSync: ({ enabled }) => ({
+              epoch: enabled ? 1 : 0,
+              ok: true as const,
+            }),
+          };
+        },
+        openPersistent: () => {
+          throw new Error("unused");
+        },
+      },
+      engineDir: join(raceDir, "native-engine"),
+      syncLeaseGraceMs: 35,
+    });
+    try {
+      for (const [connectionId, dbName] of [
+        ["race-1", "race-db"],
+        ["other-1", "other-db"],
+      ] as const) {
+        await blocker.handleRequest({
+          connectionId,
+          method: "open",
+          params: {
+            cipher: "chacha20",
+            dbName,
+            key: "",
+            persistence: "memory",
+          },
+        });
+      }
+      await blocker.handleRequest({
+        connectionId: "race-1",
+        method: "enableNativeSync",
+        params: { enabled: true },
+      });
+      // Block the event loop past race-1's 35 ms grace on an unrelated handle
+      // (so race-1 gets no markActivity), then immediately attach a poll.
+      expect(
+        await blocker.handleProtoCall("other-1", new Uint8Array([1])),
+      ).toMatchObject({ ok: true });
+      const ac = new AbortController();
+      const poll = blocker.waitForEvents("race-1", 1, 5_000, ac.signal);
+      await Bun.sleep(60);
+      expect(raceClosed).toBe(0);
+      expect(
+        await blocker.handleProtoCall("race-1", new Uint8Array([2])),
+      ).toMatchObject({ ok: true });
+      ac.abort();
+      await poll;
+    } finally {
+      blocker.closeAll();
+    }
+  });
 });

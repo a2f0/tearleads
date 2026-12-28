@@ -27,6 +27,7 @@ export interface ElectrobunNativeSyncBridge {
 }
 
 export interface SetupElectrobunNativeSyncOptions {
+  readonly onUnexpectedClose?: (() => void) | undefined;
   readonly pollTimeoutMs?: number | undefined;
   readonly retryDelayMs?: number | undefined;
 }
@@ -75,7 +76,7 @@ function sleepAbortable(delayMs: number, signal: AbortSignal): Promise<void> {
 const STREAM_CLOSED_ERROR_MESSAGE =
   "Electrobun native Rust sync event stream closed unexpectedly.";
 
-type PollStepOutcome = "continue" | "retry" | "stop";
+type PollStepOutcome = "continue" | "retry" | "server-closed" | "stop";
 
 async function runNativeSyncPollStep(input: {
   readonly bridge: ElectrobunNativeBridgeClient;
@@ -113,7 +114,7 @@ async function runNativeSyncPollStep(input: {
     input.deliver([
       { message: STREAM_CLOSED_ERROR_MESSAGE, type: "syncError" },
     ]);
-    return "stop";
+    return "server-closed";
   }
   return "continue";
 }
@@ -128,6 +129,7 @@ async function runNativeSyncPollLoop(input: {
   readonly epoch: number;
   readonly isPolling: () => boolean;
   readonly onServerClosed: () => void;
+  readonly onUnexpectedClose?: (() => void) | undefined;
   readonly pollTimeoutMs: number;
   readonly retryDelayMs: number;
   readonly signal: AbortSignal;
@@ -137,7 +139,11 @@ async function runNativeSyncPollLoop(input: {
   while (input.isPolling()) {
     const outcome = await runNativeSyncPollStep(input);
     if (outcome === "stop") {
+      break;
+    }
+    if (outcome === "server-closed") {
       input.onServerClosed();
+      input.onUnexpectedClose?.();
       break;
     }
     if (outcome === "retry") {
@@ -218,6 +224,7 @@ export async function setupElectrobunNativeSync(
         type: "server-closed",
       }).state;
     },
+    onUnexpectedClose: options?.onUnexpectedClose,
     pollTimeoutMs,
     retryDelayMs,
     signal: abortController.signal,

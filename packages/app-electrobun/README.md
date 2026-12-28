@@ -71,7 +71,10 @@ directly to [`createElectrobunNativeEngineClient`](src/renderer/electrobunNative
 process via `libtearleads_native` ABI v7 `NativeSyncDriver`, with no WebView JS
 sync runner), OS keychain wrapping, and native app-data keyring manifests
 (`Utils.paths.userData/native-keyring/`, with lazy migration from pre-existing
-WebView IndexedDB manifests) with `releaseDatabaseOnPageHide: false`, failing
+WebView IndexedDB manifests) with `releaseDatabaseOnPageHide: false` (skipping
+browser OPFS worker termination while `createElectrobunNativeEngineClient`
+still closes its main-process handle and `NativeSyncDriver` on `pagehide` and
+reloads if the main-process handle closes unexpectedly), failing
 closed if the preload bridge config is missing instead of falling back to
 WebView workers.
 

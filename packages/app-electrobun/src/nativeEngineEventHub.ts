@@ -20,7 +20,7 @@ interface EventWaiter {
 
 export interface NativeEngineEventPumpOptions {
   readonly leaseGraceMs?: number | undefined;
-  readonly onLeaseExpired?: (() => void) | undefined;
+  readonly onLeaseExpired?: ((generation: number) => void) | undefined;
 }
 
 function closedEventsResult(epoch: number): NativeEngineEventsPollResult {
@@ -71,10 +71,11 @@ export class NativeEngineEventPump {
     timeoutMs: number,
   ) => string;
   private readonly leaseGraceMs: number;
-  private readonly onLeaseExpired: (() => void) | undefined;
+  private readonly onLeaseExpired: ((generation: number) => void) | undefined;
   private readonly waiters = new Set<EventWaiter>();
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private leaseTimer: ReturnType<typeof setTimeout> | null = null;
+  private leaseGeneration = 0;
   private state: PumpState = { status: "disabled" };
   private lastActivityMs = 0;
 
@@ -117,6 +118,19 @@ export class NativeEngineEventPump {
   markActivity(): void {
     this.lastActivityMs = Date.now();
     this.flush();
+    if (this.state.status === "active" && this.waiters.size === 0) {
+      this.syncLeaseTimer();
+    } else {
+      this.stopLeaseTimer();
+    }
+  }
+
+  isLeaseExpired(generation: number): boolean {
+    return (
+      this.state.status === "active" &&
+      this.waiters.size === 0 &&
+      this.leaseGeneration === generation
+    );
   }
 
   close(): void {
@@ -146,9 +160,7 @@ export class NativeEngineEventPump {
     if (immediateKind !== "empty" || timeoutMs <= 0) {
       this.lastActivityMs = Date.now();
       if (immediateKind === "closed") {
-        this.state = { status: "disabled" };
-        this.stopTimer();
-        this.stopLeaseTimer();
+        this.completeClosedEpoch(expectedEpoch);
       } else {
         this.syncLeaseTimer();
       }
@@ -180,9 +192,18 @@ export class NativeEngineEventPump {
         if (!this.waiters.has(waiter)) {
           return;
         }
-        const finalBatch = this.isMatchingEpoch(expectedEpoch)
-          ? this.tryPoll(expectedEpoch)
-          : closedEventsResult(expectedEpoch);
+        if (!this.isMatchingEpoch(expectedEpoch)) {
+          this.finishWaiter(waiter, closedEventsResult(expectedEpoch));
+          return;
+        }
+        const finalBatch = this.tryPoll(expectedEpoch);
+        if (
+          finalBatch.ok &&
+          classifyBatch(finalBatch.payloadJson) === "closed"
+        ) {
+          this.completeClosedEpoch(expectedEpoch, waiter, finalBatch);
+          return;
+        }
         this.finishWaiter(waiter, finalBatch);
       }, timeoutMs);
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -225,20 +246,29 @@ export class NativeEngineEventPump {
   ): void {
     const kind = classifyBatch(polled.payloadJson);
     if (kind === "closed") {
-      this.lastActivityMs = Date.now();
-      this.state = { status: "disabled" };
-      this.stopTimer();
-      this.stopLeaseTimer();
-      const targetEpoch = waiter.expectedEpoch;
-      this.finishWaiter(waiter, polled);
-      for (const other of [...this.waiters]) {
-        if (other.expectedEpoch === targetEpoch) {
-          this.finishWaiter(other, closedEventsResult(targetEpoch));
-        }
-      }
+      this.completeClosedEpoch(waiter.expectedEpoch, waiter, polled);
     } else if (kind === "events") {
       this.lastActivityMs = Date.now();
       this.finishWaiter(waiter, polled);
+    }
+  }
+
+  private completeClosedEpoch(
+    targetEpoch: number,
+    initialWaiter?: EventWaiter,
+    initialResult?: NativeEngineEventsPollResult,
+  ): void {
+    this.lastActivityMs = Date.now();
+    this.state = { status: "disabled" };
+    this.stopTimer();
+    this.stopLeaseTimer();
+    if (initialWaiter && initialResult) {
+      this.finishWaiter(initialWaiter, initialResult);
+    }
+    for (const other of [...this.waiters]) {
+      if (other.expectedEpoch === targetEpoch) {
+        this.finishWaiter(other, closedEventsResult(targetEpoch));
+      }
     }
   }
 
@@ -310,15 +340,17 @@ export class NativeEngineEventPump {
       return;
     }
     this.stopLeaseTimer();
+    const generation = this.leaseGeneration;
     this.leaseTimer = setTimeout(() => {
       this.leaseTimer = null;
-      if (this.state.status === "active" && this.waiters.size === 0) {
-        this.onLeaseExpired?.();
+      if (this.isLeaseExpired(generation)) {
+        this.onLeaseExpired?.(generation);
       }
     }, this.leaseGraceMs);
   }
 
   private stopLeaseTimer(): void {
+    this.leaseGeneration += 1;
     if (this.leaseTimer !== null) {
       clearTimeout(this.leaseTimer);
       this.leaseTimer = null;

@@ -26,7 +26,10 @@ types, diagnostics, billing/root HTTP workflows, and pure metadata helpers.
   `WrappingKeyKeystore` through
   [`createNativeBridgeWrappingKeyKeystore`](../client/localKeyring/nativeBridgeKeystore.ts)
   and their native app-data `LocalKeyringManifestStore` through
-  [`createNativeBridgeLocalKeyringManifestStore`](../client/localKeyring/nativeBridgeManifestStore.ts).
+  [`createNativeBridgeLocalKeyringManifestStore`](../client/localKeyring/nativeBridgeManifestStore.ts),
+  and decode `libtearleads_native` push-event batches through
+  [`parseNativeSyncPushBatch`](../engine/nativeSyncPushParser.ts) /
+  [`parseNativeSyncPushPayload`](../engine/nativeSyncPushParser.ts).
 - See the [SDK guide](../../../../docs/developer/client-sdk.md) and
   [public API reference](../../../../docs/developer/client-sdk/public-api.md).
 
