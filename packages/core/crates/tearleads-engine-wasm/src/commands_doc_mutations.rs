@@ -344,7 +344,14 @@ pub(crate) fn persist_saved_document<H: EngineHostCallbacks>(
     let local_id = input.doc_record.local_id.as_str();
     run_in_savepoint(storage, "engine_wasm_save_doc", |tx| {
         let _ = upsert_document(tx, input.doc_record)?;
-        append_history_updates(tx, std::slice::from_ref(input.history_update))?;
+        if let Some(cid) = input.container_id {
+            let mut links = input.existing_links.to_vec();
+            if !links.iter().any(|existing_cid| existing_cid == cid) {
+                links.push(cid.to_owned());
+            }
+            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
+            replace_document_container_links(tx, local_id, &link_refs, input.now_iso)?;
+        }
         let mat = materialize_document_projections(
             tx,
             input.doc,
@@ -358,14 +365,7 @@ pub(crate) fn persist_saved_document<H: EngineHostCallbacks>(
             },
         )
         .map_err(|e| tearleads_client::repos::RepoError::InvalidInput(e.to_string()))?;
-        if let Some(cid) = input.container_id {
-            let mut links = input.existing_links.to_vec();
-            if !links.iter().any(|existing_cid| existing_cid == cid) {
-                links.push(cid.to_owned());
-            }
-            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
-            replace_document_container_links(tx, local_id, &link_refs, input.now_iso)?;
-        }
+        append_history_updates(tx, std::slice::from_ref(input.history_update))?;
         tearleads_engine::editing::persist_attachment_projections_in_tx(
             tx,
             input.doc,

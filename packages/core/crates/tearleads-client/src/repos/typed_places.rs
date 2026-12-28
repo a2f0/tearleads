@@ -7,65 +7,24 @@
 //! People and groups count as the signed heads name them, on every folder of a path. A group
 //! that the old path does not name is somebody new: its members are not looked up. A folder of
 //! the old path whose head was never verified here names nobody, so in doubt the work waits.
+//!
+//! Work written while the note is shown in Recovery (no shown folder) records an author-only
+//! sentinel (`container_id = ''`, `path = '/'`), and a later edit while unsent work remains
+//! narrows existing consent against what is shown now so neither edit leaves without consent.
 
-use crate::ports::{SqlQuery, SqlValue, StoragePort};
+use crate::ports::{SqlValue, StoragePort};
 
 use super::listed_places::forget_listed_place;
+use super::typed_places_sql::{
+    CHOOSE_FOLDER_PLACE_PARTS, CHOOSE_FOLDERS_PARTS, CLEAR_HELD_PLACE_SQL, CONFIRM_HELD_PLACE_SQL,
+    DEL_TYPED_PARTS, HAS_HELD_PLACE_SQL, UNSENT_BY_P1, WAITS_SELECT_SQL, delete_recovery_sentinel,
+    ensure_recovery_sentinel, exec_parts, insert_shown_places, narrow_shown_places,
+};
+pub(super) use super::typed_places_sql::{SHOWN_FOLDERS, SHOWN_PLACES_CTE, SHOWN_PLACES_TAIL};
 use super::{RepoError, exec_sql, opt_text_bind, run_in_savepoint};
 
 const DOCUMENTS: &str = "documents";
-
-/// The folders that show a document to the user, who agrees with no other one. The first
-/// folder is never one that hides it. A link row can be stored under either id of the
-/// document, and a hold only under the one of the server.
-pub(super) const SHOWN_FOLDERS: &str = "SELECT k,l,l FROM w WHERE k='container-metadata' UNION SELECT w.k,w.l,p.container_id FROM w JOIN document_projection p ON p.local_id=w.l WHERE w.k<>'container-metadata' UNION SELECT w.k,w.l,x.container_id FROM w JOIN documents d ON d.app_kind=w.k AND d.local_id=w.l JOIN document_container_projection x ON x.document_id IN (d.local_id,d.document_id) WHERE w.k<>'container-metadata' AND NOT EXISTS(SELECT 1 FROM container_document_tombstone_holds h WHERE h.document_id=d.document_id AND h.container_id=x.container_id AND h.hidden=1 AND h.tombstoned_at<>'')";
-
-pub(super) const SHOWN_PLACES_CTE: &str = "par(id,pid,m) AS (SELECT id,parent_id,0 FROM containers WHERE instr(id,'/')=0 AND (parent_id IS NULL OR instr(parent_id,'/')=0) UNION ALL SELECT id,parent_id,1 FROM container_signed_places WHERE instr(id,'/')=0 AND (parent_id IS NULL OR instr(parent_id,'/')=0)),a(k,l,o,i,p,d,m) AS (SELECT k,l,i,i,i||'/',1,0 FROM own WHERE i<>'' AND instr(i,'/')=0 UNION ALL SELECT a.k,a.l,a.o,n.pid,a.p||coalesce(n.pid,'')||'/',a.d+1,n.m FROM a JOIN par n ON n.id=a.i WHERE a.d<101 AND (n.pid IS NULL OR instr('/'||a.p,'/'||n.pid||'/')=0) AND (a.m=n.m OR (a.m=0 AND n.m=1 AND NOT EXISTS(SELECT 1 FROM containers c WHERE c.id=a.i)))) SELECT ";
-
-pub(super) const SHOWN_PLACES_TAIL: &str = " FROM a WHERE a.i IS NULL OR (a.m=0 AND a.i<>a.o AND NOT EXISTS(SELECT 1 FROM par n WHERE n.id=a.i))";
-
-/// Unsent work filtered by `?1`: empty string selects every row, otherwise only `local_id = ?1`.
-const UNSENT_BY_P1: &str = "SELECT k,l FROM (SELECT app_kind k,local_id l FROM document_history_updates WHERE update_id IS NOT NULL UNION ALL SELECT COALESCE((SELECT d.app_kind FROM documents d WHERE d.local_id=document_pending_attachments.local_id AND d.app_kind<>'container-metadata' LIMIT 1),'documents'),local_id FROM document_pending_attachments WHERE local_id<>'' UNION ALL SELECT COALESCE((SELECT d.app_kind FROM documents d WHERE d.app_kind<>'container-metadata' AND (d.local_id=local_intents.local_id OR d.document_id=local_intents.subject_id) LIMIT 1),'documents'),COALESCE(NULLIF(local_id,''),(SELECT d.local_id FROM documents d WHERE d.app_kind<>'container-metadata' AND d.document_id=local_intents.subject_id LIMIT 1)) FROM local_intents WHERE lane='document.placement' AND sync_status<>'synced' UNION ALL SELECT 'container-metadata',subject_id FROM local_intents WHERE lane IN ('container.create','container.move') AND sync_status<>'synced' UNION ALL SELECT app_kind,local_id FROM documents WHERE document_id IS NULL) WHERE l IS NOT NULL AND (?1='' OR l=?1)";
-
-const WAITS_SELECT_SQL: &str = "WITH RECURSIVE kept(p) AS (SELECT path FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path<>''),seg(p,id,rest) AS (SELECT p,'',p FROM kept UNION ALL SELECT p,substr(rest,1,instr(rest,'/')-1),substr(rest,instr(rest,'/')+1) FROM seg WHERE instr(rest,'/')>0),known(r) AS (SELECT r.value FROM seg f JOIN container_signed_places s ON s.id=f.id AND f.id<>'' AND instr('/'||f.p,'/'||s.id||'/'||coalesce(s.parent_id,'')||'/')>0 JOIN json_each(s.readers) r) SELECT ?1,?2,p.value->>0,'',p.value->>1 FROM json_each(?3) p WHERE NOT EXISTS(SELECT 1 FROM kept WHERE CASE WHEN substr(p,-2)='//' THEN p.value->>1=p ELSE instr(p.value->>1,p)=1 END) AND EXISTS(SELECT 1 FROM json_each(p.value->2) r WHERE r.value<>?4 AND r.value NOT IN (SELECT r FROM known))";
-
-const DEL_TYPED_PARTS: &[&str] = &[
-    "DELETE FROM document_typed_places WHERE app_kind=?2 AND local_id=?1 AND NOT EXISTS(SELECT 1 FROM (",
-    UNSENT_BY_P1,
-    ") u WHERE u.k=?2)",
-];
-
-const CHOOSE_FOLDERS_PARTS: &[&str] = &[
-    "INSERT INTO document_typed_places(app_kind,local_id,container_id,path) WITH RECURSIVE w(k,l) AS (SELECT ?1,?2),s(k,l,i) AS (",
-    SHOWN_FOLDERS,
-    "),own(k,l,i) AS (SELECT ?1,?2,value FROM json_each(?3) EXCEPT SELECT * FROM s),",
-    SHOWN_PLACES_CTE,
-    "k,l,o,p",
-    SHOWN_PLACES_TAIL,
-    " ON CONFLICT(app_kind,local_id,container_id) DO UPDATE SET path=excluded.path,held_path=NULL",
-];
-
-const CHOOSE_FOLDER_PLACE_PARTS: &[&str] = &[
-    "UPDATE document_typed_places SET held_path=NULL,path=coalesce(substr(path,1,max(0,instr('/'||path,'/'||?1||'/')-1))||(WITH RECURSIVE own(k,l,i) AS (SELECT '','',?1),",
-    SHOWN_PLACES_CTE,
-    "p",
-    SHOWN_PLACES_TAIL,
-    "),'') WHERE instr('/'||path,'/'||?1||'/')>0 OR (app_kind='container-metadata' AND local_id=?1 AND container_id=?1)",
-];
-
-#[inline(never)]
-fn exec_parts<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    parts: &[&str],
-    bindings: Vec<SqlValue>,
-) -> Result<(), RepoError> {
-    let mut sql = String::new();
-    for part in parts {
-        sql.push_str(part);
-    }
-    let _ = storage.exec(&SqlQuery { sql, bindings })?;
-    Ok(())
-}
+const ONE_DOCUMENT_WORK: &str = "SELECT ?1 k,?2 l";
 
 fn document(app_kind: &str, local_id: &str) -> Vec<SqlValue> {
     vec![
@@ -78,27 +37,6 @@ fn document(app_kind: &str, local_id: &str) -> Vec<SqlValue> {
 fn with_arg(mut bindings: Vec<SqlValue>, arg: &str) -> Vec<SqlValue> {
     bindings.push(SqlValue::Text(arg.to_owned()));
     bindings
-}
-
-fn keep_shown_places<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    work_sql: &str,
-    bindings: Vec<SqlValue>,
-) -> Result<(), RepoError> {
-    exec_parts(
-        storage,
-        &[
-            "INSERT INTO document_typed_places(app_kind,local_id,container_id,path) WITH RECURSIVE w(k,l) AS (SELECT * FROM (",
-            work_sql,
-            ") EXCEPT SELECT app_kind,local_id FROM document_typed_places),own(k,l,i) AS (",
-            SHOWN_FOLDERS,
-            "),",
-            SHOWN_PLACES_CTE,
-            "k,l,o,p",
-            SHOWN_PLACES_TAIL,
-        ],
-        bindings,
-    )
 }
 
 /// Appends `value` with JSON string escaping (without surrounding quotes).
@@ -174,8 +112,11 @@ pub fn save_signed_place<S: StoragePort + ?Sized>(
 
 /// Keeps the place of a document whose next work is about to be stored.
 ///
-/// The first place counts for as long as anything waits: typing on does not say that the user
-/// agrees with another one.
+/// When starting a fresh unsent batch, records every currently shown place (or the author-only
+/// Recovery sentinel `('', '/')` when no folder shows the document). While unsent work remains,
+/// typing on never widens consent to newly shown folders and narrows any previously recorded
+/// place that is no longer shown to the intersection with the current display (falling back to
+/// the author-only sentinel when nothing remains).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -185,9 +126,48 @@ pub fn keep_typed_places<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<(), RepoError> {
+    keep_typed_places_inner(storage, app_kind, local_id, true)
+}
+
+/// Preserves the already-recorded place of an existing unsent change when sync recovery
+/// re-emits it into the outbox without new user input (never widening or narrowing prior
+/// consent, and still recording shown places or the Recovery sentinel if none exist yet).
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+#[inline(never)]
+pub fn preserve_typed_places<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    keep_typed_places_inner(storage, app_kind, local_id, false)
+}
+
+fn keep_typed_places_inner<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    narrow_existing: bool,
+) -> Result<(), RepoError> {
     run_in_savepoint(storage, "keep_typed_places", |tx| {
         exec_parts(tx, DEL_TYPED_PARTS, document(local_id, app_kind))?;
-        keep_shown_places(tx, "SELECT ?1,?2", document(app_kind, local_id))
+        let args = document(app_kind, local_id);
+        let had_rows = !exec_sql(
+            tx,
+            "SELECT 1 FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 LIMIT 1",
+            args.clone(),
+        )?
+        .rows
+        .is_empty();
+        if had_rows {
+            if narrow_existing {
+                narrow_shown_places(tx, &args)?;
+            }
+        } else {
+            insert_shown_places(tx, ONE_DOCUMENT_WORK, &args)?;
+        }
+        ensure_recovery_sentinel(tx, ONE_DOCUMENT_WORK, args)
     })
 }
 
@@ -195,14 +175,16 @@ fn keep_unsent_places<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    keep_shown_places(
-        storage,
-        UNSENT_BY_P1,
-        vec![SqlValue::Text(local_id.to_owned())],
-    )
+    run_in_savepoint(storage, "keep_unsent_places", |tx| {
+        let bindings = vec![SqlValue::Text(local_id.to_owned())];
+        insert_shown_places(tx, UNSENT_BY_P1, &bindings)?;
+        ensure_recovery_sentinel(tx, UNSENT_BY_P1, bindings)
+    })
 }
 
-/// Keeps the place of a new note, whose work is stored before its folder is.
+/// Keeps the place of a newly materialized note (recording its shown folder or the
+/// author-only Recovery sentinel when unfiled, including deferred notes created without
+/// a queued history update yet).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -252,7 +234,8 @@ pub fn keep_typed_places_for_attachment<S: StoragePort + ?Sized>(
 }
 
 /// The user is about to put a note into the folders `linked`. With that they choose the places
-/// where they see those that are new. The other folders keep the place that they had.
+/// where they see those that are new, while existing folders are kept if still shown (narrowed
+/// otherwise) and unlinking all folders records the Recovery sentinel.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -264,7 +247,8 @@ pub fn choose_folders<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "choose_folders", |tx| {
         let app_kind = document_app_kind(tx, local_id)?;
         keep_typed_places(tx, &app_kind, local_id)?;
-        let mut bindings = document(&app_kind, local_id);
+        let doc_args = document(&app_kind, local_id);
+        let mut bindings = doc_args.clone();
         bindings.push(SqlValue::Text(encode_json_string_array(linked)));
         exec_parts(tx, CHOOSE_FOLDERS_PARTS, bindings.clone())?;
         let _ = exec_sql(
@@ -272,7 +256,7 @@ pub fn choose_folders<S: StoragePort + ?Sized>(
             "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND container_id NOT IN (SELECT value FROM json_each(?3))",
             bindings,
         )?;
-        Ok(())
+        ensure_recovery_sentinel(tx, ONE_DOCUMENT_WORK, doc_args)
     })
 }
 
@@ -300,11 +284,19 @@ pub fn choose_folder_place<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<(), RepoError> {
-    exec_parts(
-        storage,
-        CHOOSE_FOLDER_PLACE_PARTS,
-        vec![SqlValue::Text(container_id.to_owned())],
-    )
+    run_in_savepoint(storage, "choose_folder_place", |tx| {
+        exec_parts(
+            tx,
+            CHOOSE_FOLDER_PLACE_PARTS,
+            vec![SqlValue::Text(container_id.to_owned())],
+        )?;
+        let meta_args = document("container-metadata", container_id);
+        if delete_recovery_sentinel(tx, meta_args.clone())? {
+            insert_shown_places(tx, ONE_DOCUMENT_WORK, &meta_args)?;
+            ensure_recovery_sentinel(tx, ONE_DOCUMENT_WORK, meta_args)?;
+        }
+        Ok(())
+    })
 }
 
 /// Forgets the places of a document that is removed or starts anew.
@@ -324,8 +316,6 @@ pub fn forget_typed_places<S: StoragePort + ?Sized>(
     )?;
     Ok(())
 }
-
-const CLEAR_HELD_PLACE_SQL: &str = "UPDATE document_typed_places SET held_path=NULL WHERE app_kind=?1 AND local_id=?2 AND held_path IS NOT NULL";
 
 /// Clears any provisional `held_path` recorded for `(app_kind, local_id)` while
 /// keeping its typed `path` rows intact and deleting synthetic `path = ''` rows.
@@ -440,9 +430,6 @@ pub fn recheck_places_in<S: StoragePort + ?Sized>(
     })
 }
 
-const HAS_HELD_PLACE_SQL: &str = "SELECT 1 FROM document_typed_places t WHERE t.app_kind=?1 AND t.held_path IS NOT NULL AND (t.local_id=?2 OR (?2='' AND t.local_id IN (SELECT local_id FROM documents WHERE app_kind=?1 AND document_id=?3))) LIMIT 1";
-const CONFIRM_HELD_PLACE_SQL: &str = "UPDATE document_typed_places SET path=held_path,held_path=NULL WHERE app_kind=?1 AND local_id=?2 AND held_path=?3";
-
 /// Whether the unsent work of `(app_kind, local_id)` (or by server `server_doc_id` when
 /// `local_id` is empty) currently waits on a held signed place.
 ///
@@ -472,10 +459,14 @@ pub fn confirm_held_place<S: StoragePort + ?Sized>(
     local_id: &str,
     held_path: &str,
 ) -> Result<bool, RepoError> {
-    let updated = exec_sql(
-        storage,
-        CONFIRM_HELD_PLACE_SQL,
-        with_arg(document(app_kind, local_id), held_path),
-    )?;
-    Ok(updated.rows_affected > 0)
+    let args = document(app_kind, local_id);
+    let confirm_args = with_arg(args.clone(), held_path);
+    run_in_savepoint(storage, "confirm_held_place", |tx| {
+        let updated = exec_sql(tx, CONFIRM_HELD_PLACE_SQL, confirm_args)?;
+        if updated.rows_affected == 0 {
+            return Ok(false);
+        }
+        let _ = delete_recovery_sentinel(tx, args)?;
+        Ok(true)
+    })
 }

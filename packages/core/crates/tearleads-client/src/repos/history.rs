@@ -13,7 +13,7 @@ pub use super::history_types::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
     SettledTailOrigin,
 };
-use super::typed_places::keep_typed_places;
+use super::typed_places::{keep_typed_places, preserve_typed_places};
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text_bind, run_in_savepoint,
 };
@@ -105,6 +105,28 @@ pub fn append_history_updates<S: StoragePort + ?Sized>(
     storage: &mut S,
     updates: &[DocumentHistoryUpdate],
 ) -> Result<(), RepoError> {
+    append_history_updates_inner(storage, updates, true)
+}
+
+/// Appends sync-recovered outbox `document_history_updates` rows (peer recovery
+/// or lost-own-op relay) while preserving existing `document_typed_places` rows
+/// without narrowing, because no new user edit occurred.
+///
+/// # Errors
+/// Returns [`RepoError::InvalidInput`], [`RepoError::Storage`], or
+/// [`RepoError::Schema`].
+pub fn append_reemitted_history_updates<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    updates: &[DocumentHistoryUpdate],
+) -> Result<(), RepoError> {
+    append_history_updates_inner(storage, updates, false)
+}
+
+fn append_history_updates_inner<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    updates: &[DocumentHistoryUpdate],
+    is_new_user_write: bool,
+) -> Result<(), RepoError> {
     if updates.is_empty() {
         return Ok(());
     }
@@ -112,7 +134,11 @@ pub fn append_history_updates<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "append_doc_updates", |tx| {
         for update in updates {
             if !matches!(update.state, HistoryUpdateState::SettledTail { .. }) {
-                keep_typed_places(tx, &update.app_kind, &update.local_id)?;
+                if is_new_user_write {
+                    keep_typed_places(tx, &update.app_kind, &update.local_id)?;
+                } else {
+                    preserve_typed_places(tx, &update.app_kind, &update.local_id)?;
+                }
             }
         }
         let _ = tx.exec_many(

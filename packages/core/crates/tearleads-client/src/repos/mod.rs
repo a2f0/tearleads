@@ -122,6 +122,7 @@ pub mod search;
 pub mod tombstone_holds;
 /// Where unsent work was written, and verified signed folder places.
 pub mod typed_places;
+mod typed_places_sql;
 /// The queue of attachment files on this device that nothing uses.
 pub mod unused_files;
 /// Document sync void verdicts, peer preemptions, and processed-cursor progress.

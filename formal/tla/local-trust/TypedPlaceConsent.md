@@ -6,51 +6,49 @@
 unsent edits. Nothing signs a folder listing, so an untrusted server can hide a
 note into Recovery or display it in one folder while its verified signed
 placement encrypts it for another audience. The model proves that unsent edits
-never leave for readers the user did not consent to, reproduces the open
-issue #4314 Recovery-typing race when `RecordRecoveryPlace` is disabled, and
-surfaces a second unimplemented narrowing requirement (`NarrowOnLaterEdit`) when
-a lying listing hides or narrows a note between queued edits.
+never leave for readers the user did not consent to, and its negative controls
+verify that disabling `RecordRecoveryPlace` (#4314) or `NarrowOnLaterEdit`
+reopens unconsented disclosure when a lying listing hides or narrows a note
+between queued edits.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `TypeEdit`, `RecordRecoveryPlace`, `PreserveFirstTypedPlace`, `NarrowOnLaterEdit` | [`keep_typed_places`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs) and [`keep_typed_places_for_attachment`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs) record the displayed folders from `SHOWN_FOLDERS` before storing queued work and skip insertion while unsent work remains; recording the author-only slash sentinel when `SHOWN_FOLDERS` is empty (#4314) and narrowing an existing wider row on a later narrower edit are both unimplemented open protocol requirements |
+| `TypeEdit`, `RecordRecoveryPlace`, `PreserveFirstTypedPlace`, `NarrowOnLaterEdit` | [`keep_typed_places`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs), [`keep_typed_places_for_attachment`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs), and [`keep_places_of_all_unsent_work`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs) record the displayed folders from `SHOWN_FOLDERS` before storing queued work, persist the author-only slash sentinel when no folder shows the document (#4314), preserve prior consent without widening while unsent work remains, and narrow existing rows against currently shown places on later edits (demoting unmatched held rows to synthetic empty paths and falling back to the Recovery sentinel when no shown folder remains) |
 | `LyingListingHide`, `LyingListingShow` | [`hold_listed_tombstones`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements_listing.rs) and [`show_listed_placement`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements_listing.rs) apply unsigned listing tombstones and live rows that can hide a note into Recovery or show it in a folder without changing its signed links |
 | `BackupRestoreMismatch`, `ResetRestoredPlace` | [`hold_work_shown_elsewhere`](../../../packages/core/crates/tearleads-client/src/repos/restored_places.rs), invoked during restore by [`check_waiting_work`](../../../packages/core/crates/tearleads-engine/src/backup/waiting_work.rs), resets any restored typed-place row whose stored path disagrees with the displayed folder to the author-only sentinel |
 | `CheckPlaceAndSend`, `CheckSignedPlace`, `AuthorOnlyNeverHeld` | [`outgoing_for_place`](../../../packages/core/crates/tearleads-engine/src/sync/signed_places.rs) and [`waits_for_signed_place`](../../../packages/core/crates/tearleads-engine/src/sync/signed_places.rs) call [`waits_for_place`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs) to hold work as `OutgoingWrites.HeldByPlace` when the verified signed path adds a reader beyond the author and recorded places, while never holding author-only placements |
 | `DisplayHoldPrompt` | [`name_held_places`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_held_places.rs) snapshots persisted held-place rows for pending-write UI prompts |
 | `RecheckPlaces`, `KeepRecoverySentinelOnRecheck` | [`recheck_places_in`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs), called by [`upsert_hydrated_container_in_tx`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs) on container listing updates, and [`clear_held_place`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs) clear held-path annotations and delete synthetic empty-path rows while keeping non-empty sentinel rows intact |
-| `ConfirmHeldPlace`, `ConfirmMatchesHeldPath` | [`confirm_held_place_core`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_held_places.rs) delegates to [`confirm_held_place`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs), which promotes the held path only when the persisted held path still matches the exact path shown to the user |
+| `ConfirmHeldPlace`, `ConfirmMatchesHeldPath` | [`confirm_held_place_core`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_held_places.rs) delegates to [`confirm_held_place`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs), which promotes the held path only when the persisted held path still matches the exact path shown to the user and cleans up any Recovery sentinel row once confirmed |
 | `UserChooseFolder` | [`choose_folders`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs), [`choose_shown_folders`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs), and [`choose_folder_place`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs) update recorded places when the user explicitly moves or links a document or folder |
 
-## Open protocol requirements (#4314 and narrowing)
+## Implemented consent guards (#4314 and narrowing)
 
-Two guards in this model specify protocol fixes that are not yet implemented in
-[`keep_typed_places`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs):
+All safety guards in this model map to implemented production seams:
 
-1. **`RecordRecoveryPlace = TRUE` (#4314)**: Today, when a lying listing hides a
-   note from every folder (`SHOWN_FOLDERS` is empty, so the UI shows it only in
-   Recovery), `keep_typed_places` inserts zero rows. If a later listing shows
-   the note in a shared folder and the user types a second edit,
-   `keep_typed_places` sees no existing row, records the shared folder for the
-   entire unsent batch, and uploads the earlier Recovery-typed edit to that
-   shared audience without confirmation. Persisting a non-empty author-only
-   sentinel (`path = '/'`, matching
-   [`hold_work_shown_elsewhere`](../../../packages/core/crates/tearleads-client/src/repos/restored_places.rs))
-   when `SHOWN_FOLDERS` is empty preserves consent across later edits and across
-   `recheck_places_in` (`KeepRecoverySentinelOnRecheck = TRUE`), which deletes
-   only synthetic `path = ''` rows.
-2. **`NarrowOnLaterEdit = TRUE` (unimplemented narrowing)**: Today,
-   `keep_typed_places` skips insertion whenever any row exists for the document.
-   If the user types `e1` in `sharedA`, a lying tombstone hides the note into
-   Recovery (or moves its listing to a narrower or disjoint folder), and the
-   user types `e2` while `e1` is still unsent, keeping `sharedA` verbatim lets
-   `e2` upload to `sharedA` without consent even after #4314 is fixed.
-   Intersecting allowed readers on subsequent edits (`NarrowPlace`) closes this
-   second disclosure path and should be tracked alongside #4314.
+1. **`RecordRecoveryPlace = TRUE` (#4314)**: When a lying listing hides a note
+   from every folder (or a folder fails resolution, so `SHOWN_FOLDERS` yields
+   no resolvable path and the UI shows the note only in Recovery),
+   [`keep_typed_places`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs)
+   and [`keep_places_of_all_unsent_work`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs)
+   persist the non-empty author-only sentinel (`container_id = ''`, `path = '/'`,
+   matching
+   [`hold_work_shown_elsewhere`](../../../packages/core/crates/tearleads-client/src/repos/restored_places.rs)).
+   A later shared listing and second edit cannot overwrite that sentinel, and
+   `recheck_places_in` (`KeepRecoverySentinelOnRecheck = TRUE`) deletes only
+   synthetic `path = ''` rows.
+2. **`NarrowOnLaterEdit = TRUE`**: While unsent work remains,
+   [`keep_typed_places`](../../../packages/core/crates/tearleads-client/src/repos/typed_places.rs)
+   narrows existing `document_typed_places` rows against the places currently
+   shown — dropping unmatched unheld rows, demoting unmatched held rows to
+   synthetic `path = ''` so open hold prompts remain valid, and falling back to
+   the author-only Recovery sentinel when no previously consented folder is
+   still shown. This prevents a later edit typed in Recovery, a private folder,
+   or a disjoint folder from leaving under an earlier wider folder's consent.
 
-All other guards in the model (`PreserveFirstTypedPlace`, `CheckSignedPlace`,
+All other guards (`PreserveFirstTypedPlace`, `CheckSignedPlace`,
 `KeepRecoverySentinelOnRecheck`, `ConfirmMatchesHeldPath`, and
-`ResetRestoredPlace`) map to implemented production seams.
+`ResetRestoredPlace`) likewise map to implemented production seams.
 
 ## Bounds and abstractions
 
@@ -73,7 +71,7 @@ violation:
 - `typed-place-overwrites-first-place` (`PreserveFirstTypedPlace = FALSE`)
   violates `NoUnconsentedDisclosure`.
 - `typed-place-keeps-wider-first-place` (`NarrowOnLaterEdit = FALSE`) reproduces
-  the unimplemented narrowing gap and violates `NoUnconsentedDisclosure`.
+  the later-edit narrowing violation and violates `NoUnconsentedDisclosure`.
 - `typed-place-skips-signed-check` (`CheckSignedPlace = FALSE`) violates
   `NoUnconsentedDisclosure`.
 - `typed-place-recheck-wipes-recovery-sentinel`

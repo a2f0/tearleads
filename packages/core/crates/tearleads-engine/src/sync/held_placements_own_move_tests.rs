@@ -62,7 +62,7 @@ fn targets(device: &mut Device, note: &Note) -> Vec<(Op, String)> {
 /// How many folders the user has agreed with the readers of, for what they type.
 fn agreed(device: &mut Device, note: &Note) -> usize {
     let rows = device.world.db.exec(&SqlQuery {
-        sql: "SELECT 1 FROM document_typed_places WHERE local_id = ?1".to_owned(),
+        sql: "SELECT 1 FROM document_typed_places WHERE local_id = ?1 AND container_id <> '' AND path <> '' AND path <> '/'".to_owned(),
         bindings: vec![SqlValue::Text(note.local_id.clone())],
     });
     rows.unwrap().rows.len()

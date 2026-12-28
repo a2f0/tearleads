@@ -3610,7 +3610,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "A folder that holds it. A folder's own name is held by the folder."
+          "description": "A folder that holds it, or empty string for the author-only Recovery sentinel.\nA folder's own name is held by the folder."
         },
         {
           "name": "path",
@@ -3620,7 +3620,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The place that was shown. Empty for a folder that was added elsewhere since, and\na single slash if a backup shows the work elsewhere, so that it goes only to the user."
+          "description": "The place that was shown. Empty for a folder that was added elsewhere since, and\na single slash if the work was written in Recovery, narrowed past every previously shown\nfolder, or shown elsewhere by a backup, so that it goes only to the user."
         },
         {
           "name": "held_path",

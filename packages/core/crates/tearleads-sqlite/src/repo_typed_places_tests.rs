@@ -16,6 +16,8 @@ use tearleads_client::repos::typed_places::{
     waits_for_place, would_wait_for_place,
 };
 
+#[path = "repo_typed_places_consent_tests.rs"]
+mod consent;
 #[path = "repo_typed_places_edges_tests.rs"]
 mod edges;
 

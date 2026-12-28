@@ -7,8 +7,9 @@ use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
-    delete_history_updates_by_id, list_queued_history_updates, save_history_checkpoint_cas,
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState,
+    append_reemitted_history_updates, delete_history_updates_by_id, list_queued_history_updates,
+    save_history_checkpoint_cas,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroize as _;
@@ -394,7 +395,7 @@ pub(super) fn append_outbox_row<S: StoragePort + ?Sized>(
     update_bytes: &[u8],
     now_iso: &str,
 ) -> Result<(), RepoError> {
-    append_history_updates(
+    append_reemitted_history_updates(
         tx,
         &[DocumentHistoryUpdate {
             id: format!("outbox:{outbox_uid}"),

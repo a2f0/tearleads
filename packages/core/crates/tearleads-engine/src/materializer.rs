@@ -193,9 +193,7 @@ pub(crate) fn materialize_document_projections_with_search_mode<S: StoragePort +
     run_in_savepoint(storage, "materialize_local_doc", |tx| {
         let summary =
             materialize_pulled_document_projections_with_search_mode(tx, doc, input, search_mode)?;
-        if input.container_id.is_some_and(|id| !id.is_empty()) {
-            tearleads_client::repos::typed_places::keep_place_of_new_note(tx, input.local_id)?;
-        }
+        tearleads_client::repos::typed_places::keep_place_of_new_note(tx, input.local_id)?;
         Ok(summary)
     })
 }

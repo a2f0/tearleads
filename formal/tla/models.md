@@ -361,8 +361,8 @@ Trash bindings drop. See the [mapping](./local-trust/TrashPurgePlacement.md).
 
 [`local-trust/TypedPlaceConsent.tla`](./local-trust/TypedPlaceConsent.tla)
 models `document_typed_places` consent, `HeldByPlace` prompts, listing rechecks,
-and backup restore resets, reproducing #4314 (missing Recovery sentinel) and an
-unimplemented narrowing gap on later edits. See
+Recovery sentinel recording (#4314), consent narrowing on later edits, and
+backup restore resets. See
 [`TypedPlaceConsent.md`](./local-trust/TypedPlaceConsent.md).
 
 ### Session Retry Identity

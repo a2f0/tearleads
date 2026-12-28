@@ -205,33 +205,35 @@ pub(super) fn create_and_persist_session<S: StoragePort + ?Sized, R: RngPort + ?
 
     let slice_changes = run_in_savepoint(storage, "doc_session_create", |tx| {
         let _ = upsert_document(tx, &record)?;
+        let slice_changes = if is_documents_app {
+            if let Some(cid) = options.container_id.as_deref() {
+                let mut links = existing_links.clone();
+                if !links.iter().any(|item| item == cid) {
+                    links.push(cid.to_owned());
+                }
+                let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
+                replace_document_container_links(tx, link_key, &link_refs, &options.now_iso)?;
+            }
+            materialize_document_projections(
+                tx,
+                &doc,
+                &DocumentMaterializationInput {
+                    local_id: &options.local_id,
+                    document_id: record.document_id.as_deref(),
+                    container_id: effective_container,
+                    organization_id: options.organization_id.as_deref(),
+                    icon: icon.as_deref(),
+                    updated_at: &options.now_iso,
+                },
+            )?
+            .slice_changes
+        } else {
+            ProjectionSliceChanges::default()
+        };
         if let Some(ref row) = history_row {
             append_history_updates(tx, std::slice::from_ref(row))?;
         }
-        if !is_documents_app {
-            return Ok(ProjectionSliceChanges::default());
-        }
-        let mat = materialize_document_projections(
-            tx,
-            &doc,
-            &DocumentMaterializationInput {
-                local_id: &options.local_id,
-                document_id: record.document_id.as_deref(),
-                container_id: effective_container,
-                organization_id: options.organization_id.as_deref(),
-                icon: icon.as_deref(),
-                updated_at: &options.now_iso,
-            },
-        )?;
-        if let Some(cid) = options.container_id.as_deref() {
-            let mut links = existing_links.clone();
-            if !links.iter().any(|item| item == cid) {
-                links.push(cid.to_owned());
-            }
-            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
-            replace_document_container_links(tx, link_key, &link_refs, &options.now_iso)?;
-        }
-        Ok(mat.slice_changes)
+        Ok(slice_changes)
     })?;
 
     Ok(CreatedSessionParts {

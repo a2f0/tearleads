@@ -64,19 +64,27 @@ fn seed_typed_places_with_bundles<S: tearleads_client::ports::StoragePort + ?Siz
     bundles: Option<&serde_json::Map<String, serde_json::Value>>,
 ) {
     use tearleads_client::ports::{SqlQuery, SqlValue};
+    let doc_key = vec![
+        SqlValue::Text(app_kind.to_owned()),
+        SqlValue::Text(local_id.to_owned()),
+    ];
     let existing = storage
         .exec(&SqlQuery {
-            sql: "SELECT 1 FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 LIMIT 1"
+            sql: "SELECT 1 FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND container_id<>'' LIMIT 1"
                 .to_owned(),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-            ],
+            bindings: doc_key.clone(),
         })
         .unwrap();
     if !existing.rows.is_empty() {
         return;
     }
+    let _ = storage
+        .exec(&SqlQuery {
+            sql: "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND container_id='' AND path='/'"
+                .to_owned(),
+            bindings: doc_key,
+        })
+        .unwrap();
     let auth_paths = projection
         .get("authorizingContainerPaths")
         .and_then(serde_json::Value::as_array)
