@@ -1,61 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent } from "@testing-library/react";
 import { createRef } from "react";
-import { NoteEditorFields } from "./NoteEditorFields";
+import {
+  buildNoteEditorFields,
+  noop,
+  renderNoteEditorFields,
+  SAMPLE_IMAGE_ATTACHMENT,
+} from "./noteEditorFields.testUtils";
 
 // The attachment preview overlay opened from these tiles is covered separately
 // in NoteAttachmentPreview.test.tsx.
 
 afterEach(cleanup);
 
-function noop() {
-  return undefined;
-}
-
-type NoteEditorFieldsProps = Parameters<typeof NoteEditorFields>[0];
-
-function buildNoteEditorFields(overrides: Partial<NoteEditorFieldsProps> = {}) {
-  const props: NoteEditorFieldsProps = {
-    attachments: [],
-    attachmentStatusBySlotId: {},
-    attachmentStorageKeyBySlotId: {},
-    canAttach: true,
-    dragActive: false,
-    fileInputId: "note-file-input",
-    fileInputRef: createRef<HTMLInputElement>(),
-    handleDownloadAttachment: noop,
-    handleDragEnter: noop,
-    handleDragLeave: noop,
-    handleDragOver: noop,
-    handleDrop: noop,
-    handleRemoveAttachment: noop,
-    handleSelectedFiles: noop,
-    imageUrlBySlotId: {},
-    ready: true,
-    readOnly: false,
-    setText: noop,
-    syncing: false,
-    text: "",
-    ...overrides,
-  };
-
-  return <NoteEditorFields {...props} />;
-}
-
-function renderNoteEditorFields(
-  overrides: Partial<NoteEditorFieldsProps> = {},
-) {
-  return render(buildNoteEditorFields(overrides));
-}
-
-const attachment: DocumentAttachment = {
-  contentSha256: "1".repeat(64),
-  byteLength: 1024,
-  mimeType: "image/png",
-  name: "diagram.png",
-  slotId: "slot-1",
-};
+const attachment = SAMPLE_IMAGE_ATTACHMENT;
 
 test("renders the editor seeded with the note text", () => {
   const view = renderNoteEditorFields({ text: "hello world" });

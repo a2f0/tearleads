@@ -9,6 +9,7 @@ import {
   type DocumentSummary,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
+import { useCompactRoutedMode } from "@tearleads/windowing";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   MiniAppPanel,
@@ -295,12 +296,16 @@ function ExplorerDocumentBody(params: {
   readOnly: boolean;
 }) {
   const { document } = params;
+  const compactRoutedMode = useCompactRoutedMode();
   const DocumentApp = getDocumentTypeDefinition(
     getDocumentSummaryKind(document),
   ).App;
   return (
     <div className="explorer-inline-note">
-      <DocumentFindHeaderSlotProvider target={params.findSlot}>
+      <DocumentFindHeaderSlotProvider
+        compact={compactRoutedMode}
+        target={params.findSlot}
+      >
         <DocumentFindInitialQueryProvider value={params.initialFindQuery}>
           <DocumentApp
             initialEditing={params.initialEditing}
