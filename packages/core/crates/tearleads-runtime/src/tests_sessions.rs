@@ -2,40 +2,11 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 
 use crate::WasmEngineState;
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
-use crate::test_host::NativeCallbackHost;
-
-fn call_cmd_raw_with_state(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = json!({ "method": method, "params": params })
-        .to_string()
-        .into_bytes();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp).unwrap_or(Value::Null)
-}
-
-fn call_cmd_with_state(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Result<Value, String> {
-    let resp = call_cmd_raw_with_state(host, state, method, params);
-    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
-        Ok(resp.get("result").cloned().unwrap_or(Value::Null))
-    } else {
-        Err(resp
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("command failed")
-            .to_owned())
-    }
-}
+use crate::test_host::{
+    NativeCallbackHost, call_state_raw as call_cmd_raw_with_state,
+    call_state_result as call_cmd_with_state,
+};
 
 #[test]
 fn wasm_session_lifecycle_edits_history_blame_and_eviction()

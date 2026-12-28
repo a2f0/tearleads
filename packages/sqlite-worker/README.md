@@ -31,6 +31,7 @@ only.
 | `./purge-opfs-database` | Remove a database's OPFS storage |
 | `./sah-pool-hang-timeout` | Bounded timeout guard (`withSahPoolStepHangTimeout`) for OPFS SAHPool handle acquisition |
 | `./types` | Cipher, persistence mode, and SQL statement types |
+| `./vfs-error` | Synchronous `sqlite3.config.error` VFS error capture (`recordSqliteVfsErrorFromArgs`, `clearLastSqliteVfsError`, `takeLastSqliteVfsError`) for `opfs-sahpool` quota errors |
 | `./wipe-opfs-storage` | Remove everything in the origin's OPFS (device reset) |
 
 A persistent connection holds its file lock until it closes and keeps one

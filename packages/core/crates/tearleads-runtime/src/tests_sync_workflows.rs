@@ -2,34 +2,13 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::replace_document_container_links;
-use tearleads_core::keying::base64::encode_canonical_base64;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
-
-fn call_state(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp).unwrap()
-}
-
-fn call_ok(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let val = call_state(host, state, method, params);
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val
-}
+use crate::test_host::{
+    NativeCallbackHost, call_state_ok as call_ok, call_state_raw as call_state,
+    json_http_response_params, setup_sync_host,
+};
 
 fn list_sessions(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
     let read = json!({ "operation": "listSessions" });
@@ -47,42 +26,16 @@ fn answer_sessions(
     state: &mut WasmEngineState,
     request_id: u64,
 ) -> Value {
-    let body = serde_json::to_vec(&json!({ "sessions": [] })).unwrap();
     call_state(
         host,
         state,
         "syncDeliverHttpResponse",
-        &json!({
-            "requestId": request_id,
-            "status": 200,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&body)
-        }),
+        &json_http_response_params(request_id, 200, &json!({ "sessions": [] })),
     )
 }
 
 fn setup_authenticated_sync() -> (NativeCallbackHost, WasmEngineState) {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": "u-1",
-            "token": "tok-1",
-            "issuedAtMs": 1_775_044_800_000_u64,
-            "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
-        }),
-    );
-    (host, state)
+    setup_sync_host("u-1", "d-1", Some("tok-1"))
 }
 
 fn setup_paused_and_active_orgs() -> (NativeCallbackHost, WasmEngineState) {

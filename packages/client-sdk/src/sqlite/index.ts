@@ -11,6 +11,7 @@ export {
   retryWhileDatabaseBusy,
 } from "../data/sqlite/availability/databaseBusyRetry";
 export { isDatabaseTransactionBusyError } from "../data/sqlite/availability/databaseUnavailable";
+export { isStorageFullError } from "../data/sqlite/availability/storageFull";
 export {
   EPHEMERAL_STORAGE_POLICY,
   isPersistentStorageSupported,

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-28T13:19:55.408Z",
+  "generatedAt": "2026-12-28T16:57:56.738Z",
   "days": [
     {"date":"2026-03-21","revision":"ae9d6cd0c356e8aef1c664766046f77e4d73011d","endpoints":0},
     {"date":"2026-03-22","revision":"6e6203b00b116444b476537db2a66ff8b58f5fb2","endpoints":0},
@@ -264,6 +264,6 @@
     {"date":"2026-12-25","revision":"7765e56ac874abb3f44cd2b7a7e50af45dcee1fb","endpoints":104},
     {"date":"2026-12-26","revision":"d5345ce2fbf4706004bcc69cd2946130a60f75f2","endpoints":107,"added":["DELETE /auth/account","GET /auth/account/deletion-status","POST /blobs/{blobId}/report-missing"]},
     {"date":"2026-12-27","revision":"838665a4cc94582d23ddbc13387de1613c5e234a","endpoints":107},
-    {"date":"2026-12-28","revision":"347ae3983832549e383ddd4b4539dd449ce120e4","endpoints":107}
+    {"date":"2026-12-28","revision":"cc6e1136919d6de122e817a45905b677304970de","endpoints":107}
   ]
 }

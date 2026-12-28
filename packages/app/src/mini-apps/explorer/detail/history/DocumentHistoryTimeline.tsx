@@ -28,7 +28,7 @@ function TimelineButton(params: {
   return (
     <MiniAppButton
       aria-label={params.label}
-      className="mini-app-icon-button"
+      className="icon-button"
       disabled={params.disabled}
       onClick={params.onClick}
       title={params.label}

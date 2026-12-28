@@ -78,23 +78,14 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2xs);
-  min-height: max(
-    var(--window-bar-height),
-    calc(18px + var(--window-bar-block-padding) * 2)
-  );
+  min-height: max(var(--window-bar-height), var(--control-height));
   padding-inline: var(--space-sm);
 }
 
 .mini-app-image-viewer-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--window-bar-padding);
   border: none;
   background: none;
   color: inherit;
-  font: inherit;
-  line-height: var(--window-bar-line-height);
   cursor: pointer;
 }
 
@@ -115,31 +106,10 @@
   opacity: var(--opacity-disabled);
 }
 
-/*
- * Touch (routed layout). The viewer is portalled into <body>, so it inherits the
- * root's `data-navigation-mode` but none of the routed shell's app-bar chrome —
- * its controls would otherwise stay at the dense windowed size on a phone, which
- * is the one place this viewer exists to serve. Grow them to the same 44px HIG
- * hit target (`--control-height`) the routed app bar gives `.routed-pane-iconbutton`,
- * and the glyphs with them: a target that measures 44px around an 18px mark is
- * compliant on paper and still reads as tiny on a phone. Both surfaces take the
- * icon size from the same token, so the viewer's controls match the app bar it
- * covers rather than being visibly smaller than the chrome behind it.
- */
+/* Touch (routed layout): more room between the controls, which grow to the app
+   bar's 44px target through `.icon-button`. */
 :root[data-navigation-mode="routed"] .mini-app-image-viewer-toolbar {
   gap: var(--space-xs);
-  min-height: var(--control-height);
-}
-
-:root[data-navigation-mode="routed"] .mini-app-image-viewer-button {
-  min-width: var(--control-height);
-  min-height: var(--control-height);
-  padding: 0;
-}
-
-:root[data-navigation-mode="routed"] .mini-app-image-viewer-button svg {
-  width: var(--control-icon-size);
-  height: var(--control-icon-size);
 }
 
 /* `touch-action: none` hands every touch to the viewer's own pointer handlers.

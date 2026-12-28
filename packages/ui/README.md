@@ -38,6 +38,9 @@ Importing a component loads its stylesheets:
 - [`src/styles.routed.css`](src/styles.routed.css) holds touch and
   routed-layout overrides, and must
   load after [`styles.css`](src/styles.css).
+- [`src/styles.icon-button.css`](src/styles.icon-button.css) sets the one size of
+  an icon-only button, `.icon-button`, in every layout. Give every button that
+  draws only an icon this class instead of sizing it in feature CSS.
 - [`src/styles.links.css`](src/styles.links.css) resets anchors for every shell.
 - [`src/styles.calendar.css`](src/styles.calendar.css) holds each theme's
   calendar palette: the event fills and the text set on them.

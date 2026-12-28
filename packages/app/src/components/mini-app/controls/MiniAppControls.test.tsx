@@ -91,7 +91,7 @@ test("mini app clipboard button copies non-empty values after caller click handl
   expect(mouseDownAllowed).toBe(false);
   expect(copied).toEqual([" user-1 "]);
   expect(clickOrder).toEqual(["caller", "clipboard"]);
-  expect(button.classList.contains("mini-app-icon-button")).toBe(true);
+  expect(button.classList.contains("icon-button")).toBe(true);
   await waitFor(() => {
     expect(button.classList.contains("mini-app-clipboard-button--copied")).toBe(
       true,

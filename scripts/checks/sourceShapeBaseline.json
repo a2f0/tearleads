@@ -41,8 +41,8 @@
   },
   "fileSizes": {
     "agent-tool.json": {
-      "lines": 531,
-      "bytes": 18590
+      "lines": 535,
+      "bytes": 18695
     },
     "dependency-cruiser.config.ts": {
       "lines": 534,
@@ -73,8 +73,8 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 511,
-      "bytes": 16114
+      "lines": 512,
+      "bytes": 16191
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 568,

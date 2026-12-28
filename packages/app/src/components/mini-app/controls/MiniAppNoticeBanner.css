@@ -85,12 +85,6 @@
 }
 
 .mini-app-notice-banner-dismiss {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.75rem;
-  min-height: 1.75rem;
-  padding: 0;
   border: none;
   border-radius: var(--app-radius-control);
   background: transparent;

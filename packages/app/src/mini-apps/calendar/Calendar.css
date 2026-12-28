@@ -137,13 +137,17 @@
   color: var(--emphasis-text);
 }
 
+/* The column stops at the sidebar's edge, so a wide heading row wraps its
+   actions rather than pushing each calendar's edit button out of view. */
 .calendar-sidebar-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xs);
 }
 
 .calendar-sidebar-section-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-xs);
@@ -314,8 +318,7 @@
   gap: var(--space-2xs);
 }
 
-.calendar-month-day-btn,
-.calendar-month-add-btn {
+.calendar-month-day-btn {
   padding: var(--space-2xs) var(--space-xs);
   border: 0;
   border-radius: var(--app-radius-control);
@@ -332,7 +335,15 @@
   font-weight: 700;
 }
 
+/* Sits in the cell's corner, over its padding, to leave events more room. */
 .calendar-month-add-btn {
+  margin-block-start: calc(-1 * var(--space-xs));
+  margin-inline-end: calc(-1 * var(--space-xs));
+  border: 0;
+  border-radius: var(--app-radius-control);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
   opacity: var(--opacity-muted);
 }
 
@@ -379,12 +390,18 @@
  * Phone tier: a month cell is a seventh of a phone's width, so a start time
  * leaves almost no room for the title. Show only the title there; opening the
  * day or the event still shows the time. The time stays in the chip's
- * accessible name, so screen readers still announce it.
+ * accessible name, so screen readers still announce it. Nor does a touch-size
+ * add button fit beside the date: New Event, the day's own view, and a long
+ * press on the day still add one.
  *
  * 759px is the routed phone tier (ROUTED_TABLET_BREAKPOINT_PX - 1). No test
  * checks this copy, so update it by hand if that breakpoint moves.
  */
 @media (max-width: 759px) {
+  .calendar-month-cell-header .calendar-month-add-btn {
+    display: none;
+  }
+
   .calendar-month-cell-items .calendar-event-chip-time {
     position: absolute;
     width: 1px;

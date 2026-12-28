@@ -401,6 +401,8 @@ includes the ones marked *fast*.
   `validate-docs` skill.
 - `bun run lint:canonical-ordering` (*fast*): sorting that feeds hashes; see
   [canonical ordering](static-analysis.md#canonical-ordering).
+- `bun run lint:icon-buttons` (*fast*): app buttons that draw only an icon; see
+  [icon-only buttons](../ui-design-system.md#icon-only-buttons).
 - `bun run lint:scripts` (*fast*): ShellCheck over tracked shell files and shell
   shebangs; see [shell scripts](static-analysis.md#shell-scripts) for snapshot
   semantics and explicit script exceptions, and

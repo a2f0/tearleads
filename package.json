@@ -74,6 +74,7 @@
     "lint:doc-links": "bun scripts/checks/lintDocLinks.ts",
     "lint:duplication": "agent-tool deslop --baseline scripts/checks/duplicationBaseline.json",
     "lint:files": "ls-lint",
+    "lint:icon-buttons": "bun scripts/checks/lintIconButtons.ts",
     "lint:infrastructure-parity": "bash scripts/checks/checkInfrastructureParity.sh",
     "lint:knip:all": "knip",
     "lint:knip:dependencies": "knip --dependencies",

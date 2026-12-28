@@ -114,11 +114,12 @@ function CalendarSourceList(params: {
                 {source.canWrite ? (
                   <MiniAppButton
                     aria-label={`Edit ${source.title}`}
+                    className="icon-button"
                     onClick={() => onEditCalendar(source)}
                     type="button"
                     variant="ghost"
                   >
-                    <PencilSimpleIcon aria-hidden size={14} />
+                    <PencilSimpleIcon aria-hidden size={18} />
                   </MiniAppButton>
                 ) : null}
               </li>

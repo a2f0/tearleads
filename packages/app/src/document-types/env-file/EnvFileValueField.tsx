@@ -25,16 +25,16 @@ export function EnvFileValueField(params: {
         <MiniAppButton
           aria-label={revealAction}
           aria-pressed={revealed}
-          className="mini-app-icon-button"
+          className="icon-button"
           disabled={disabled || (value.length === 0 && supportsTextSecurity)}
           onClick={() => setRevealed((current) => !current)}
           title={revealAction}
           variant="ghost"
         >
           {revealed ? (
-            <EyeSlashIcon aria-hidden size={16} />
+            <EyeSlashIcon aria-hidden size={18} />
           ) : (
-            <EyeIcon aria-hidden size={16} />
+            <EyeIcon aria-hidden size={18} />
           )}
         </MiniAppButton>
       }

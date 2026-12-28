@@ -28,7 +28,7 @@ export function PeerSwitcher({
             aria-pressed={active}
             className={classNames(
               "tearleads-action-button",
-              "tearleads-action-button--icon",
+              "icon-button",
               "peer-switcher-button",
               active && "peer-switcher-button--active",
             )}

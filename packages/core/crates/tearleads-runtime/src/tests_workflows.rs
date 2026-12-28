@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
@@ -16,29 +16,15 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::{NativeCallbackHost, explorer_folder_hits, save_test_device_enrollment};
-
-fn call_state(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp).unwrap()
-}
+use crate::test_host::{
+    NativeCallbackHost, call_state_raw as call_state, explorer_folder_hits,
+    save_test_device_enrollment, setup_migrated_host,
+};
 
 fn setup_host_with_blob_key() -> (NativeCallbackHost, WasmEngineState) {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    assert_eq!(
-        call_state(&host, &mut state, "migrateSchema", &json!({}))["ok"],
-        true
-    );
+    let (host, mut state) = setup_migrated_host();
     let key_b64 = encode_canonical_base64(&[0x42_u8; 32]);
     let install = call_state(
         &host,

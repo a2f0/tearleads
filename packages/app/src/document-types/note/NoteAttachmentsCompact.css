@@ -91,8 +91,7 @@
   flex-wrap: wrap;
 }
 
-.note-document-dropzone--compact
-  .attachment-action-button:not(.mini-app-icon-button) {
+.note-document-dropzone--compact .attachment-action-button:not(.icon-button) {
   padding-inline: var(--space-sm);
 }
 

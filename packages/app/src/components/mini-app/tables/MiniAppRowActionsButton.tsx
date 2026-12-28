@@ -30,7 +30,11 @@ export const MiniAppRowActionsButton = forwardRef<
     <button
       aria-haspopup="menu"
       {...props}
-      className={classNames("mini-app-row-actions-button", className)}
+      className={classNames(
+        "icon-button",
+        "mini-app-row-actions-button",
+        className,
+      )}
       ref={ref}
       type={type}
     >

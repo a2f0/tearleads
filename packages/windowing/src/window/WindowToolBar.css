@@ -3,24 +3,17 @@
   align-items: center;
   gap: var(--space-2xs);
   /*
-   * Reserve an ICON-INCLUSIVE row height so an EMPTY toolbar is exactly as tall
-   * as one holding icon buttons. An action-less sub-route (e.g. a container's
-   * "Get Info" view registers no toolbar actions and no back action) renders the
-   * bar with only a spacer, collapsing it to its min-height. `--window-bar-height`
-   * only accounts for the text line box (1.25em + padding); when the inherited
-   * font size makes 1.25em smaller than the 18px action icons, a FILLED row is
-   * driven taller by the icons and exceeds that min-height. The empty bar then
-   * sits shorter, so returning to the filled view shifts the body up then down.
-   * Reserve the LARGER of the standard bar height and an icon-inclusive bar
-   * height (18px icon + the same block padding), so the empty and filled bar
-   * always clamp to the same height. Uses the literal 18px (not 1.125rem) because
-   * size={18} renders a fixed-pixel icon regardless of the root font size, so a
-   * rem here would drift out of sync under accessibility zoom or a custom root
-   * font and re-introduce the shift. Keep 18px == the icon size.
+   * An EMPTY toolbar is exactly as tall as one holding buttons. An action-less
+   * sub-route (e.g. a container's "Get Info" view registers no toolbar actions
+   * and no back action) renders the bar with only a spacer, collapsing it to its
+   * min-height, so a shorter reserve than a button's would shift the body up and
+   * then down on the way back to a filled view. The reserve includes the
+   * border, which counts toward a border-box height.
    */
-  min-height: max(
-    var(--window-bar-height),
-    calc(18px + var(--window-bar-block-padding) * 2)
+  box-sizing: border-box;
+  min-height: calc(
+    max(var(--window-bar-height), var(--window-control-size)) +
+    var(--border-width)
   );
   background: var(--color-muted);
   border-top: var(--border-width) solid var(--color-hairline);
@@ -54,6 +47,7 @@
   align-items: center;
   gap: var(--space-2xs);
   min-width: 0;
+  min-height: var(--window-control-size);
   padding: var(--window-bar-padding);
   border: none;
   background: none;
@@ -63,8 +57,19 @@
   cursor: pointer;
 }
 
+/* Icon-only, so square like the title bar's buttons, with one glyph size
+   whatever `size` an app gives its icon (an attribute, which CSS outranks). */
 .window-toolbar-actions > .window-toolbar-button {
-  flex: 0 0 auto;
+  box-sizing: border-box;
+  flex: 0 0 var(--window-control-size);
+  justify-content: center;
+  width: var(--window-control-size);
+  padding: 0;
+}
+
+.window-toolbar-actions > .window-toolbar-button svg {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 /* A toggle that is on. Hover and focus still take the emphasis colors over it,

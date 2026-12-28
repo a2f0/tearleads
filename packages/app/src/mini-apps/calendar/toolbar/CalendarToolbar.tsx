@@ -70,19 +70,21 @@ export function CalendarToolbar(params: {
         </MiniAppButton>
         <MiniAppButton
           aria-label={CALENDAR_LABELS.prevPeriod}
+          className="icon-button"
           onClick={onPrev}
           type="button"
           variant="ghost"
         >
-          <CaretLeftIcon aria-hidden size={16} />
+          <CaretLeftIcon aria-hidden size={18} />
         </MiniAppButton>
         <MiniAppButton
           aria-label={CALENDAR_LABELS.nextPeriod}
+          className="icon-button"
           onClick={onNext}
           type="button"
           variant="ghost"
         >
-          <CaretRightIcon aria-hidden size={16} />
+          <CaretRightIcon aria-hidden size={18} />
         </MiniAppButton>
         <h2 className="calendar-toolbar-heading">{heading}</h2>
       </div>

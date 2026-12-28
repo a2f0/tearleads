@@ -29,10 +29,13 @@ use tearleads_engine::sync::projections_wire::{
 };
 use zeroize::Zeroizing;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
+pub(crate) use crate::test_host::{
+    call_state_ok_result as call_ok, call_state_raw as call_cmd,
+    deliver_json_result as deliver_http_json,
+};
 use crate::tests_live_sync::ORG_ID;
 
 /// Adds the key that `author` signs with to the trusted ones.
@@ -363,28 +366,6 @@ pub(crate) fn build_doc_projection_for_container(
     }
 }
 
-pub(crate) fn call_cmd(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp).unwrap()
-}
-
-pub(crate) fn call_ok(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let val = call_cmd(host, state, method, params);
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val["result"].clone()
-}
-
 pub(crate) fn find_http_effect(result: &Value) -> Option<(u64, String, String, Value)> {
     let eff = result["effects"]
         .as_array()?
@@ -442,25 +423,4 @@ pub(crate) fn install_credentials_with_foreign_signer(
     }]);
     let _ = call_ok(host, state, "syncInstallCredentials", &creds);
     know_founder(host, ORG_ID, &foreign.author.signer_user_id);
-}
-
-pub(crate) fn deliver_http_json(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    request_id: u64,
-    status: u16,
-    body: &Value,
-) -> Value {
-    let bytes = serde_json::to_vec(body).unwrap();
-    call_ok(
-        host,
-        state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": request_id,
-            "status": status,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&bytes),
-        }),
-    )
 }

@@ -1,38 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::commands::dispatch_engine_command_with_state;
-use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
-
-fn call_state(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-    let resp = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp).unwrap()
-}
-
-fn call_ok(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Value {
-    let val = call_state(host, state, method, params);
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val
-}
+use crate::test_host::{
+    call_state_ok as call_ok, call_state_raw as call_state, init_sync_session, setup_migrated_host,
+};
 
 #[test]
 fn logout_emits_cancelled_workflow_result_and_invalid_limit_rejected() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let (host, mut state) = setup_migrated_host();
     let bad_limit = call_state(
         &host,
         &mut state,
@@ -43,23 +19,7 @@ fn logout_emits_cancelled_workflow_result_and_invalid_limit_rejected() {
     let zero_limit = call_state(&host, &mut state, "listContacts", &json!({ "limit": 0 }));
     assert_eq!(zero_limit["code"], "invalid_params");
 
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": "u-1",
-            "token": "tok-1",
-            "issuedAtMs": 1_775_044_800_000_u64,
-            "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
-        }),
-    );
+    init_sync_session(&host, &mut state, "u-1", "d-1", Some("tok-1"));
     let _ = call_ok(
         &host,
         &mut state,

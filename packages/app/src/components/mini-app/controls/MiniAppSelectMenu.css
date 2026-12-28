@@ -70,7 +70,7 @@
   width: 100%;
   min-width: 0;
   min-height: var(--control-height);
-  padding: 0 1.75rem 0 calc(var(--space-sm) + 1.15rem);
+  padding: 0 var(--control-height) 0 calc(var(--space-sm) + 1.15rem);
   box-sizing: border-box;
   border: var(--border);
   border-color: var(--app-control-border);
@@ -83,13 +83,7 @@
 
 .mini-app-select-menu-search-clear {
   position: absolute;
-  right: var(--space-2xs);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.4rem;
-  height: 1.4rem;
-  padding: 0;
+  right: 0;
   border: none;
   background: transparent;
   color: inherit;

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-28T13:19:59.218Z",
+  "generatedAt": "2026-12-28T16:57:59.631Z",
   "days": [
     {"date":"2026-03-21","revision":"ae9d6cd0c356e8aef1c664766046f77e4d73011d","tla":{"specs":0,"lines":0,"registeredModels":0,"negativeControls":0,"modelCheckSeconds":0,"negativeControlSeconds":0,"abstractionMapRows":0},"lean":{"files":0,"lines":0,"theorems":0,"lemmas":0,"vectorFiles":0,"vectorCases":0},"rust":{"kaniProofs":0,"boleroTargets":0,"seedFiles":0,"seedCases":0}},
     {"date":"2026-03-22","revision":"6e6203b00b116444b476537db2a66ff8b58f5fb2","tla":{"specs":0,"lines":0,"registeredModels":0,"negativeControls":0,"modelCheckSeconds":0,"negativeControlSeconds":0,"abstractionMapRows":0},"lean":{"files":0,"lines":0,"theorems":0,"lemmas":0,"vectorFiles":0,"vectorCases":0},"rust":{"kaniProofs":0,"boleroTargets":0,"seedFiles":0,"seedCases":0}},
@@ -264,6 +264,6 @@
     {"date":"2026-12-25","revision":"7765e56ac874abb3f44cd2b7a7e50af45dcee1fb","tla":{"specs":75,"lines":13341,"registeredModels":84,"negativeControls":372,"modelCheckSeconds":1325,"negativeControlSeconds":883,"abstractionMapRows":768},"lean":{"files":33,"lines":5029,"theorems":163,"lemmas":0,"vectorFiles":5,"vectorCases":4816},"rust":{"kaniProofs":23,"boleroTargets":67,"seedFiles":16,"seedCases":66}},
     {"date":"2026-12-26","revision":"d5345ce2fbf4706004bcc69cd2946130a60f75f2","tla":{"specs":77,"lines":13910,"registeredModels":86,"negativeControls":389,"modelCheckSeconds":1341,"negativeControlSeconds":900,"abstractionMapRows":788},"lean":{"files":34,"lines":5473,"theorems":174,"lemmas":0,"vectorFiles":5,"vectorCases":4848},"rust":{"kaniProofs":23,"boleroTargets":67,"seedFiles":16,"seedCases":66}},
     {"date":"2026-12-27","revision":"838665a4cc94582d23ddbc13387de1613c5e234a","tla":{"specs":77,"lines":13906,"registeredModels":86,"negativeControls":389,"modelCheckSeconds":1341,"negativeControlSeconds":900,"abstractionMapRows":789},"lean":{"files":39,"lines":7098,"theorems":207,"lemmas":0,"vectorFiles":5,"vectorCases":4884},"rust":{"kaniProofs":34,"boleroTargets":84,"seedFiles":20,"seedCases":94}},
-    {"date":"2026-12-28","revision":"347ae3983832549e383ddd4b4539dd449ce120e4","tla":{"specs":77,"lines":13906,"registeredModels":86,"negativeControls":389,"modelCheckSeconds":1341,"negativeControlSeconds":900,"abstractionMapRows":789},"lean":{"files":39,"lines":7098,"theorems":207,"lemmas":0,"vectorFiles":5,"vectorCases":4884},"rust":{"kaniProofs":34,"boleroTargets":85,"seedFiles":20,"seedCases":94}}
+    {"date":"2026-12-28","revision":"cc6e1136919d6de122e817a45905b677304970de","tla":{"specs":77,"lines":13906,"registeredModels":86,"negativeControls":389,"modelCheckSeconds":1341,"negativeControlSeconds":900,"abstractionMapRows":789},"lean":{"files":39,"lines":7098,"theorems":207,"lemmas":0,"vectorFiles":5,"vectorCases":4884},"rust":{"kaniProofs":34,"boleroTargets":85,"seedFiles":20,"seedCases":96}}
   ]
 }

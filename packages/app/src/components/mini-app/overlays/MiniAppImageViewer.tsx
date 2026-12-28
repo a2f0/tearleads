@@ -50,7 +50,7 @@ function ImageViewerButton(params: {
   return (
     <button
       aria-label={params.label}
-      className="mini-app-image-viewer-button"
+      className="icon-button mini-app-image-viewer-button"
       disabled={params.disabled ?? false}
       ref={params.buttonRef}
       title={params.label}

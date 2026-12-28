@@ -1,7 +1,11 @@
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
 import "./PdfInlineViewer.css";
 import { type KeyboardEvent, useRef } from "react";
-import { MagnifyingGlassIcon } from "../../components/icons/themedIcons";
+import {
+  MagnifyingGlassIcon,
+  MinusIcon,
+  PlusIcon,
+} from "../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppInput,
@@ -49,29 +53,34 @@ function PdfInlineToolbar(params: {
         <MiniAppButton
           aria-label={DOCUMENT_FIND_LABELS.toolbarAction}
           aria-pressed={find.isOpen}
+          className="icon-button"
           disabled={!canFind}
           onClick={find.toggle}
           title={DOCUMENT_FIND_LABELS.toolbarAction}
         >
-          <MagnifyingGlassIcon aria-hidden size={14} />
+          <MagnifyingGlassIcon aria-hidden size={18} />
         </MiniAppButton>
       )}
       <MiniAppButton
+        aria-label="Zoom out"
+        className="icon-button"
         disabled={!viewer.pageCount}
         title="Zoom out"
         onClick={() => viewer.zoom(0.8)}
       >
-        −
+        <MinusIcon aria-hidden size={18} />
       </MiniAppButton>
       <MiniAppButton disabled={!viewer.pageCount} onClick={viewer.fitWidth}>
         Fit width
       </MiniAppButton>
       <MiniAppButton
+        aria-label="Zoom in"
+        className="icon-button"
         disabled={!viewer.pageCount}
         title="Zoom in"
         onClick={() => viewer.zoom(1.25)}
       >
-        +
+        <PlusIcon aria-hidden size={18} />
       </MiniAppButton>
       {onOpenExternal ? (
         <MiniAppButton onClick={onOpenExternal}>Open externally</MiniAppButton>

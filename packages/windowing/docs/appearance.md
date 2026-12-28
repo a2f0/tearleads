@@ -241,7 +241,9 @@ The routed shell also reads the screen's safe areas (`--safe-area-*`) and, under
 `:root[data-navigation-mode="routed"]`, a 44px `--control-height` and 24px
 `--control-icon-size`, which [`tokens.css`][tokens] defines the same way. Menus
 and `DisplayProperties`' app switches size their rows and glyphs from the same
-two tokens, so they match a host's list rows that read them.
+two tokens, so they match a host's list rows that read them. In a window the
+defaults are 28px (or `2rem`, when that is larger) and 18px. The title bar's and
+toolbar's square buttons take their side from `--window-control-size`, 28px.
 
 Several defaults derive from `--color-dark`, the foreground: the window edge
 (`--border-strong-color`), the hover and selection chip (`--emphasis-surface`
