@@ -13,18 +13,20 @@ import {
   BlobListScreen,
   BlobPickSurface,
 } from "../../../shared/blob-pick/blob-list/BlobListScreen";
-import {
-  type BlobBrowserRoute,
-  getContainerNameById,
-  useBlobBrowserData,
-} from "../../../shared/blob-pick/blob-list/blobListState";
+import { getContainerNameById } from "../../../shared/blob-pick/blob-list/blobListState";
 import { EXPLORER_LABELS } from "../../labels";
+import type { OpenExplorerBlobRoute } from "../../routes";
 import { ExplorerSyncStateBadge } from "../../shared/ExplorerSyncStateBadge";
 import {
   BlobBrowserRowContextMenu,
   BlobDetail,
 } from "./ExplorerBlobBrowserSections";
 import { useBlobBrowserContextMenu } from "./useBlobBrowserContextMenu";
+import {
+  type BlobBrowserRoute,
+  isBlobListRoute,
+  useBlobBrowserData,
+} from "./useBlobBrowserData";
 
 // The Explorer shows a per-blob sync badge in the list's sync column; the shared
 // table computes the sync state and defers this host-specific rendering.
@@ -39,6 +41,7 @@ interface ExplorerBlobBrowserPanelProps {
   blobStore: BlobStore;
   loadBlobInfo: ExplorerBlobInfoLoader;
   nodes: ReadonlyArray<ContainerNode>;
+  openBlobBrowserRoute: OpenExplorerBlobRoute;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
   online: boolean;
   organizationNamesById?: ReadonlyMap<string, string> | undefined;
@@ -51,36 +54,6 @@ interface ExplorerBlobBrowserPanelProps {
   selectDocumentProjection: (documentId: string, containerId: string) => void;
 }
 
-// Whether the route opens the list itself. A deep link to one blob shows the
-// list only until that blob loads.
-function isListRoute(route: BlobBrowserRoute): boolean {
-  return route.blobId === null && route.storageKey === null;
-}
-
-// Back from a blob opened in the list returns to the list.
-function useListDetailBackAction(
-  isListDetail: boolean,
-  handleBackToList: () => void,
-): void {
-  const backAction = useMemo(
-    () =>
-      isListDetail
-        ? {
-            label: EXPLORER_LABELS.blobBrowserBackAction,
-            onBack: handleBackToList,
-            // In windowed mode the route-level blob action remains registered
-            // underneath this local drill-in action. Prefer this one first;
-            // once it returns to the list, the route action returns to the
-            // surface that originally opened the Blob Browser.
-            priority: 200,
-          }
-        : null,
-    [handleBackToList, isListDetail],
-  );
-
-  useMiniAppDetailBackAction(backAction);
-}
-
 // Browse mode: view blob metadata/preview, and right-click (or long-press) a row
 // to download the blob's local bytes. Owns `useBlobBrowserData` so pick mode
 // (which is entered from a document route and returns there on resolve/cancel)
@@ -90,6 +63,7 @@ function BlobBrowserBrowseScreen(params: {
   loadBlobInfo: ExplorerBlobInfoLoader;
   nodes: ReadonlyArray<ContainerNode>;
   online: boolean;
+  openBlobBrowserRoute: OpenExplorerBlobRoute;
   organizationNamesById?: ReadonlyMap<string, string> | undefined;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
   route: BlobBrowserRoute;
@@ -98,7 +72,9 @@ function BlobBrowserBrowseScreen(params: {
   const data = useBlobBrowserData({
     loadBlobInfo: params.loadBlobInfo,
     route: params.route,
+    setRoute: params.openBlobBrowserRoute,
   });
+  const { openBlob } = data;
   const containerNamesById = useMemo(
     () => getContainerNameById(params.nodes),
     [params.nodes],
@@ -112,17 +88,15 @@ function BlobBrowserBrowseScreen(params: {
   } = useBlobBrowserContextMenu({
     blobStore: params.blobStore,
     query: data.query,
-    selectedBlob: data.selectedBlob,
+    openBlob,
   });
-  const isDetailScreen = data.selectedBlob !== null;
-  useListDetailBackAction(data.isListDetail, data.handleBackToList);
 
   return (
     <>
-      {isDetailScreen ? (
+      {openBlob ? (
         <div className="explorer-blob-browser-screen">
           <BlobDetail
-            blob={data.selectedBlob}
+            blob={openBlob}
             blobStore={params.blobStore}
             containerNamesById={containerNamesById}
             downloadMessage={downloadMessage}
@@ -134,7 +108,7 @@ function BlobBrowserBrowseScreen(params: {
         </div>
       ) : (
         <BlobListScreen
-          autoFocusSearch={isListRoute(params.route)}
+          autoFocusSearch={isBlobListRoute(params.route)}
           bleed
           blobInfo={data.blobInfo}
           blobStore={params.blobStore}
@@ -147,7 +121,7 @@ function BlobBrowserBrowseScreen(params: {
           itemView={data.itemView}
           onQueryChange={data.handleQueryChange}
           onRowContextMenu={openContextMenu}
-          onSelectBlob={data.handleSelectBlob}
+          onSelectBlob={data.handleOpenBlob}
           onSort={data.handleSort}
           online={params.online}
           organizationNamesById={params.organizationNamesById}
@@ -194,10 +168,7 @@ export function ExplorerBlobBrowserPanel(
   useMiniAppDetailBackAction(pickBackAction);
 
   return (
-    <MiniAppPanel
-      className="explorer-detail explorer-detail--blob-browser"
-      key={`${params.route.blobId ?? ""}:${params.route.storageKey ?? ""}`}
-    >
+    <MiniAppPanel className="explorer-detail explorer-detail--blob-browser">
       {params.pickTarget && pickBlob ? (
         <BlobPickSurface
           bleed
@@ -217,6 +188,7 @@ export function ExplorerBlobBrowserPanel(
           loadBlobInfo={params.loadBlobInfo}
           nodes={params.nodes}
           online={params.online}
+          openBlobBrowserRoute={params.openBlobBrowserRoute}
           openDocumentInfoRoute={params.openDocumentInfoRoute}
           organizationNamesById={params.organizationNamesById}
           route={params.route}

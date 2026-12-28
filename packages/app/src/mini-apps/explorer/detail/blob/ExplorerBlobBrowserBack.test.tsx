@@ -5,106 +5,177 @@ import {
   WindowMenuProvider,
 } from "@tearleads/windowing";
 import {
+  act,
   cleanup,
   fireEvent,
+  type RenderResult,
   render,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { EMPTY_BLOB_STORE } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
+import { createTestBlobRow } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
+import { BLOB_LIST_LABELS } from "../../../shared/blob-pick/blob-list/blobListLabels";
 import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
+import type { BlobBrowserRoute } from "./useBlobBrowserData";
 
-const BLOB: BlobInfo = {
-  blobId: "blob-1",
-  byteLength: 1,
-  createdAt: null,
-  documentCount: 1,
-  key: "blob:blob-1",
-  mimeType: "image/png",
-  name: "front.png",
-  organizationId: null,
-  referenceCount: 0,
-  references: [],
-  storageKey: "front-storage-key",
-  updatedAt: "2026-05-17T00:00:00.000Z",
-};
+const LIST: BlobBrowserRoute = { blobId: null, storageKey: null };
+const FRONT = createTestBlobRow({ name: "front.png" });
+const BACK = createTestBlobRow({
+  blobId: "blob-2",
+  name: "back.png",
+  storageKey: "storage-2",
+});
 
 afterEach(cleanup);
 
+function getSearch(view: RenderResult) {
+  return view.getByRole("textbox", {
+    name: BLOB_LIST_LABELS.searchPlaceholder,
+  });
+}
+
+function getSearchText(view: RenderResult): string | null {
+  return getSearch(view).getAttribute("value");
+}
+
 function BackActionProbe() {
   const backAction = useWindowBackActionValue();
-  return (
-    <div aria-label="Toolbar" role="toolbar">
-      {backAction ? (
-        <button
-          aria-label={backAction.label}
-          disabled={backAction.disabled}
-          type="button"
-          onClick={backAction.onClick}
-        />
-      ) : null}
-    </div>
-  );
+  return backAction ? <span>Back is taken</span> : null;
 }
 
-function renderBlobBrowser(route: {
-  blobId: string | null;
-  storageKey: string | null;
+/** The blob browser on a route that the test moves, as the host's Back does. */
+function renderBlobBrowser(initial: {
+  rows: ReadonlyArray<BlobInfo>;
+  route: BlobBrowserRoute;
 }) {
-  return render(
-    <WindowMenuProvider>
-      <ExplorerBlobBrowserPanel
-        blobStore={EMPTY_BLOB_STORE}
-        loadBlobInfo={async () => ({ rows: [BLOB], totalCount: 1 })}
-        nodes={[]}
-        online={true}
-        onCancelBlobPick={() => undefined}
-        openDocumentInfoRoute={() => undefined}
-        route={route}
-        selectDocumentProjection={() => undefined}
-      />
-      <BackActionProbe />
-    </WindowMenuProvider>,
-  );
+  const moves: Array<BlobBrowserRoute & { replace: boolean }> = [];
+  let { route, rows } = initial;
+  const createElement = () => {
+    const loaded = rows;
+    return (
+      <WindowMenuProvider>
+        <ExplorerBlobBrowserPanel
+          blobStore={EMPTY_BLOB_STORE}
+          loadBlobInfo={async ({ query = "" } = {}) => {
+            const found = loaded.filter((blob) =>
+              [blob.name, blob.blobId, blob.storageKey].some((text) =>
+                text?.includes(query),
+              ),
+            );
+            return { rows: found, totalCount: found.length };
+          }}
+          nodes={[]}
+          onCancelBlobPick={() => undefined}
+          online
+          openBlobBrowserRoute={(target, options) => {
+            route = {
+              blobId: target?.blobId ?? null,
+              storageKey: target?.storageKey ?? null,
+            };
+            moves.push({ ...route, replace: options?.replace ?? false });
+          }}
+          openDocumentInfoRoute={() => undefined}
+          route={route}
+          selectDocumentProjection={() => undefined}
+        />
+        <BackActionProbe />
+      </WindowMenuProvider>
+    );
+  };
+  const view = render(createElement());
+  const update = () => act(async () => view.rerender(createElement()));
+  return {
+    follow: (nextRoute: BlobBrowserRoute) => {
+      route = nextRoute;
+      return update();
+    },
+    moves,
+    open: async (blobId: string) => {
+      fireEvent.click(await view.findByRole("button", { name: blobId }));
+      await update();
+    },
+    setRows: (nextRows: ReadonlyArray<BlobInfo>) => {
+      rows = nextRows;
+      return update();
+    },
+    update,
+    view,
+  };
 }
 
-test("list drill-in uses the shared toolbar Back action", async () => {
-  const view = renderBlobBrowser({ blobId: null, storageKey: null });
-  fireEvent.click(await view.findByRole("button", { name: "blob-1" }));
-
-  await waitFor(() => {
-    expect(view.getByText("Blob Metadata")).toBeTruthy();
+test("a blob opens on its route, and the list keeps its search for the way back", async () => {
+  const { follow, moves, open, view } = renderBlobBrowser({
+    rows: [FRONT, BACK],
+    route: LIST,
   });
-  expect(view.queryByRole("button", { name: "Back to List" })).toBeNull();
+  await view.findByRole("button", { name: "blob-1" });
+  fireEvent.change(getSearch(view), { target: { value: "back" } });
+  await waitFor(() =>
+    expect(view.queryByRole("button", { name: "blob-1" })).toBeNull(),
+  );
 
-  const toolbar = view.getByRole("toolbar", { name: "Toolbar" });
-  fireEvent.click(within(toolbar).getByRole("button", { name: "Back" }));
+  await open("blob-2");
+  expect(moves).toEqual([
+    { blobId: "blob-2", replace: false, storageKey: null },
+  ]);
+  expect(view.getByText("Blob Metadata")).toBeTruthy();
+  // Back is the host's, for the blob is a step of its history.
+  expect(view.queryByText("Back is taken")).toBeNull();
 
-  await waitFor(() => {
-    expect(
-      view.container.querySelector(".explorer-blob-browser-table-wrap"),
-    ).toBeTruthy();
-  });
+  await follow(LIST);
   expect(view.queryByText("Blob Metadata")).toBeNull();
+  expect(getSearchText(view)).toBe("back");
+  expect(await view.findByRole("button", { name: "blob-2" })).toBeTruthy();
+  expect(view.queryByRole("button", { name: "blob-1" })).toBeNull();
 });
 
-test("route-selected detail leaves Back to route navigation", async () => {
-  const view = renderBlobBrowser({
-    blobId: null,
-    storageKey: "front-storage-key",
+test("a link opens its blob, and leaves the list as it was", async () => {
+  const { follow, moves, view } = renderBlobBrowser({
+    rows: [FRONT, BACK],
+    route: { blobId: null, storageKey: "storage-2" },
   });
+  expect(await view.findByText("Blob Metadata")).toBeTruthy();
+  expect(view.queryByText("Back is taken")).toBeNull();
 
-  await waitFor(() => {
-    expect(view.getByText("Blob Metadata")).toBeTruthy();
+  await follow(LIST);
+  expect(getSearchText(view)).toBe("");
+  expect(await view.findByRole("button", { name: "blob-1" })).toBeTruthy();
+  expect(moves).toEqual([]);
+});
+
+test("a linked blob opens once it is here, unless another search is made", async () => {
+  const { moves, setRows, update, view } = renderBlobBrowser({
+    rows: [FRONT],
+    route: { blobId: "blob-2", storageKey: null },
   });
+  await update();
+  expect(getSearchText(view)).toBe("blob-2");
+  await setRows([FRONT, BACK]);
+  expect(await view.findByText("Blob Metadata")).toBeTruthy();
 
-  // A route-selected blob must not override app-history Back; doing so would
-  // lose the driver's-license origin and browser Forward entry.
-  expect(view.queryByRole("button", { name: "Back to List" })).toBeNull();
-  expect(
-    within(view.getByRole("toolbar", { name: "Toolbar" })).queryByRole(
-      "button",
-      { name: "Back" },
-    ),
-  ).toBeNull();
+  await setRows([FRONT]);
+  fireEvent.change(getSearch(view), {
+    target: { value: "front" },
+  });
+  expect(moves).toEqual([{ ...LIST, replace: true }]);
+  await update();
+  expect(await view.findByRole("button", { name: "blob-1" })).toBeTruthy();
+  expect(getSearchText(view)).toBe("front");
+});
+
+test("an open blob that uploads stays open under its new id", async () => {
+  const pending = createTestBlobRow({ blobId: null, storageKey: "storage-3" });
+  const { moves, open, setRows, view } = renderBlobBrowser({
+    rows: [pending],
+    route: LIST,
+  });
+  await open("storage-3");
+  expect(moves).toEqual([
+    { blobId: null, replace: false, storageKey: "storage-3" },
+  ]);
+  await setRows([
+    createTestBlobRow({ blobId: "blob-3", storageKey: "storage-3" }),
+  ]);
+  expect((await view.findAllByText("blob-3")).length).toBeGreaterThan(0);
+  expect(view.getByText("Blob Metadata")).toBeTruthy();
 });

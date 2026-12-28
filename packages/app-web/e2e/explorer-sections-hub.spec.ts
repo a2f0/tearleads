@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createFirstIdentity } from "./createFirstIdentity";
+import { switchToWindowedDesktop } from "./windowedDesktop";
 
 const ATTACHMENT_NAME = "a-rather-long-attachment-filename.svg";
 
@@ -60,13 +61,7 @@ test("blob document links fold into the Explorer's two-line row on phones", asyn
 }) => {
   await createNoteWithAttachment(page);
   await page.goto("/app/explorer/blobs");
-  await page
-    .getByRole("table", { name: "Blob Browser" })
-    .locator("tbody tr")
-    .first()
-    .getByRole("button")
-    .first()
-    .click();
+  await blobButton(page).click();
 
   const links = page.getByRole("table", { name: "Document Links" });
   const row = links.locator("tbody tr").first();
@@ -99,6 +94,55 @@ test("blob document links fold into the Explorer's two-line row on phones", asyn
   expect(geometry.button).toBeLessThan(30);
   expect(geometry.title).toBeLessThan(30);
   expect(geometry.height).toBeCloseTo(geometry.pitch, 0);
+});
+
+function blobButton(scope: Locator | Page): Locator {
+  return scope
+    .getByRole("table", { name: "Blob Browser" })
+    .locator("tbody tr")
+    .first()
+    .getByRole("button")
+    .first();
+}
+
+test("a blob on a tablet reopens from its link, and Back returns to the search", async ({
+  page,
+}) => {
+  await createNoteWithAttachment(page);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("/app/explorer/blobs");
+  const search = page.getByRole("textbox", { name: "Search blobs" });
+  await search.fill("rather-long");
+  await blobButton(page).click();
+  const metadata = page.getByText("Blob Metadata");
+  await expect(metadata).toBeVisible();
+  const path = /\/app\/explorer\/blobs\/(blob|storage)\/[^/]+$/u;
+  await expect(page).toHaveURL(path);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/explorer\/blobs$/u);
+  await expect(search).toHaveValue("rather-long");
+  await page.goForward();
+  await expect(metadata).toBeVisible();
+  await page.reload();
+  await expect(metadata).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(path);
+});
+
+test("in a window, Back leads from a blob to the list", async ({ page }) => {
+  await createNoteWithAttachment(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Load at this width: the page offers windows by the width it drew at.
+  await page.goto("/app/explorer/blobs");
+  await switchToWindowedDesktop(page);
+  const explorer = page
+    .locator(".pane:not(.pane-hidden)")
+    .first()
+    .getByRole("region", { exact: true, name: "Explorer" });
+  await blobButton(explorer).click();
+  await expect(explorer.getByText("Blob Metadata")).toBeVisible();
+  await explorer.getByRole("button", { exact: true, name: "Back" }).click();
+  await expect(blobButton(explorer)).toBeVisible();
 });
 
 async function expectTabReadyForKeyboard(page: Page): Promise<void> {

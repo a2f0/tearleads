@@ -15,6 +15,7 @@ import {
   type ExplorerRouteSnapshot,
   formatExplorerRouteSegments,
   isExplorerRouteAvailable,
+  type OpenExplorerBlobRoute,
   parseExplorerRouteSegments,
 } from "../routes";
 
@@ -22,10 +23,7 @@ export interface ExplorerRouteState {
   route: ExplorerRoute;
   infoNavigation: ExplorerInfoNavigation;
   navigateBackFromBlobBrowser: () => void;
-  openBlobBrowserRoute: (input?: {
-    blobId?: string | null | undefined;
-    storageKey?: string | null | undefined;
-  }) => void;
+  openBlobBrowserRoute: OpenExplorerBlobRoute;
   openContainerInfoRoute: (containerId: string) => void;
   openDocumentHistoryRoute: (localId: string, containerId: string) => void;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
@@ -228,13 +226,8 @@ function useExplorerBlobBrowserRouteActions(params: {
     }
   }, [routeSnapshot]);
 
-  const openBlobBrowserRoute = useCallback(
-    (
-      input: {
-        blobId?: string | null | undefined;
-        storageKey?: string | null | undefined;
-      } = {},
-    ) => {
+  const openBlobBrowserRoute = useCallback<OpenExplorerBlobRoute>(
+    (input, options) => {
       const currentRouteSnapshot = routeSnapshotRef.current;
       if (currentRouteSnapshot.route.view !== "blob-browser") {
         blobBrowserOriginRef.current = currentRouteSnapshot;
@@ -242,11 +235,12 @@ function useExplorerBlobBrowserRouteActions(params: {
 
       setRoute(
         {
-          blobId: input.blobId ?? null,
-          storageKey: input.storageKey ?? null,
+          blobId: input?.blobId ?? null,
+          storageKey: input?.storageKey ?? null,
           view: "blob-browser",
         },
         undefined,
+        options,
       );
     },
     [setRoute],

@@ -28,7 +28,7 @@ import {
   canManageContainerIcon,
   canWriteContainerNode,
 } from "../model/containerRules";
-import type { ExplorerRoute } from "../routes";
+import type { ExplorerRoute, OpenExplorerBlobRoute } from "../routes";
 import { useExplorerDocumentFindHandoff } from "../search/useExplorerDocumentFindHandoff";
 import {
   type ExplorerFolderState,
@@ -127,10 +127,7 @@ interface ExplorerDetailPanelProps {
     position?: MiniAppWindowPosition,
   ) => void;
   openInlineDocument: OpenInlineDocument;
-  openBlobBrowserRoute: (input?: {
-    blobId?: string | null | undefined;
-    storageKey?: string | null | undefined;
-  }) => void;
+  openBlobBrowserRoute: OpenExplorerBlobRoute;
   openContainerInfoRoute: (containerId: string) => void;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
   openIncomingRoute: () => void;

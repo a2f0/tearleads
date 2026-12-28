@@ -16,37 +16,19 @@ import { useMiniAppItemViewLayout } from "../../../../components/mini-app/item-v
 import { shouldFoldCompactRows } from "../../../../components/mini-app/MiniAppTable";
 import { useMiniAppVirtualWindow } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
+import { useDebouncedSearchQuery } from "../../search/useDebouncedSearchQuery";
 import {
   type BlobInfoListState,
   INITIAL_BLOB_INFO_FETCH_STATE,
   reconcileBlobInfoListState,
   transitionBlobInfoFetch,
 } from "./blobListFetchMachine";
-import {
-  type BlobSelectionState,
-  FOLLOWING_ROUTE,
-  transitionBlobSelection,
-} from "./blobSelectionMachine";
 
 export { type BlobInfoListState, reconcileBlobInfoListState };
-
-// The subset of a host route the blob list reads: the deep-link target (blob id
-// or storage key) that seeds the initial search/selection. Standalone so the
-// shared surface stays decoupled from any mini-app's route union; hosts pass a
-// structurally-compatible object (e.g. the Explorer's blob-browser route, or an
-// empty target in pick mode).
-export interface BlobBrowserRoute {
-  blobId: string | null;
-  storageKey: string | null;
-}
 
 // NUL separator: a query can never contain it, so the query and sort fields
 // can never collide when building the virtual-window reset key.
 const BLOB_BROWSER_RESET_KEY_SEPARATOR = "\u0000";
-
-function getBlobRouteQuery(route: BlobBrowserRoute): string {
-  return route.blobId ?? route.storageKey ?? "";
-}
 
 export function getBlobDisplayName(
   blob: Pick<BlobInfo, "name" | "blobId" | "storageKey">,
@@ -161,66 +143,6 @@ function useBlobInfoList(params: {
   return state.list;
 }
 
-function findSelectedBlobRow(
-  rows: ReadonlyArray<BlobInfo>,
-  selected: BlobInfo,
-): BlobInfo | undefined {
-  const exact = rows.find((blob) => blob.key === selected.key);
-  if (exact || selected.blobId !== null) {
-    return exact;
-  }
-  let storageMatch: BlobInfo | undefined;
-  for (const row of rows) {
-    if (row.storageKey !== selected.storageKey) {
-      continue;
-    }
-    if (storageMatch !== undefined) {
-      return undefined;
-    }
-    storageMatch = row;
-  }
-  return storageMatch;
-}
-
-function matchesRouteTarget(blob: BlobInfo, route: BlobBrowserRoute): boolean {
-  if (route.blobId && blob.blobId === route.blobId) {
-    return true;
-  }
-
-  if (!route.storageKey) {
-    return false;
-  }
-
-  return (
-    blob.storageKey === route.storageKey ||
-    blob.references.some(
-      (reference) => reference.storageKey === route.storageKey,
-    )
-  );
-}
-
-function getSelectedBlob(params: {
-  route: BlobBrowserRoute;
-  rows: ReadonlyArray<BlobInfo>;
-  selection: BlobSelectionState;
-}): BlobInfo | null {
-  const { selection } = params;
-  switch (selection.status) {
-    case "dismissed":
-      return null;
-    case "selected":
-      return findSelectedBlobRow(params.rows, selection.blob) ?? selection.blob;
-    case "following-route":
-      // The list is the default screen; only open the detail screen when the
-      // route deep-links to a specific blob. Do not fall back to the first row,
-      // which would skip the list entirely.
-      return (
-        params.rows.find((blob) => matchesRouteTarget(blob, params.route)) ??
-        null
-      );
-  }
-}
-
 // The list's view, the pitch that view draws at, and the window of blobs the
 // scroll frame asks for at that pitch.
 function useBlobListWindow(params: { query: string; sort: BlobInfoSort }) {
@@ -270,86 +192,47 @@ function useBlobListWindow(params: { query: string; sort: BlobInfoSort }) {
   };
 }
 
-export function useBlobBrowserData(params: {
+/**
+ * The blobs a search finds, in the chosen order. The list keeps its own search
+ * and order while `linkQuery`, a search on a link's behalf, stands in for it.
+ */
+export function useBlobList(params: {
+  linkQuery?: string | null | undefined;
   loadBlobInfo: (query?: BlobInfoInput | undefined) => Promise<BlobInfoList>;
-  route: BlobBrowserRoute;
 }) {
-  const [query, setQuery] = useState(() => getBlobRouteQuery(params.route));
-  const [debouncedQuery, setDebouncedQuery] = useState(query);
-  const [selection, dispatchSelection] = useReducer(
-    transitionBlobSelection,
-    FOLLOWING_ROUTE,
-  );
+  const { linkQuery = null } = params;
+  const search = useDebouncedSearchQuery("");
   const [sort, setSort] = useState<BlobInfoSort>({
     direction: "desc",
     key: "updated",
   });
-  const routeQuery = getBlobRouteQuery(params.route);
+  const settledQuery = linkQuery ?? search.effectiveQuery;
   const { limit, offset, ...list } = useBlobListWindow({
-    query: debouncedQuery,
+    query: settledQuery,
     sort,
   });
   const blobInfo = useBlobInfoList({
     limit,
     loadBlobInfo: params.loadBlobInfo,
     offset,
-    query: debouncedQuery,
+    query: settledQuery,
     sort,
   });
   const isWindowPending = blobInfo.offset !== offset;
   const isResettingWindow = isWindowPending && offset === 0;
-  const rows = isResettingWindow ? [] : blobInfo.rows;
-  const rowOffset = isResettingWindow ? 0 : blobInfo.offset;
-  const selectedBlob = getSelectedBlob({
-    route: params.route,
-    rows,
-    selection,
-  });
-  // A blob opened from the list (not a route deep link) owns a local back
-  // action that returns to the list.
-  const isListDetail = selection.status === "selected";
   const handleSort = useCallback((key: BlobInfoSortKey) => {
-    dispatchSelection({ type: "sorted" });
     setSort((currentSort) => getNextBlobInfoSort(currentSort, key));
   }, []);
-  const handleSelectBlob = useCallback((blob: BlobInfo) => {
-    dispatchSelection({ blob, type: "blob-selected" });
-  }, []);
-  const handleBackToList = useCallback(() => {
-    dispatchSelection({ type: "back-to-list" });
-  }, []);
-  const handleQueryChange = useCallback((value: string) => {
-    dispatchSelection({ type: "query-changed" });
-    setQuery(value);
-  }, []);
-
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setDebouncedQuery(query);
-    }, 200);
-
-    return () => clearTimeout(handler);
-  }, [query]);
-
-  useEffect(() => {
-    dispatchSelection({ type: "route-changed" });
-    setQuery(routeQuery);
-    setDebouncedQuery(routeQuery);
-  }, [routeQuery]);
 
   return {
     ...list,
     blobInfo,
-    handleBackToList,
-    handleQueryChange,
-    handleSelectBlob,
+    handleQueryChange: search.setQuery,
     handleSort,
-    isListDetail,
     isWindowPending,
-    query,
-    rowOffset,
-    rows,
-    selectedBlob,
+    query: linkQuery ?? search.query,
+    rowOffset: isResettingWindow ? 0 : blobInfo.offset,
+    rows: isResettingWindow ? [] : blobInfo.rows,
     sort,
   };
 }
