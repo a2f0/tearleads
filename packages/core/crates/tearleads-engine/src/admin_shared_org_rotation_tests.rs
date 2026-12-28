@@ -183,7 +183,7 @@ fn an_unfinished_look_reads_again_what_may_have_changed() {
     }
 }
 
-/// One command may send 64 requests, and every member costs one.
+/// One command has a bounded remote-tape budget (128 steps), and every member costs one.
 #[test]
 fn a_large_organization_takes_several_runs() {
     let mut rng = TestRng(97);

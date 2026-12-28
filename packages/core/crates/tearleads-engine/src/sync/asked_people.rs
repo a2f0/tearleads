@@ -32,7 +32,10 @@ pub const MAX_WORKFLOW_HTTP_STEPS: usize = 128;
 /// all. A move needs six of the others, and as many again if the server has it start over.
 const MAX_REQUESTS_FOR_KEYS: usize = 50;
 
-/// Steps reserved for the caller's main mutation (and a retry) after pre-mutation repair.
+/// Steps reserved after optional pre-mutation repair for the caller's main
+/// mutation (which may itself stage up to `MAX_STAGED_CARRIED_REKEYS` carried
+/// descendant rekeys). Kept equal to `MAX_WORKFLOW_HTTP_STEPS - MAX_REQUESTS_FOR_KEYS`
+/// so `folder_key_repair` aligns `step.spent` with the remaining tape budget.
 pub(in crate::sync) const RESERVED_WORKFLOW_STEPS_AFTER_REPAIR: usize =
     MAX_WORKFLOW_HTTP_STEPS - MAX_REQUESTS_FOR_KEYS;
 

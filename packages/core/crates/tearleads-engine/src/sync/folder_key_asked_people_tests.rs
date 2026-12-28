@@ -350,8 +350,8 @@ fn shared_with_a_crowd() -> (Shared, DefaultSyncLaneExecutor, Server) {
     (shared, lane, server)
 }
 
-/// A change of the page may take 64 requests in all, and has to go through however many
-/// people the folder names.
+/// A change of the page has a bounded request budget (128 in all, 50 for optional keys), and
+/// has to go through however many people the folder names.
 #[test]
 fn a_write_asks_sixteen_people_and_the_next_one_the_others() {
     for write in EVERY_WRITE {

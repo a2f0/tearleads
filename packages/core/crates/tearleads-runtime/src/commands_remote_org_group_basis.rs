@@ -30,7 +30,7 @@ use crate::sync_effects::StepHttpPort;
 /// of its folders in the meantime.
 const MAX_CONFLICTS: u8 = 3;
 
-/// A run reads no other group and nobody else after this many requests. One run may send 64,
+/// A run reads no other group and nobody else after this many requests. One run may send 128,
 /// and the folders of the group need some of them.
 const REQUESTS_FOR_READS: usize = 40;
 

@@ -397,4 +397,4 @@ fn group_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_outcom
 }
 
 #[path = "tests_remote_org_staged_resign.rs"]
-mod resign_tests;
+pub(super) mod resign_tests;

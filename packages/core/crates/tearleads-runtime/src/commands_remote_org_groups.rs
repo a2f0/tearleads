@@ -52,7 +52,8 @@ mod basis;
 mod folders;
 
 use access::joining;
-use basis::{ChangeBasis, Settled};
+pub(crate) use basis::ChangeBasis;
+use basis::Settled;
 use folders::{Submission, submit_with_containers};
 
 pub(crate) type CommitReport = (Value, Vec<&'static str>);

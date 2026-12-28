@@ -180,3 +180,171 @@ fn expand_policy_staged_resign_cascades_and_rejects_inline_child_below_stale_anc
     );
     assert!(!should_stage_policy_mutations(&reqs, &[]));
 }
+
+#[test]
+fn retryable_stage_conflicts_trigger_start_over_and_replan() {
+    use tearleads_engine::sync::SyncError;
+    use tearleads_engine::sync::current_folder::is_overtaken;
+    use tearleads_engine::sync::mutations::{
+        CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_INCOMPLETE,
+        CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
+        CODE_CARRIED_REKEY_STAGE_STALE, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
+    };
+
+    use crate::commands_remote_org_groups::ChangeBasis;
+
+    let stage_err = |status: u16, code: &str| {
+        SyncError::http_status(
+            status,
+            Some(code.to_owned()),
+            "stage conflict".to_owned(),
+            None,
+            None,
+        )
+    };
+
+    for (status, code) in [
+        (409, CODE_CARRIED_REKEY_STAGE_STALE),
+        (409, CODE_CARRIED_REKEY_STAGE_INCOMPLETE),
+        (409, CODE_CARRIED_REKEY_STAGE_EXPIRED),
+        (409, CODE_CARRIED_REKEY_STAGE_NOT_FOUND),
+        (404, CODE_CARRIED_REKEY_STAGE_NOT_FOUND),
+        (409, CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED),
+    ] {
+        let err = stage_err(status, code);
+        assert!(
+            is_overtaken(&err),
+            "expected is_overtaken true for {status} {code}"
+        );
+        let mut basis = ChangeBasis::Read {
+            state_hash: "h".repeat(64),
+            conflicts: 0,
+        };
+        assert!(
+            basis.start_over_after(&err),
+            "ChangeBasis::start_over_after must re-plan after {status} {code}"
+        );
+        assert!(matches!(basis, ChangeBasis::Unread { conflicts: 1, .. }));
+    }
+
+    let mismatch = stage_err(409, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH);
+    assert!(!is_overtaken(&mismatch));
+    let mut basis = ChangeBasis::Read {
+        state_hash: "h".repeat(64),
+        conflicts: 0,
+    };
+    assert!(!basis.start_over_after(&mismatch));
+}
+
+#[test]
+fn stale_staged_ancestor_of_inline_grant_replans_and_commits() {
+    use tearleads_client::ports::HttpMethod;
+    use tearleads_engine::admin::policy_journal::JournalSubmitOutcome;
+    use tearleads_engine::sync::mutations::CODE_CARRIED_REKEY_STAGE_STALE;
+
+    use crate::commands_remote_org_groups::ChangeBasis;
+
+    // Attempt 1: ctr-child is an inline grant strictly below staged ctr-parent.
+    // When ctr-parent becomes stale, submit_staged_group_commit abandons the stage
+    // and returns 409 carried_rekey_stage_stale.
+    let ((res_1, _, _, methods_1), _) =
+        driver_tests::resign_tests::run_group_resign_scenario(&["ctr-parent"], true, true);
+    let err = res_1.unwrap_err();
+    assert!(err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_STALE));
+    assert!(methods_1.contains(&HttpMethod::Delete));
+
+    // ChangeBasis::start_over_after accepts the conflict so execute_group_commit re-plans.
+    let mut basis = ChangeBasis::Read {
+        state_hash: "h".repeat(64),
+        conflicts: 0,
+    };
+    assert!(basis.start_over_after(&err));
+    assert!(matches!(basis, ChangeBasis::Unread { conflicts: 1, .. }));
+
+    // Attempt 2 (re-planned): commits cleanly with zero DELETEs.
+    let ((res_2, _, _, methods_2), _) =
+        driver_tests::resign_tests::run_group_resign_scenario(&["ctr-parent"], true, false);
+    assert!(matches!(
+        res_2.unwrap(),
+        JournalSubmitOutcome::Committed { .. }
+    ));
+    assert!(!methods_2.contains(&HttpMethod::Delete));
+}
+
+#[test]
+fn group_policy_stage_driver_returns_citations_when_stale_head_unchanged() {
+    use tearleads_client::ports::HttpMethod;
+    use tearleads_engine::sync::SyncError;
+    use tearleads_engine::sync::mutations::CODE_CARRIED_REKEY_STAGE_STALE;
+
+    // Serve unchanged parent_v1 (same manifestHash): resign_stale_group_entries
+    // abandons stage-grp-resign immediately and returns 409 with staleContainerIds.
+    let ((res, _, uploaded_batches, seen_methods), _) =
+        driver_tests::resign_tests::run_group_resign_scenario(
+            &["ctr-parent", "ctr-child"],
+            false,
+            true,
+        );
+    let err = res.unwrap_err();
+    assert!(err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_STALE));
+    assert!(seen_methods.contains(&HttpMethod::Delete));
+    assert_eq!(
+        uploaded_batches.len(),
+        1,
+        "must not waste re-upload rounds when manifest head did not move"
+    );
+    let SyncError::HttpStatus(http_err) = err else {
+        panic!("expected HttpStatus");
+    };
+    let body = http_err.body.unwrap();
+    assert_eq!(
+        body["staleContainerIds"],
+        json!(["ctr-parent", "ctr-child"])
+    );
+}
+
+#[test]
+fn group_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
+    use tearleads_client::ports::HttpMethod;
+    use tearleads_engine::admin::policy_journal::JournalSubmitOutcome;
+
+    let ((result, rewrite, uploaded_batches, seen_methods), parent_v2_hash) =
+        driver_tests::resign_tests::run_group_resign_scenario(
+            &["ctr-parent", "ctr-child"],
+            true,
+            true,
+        );
+    assert!(matches!(
+        result.unwrap(),
+        JournalSubmitOutcome::Committed { .. }
+    ));
+    assert!(
+        !seen_methods.contains(&HttpMethod::Delete),
+        "successful resign must not abandon stage"
+    );
+    assert_eq!(uploaded_batches.len(), 2);
+    assert_eq!(uploaded_batches[0], vec!["ctr-parent", "ctr-child"]);
+    assert_eq!(uploaded_batches[1], vec!["ctr-parent", "ctr-child"]);
+    assert_eq!(rewrite.group_batch.heads[1].epoch, 3);
+    assert_eq!(
+        rewrite.group_batch.requests[1]
+            .pointer("/event/previousManifestHash")
+            .and_then(|v| v.as_str()),
+        Some(parent_v2_hash.as_str())
+    );
+    assert_eq!(
+        rewrite.group_batch.heads[2]
+            .state
+            .get("parentManifestHash")
+            .and_then(|v| v.as_str()),
+        Some(rewrite.group_batch.heads[1].manifest_hash.as_str())
+    );
+    assert_eq!(
+        rewrite.group_batch.requests[2]
+            .pointer("/parentKekRef/containerKeyEpochId")
+            .and_then(|v| v.as_str()),
+        rewrite.group_batch.requests[1]
+            .pointer("/keyEpoch/id")
+            .and_then(|v| v.as_str())
+    );
+}

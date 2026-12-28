@@ -68,12 +68,21 @@ fn plan_one(
     .unwrap()
 }
 
+struct PersonalResignFixture {
+    plan_state: RekeyPlanState,
+    parent_v1: Value,
+    parent_v2_proj: Value,
+    child_v1: Value,
+    child_after_parent_v2: Value,
+    parent_v2_hash: String,
+}
+
 fn build_personal_resign_plan_state(
     actor_rng: &mut TestRng,
     rng: &mut SplitMixRng,
     alice: &UserActor,
     ctx: &ContainerMutationContext<'_>,
-) -> (RekeyPlanState, Value, Value, String) {
+) -> PersonalResignFixture {
     let root_create = make_root_plan(actor_rng, TEST_ORG_ID, "ctr-root", alice);
     let parent_v1 = folder_in(rng, &root_create.writer_projection, "ctr-parent", alice);
     let child_v1 = folder_in(rng, &parent_v1, "ctr-child", alice);
@@ -138,12 +147,14 @@ fn build_personal_resign_plan_state(
         }));
         let _ = plan_state.carried_container_ids.insert(cid);
     }
-    (
+    PersonalResignFixture {
         plan_state,
+        parent_v1,
         parent_v2_proj,
+        child_v1,
         child_after_parent_v2,
         parent_v2_hash,
-    )
+    }
 }
 
 fn make_personal_resign_http(
@@ -238,12 +249,20 @@ fn make_personal_resign_http(
     })
 }
 
-#[test]
-fn personal_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
-    let dir = TempTestDir::new("personal-stage-resign");
-    let mut db = open_chacha_db(&dir, "client.db", 12);
-    let mut actor_rng = TestRng(37);
-    let mut rng = SplitMixRng(0xCAFE_0037);
+fn run_personal_resign_scenario(
+    dir_name: &str,
+    seed: u8,
+    serve_advanced_parent: bool,
+) -> (
+    Result<(), crate::sync::SyncError>,
+    RekeyPlanState,
+    ResignTrace,
+    String,
+) {
+    let dir = TempTestDir::new(dir_name);
+    let mut db = open_chacha_db(&dir, "client.db", seed);
+    let mut actor_rng = TestRng(seed.wrapping_add(25));
+    let mut rng = SplitMixRng(0xCAFE_0000 | u64::from(seed));
     let alice = UserActor::new(&mut actor_rng, TEST_ORG_ID, TEST_USER_ID, "dev-a");
     let caller_keys = alice.caller_keys();
     let user_targets = StringMap::from([(TEST_USER_ID.to_owned(), alice.target.clone())]);
@@ -256,9 +275,7 @@ fn personal_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
         &group_policies,
         &signers,
     );
-    let (mut plan_state, parent_v2_proj, child_v1, parent_v2_hash) =
-        build_personal_resign_plan_state(&mut actor_rng, &mut rng, &alice, &ctx);
-
+    let mut fx = build_personal_resign_plan_state(&mut actor_rng, &mut rng, &alice, &ctx);
     let actor = PersonalOrgRotationActor {
         user_id: TEST_USER_ID,
         root_signing_public_key: &alice.author.signer_public_key,
@@ -271,7 +288,12 @@ fn personal_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
     };
     let (grp_req, org_req) = build_personal_policies(&mut rng, &alice);
     let trace = Arc::new(Mutex::new(ResignTrace::default()));
-    let mut http = make_personal_resign_http(parent_v2_proj, child_v1, Arc::clone(&trace));
+    let (served_parent, served_child) = if serve_advanced_parent {
+        (fx.parent_v2_proj, fx.child_after_parent_v2)
+    } else {
+        (fx.parent_v1, fx.child_v1)
+    };
+    let mut http = make_personal_resign_http(served_parent, served_child, Arc::clone(&trace));
     let clock = FixedClock(5_500);
     let mut client = AdminHttpClient::new("https://api.test", &mut http, &clock).unwrap();
     let _ = client.set_session(SessionContext {
@@ -294,15 +316,25 @@ fn personal_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
         grp_req,
         &org_req,
         &ctx,
-        &mut plan_state,
+        &mut fx.plan_state,
         &mut effects,
-    );
+    )
+    .map(|_| ());
+    drop(client);
+    drop(http);
+    let final_trace = Arc::try_unwrap(trace).ok().unwrap().into_inner().unwrap();
+    (res, fx.plan_state, final_trace, fx.parent_v2_hash)
+}
+
+#[test]
+fn personal_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
+    let (res, plan_state, trace, parent_v2_hash) =
+        run_personal_resign_scenario("personal-stage-resign", 12, true);
     assert!(res.is_ok(), "{res:?}");
-    let t = trace.lock().unwrap();
-    assert_eq!(t.promote_calls, 2);
-    assert_eq!(t.deleted_stages, Vec::<String>::new());
+    assert_eq!(trace.promote_calls, 2);
+    assert_eq!(trace.deleted_stages, Vec::<String>::new());
     assert_eq!(
-        t.uploaded_batches.last().unwrap(),
+        trace.uploaded_batches.last().unwrap(),
         &vec!["ctr-parent".to_owned(), "ctr-child".to_owned()]
     );
     assert_eq!(plan_state.heads[1].epoch, 3);
@@ -328,5 +360,27 @@ fn personal_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
             .pointer("/parentKekRef/containerKeyEpochId")
             .and_then(Value::as_str),
         Some(new_parent_kek_id)
+    );
+}
+
+#[test]
+fn personal_policy_stage_driver_returns_citations_when_stale_head_unchanged() {
+    // Serve unchanged parent_v1 (same manifestHash): staleness came from a cited policy/user.
+    let (res, _plan_state, trace, _parent_v2_hash) =
+        run_personal_resign_scenario("personal-stage-unchanged", 13, false);
+    let err = res.unwrap_err();
+    assert!(err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_STALE));
+    assert_eq!(
+        trace.promote_calls, 1,
+        "must not spin 3 futile resign rounds"
+    );
+    assert_eq!(trace.deleted_stages, vec!["stage-pers-resign"]);
+    let crate::sync::SyncError::HttpStatus(http_err) = err else {
+        panic!("expected HttpStatus");
+    };
+    let body = http_err.body.unwrap();
+    assert_eq!(
+        body["staleContainerIds"],
+        json!(["ctr-parent", "ctr-child"])
     );
 }

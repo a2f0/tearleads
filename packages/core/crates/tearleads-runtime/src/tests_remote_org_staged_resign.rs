@@ -4,7 +4,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
@@ -107,8 +106,10 @@ struct GroupResignSetup {
     parent_plan_1: ContainerRotationPlan,
     child_plan_1: ContainerRotationPlan,
     temp_keks: StringMap<Zeroizing<[u8; 32]>>,
+    parent_v1: Value,
     parent_v2: Value,
     parent_v2_hash: String,
+    child_raw: Value,
     child_v1: Value,
 }
 
@@ -224,13 +225,15 @@ impl GroupResignSetup {
             parent_plan_1,
             child_plan_1,
             temp_keks,
+            parent_v1,
             parent_v2,
             parent_v2_hash,
+            child_raw: child_v1,
             child_v1: child_after_parent_v2,
         }
     }
 
-    fn base_rewrite(&self) -> ContainerRewrite {
+    fn base_rewrite(&self, carried: &[&str]) -> ContainerRewrite {
         let plans = [&self.root_plan, &self.parent_plan_1, &self.child_plan_1];
         let projections_by_id = plans
             .iter()
@@ -247,10 +250,7 @@ impl GroupResignSetup {
             group_batch: PlannedGroupBatch {
                 heads: plans.iter().map(|p| p.head.clone()).collect(),
                 requests: plans.iter().map(|p| p.request.clone()).collect(),
-                carried_container_ids: ["ctr-parent", "ctr-child"]
-                    .map(str::to_owned)
-                    .into_iter()
-                    .collect(),
+                carried_container_ids: carried.iter().map(|s| (*s).to_owned()).collect(),
             },
             renewed: StringSet::new(),
         }
@@ -259,8 +259,9 @@ impl GroupResignSetup {
 
 fn answer_group_resign_req(
     req: &HttpRequest,
-    parent_v2: &Value,
-    child_v1: &Value,
+    carried: &[&str],
+    served: (&Value, &Value),
+    stale_on_chunk_1: bool,
     chunk_put_count: &mut usize,
     uploaded_batches: &mut Vec<Vec<String>>,
 ) -> HttpResponse {
@@ -270,12 +271,11 @@ fn answer_group_resign_req(
         serde_json::from_slice(&req.body).unwrap()
     };
     if req.method == HttpMethod::Post && req.url.ends_with("/containers/carried-rekey-stages") {
-        let ids = ["ctr-parent", "ctr-child"];
         return json_http_resp(
             201,
             &json!({
-                "stageId": "stage-grp-resign", "expectedContainerIds": ids,
-                "stagedContainerIds": [], "missingContainerIds": ids,
+                "stageId": "stage-grp-resign", "expectedContainerIds": carried,
+                "stagedContainerIds": [], "missingContainerIds": carried,
                 "staleContainerIds": [], "expiresAt": "2026-12-28T20:15:00.000Z"
             }),
         );
@@ -289,7 +289,7 @@ fn answer_group_resign_req(
             .map(|e| e["containerId"].as_str().unwrap().to_owned())
             .collect();
         uploaded_batches.push(ids);
-        let stale = if *chunk_put_count == 1 {
+        let stale = if stale_on_chunk_1 && *chunk_put_count == 1 {
             json!(["ctr-parent"])
         } else {
             json!([])
@@ -297,17 +297,14 @@ fn answer_group_resign_req(
         return json_http_resp(
             200,
             &json!({
-                "stageId": "stage-grp-resign",
-                "expectedContainerIds": ["ctr-parent", "ctr-child"],
-                "stagedContainerIds": ["ctr-parent", "ctr-child"],
-                "missingContainerIds": [],
-                "staleContainerIds": stale,
-                "expiresAt": "2026-12-28T20:15:00.000Z"
+                "stageId": "stage-grp-resign", "expectedContainerIds": carried,
+                "stagedContainerIds": carried, "missingContainerIds": [],
+                "staleContainerIds": stale, "expiresAt": "2026-12-28T20:15:00.000Z"
             }),
         );
     }
     if req.url.ends_with("/containers/writer-projections/query") {
-        return json_http_resp(200, &encode_query_batch(&[parent_v2, child_v1]));
+        return json_http_resp(200, &encode_query_batch(&[served.0, served.1]));
     }
     if req.method == HttpMethod::Delete && req.url.contains("/containers/carried-rekey-stages/") {
         return json_http_resp(204, &Value::Null);
@@ -343,7 +340,7 @@ fn answer_group_resign_req(
     )
 }
 
-type GroupResignRunResult = (
+pub(in crate::tests_remote_org_staged_rekey) type GroupResignRunResult = (
     Result<JournalSubmitOutcome, tearleads_engine::sync::SyncError>,
     ContainerRewrite,
     Vec<Vec<String>>,
@@ -356,6 +353,7 @@ fn drive_group_resign_tape(
     spec: &crate::commands_remote_org_groups_parse::GroupCommitSpec,
     base_compound: &Value,
     inputs: &RematMutationInputs<'_>,
+    mode: (&[&str], bool, bool),
 ) -> GroupResignRunResult {
     let (mut tape, mut uploaded_batches, mut seen_methods) = (Vec::new(), Vec::new(), Vec::new());
     let mut rng_tape = Zeroizing::new(Vec::new());
@@ -396,7 +394,7 @@ fn drive_group_resign_tape(
             signers: &mut signers,
             warmed_chains: &mut warmed,
         };
-        let mut rewrite = setup.base_rewrite();
+        let mut rewrite = setup.base_rewrite(mode.0);
         let mut mutation = AuthoredPrincipalMutation::Compound {
             group_id: STAGE_GROUP_ID.to_owned(),
             request: base_compound.clone(),
@@ -416,10 +414,16 @@ fn drive_group_resign_tape(
             exec_sql(&mut storage, "RELEASE SAVEPOINT staged_group_resign_test");
             let req = http.take_captured().unwrap();
             seen_methods.push(req.method);
+            let served = if mode.1 {
+                (&setup.parent_v2, &setup.child_v1)
+            } else {
+                (&setup.parent_v1, &setup.child_raw)
+            };
             let resp = answer_group_resign_req(
                 &req,
-                &setup.parent_v2,
-                &setup.child_v1,
+                mode.0,
+                served,
+                mode.2,
                 &mut chunk_put_count,
                 &mut uploaded_batches,
             );
@@ -436,8 +440,11 @@ fn drive_group_resign_tape(
     }
 }
 
-#[test]
-fn group_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
+pub(in crate::tests_remote_org_staged_rekey) fn run_group_resign_scenario(
+    carried: &[&str],
+    serve_advanced_parent: bool,
+    stale_on_chunk_1: bool,
+) -> (GroupResignRunResult, String) {
     let host = NativeCallbackHost::open_memory().unwrap();
     let (_base_author, mut spec, base_compound) = make_group_driver_spec(&host);
     let setup = GroupResignSetup::new(&host);
@@ -453,42 +460,13 @@ fn group_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
         signed_access_sink: &sink,
         now_iso: NOW_ISO,
     };
-    let (outcome, final_rewrite, uploaded_batches, seen_methods) =
-        drive_group_resign_tape(&host, &setup, &spec, &base_compound, &inputs);
-
-    let ok = outcome.unwrap();
-    assert!(
-        matches!(ok, JournalSubmitOutcome::Committed { .. }),
-        "expected Committed, got {ok:?}"
+    let res = drive_group_resign_tape(
+        &host,
+        &setup,
+        &spec,
+        &base_compound,
+        &inputs,
+        (carried, serve_advanced_parent, stale_on_chunk_1),
     );
-    assert!(!seen_methods.contains(&HttpMethod::Delete));
-    assert_eq!(uploaded_batches.len(), 2);
-    assert_eq!(
-        uploaded_batches[1],
-        vec!["ctr-parent".to_owned(), "ctr-child".to_owned()]
-    );
-    assert_eq!(final_rewrite.group_batch.heads[1].epoch, 3);
-    assert_eq!(
-        final_rewrite.group_batch.requests[1]
-            .pointer("/event/previousManifestHash")
-            .and_then(Value::as_str),
-        Some(setup.parent_v2_hash.as_str())
-    );
-    assert_eq!(
-        final_rewrite.group_batch.heads[2]
-            .state
-            .get("parentManifestHash")
-            .and_then(Value::as_str),
-        Some(final_rewrite.group_batch.heads[1].manifest_hash.as_str())
-    );
-    let new_parent_kek_id = final_rewrite.group_batch.requests[1]
-        .pointer("/keyEpoch/id")
-        .and_then(Value::as_str)
-        .unwrap();
-    assert_eq!(
-        final_rewrite.group_batch.requests[2]
-            .pointer("/parentKekRef/containerKeyEpochId")
-            .and_then(Value::as_str),
-        Some(new_parent_kek_id)
-    );
+    (res, setup.parent_v2_hash)
 }
