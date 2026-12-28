@@ -291,3 +291,38 @@ fn shared_edit_then_hidden_before_second_edit_holds_until_confirmed() {
         assert_held_then_confirmed(&host, &mut state, &mut server, "/sync", &label);
     }
 }
+
+/// A local-only note first saved with no folder (Recovery sentinel) and then saved again with
+/// a shared `containerId` without `relinkDocument` holds its first upload until confirmed so
+/// the earlier unfiled edit cannot silently leave for that folder's readers.
+#[test]
+fn unfiled_local_note_saved_later_into_shared_folder_holds_until_confirmed() {
+    let (host, mut state, mut server) = device_with_a_note_in_both();
+    let unfiled = json!({
+        "localId": NEW_NOTE, "organizationId": ORG_ID, "documentKind": "note",
+        "title": "draft", "text": "unfiled draft", "userId": USER_ID,
+        "runtimePeerSeed": RUNTIME_SEED,
+    });
+    let _ = call_ok(&host, &mut state, "saveDocument", &unfiled);
+    let filed = json!({
+        "localId": NEW_NOTE, "containerId": SHARED_ID, "organizationId": ORG_ID,
+        "documentKind": "note", "title": "draft", "text": "unfiled draft, v2",
+        "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
+    });
+    let _ = call_ok(&host, &mut state, "saveDocument", &filed);
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/documents"), 0);
+    let held_path = format!("{SHARED_ID}/{ROOT_ID}//");
+    let pending = call_ok(&host, &mut state, "listPendingWrites", &json!({}));
+    assert_eq!(pending["heldPlaces"][0]["heldPath"], held_path, "{pending}");
+    assert!(confirm_place(
+        &host,
+        &mut state,
+        "documents",
+        NEW_NOTE,
+        &held_path
+    ));
+    server.sent.clear();
+    server.serve(&host, &mut state);
+    assert_eq!(server.sent_to("/documents"), 1);
+}

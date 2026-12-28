@@ -165,7 +165,7 @@ fn keep_typed_places_inner<S: StoragePort + ?Sized>(
                 narrow_shown_places(tx, &args)?;
             }
         } else {
-            insert_shown_places(tx, ONE_DOCUMENT_WORK, args.clone())?;
+            insert_shown_places(tx, ONE_DOCUMENT_WORK, &args)?;
         }
         ensure_recovery_sentinel(tx, ONE_DOCUMENT_WORK, args)
     })
@@ -177,7 +177,7 @@ fn keep_unsent_places<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "keep_unsent_places", |tx| {
         let bindings = vec![SqlValue::Text(local_id.to_owned())];
-        insert_shown_places(tx, UNSENT_BY_P1, bindings.clone())?;
+        insert_shown_places(tx, UNSENT_BY_P1, &bindings)?;
         ensure_recovery_sentinel(tx, UNSENT_BY_P1, bindings)
     })
 }
@@ -289,7 +289,7 @@ pub fn choose_folder_place<S: StoragePort + ?Sized>(
         )?;
         let meta_args = document("container-metadata", container_id);
         if delete_recovery_sentinel(tx, meta_args.clone())? {
-            insert_shown_places(tx, ONE_DOCUMENT_WORK, meta_args.clone())?;
+            insert_shown_places(tx, ONE_DOCUMENT_WORK, &meta_args)?;
             ensure_recovery_sentinel(tx, ONE_DOCUMENT_WORK, meta_args)?;
         }
         Ok(())

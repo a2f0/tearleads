@@ -303,3 +303,82 @@ fn choose_folders_empty_and_choose_folder_place_from_sentinel() {
     choose_folder_place(&mut conn, "sub").unwrap();
     assert!(!waits_for_place(&mut conn, "container-metadata", "sub", &sub_root, "alice").unwrap());
 }
+
+/// An open kept prefix (`plans/decoy/`) recorded while `decoy` was unlisted must refine to
+/// `plans/decoy//` (or `plans/decoy/root//`) when `decoy`'s verified ancestry is saved in
+/// `container_signed_places`, without false holds on later edits — while an unsigned lying
+/// listing adding `decoy -> shared` into `containers` must NOT refine or poison `known(r)`.
+#[test]
+fn open_prefix_refines_on_verified_ancestors_and_rejects_unsigned_listing_extension() {
+    let mut conn = open_with_folders(&[
+        ("plans", Some("decoy")),
+        ("plans2", Some("mid")),
+        ("plans3", Some("decoy3")),
+    ]);
+
+    // 1. Single-hop unlisted root: `plans -> decoy` verified via `save_signed_place`.
+    insert_doc_in(&mut conn, "n-open", &["plans"]);
+    queue_edit(&mut conn, "n-open", "o1");
+    assert_eq!(
+        typed_paths(&mut conn, "n-open"),
+        vec![("plans".to_owned(), "plans/decoy/".to_owned())]
+    );
+    add_signed_places(
+        &mut conn,
+        &[
+            ("decoy", None, r#"["user:alice","user:bob"]"#),
+            ("plans", Some("decoy"), "[]"),
+        ],
+    );
+    queue_edit(&mut conn, "n-open", "o2");
+    assert_eq!(
+        typed_paths(&mut conn, "n-open"),
+        vec![("plans".to_owned(), "plans/decoy//".to_owned())]
+    );
+    let verified = signed_entry("plans", "plans/decoy//", &["user:alice", "user:bob"]);
+    let moved_shared = signed_entry("plans", "plans/shared//", &["user:alice", "user:eve"]);
+    assert!(!waits_for_place(&mut conn, DOCS, "n-open", &verified, "alice").unwrap());
+    assert!(waits_for_place(&mut conn, DOCS, "n-open", &moved_shared, "alice").unwrap());
+
+    // 2. Multi-hop verified unlisted ancestors: `plans2 -> mid -> root`.
+    insert_doc_in(&mut conn, "n-open2", &["plans2"]);
+    queue_edit(&mut conn, "n-open2", "m1");
+    add_signed_places(
+        &mut conn,
+        &[
+            ("root", None, r#"["user:alice","user:bob"]"#),
+            ("mid", Some("root"), "[]"),
+            ("plans2", Some("mid"), "[]"),
+        ],
+    );
+    queue_edit(&mut conn, "n-open2", "m2");
+    assert_eq!(
+        typed_paths(&mut conn, "n-open2"),
+        vec![("plans2".to_owned(), "plans2/mid/root//".to_owned())]
+    );
+    let nested_ok = signed_entry("plans2", "plans2/mid/root//", &["user:alice", "user:bob"]);
+    let nested_spoof = signed_entry(
+        "plans2",
+        "plans2/mid/shared//",
+        &["user:alice", "user:bob", "user:eve"],
+    );
+    assert!(!waits_for_place(&mut conn, DOCS, "n-open2", &nested_ok, "alice").unwrap());
+    assert!(waits_for_place(&mut conn, DOCS, "n-open2", &nested_spoof, "alice").unwrap());
+
+    // 3. Unsigned lying listing inserting `decoy3 -> shared` into `containers` (with `shared`
+    // verified with Eve) must NOT refine `plans3/decoy3/` or poison `known(r)`.
+    add_signed_places(
+        &mut conn,
+        &[("shared", None, r#"["user:alice","user:eve"]"#)],
+    );
+    insert_doc_in(&mut conn, "n-open3", &["plans3"]);
+    queue_edit(&mut conn, "n-open3", "x1");
+    add_folders(&mut conn, &[("decoy3", Some("shared"))]);
+    queue_edit(&mut conn, "n-open3", "x2");
+    assert_eq!(
+        typed_paths(&mut conn, "n-open3"),
+        vec![(String::new(), "/".to_owned())]
+    );
+    let evil_other = signed_entry("plans3", "plans3/evil//", &["user:alice", "user:eve"]);
+    assert!(waits_for_place(&mut conn, DOCS, "n-open3", &evil_other, "alice").unwrap());
+}

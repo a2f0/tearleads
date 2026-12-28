@@ -46,6 +46,8 @@ const NARROW_MATCH_SUBQUERY_HEAD: &str =
     " AND NOT EXISTS(SELECT 1 FROM (WITH RECURSIVE w(k,l) AS (SELECT ?1,?2),own(k,l,i) AS (";
 const NARROW_MATCH_SUBQUERY_TAIL: &str =
     ") s WHERE s.o=container_id AND (s.p=path OR (substr(s.p,-2)<>'//' AND instr(path,s.p)=1)))";
+const REFINE_OPEN_HEAD: &str = "UPDATE document_typed_places SET path=COALESCE((WITH RECURSIVE w(k,l) AS (SELECT ?1,?2),own(k,l,i) AS (";
+const REFINE_OPEN_TAIL: &str = "a.p FROM a WHERE a.i IS NULL AND a.m=1 AND a.o=document_typed_places.container_id AND instr(a.p,document_typed_places.path)=1 AND a.p<>document_typed_places.path AND EXISTS(SELECT 1 FROM a b WHERE b.o=a.o AND b.p=document_typed_places.path AND b.m=0 AND NOT EXISTS(SELECT 1 FROM containers c WHERE c.id=b.i)) LIMIT 1),path) WHERE app_kind=?1 AND local_id=?2 AND path<>'' AND path<>'/' AND substr(path,-2)<>'//'";
 
 pub(super) const CLEAR_HELD_PLACE_SQL: &str = "UPDATE document_typed_places SET held_path=NULL WHERE app_kind=?1 AND local_id=?2 AND held_path IS NOT NULL";
 pub(super) const HAS_HELD_PLACE_SQL: &str = "SELECT 1 FROM document_typed_places t WHERE t.app_kind=?1 AND t.held_path IS NOT NULL AND (t.local_id=?2 OR (?2='' AND t.local_id IN (SELECT local_id FROM documents WHERE app_kind=?1 AND document_id=?3))) LIMIT 1";
@@ -70,62 +72,56 @@ pub(super) fn exec_parts<S: StoragePort + ?Sized>(
 pub(super) fn insert_shown_places<S: StoragePort + ?Sized>(
     storage: &mut S,
     work_sql: &str,
-    bindings: Vec<SqlValue>,
+    bindings: &[SqlValue],
 ) -> Result<(), RepoError> {
-    exec_parts(
+    exec_with_shown_places(
         storage,
         &[
             "INSERT INTO document_typed_places(app_kind,local_id,container_id,path) WITH RECURSIVE w(k,l) AS (SELECT * FROM (",
             work_sql,
             ") EXCEPT SELECT app_kind,local_id FROM document_typed_places),own(k,l,i) AS (",
-            SHOWN_FOLDERS,
-            "),",
-            SHOWN_PLACES_CTE,
-            "k,l,o,p",
-            SHOWN_PLACES_TAIL,
         ],
+        &["k,l,o,p", SHOWN_PLACES_TAIL],
         bindings,
     )
 }
 
-fn exec_narrow<S: StoragePort + ?Sized>(
+fn exec_with_shown_places<S: StoragePort + ?Sized>(
     storage: &mut S,
-    prefix: &str,
+    head: &[&str],
+    tail: &[&str],
     bindings: &[SqlValue],
 ) -> Result<(), RepoError> {
-    exec_parts(
-        storage,
-        &[
-            prefix,
-            NARROW_MATCH_SUBQUERY_HEAD,
-            SHOWN_FOLDERS,
-            "),",
-            SHOWN_PLACES_CTE,
-            "o,p",
-            SHOWN_PLACES_TAIL,
-            NARROW_MATCH_SUBQUERY_TAIL,
-        ],
-        bindings.to_vec(),
-    )
+    let mut parts = Vec::with_capacity(head.len() + 3 + tail.len());
+    parts.extend_from_slice(head);
+    parts.extend_from_slice(&[SHOWN_FOLDERS, "),", SHOWN_PLACES_CTE]);
+    parts.extend_from_slice(tail);
+    exec_parts(storage, &parts, bindings.to_vec())
 }
 
 /// Narrows existing kept places for `(app_kind, local_id)` against the places
-/// currently shown, dropping unmatched unheld rows and demoting unmatched held
-/// rows to synthetic `path = ''` so open hold prompts stay intact.
+/// currently shown, first refining open prefixes whose unlisted ancestors are
+/// now verified in `container_signed_places` (`a.m = 1` at the unlisted
+/// boundary so unsigned `containers` rows cannot poison `known(r)`), then
+/// dropping unmatched unheld rows and demoting unmatched held rows to
+/// synthetic `path = ''` so open hold prompts stay intact.
 pub(super) fn narrow_shown_places<S: StoragePort + ?Sized>(
     storage: &mut S,
     bindings: &[SqlValue],
 ) -> Result<(), RepoError> {
-    exec_narrow(
-        storage,
+    exec_with_shown_places(storage, &[REFINE_OPEN_HEAD], &[REFINE_OPEN_TAIL], bindings)?;
+    for prefix in [
         "DELETE FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 AND path<>'' AND path<>'/' AND held_path IS NULL",
-        bindings,
-    )?;
-    exec_narrow(
-        storage,
         "UPDATE document_typed_places SET path='' WHERE app_kind=?1 AND local_id=?2 AND path<>'' AND path<>'/' AND held_path IS NOT NULL",
-        bindings,
-    )
+    ] {
+        exec_with_shown_places(
+            storage,
+            &[prefix, NARROW_MATCH_SUBQUERY_HEAD],
+            &["o,p", SHOWN_PLACES_TAIL, NARROW_MATCH_SUBQUERY_TAIL],
+            bindings,
+        )?;
+    }
+    Ok(())
 }
 
 /// Records the author-only Recovery sentinel `('', '/')` for any `(k, l)` in
