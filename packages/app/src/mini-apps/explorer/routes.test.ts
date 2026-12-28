@@ -376,8 +376,14 @@ test("a document's open row is part of its route", () => {
 });
 
 test.each([
-  { folderPlace: { view: "contents" }, path: ["contents"] },
-  { folderPlace: { rowId: "row-1", view: "row" }, path: ["rows", "row-1"] },
+  {
+    folderPlace: { containerId: "container-1", view: "contents" },
+    path: ["contents"],
+  },
+  {
+    folderPlace: { containerId: "container-1", rowId: "row-1", view: "row" },
+    path: ["rows", "row-1"],
+  },
 ] as const)(
   "a folder's place $path is on the folder's path",
   ({ folderPlace, path }) => {
@@ -388,6 +394,8 @@ test.each([
       route,
       selectedId: "container-1",
     });
+    expect(isExplorerRouteAvailable(route, nodes)).toBe(true);
+    expect(isExplorerRouteAvailable(route, [])).toBe(false);
   },
 );
 

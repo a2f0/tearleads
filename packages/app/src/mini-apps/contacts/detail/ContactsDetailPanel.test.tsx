@@ -84,19 +84,23 @@ function createContactsDetailPanelProps(
   };
 }
 
-function renderContactsDetailPanel(
-  props: Partial<Parameters<typeof ContactsDetailPanel>[0]> & {
-    route?: ContactsRoute | undefined;
-  } = {},
+function contactsDetailPanel(
+  props: Parameters<typeof createContactsDetailPanelProps>[0],
 ) {
-  return render(
+  return (
     <AppHostConfigProvider value={hostConfig}>
       <WindowMenuProvider>
         <RoutedChromeProbe />
         <ContactsDetailPanel {...createContactsDetailPanelProps(props)} />
       </WindowMenuProvider>
-    </AppHostConfigProvider>,
+    </AppHostConfigProvider>
   );
+}
+
+function renderContactsDetailPanel(
+  props: Parameters<typeof contactsDetailPanel>[0] = {},
+) {
+  return render(contactsDetailPanel(props));
 }
 
 function RoutedChromeProbe() {
@@ -166,17 +170,10 @@ test("contacts selected detail fields update when contact entries change", () =>
   );
 
   view.rerender(
-    <AppHostConfigProvider value={hostConfig}>
-      <WindowMenuProvider>
-        <RoutedChromeProbe />
-        <ContactsDetailPanel
-          {...createContactsDetailPanelProps({
-            entries: [{ ...contactEntry, nickname: "Ada" }],
-            selectedContactId: contactEntry.id,
-          })}
-        />
-      </WindowMenuProvider>
-    </AppHostConfigProvider>,
+    contactsDetailPanel({
+      entries: [{ ...contactEntry, nickname: "Ada" }],
+      selectedContactId: contactEntry.id,
+    }),
   );
 
   expect((view.getByLabelText("Nickname") as HTMLInputElement).value).toBe(
@@ -311,19 +308,17 @@ test("contacts detail names an unnamed self contact You, like its sidebar row", 
   fireEvent.click(view.getByRole("button", { name: "Details / attribution" }));
   view.getByRole("region", { name: "You: Home — attribution" });
 
+  // The open address was the last contact's, whatever this one's are called.
   view.rerender(
-    <AppHostConfigProvider value={hostConfig}>
-      <WindowMenuProvider>
-        <ContactsDetailPanel
-          {...createContactsDetailPanelProps({
-            entries: [{ ...unnamed, id: "peer", userId: "peer-user" }],
-            selectedContactId: "peer",
-          })}
-        />
-      </WindowMenuProvider>
-    </AppHostConfigProvider>,
+    contactsDetailPanel({
+      entries: [
+        { ...unnamed, id: "peer", rows: [homeAddress], userId: "peer-user" },
+      ],
+      selectedContactId: "peer",
+    }),
   );
   expect(view.getByRole("heading", { name: "Untitled contact" })).toBeTruthy();
+  expect(view.queryByRole("region", { name: /attribution/u })).toBeNull();
 });
 
 test("contacts detail hides the user ID and public key in read and edit mode", async () => {

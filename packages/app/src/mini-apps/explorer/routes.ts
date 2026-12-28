@@ -14,7 +14,8 @@ interface ExplorerInfoPage {
 
 /** What a folder that opens on its own document shows instead, if anything. */
 export type ExplorerFolderPlace =
-  { view: "contents" } | { view: "row"; rowId: string };
+  | { view: "contents"; containerId: string }
+  | { view: "row"; containerId: string; rowId: string };
 
 export type ExplorerRoute =
   | { view: "selection"; folderPlace?: ExplorerFolderPlace | undefined }
@@ -122,25 +123,23 @@ function parseExplorerBlobRoute(
 }
 
 function parseExplorerFolderPlace(
+  containerId: string,
   name: string | undefined,
   rowId: string | undefined,
 ): ExplorerFolderPlace | undefined {
-  if (name === "contents") return { view: "contents" };
-  return name === "rows" && rowId ? { rowId, view: "row" } : undefined;
+  if (name === "contents") return { containerId, view: "contents" };
+  return name === "rows" && rowId
+    ? { containerId, rowId, view: "row" }
+    : undefined;
 }
 
-function formatExplorerFolder(
-  folderId: string,
-  place: ExplorerFolderPlace | undefined,
+function formatExplorerFolderPlace(
+  place: ExplorerFolderPlace,
 ): ReadonlyArray<string> {
-  switch (place?.view) {
-    case "contents":
-      return ["containers", folderId, "contents"];
-    case "row":
-      return ["containers", folderId, "rows", place.rowId];
-    default:
-      return ["items", folderId];
-  }
+  const folder = ["containers", place.containerId];
+  return place.view === "contents"
+    ? [...folder, "contents"]
+    : [...folder, "rows", place.rowId];
 }
 
 function parseExplorerContainerRoute(
@@ -196,7 +195,7 @@ function parseExplorerContainerRoute(
         };
   }
 
-  const folderPlace = parseExplorerFolderPlace(third, fourth);
+  const folderPlace = parseExplorerFolderPlace(containerId, third, fourth);
   return {
     route: folderPlace
       ? { folderPlace, view: "selection" }
@@ -271,9 +270,10 @@ export function formatExplorerRouteSegments(
 ): ReadonlyArray<string> {
   switch (route.view) {
     case "selection":
-      return selectedId
-        ? formatExplorerFolder(selectedId, route.folderPlace)
-        : [];
+      if (route.folderPlace) {
+        return formatExplorerFolderPlace(route.folderPlace);
+      }
+      return selectedId ? ["items", selectedId] : [];
     case "blob-browser":
       return formatBlobBrowserSegments(route);
     case "sync-lanes":
@@ -346,11 +346,13 @@ export function isExplorerRouteAvailable(
 ): boolean {
   // Only container-backed routes can dangle; every other view is always
   // available.
-  if (!("containerId" in route)) {
+  const target = route.view === "selection" ? route.folderPlace : route;
+  if (!target || !("containerId" in target)) {
     return true;
   }
 
-  if (isExplorerOrphanedDocumentsId(route.containerId)) {
+  const { containerId } = target;
+  if (isExplorerOrphanedDocumentsId(containerId)) {
     return (
       route.view === "document-selection" ||
       route.view === "document-info" ||
@@ -358,5 +360,5 @@ export function isExplorerRouteAvailable(
     );
   }
 
-  return nodes.some((node) => node.id === route.containerId);
+  return nodes.some((node) => node.id === containerId);
 }

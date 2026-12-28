@@ -16,7 +16,9 @@ export function useExplorerFolderPlace(
 ): ContainerDocumentPlace {
   const { folderId, route, setRoute } = params;
   const { canGoBack } = useMiniAppRouteSegments("explorer");
-  const place = route.view === "selection" ? route.folderPlace : undefined;
+  const routePlace = route.view === "selection" ? route.folderPlace : undefined;
+  // Explorer can be on another folder than its route names, as it opens.
+  const place = routePlace?.containerId === folderId ? routePlace : undefined;
   const openRowId = place?.view === "row" ? place.rowId : null;
   const showContents = place?.view === "contents";
   const backLabel = chromeOwnsRouteBackedDetailBack({
@@ -27,7 +29,7 @@ export function useExplorerFolderPlace(
 
   return useMemo(() => {
     const show = (
-      folderPlace?: ExplorerFolderPlace,
+      folderPlace: ExplorerFolderPlace | null,
       options?: ExplorerRouteNavigationOptions,
     ) =>
       setRoute(
@@ -41,13 +43,19 @@ export function useExplorerFolderPlace(
       rows: {
         backLabel,
         // Replaced, so that Back does not then lead into the row again.
-        closeRow: () => show(undefined, { replace: true }),
-        openRow: (rowId) => show({ rowId, view: "row" }),
+        closeRow: () => show(null, { replace: true }),
+        openRow: (rowId) => show({ containerId: folderId, rowId, view: "row" }),
         openRowId,
       },
-      // A switch between two views of the folder, as between tabs.
-      setShowContents: (contents) =>
-        show(contents ? { view: "contents" } : undefined, { replace: true }),
+      setShowContents: (contents) => {
+        if (contents !== showContents || openRowId !== null) {
+          // Back leaves the folder instead of retracing its views. Leaving an
+          // open row is a step of its own, which Back returns from.
+          show(contents ? { containerId: folderId, view: "contents" } : null, {
+            replace: openRowId === null,
+          });
+        }
+      },
       showContents,
     };
   }, [backLabel, folderId, openRowId, setRoute, showContents]);
