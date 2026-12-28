@@ -320,3 +320,88 @@ fn adopted_seed_verification_continues_past_64_pull_pages_and_reconciles() {
     assert_eq!(text_b, "Standalone note\nKeep synced.");
     env.assert_no_voids();
 }
+
+#[test]
+fn add_edit_readd_on_seeded_note_reconciles_on_409_without_unresolved_dependencies() {
+    use crate::tests_live_sync::{ORG_ID, USER_ID};
+    use crate::tests_mutations::ROOT_ID;
+    use tearleads_core::keying::base64::encode_canonical_base64;
+
+    // Device A uploads base note (without additions); Device B starts with
+    // applyMemberAdditions=true (`cp.revision = seed-*+add`), edits the added
+    // line offline, then re-runs seedLocalContinuity(applyMemberAdditions=true)
+    // which queues a second `seed-add:` causally dependent on the user's edit.
+    let mut env = TwoSeededDevices::new(false, true, 360);
+    let (note_local, note_doc_id) = env.doc_ids("folder/0/note/0");
+    pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
+
+    let _ = call_ok(
+        &env.host_b,
+        &mut env.state_b,
+        "openDocumentSession",
+        &json!({
+            "localId": note_local, "runtimePeerSeed": RUNTIME_SEED_B, "userId": USER_ID,
+        }),
+    );
+    let _ = call_ok(
+        &env.host_b,
+        &mut env.state_b,
+        "applyDocumentSessionEdit",
+        &json!({
+            "localId": note_local,
+            "commitMode": "immediate",
+            "edit": { "kind": "setText", "text": "Plan\n- Pack bag\n- Bring USB-C charger" },
+        }),
+    );
+    let _ = call_ok(
+        &env.host_b,
+        &mut env.state_b,
+        "closeDocumentSession",
+        &json!({ "localId": note_local }),
+    );
+    let _ = call_ok(
+        &env.host_b,
+        &mut env.state_b,
+        "seedLocalContinuity",
+        &json!({
+            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
+            "signingPrivateKeyBase64": encode_canonical_base64(&env.signing_sk),
+            "applyMemberAdditions": true,
+            "assets": super::cases::additions_seed_assets(),
+        }),
+    );
+    let queued_before = list_queued_history_updates(
+        &mut HostStoragePort::new(&env.host_b),
+        "documents",
+        &note_local,
+    )
+    .unwrap();
+    let add_count = queued_before
+        .iter()
+        .filter(|u| u.id.starts_with("seed-add:"))
+        .count();
+    assert_eq!(
+        add_count, 2,
+        "re-seeding after editing added line must queue a second seed-add: row: {queued_before:?}"
+    );
+
+    pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
+    assert_eq!(
+        list_queued_history_updates(
+            &mut HostStoragePort::new(&env.host_b),
+            "documents",
+            &note_local
+        )
+        .unwrap()
+        .len(),
+        0,
+        "add -> user edit -> second add must reconcile on 409 without UnresolvedDependencies"
+    );
+    env.pull_on_a(&[(&note_local, &note_doc_id)]);
+
+    let (text_a, text_b) = env.read_both_texts(&note_local);
+    let expected = "Plan\n- Pack bag\n- Bring USB-C charger\n- Bring charger";
+    assert_eq!(text_a, expected);
+    assert_eq!(text_b, expected);
+    env.assert_no_voids();
+}

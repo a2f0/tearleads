@@ -8,7 +8,7 @@ use loro::{LoroDoc, VersionVector};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::documents::{DocumentRecord, get_document, get_document_projection};
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, get_history_checkpoint,
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, get_history_checkpoint,
     list_history_tail_updates, list_queued_history_updates,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
@@ -41,8 +41,6 @@ use super::super::tail_settlement::reconstruct_document_from_storage;
 
 #[path = "step_doc_seed_merge.rs"]
 mod seed_merge;
-
-const MAX_SEED_VERIFY_CONTINUATIONS: u32 = 4;
 
 enum AdoptedSeedMode {
     PureSeed(DocumentHistoryCheckpoint),
@@ -143,10 +141,13 @@ fn server_holds_own_seed_lineage(
 }
 
 /// Re-applies any `seed-add:` additions (note text suffix, structured field
-/// updates, or new rows) that were baked into a `seed-*+add` checkpoint and are
-/// absent from `target`, without duplicating founding content.
+/// updates, or new rows) that were baked into a `seed-*+add` checkpoint (i.e.
+/// covered by `cp_end_vv`) and are absent from `target`, without duplicating
+/// founding content. Later `seed-add:` rows built on top of post-seed `local:`
+/// edits are excluded here and carried forward by `replay_post_seed_edits`.
 fn reapply_missing_seed_additions(
     target: &LoroDoc,
+    cp_end_vv: &str,
     tail: &[DocumentHistoryUpdate],
 ) -> Result<(), SyncError> {
     let mut init_blobs = Vec::new();
@@ -154,7 +155,13 @@ fn reapply_missing_seed_additions(
     for u in tail {
         if u.id.starts_with("seed-init:") {
             init_blobs.push(Zeroizing::new(decode_base64(&u.update_data)?));
-        } else if u.id.starts_with("seed-add:") {
+        } else if u.id.starts_with("seed-add:")
+            && let HistoryUpdateState::QueuedLocal {
+                partial: Some(ref range),
+                ..
+            } = u.state
+            && satisfies_version_vector(Some(cp_end_vv), &range.end_version_vector)?
+        {
             add_blobs.push(Zeroizing::new(decode_base64(&u.update_data)?));
         }
     }
@@ -325,11 +332,10 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         };
         if verify.is_incomplete {
-            if verify.page_cursor.is_some()
-                && self.budget.seed_verify_continuations < MAX_SEED_VERIFY_CONTINUATIONS
+            if let Some(ref cursor) = verify.page_cursor
+                && self.budget.last_seed_verify_cursor.as_deref() != Some(cursor.as_str())
             {
-                self.budget.seed_verify_continuations =
-                    self.budget.seed_verify_continuations.saturating_add(1);
+                self.budget.last_seed_verify_cursor = Some(cursor.clone());
                 let proj = self.current_projection()?.clone();
                 let next_sub = DrainPullPagesStep::pull_all(
                     self.app_kind.clone(),
@@ -347,7 +353,7 @@ impl DocumentSyncStepMachine {
                 return Ok(None);
             }
             return Err(SyncError::Protocol(format!(
-                "adopted seed verification for {} hit page limit before confirming remote seedTag",
+                "adopted seed verification for {} stalled before confirming remote seedTag",
                 self.document_id
             )));
         }
@@ -431,7 +437,7 @@ impl DocumentSyncStepMachine {
         match resolved {
             ResolvedAdoptedSeed::PureSeed { cp } => {
                 if cp.revision.ends_with("+add") {
-                    reapply_missing_seed_additions(&working, &tail)?;
+                    reapply_missing_seed_additions(&working, &cp.end_version_vector, &tail)?;
                 }
                 seed_merge::replay_post_seed_edits(&mut working, cp, &local_recon.doc, write_peer)?;
             }

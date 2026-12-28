@@ -208,3 +208,98 @@ fn merge_rows_by_id_clears_removed_fields_and_merges_shared_non_seed_rows() {
     assert_eq!(r2.fields.get("text").map(String::as_str), Some("Added (B)"));
     assert_eq!(r2.fields.get("priority").map(String::as_str), Some("high"));
 }
+
+#[test]
+fn build_owner_merge_plan_orders_tail_causally_when_clock_moves_backwards() {
+    use tearleads_client::repos::history::{
+        DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
+    };
+
+    use crate::crdt::document_shape::{
+        RawFieldValue, read_raw_structured_fields, write_structured_fields,
+    };
+    use crate::crdt::{
+        encode_base64, encode_version_vector, export_updates_since, get_import_blob_metadata,
+    };
+
+    use super::{build_owner_merge_plan, replay_owner_merge_plan};
+
+    let doc = create_document_with_peer_id(77).unwrap();
+    write_structured_fields(
+        &doc,
+        &StringMap::from_pairs([
+            ("firstName".to_owned(), Some("Alex".to_owned())),
+            ("isSelf".to_owned(), Some("1".to_owned())),
+        ]),
+    )
+    .unwrap();
+    doc.commit();
+    let vv1 = encode_version_vector(&doc);
+    let b1 = export_updates_since(&doc, None).unwrap();
+    let m1 = get_import_blob_metadata(&b1).unwrap();
+
+    write_structured_fields(
+        &doc,
+        &StringMap::from_pairs([("lastName".to_owned(), Some("Reyes".to_owned()))]),
+    )
+    .unwrap();
+    doc.commit();
+    let b2 = export_updates_since(&doc, Some(&vv1)).unwrap();
+    let m2 = get_import_blob_metadata(&b2).unwrap();
+
+    let mk = |id: &str, uid: &str, bytes: &[u8], start: String, end: String, ts: &str| {
+        DocumentHistoryUpdate {
+            id: id.to_owned(),
+            app_kind: "documents".to_owned(),
+            local_id: "self".to_owned(),
+            update_data: encode_base64(bytes),
+            created_at: ts.to_owned(),
+            state: HistoryUpdateState::QueuedLocal {
+                update_id: uid.to_owned(),
+                partial: Some(PartialVersionRange {
+                    start_version_vector: start,
+                    end_version_vector: end,
+                }),
+                rekey_count: 0,
+            },
+        }
+    };
+    // Simulate clock moving backwards: dependent `seed-owner:` has earlier `created_at`
+    // and therefore appears BEFORE its causal parent `local:` in stored order.
+    let reversed_tail = vec![
+        mk(
+            "seed-owner:u2",
+            "u2",
+            &b2,
+            m2.partial_start_version_vector,
+            m2.partial_end_version_vector,
+            "2026-04-07T09:59:00Z",
+        ),
+        mk(
+            "local:u1",
+            "u1",
+            &b1,
+            m1.partial_start_version_vector,
+            m1.partial_end_version_vector,
+            "2026-04-07T10:00:00Z",
+        ),
+    ];
+    let plan = build_owner_merge_plan(None, &reversed_tail)
+        .expect("causal ordering must avoid UnresolvedDependencies")
+        .expect("plan");
+    let target = create_document_with_peer_id(88).unwrap();
+    write_structured_fields(
+        &target,
+        &StringMap::from_pairs([
+            ("firstName".to_owned(), Some("Maya".to_owned())),
+            ("lastName".to_owned(), Some("Reyes".to_owned())),
+        ]),
+    )
+    .unwrap();
+    target.commit();
+    replay_owner_merge_plan(&target, &plan).unwrap();
+    assert_eq!(
+        read_raw_structured_fields(&target).get("firstName"),
+        Some(&RawFieldValue::String("Alex".to_owned()))
+    );
+}

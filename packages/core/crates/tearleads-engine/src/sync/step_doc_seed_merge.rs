@@ -8,7 +8,9 @@
 //! field key, and attachment slot ID so neither device's offline work is lost.
 
 use loro::LoroDoc;
-use tearleads_client::repos::history::{DocumentHistoryCheckpoint, DocumentHistoryUpdate};
+use tearleads_client::repos::history::{
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState,
+};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
@@ -254,10 +256,42 @@ fn import_row_into(doc: &LoroDoc, row: &DocumentHistoryUpdate) -> Result<(), Syn
     Ok(())
 }
 
+/// Orders `tail` rows causally using their partial version ranges so backward
+/// clock jumps in `created_at` never trigger `UnresolvedDependencies` during
+/// segment-by-segment owner-merge replay.
+fn order_tail_causally<'a>(
+    cp: Option<&DocumentHistoryCheckpoint>,
+    tail: &'a [DocumentHistoryUpdate],
+) -> Result<Vec<&'a DocumentHistoryUpdate>, SyncError> {
+    let mut ordered = Vec::with_capacity(tail.len());
+    let mut remaining: Vec<&DocumentHistoryUpdate> = tail.iter().collect();
+    let acc = LoroDoc::new();
+    if let Some(c) = cp.filter(|c| !c.snapshot.is_empty()) {
+        import_snapshot(&acc, &Zeroizing::new(decode_base64(&c.snapshot)?))?;
+    }
+    while !remaining.is_empty() {
+        let cur_vv = encode_version_vector(&acc);
+        let ready = remaining.iter().position(|row| match &row.state {
+            HistoryUpdateState::QueuedLocal {
+                partial: Some(p), ..
+            }
+            | HistoryUpdateState::Outbox {
+                partial: Some(p), ..
+            } => satisfies_version_vector(Some(&cur_vv), &p.start_version_vector).unwrap_or(false),
+            _ => true,
+        });
+        let row = remaining.remove(ready.unwrap_or(0));
+        let _ = import_row_into(&acc, row);
+        ordered.push(row);
+    }
+    Ok(ordered)
+}
+
 pub(super) fn build_owner_merge_plan(
     cp: Option<&DocumentHistoryCheckpoint>,
     tail: &[DocumentHistoryUpdate],
 ) -> Result<Option<OwnerMergeReplayPlan>, SyncError> {
+    let tail = order_tail_causally(cp, tail)?;
     let Some(first_owner) = tail.iter().position(|u| u.id.starts_with("seed-owner:")) else {
         return Ok(None);
     };
@@ -301,7 +335,7 @@ pub(super) fn build_owner_merge_plan(
     };
     let mut idx = start_idx;
     while idx < tail.len() {
-        let Some(row) = tail.get(idx) else {
+        let Some(&row) = tail.get(idx) else {
             break;
         };
         if row.id.starts_with("seed-") {
@@ -313,7 +347,7 @@ pub(super) fn build_owner_merge_plan(
             continue;
         }
         let before = clone_doc_with_peer(&cur, 1)?;
-        while let Some(edit_row) = tail.get(idx).filter(|r| !r.id.starts_with("seed-")) {
+        while let Some(&edit_row) = tail.get(idx).filter(|r| !r.id.starts_with("seed-")) {
             import_row_into(&cur, edit_row)?;
             idx += 1;
         }
