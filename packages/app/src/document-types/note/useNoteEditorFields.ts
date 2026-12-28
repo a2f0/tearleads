@@ -12,6 +12,8 @@ import {
   type DragEvent,
   type RefObject,
   useCallback,
+  useContext,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -23,6 +25,7 @@ import { useLog } from "../../providers/logging/LogProvider";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import {
   DEFAULT_DOCUMENT_ID,
+  DocumentContext,
   useDocument,
 } from "../../stores/documents/DocumentsProvider";
 import { downloadBytesAsFile } from "../../utils/downloadFile";
@@ -274,20 +277,36 @@ function useNoteBlobPickAttachment(params: {
   );
 }
 
+// Tags each attach with the active note visit so a completion that settles
+// after switching notes (or after unmount) never opens the new note's drawer.
 function useRecordedAttach(
+  localId: string,
   attachFiles: (
     files: ReadonlyArray<DocumentAttachmentUpload>,
   ) => Promise<void>,
 ) {
+  const activeDocument = useContext(DocumentContext);
   const [attachmentsAddedRevision, setAttachmentsAddedRevision] = useState(0);
+  const visitToken = useMemo(
+    () => ({ document: activeDocument, localId }),
+    [activeDocument, localId],
+  );
+  const activeTokenRef = useRef<object | null>(visitToken);
+  activeTokenRef.current = visitToken;
+  useEffect(() => {
+    activeTokenRef.current = visitToken;
+    return () => {
+      activeTokenRef.current = null;
+    };
+  }, [visitToken]);
   const attach = useCallback(
     async (files: ReadonlyArray<DocumentAttachmentUpload>) => {
       await attachFiles(files);
-      if (files.length > 0) {
+      if (files.length > 0 && activeTokenRef.current === visitToken) {
         setAttachmentsAddedRevision((revision) => revision + 1);
       }
     },
-    [attachFiles],
+    [attachFiles, visitToken],
   );
   return { attach, attachmentsAddedRevision };
 }
@@ -327,7 +346,7 @@ export function useNoteEditorFields(
     reportAttachFailed,
   } = useWatchedAttach(localId, attachStoredFiles);
   const { attach: attachAndRecord, attachmentsAddedRevision } =
-    useRecordedAttach(attachFiles);
+    useRecordedAttach(localId, attachFiles);
   const previewNotice = useMemo(
     () => ({ attachFailed, blobStore, engineClient }),
     [attachFailed, blobStore, engineClient],

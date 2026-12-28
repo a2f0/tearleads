@@ -8,7 +8,9 @@
  * tall 3:2 tile cards.
  */
 
-.note-document-dropzone--compact {
+/* Chained with the base class so compact padding outranks NoteDocument.css
+   regardless of stylesheet import or bundle order. */
+.note-document-dropzone.note-document-dropzone--compact {
   padding-block: var(--space-xs);
   padding-inline: var(--note-tray-padding-inline, var(--space-sm));
 }

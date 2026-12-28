@@ -1,7 +1,22 @@
-import { afterEach, expect, test } from "bun:test";
-import type { DocumentStore } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, within } from "@testing-library/react";
-import { DocumentContext } from "../../stores/documents/DocumentsProvider";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import {
+  createDomainScope,
+  createMemoryBlobStore,
+  type DocumentAttachment,
+  type DocumentStore,
+} from "@tearleads/client-sdk";
+import { WindowMenuProvider } from "@tearleads/windowing";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  within,
+} from "@testing-library/react";
+import { LogProvider } from "../../providers/logging/LogProvider";
+import * as Runtime from "../../providers/sdk/TearleadsProvider";
+import * as Documents from "../../stores/documents/DocumentsProvider";
+import { NoteEditorFields } from "./NoteEditorFields";
 import {
   buildNoteEditorFields,
   type NoteEditorFieldsProps,
@@ -9,8 +24,15 @@ import {
   SAMPLE_IMAGE_ATTACHMENT,
   SAMPLE_PDF_ATTACHMENT,
 } from "./noteEditorFields.testUtils";
+import { useNoteEditorFields } from "./useNoteEditorFields";
 
-afterEach(cleanup);
+const { DocumentContext } = Documents;
+const restorers: Array<() => void> = [];
+
+afterEach(() => {
+  cleanup();
+  for (const restore of restorers.splice(0)) restore();
+});
 
 function buildCompactNote(overrides: Partial<NoteEditorFieldsProps> = {}) {
   return buildNoteEditorFields({
@@ -153,4 +175,111 @@ test("compact drawer auto-expands on attach and resets when cleared or switching
       .getByRole("button", { name: /Attachments · 1/u })
       .getAttribute("aria-expanded"),
   ).toBe("false");
+});
+
+test("an in-flight attach started on note A does not expand note B after switching", async () => {
+  let resolveAttachA!: () => void;
+  const attachA = new Promise<void>((resolve) => {
+    resolveAttachA = resolve;
+  });
+  const docState = new Map<
+    string,
+    {
+      attachFiles: () => Promise<void>;
+      attachments: ReadonlyArray<DocumentAttachment>;
+      store: DocumentStore;
+    }
+  >([
+    [
+      "note-a",
+      {
+        attachFiles: () => attachA,
+        attachments: [],
+        store: {} as DocumentStore,
+      },
+    ],
+    [
+      "note-b",
+      {
+        attachFiles: () => Promise.resolve(),
+        attachments: [pdfAttachment],
+        store: {} as DocumentStore,
+      },
+    ],
+  ]);
+  let activeId = "note-a";
+
+  const docSpy = spyOn(Documents, "useDocument").mockImplementation(() => {
+    const current = docState.get(activeId);
+    if (!current) throw new Error(`Missing test note ${activeId}`);
+    return {
+      attachFiles: current.attachFiles,
+      attachments: current.attachments,
+      attachmentStatusBySlotId: {},
+      attachmentStorageKeyBySlotId: {},
+      canAttach: true,
+      canWrite: true,
+      ready: true,
+      removeAttachment: noop,
+      requestRemoteSync: noop,
+      setText: noop,
+      syncing: false,
+      text: activeId,
+    } as unknown as ReturnType<typeof Documents.useDocument>;
+  });
+  const runtimeSpy = spyOn(Runtime, "useTearleadsRuntime").mockReturnValue({
+    infra: { blobStore: createMemoryBlobStore() },
+    state: { domainScope: createDomainScope() },
+  } as Runtime.RuntimeSnapshot);
+  restorers.push(
+    () => docSpy.mockRestore(),
+    () => runtimeSpy.mockRestore(),
+  );
+
+  function WiredCompactNote({ localId }: { readonly localId: string }) {
+    const model = useNoteEditorFields({ localId });
+    return <NoteEditorFields {...model} compactLayout />;
+  }
+
+  const renderFor = (localId: string) => {
+    activeId = localId;
+    const store = docState.get(localId)?.store ?? null;
+    return (
+      <LogProvider>
+        <WindowMenuProvider>
+          <DocumentContext.Provider value={store}>
+            <WiredCompactNote localId={localId} />
+          </DocumentContext.Provider>
+        </WindowMenuProvider>
+      </LogProvider>
+    );
+  };
+
+  const view = render(renderFor("note-a"));
+  const fileInput = view.container.querySelector(
+    'input[type="file"]',
+  ) as HTMLInputElement;
+  fireEvent.change(fileInput, {
+    target: {
+      files: [new File(["hello"], "draft.txt", { type: "text/plain" })],
+    },
+  });
+  // Flush File.arrayBuffer() so attachFiles(A) is in flight before switching.
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  // Switch to note B while note A's attach is still pending.
+  view.rerender(renderFor("note-b"));
+  const toggleB = view.getByRole("button", { name: /Attachments · 1/u });
+  expect(toggleB.getAttribute("aria-expanded")).toBe("false");
+
+  // Note A's attach finishes late; note B must stay collapsed.
+  await act(async () => {
+    resolveAttachA();
+    await attachA;
+  });
+  expect(toggleB.getAttribute("aria-expanded")).toBe("false");
+  expect(view.queryByRole("list", { name: "Attachments" })).toBeNull();
 });
