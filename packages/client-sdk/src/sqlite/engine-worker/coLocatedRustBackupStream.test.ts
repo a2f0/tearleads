@@ -29,16 +29,13 @@ function makeIncompressibleBytes(
   seed: number,
 ): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(length);
+  const words = new Uint32Array(out.buffer, 0, Math.floor(length / 4));
   let state = seed >>> 0;
-  for (let i = 0; i < length; i += 4) {
+  for (let i = 0; i < words.length; i += 1) {
     state ^= state << 13;
     state ^= state >>> 17;
     state ^= state << 5;
-    const value = state >>> 0;
-    out[i] = value & 0xff;
-    if (i + 1 < length) out[i + 1] = (value >>> 8) & 0xff;
-    if (i + 2 < length) out[i + 2] = (value >>> 16) & 0xff;
-    if (i + 3 < length) out[i + 3] = (value >>> 24) & 0xff;
+    words[i] = state >>> 0;
   }
   return out;
 }
@@ -49,20 +46,18 @@ function createTrackedBlobStore() {
   return {
     keyCount: () => keys.size,
     store: {
-      clear() {
+      clear: () => {
         keys.clear();
         inner.clear();
       },
-      deleteBlob(storageKey: string) {
-        keys.delete(storageKey);
-        inner.deleteBlob(storageKey);
+      deleteBlob: (k: string) => {
+        keys.delete(k);
+        inner.deleteBlob(k);
       },
-      readBlob(storageKey: string) {
-        return inner.readBlob(storageKey);
-      },
-      writeBlob(storageKey: string, bytes: Uint8Array) {
-        keys.add(storageKey);
-        inner.writeBlob(storageKey, bytes);
+      readBlob: (k: string) => inner.readBlob(k),
+      writeBlob: (k: string, b: Uint8Array) => {
+        keys.add(k);
+        inner.writeBlob(k, b);
       },
     },
   };
@@ -70,6 +65,24 @@ function createTrackedBlobStore() {
 
 class TrackingRustWorker extends InProcessRustEngineWorker {
   transferredRawProtoRequests = 0;
+  transferredRawProtoResponses = 0;
+
+  constructor(
+    wasmModule: WebAssembly.Module,
+    backend: ReturnType<typeof createSharedDatabaseBackend>,
+    blobs: ReturnType<typeof createTrackedBlobStore>["store"],
+  ) {
+    super(wasmModule, backend, blobs, (posted, transfer) => {
+      if (
+        "ok" in posted &&
+        posted.ok &&
+        posted.payload.kind === "rawProto" &&
+        (transfer?.length ?? 0) > 0
+      ) {
+        this.transferredRawProtoResponses += 1;
+      }
+    });
+  }
 
   override postMessage(
     posted: CoLocatedRustWorkerRequest,
@@ -86,11 +99,7 @@ async function openWorkerClient(
   wasmModule: WebAssembly.Module,
   dbName: string,
   keyChar: string,
-): Promise<{
-  readonly blobs: ReturnType<typeof createTrackedBlobStore>;
-  readonly client: EngineClient;
-  readonly getTransferredRawProtoCount: () => number;
-}> {
+) {
   const blobs = createTrackedBlobStore();
   const hub = new LocalBroadcastHub();
   const locks = new TestLockManager();
@@ -117,94 +126,138 @@ async function openWorkerClient(
   });
 
   const client = createEngineClient(
-    createWorkerEngineTransport(coordinator, {
-      closeCoordinatorOnClose: true,
-    }),
+    createWorkerEngineTransport(coordinator, { closeCoordinatorOnClose: true }),
   );
-  const migrated = await client.dispatch({ method: "migrateSchema" });
-  expect(migrated.kind).toBe("migrated");
+  expect((await client.dispatch({ method: "migrateSchema" })).kind).toBe(
+    "migrated",
+  );
   return {
     blobs,
     client,
-    getTransferredRawProtoCount: () =>
-      workers.reduce((sum, w) => sum + w.transferredRawProtoRequests, 0),
+    getTransferredRawProtoCounts: () => ({
+      requests: workers.reduce((s, w) => s + w.transferredRawProtoRequests, 0),
+      responses: workers.reduce(
+        (s, w) => s + w.transferredRawProtoResponses,
+        0,
+      ),
+    }),
   };
+}
+
+function expectRawProtoDelta(
+  before: { readonly requests: number; readonly responses: number },
+  after: { readonly requests: number; readonly responses: number },
+  minCount: number,
+): void {
+  expect(after.requests - before.requests).toBeGreaterThanOrEqual(minCount);
+  expect(after.responses - before.responses).toBeGreaterThanOrEqual(minCount);
+}
+
+async function seedVaultWithBlobs(
+  client: EngineClient,
+  input: {
+    readonly blobs: ReadonlyArray<{
+      readonly blobId: string;
+      readonly bytes: Uint8Array<ArrayBuffer>;
+      readonly name: string;
+      readonly slotId: string;
+      readonly storageKey: string;
+    }>;
+    readonly containerId: string;
+    readonly docId: string;
+    readonly orgId: string;
+    readonly text: string;
+  },
+): Promise<void> {
+  expect(
+    (
+      await client.dispatch({
+        method: "upsertContainer",
+        params: {
+          displayName: "Streaming Vault",
+          id: input.containerId,
+          organizationId: input.orgId,
+        },
+      })
+    ).kind,
+  ).toBe("containerUpserted");
+
+  for (const blob of input.blobs) {
+    const written = await client.dispatch({
+      bytes: blob.bytes,
+      method: "writeBlob",
+      storageKey: blob.storageKey,
+    });
+    expect(written.kind).toBe("blobWritten");
+  }
+
+  const savedDoc = await client.dispatch({
+    method: "saveDocument",
+    params: {
+      attachments: input.blobs.map((blob) => ({
+        blobId: blob.blobId,
+        byteLength: blob.bytes.byteLength,
+        contentSha256: sha256Hex(blob.bytes),
+        mimeType: "application/octet-stream",
+        name: blob.name,
+        slotId: blob.slotId,
+        storageKey: blob.storageKey,
+      })),
+      containerId: input.containerId,
+      documentKind: "note",
+      localId: input.docId,
+      organizationId: input.orgId,
+      text: input.text,
+    },
+  });
+  expect(savedDoc.kind).toBe("documentSaved");
 }
 
 describe("co-located browser Rust engine worker streaming .tbu v19 backup/restore", () => {
   test("streams multi-megabyte encrypted backup export and restore across transferable rawProto worker frames with SHA-256 integrity", async () => {
     const wasmModule = await compileEngineWasm();
-    const source = await openWorkerClient(wasmModule, "stream-backup-src", "a");
-    const target = await openWorkerClient(wasmModule, "stream-backup-dst", "b");
+    let source: Awaited<ReturnType<typeof openWorkerClient>> | null = null;
+    let target: Awaited<ReturnType<typeof openWorkerClient>> | null = null;
 
     try {
+      source = await openWorkerClient(wasmModule, "stream-backup-src", "a");
+      target = await openWorkerClient(wasmModule, "stream-backup-dst", "b");
+
       const blobA = makeIncompressibleBytes(BLOB_SIZE_BYTES, 0x1234_5678);
       const blobB = makeIncompressibleBytes(BLOB_SIZE_BYTES, 0x9abc_def0);
       const shaA = sha256Hex(blobA);
       const shaB = sha256Hex(blobB);
+      const noteText =
+        "Streaming Backup Note\n\nCarries two 1.5 MiB incompressible blobs.";
 
-      expect(
-        (
-          await source.client.dispatch({
-            method: "upsertContainer",
-            params: {
-              displayName: "Large Vault",
-              id: "ctr-stream",
-              organizationId: "org-stream",
-            },
-          })
-        ).kind,
-      ).toBe("containerUpserted");
-
-      for (const [storageKey, bytes] of [
-        ["blob-stream-a", blobA],
-        ["blob-stream-b", blobB],
-      ] as const) {
-        const written = await source.client.dispatch({
-          bytes,
-          method: "writeBlob",
-          storageKey,
-        });
-        expect(written.kind).toBe("blobWritten");
-      }
-
-      const savedDoc = await source.client.dispatch({
-        method: "saveDocument",
-        params: {
-          attachments: [
-            {
-              blobId: "att-a",
-              byteLength: blobA.byteLength,
-              contentSha256: shaA,
-              mimeType: "application/octet-stream",
-              name: "part-a.bin",
-              slotId: "slot-a",
-              storageKey: "blob-stream-a",
-            },
-            {
-              blobId: "att-b",
-              byteLength: blobB.byteLength,
-              contentSha256: shaB,
-              mimeType: "application/octet-stream",
-              name: "part-b.bin",
-              slotId: "slot-b",
-              storageKey: "blob-stream-b",
-            },
-          ],
-          containerId: "ctr-stream",
-          documentKind: "note",
-          localId: "doc-stream",
-          organizationId: "org-stream",
-          text: "Streaming Backup Note\n\nCarries two 1.5 MiB incompressible blobs.",
-        },
+      await seedVaultWithBlobs(source.client, {
+        blobs: [
+          {
+            blobId: "att-a",
+            bytes: blobA,
+            name: "part-a.bin",
+            slotId: "slot-a",
+            storageKey: "blob-stream-a",
+          },
+          {
+            blobId: "att-b",
+            bytes: blobB,
+            name: "part-b.bin",
+            slotId: "slot-b",
+            storageKey: "blob-stream-b",
+          },
+        ],
+        containerId: "ctr-stream",
+        docId: "doc-stream",
+        orgId: "org-stream",
+        text: noteText,
       });
-      expect(savedDoc.kind).toBe("documentSaved");
 
       const sourceBlobsBeforeExport = source.blobs.keyCount();
       expect(sourceBlobsBeforeExport).toBe(2);
 
       // 1) Stream encrypted backup export out of source worker in 256 KiB chunks.
-      const rawBeforeExport = source.getTransferredRawProtoCount();
+      const rawBeforeExport = source.getTransferredRawProtoCounts();
       const beginExport = await source.client.dispatch({
         method: "beginBackupExport",
         options: {
@@ -254,13 +307,15 @@ describe("co-located browser Rust engine worker streaming .tbu v19 backup/restor
       expect(finishedExport.kind).toBe("backupExportFinished");
       // All staged export chunks + index were reclaimed.
       expect(source.blobs.keyCount()).toBe(sourceBlobsBeforeExport);
-      // Every streaming export command traveled over transferred binary rawProto frames.
-      expect(
-        source.getTransferredRawProtoCount() - rawBeforeExport,
-      ).toBeGreaterThanOrEqual(chunkCount + 2);
+      // Both tab->worker requests AND worker->tab chunk responses used transferable rawProto frames.
+      expectRawProtoDelta(
+        rawBeforeExport,
+        source.getTransferredRawProtoCounts(),
+        chunkCount + 2,
+      );
 
       // 2) Stream the exact exported chunks into the fresh target worker.
-      const rawBeforeRestore = target.getTransferredRawProtoCount();
+      const rawBeforeRestore = target.getTransferredRawProtoCounts();
       const beginRestore = await target.client.dispatch({
         method: "beginBackupRestore",
         options: {
@@ -298,11 +353,13 @@ describe("co-located browser Rust engine worker streaming .tbu v19 backup/restor
       expect(finishedRestore.result.restoredBlobCount).toBe(2);
       expect(finishedRestore.result.rowCount).toBeGreaterThan(0);
       expect(target.blobs.keyCount()).toBe(2);
-      expect(
-        target.getTransferredRawProtoCount() - rawBeforeRestore,
-      ).toBeGreaterThanOrEqual(chunkCount + 2);
+      expectRawProtoDelta(
+        rawBeforeRestore,
+        target.getTransferredRawProtoCounts(),
+        chunkCount + 2,
+      );
 
-      // 3) Verify restored blobs and document content byte-for-byte.
+      // 3) Verify restored blobs, container, document text, and attachments byte-for-byte.
       for (const [storageKey, expectedSha] of [
         ["blob-stream-a", shaA],
         ["blob-stream-b", shaB],
@@ -328,19 +385,27 @@ describe("co-located browser Rust engine worker streaming .tbu v19 backup/restor
         "ctr-stream",
       ]);
 
-      const restoredDocs = await target.client.dispatch({
-        containerId: "ctr-stream",
-        method: "listDocuments",
+      const readDoc = await target.client.dispatch({
+        localId: "doc-stream",
+        method: "readDocument",
       });
-      if (restoredDocs.kind !== "documents") {
-        throw new Error("Expected restored documents");
+      if (readDoc.kind !== "documentRead" || readDoc.document === null) {
+        throw new Error(`Expected documentRead payload, got ${readDoc.kind}`);
       }
-      expect(restoredDocs.documents.map((d) => d.localId)).toEqual([
-        "doc-stream",
+      expect(readDoc.document.text).toBe(noteText);
+      expect(
+        readDoc.document.attachments
+          .map((a) => [a.slotId, a.name, a.byteLength, a.contentSha256])
+          .sort(),
+      ).toEqual([
+        ["slot-a", "part-a.bin", BLOB_SIZE_BYTES, shaA],
+        ["slot-b", "part-b.bin", BLOB_SIZE_BYTES, shaB],
       ]);
     } finally {
-      await source.client.close();
-      await target.client.close();
+      await Promise.allSettled([
+        source?.client.close(),
+        target?.client.close(),
+      ]);
     }
   });
 
@@ -354,52 +419,21 @@ describe("co-located browser Rust engine worker streaming .tbu v19 backup/restor
 
     try {
       const payload = makeIncompressibleBytes(600 * 1024, 0x4242_4242);
-      expect(
-        (
-          await source.client.dispatch({
-            method: "upsertContainer",
-            params: {
-              displayName: "Abort Vault",
-              id: "ctr-abort",
-              organizationId: "org-abort",
-            },
-          })
-        ).kind,
-      ).toBe("containerUpserted");
-      expect(
-        (
-          await source.client.dispatch({
+      await seedVaultWithBlobs(source.client, {
+        blobs: [
+          {
+            blobId: "att-abort",
             bytes: payload,
-            method: "writeBlob",
+            name: "abort.bin",
+            slotId: "slot-abort",
             storageKey: "blob-abort",
-          })
-        ).kind,
-      ).toBe("blobWritten");
-      expect(
-        (
-          await source.client.dispatch({
-            method: "saveDocument",
-            params: {
-              attachments: [
-                {
-                  blobId: "att-abort",
-                  byteLength: payload.byteLength,
-                  contentSha256: sha256Hex(payload),
-                  mimeType: "application/octet-stream",
-                  name: "abort.bin",
-                  slotId: "slot-abort",
-                  storageKey: "blob-abort",
-                },
-              ],
-              containerId: "ctr-abort",
-              documentKind: "note",
-              localId: "doc-abort",
-              organizationId: "org-abort",
-              text: "Abort Stream Note",
-            },
-          })
-        ).kind,
-      ).toBe("documentSaved");
+          },
+        ],
+        containerId: "ctr-abort",
+        docId: "doc-abort",
+        orgId: "org-abort",
+        text: "Abort Stream Note",
+      });
       const beforeCount = source.blobs.keyCount();
 
       const started = await source.client.dispatch({
@@ -438,7 +472,7 @@ describe("co-located browser Rust engine worker streaming .tbu v19 backup/restor
           method: "readBackupExportChunk",
           sessionId: started.result.sessionId,
         }),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/no active backup export session/u);
     } finally {
       await source.client.close();
     }
