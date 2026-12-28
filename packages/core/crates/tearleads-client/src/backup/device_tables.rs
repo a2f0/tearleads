@@ -117,68 +117,46 @@ pub enum BackupTableDisposition {
     Restorable,
 }
 
-fn eq_ascii_case_insensitive(a: &[u8], b: &[u8]) -> bool {
+/// Length-first ASCII case-insensitive byte comparison using plain slice
+/// peeling so it works in `const` contexts and avoids iterator/zip MIR
+/// overhead in CBMC Kani proofs.
+#[must_use]
+pub const fn eq_ascii_case_insensitive(mut a: &[u8], mut b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    a.iter()
-        .zip(b.iter())
-        .all(|(left, right)| left.eq_ignore_ascii_case(right))
+    while let ([left, a_rest @ ..], [right, b_rest @ ..]) = (a, b) {
+        if !left.eq_ignore_ascii_case(right) {
+            return false;
+        }
+        a = a_rest;
+        b = b_rest;
+    }
+    true
 }
 
-fn contains_table_name_bytes(list: &[&str], name: &[u8]) -> bool {
-    list.iter()
-        .any(|table| eq_ascii_case_insensitive(table.as_bytes(), name))
+const fn contains_table_name_bytes(mut list: &[&str], name: &[u8]) -> bool {
+    while let [table, rest @ ..] = list {
+        if eq_ascii_case_insensitive(table.as_bytes(), name) {
+            return true;
+        }
+        list = rest;
+    }
+    false
 }
 
-/// Returns `true` when `name` (ASCII case-insensitive bytes) names one of the 8
-/// monotonic security-anchor tables.
+/// Pure boolean combinator mapping table-list membership flags to a mutually
+/// exclusive [`BackupTableDisposition`].
 #[must_use]
-pub fn is_security_anchor_table_bytes(name: &[u8]) -> bool {
-    contains_table_name_bytes(SECURITY_ANCHOR_TABLE_NAMES, name)
-}
-
-/// Returns `true` when `name` (ASCII case-insensitive) names one of the 8
-/// monotonic security-anchor tables.
-#[must_use]
-pub fn is_security_anchor_table_name(name: &str) -> bool {
-    is_security_anchor_table_bytes(name.as_bytes())
-}
-
-/// Returns `true` when `name` (ASCII case-insensitive bytes) is device-local.
-#[must_use]
-pub fn is_device_local_table_bytes(name: &[u8]) -> bool {
-    contains_table_name_bytes(DEVICE_LOCAL_TABLE_NAMES, name)
-}
-
-/// Returns `true` when `name` (ASCII case-insensitive) is device-local.
-#[must_use]
-pub fn is_device_local_table_name(name: &str) -> bool {
-    is_device_local_table_bytes(name.as_bytes())
-}
-
-/// Returns `true` when `name` (ASCII case-insensitive bytes) is a device-local
-/// table whose local rows are preserved across a backup restore.
-#[must_use]
-pub fn is_kept_by_restore_table_bytes(name: &[u8]) -> bool {
-    contains_table_name_bytes(KEPT_BY_A_RESTORE, name)
-}
-
-/// Returns `true` when `name` (ASCII case-insensitive) is a device-local table
-/// whose local rows are preserved across a backup restore.
-#[must_use]
-pub fn is_kept_by_restore_table_name(name: &str) -> bool {
-    is_kept_by_restore_table_bytes(name.as_bytes())
-}
-
-/// Classifies `name` (ASCII case-insensitive bytes) into its mutually exclusive
-/// backup export/restore disposition without heap allocation.
-#[must_use]
-pub fn classify_backup_table_bytes(name: &[u8]) -> BackupTableDisposition {
-    if is_security_anchor_table_bytes(name) {
+pub const fn classify_backup_table_membership(
+    is_security_anchor: bool,
+    is_device_local: bool,
+    is_kept_by_restore: bool,
+) -> BackupTableDisposition {
+    if is_security_anchor {
         BackupTableDisposition::SecurityAnchor
-    } else if is_device_local_table_bytes(name) {
-        if is_kept_by_restore_table_bytes(name) {
+    } else if is_device_local {
+        if is_kept_by_restore {
             BackupTableDisposition::DeviceLocalKept
         } else {
             BackupTableDisposition::DeviceLocalDropped
@@ -188,9 +166,62 @@ pub fn classify_backup_table_bytes(name: &[u8]) -> BackupTableDisposition {
     }
 }
 
+/// Returns `true` when `name` (ASCII case-insensitive bytes) names one of the 8
+/// monotonic security-anchor tables.
+#[must_use]
+pub const fn is_security_anchor_table_bytes(name: &[u8]) -> bool {
+    contains_table_name_bytes(SECURITY_ANCHOR_TABLE_NAMES, name)
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive) names one of the 8
+/// monotonic security-anchor tables.
+#[must_use]
+pub const fn is_security_anchor_table_name(name: &str) -> bool {
+    is_security_anchor_table_bytes(name.as_bytes())
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive bytes) is device-local.
+#[must_use]
+pub const fn is_device_local_table_bytes(name: &[u8]) -> bool {
+    contains_table_name_bytes(DEVICE_LOCAL_TABLE_NAMES, name)
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive) is device-local.
+#[must_use]
+pub const fn is_device_local_table_name(name: &str) -> bool {
+    is_device_local_table_bytes(name.as_bytes())
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive bytes) is a device-local
+/// table whose local rows are preserved across a backup restore.
+#[must_use]
+pub const fn is_kept_by_restore_table_bytes(name: &[u8]) -> bool {
+    contains_table_name_bytes(KEPT_BY_A_RESTORE, name)
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive) is a device-local table
+/// whose local rows are preserved across a backup restore.
+#[must_use]
+pub const fn is_kept_by_restore_table_name(name: &str) -> bool {
+    is_kept_by_restore_table_bytes(name.as_bytes())
+}
+
+/// Classifies `name` (ASCII case-insensitive bytes) into its mutually exclusive
+/// backup export/restore disposition without heap allocation.
+#[must_use]
+pub const fn classify_backup_table_bytes(name: &[u8]) -> BackupTableDisposition {
+    let is_security_anchor = is_security_anchor_table_bytes(name);
+    if is_security_anchor {
+        return classify_backup_table_membership(true, false, false);
+    }
+    let is_device_local = is_device_local_table_bytes(name);
+    let is_kept = is_device_local && is_kept_by_restore_table_bytes(name);
+    classify_backup_table_membership(false, is_device_local, is_kept)
+}
+
 /// Classifies `name` (ASCII case-insensitive) into its mutually exclusive
 /// backup export/restore disposition without heap allocation.
 #[must_use]
-pub fn classify_backup_table(name: &str) -> BackupTableDisposition {
+pub const fn classify_backup_table(name: &str) -> BackupTableDisposition {
     classify_backup_table_bytes(name.as_bytes())
 }
