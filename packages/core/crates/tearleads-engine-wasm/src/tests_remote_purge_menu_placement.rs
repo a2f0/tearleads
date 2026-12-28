@@ -288,6 +288,37 @@ fn device_first_pre_registration_trash_local_purge_matches_planned_trash_slot() 
     assert_eq!(purged["mode"], "local");
     assert_eq!(purged["deleted"], true);
     assert_eq!(shown_folder(&host, "l-offline-trash"), None);
+
+    // After registration stamps the root's organization id while the unsent local
+    // Trash row still has organization_id == "", enclosing_trash still recognizes it.
+    {
+        let mut storage = HostStoragePort::new(&host);
+        let mut root = tearleads_client::repos::containers::get_container(&mut storage, root_id)
+            .unwrap()
+            .unwrap();
+        root.organization_id = planned_org_id;
+        tearleads_client::repos::containers::upsert_container(&mut storage, &root).unwrap();
+    }
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "localId": "l-stamped-root-trash",
+            "containerId": trash_id,
+            "runtimePeerSeed": RUNTIME_SEED,
+            "text": "unstamped trash after root stamp",
+        }),
+    );
+    let after_stamp = purge_local_in(
+        &host,
+        &mut state,
+        "l-stamped-root-trash",
+        &trash_id,
+        &trash_id,
+    );
+    assert_eq!(after_stamp["deleted"], true);
+    assert_eq!(shown_folder(&host, "l-stamped-root-trash"), None);
 }
 
 #[test]

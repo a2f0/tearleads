@@ -429,21 +429,22 @@ pub(super) fn enclosing_trash<S: StoragePort + ?Sized>(
         next = container.parent_id.clone().filter(|_| seen.insert(id));
         chain.push(container);
     }
-    // Pre-registration device-first trees have no organization id yet; their
-    // local Trash slot is derived from the planned registration organization id
-    // of their local root.
-    if let Some(root) = chain
-        .last()
-        .filter(|node| node.parent_id.is_none() && node.organization_id.is_empty())
-    {
-        let planned_org_id = crate::auth::derive_registration_organization_id(&root.id);
+    // Pre-registration (or freshly registered, unstamped) unsent local Trash
+    // rows still carry `organization_id == ""` while their slot matches the
+    // root's stamped organization id or its planned registration id.
+    if let Some(root) = chain.last().filter(|node| node.parent_id.is_none()) {
+        let local_org_id = if root.organization_id.is_empty() {
+            crate::auth::derive_registration_organization_id(&root.id)
+        } else {
+            root.organization_id.clone()
+        };
         for container in &chain {
             if container.organization_id.is_empty()
                 && container.server_created_at.is_none()
                 && container
                     .system_slot
                     .as_deref()
-                    .is_some_and(|slot| is_trash_slot(slot, &planned_org_id))
+                    .is_some_and(|slot| is_trash_slot(slot, &local_org_id))
             {
                 return Ok(Some(container.id.clone()));
             }
