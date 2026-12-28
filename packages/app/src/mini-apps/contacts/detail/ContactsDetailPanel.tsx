@@ -362,9 +362,11 @@ export function ContactsDetailPanel(params: {
 
   return (
     <ContactsDetailContextTarget onAreaContextMenu={onAreaContextMenu}>
-      <DocumentRowPlace navigation={params.addressNavigation}>
+      <DocumentRowPlace
+        key={params.selectedContactId}
+        navigation={params.addressNavigation}
+      >
         <ContactsSelectionState
-          key={params.selectedContactId}
           initialEditing={params.initialEditing}
           addressActions={params.addressActions}
           resolveAddressWriter={params.resolveAddressWriter}
