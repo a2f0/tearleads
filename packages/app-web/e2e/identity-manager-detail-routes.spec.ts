@@ -16,9 +16,9 @@ const SESSION_PATH = /\/app\/identity-manager\/active-sessions\/[^/]+$/u;
 const SESSIONS_PATH = /\/app\/identity-manager\/active-sessions$/u;
 
 /** This browser's session. By its menu, for a loading table has a row too. */
-function sessionRow(scope: Locator | Page): Locator {
+function sessionRow(page: Page, scope: Locator | Page = page): Locator {
   return scope.getByRole("row").filter({
-    has: scope.getByRole("button", { name: /^Actions for Current session/u }),
+    has: page.getByRole("button", { name: /^Actions for Current session/u }),
   });
 }
 
@@ -88,12 +88,12 @@ test("in a window, Back leads from a session to the list", async ({ page }) => {
     .first()
     .getByRole("region", { exact: true, name: "Identity Manager" });
 
-  await sessionRow(identityManager).click({ timeout: 60_000 });
+  await sessionRow(page, identityManager).click({ timeout: 60_000 });
   await expect(openSession(identityManager)).toBeVisible();
   await identityManager
     .getByRole("button", { exact: true, name: "Back" })
     .click();
-  await expect(sessionRow(identityManager)).toBeVisible();
+  await expect(sessionRow(page, identityManager)).toBeVisible();
 });
 
 for (const { app, name, path } of [
