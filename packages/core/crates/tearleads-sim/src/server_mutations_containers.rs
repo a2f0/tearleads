@@ -1,0 +1,491 @@
+//! Verified client-initiated container mutation routes (`move`, `share`,
+//! `rekey`, `revoke`, `recite`) for [`SimServer`].
+
+use std::collections::{BTreeSet, VecDeque};
+
+use serde_json::{Value, json};
+use tearleads_client::ports::HttpResponse;
+
+use crate::server_access::sync_container_direct_grants;
+use crate::server_http::{audit_org_access, json_response};
+use crate::server_mutations_proj::{
+    build_kek_and_mutation_ack, build_manifest_history, build_updated_container_projection,
+    derive_next_container_bundle, refresh_dependent_projections,
+};
+use crate::server_projections::SimSignedProjection;
+use crate::server_types::{SimServer, SimServerContainer};
+use crate::server_verify::{
+    require_container_access_and_head, user_has_container_access, verify_signed_access_event,
+};
+
+const CONTAINER_ACTION_EVENTS: [(&str, &str); 5] = [
+    ("share", "container.grant"),
+    ("move", "container.move"),
+    ("rekey", "container.rekey"),
+    ("revoke", "container.revoke"),
+    ("recite", "container.recite"),
+];
+
+/// Handles `POST /containers/:id/{move,share,rekey,revoke,recite}` with signature,
+/// access, staleness, cycle, and carried descendant-rekey enforcement.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn handle_container_mutation(
+    srv: &mut SimServer,
+    device_id: &str,
+    authed_user: &str,
+    container_id: &str,
+    action: &str,
+    query: &str,
+    req_body: &Value,
+    now_iso: &str,
+) -> HttpResponse {
+    let Some(event_type) = CONTAINER_ACTION_EVENTS
+        .iter()
+        .find_map(|(k, v)| (*k == action).then_some(*v))
+    else {
+        return json_response(404, &json!({ "code": "not_found", "error": "unknown op" }));
+    };
+    let is_rotation = matches!(action, "move" | "rekey" | "revoke");
+    let descendants = if is_rotation {
+        collect_active_descendants(srv, container_id)
+    } else {
+        Vec::new()
+    };
+    let carried = req_body
+        .get("containerRekeys")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if is_rotation && !descendants.is_empty() {
+        let carried_ids: BTreeSet<&str> = carried
+            .iter()
+            .filter_map(|item| item.pointer("/event/objectId").and_then(Value::as_str))
+            .collect();
+        if descendants
+            .iter()
+            .any(|cid| !carried_ids.contains(cid.as_str()))
+        {
+            return json_response(
+                409,
+                &json!({
+                    "code": "container_descendant_rekeys_required",
+                    "error": "descendant rekeys required",
+                    "requiredContainerIds": descendants,
+                }),
+            );
+        }
+    }
+
+    let prev_parent = srv
+        .containers
+        .get(container_id)
+        .and_then(|c| c.parent_id.clone());
+    let mut ack = match apply_container_mutation_entry(
+        srv,
+        device_id,
+        authed_user,
+        Some(container_id),
+        event_type,
+        req_body,
+        now_iso,
+    ) {
+        Ok(ack) => ack,
+        Err(resp) => return resp,
+    };
+
+    if is_rotation {
+        let mut carried_acks = Vec::with_capacity(carried.len());
+        for rekey_req in &carried {
+            match apply_container_mutation_entry(
+                srv,
+                device_id,
+                authed_user,
+                None,
+                "container.rekey",
+                rekey_req,
+                now_iso,
+            ) {
+                Ok(c_ack) => carried_acks.push(c_ack),
+                Err(resp) => return resp,
+            }
+        }
+        if let Some(obj) = ack.as_object_mut() {
+            obj.insert("containerRekeys".to_owned(), Value::Array(carried_acks));
+        }
+    }
+
+    if action != "recite" {
+        emit_mutation_hints(
+            srv,
+            device_id,
+            container_id,
+            action,
+            event_type,
+            prev_parent.as_deref(),
+            &descendants,
+            query,
+            req_body,
+            &mut ack,
+            now_iso,
+        );
+    }
+    json_response(200, &ack)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_mutation_hints(
+    srv: &mut SimServer,
+    device_id: &str,
+    container_id: &str,
+    action: &str,
+    event_type: &str,
+    prev_parent: Option<&str>,
+    descendants: &[String],
+    query: &str,
+    req_body: &Value,
+    ack: &mut Value,
+    now_iso: &str,
+) {
+    let new_parent = srv
+        .containers
+        .get(container_id)
+        .and_then(|c| c.parent_id.clone());
+    if action == "move"
+        && let Some(old_pid) = prev_parent
+    {
+        srv.touch_container(old_pid, now_iso);
+    }
+    srv.hint_container_mutation(
+        container_id,
+        event_type,
+        new_parent.as_deref(),
+        (action == "move").then_some(prev_parent).flatten(),
+        now_iso,
+        device_id,
+    );
+    if matches!(action, "move" | "rekey" | "revoke") {
+        let mut path_ids = vec![container_id.to_owned()];
+        path_ids.extend_from_slice(descendants);
+        srv.hint_container_path_changed(&path_ids, device_id);
+    }
+    if action == "share" {
+        if req_body
+            .pointer("/body/grant/subjectType")
+            .and_then(Value::as_str)
+            == Some("user")
+            && let Some(uid) = req_body
+                .pointer("/body/grant/subjectId")
+                .and_then(Value::as_str)
+        {
+            srv.hint_shared_with_you(uid);
+        }
+        attach_share_read_model_delta(srv, container_id, query, ack);
+    }
+}
+
+pub(crate) fn load_and_authorize_target(
+    srv: &mut SimServer,
+    device_id: &str,
+    authed_user: &str,
+    cid: &str,
+    prev_hash: Option<&str>,
+    event_type: &str,
+    body: &Value,
+) -> Result<(SimServerContainer, SimSignedProjection), HttpResponse> {
+    let Some(existing) = srv.containers.get(cid).cloned() else {
+        return Err(json_response(
+            404,
+            &json!({ "code": "container_not_found", "error": "Container not found" }),
+        ));
+    };
+    audit_org_access(srv, device_id, &existing.organization_id);
+    if existing.revoked {
+        return Err(json_response(
+            403,
+            &json!({ "code": "forbidden", "error": "Container is revoked" }),
+        ));
+    }
+    if prev_hash != Some(existing.manifest_hash.as_str()) {
+        return Err(json_response(
+            409,
+            &json!({ "code": "container_mutation_state_stale", "error": "stale manifest head" }),
+        ));
+    }
+    let min_access = if matches!(event_type, "container.rekey" | "container.recite") {
+        "write"
+    } else {
+        "admin"
+    };
+    if !user_has_container_access(srv, cid, authed_user, min_access) {
+        return Err(json_response(
+            403,
+            &json!({ "code": "forbidden", "error": "Forbidden" }),
+        ));
+    }
+    if event_type == "container.move" {
+        validate_move_destination(srv, cid, authed_user, body)?;
+    }
+    let prev_proj = srv
+        .projections
+        .containers
+        .get(cid)
+        .cloned()
+        .ok_or_else(|| {
+            json_response(
+                404,
+                &json!({ "code": "container_not_found", "error": "missing projection" }),
+            )
+        })?;
+    Ok((existing, prev_proj))
+}
+
+/// Applies one verified container mutation request (`grant`/`move`/`rekey`/`revoke`)
+/// and updates container rows, grants, and projections.
+pub(crate) fn apply_container_mutation_entry(
+    srv: &mut SimServer,
+    device_id: &str,
+    authed_user: &str,
+    expected_cid: Option<&str>,
+    event_type: &str,
+    req_body: &Value,
+    now_iso: &str,
+) -> Result<Value, HttpResponse> {
+    let event = req_body.get("event").unwrap_or(&Value::Null);
+    let body = req_body.get("body").unwrap_or(&Value::Null);
+    let verified = verify_signed_access_event(
+        srv,
+        authed_user,
+        "container",
+        expected_cid,
+        event_type,
+        event,
+        body,
+    )?;
+    let cid = verified.object_id.as_str();
+    let (existing, prev_proj) = load_and_authorize_target(
+        srv,
+        device_id,
+        authed_user,
+        cid,
+        verified.previous_manifest_hash.as_deref(),
+        event_type,
+        body,
+    )?;
+    let prev_bundle = prev_proj
+        .bundles
+        .get(&existing.manifest_hash)
+        .ok_or_else(|| {
+            json_response(
+                500,
+                &json!({ "code": "internal", "error": "missing prev bundle" }),
+            )
+        })?;
+    let prev_kek = prev_proj
+        .projection
+        .get("containerKeks")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .cloned()
+        .unwrap_or(Value::Null);
+
+    let full_bundle = derive_next_container_bundle(
+        cid,
+        &existing.organization_id,
+        &verified.event_hash,
+        &existing.manifest_hash,
+        body,
+        event,
+        prev_bundle,
+    )?;
+    if let Some(want) = req_body.get("expectedManifestHash").and_then(Value::as_str)
+        && full_bundle.get("manifestHash").and_then(Value::as_str) != Some(want)
+    {
+        return Err(json_response(
+            400,
+            &json!({ "code": "invalid_request", "error": "expectedManifestHash mismatch" }),
+        ));
+    }
+    commit_updated_container_state(
+        srv,
+        &existing,
+        &prev_proj,
+        &prev_kek,
+        &full_bundle,
+        req_body,
+        event_type,
+        now_iso,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_updated_container_state(
+    srv: &mut SimServer,
+    existing: &SimServerContainer,
+    prev_proj: &SimSignedProjection,
+    prev_kek: &Value,
+    full_bundle: &Value,
+    req_body: &Value,
+    event_type: &str,
+    now_iso: &str,
+) -> Result<Value, HttpResponse> {
+    let cid = existing.id.as_str();
+    let is_recite = event_type == "container.recite";
+    let key_epoch = req_body
+        .get("keyEpoch")
+        .filter(|v| !v.is_null())
+        .or_else(|| prev_kek.get("keyEpoch"))
+        .unwrap_or(&Value::Null);
+    let keyring = req_body
+        .get("keyring")
+        .filter(|v| !v.is_null())
+        .or_else(|| prev_kek.get("keyring").filter(|v| !v.is_null()));
+    let wraps = if is_recite {
+        prev_kek
+            .get("wraps")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        req_body
+            .get("wraps")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let history = build_manifest_history(
+        &existing.manifest_hash,
+        prev_proj,
+        prev_kek,
+        event_type == "container.move",
+    );
+    let (served, kek_level, mut ack) = build_kek_and_mutation_ack(
+        cid,
+        &existing.organization_id,
+        full_bundle,
+        key_epoch,
+        keyring,
+        &wraps,
+        &history,
+        "2026-04-01T00:00:00.000Z",
+        now_iso,
+    )?;
+    if is_recite && let Some(obj) = ack.as_object_mut() {
+        obj.remove("containerKek");
+    }
+
+    let next_hash = full_bundle
+        .get("manifestHash")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let state = full_bundle.get("state").unwrap_or(&Value::Null);
+    let next_parent = state
+        .get("parentContainerId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let next_ep_id = key_epoch
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or(&existing.key_epoch_id)
+        .to_owned();
+    let next_proj = build_updated_container_projection(
+        srv,
+        cid,
+        &existing.organization_id,
+        next_parent.as_deref(),
+        &existing.metadata_document_id,
+        &next_hash,
+        served,
+        kek_level,
+        Some(prev_proj),
+    );
+    if let Some(c) = srv.containers.get_mut(cid) {
+        c.parent_id = next_parent;
+        c.manifest_hash.clone_from(&next_hash);
+        c.key_epoch_id = next_ep_id;
+    }
+    srv.projections.containers.insert(cid.to_owned(), next_proj);
+    sync_container_direct_grants(srv, cid, state, now_iso);
+    refresh_dependent_projections(srv, cid);
+    srv.touch_container(cid, now_iso);
+    Ok(ack)
+}
+
+fn validate_move_destination(
+    srv: &SimServer,
+    container_id: &str,
+    authed_user: &str,
+    body: &Value,
+) -> Result<(), HttpResponse> {
+    let Some(dest_id) = body.get("parentContainerId").and_then(Value::as_str) else {
+        return Err(json_response(
+            400,
+            &json!({ "code": "invalid_request", "error": "move requires parentContainerId" }),
+        ));
+    };
+    require_container_access_and_head(
+        srv,
+        dest_id,
+        authed_user,
+        Some("write"),
+        body.get("parentManifestHash").and_then(Value::as_str),
+    )?;
+    let mut cur = Some(dest_id);
+    for _ in 0..64 {
+        let Some(cid) = cur else { break };
+        if cid == container_id {
+            return Err(json_response(
+                409,
+                &json!({ "code": "container_cycle", "error": "cannot move into descendant" }),
+            ));
+        }
+        cur = srv.containers.get(cid).and_then(|c| c.parent_id.as_deref());
+    }
+    Ok(())
+}
+
+fn collect_active_descendants(srv: &SimServer, root_id: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut queue = VecDeque::from([root_id.to_owned()]);
+    while let Some(pid) = queue.pop_front() {
+        let mut children: Vec<String> = srv
+            .containers
+            .values()
+            .filter(|c| !c.revoked && c.parent_id.as_deref() == Some(pid.as_str()))
+            .map(|c| c.id.clone())
+            .collect();
+        children.sort();
+        for child in children {
+            out.push(child.clone());
+            queue.push_back(child);
+        }
+    }
+    out
+}
+
+fn attach_share_read_model_delta(
+    srv: &SimServer,
+    container_id: &str,
+    query: &str,
+    ack: &mut Value,
+) {
+    let cursor = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("readModelCursor="))
+        .filter(|s| !s.is_empty());
+    let Some(cursor) = cursor else {
+        return;
+    };
+    if let Some(org_id) = srv
+        .containers
+        .get(container_id)
+        .map(|c| c.organization_id.as_str())
+        && let Some(rm) = srv.org_read_models.get(org_id)
+        && let Some(obj) = ack.as_object_mut()
+    {
+        obj.insert(
+            "readModel".to_owned(),
+            rm.read_model_response_json(Some(cursor)),
+        );
+    }
+}

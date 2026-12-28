@@ -310,6 +310,7 @@ fn document_sync_returns_403_for_revoked_writer_key_or_container_grant() -> Resu
 
     let srv = seeded.cluster.server.lock().unwrap();
     assert_eq!(srv.documents[SIM_DOC_ID].updates.len(), 1);
-    assert_eq!(srv.audit.write_header_rejections, 2);
+    assert_eq!(srv.audit.write_access_denials, 1);
+    assert_eq!(srv.audit.write_header_rejections, 1);
     Ok(())
 }

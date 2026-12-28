@@ -1,0 +1,298 @@
+//! End-to-end client-initiated create/move/relink and server `AccessEvent`
+//! verification tests on [`AppWorld`].
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort as _, HttpRequest};
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_proto::engine::v1 as pb;
+
+use crate::AppWorld;
+use crate::app_scenario_fixture::{LAPTOP, PHONE};
+use crate::error::SimError;
+use crate::rng::SimClock;
+use crate::server_http::{SIM_API_ORIGIN, SimHttpPort};
+
+pub(crate) const BOB_LAPTOP: &str = "bob-laptop";
+
+pub(crate) fn folder_names(world: &mut AppWorld, device: &str) -> Vec<String> {
+    let mut names: Vec<String> = world
+        .device(device)
+        .unwrap()
+        .slice(pb::ExplorerSliceParams::default())
+        .unwrap()
+        .state
+        .containers
+        .into_iter()
+        .map(|c| c.display_name.unwrap_or_default())
+        .collect();
+    names.sort();
+    names
+}
+
+pub(crate) fn note_text(world: &mut AppWorld, device: &str, local_id: &str) -> String {
+    world
+        .device(device)
+        .unwrap()
+        .slice(pb::DocumentSessionSliceParams {
+            local_id: Some(local_id.to_owned()),
+        })
+        .unwrap()
+        .state
+        .document
+        .as_ref()
+        .expect("document loaded")
+        .text
+        .clone()
+}
+
+fn list_doc_ids_in_folder(world: &mut AppWorld, device: &str, folder_id: &str) -> Vec<String> {
+    world
+        .device(device)
+        .unwrap()
+        .call::<_, pb::ListDocumentsResponse>(
+            "tearleads.engine.v1.EngineDocumentService/ListDocuments",
+            &pb::ListDocumentsRequest {
+                container_id: folder_id.to_owned(),
+            },
+        )
+        .unwrap()
+        .documents
+        .into_iter()
+        .map(|d| d.local_id.clone())
+        .collect()
+}
+
+pub(crate) fn send_post_json(
+    http: &mut SimHttpPort,
+    path: &str,
+    bearer: &str,
+    body: &Value,
+) -> (u16, Value) {
+    let resp = http
+        .send(&HttpRequest {
+            method: HttpMethod::Post,
+            url: format!("{SIM_API_ORIGIN}{path}"),
+            headers: vec![HttpHeader {
+                name: "Authorization".to_owned(),
+                value: format!("Bearer {bearer}"),
+            }],
+            body: body.to_string().into_bytes(),
+        })
+        .unwrap();
+    (resp.status, serde_json::from_slice(&resp.body).unwrap())
+}
+
+#[test]
+fn client_initiated_create_move_and_relink_sync_across_devices() -> Result<(), SimError> {
+    let mut world = AppWorld::new(0xB100_0001, &[LAPTOP, PHONE])?;
+    let root_id = world.root_folder_id()?;
+    world.start_all()?;
+
+    // 1. Client-initiated folder + nested subfolder + note creation via real RPCs.
+    let alpha = world.device(LAPTOP)?.create_folder(&root_id, "Alpha")?;
+    let beta = world.device(LAPTOP)?.create_folder(&root_id, "Beta")?;
+    world.settle()?;
+    let nested = world.device(LAPTOP)?.create_folder(&alpha, "Nested")?;
+    let note_local = world
+        .device(LAPTOP)?
+        .create_note(&alpha, "Launch Plan\nstep 1")?;
+    world.settle()?;
+
+    let note_srv_id = world
+        .device(LAPTOP)?
+        .server_document_id(&note_local)?
+        .expect("created note must have server document ID");
+    assert_eq!(
+        folder_names(&mut world, PHONE),
+        ["Alpha", "Beta", "Home", "Nested"]
+    );
+    assert_eq!(
+        note_text(&mut world, PHONE, &note_srv_id),
+        "Launch Plan\nstep 1"
+    );
+
+    // 2. Move `alpha` (with child `nested`) under `beta`, exercising `409` carried rekeys.
+    let move_mark = world.mark_requests()?;
+    world.device(LAPTOP)?.move_folder(&alpha, &beta)?;
+    world.settle()?;
+    let move_reqs = world.server()?.requests.since(move_mark, LAPTOP);
+    assert!(
+        move_reqs.iter().any(|r| {
+            r.route == "POST /containers/:containerId/move"
+                && matches!(r.outcome, crate::SimRequestOutcome::Answered(409))
+        }),
+        "moving parent with child must exercise 409 carried descendant rekey retry"
+    );
+    assert!(
+        move_reqs.iter().any(|r| {
+            r.route == "POST /containers/:containerId/move"
+                && matches!(r.outcome, crate::SimRequestOutcome::Answered(200))
+        }),
+        "move must succeed after carrying descendant rekey"
+    );
+    assert_eq!(
+        world.server()?.containers[&alpha].parent_id.as_deref(),
+        Some(beta.as_str())
+    );
+    let nested_note = world
+        .device(PHONE)?
+        .create_note(&nested, "Child Note\nafter move")?;
+    world.settle()?;
+    let nested_srv = world
+        .device(PHONE)?
+        .server_document_id(&nested_note)?
+        .expect("child note created remotely");
+    assert_eq!(
+        note_text(&mut world, LAPTOP, &nested_srv),
+        "Child Note\nafter move"
+    );
+
+    // 3. Relink (move) note from `alpha` to `beta` via `POST /documents/:id/link` + `/unlink`.
+    let relink_mark = world.mark_requests()?;
+    world
+        .device(LAPTOP)?
+        .move_document(&note_local, &alpha, &beta)?;
+    world.settle()?;
+    let relink_reqs = world.server()?.requests.since(relink_mark, LAPTOP);
+    assert!(
+        relink_reqs
+            .iter()
+            .any(|r| r.route == "POST /documents/:documentId/link")
+    );
+    assert!(
+        relink_reqs
+            .iter()
+            .any(|r| r.route == "POST /documents/:documentId/unlink")
+    );
+    assert_eq!(
+        world.server()?.documents[&note_srv_id].linked_container_ids,
+        vec![beta.clone()]
+    );
+    assert!(list_doc_ids_in_folder(&mut world, PHONE, &beta).contains(&note_srv_id));
+
+    let srv = world.server()?;
+    assert_eq!(srv.audit.access_event_rejections, 0);
+    assert_eq!(srv.audit.write_header_rejections, 0);
+    assert_eq!(srv.audit.auth_signature_rejections, 0);
+    drop(srv);
+    for dev in [LAPTOP, PHONE] {
+        assert_eq!(world.device(dev)?.security_incident_count()?, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn server_mutation_routes_reject_forged_access_events_and_unauthorized_actors()
+-> Result<(), SimError> {
+    let mut world = AppWorld::new(0xB100_0004, &[LAPTOP])?;
+    let root_id = world.root_folder_id()?;
+    let _bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
+    world.start_all()?;
+
+    let (alice_event, alice_body, root_hash) = {
+        let srv = world.server()?;
+        let root_proj = &srv.projections.containers[&root_id];
+        let hash = srv.containers[&root_id].manifest_hash.clone();
+        let ev_obj = &root_proj.bundles[&hash]["event"];
+        (ev_obj["event"].clone(), ev_obj["body"].clone(), hash)
+    };
+    let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
+    let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
+    let mut http = SimHttpPort::new(
+        "probe".to_owned(),
+        std::sync::Arc::clone(&world.server),
+        SimClock::new_root(200),
+    );
+
+    // 1. Bit-flipped ML-DSA-87 AccessEvent signature -> 400 invalid_access_event.
+    let mut bad_sig_ev = alice_event.clone();
+    let mut raw_sig = decode_canonical_base64(bad_sig_ev["signature"].as_str().unwrap()).unwrap();
+    raw_sig[0] ^= 0xff;
+    bad_sig_ev["signature"] = Value::String(encode_canonical_base64(&raw_sig));
+    assert_eq!(
+        send_post_json(
+            &mut http,
+            "/containers/with-metadata-document",
+            &alice_tok,
+            &json!({ "container": { "event": bad_sig_ev, "body": alice_body }, "metadataDocument": {} }),
+        )
+        .0,
+        400
+    );
+
+    // 2. Tampered body (bodyHash mismatch) -> 400 invalid_access_event.
+    let mut bad_body = alice_body.clone();
+    bad_body["systemSlot"] = json!("sys_v1_tampered");
+    assert_eq!(
+        send_post_json(
+            &mut http,
+            "/containers/with-metadata-document",
+            &alice_tok,
+            &json!({ "container": { "event": alice_event, "body": bad_body }, "metadataDocument": {} }),
+        )
+        .0,
+        400
+    );
+
+    // 3. Replaying Alice's signed event under Bob's session -> 403 Forbidden.
+    assert_eq!(
+        send_post_json(
+            &mut http,
+            "/containers/with-metadata-document",
+            &bob_tok,
+            &json!({ "container": { "event": alice_event, "body": alice_body }, "metadataDocument": {} }),
+        )
+        .0,
+        403
+    );
+
+    // 4. Bob genuinely signs a `document.link` event targeting Alice's unshared root -> 403.
+    let bob_enroll = world.device(BOB_LAPTOP)?.enrollment()?;
+    let bob_keys = tearleads_engine::auth::device_enrollment::decode_enrollment_keys(&bob_enroll)?;
+    let bob_author = tearleads_engine::sync::mutations::ContainerMutationAuthor {
+        organization_id: world.device(LAPTOP)?.user.organization_id.clone(),
+        signer_user_id: world.device(BOB_LAPTOP)?.user.user_id.clone(),
+        signer_device_id: tearleads_core::canonical::device_signer_name(
+            &bob_keys.device_id,
+            &bob_enroll.chain_state_hash,
+        )
+        .unwrap(),
+        signer_public_key: bob_keys.signing_public_key.clone(),
+        signer_secret_key: bob_keys.signing_secret_key.clone(),
+    };
+    let doc_body = json!({
+        "blobRewraps": [],
+        "eventType": "document.link",
+        "containerId": root_id,
+        "containerManifestHash": root_hash,
+    });
+    let signed_doc_ev = tearleads_engine::sync::mutations::sign_access_event(
+        &mut world.rng,
+        &tearleads_engine::sync::mutations::AccessEventSignInput {
+            object_kind: "document",
+            object_id: "00000000-0000-4000-8000-000000000099",
+            organization_id: &bob_author.organization_id,
+            event_type: "document.link",
+            previous_manifest_hash: None,
+            dependency_manifest_hashes: &[root_hash],
+            body: &doc_body,
+            event_id: "00000000-0000-4000-8000-000000000098",
+            signed_at: "2026-04-01T00:05:00.000Z",
+        },
+        &bob_author,
+    )?;
+    assert_eq!(
+        send_post_json(
+            &mut http,
+            "/documents",
+            &bob_tok,
+            &json!({ "body": doc_body, "event": signed_doc_ev.event }),
+        )
+        .0,
+        403
+    );
+    assert_eq!(world.server()?.audit.access_event_rejections, 3);
+    Ok(())
+}

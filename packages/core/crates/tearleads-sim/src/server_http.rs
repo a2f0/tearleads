@@ -14,6 +14,7 @@ use crate::server_account::handle_account_route;
 use crate::server_discovery::{document_lane, handle_lanes, parent_lane};
 use crate::server_http_blobs::{handle_blob_route, handle_r2_signed_request};
 use crate::server_http_docs::{handle_document_pulls, handle_document_sync, handle_purge_proof};
+use crate::server_mutations::handle_mutation_route;
 use crate::server_projections::handle_projection_route;
 use crate::server_types::SimServer;
 use crate::server_verify::verify_auth_challenge_signature;
@@ -189,24 +190,28 @@ fn route_api_request(
         Err(resp) => return resp,
     };
 
-    if let Some(response) = handle_account_route(srv, device_id, &authed_user, req, path) {
+    if let Some(response) = handle_account_route(srv, device_id, &authed_user, req, path, now_iso) {
         return response;
     }
-    if let Some(response) = handle_projection_route(srv, req, path) {
+    if let Some(response) = handle_projection_route(srv, &authed_user, req, path) {
         return response;
     }
     if req.method == HttpMethod::Post && path == "/documents/pulls/query" {
         return handle_document_pulls(srv, device_id, req);
     }
     if req.method == HttpMethod::Post && path == "/containers/parent-lanes/query" {
-        return handle_lanes(srv, device_id, req, parent_lane);
+        return handle_lanes(srv, device_id, &authed_user, req, parent_lane);
     }
     if req.method == HttpMethod::Post && path == "/containers/documents/query" {
-        return handle_lanes(srv, device_id, req, document_lane);
+        return handle_lanes(srv, device_id, &authed_user, req, document_lane);
     }
     if req.method == HttpMethod::Post && path.starts_with("/documents/") && path.ends_with("/sync")
     {
         return handle_document_sync(srv, device_id, &authed_user, req, path, now_iso);
+    }
+    if let Some(response) = handle_mutation_route(srv, device_id, &authed_user, req, path, now_iso)
+    {
+        return response;
     }
     let path_no_query = path.split('?').next().unwrap_or(path);
     if req.method == HttpMethod::Get
@@ -249,6 +254,7 @@ fn handle_auth(
         (HttpMethod::Post, "/auth/logout") => {
             if let Some(tok) = bearer_token(&req.headers) {
                 srv.sessions.remove(tok);
+                srv.session_fingerprints.remove(tok);
                 srv.expired_sessions.remove(tok);
             }
             json_response(200, &json!({ "ok": true }))
@@ -308,6 +314,8 @@ fn handle_auth_verify(srv: &mut SimServer, body: &Value) -> HttpResponse {
     let token = format!("sim-tok-{seq}");
     let ticket = format!("sim-ws-tkt-{seq}");
     srv.sessions.insert(token.clone(), uid.clone());
+    srv.session_fingerprints
+        .insert(token.clone(), fp.to_owned());
     srv.ws_tickets.insert(ticket.clone(), uid.clone());
     let (org_id, device_head) = srv.account_auth_metadata(&uid);
     let mut payload = json!({

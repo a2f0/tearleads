@@ -142,18 +142,21 @@ fn out_of_order_http_responses_and_held_request_races_converge() -> Result<(), S
         .write_text(&note, "Groceries\nmilk\nlaptop-won-race")?;
     app.world.settle()?;
 
-    // Release PHONE's held requests in reverse order, then verify FIFO release too.
+    // Release PHONE's held requests in FIFO order while ReverseResponses reorders responses.
     app.device(PHONE).clear_http_holds();
-    let released = app.device(PHONE).release_held_http_reversed();
+    let released = app.device(PHONE).release_held_http();
     assert!(released >= 1);
     app.world.settle()?;
 
+    // Exercise reverse release separately under FIFO response delivery so reversals don't cancel.
+    app.device(LAPTOP)
+        .set_http_delivery_mode(HttpDeliveryMode::Fifo);
     app.device(LAPTOP).hold_http_matching("/sync");
     app.device(LAPTOP)
         .write_text(&other_note, "Books\nDune\nphone-second\nlaptop-fifo")?;
     assert_eq!(app.device(LAPTOP).held_http_count(), 1);
     app.device(LAPTOP).clear_http_holds();
-    assert_eq!(app.device(LAPTOP).release_held_http(), 1);
+    assert_eq!(app.device(LAPTOP).release_held_http_reversed(), 1);
     app.world.settle()?;
 
     let merged_note = app.text(LAPTOP, &note);

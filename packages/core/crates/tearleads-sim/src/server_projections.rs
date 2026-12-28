@@ -68,6 +68,7 @@ impl Batch {
 /// Answers the routes of this module, or `None` for any other.
 pub(crate) fn handle_projection_route(
     srv: &SimServer,
+    authed_user: &str,
     req: &HttpRequest,
     path: &str,
 ) -> Option<HttpResponse> {
@@ -76,8 +77,12 @@ pub(crate) fn handle_projection_route(
     }
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
     match path {
-        "/containers/writer-projections/query" => Some(container_projections(srv, &body)),
-        "/documents/writer-projections/query" => Some(document_projections(srv, &body)),
+        "/containers/writer-projections/query" => {
+            Some(container_projections(srv, authed_user, &body))
+        }
+        "/documents/writer-projections/query" => {
+            Some(document_projections(srv, authed_user, &body))
+        }
         _ => None,
     }
 }
@@ -96,9 +101,27 @@ fn missing(id_field: &str, id: &str) -> Value {
     })
 }
 
-fn document_projections(srv: &SimServer, body: &Value) -> HttpResponse {
+fn forbidden(id_field: &str, id: &str) -> Value {
+    json!({
+        id_field: id,
+        "failure": { "status": 403, "code": "forbidden", "error": "Forbidden" },
+    })
+}
+
+fn document_projections(srv: &SimServer, authed_user: &str, body: &Value) -> HttpResponse {
     let mut batch = Batch::default();
+    let tracked = srv.has_tracked_container_grants();
     for id in requested_ids(body, "documentIds") {
+        if tracked
+            && let Some(doc) = srv.documents.get(id)
+            && !doc
+                .linked_container_ids
+                .iter()
+                .any(|cid| srv.effective_container_access(cid, authed_user).is_some())
+        {
+            batch.results.push(forbidden("documentId", id));
+            continue;
+        }
         let result = if let Some(signed) = srv.projections.documents.get(id) {
             batch.cite(signed);
             json!({ "documentId": id, "projection": signed.projection })
@@ -110,14 +133,19 @@ fn document_projections(srv: &SimServer, body: &Value) -> HttpResponse {
     batch.into_response()
 }
 
-fn container_projections(srv: &SimServer, body: &Value) -> HttpResponse {
+fn container_projections(srv: &SimServer, authed_user: &str, body: &Value) -> HttpResponse {
     let with_metadata = body.get("includeMetadataDocument").and_then(Value::as_bool) == Some(true);
     let mut batch = Batch::default();
+    let tracked = srv.has_tracked_container_grants();
     for id in requested_ids(body, "containerIds") {
         let Some(signed) = srv.projections.containers.get(id) else {
             batch.results.push(missing("containerId", id));
             continue;
         };
+        if tracked && srv.effective_container_access(id, authed_user).is_none() {
+            batch.results.push(forbidden("containerId", id));
+            continue;
+        }
         batch.cite(signed);
         let mut result = json!({ "containerId": id, "projection": signed.projection });
         let metadata = srv

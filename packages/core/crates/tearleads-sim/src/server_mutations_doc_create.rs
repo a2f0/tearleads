@@ -1,0 +1,261 @@
+//! Verified `POST /documents` creation handler and shared manifest/projection
+//! derivation helpers for [`SimServer`].
+
+use std::collections::BTreeSet;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::HttpResponse;
+use tearleads_engine::sync::mutations::derive_document_link_set_manifest_from_state;
+use tearleads_engine::sync::projections_wire::{
+    compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
+};
+
+use crate::server_http::{audit_org_access, json_response};
+use crate::server_http_docs::apply_outgoing_updates;
+use crate::server_mutations_docs::{build_doc_kek_targets, normalize_ckb_fields};
+use crate::server_projections::SimSignedProjection;
+use crate::server_types::{SimServer, SimServerDocument};
+use crate::server_verify::{
+    require_container_access_and_head, verify_outgoing_updates_auth_and_headers,
+    verify_signed_access_event,
+};
+
+pub(crate) fn handle_create_document(
+    srv: &mut SimServer,
+    device_id: &str,
+    authed_user: &str,
+    req_body: &Value,
+    now_iso: &str,
+) -> HttpResponse {
+    let seed_updates = req_body
+        .pointer("/initialSync/outgoingUpdates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let ack = match create_and_store_document(
+        srv,
+        device_id,
+        authed_user,
+        req_body,
+        None,
+        &seed_updates,
+        now_iso,
+    ) {
+        Ok(ack) => ack,
+        Err(resp) => return resp,
+    };
+    let doc_id = ack.get("id").and_then(Value::as_str).unwrap_or_default();
+    let container_id = req_body
+        .pointer("/body/containerId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    srv.hint_document_mutation(doc_id, &[container_id], "document.link", device_id);
+    json_response(200, &ack)
+}
+
+pub(crate) fn create_and_store_document(
+    srv: &mut SimServer,
+    device_id: &str,
+    authed_user: &str,
+    doc_req: &Value,
+    expected_doc_id: Option<&str>,
+    seed_updates: &[Value],
+    now_iso: &str,
+) -> Result<Value, HttpResponse> {
+    let doc_ev = verify_signed_access_event(
+        srv,
+        authed_user,
+        "document",
+        expected_doc_id,
+        "document.link",
+        doc_req.get("event").unwrap_or(&Value::Null),
+        doc_req.get("body").unwrap_or(&Value::Null),
+    )?;
+    let (doc_id, org_id) = (doc_ev.object_id, doc_ev.organization_id);
+    audit_org_access(srv, device_id, &org_id);
+    let body = &doc_req["body"];
+    let container_id = body
+        .get("containerId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let ctr_proj = validate_doc_create_container(srv, container_id, authed_user, body)?;
+    let (manifest_hash, served, bundle_digest) = derive_doc_manifest_and_bundle(
+        &doc_id,
+        &org_id,
+        1,
+        None,
+        &doc_ev.event_hash,
+        &[container_id.to_owned()],
+        body,
+        &doc_req["event"],
+        doc_req.get("expectedManifestHash").and_then(Value::as_str),
+    )?;
+    let mut ckb = doc_req
+        .get("contentKeyBundle")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let target_hash = normalize_ckb_fields(&mut ckb, &doc_id);
+    let mut bundles = ctr_proj.bundles.clone();
+    bundles.insert(manifest_hash.clone(), served);
+    let doc_proj = SimSignedProjection {
+        organization_id: org_id.clone(),
+        projection: json!({
+            "documentId": doc_id,
+            "organizationId": org_id,
+            "documentManifest": manifest_hash,
+            "documentManifestHistory": [],
+            "documentContainerManifestHistory": [],
+            "documentManifestContainerPaths": [ctr_proj.projection.get("path").unwrap_or(&Value::Null)],
+            "authorizingContainerPaths": [ctr_proj.projection],
+            "linkedContainerPublicPaths": [],
+            "documentKekTargets": build_doc_kek_targets(&doc_id, &manifest_hash, &ckb),
+            "contentKeyBundle": ckb,
+        }),
+        bundles,
+    };
+    srv.documents.insert(
+        doc_id.clone(),
+        SimServerDocument {
+            id: doc_id.clone(),
+            organization_id: org_id,
+            linked_container_ids: vec![container_id.to_owned()],
+            manifest_hash: manifest_hash.clone(),
+            target_hash: target_hash.clone(),
+            content_key_epoch: 1,
+            historical_content_key_bundles: Vec::new(),
+            access_epoch: 1,
+            updates: Vec::new(),
+            update_ids: BTreeSet::new(),
+            latest_version_vector: String::new(),
+            purge_proof: None,
+            updated_at: now_iso.to_owned(),
+            discovery_order: 0,
+        },
+    );
+    srv.projections.documents.insert(doc_id.clone(), doc_proj);
+
+    let mut ack = json!({
+        "id": doc_id,
+        "bundleDigest": bundle_digest,
+        "contentKeyEpoch": 1,
+        "eventHash": doc_ev.event_hash,
+        "manifestHash": manifest_hash,
+        "targetHash": target_hash,
+        "createdAt": now_iso,
+    });
+    apply_doc_initial_sync(
+        srv,
+        &doc_id,
+        device_id,
+        authed_user,
+        seed_updates,
+        now_iso,
+        &mut ack,
+    )?;
+    srv.touch_document(&doc_id, now_iso);
+    Ok(ack)
+}
+
+fn apply_doc_initial_sync(
+    srv: &mut SimServer,
+    doc_id: &str,
+    device_id: &str,
+    authed_user: &str,
+    seed_updates: &[Value],
+    now_iso: &str,
+    ack: &mut Value,
+) -> Result<(), HttpResponse> {
+    if seed_updates.is_empty() {
+        return Ok(());
+    }
+    if let Err(resp) =
+        verify_outgoing_updates_auth_and_headers(srv, doc_id, authed_user, 1, seed_updates)
+    {
+        srv.documents.remove(doc_id);
+        srv.projections.documents.remove(doc_id);
+        return Err(resp);
+    }
+    let pushed = apply_outgoing_updates(
+        srv,
+        doc_id,
+        device_id,
+        authed_user,
+        1,
+        seed_updates,
+        now_iso,
+    );
+    if let Some(obj) = ack.as_object_mut() {
+        obj.insert(
+            "initialSync".to_owned(),
+            json!({
+                "acceptedOutgoingUpdateIds": pushed.accepted,
+                "commitLsn": pushed.commit_lsn,
+            }),
+        );
+    }
+    Ok(())
+}
+
+fn validate_doc_create_container(
+    srv: &SimServer,
+    container_id: &str,
+    authed_user: &str,
+    body: &Value,
+) -> Result<SimSignedProjection, HttpResponse> {
+    require_container_access_and_head(
+        srv,
+        container_id,
+        authed_user,
+        Some("write"),
+        body.get("containerManifestHash").and_then(Value::as_str),
+    )?;
+    srv.projections
+        .containers
+        .get(container_id)
+        .cloned()
+        .ok_or_else(|| {
+            json_response(
+                404,
+                &json!({ "code": "container_not_found", "error": "missing proj" }),
+            )
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn derive_doc_manifest_and_bundle(
+    doc_id: &str,
+    org_id: &str,
+    epoch: u64,
+    prev_hash: Option<&str>,
+    event_hash: &str,
+    linked_ids: &[String],
+    body: &Value,
+    event: &Value,
+    expected_hash: Option<&str>,
+) -> Result<(String, Value, String), HttpResponse> {
+    let err400 = |e: String| json_response(400, &json!({ "code": "invalid_request", "error": e }));
+    let derived = derive_document_link_set_manifest_from_state(&json!({
+        "version": 1,
+        "documentId": doc_id,
+        "organizationId": org_id,
+        "epoch": epoch,
+        "previousManifestHash": prev_hash,
+        "eventHash": event_hash,
+        "linkedContainerIds": linked_ids,
+    }))
+    .map_err(|e| err400(e.to_string()))?;
+    if expected_hash.is_some_and(|want| derived.manifest_hash != want) {
+        return Err(err400("expectedManifestHash mismatch".to_owned()));
+    }
+    let full = json!({
+        "event": { "body": body, "event": event, "eventHash": event_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    let served = to_served_access_manifest_bundle(&full).map_err(|e| err400(e.to_string()))?;
+    let digest =
+        compute_access_manifest_bundle_digest(&served).map_err(|e| err400(e.to_string()))?;
+    Ok((derived.manifest_hash, served, digest))
+}

@@ -427,6 +427,7 @@ fn seed_server_state(
             manifest_hash,
             target_hash,
             content_key_epoch: 1,
+            historical_content_key_bundles: Vec::new(),
             access_epoch: 1,
             updates: Vec::new(),
             update_ids: BTreeSet::new(),
