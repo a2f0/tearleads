@@ -3,7 +3,7 @@ import {
   type PropsWithChildren,
   type ReactNode,
   useContext,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -55,7 +55,10 @@ export function useRegisteredWindowSidebar({
   const setSidebarRef = useRef(setSidebar);
   setSidebarRef.current = setSidebar;
 
-  useEffect(() => {
+  // Registering in layout effects puts the sidebar on screen in the same frame
+  // as the content that claims it (matching `useWindowStatusBar`), instead of
+  // leaving a parent gate's loading sidebar visible until passive effects run.
+  useLayoutEffect(() => {
     if (!enabled) {
       return;
     }
@@ -66,7 +69,7 @@ export function useRegisteredWindowSidebar({
   // Clearing stays in its own effect so a sidebar-node change swaps the node
   // without a transient null; the cleanup runs only on unmount or when
   // `enabled` flips off.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) {
       return;
     }

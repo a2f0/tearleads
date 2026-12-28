@@ -41,7 +41,7 @@ test(
     const cal = within(calendarWindow);
 
     // 1) Import .ics into a brand-new calendar (no calendars exist yet).
-    fireEvent.click(cal.getByRole("button", { name: "Import .ics" }));
+    fireEvent.click(await cal.findByRole("button", { name: "Import .ics" }));
     const firstDialog = within(
       await within(view.baseElement).findByRole("dialog", {
         name: "Import Calendar (.ics)",
