@@ -25,6 +25,8 @@ pub(crate) struct Server {
     pub(crate) removed: Vec<Value>,
     /// Compact `idsPage` items returned for `idsOnly: true` root-membership sweeps.
     pub(crate) root_ids_items: Vec<Value>,
+    /// Optional previous leaf state by container ID so `POST /containers/{id}/share` succeeds.
+    pub(crate) share_prev_states: BTreeMap<String, Value>,
     pub(crate) requests: Vec<String>,
 }
 
@@ -40,6 +42,15 @@ impl Server {
         }
         if path.ends_with("/containers/writer-projections/query") {
             return self.projections(body);
+        }
+        if let Some(rest) = path.strip_prefix("/containers/")
+            && let Some(cid) = rest.strip_suffix("/revoke")
+            && let Some(prev) = self.share_prev_states.get(cid)
+        {
+            return (
+                200,
+                crate::tests_remote_mutations_fixtures::build_share_ack(body, prev),
+            );
         }
         if path.ends_with("/containers/parent-lanes/query") {
             return (200, self.listing(body));

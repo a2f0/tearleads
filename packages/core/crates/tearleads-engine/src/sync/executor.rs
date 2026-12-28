@@ -473,11 +473,9 @@ impl DefaultSyncLaneExecutor {
     pub(super) fn rejected_served_bindings_mut(&mut self) -> &mut StringSet {
         &mut self.rejected_served_bindings
     }
-
     pub(super) fn recovered_kek_log_epochs_mut(&mut self) -> &mut StringMap<u32> {
         &mut self.recovered_kek_log_epochs
     }
-
     pub(super) fn stats_mut(&mut self) -> &mut SyncExecutorStats {
         &mut self.stats
     }
@@ -493,6 +491,7 @@ macro_rules! mutation_context_for_author {
             group_policies: &$this.group_policies,
             unread_groups: None,
             signer_public_keys: &$this.signer_public_keys,
+            signed_access_sink: None,
             now_iso: $now_iso,
         }
     };

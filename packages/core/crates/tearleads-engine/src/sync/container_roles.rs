@@ -12,17 +12,14 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::container_access::confirm_container_signed_access;
 use tearleads_client::repos::container_roles::{
     SignedContainerIdentity, confirm_container_identity, find_container_role_claim,
     is_container_identity_proven, save_container_role_claim,
 };
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::listed_places::{
-    SignedDirectAccess, compare_listed_access, compare_listed_place, find_listed_access,
-    find_listed_place,
+    compare_listed_access, compare_listed_place, find_listed_access, find_listed_place,
 };
-use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_client::repos::refuted_container_roles::is_slot_seeking_signed_owner;
 use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
@@ -30,11 +27,12 @@ use tearleads_core::canonical::StringMap;
 
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync::SyncError;
-use crate::sync::container_path_access::container_path_effective_levels;
+pub(in crate::sync) use crate::sync::container_path_access::{
+    confirm_signed_container_path_access, confirm_signed_projection_access,
+};
 use crate::sync::containers_wire::ContainerSummaryWire;
 use crate::sync::executor_types::SignedAccessSideEffects;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
-use crate::sync::refused_moves;
 use crate::sync::refuted_roles::withdraw_work_for_lost_role;
 use crate::sync::signed_places::encode_readers_json;
 use crate::sync::step_projection::ProjectionTarget;
@@ -321,6 +319,7 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     document_id: &str,
     caller_user_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    revalidation_revision: Option<&str>,
     now_iso: &str,
 ) -> Result<(Option<Value>, SignedAccessSideEffects), SyncError> {
     let Some(projection) = held else {
@@ -340,6 +339,7 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
             path,
             caller_user_id,
             group_policies,
+            revalidation_revision,
             now_iso,
         )?
     } else {
@@ -348,82 +348,6 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     let is_outdated = find_listed_place(storage, container_id)?.is_some()
         || find_listed_access(storage, container_id)?.is_some();
     Ok(((!is_outdated).then_some(projection), side_effects))
-}
-
-/// Computes and persists the caller's verified `effective_access_level` along
-/// every accessible node of a verified signed container `path`, waking any
-/// parked refused folder moves whose verified access was restored.
-pub(in crate::sync) fn confirm_signed_container_path_access<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    path: &[Value],
-    caller_user_id: &str,
-    group_policies: &StringMap<GroupPrincipalPolicyRef>,
-    now_iso: &str,
-) -> Result<SignedAccessSideEffects, SyncError> {
-    let levels = container_path_effective_levels(path, caller_user_id, group_policies)?;
-    if levels.is_empty() {
-        return Ok(SignedAccessSideEffects::default());
-    }
-    let refs: Vec<(&str, &str, SignedDirectAccess)> = levels
-        .iter()
-        .map(|entry| (entry.container_id.as_str(), entry.effective, entry.direct))
-        .collect();
-    let effects = run_in_savepoint(storage, "confirm_signed_path_access", |tx| {
-        let paused_org_ids = read_org_sync_pause_state(tx)?.paused;
-        let waiting = refused_moves::list_moves_without_access(tx, &paused_org_ids)?;
-        let access =
-            confirm_container_signed_access(tx, &refs, &paused_org_ids, "signed-access", now_iso)?;
-        let woken_folder_moves = !access.updated_container_ids.is_empty()
-            && refused_moves::wake_for_restored_access(tx, &waiting, &paused_org_ids, now_iso)?;
-        Ok(SignedAccessSideEffects {
-            access_changed: access.any_changed(),
-            woken_folder_moves,
-            roster_profile_admin_promoted_ids: access.roster_profile_admin_promoted_ids,
-        })
-    })?;
-    Ok(effects)
-}
-
-/// Persists verified caller access levels for all readable signed container
-/// paths in a verified container or document writer projection.
-pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    projection: &Value,
-    caller_user_id: &str,
-    group_policies: &StringMap<GroupPrincipalPolicyRef>,
-    now_iso: &str,
-) -> Result<SignedAccessSideEffects, SyncError> {
-    let mut effects = SignedAccessSideEffects::default();
-    if caller_user_id.is_empty() {
-        return Ok(effects);
-    }
-    if projection.get("documentManifest").is_some() {
-        if let Some(paths) = projection
-            .get("authorizingContainerPaths")
-            .and_then(Value::as_array)
-        {
-            for entry in paths {
-                if let Some(path) = entry.get("path").and_then(Value::as_array) {
-                    effects.merge(confirm_signed_container_path_access(
-                        storage,
-                        path,
-                        caller_user_id,
-                        group_policies,
-                        now_iso,
-                    )?);
-                }
-            }
-        }
-    } else if let Some(path) = projection.get("path").and_then(Value::as_array) {
-        effects.merge(confirm_signed_container_path_access(
-            storage,
-            path,
-            caller_user_id,
-            group_policies,
-            now_iso,
-        )?);
-    }
-    Ok(effects)
 }
 
 /// Takes a folder's place, role and name document from the state of a verified bundle.

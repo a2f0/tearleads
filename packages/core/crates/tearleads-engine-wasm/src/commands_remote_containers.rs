@@ -203,6 +203,9 @@ pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
     let user_targets = current_user_targets(*storage, exec, org_id)?;
     let user_chain_histories = exec.chain_histories_for_org(org_id).into_owned();
     let mut known_keks = exec.known_container_keks().clone();
+    let signed_access_sink = std::cell::RefCell::new(
+        tearleads_engine::sync::executor::SignedAccessSideEffects::default(),
+    );
     let ctx = ContainerMutationContext {
         author,
         caller_keys: &keys,
@@ -211,6 +214,7 @@ pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
         group_policies: &policies,
         unread_groups: None,
         signer_public_keys: &signers,
+        signed_access_sink: Some(&signed_access_sink),
         now_iso,
     };
     let initial_kek_count = known_keks.len();
@@ -222,15 +226,17 @@ pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
         ctx: &ctx,
         known_keks: &mut known_keks,
     };
-    let (result, slices, cache_update) = match &spec.op {
+    let res = match &spec.op {
         ContainerMutationOp::ShareWithPerson { .. }
         | ContainerMutationOp::ShareWithGroup { .. } => {
-            execute_share(&mut env, &spec.op, folder, initial_kek_count)?
+            execute_share(&mut env, &spec.op, folder, initial_kek_count)
         }
         ContainerMutationOp::Revoke { user_id, .. } => {
-            execute_revoke(&mut env, user_id, folder, initial_kek_count)?
+            execute_revoke(&mut env, user_id, folder, initial_kek_count)
         }
     };
+    exec.record_signed_access_side_effects(signed_access_sink.into_inner());
+    let (result, slices, cache_update) = res?;
     for (ep, kek) in &known_keks {
         let _ = exec
             .known_container_keks_mut()

@@ -163,3 +163,90 @@ fn a_removal_starts_over_when_somebody_else_was_faster() {
     assert_ne!(second.id, first.id);
     assert_eq!(recipients(&second), [USER_ID]);
 }
+
+/// An `OrgWorkflow` group commit that verifies a folder directly through
+/// `accept_container_projection` (without `FetchVerifiedProjectionStep`) must
+/// propagate `SignedAccessSideEffects` through `finish_tape_workflow` to wake
+/// parked refused moves and invalidate the `containers` and `sync-queues` slices.
+#[test]
+fn group_commit_accept_container_projection_wakes_refused_move() {
+    use tearleads_client::repos::containers::{get_container, upsert_container};
+    use tearleads_client::repos::intents::{
+        LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+        upsert_local_intent,
+    };
+
+    let mut shared = SharedFolder::new();
+    store_folder(&shared.groups.host, OTHER_ID, None, None);
+    {
+        let mut storage = HostStoragePort::new(&shared.groups.host);
+        let mut ctr = get_container(&mut storage, CONTAINER_ID).unwrap().unwrap();
+        "read".clone_into(&mut ctr.effective_access_level);
+        upsert_container(&mut storage, &ctr).unwrap();
+        upsert_local_intent(
+            &mut storage,
+            &LocalIntentRecord {
+                id: "move-wake-1".to_owned(),
+                lane: LocalIntentLane::ContainerMove,
+                subject_id: CONTAINER_ID.to_owned(),
+                intent_type: "container.move".to_owned(),
+                local_id: None,
+                source_container_id: Some(HOME_ID.to_owned()),
+                target_container_id: OTHER_ID.to_owned(),
+                replace_linked_containers: false,
+                remote_container_id: None,
+                remote_metadata_document_id: None,
+                remote_metadata_access_state_hash: None,
+                sync_status: LocalIntentSyncStatus::Denied,
+                failure_code: Some("move_access_denied".to_owned()),
+                last_error: Some("denied".to_owned()),
+                last_attempted_at: Some(NOW_ISO.to_owned()),
+                hold: LocalIntentHold::None,
+                created_at: NOW_ISO.to_owned(),
+                updated_at: NOW_ISO.to_owned(),
+            },
+        )
+        .unwrap();
+    }
+
+    let asked = shared.groups.ask("addUserToGroup", &add_bob());
+    let commit = shared.next_change(asked);
+    let [folder, _] = shared.states();
+    let (_, done) = shared.accept_with_step(&commit, &[&folder]);
+    let has_slice = |key: &str| {
+        done["effects"].as_array().into_iter().flatten().any(|e| {
+            e["sliceKeys"]
+                .as_array()
+                .is_some_and(|ks| ks.iter().any(|k| k == key))
+        })
+    };
+    assert!(has_slice("containers"), "missing containers slice: {done}");
+    assert!(
+        has_slice("sync-queues"),
+        "missing sync-queues slice: {done}"
+    );
+    assert_ne!(
+        done["activeHttpRequestIds"],
+        json!([]),
+        "accept_container_projection wake must schedule local intents replay: {done}"
+    );
+    let mut storage = HostStoragePort::new(&shared.groups.host);
+    assert_eq!(
+        get_container(&mut storage, CONTAINER_ID)
+            .unwrap()
+            .unwrap()
+            .effective_access_level,
+        "admin"
+    );
+    assert_eq!(
+        tearleads_client::repos::intent_ops::get_local_intent(
+            &mut storage,
+            LocalIntentLane::ContainerMove,
+            CONTAINER_ID,
+        )
+        .unwrap()
+        .unwrap()
+        .sync_status,
+        LocalIntentSyncStatus::Pending
+    );
+}

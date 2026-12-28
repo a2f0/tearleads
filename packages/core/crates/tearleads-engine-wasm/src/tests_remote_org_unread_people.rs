@@ -152,12 +152,16 @@ fn run_append_carried(
     let targets = StringMap::from([(USER_ID.to_owned(), alice.target.clone())]);
     let alice_keys = unwrap_keys_of(alice);
     let policies = StringMap::new();
+    let signed_access_sink = std::cell::RefCell::new(
+        tearleads_engine::sync::executor::SignedAccessSideEffects::default(),
+    );
     let inputs = RematMutationInputs {
         author: &alice.author,
         user_targets: &targets,
         user_chain_histories: None,
         caller_keys: &alice_keys,
         group_policies: &policies,
+        signed_access_sink: &signed_access_sink,
         now_iso: NOW_ISO,
     };
     let mut ports = RematClientPorts {

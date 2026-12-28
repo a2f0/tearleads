@@ -1,5 +1,4 @@
 //! Per-organization observed user trust for [`super::DefaultSyncLaneExecutor`].
-//! Global verified pins live directly on the executor and override `org_user_trust`.
 
 use std::borrow::Cow;
 
@@ -14,6 +13,7 @@ use crate::sync::SyncError;
 use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::document_sync_types::WriterKeyIdentity;
 use crate::sync::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
+use crate::sync::executor_types::SignedAccessSideEffects;
 use crate::sync::mutations::author::{ContainerMutationAuthor, UserEncryptionTarget};
 use crate::sync::mutations::workflows::ContainerMutationContext;
 use crate::sync::people_with_newer_keys::AskedPeopleEvent;
@@ -428,6 +428,7 @@ impl DefaultSyncLaneExecutor {
         run: &mut dyn FnMut(&ContainerMutationContext<'_>, &mut KekCache),
     ) {
         let mut known_keks = std::mem::take(&mut self.known_container_keks);
+        let sink = std::cell::RefCell::new(SignedAccessSideEffects::default());
         let scope = self.trust_scope_for_org(Some(&author.organization_id));
         let ctx = ContainerMutationContext {
             author,
@@ -437,10 +438,12 @@ impl DefaultSyncLaneExecutor {
             group_policies: &self.group_policies,
             unread_groups: None,
             signer_public_keys: scope.signer_public_keys.as_ref(),
+            signed_access_sink: Some(&sink),
             now_iso,
         };
         run(&ctx, &mut known_keks);
         drop(scope);
+        self.record_signed_access_side_effects(sink.into_inner());
         self.known_container_keks = known_keks;
     }
 
@@ -475,7 +478,6 @@ impl DefaultSyncLaneExecutor {
         let chains = Self::merge_org_map(&self.trusted_user_chains, org);
         self.unfinished_key_look.drop_older_chains(reasons, &chains);
     }
-
     #[inline(never)]
     pub(in crate::sync) fn carry_over_org_user_trust_from(&mut self, prev: &Self) {
         for (org_id, prev_scope) in &prev.org_user_trust {

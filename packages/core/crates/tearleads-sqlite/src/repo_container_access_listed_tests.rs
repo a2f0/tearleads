@@ -1,7 +1,7 @@
 //! The rights in a folder that a listing shows outside its signed place.
 
 use tearleads_client::persistence::migrations::LocalSchemaState;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::container_access::confirm_container_signed_access;
 use tearleads_client::repos::intent_ops::new_container_move_intent;
 use tearleads_client::repos::intents::upsert_local_intent;
@@ -331,5 +331,4 @@ fn listed_access_claim_and_v35_migration_preserve_existing_signed_places() {
         Some("read")
     );
     assert_eq!(find_listed_access(&mut db, "legacy-f").unwrap(), None);
-    let _ = SqlValue::Null;
 }

@@ -193,8 +193,14 @@ where
                     ..
                 } => {
                     people.extend(named_people(&projection));
-                    let ctx = groups.context(self.trust, &self.trust.user_targets, self.run);
-                    match is_outdated(self.storage, &ctx, self.look, self.trust, &projection) {
+                    let sink = std::cell::RefCell::new(
+                        crate::sync::executor::SignedAccessSideEffects::default(),
+                    );
+                    let ctx = groups.context(self.trust, &self.trust.user_targets, self.run, &sink);
+                    let outdated_res =
+                        is_outdated(self.storage, &ctx, self.look, self.trust, &projection);
+                    self.effects.signed_access.merge(sink.into_inner());
+                    match outdated_res {
                         Ok(true) => {
                             outdated.push((container_id, projection));
                             continue;

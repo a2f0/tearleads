@@ -237,6 +237,7 @@ fn a_folder_change_and_a_heal_refuse_what_is_served_in_another_organization() {
         group_policies: &StringMap::new(),
         unread_groups: None,
         signer_public_keys: &signers,
+        signed_access_sink: None,
         now_iso: NOW,
     };
     for refused in [

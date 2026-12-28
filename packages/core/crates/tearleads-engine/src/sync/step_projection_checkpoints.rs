@@ -238,7 +238,7 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
     signer_public_keys: &WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
-) -> Result<(), SyncError> {
+) -> Result<super::executor_types::SignedAccessSideEffects, SyncError> {
     super::vouched_users::accept_signed_container(
         storage,
         &Founders::known_to(author, false),
@@ -247,14 +247,14 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
         group_policies,
         now_iso,
     )?;
-    let _ = confirm_signed_projection_access(
+    confirm_signed_projection_access(
         storage,
         projection,
         &author.signer_user_id,
         group_policies,
+        None,
         now_iso,
-    )?;
-    Ok(())
+    )
 }
 
 /// Whether a verified projection is still no older than what this device has

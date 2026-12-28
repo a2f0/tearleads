@@ -120,7 +120,7 @@ impl SignedAccessSideEffects {
     }
 
     /// Merges `other` into `self`.
-    pub(super) fn merge(&mut self, other: Self) {
+    pub fn merge(&mut self, other: Self) {
         self.access_changed |= other.access_changed;
         self.woken_folder_moves |= other.woken_folder_moves;
         for cid in other.roster_profile_admin_promoted_ids {
@@ -138,7 +138,8 @@ impl super::executor::DefaultSyncLaneExecutor {
         std::mem::take(&mut self.signed_access_side_effects)
     }
 
-    pub(super) fn record_signed_access_side_effects(&mut self, effects: SignedAccessSideEffects) {
+    /// Merges signed-access side effects produced by a verified projection read.
+    pub fn record_signed_access_side_effects(&mut self, effects: SignedAccessSideEffects) {
         self.signed_access_side_effects.merge(effects);
     }
 }

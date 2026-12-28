@@ -298,6 +298,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
     storage: &mut S,
     env: &StepHttpEnv<'_>,
     caller_user_id: &str,
+    revalidation_revision: Option<&str>,
     target: &ProjectionTarget,
     projection: &Value,
     verified: VerifiedServedBatch,
@@ -315,7 +316,14 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
     let mut signed_access = if matches!(target, ProjectionTarget::DeletedContainer(_)) {
         SignedAccessSideEffects::default()
     } else {
-        confirm_signed_projection_access(storage, projection, caller_user_id, groups, env.now_iso)?
+        confirm_signed_projection_access(
+            storage,
+            projection,
+            caller_user_id,
+            groups,
+            revalidation_revision,
+            env.now_iso,
+        )?
     };
     let primary_org = projection_org_id_for(target, false, projection);
     let mut vouched = VouchedUsers::compared_one(primary_org, &primary, held, groups)?;
@@ -330,8 +338,14 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         let extra_org = projection_org_id_for(target, true, &extra);
         let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
             accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
-            let extra_access =
-                confirm_signed_projection_access(tx, &extra, caller_user_id, groups, env.now_iso)?;
+            let extra_access = confirm_signed_projection_access(
+                tx,
+                &extra,
+                caller_user_id,
+                groups,
+                revalidation_revision,
+                env.now_iso,
+            )?;
             let more = VouchedUsers::compared_one(extra_org, &signatures, held, groups)?;
             Ok((more, extra_access))
         });

@@ -244,6 +244,7 @@ fn an_older_copy_of_the_name_does_not_stand_in_for_the_owed_read() {
             NAME,
             "",
             &StringMap::new(),
+            None,
             NOW,
         )
         .unwrap()

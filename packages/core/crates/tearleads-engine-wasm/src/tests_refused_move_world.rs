@@ -74,6 +74,7 @@ impl World {
             listed: Vec::new(),
             removed: Vec::new(),
             root_ids_items: Vec::new(),
+            share_prev_states: BTreeMap::new(),
             requests: Vec::new(),
         };
         let mut world = Self {
@@ -357,11 +358,11 @@ impl World {
         &self.actor
     }
 
-    pub(crate) fn with_host_and_state(
+    pub(crate) fn with_host_and_state<T>(
         &mut self,
-        f: impl FnOnce(&NativeCallbackHost, &mut WasmEngineState),
-    ) {
-        f(&self.host, &mut self.state);
+        f: impl FnOnce(&NativeCallbackHost, &mut WasmEngineState) -> T,
+    ) -> T {
+        f(&self.host, &mut self.state)
     }
 
     pub(crate) fn host(&self) -> &NativeCallbackHost {

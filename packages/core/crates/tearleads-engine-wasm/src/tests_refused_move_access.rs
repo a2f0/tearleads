@@ -187,6 +187,7 @@ impl ManagedWorld {
             listed: Vec::new(),
             removed: Vec::new(),
             root_ids_items: Vec::new(),
+            share_prev_states: BTreeMap::new(),
             requests: Vec::new(),
         };
         let mut world = World::from_parts(host, state, server, actor, root);
@@ -201,10 +202,15 @@ impl ManagedWorld {
         }
     }
 
-    /// Signs a new `container.grant` epoch on `container_id` giving the device
-    /// user `level`, updating the mock server's served folder and metadata
+    /// Signs a new `container.grant` epoch on `container_id` giving `target`
+    /// `level`, updating the mock server's served folder and metadata
     /// projections (and rebasing child paths when `container_id == ROOT_ID`).
-    pub(crate) fn set_signed_access(&mut self, container_id: &str, level: &str) {
+    pub(crate) fn set_signed_access_for(
+        &mut self,
+        container_id: &str,
+        target: &tearleads_engine::sync::mutations::UserEncryptionTarget,
+        level: &str,
+    ) {
         self.grant_seq += 1;
         let signed_at = format!("2026-04-08T00:00:{:02}.000Z", self.grant_seq);
         let mut caller_keys = CallerUnwrapKeys::default();
@@ -213,7 +219,7 @@ impl ManagedWorld {
             self.owner.kem_sk.clone(),
         );
         let recipient = ContainerShareRecipient::User {
-            target: &self.world.actor().target,
+            target,
             access_level: level,
         };
         let mut proj = self.full_projs.get(container_id).unwrap().clone();
@@ -268,6 +274,11 @@ impl ManagedWorld {
         }
     }
 
+    pub(crate) fn set_signed_access(&mut self, container_id: &str, level: &str) {
+        let target = self.world.actor().target.clone();
+        self.set_signed_access_for(container_id, &target, level);
+    }
+
     pub(crate) fn level(&self, id: &str) -> String {
         let mut storage = HostStoragePort::new(self.world.host());
         get_container(&mut storage, id)
@@ -284,6 +295,20 @@ impl ManagedWorld {
             install_managed_credentials(host, state, &actor, &owner);
         });
     }
+
+    pub(crate) fn downgrade_root_to_read(&mut self) {
+        use crate::tests_refused_move_world::{NOTHING, listed};
+        self.set_signed_access(ROOT_ID, "read");
+        let mut root_read = listed(ROOT_ID, ROOT_ID, "read");
+        root_read["parentId"] = Value::Null;
+        self.world.server.listed = vec![root_read];
+        let _ = self.world.call("syncRequestCrawl", &json!({}));
+        assert_eq!(
+            self.world.run(),
+            NOTHING,
+            "downgrading access sends nothing"
+        );
+    }
 }
 
 fn set_local_level(host: &crate::test_host::NativeCallbackHost, id: &str, level: &str) {
@@ -298,16 +323,7 @@ fn a_warm_root_membership_sweep_restoring_access_wakes_a_refused_move() {
     use crate::tests_refused_move_world::{NOTHING, listed, root_ids_item};
 
     let mut managed = ManagedWorld::with_refused_move("admin", None);
-    managed.set_signed_access(ROOT_ID, "read");
-    let mut root_read = listed(ROOT_ID, ROOT_ID, "read");
-    root_read["parentId"] = Value::Null;
-    managed.world.server.listed = vec![root_read];
-    let _ = managed.world.call("syncRequestCrawl", &json!({}));
-    assert_eq!(
-        managed.world.run(),
-        NOTHING,
-        "downgrading access sends nothing"
-    );
+    managed.downgrade_root_to_read();
     assert_eq!(
         (managed.level(FOLDER).as_str(), managed.level(DEST).as_str()),
         ("read", "read")
@@ -375,4 +391,77 @@ fn restart_recovery_re_enqueues_unsettled_listed_access_metadata_read() {
         None
     );
     assert_eq!(managed.level(FOLDER), "write");
+}
+
+#[test]
+fn restoring_access_via_container_mutation_accept_wakes_refused_move() {
+    use crate::tests_refused_move_world::OTHER;
+
+    let mut managed = ManagedWorld::with_refused_move("admin", None);
+    managed.downgrade_root_to_read();
+    assert_eq!(managed.level(FOLDER), "read");
+    managed.world.assert_parked(FOLDER);
+
+    // Restore ROOT_ID on server without any listing or root sweep, then run an
+    // interactive container mutation (`remoteContainerMutation` revoke) on OTHER.
+    // Its `accept_container_projection` call verifies ROOT_ID is "admin", wakes
+    // FOLDER's parked refused move, and `finish_tape_workflow` schedules replay.
+    let guest = LiveActor::new(29, ORG_ID, "guest-user", "dev-guest");
+    managed.set_signed_access_for(OTHER, &guest.target, "read");
+    managed.set_signed_access(ROOT_ID, "admin");
+    let other_proj = managed.full_projs.get(OTHER).unwrap();
+    let other_leaf_state = other_proj["path"].as_array().unwrap().last().unwrap()["state"].clone();
+    managed
+        .world
+        .server
+        .share_prev_states
+        .insert(OTHER.to_owned(), other_leaf_state);
+    let actor_creds = managed.world.actor().credentials_json(RUNTIME_SEED);
+    let start = managed.world.call(
+        "remoteContainerMutation",
+        &json!({
+            "operation": "revoke",
+            "author": actor_creds["author"],
+            "containerId": OTHER,
+            "subjectId": guest.author.signer_user_id,
+        }),
+    );
+    let before_reqs = managed.world.server.requests.len();
+    let mut saw_containers_invalidation = false;
+    let mut saw_revoke_ok = false;
+    let mut step = start;
+    while let Some((id, _, url, body)) = crate::tests_live_sync_fixtures::find_http_effect(&step) {
+        let (status, answer) = managed.world.server.answer(&url, &body);
+        step = managed.world.with_host_and_state(|host, state| {
+            crate::tests_live_sync_fixtures::deliver_http_json(host, state, id, status, &answer)
+        });
+        if step["lastWorkflowResult"]["ok"] == json!(true) {
+            saw_revoke_ok = true;
+        }
+        if step["effects"].as_array().into_iter().flatten().any(|e| {
+            e["sliceKeys"]
+                .as_array()
+                .is_some_and(|ks| ks.iter().any(|k| k == "containers"))
+        }) {
+            saw_containers_invalidation = true;
+        }
+    }
+    let mut sent_moves: Vec<String> = managed.world.server.requests[before_reqs..]
+        .iter()
+        .filter(|path| path.ends_with("/move"))
+        .cloned()
+        .collect();
+    sent_moves.extend(managed.world.run());
+    assert!(saw_revoke_ok, "revoke workflow did not succeed: {step}");
+    assert!(
+        saw_containers_invalidation,
+        "accept_container_projection access change must invalidate containers slice"
+    );
+    assert_eq!(managed.level(FOLDER), "admin");
+    assert_eq!(
+        sent_moves,
+        [sent(FOLDER)],
+        "refused move woken through accept_container_projection must replay without a listing"
+    );
+    managed.world.assert_parked(FOLDER);
 }

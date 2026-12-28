@@ -146,6 +146,8 @@ where
     ) -> Result<Vec<String>, SyncError> {
         let targets = self.admitted_targets();
         let keys_before = self.effects.new_keks.len();
+        let sink =
+            std::cell::RefCell::new(crate::sync::executor::SignedAccessSideEffects::default());
         // It reads the folder again if a folder above it has just changed.
         let rekeyed = rekey_container(
             self.storage,
@@ -155,9 +157,10 @@ where
             self.held,
             projection,
             None,
-            &groups.context(self.trust, &targets, self.run),
+            &groups.context(self.trust, &targets, self.run, &sink),
             &mut self.effects.new_keks,
         );
+        self.effects.signed_access.merge(sink.into_inner());
         // Folders above it may have been outdated and have new keys as well, even if this one
         // was refused then.
         let above = match &rekeyed {
@@ -192,14 +195,17 @@ where
         groups: &CurrentGroups,
     ) -> Result<(), SyncError> {
         let targets = self.admitted_targets();
+        let sink =
+            std::cell::RefCell::new(crate::sync::executor::SignedAccessSideEffects::default());
         let recited = recite_held_pinned_descendants(
             self.storage,
             self.client.as_sync_client_mut(),
             self.rng,
             self.run.organization_id,
             &self.look.to_recite,
-            &groups.context(self.trust, &targets, self.run),
+            &groups.context(self.trust, &targets, self.run, &sink),
         );
+        self.effects.signed_access.merge(sink.into_inner());
         match recited {
             Ok(recited) => self.effects.evicted_container_ids.extend(recited),
             Err(err) if err.is_temporary() => return Err(err),
