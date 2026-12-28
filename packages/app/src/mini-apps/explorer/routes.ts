@@ -48,6 +48,15 @@ export interface ExplorerRouteNavigationOptions {
   replace?: boolean | undefined;
 }
 
+/** Opens the blob list, or in its place the blob an id or storage key names. */
+export type OpenExplorerBlobRoute = (
+  input?: {
+    blobId?: string | null | undefined;
+    storageKey?: string | null | undefined;
+  },
+  options?: ExplorerRouteNavigationOptions,
+) => void;
+
 export type ExplorerRouteSetter = (
   nextRoute: ExplorerRoute,
   selectedId?: string | null | undefined,

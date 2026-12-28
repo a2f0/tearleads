@@ -15,7 +15,7 @@ import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
-import type { ExplorerRoute } from "../routes";
+import type { ExplorerRoute, OpenExplorerBlobRoute } from "../routes";
 import { ExplorerBlobBrowserPanel } from "./blob/ExplorerBlobBrowserPanel";
 import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
 import { ExplorerSyncLanesPanel } from "./sync/ExplorerSyncLanesPanel";
@@ -58,10 +58,7 @@ interface ExplorerSectionsPanelProps {
   nodes: ReadonlyArray<ContainerNode>;
   online: boolean;
   organizationNamesById: ReadonlyMap<string, string>;
-  openBlobBrowserRoute: (input?: {
-    blobId?: string | null | undefined;
-    storageKey?: string | null | undefined;
-  }) => void;
+  openBlobBrowserRoute: OpenExplorerBlobRoute;
   openContainerInfoRoute: (containerId: string) => void;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
   openIncomingRoute: () => void;
@@ -91,6 +88,7 @@ function ExplorerSectionsActivePanel(params: ExplorerSectionsPanelProps) {
         online={params.online}
         onCancelBlobPick={params.onCancelBlobPick}
         onPickBlob={params.onPickBlob}
+        openBlobBrowserRoute={params.openBlobBrowserRoute}
         openDocumentInfoRoute={params.openDocumentInfoRoute}
         organizationNamesById={params.organizationNamesById}
         pickTarget={params.blobPickTarget}

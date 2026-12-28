@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { expectLinkedBesideSidebar } from "./routedSidebar";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
-import { openSignedInWindowedDesktop } from "./windowedDesktop";
+import { appWindow, openSignedInWindowedDesktop } from "./windowedDesktop";
 
 /*
  * What Identity Manager and Backup / Restore have open is on their routes: a
@@ -71,10 +71,7 @@ test("in a window, Back leads from a session to the list", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openSignedInWindowedDesktop(page);
   await page.goto("/app/identity-manager/active-sessions");
-  const identityManager = page
-    .locator(".pane:not(.pane-hidden)")
-    .first()
-    .getByRole("region", { exact: true, name: "Identity Manager" });
+  const identityManager = appWindow(page, "Identity Manager");
 
   await sessionRow(page, identityManager).click({ timeout: 60_000 });
   await expect(openSession(identityManager)).toBeVisible();

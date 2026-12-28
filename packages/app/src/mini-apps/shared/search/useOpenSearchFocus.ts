@@ -124,7 +124,8 @@ export function useViewSearchFocus(
 ): void {
   useLayoutEffect(() => {
     const input = inputRef.current;
-    if (!requested || !input) {
+    // A box in use keeps its caret.
+    if (!requested || !input || input.ownerDocument.activeElement === input) {
       return undefined;
     }
     const host = input.closest<HTMLElement>(PANE_HOST_SELECTOR);
