@@ -5,15 +5,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::auth::derive_system_container_id;
+use tearleads_engine::crdt::document_shape::{list_document_rows, read_document_text};
 use tearleads_engine::seed::deterministic::{
     derive_organization_trash_system_slot, derive_stable_document_id, seed_folder_id, seed_local_id,
 };
+use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
@@ -60,14 +63,19 @@ fn additions_seed_assets() -> Value {
     let seed_json = json!({
         "schemaVersion": 10,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-        "contacts": [{ "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } }],
+        "contacts": [{
+            "id": "rosa",
+            "fields": { "firstName": "Rosa", "lastName": "Diaz" },
+            "rows": [{ "recordType": "email", "label": "Home", "value": "rosa@example.test" }]
+        }],
+        "notes": [{ "text": "Standalone note\nKeep synced." }],
         "groups": [{ "name": "Editors", "members": ["rosa"] }],
         "folders": [{
             "name": "Shared",
             "grants": [{ "group": "Editors", "access": "write" }],
             "notes": [{
                 "text": "Plan\n- Pack bag",
-                "additions": [{ "author": "rosa", "text": "\n- Bring charger" }]
+                "additions": [{ "author": "rosa", "text": "- Bring charger" }]
             }],
             "files": [{
                 "kind": "todo_list",
@@ -313,4 +321,141 @@ fn apply_member_additions_queues_initial_and_addition_deltas_and_drains_both_on_
         }),
     );
     assert_eq!(verified["verified"], true);
+}
+
+fn setup_second_device_for_same_actor(
+    actor: &LiveActor,
+    advance_ms: u64,
+    rng_start: u64,
+) -> (NativeCallbackHost, WasmEngineState) {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    host.advance_ms(advance_ms);
+    host.start_rng_at(rng_start);
+    let mut state = crate::tests_live_sync::start_authed_engine(&host, actor, true);
+    install_blob_key(&host, &mut state, true);
+    upsert_root(&host, &mut state);
+    (host, state)
+}
+
+fn assert_device_docs_converged_without_duplication(
+    host_a: &NativeCallbackHost,
+    host_b: &NativeCallbackHost,
+    signing_sk: &[u8],
+    dataset_sha: &str,
+) {
+    for (doc_key, expected_text, expected_rows) in [
+        ("note/0", Some("Standalone note\nKeep synced."), 0_usize),
+        (
+            "folder/0/note/0",
+            Some("Plan\n- Pack bag\n- Bring charger"),
+            0,
+        ),
+        ("folder/0/file/0", None, 2),
+        ("contact/0", None, 1),
+    ] {
+        let local_id = seed_local_id(signing_sk, ROOT_ID, dataset_sha, doc_key).unwrap();
+        let doc_a = reconstruct_document_from_storage(
+            &mut HostStoragePort::new(host_a),
+            "documents",
+            &local_id,
+            1,
+        )
+        .unwrap()
+        .doc;
+        let doc_b = reconstruct_document_from_storage(
+            &mut HostStoragePort::new(host_b),
+            "documents",
+            &local_id,
+            2,
+        )
+        .unwrap()
+        .doc;
+        if let Some(text) = expected_text {
+            assert_eq!(read_document_text(&doc_a), text, "dev_a {doc_key}");
+            assert_eq!(read_document_text(&doc_b), text, "dev_b {doc_key}");
+        }
+        let rows_a = list_document_rows(&doc_a);
+        let rows_b = list_document_rows(&doc_b);
+        assert_eq!(rows_a.len(), expected_rows, "dev_a rows {doc_key}");
+        assert_eq!(rows_b.len(), expected_rows, "dev_b rows {doc_key}");
+        let ids_a: std::collections::BTreeSet<_> = rows_a.iter().map(|r| r.id.as_str()).collect();
+        let ids_b: std::collections::BTreeSet<_> = rows_b.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            ids_a.len(),
+            expected_rows,
+            "duplicate row ids dev_a {doc_key}"
+        );
+        assert_eq!(ids_a, ids_b, "row id mismatch {doc_key}");
+    }
+    for (label, host) in [("dev_a", host_a), ("dev_b", host_b)] {
+        let voids = HostStoragePort::new(host)
+            .exec(&SqlQuery {
+                sql: r#"SELECT 1 FROM "document_void_updates""#.to_owned(),
+                bindings: vec![],
+            })
+            .unwrap();
+        assert!(voids.rows.is_empty(), "{label} recorded void updates");
+    }
+}
+
+#[test]
+fn two_devices_seeding_same_workspace_with_different_clocks_converge_via_409_without_duplication() {
+    let (host_a, mut state_a, actor) = setup_authed_engine(true);
+    install_blob_key(&host_a, &mut state_a, true);
+    upsert_root(&host_a, &mut state_a);
+
+    // Device B runs one day later with an independent RNG sequence.
+    let (host_b, mut state_b) = setup_second_device_for_same_actor(&actor, 86_400_000, 99);
+    let mut server = setup_seed_server_with_children(&host_a, &mut state_a, &actor, &[]);
+
+    let signing_sk = &actor.author.signer_secret_key;
+    let assets = additions_seed_assets();
+    let seed_params = |ref_date: &str| {
+        json!({
+            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
+            "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
+            "referenceDate": ref_date, "applyMemberAdditions": true, "assets": assets,
+        })
+    };
+    let seeded_a = call_ok(
+        &host_a,
+        &mut state_a,
+        "seedLocalContinuity",
+        &seed_params("2026-04-01"),
+    );
+    let _ = call_ok(
+        &host_b,
+        &mut state_b,
+        "seedLocalContinuity",
+        &seed_params("2026-04-02"),
+    );
+
+    // Device A syncs first (201 Created), then Device B syncs (409 -> adopt -> seedTag dedupe).
+    pump_until_idle(&host_a, &mut state_a, &mut server);
+    pump_until_idle(&host_b, &mut state_b, &mut server);
+    assert!(
+        server.doc_create_conflicts.len() >= 4,
+        "expected 409 conflicts on Device B for all 4 docs, got {:?}",
+        server.doc_create_conflicts
+    );
+    assert_eq!(server.purge_probes.len(), 0);
+    assert!(call_ok(&host_a, &mut state_a, "syncStatus", &json!({}))["primaryAttention"].is_null());
+    let st_b = call_ok(&host_b, &mut state_b, "syncStatus", &json!({}));
+    assert!(st_b["primaryAttention"].is_null(), "host_b status={st_b}");
+
+    let dataset_sha = seeded_a["datasetSha256"].as_str().unwrap();
+    assert_device_docs_converged_without_duplication(&host_a, &host_b, signing_sk, dataset_sha);
+    let verify_params = json!({
+        "rootId": ROOT_ID, "writerUserId": USER_ID,
+        "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
+        "expectMemberAdditions": true, "assets": assets,
+    });
+    assert_eq!(
+        call_ok(&host_a, &mut state_a, "seedVerifyLocal", &verify_params)["verified"],
+        true
+    );
+    assert_eq!(
+        call_ok(&host_b, &mut state_b, "seedVerifyLocal", &verify_params)["verified"],
+        true
+    );
 }

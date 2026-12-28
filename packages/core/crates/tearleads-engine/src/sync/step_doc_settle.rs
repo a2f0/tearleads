@@ -99,6 +99,11 @@ impl DocumentSyncStepMachine {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);
         }
+        if self.budget.seed_pull_check == super::step_doc_push::AdoptedSeedCheckState::Unchecked
+            && self.try_start_adopted_seed_check(deps, &queued)?
+        {
+            return Ok(None);
+        }
         if self.edits_wait(deps)? {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
             return Ok(None);

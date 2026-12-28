@@ -18,6 +18,7 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 
 use crate::blobs::MemoryBlobStore;
+use crate::crdt::document_shape::{read_raw_structured_fields, read_seed_tag};
 use crate::crdt::{decode_base64, import_update_slice};
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_container};
@@ -404,6 +405,12 @@ fn two_devices_with_different_clocks_and_peer_seeds_merge_without_reused_op_id()
         let q_b = list_queued_history_updates(&mut dev_b.db, "documents", &local_id).unwrap();
         assert_eq!(q_a.len(), expected_updates, "dev_a {doc_key}");
         assert_eq!(q_b.len(), expected_updates, "dev_b {doc_key}");
+        assert!(q_a[0].id.starts_with("seed-init:"));
+        assert!(q_b[0].id.starts_with("seed-init:"));
+        if expected_updates == 2 {
+            assert!(q_a[1].id.starts_with("seed-add:"));
+            assert!(q_b[1].id.starts_with("seed-add:"));
+        }
         for row_a in &q_a {
             assert!(
                 q_b.iter().all(|row_b| row_b.id != row_a.id),
@@ -417,6 +424,11 @@ fn two_devices_with_different_clocks_and_peer_seeds_merge_without_reused_op_id()
         let recon_b = reconstruct_document_from_storage(&mut dev_b.db, "documents", &local_id, 2)
             .unwrap()
             .doc;
+        // Founding `seedTag` stays identical across different clocks/reference dates
+        // so `DocumentSyncStepMachine` can dedupe unedited 409-adopted seeds.
+        let tag_a = read_seed_tag(&recon_a).expect("seedTag on dev_a");
+        assert_eq!(read_seed_tag(&recon_b).as_deref(), Some(tag_a.as_str()));
+
         let peers_a: Vec<u64> = recon_a.oplog_vv().keys().copied().collect();
         let peers_b: Vec<u64> = recon_b.oplog_vv().keys().copied().collect();
         assert!(
@@ -425,7 +437,7 @@ fn two_devices_with_different_clocks_and_peer_seeds_merge_without_reused_op_id()
         );
 
         // Cross-importing each device's queued updates into the other device's LoroDoc
-        // must succeed with zero `ReusedOperationId` errors.
+        // must succeed with zero `ReusedOperationId` errors; structured fields converge.
         for row in &q_a {
             import_update_slice(&recon_b, &decode_base64(&row.update_data).unwrap())
                 .unwrap_or_else(|e| panic!("import A->B failed for {doc_key}: {e}"));
@@ -434,5 +446,10 @@ fn two_devices_with_different_clocks_and_peer_seeds_merge_without_reused_op_id()
             import_update_slice(&recon_a, &decode_base64(&row.update_data).unwrap())
                 .unwrap_or_else(|e| panic!("import B->A failed for {doc_key}: {e}"));
         }
+        assert_eq!(
+            read_raw_structured_fields(&recon_a),
+            read_raw_structured_fields(&recon_b),
+            "structured fields must converge for {doc_key}"
+        );
     }
 }

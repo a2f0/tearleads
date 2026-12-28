@@ -41,7 +41,7 @@ pub(super) fn build_queued_initial_seed_update(
     let update_id = random_uuid_v4(&mut rng)?;
     let meta = get_import_blob_metadata(updates)?;
     Ok(Some(DocumentHistoryUpdate {
-        id: format!("local:{update_id}"),
+        id: format!("seed-init:{update_id}"),
         app_kind: "documents".to_owned(),
         local_id: local_id.to_owned(),
         update_data: encode_base64(updates),

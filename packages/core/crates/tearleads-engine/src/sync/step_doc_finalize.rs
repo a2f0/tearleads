@@ -36,6 +36,8 @@ use super::tail_settlement::compact_deferred_tail_cas;
 
 #[path = "step_doc_lost_ops.rs"]
 pub(super) mod lost_ops;
+#[path = "step_doc_seed_reconcile.rs"]
+mod seed_reconcile;
 
 impl DocumentSyncStepMachine {
     /// Audits each newly arrived live server projection against any persisted
@@ -448,6 +450,9 @@ impl DocumentSyncStepMachine {
                     }
                     PullFinishAction::ReplaceDamagedName(damage) => {
                         self.replace_damaged_name(deps, &mut sub, *damage)
+                    }
+                    PullFinishAction::ReconcileAdoptedSeed { expected_seed_tag } => {
+                        self.finish_adopted_seed_reconcile(deps, &sub, &expected_seed_tag)
                     }
                 }
             }

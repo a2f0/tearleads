@@ -37,6 +37,7 @@ pub(crate) struct StoredDoc {
     pub(crate) linked_containers: Vec<String>,
     pub(crate) content_key_bundle: Value,
     pub(crate) kek_targets: Value,
+    pub(crate) updates: Vec<Value>,
 }
 
 pub(crate) struct SeedSyncServer {
@@ -46,6 +47,7 @@ pub(crate) struct SeedSyncServer {
     pub(crate) accepted_sync_updates: Vec<(String, String)>,
     pub(crate) created_containers: Vec<String>,
     pub(crate) created_docs: Vec<String>,
+    pub(crate) doc_create_conflicts: Vec<String>,
     pub(crate) linked_docs: Vec<(String, String)>,
     pub(crate) bound_attachments: Vec<(String, String)>,
     pub(crate) events_order: Vec<String>,
@@ -62,6 +64,7 @@ impl SeedSyncServer {
             accepted_sync_updates: Vec::new(),
             created_containers: Vec::new(),
             created_docs: Vec::new(),
+            doc_create_conflicts: Vec::new(),
             linked_docs: Vec::new(),
             bound_attachments: Vec::new(),
             events_order: Vec::new(),
@@ -128,6 +131,7 @@ impl SeedSyncServer {
                 linked_containers,
                 content_key_bundle: proj["contentKeyBundle"].clone(),
                 kek_targets: proj["documentKekTargets"].clone(),
+                updates: Vec::new(),
             },
         );
     }
@@ -150,10 +154,10 @@ impl SeedSyncServer {
             return (200, vec![], self.query_container_projections(body));
         }
         if method == "POST" && path == "/containers/with-metadata-document" {
-            return (201, vec![], self.create_container_with_meta(body));
+            return self.create_container_with_meta(body);
         }
         if method == "POST" && path == "/documents" {
-            return (201, vec![], self.create_document(body));
+            return self.create_document(body);
         }
         if method == "POST" && path == "/documents/writer-projections/query" {
             return (200, vec![], self.query_doc_projections(body));
@@ -310,17 +314,14 @@ impl SeedSyncServer {
         (wire, key_epoch_hash, key_target_hash)
     }
 
-    fn create_container_with_meta(&mut self, req: &Value) -> Value {
-        let ctr_req = &req["container"];
-        let ctr_body = &ctr_req["body"];
-        let ctr_ev = &ctr_req["event"];
-        let cid = ctr_ev["objectId"].as_str().unwrap().to_owned();
-        let parent_id = ctr_body["parentContainerId"].as_str().unwrap().to_owned();
-        let sys_slot = req.get("systemSlot").and_then(Value::as_str);
-        let ev_hash = hex_lower(&keying_domain_hash(
-            KeyingHashDomain::AccessEvent,
-            &parse_canonical_json(&serde_json::to_string(ctr_ev).unwrap()).unwrap(),
-        ));
+    fn derive_created_container_bundle(
+        cid: &str,
+        parent_id: &str,
+        sys_slot: Option<&str>,
+        ctr_body: &Value,
+        ctr_ev: &Value,
+        ev_hash: &str,
+    ) -> (String, Value, String) {
         let mut body_for_state = ctr_body.clone();
         if let Some(slot) = sys_slot {
             body_for_state["systemSlot"] = json!(slot);
@@ -351,14 +352,44 @@ impl SeedSyncServer {
         });
         let served_bundle = to_served_access_manifest_bundle(&full_bundle).unwrap();
         let bundle_digest = compute_access_manifest_bundle_digest(&served_bundle).unwrap();
+        (derived.manifest_hash, served_bundle, bundle_digest)
+    }
+
+    fn create_container_with_meta(
+        &mut self,
+        req: &Value,
+    ) -> (u16, Vec<(&'static str, &'static str)>, Value) {
+        let ctr_req = &req["container"];
+        let ctr_body = &ctr_req["body"];
+        let ctr_ev = &ctr_req["event"];
+        let cid = ctr_ev["objectId"].as_str().unwrap().to_owned();
+        if self.containers.contains_key(&cid) {
+            return (
+                409,
+                vec![],
+                json!({
+                    "code": "container_manifest_already_exists",
+                    "error": "Container already exists",
+                }),
+            );
+        }
+        let parent_id = ctr_body["parentContainerId"].as_str().unwrap().to_owned();
+        let sys_slot = req.get("systemSlot").and_then(Value::as_str);
+        let ev_hash = hex_lower(&keying_domain_hash(
+            KeyingHashDomain::AccessEvent,
+            &parse_canonical_json(&serde_json::to_string(ctr_ev).unwrap()).unwrap(),
+        ));
+        let (manifest_hash, served_bundle, bundle_digest) = Self::derive_created_container_bundle(
+            &cid, &parent_id, sys_slot, ctr_body, ctr_ev, &ev_hash,
+        );
         let (ctr_kek_wire, key_epoch_hash, key_target_hash) =
-            Self::build_created_container_kek_wire(&cid, &derived.manifest_hash, ctr_req);
+            Self::build_created_container_kek_wire(&cid, &manifest_hash, ctr_req);
         let key_epoch = &ctr_req["keyEpoch"];
         let parent = self.containers.get(&parent_id).unwrap().clone();
         let mut bundles = parent.bundles;
-        bundles.insert(derived.manifest_hash.clone(), served_bundle);
+        bundles.insert(manifest_hash.clone(), served_bundle);
         let mut path_hashes: Vec<Value> = parent.proj_wire["path"].as_array().unwrap().clone();
-        path_hashes.push(json!(derived.manifest_hash));
+        path_hashes.push(json!(manifest_hash));
         let mut keks: Vec<Value> = parent.proj_wire["containerKeks"]
             .as_array()
             .unwrap()
@@ -389,16 +420,45 @@ impl SeedSyncServer {
             meta_req["initialSync"] = init_meta.clone();
         }
         let meta_ack = self.store_created_document(&meta_req);
-        let ctr_ack = json!({
+        let ctr_ack = Self::build_created_container_ack(
+            &bundle_digest,
+            &cid,
+            &parent_id,
+            sys_slot,
+            ctr_ev,
+            &manifest_hash,
+            &ev_hash,
+            key_epoch,
+            &key_epoch_hash,
+            &key_target_hash,
+        );
+        (
+            201,
+            vec![],
+            json!({ "container": ctr_ack, "metadataDocument": meta_ack }),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_created_container_ack(
+        bundle_digest: &str,
+        cid: &str,
+        parent_id: &str,
+        sys_slot: Option<&str>,
+        ctr_ev: &Value,
+        manifest_hash: &str,
+        ev_hash: &str,
+        key_epoch: &Value,
+        key_epoch_hash: &str,
+        key_target_hash: &str,
+    ) -> Value {
+        json!({
             "bundleDigest": bundle_digest,
             "containerId": cid,
             "organizationId": ctr_ev["organizationId"],
             "parentId": parent_id,
             "systemSlot": sys_slot,
-            "manifestHead": {
-                "epoch": 1,
-                "manifestHash": derived.manifest_hash,
-            },
+            "manifestHead": { "epoch": 1, "manifestHash": manifest_hash },
             "eventHash": ev_hash,
             "createdAt": "2026-04-07T00:00:01.000Z",
             "updatedAt": "2026-04-07T00:00:01.000Z",
@@ -410,7 +470,6 @@ impl SeedSyncServer {
                 "keyTargetHash": key_target_hash,
                 "keyringHash": Value::Null,
             },
-        });
-        json!({ "container": ctr_ack, "metadataDocument": meta_ack })
+        })
     }
 }

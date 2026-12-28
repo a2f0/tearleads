@@ -91,6 +91,24 @@ pub(crate) fn mock_attachment_bind_response(blob_id: &str, body: &Value) -> Valu
     })
 }
 
+fn outgoing_to_served_update(doc_id: &str, u: &Value) -> Value {
+    let wh = &u["writeHeader"];
+    json!({
+        "id": u["id"],
+        "documentId": doc_id,
+        "accessEpoch": 1,
+        "authorFingerprint": wh["writerKeyFingerprint"].as_str().unwrap_or(""),
+        "createdAt": wh["createdAt"].as_str().unwrap_or("2026-04-07T00:00:01.000Z"),
+        "dependencyVersionVector": u["dependencyVersionVector"],
+        "partialStartVersionVector": u["partialStartVersionVector"],
+        "partialEndVersionVector": u["partialEndVersionVector"],
+        "plaintextHash": u["plaintextHash"],
+        "encryptedData": u["encryptedData"],
+        "writeHeader": wh,
+        "authorizationTargets": u.get("authorizationTargets").cloned().unwrap_or(Value::Null),
+    })
+}
+
 impl SeedSyncServer {
     pub(super) fn store_created_document(&mut self, req: &Value) -> Value {
         let ack = build_doc_create_ack(req);
@@ -139,6 +157,12 @@ impl SeedSyncServer {
                 "containerKeyEpoch": ctr_ke["containerKeyEpoch"],
             }],
         });
+        let initial_updates: Vec<Value> = req["initialSync"]["outgoingUpdates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|u| outgoing_to_served_update(&doc_id, u))
+            .collect();
         self.docs.insert(
             doc_id.clone(),
             StoredDoc {
@@ -149,16 +173,31 @@ impl SeedSyncServer {
                 linked_containers: vec![cid],
                 content_key_bundle: ckb,
                 kek_targets,
+                updates: initial_updates,
             },
         );
         ack
     }
 
-    pub(super) fn create_document(&mut self, req: &Value) -> Value {
+    pub(super) fn create_document(
+        &mut self,
+        req: &Value,
+    ) -> (u16, Vec<(&'static str, &'static str)>, Value) {
         let doc_id = req["event"]["objectId"].as_str().unwrap().to_owned();
+        if self.docs.contains_key(&doc_id) {
+            self.doc_create_conflicts.push(doc_id);
+            return (
+                409,
+                vec![],
+                json!({
+                    "code": "document_manifest_already_exists",
+                    "error": "Document already exists",
+                }),
+            );
+        }
         self.created_docs.push(doc_id.clone());
         self.events_order.push(format!("create_doc:{doc_id}"));
-        self.store_created_document(req)
+        (201, vec![], self.store_created_document(req))
     }
 
     pub(super) fn build_doc_projection_wire(
@@ -217,17 +256,55 @@ impl SeedSyncServer {
 
     pub(super) fn handle_doc_sync(&mut self, doc_id: &str, body: &Value) -> Value {
         self.synced_docs.push(doc_id.to_owned());
-        let committed: Vec<String> = body["outgoingUpdates"]
+        let outgoing = body["outgoingUpdates"]
             .as_array()
-            .into_iter()
-            .flatten()
+            .cloned()
+            .unwrap_or_default();
+        let committed: Vec<String> = outgoing
+            .iter()
             .filter_map(|u| u["id"].as_str().map(str::to_owned))
             .collect();
         for uid in &committed {
             self.accepted_sync_updates
                 .push((doc_id.to_owned(), uid.clone()));
         }
-        mock_doc_sync_response(doc_id, "0/2", "tracked", &committed)
+        let cursor = body["processedThroughUpdateId"]
+            .as_str()
+            .or_else(|| body["pullCursor"].as_str());
+        let (pulled, total_count, last_id) = if let Some(doc) = self.docs.get_mut(doc_id) {
+            let start = match cursor {
+                Some(cid) => doc
+                    .updates
+                    .iter()
+                    .position(|u| u["id"].as_str() == Some(cid))
+                    .map_or(0, |idx| idx + 1),
+                None => 0,
+            };
+            let pulled: Vec<Value> = doc.updates.get(start..).unwrap_or(&[]).to_vec();
+            for u in &outgoing {
+                let uid = u["id"].as_str().unwrap_or("");
+                if !doc.updates.iter().any(|e| e["id"].as_str() == Some(uid)) {
+                    doc.updates.push(outgoing_to_served_update(doc_id, u));
+                }
+            }
+            let total_count = doc.updates.len();
+            let last_id = doc
+                .updates
+                .last()
+                .and_then(|u| u["id"].as_str())
+                .map(str::to_owned);
+            (pulled, total_count, last_id)
+        } else {
+            (Vec::new(), 0, None)
+        };
+        let mut resp = mock_doc_sync_response(doc_id, "0/2", "tracked", &committed);
+        resp["updates"] = Value::Array(pulled);
+        resp["pullPage"]["throughUpdateCount"] = json!(total_count);
+        resp["pullPage"]["throughUpdateId"] = match last_id {
+            Some(id) => Value::String(id),
+            None => Value::Null,
+        };
+        resp
     }
 
     pub(super) fn handle_doc_link(&mut self, doc_id: &str, req: &Value) -> Value {
