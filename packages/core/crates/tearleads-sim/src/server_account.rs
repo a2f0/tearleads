@@ -16,7 +16,7 @@ use tearleads_engine::sync::device_chain::USER_DEVICE_CHAIN_PAGE_LIMIT;
 use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
 
 use crate::server_http::{audit_org_access, json_response};
-use crate::server_org_policy_routes::commit_group_policy;
+use crate::server_org_policy_routes::{commit_group_policy, sync_org_directory_on_device_state};
 use crate::server_types::SimServer;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
@@ -409,21 +409,6 @@ fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) ->
     account.chain.key_envelopes = field("keyEnvelopes");
     account.chain.sealed_user_keyring = field("sealedUserKeyring");
 
-    // Synchronize the server's active signing keys and org read-model directory entries
-    // with the committed device state.
-    for rm in srv.org_read_models.values_mut() {
-        for user in &mut rm.directory_users {
-            if user.user_id == user_id {
-                user.user_device_state_hash.clone_from(&state_hash);
-                if let Some(ep) = new_key_epoch {
-                    user.user_key_epoch = ep;
-                }
-                if let Some(ref pk) = new_enc_pk {
-                    user.encryption_public_key.clone_from(pk);
-                }
-            }
-        }
-    }
     for pk in &added_keys {
         let _ = srv.register_signing_key(user_id, pk);
     }
@@ -439,6 +424,13 @@ fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) ->
         srv.revoke_signing_key(&fp);
         let _ = srv.expire_sessions_for_fingerprint(&fp);
     }
+    sync_org_directory_on_device_state(
+        srv,
+        user_id,
+        &state_hash,
+        new_key_epoch,
+        new_enc_pk.as_deref(),
+    );
     json_response(200, &json!({ "head": head }))
 }
 

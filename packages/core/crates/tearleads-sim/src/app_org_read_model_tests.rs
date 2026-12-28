@@ -1,13 +1,18 @@
 //! Always-on active-organization read-model sync & `readModelCursor` ack
 //! scenarios (#3424).
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::Value;
+use tearleads_client::ports::HttpMethod;
 
-use crate::app_scenario_fixture::{Fixture, PHONE, settled_reconnect, settled_restart};
+use crate::AppWorld;
+use crate::app_mutation_tests::{BOB_LAPTOP, send_json_request};
+use crate::app_scenario_fixture::{Fixture, LAPTOP, PHONE, settled_reconnect, settled_restart};
 use crate::error::SimError;
 use crate::request_log::RequestBudget;
+use crate::rng::SimClock;
+use crate::server_http::SimHttpPort;
 
 const ORG_READ_MODEL: &str = "GET /organizations/:organizationId/read-model";
 
@@ -185,5 +190,80 @@ fn paused_active_org_suppresses_declaration_and_sync_until_resumed() -> Result<(
         "unpaused active org must be declared on WebSocket"
     );
     app.expect_healthy(PHONE);
+    Ok(())
+}
+
+#[test]
+fn non_founder_device_removal_advances_org_cursor_and_hints_comembers() -> Result<(), SimError> {
+    const BOB_PHONE: &str = "bob-phone";
+    let mut world = AppWorld::new(0xA991_0347, &[LAPTOP])?;
+    let org_id = world.device(LAPTOP)?.user.organization_id.clone();
+    let bob_uid = world.add_member_user(&[BOB_LAPTOP, BOB_PHONE])?;
+    world.start_all()?;
+
+    let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
+    let mut http = SimHttpPort::new(
+        "probe".to_owned(),
+        std::sync::Arc::clone(&world.server),
+        SimClock::new_root(610),
+    );
+    let rm_path = format!("/organizations/{org_id}/read-model");
+    let (st0, snap0) = send_json_request(&mut http, HttpMethod::Get, &rm_path, &alice_tok, None);
+    assert_eq!(st0, 200);
+    let before_cursor = snap0["nextCursor"].as_str().unwrap().to_owned();
+    let bob_epoch = |body: &Value| {
+        body["lanes"]["directory"]["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["userId"] == bob_uid)
+            .and_then(|u| u["userKeyEpoch"].as_u64())
+    };
+    assert_eq!(bob_epoch(&snap0), Some(1));
+    let (st_delta, delta_before) = send_json_request(
+        &mut http,
+        HttpMethod::Get,
+        &format!("{rm_path}?cursor={before_cursor}"),
+        &alice_tok,
+        None,
+    );
+    assert_eq!(st_delta, 200);
+    assert_eq!(delta_before["mode"], "delta");
+
+    // Non-founder Bob removes BOB_PHONE -> must advance Alice's org cursor and emit hint.
+    let bob_phone_id = world.device(BOB_PHONE)?.enrollment()?.device_id;
+    world.device(BOB_LAPTOP)?.remove_device(&bob_phone_id)?;
+    let mut saw_key_epoch_hint = false;
+    for _ in 0..64 {
+        if let Some(ws) = world.server()?.ws_sessions.get(LAPTOP)
+            && ws.outbound_frames.iter().any(|f| {
+                f.contains("\"user_key_epoch_changed\"")
+                    && f.contains(&bob_uid)
+                    && f.contains("\"keyEpoch\":2")
+            })
+        {
+            saw_key_epoch_hint = true;
+            break;
+        }
+        if !world.deliver_one_step(BOB_LAPTOP)? {
+            break;
+        }
+    }
+    world.settle()?;
+    assert!(
+        saw_key_epoch_hint,
+        "Alice's connected session must receive user_key_epoch_changed for Bob's epoch 2"
+    );
+    let (st_after, snap_after) = send_json_request(
+        &mut http,
+        HttpMethod::Get,
+        &format!("{rm_path}?cursor={before_cursor}"),
+        &alice_tok,
+        None,
+    );
+    assert_eq!(st_after, 200);
+    assert_eq!(snap_after["mode"], "snapshot");
+    assert_ne!(snap_after["nextCursor"], before_cursor);
+    assert!(bob_epoch(&snap_after).unwrap_or(0) >= 2);
     Ok(())
 }

@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
+use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::sync::mutations::derive_container_manifest_from_state;
 
 use crate::server_access::sync_container_direct_grants;
@@ -99,8 +100,9 @@ fn validate_create_parent(
     parent_id: Option<&str>,
 ) -> Result<(), HttpResponse> {
     let Some(pid) = parent_id else {
-        let is_metadata_root = ctr_body.get("systemSlot").and_then(Value::as_str)
-            == Some("sys_v1_organization_metadata");
+        let expected_slot = derive_organization_metadata_container_system_slot(org_id).ok();
+        let is_metadata_root = expected_slot.is_some()
+            && ctr_body.get("systemSlot").and_then(Value::as_str) == expected_slot.as_deref();
         if !is_metadata_root {
             return Err(json_response(
                 400,
@@ -269,6 +271,9 @@ fn handle_create_container_with_metadata(
         &ctr_state,
         now_iso,
     );
+    if parent_id.is_none() {
+        srv.grant_container_admin(&cid, authed_user);
+    }
     let seed_updates = req_body
         .pointer("/initialMetadataSync/outgoingUpdates")
         .and_then(Value::as_array)

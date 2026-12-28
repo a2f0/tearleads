@@ -182,7 +182,7 @@ impl SimOrgReadModel {
     }
 
     /// Builds a signed successor `(groupPolicy, organizationPolicy)` request pair
-    /// adding `input.new_member_user_id` to `Members` without mutating `self`.
+    /// adding `input.new_member` to `Members` without mutating `self`.
     ///
     /// # Errors
     /// Returns [`SyncError`] if signing or policy construction fails.

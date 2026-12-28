@@ -223,8 +223,8 @@ fn route_api_request(
             return handle_document_dek_log(srv, device_id, &authed_user, path_no_query, query);
         }
     }
-    if path.starts_with("/blobs/") || path.ends_with("/attachments") {
-        return handle_blob_route(srv, device_id, req, path);
+    if path_no_query.starts_with("/blobs/") || path_no_query.ends_with("/attachments") {
+        return handle_blob_route(srv, device_id, &authed_user, req, path_no_query);
     }
     json_response(
         404,

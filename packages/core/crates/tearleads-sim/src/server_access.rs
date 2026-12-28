@@ -70,6 +70,11 @@ impl SimServer {
 
     /// Grants `user_id` write access to `container_id` for server-side access checks.
     pub fn grant_container_write(&mut self, container_id: &str, user_id: &str) {
+        self.grant_container_access(container_id, user_id, "write");
+    }
+
+    /// Grants `user_id` admin access to `container_id` for server-side access checks.
+    pub fn grant_container_admin(&mut self, container_id: &str, user_id: &str) {
         self.grant_container_access(container_id, user_id, "admin");
     }
 

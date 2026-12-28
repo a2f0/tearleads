@@ -297,7 +297,7 @@ fn server_mutation_routes_reject_forged_access_events_and_unauthorized_actors()
         403
     );
     assert_eq!(world.server()?.audit.access_event_rejections, 4);
-    crate::app_atomicity_tests::assert_parentless_and_wrong_org_rejected(
+    crate::app_authz_parity_tests::assert_parentless_and_wrong_org_rejected(
         &mut world,
         &mut http,
         &bob_author,
@@ -308,7 +308,7 @@ fn server_mutation_routes_reject_forged_access_events_and_unauthorized_actors()
     )
 }
 
-fn enrolled_mutation_author(
+pub(crate) fn enrolled_mutation_author(
     world: &mut AppWorld,
     device: &str,
     organization_id: &str,

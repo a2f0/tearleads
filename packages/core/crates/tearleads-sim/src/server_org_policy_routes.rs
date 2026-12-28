@@ -267,3 +267,52 @@ fn grant_token(head: &PrincipalHeadRef) -> String {
         head.principal_type, head.principal_id, head.version
     )
 }
+
+/// Synchronizes every organization read model's directory entry for `user_id`
+/// after `PUT /auth/device-state` commits. When the user's `keyEpoch`
+/// increases, advances each affected organization's read-model cursor and
+/// emits `user_key_epoch_changed` to co-members and direct-grant watchers
+/// (matching `memberKeyEpochChange.ts`).
+pub(crate) fn sync_org_directory_on_device_state(
+    srv: &mut SimServer,
+    user_id: &str,
+    state_hash: &str,
+    new_key_epoch: Option<u64>,
+    new_enc_pk: Option<&[u8]>,
+) {
+    let mut epoch_increased_to: Option<u32> = None;
+    let mut co_members = std::collections::BTreeSet::new();
+    for rm in srv.org_read_models.values_mut() {
+        let mut org_epoch_bumped = false;
+        for user in &mut rm.directory_users {
+            if user.user_id == user_id {
+                let prev_ep = user.user_key_epoch;
+                state_hash.clone_into(&mut user.user_device_state_hash);
+                if let Some(ep) = new_key_epoch {
+                    user.user_key_epoch = ep;
+                    if ep > prev_ep {
+                        org_epoch_bumped = true;
+                        epoch_increased_to = u32::try_from(ep).ok();
+                    }
+                }
+                if let Some(pk) = new_enc_pk {
+                    user.encryption_public_key = pk.to_vec();
+                }
+            }
+        }
+        if org_epoch_bumped {
+            let _ = rm.advance_cursor();
+            co_members.extend(rm.directory_users.iter().map(|u| u.user_id.clone()));
+        }
+    }
+    if let Some(ep) = epoch_increased_to {
+        let direct_cids: Vec<String> = srv
+            .container_access_levels
+            .iter()
+            .filter(|(_, g)| g.contains_key(user_id))
+            .map(|(cid, _)| cid.clone())
+            .collect();
+        let co_refs: Vec<&str> = co_members.iter().map(String::as_str).collect();
+        srv.hint_user_key_epoch_changed(user_id, ep, &co_refs, &direct_cids);
+    }
+}

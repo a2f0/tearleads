@@ -222,7 +222,7 @@ impl AppWorld {
                 .projections
                 .containers
                 .insert(folder.id.clone(), folder.signed.clone());
-            server.grant_container_write(&folder.id, &self.user.user_id);
+            server.grant_container_admin(&folder.id, &self.user.user_id);
         }
         self.publish_document(metadata, &folder, &now_iso)?;
         let id = folder.id.clone();

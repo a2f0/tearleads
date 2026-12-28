@@ -10,6 +10,8 @@ mod adversarial_tests;
 #[cfg(test)]
 mod app_atomicity_tests;
 #[cfg(test)]
+mod app_authz_parity_tests;
+#[cfg(test)]
 mod app_damaged_name_tests;
 #[cfg(test)]
 mod app_device_tests;

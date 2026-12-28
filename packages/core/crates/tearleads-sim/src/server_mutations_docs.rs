@@ -194,6 +194,15 @@ pub(crate) fn validate_sync_content_key_epoch(
         })
         .and_then(Value::as_str);
     if let Some(bundle) = req_bundle {
+        if !has_outgoing {
+            return Err(json_response(
+                400,
+                &json!({
+                    "code": "invalid_request",
+                    "error": "Content key bundles require outgoing document writes",
+                }),
+            ));
+        }
         let Some(bundle_epoch) = bundle
             .get("contentKeyEpoch")
             .and_then(Value::as_u64)
@@ -204,6 +213,15 @@ pub(crate) fn validate_sync_content_key_epoch(
                 &json!({ "code": "invalid_request", "error": "invalid contentKeyBundle epoch" }),
             ));
         };
+        if bundle_epoch != request_content_key_epoch {
+            return Err(json_response(
+                400,
+                &json!({
+                    "code": "invalid_request",
+                    "error": "Content key bundle does not match sync request",
+                }),
+            ));
+        }
         if bundle_epoch != u64::from(doc.content_key_epoch).saturating_add(1) {
             return Err(stale("concurrent contentKeyBundle epoch conflict"));
         }

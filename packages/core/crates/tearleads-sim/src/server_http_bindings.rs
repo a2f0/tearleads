@@ -6,13 +6,27 @@ use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_cano
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::hex_lower;
 
+use crate::server_access::{authorize_doc_sync_access, user_can_read_document};
 use crate::server_http::{SIM_R2_ORIGIN, audit_org_access, json_response};
 use crate::server_http_blobs::maybe_tamper_blob_bytes;
 use crate::server_types::{SimAttachmentBinding, SimServer};
 
+fn audit_and_authorize_doc_write(
+    srv: &mut SimServer,
+    device_id: &str,
+    authed_user: &str,
+    doc_id: &str,
+) -> Result<(), HttpResponse> {
+    if let Some(org) = srv.documents.get(doc_id).map(|d| d.organization_id.clone()) {
+        audit_org_access(srv, device_id, &org);
+    }
+    authorize_doc_sync_access(srv, doc_id, authed_user, true)
+}
+
 pub(crate) fn handle_bind(
     srv: &mut SimServer,
     device_id: &str,
+    authed_user: &str,
     req: &HttpRequest,
     path: &str,
 ) -> HttpResponse {
@@ -26,8 +40,8 @@ pub(crate) fn handle_bind(
         .and_then(|b| b.get("documentId"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    if let Some(org) = srv.documents.get(doc_id).map(|d| d.organization_id.clone()) {
-        audit_org_access(srv, device_id, &org);
+    if let Err(resp) = audit_and_authorize_doc_write(srv, device_id, authed_user, doc_id) {
+        return resp;
     }
     if let Some(c) = srv.faults.inject_attachment_stale.get_mut(device_id)
         && *c > 0
@@ -224,6 +238,7 @@ fn extract_target_entries(ckb: &Value) -> Vec<Value> {
 pub(crate) fn handle_detach(
     srv: &mut SimServer,
     device_id: &str,
+    authed_user: &str,
     req: &HttpRequest,
     path: &str,
 ) -> HttpResponse {
@@ -241,8 +256,8 @@ pub(crate) fn handle_detach(
         .and_then(|b| b.get("slotId"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    if let Some(org) = srv.documents.get(doc_id).map(|d| d.organization_id.clone()) {
-        audit_org_access(srv, device_id, &org);
+    if let Err(resp) = audit_and_authorize_doc_write(srv, device_id, authed_user, doc_id) {
+        return resp;
     }
     if let Some(slots) = srv.bindings_by_doc.get_mut(doc_id)
         && slots
@@ -265,7 +280,16 @@ pub(crate) fn handle_detach(
     )
 }
 
-pub(crate) fn handle_list_attachments(srv: &SimServer, doc_id: &str) -> HttpResponse {
+pub(crate) fn handle_list_attachments(
+    srv: &SimServer,
+    authed_user: &str,
+    doc_id: &str,
+) -> HttpResponse {
+    if let Some(doc) = srv.documents.get(doc_id)
+        && !user_can_read_document(srv, doc, authed_user)
+    {
+        return json_response(403, &json!({ "code": "forbidden", "error": "Forbidden" }));
+    }
     let mut entries: Vec<Value> = srv
         .bindings_by_doc
         .get(doc_id)
@@ -292,7 +316,40 @@ fn binding_summary_json(b: &SimAttachmentBinding) -> Value {
     })
 }
 
-pub(crate) fn handle_blob_download_desc(srv: &SimServer, blob_id: &str) -> HttpResponse {
+fn authorize_blob_read(
+    srv: &SimServer,
+    authed_user: &str,
+    blob_id: &str,
+) -> Result<(), HttpResponse> {
+    let bound_doc_ids: Vec<&str> = srv
+        .bindings_by_doc
+        .iter()
+        .filter(|(_, slots)| slots.values().any(|b| b.blob_id == blob_id))
+        .map(|(did, _)| did.as_str())
+        .collect();
+    if !bound_doc_ids.is_empty()
+        && !bound_doc_ids.iter().any(|did| {
+            srv.documents
+                .get(*did)
+                .is_some_and(|doc| user_can_read_document(srv, doc, authed_user))
+        })
+    {
+        return Err(json_response(
+            403,
+            &json!({ "code": "forbidden", "error": "Forbidden" }),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn handle_blob_download_desc(
+    srv: &SimServer,
+    authed_user: &str,
+    blob_id: &str,
+) -> HttpResponse {
+    if let Err(resp) = authorize_blob_read(srv, authed_user, blob_id) {
+        return resp;
+    }
     let Some(bytes) = srv.blobs.get(blob_id) else {
         return json_response(404, &json!({ "error": "blob not found" }));
     };
@@ -312,7 +369,14 @@ pub(crate) fn handle_blob_download_desc(srv: &SimServer, blob_id: &str) -> HttpR
     )
 }
 
-pub(crate) fn handle_blob_bytes(srv: &mut SimServer, blob_id: &str) -> HttpResponse {
+pub(crate) fn handle_blob_bytes(
+    srv: &mut SimServer,
+    authed_user: &str,
+    blob_id: &str,
+) -> HttpResponse {
+    if let Err(resp) = authorize_blob_read(srv, authed_user, blob_id) {
+        return resp;
+    }
     let Some(mut bytes) = srv.blobs.get(blob_id).cloned() else {
         return json_response(404, &json!({ "error": "blob not found" }));
     };
