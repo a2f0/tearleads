@@ -25,12 +25,14 @@ interface MetricsFixture {
   readonly reviewsEnvLog: string;
 }
 
+let fixtureMatrix: string | null = null;
 let fixture: MetricsFixture | null = null;
 
 beforeAll(async () => {
   const matrix = await realpath(
     await mkdtemp(resolve(tmpdir(), "tearleads-metrics-deploy-")),
   );
+  fixtureMatrix = matrix;
   const root = resolve(matrix, "checkouts/tearleads");
 
   await seedExternalFeed(
@@ -102,11 +104,12 @@ beforeAll(async () => {
     log: resolve(root, "calls.log"),
     reviewsEnvLog: resolve(root, "reviews-env.log"),
   };
-});
+}, SCRIPT_TEST_TIMEOUT_MS);
 
 afterAll(async () => {
-  if (fixture) {
-    await rm(fixture.matrix, { recursive: true, force: true });
+  if (fixtureMatrix) {
+    await rm(fixtureMatrix, { recursive: true, force: true });
+    fixtureMatrix = null;
     fixture = null;
   }
 });
