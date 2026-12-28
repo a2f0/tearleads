@@ -125,9 +125,11 @@ test("a paired install without root keys finishes its own removal after a restar
   const alice = await world.register("alice");
   const laptop = await world.restartDevice(alice);
   const tablet = await pairNewDevice(world, alice, laptop, "alice-tablet");
-  const groupIds = await removePhoneWithoutRotation(world, alice, tablet);
-  // Nobody else can finish it.
+  // Nobody else can finish it: online, the laptop would hear of the new key
+  // and rotate before the tablet restarts.
+  await laptop.idle();
   laptop.setOnline(false);
+  const groupIds = await removePhoneWithoutRotation(world, alice, tablet);
   const restarted = await world.restartDevice(alice, tablet);
   expect(restarted.sdk.identity.signingKeyPair).toBeNull();
   await untilRotated(restarted, alice, groupIds);
@@ -149,6 +151,9 @@ test("a paired install finishes another one's removal when it signs in again", a
   const alice = await world.register("alice");
   const laptop = await world.restartDevice(alice);
   const tablet = await pairNewDevice(world, alice, laptop, "alice-tablet");
+  // Online, the tablet would hear of the new key and rotate before it restarts.
+  await tablet.idle();
+  tablet.setOnline(false);
   // The laptop stays closed from here on.
   const groupIds = await removePhoneWithoutRotation(world, alice, laptop);
   for (const groupId of groupIds)
