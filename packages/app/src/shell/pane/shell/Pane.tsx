@@ -37,6 +37,7 @@ import { AppSystemTray } from "../../../tray-apps/AppSystemTray";
 import { GroupKeyRefusalPaneBanner } from "../../layout/GroupKeyRefusalPaneBanner";
 import { AppRoutedPane } from "../../layout/routed/AppRoutedPane";
 import { SecurityIncidentPaneBanner } from "../../layout/SecurityIncidentPaneBanner";
+import { StorageFullPaneBanner } from "../../layout/StorageFullPaneBanner";
 import { TestSystemBanner } from "../../layout/TestSystemBanner";
 import { PaneFooter } from "../footer/PaneFooter";
 import "./Pane.css";
@@ -98,6 +99,7 @@ function PaneInner({
       </div>
       <GroupKeyRefusalPaneBanner />
       <SecurityIncidentPaneBanner />
+      <StorageFullPaneBanner />
       <TestSystemBanner />
       <PaneFooter
         onOpenStartMenuSettings={() =>

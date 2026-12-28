@@ -458,3 +458,31 @@ test.each([undefined, "password"])(
   },
   BACKUP_CRYPTO_TEST_TIMEOUT_MS,
 );
+
+test("surfaces actionable recovery guidance when backup export fails with storage full", async () => {
+  const hostConfig = createIdentityManagerHostConfig().withOverrides({
+    createFileSaver: () => ({
+      async saveFile() {
+        throw new DOMException("Origin quota exceeded", "QuotaExceededError");
+      },
+    }),
+  });
+  const view = render(
+    <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
+      <BackupRestoreApp />
+    </AppRuntimeProvider>,
+  );
+  fireEvent.click(
+    await view.findByRole("button", { name: "Generate Key Pair" }),
+  );
+  await view.findByRole("button", { name: "Export Backup" });
+  fireEvent.click(view.getByRole("checkbox"));
+  fireEvent.click(view.getByRole("button", { name: "Export Backup" }));
+  await waitFor(() => {
+    expect(
+      view.getByText(
+        "Export failed: device storage is full. Free disk space or remove large files, then try again.",
+      ),
+    ).toBeTruthy();
+  });
+});

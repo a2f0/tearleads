@@ -1,3 +1,4 @@
+import { isStorageFullError } from "@tearleads/client-sdk";
 import {
   createContext,
   type PropsWithChildren,
@@ -29,11 +30,48 @@ interface LogActions extends LogContextValue {
   clear: () => void;
 }
 
+export interface StorageFullAlertValue {
+  readonly dismiss: () => void;
+  readonly visible: boolean;
+}
+
+const INACTIVE_STORAGE_FULL_ALERT: StorageFullAlertValue = {
+  dismiss: () => undefined,
+  visible: false,
+};
+
 const LogEntriesContext = createContext<ReadonlyArray<LogEntry> | null>(null);
 const LogActionsContext = createContext<LogActions | null>(null);
+const StorageFullAlertContext = createContext<StorageFullAlertValue | null>(
+  null,
+);
 
 function formatLogCause(cause: unknown): string {
   return String(cause);
+}
+
+function captureErrorDiagnostic(
+  diagnostics: AppDiagnostics | undefined,
+  message: string | Error,
+  cause: unknown,
+): void {
+  if (!diagnostics) return;
+  try {
+    // String logs can contain decrypted content. Only actual Error objects
+    // reach the adapter, which discards messages and keeps code locations.
+    diagnostics.addBreadcrumb({ area: "app", action: "error" });
+    const error =
+      cause instanceof Error
+        ? cause
+        : message instanceof Error
+          ? message
+          : null;
+    if (error) {
+      diagnostics.captureError(error, { area: "app", source: "log" });
+    }
+  } catch {
+    // Keep local logging usable when remote diagnostics fail.
+  }
 }
 
 export function LogProvider({
@@ -43,6 +81,7 @@ export function LogProvider({
   diagnostics?: AppDiagnostics | undefined;
 }>) {
   const [entries, setEntries] = useState<LogEntry[]>([]);
+  const [storageFullVisible, setStorageFullVisible] = useState(false);
 
   const appendEntry = useCallback((level: LogLevel, message: string) => {
     const entry: LogEntry = {
@@ -71,23 +110,24 @@ export function LogProvider({
       const formattedMessage = String(message);
       const detail = cause === undefined ? "" : `: ${formatLogCause(cause)}`;
       appendEntry("error", `${formattedMessage}${detail}`);
-      try {
-        // String logs can contain decrypted content. Only actual Error objects
-        // reach the adapter, which discards messages and keeps code locations.
-        diagnostics?.addBreadcrumb({ area: "app", action: "error" });
-        const error =
-          cause instanceof Error
-            ? cause
-            : message instanceof Error
-              ? message
-              : null;
-        if (error)
-          diagnostics?.captureError(error, { area: "app", source: "log" });
-      } catch {
-        // Keep local logging usable when remote diagnostics fail.
+      if (isStorageFullError(cause) || isStorageFullError(message)) {
+        setStorageFullVisible(true);
       }
+      captureErrorDiagnostic(diagnostics, message, cause);
     },
     [appendEntry, diagnostics],
+  );
+
+  const dismissStorageFull = useCallback(() => {
+    setStorageFullVisible(false);
+  }, []);
+
+  const storageFullAlert = useMemo<StorageFullAlertValue>(
+    () => ({
+      dismiss: dismissStorageFull,
+      visible: storageFullVisible,
+    }),
+    [dismissStorageFull, storageFullVisible],
   );
 
   // Empties the local log only; remote diagnostics keep what they already got.
@@ -100,11 +140,17 @@ export function LogProvider({
 
   return (
     <LogActionsContext.Provider value={actions}>
-      <LogEntriesContext.Provider value={entries}>
-        {children}
-      </LogEntriesContext.Provider>
+      <StorageFullAlertContext.Provider value={storageFullAlert}>
+        <LogEntriesContext.Provider value={entries}>
+          {children}
+        </LogEntriesContext.Provider>
+      </StorageFullAlertContext.Provider>
     </LogActionsContext.Provider>
   );
+}
+
+export function useStorageFullAlert(): StorageFullAlertValue {
+  return useContext(StorageFullAlertContext) ?? INACTIVE_STORAGE_FULL_ALERT;
 }
 
 export function useLog(): LogContextValue {

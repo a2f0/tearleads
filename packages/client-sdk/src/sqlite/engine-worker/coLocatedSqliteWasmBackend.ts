@@ -5,6 +5,10 @@ import {
   loadSqlite3,
 } from "@tearleads/sqlite-worker/load-sqlite3";
 import { purgeOpfsSqliteDatabase } from "@tearleads/sqlite-worker/purge-opfs-database";
+import {
+  clearLastSqliteVfsError,
+  takeLastSqliteVfsError,
+} from "@tearleads/sqlite-worker/vfs-error";
 import type {
   CoLocatedDatabaseBackend,
   CoLocatedSqliteDatabase,
@@ -69,6 +73,38 @@ function execUncached(
   return db.exec(sql, bind);
 }
 
+function attachVfsErrorCause(error: unknown, vfsError: unknown): unknown {
+  if (
+    vfsError === undefined ||
+    vfsError === error ||
+    !(error instanceof Error) ||
+    error.cause !== undefined
+  ) {
+    return error;
+  }
+  if (Object.isExtensible(error)) {
+    Object.defineProperty(error, "cause", {
+      configurable: true,
+      enumerable: false,
+      value: vfsError,
+      writable: true,
+    });
+    return error;
+  }
+  return new Error(error.message, { cause: vfsError });
+}
+
+function runWithVfsErrorCapture<T>(run: () => T): T {
+  clearLastSqliteVfsError();
+  try {
+    return run();
+  } catch (error: unknown) {
+    throw attachVfsErrorCause(error, takeLastSqliteVfsError());
+  } finally {
+    clearLastSqliteVfsError();
+  }
+}
+
 function wrapSqliteWasmDb(
   db: SqliteWasmDb,
   memory: SqliteRowMemory | null,
@@ -83,24 +119,26 @@ function wrapSqliteWasmDb(
       db.close();
     },
     exec(sql, options) {
-      const kind = classifySql(sql);
-      if (
-        kind === "cacheable" &&
-        options?.rowMode === "array" &&
-        options.resultRows !== undefined
-      ) {
-        const rows = statements.run(sql, options.bind, options.columnNames);
-        for (const row of rows) {
-          options.resultRows.push(row);
+      return runWithVfsErrorCapture(() => {
+        const kind = classifySql(sql);
+        if (
+          kind === "cacheable" &&
+          options?.rowMode === "array" &&
+          options.resultRows !== undefined
+        ) {
+          const rows = statements.run(sql, options.bind, options.columnNames);
+          for (const row of rows) {
+            options.resultRows.push(row);
+          }
+          return rows;
         }
-        return rows;
-      }
-      if (kind === "other") {
-        // DDL, PRAGMA, ROLLBACK, or several statements: the schema the cached
-        // statements were compiled for may be about to change.
-        statements.clear();
-      }
-      return execUncached(db, sql, options);
+        if (kind === "other") {
+          // DDL, PRAGMA, ROLLBACK, or several statements: the schema the cached
+          // statements were compiled for may be about to change.
+          statements.clear();
+        }
+        return execUncached(db, sql, options);
+      });
     },
     ...(memory !== null
       ? {
@@ -108,9 +146,11 @@ function wrapSqliteWasmDb(
             if (classifySql(sql) !== "cacheable") {
               return false;
             }
-            statements.use(sql, (statement) =>
-              stepRowsInto(statement, bind, sink, memory),
-            );
+            runWithVfsErrorCapture(() => {
+              statements.use(sql, (statement) =>
+                stepRowsInto(statement, bind, sink, memory),
+              );
+            });
             return true;
           },
         }
@@ -119,7 +159,7 @@ function wrapSqliteWasmDb(
       if (classifySql(sql) === "other") {
         statements.clear();
       }
-      const stmt = db.prepare(sql);
+      const stmt = runWithVfsErrorCapture(() => db.prepare(sql));
       return {
         bind(values) {
           return stmt.bind([...values]);
@@ -131,7 +171,7 @@ function wrapSqliteWasmDb(
           return stmt.reset(clearBindings);
         },
         step() {
-          return stmt.step();
+          return runWithVfsErrorCapture(() => stmt.step());
         },
       };
     },

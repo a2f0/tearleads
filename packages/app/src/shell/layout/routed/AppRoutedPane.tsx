@@ -11,6 +11,7 @@ import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider"
 import { AppSystemTray } from "../../../tray-apps/AppSystemTray";
 import { GroupKeyRefusalPaneBanner } from "../GroupKeyRefusalPaneBanner";
 import { SecurityIncidentPaneBanner } from "../SecurityIncidentPaneBanner";
+import { StorageFullPaneBanner } from "../StorageFullPaneBanner";
 import { TestSystemBanner } from "../TestSystemBanner";
 import "./AppRoutedPane.css";
 
@@ -22,6 +23,7 @@ function renderAboveTaskbar({ keyboardVisible }: { keyboardVisible: boolean }) {
     <>
       <GroupKeyRefusalPaneBanner hidden={keyboardVisible} />
       <SecurityIncidentPaneBanner hidden={keyboardVisible} />
+      <StorageFullPaneBanner hidden={keyboardVisible} />
       <TestSystemBanner hidden={keyboardVisible} />
     </>
   );

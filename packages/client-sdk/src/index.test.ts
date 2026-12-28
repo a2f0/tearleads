@@ -190,6 +190,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "isEmptyDocumentHistoryChange",
   "isPinCodeWrappedLocalSecretEnvelope",
   "isProjectionVerificationCancelledError",
+  "isStorageFullError",
   "isValidCalendarClockTime",
   "isValidEnvFileVariableName",
   "isValidIsoCalendarDate",

@@ -1,4 +1,5 @@
 import type { Sqlite3Static } from "@tearleads/sqlite-instance";
+import { recordSqliteVfsErrorFromArgs } from "./sqliteVfsError";
 
 export const AUTO_OPFS_VFS_WARNING =
   "Ignoring inability to install OPFS sqlite3_vfs:";
@@ -63,6 +64,9 @@ function sqliteApiConfigWithFilteredWarnings(
   const existingWarn = existingConfig
     ? Reflect.get(existingConfig, "warn")
     : undefined;
+  const existingError = existingConfig
+    ? Reflect.get(existingConfig, "error")
+    : undefined;
 
   const warn = (...args: unknown[]) => {
     if (isIgnorableAutoOpfsVfsWarning(args)) {
@@ -77,7 +81,18 @@ function sqliteApiConfigWithFilteredWarnings(
     console.warn(...args);
   };
 
-  return Object.assign(Object.create(null), existingConfig, { warn });
+  const error = (...args: unknown[]) => {
+    recordSqliteVfsErrorFromArgs(args);
+
+    if (typeof existingError === "function") {
+      Reflect.apply(existingError, existingConfig ?? globalThis, args);
+      return;
+    }
+
+    console.error(...args);
+  };
+
+  return Object.assign(Object.create(null), existingConfig, { error, warn });
 }
 
 function restoreSqliteApiConfig(previousConfigValue: unknown): void {

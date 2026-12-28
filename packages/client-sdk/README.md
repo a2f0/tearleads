@@ -9,9 +9,9 @@ capabilities, and root operator lookups.
 
 | Entry point | Use for |
 | --- | --- |
-| `@tearleads/client-sdk` | `createEngineRuntimeShell`, `Tearleads` contract, `EngineClient` and transports, local keyring helpers, document/calendar/search contracts, encrypted blob stores, backup header/conflict helpers, and purchase capabilities |
+| `@tearleads/client-sdk` | `createEngineRuntimeShell`, `Tearleads` contract, `EngineClient` and transports, local keyring helpers, document/calendar/search contracts, encrypted blob stores, backup header/conflict helpers, `isStorageFullError`, and purchase capabilities |
 | `@tearleads/client-sdk/engine-workflows` | Typed React-free workflow facades and stores over `EngineClient` (auth, pairing, two-factor, organizations, sharing, documents, recovery) |
-| `@tearleads/client-sdk/sqlite` | Co-located browser Rust engine coordinator (`createBrowserRustEngineCoordinator`), `openOpfsSahPoolBlobStore`, OPFS cleanup helpers (`purgeOpfsSqliteDatabase`, `wipeOpfsStorage`), `isDatabaseTransactionBusyError`, `classifyDatabaseFailure`, and `retryWhileDatabaseBusy` |
+| `@tearleads/client-sdk/sqlite` | Co-located browser Rust engine coordinator (`createBrowserRustEngineCoordinator`), `openOpfsSahPoolBlobStore`, OPFS cleanup helpers (`purgeOpfsSqliteDatabase`, `wipeOpfsStorage`), `isDatabaseTransactionBusyError`, `isStorageFullError`, `classifyDatabaseFailure`, and `retryWhileDatabaseBusy` |
 | `@tearleads/client-sdk/sqlite/engine-worker.js` | The co-located browser Rust engine Dedicated Worker module to serve |
 | `@tearleads/client-sdk/sqlite/sqlite3.wasm` | The SQLite WebAssembly to serve beside `engine-worker.js` |
 | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | The Rust engine WebAssembly to serve beside `engine-worker.js`. It cannot seed a local database, also not with `allowLocalSeeding` |
