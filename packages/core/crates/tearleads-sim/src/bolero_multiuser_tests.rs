@@ -7,6 +7,7 @@
 use tearleads_proto::engine::v1 as pb;
 
 use crate::AppWorld;
+use crate::app_mutation_tests::folder_names;
 use crate::app_network::HttpDeliveryMode;
 use crate::error::SimError;
 use crate::rng::SimRng;
@@ -53,7 +54,8 @@ struct BoleroState {
     offline: [bool; 3],
     bob_has_access: bool,
     ever_revoked_bob: bool,
-    created_alice_docs: Vec<String>,
+    accepted_alice_markers: Vec<String>,
+    created_alice_docs: Vec<(String, String)>,
 }
 
 fn apply_bolero_step(
@@ -71,11 +73,20 @@ fn apply_bolero_step(
     };
     match (op / 3) % 8 {
         0 | 1 => {
-            if dev != BOB_A || state.bob_has_access {
+            let marker = format!("s{step_idx}-{dev}");
+            if dev != BOB_A {
                 let cur = read_text(world, dev, local_for_shared)
-                    .unwrap_or_else(|| "Team Log".to_owned());
-                let next = format!("{cur}\ns{step_idx}-{dev}");
-                let _ = world.device(dev)?.write_text(local_for_shared, &next);
+                    .expect("Alice device must hold shared note");
+                world
+                    .device(dev)?
+                    .write_text(local_for_shared, &format!("{cur}\n{marker}"))?;
+                state.accepted_alice_markers.push(marker);
+            } else if state.bob_has_access
+                && let Some(cur) = read_text(world, BOB_A, local_for_shared)
+            {
+                world
+                    .device(BOB_A)?
+                    .write_text(local_for_shared, &format!("{cur}\n{marker}"))?;
             }
         }
         2 => {
@@ -100,10 +111,11 @@ fn apply_bolero_step(
         4 => world.device(dev)?.lose_socket(),
         5 => {
             if !state.offline[0] {
+                let expected = format!("Private {step_idx}\nbody");
                 let local_id = world
                     .device(ALICE_A)?
-                    .create_note(&state.private_folder, &format!("Private {step_idx}\nbody"))?;
-                state.created_alice_docs.push(local_id);
+                    .create_note(&state.private_folder, &expected)?;
+                state.created_alice_docs.push((local_id, expected));
             }
         }
         6 => {
@@ -182,6 +194,7 @@ fn run_multiuser_schedule(seed: u64, schedule: &[u8; 10]) -> Result<(), SimError
         offline: [false; 3],
         bob_has_access: true,
         ever_revoked_bob: false,
+        accepted_alice_markers: Vec::new(),
         created_alice_docs: Vec::new(),
     };
     for (step_idx, &op) in schedule.iter().enumerate() {
@@ -239,20 +252,30 @@ fn assert_bolero_invariants(world: &mut AppWorld, state: &BoleroState) -> Result
     let second_alice_text =
         read_text(world, ALICE_B, &state.shared_doc_id).expect("ALICE_B shared note");
     assert_eq!(first_alice_text, second_alice_text);
+    for marker in &state.accepted_alice_markers {
+        assert!(
+            first_alice_text.contains(marker),
+            "accepted Alice write {marker:?} lost from converged text: {first_alice_text:?}"
+        );
+    }
     if state.bob_has_access {
         let bob_text = read_text(world, BOB_A, &state.shared_doc_id).expect("BOB_A shared note");
         assert_eq!(first_alice_text, bob_text);
+    } else {
+        assert!(
+            !folder_names(world, BOB_A).contains(&"Team".to_owned()),
+            "revoked Bob must not retain Team folder"
+        );
     }
-    for local_id in &state.created_alice_docs {
+    for (local_id, expected_text) in &state.created_alice_docs {
         let srv_id = world
             .device(ALICE_A)?
             .server_document_id(local_id)?
             .expect("private note must sync to server");
-        assert_eq!(
-            read_text(world, ALICE_A, local_id),
-            read_text(world, ALICE_B, &srv_id),
-            "Alice devices diverged on private note {srv_id}"
-        );
+        let a_text = read_text(world, ALICE_A, local_id).expect("ALICE_A private note");
+        let b_text = read_text(world, ALICE_B, &srv_id).expect("ALICE_B private note");
+        assert_eq!(a_text, *expected_text);
+        assert_eq!(b_text, *expected_text);
     }
     Ok(())
 }

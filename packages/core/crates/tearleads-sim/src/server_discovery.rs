@@ -272,7 +272,7 @@ pub(crate) fn document_lane(
     audit_org_access(srv, device_id, &container.organization_id);
     let heads_only = lane.get("headsOnly").and_then(Value::as_bool) == Some(true);
     let replay = srv.faults.dishonest_relist_purged_docs;
-    let rows = srv
+    let mut rows: Vec<LaneRow> = srv
         .documents
         .values()
         .filter(|document| document.linked_container_ids.contains(&container.id))
@@ -281,6 +281,26 @@ pub(crate) fn document_lane(
         .filter(|document| document.purge_proof.is_none() || replay)
         .map(|document| document_row(document, effective_level, heads_only))
         .collect();
+    if !heads_only && let Some(tombs) = srv.document_unlink_tombstones.get(&container.id) {
+        for (doc_id, (order, updated_at)) in tombs {
+            let still_linked = srv
+                .documents
+                .get(doc_id)
+                .is_some_and(|d| d.linked_container_ids.contains(&container.id));
+            if !still_linked {
+                rows.push(LaneRow {
+                    order: *order,
+                    id: doc_id.clone(),
+                    updated_at: updated_at.clone(),
+                    content: RowContent::Tombstone(json!({
+                        "containerId": container.id,
+                        "documentId": doc_id,
+                        "updatedAt": updated_at,
+                    })),
+                });
+            }
+        }
+    }
     let page = page_of(&format!("documents:{}", container.id), lane, rows, replay);
     let mut listed = json!({
         "items": [],

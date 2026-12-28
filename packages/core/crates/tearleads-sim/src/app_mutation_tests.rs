@@ -171,6 +171,10 @@ fn client_initiated_create_move_and_relink_sync_across_devices() -> Result<(), S
         vec![beta.clone()]
     );
     assert!(list_doc_ids_in_folder(&mut world, PHONE, &beta).contains(&note_srv_id));
+    assert!(
+        !list_doc_ids_in_folder(&mut world, PHONE, &alpha).contains(&note_srv_id),
+        "unlink tombstone must remove moved note from PHONE's source folder"
+    );
 
     let srv = world.server()?;
     assert_eq!(srv.audit.access_event_rejections, 0);
@@ -293,6 +297,92 @@ fn server_mutation_routes_reject_forged_access_events_and_unauthorized_actors()
         .0,
         403
     );
-    assert_eq!(world.server()?.audit.access_event_rejections, 3);
+    assert_eq!(world.server()?.audit.access_event_rejections, 4);
+    Ok(())
+}
+
+#[test]
+fn crash_after_document_create_commit_adopts_on_409_retry() -> Result<(), SimError> {
+    let mut world = AppWorld::new(0xB100_0005, &[LAPTOP, PHONE])?;
+    let root_id = world.root_folder_id()?;
+    world.start_all()?;
+
+    let alpha = world.device(LAPTOP)?.create_folder(&root_id, "Alpha")?;
+    world.settle()?;
+    let existing_docs: std::collections::BTreeSet<String> =
+        world.server()?.documents.keys().cloned().collect();
+
+    // Hold POST /documents only long enough to observe when it commits, or deliver
+    // prerequisite projection fetches until POST /documents executes on SimServer
+    // while its 200 response is still buffered in LAPTOP's in-flight queue.
+    let note_local = world
+        .device(LAPTOP)?
+        .create_note(&alpha, "Crash Adopt\nfrom laptop")?;
+    let mut committed_doc_id = None;
+    for _ in 0..16 {
+        let new_id = world
+            .server()?
+            .documents
+            .keys()
+            .find(|id| !existing_docs.contains(*id))
+            .cloned();
+        if new_id.is_some() {
+            committed_doc_id = new_id;
+            break;
+        }
+        if !world.deliver_one_step(LAPTOP)? {
+            break;
+        }
+    }
+    let committed_doc_id = committed_doc_id.expect("POST /documents must have committed on server");
+    assert_eq!(
+        world.device(LAPTOP)?.server_document_id(&note_local)?,
+        None,
+        "LAPTOP must crash BEFORE receiving the 200 create response"
+    );
+    world.device(LAPTOP)?.close();
+
+    // While LAPTOP is down, PHONE discovers the committed note and adds a peer edit.
+    world.settle()?;
+    assert_eq!(
+        note_text(&mut world, PHONE, &committed_doc_id),
+        "Crash Adopt\nfrom laptop"
+    );
+    world
+        .device(PHONE)?
+        .write_text(&committed_doc_id, "Crash Adopt\nfrom laptop\nfrom phone")?;
+    world.settle()?;
+
+    // LAPTOP restarts, retries POST /documents -> 409 document_manifest_already_exists -> adopts!
+    let retry_mark = world.mark_requests()?;
+    world.device(LAPTOP)?.open()?;
+    world.device(LAPTOP)?.start_sync()?;
+    world.settle()?;
+    let laptop_reqs = world.server()?.requests.since(retry_mark, LAPTOP);
+    assert!(
+        laptop_reqs.iter().any(|r| {
+            r.route == "POST /documents"
+                && matches!(r.outcome, crate::SimRequestOutcome::Answered(409))
+        }),
+        "restarted LAPTOP must hit 409 document_manifest_already_exists on retry: {laptop_reqs:?}"
+    );
+    assert_eq!(
+        world
+            .device(LAPTOP)?
+            .server_document_id(&note_local)?
+            .as_deref(),
+        Some(committed_doc_id.as_str())
+    );
+    assert_eq!(
+        note_text(&mut world, LAPTOP, &note_local),
+        "Crash Adopt\nfrom laptop\nfrom phone"
+    );
+    assert_eq!(
+        note_text(&mut world, PHONE, &committed_doc_id),
+        "Crash Adopt\nfrom laptop\nfrom phone"
+    );
+    for dev in [LAPTOP, PHONE] {
+        assert_eq!(world.device(dev)?.security_incident_count()?, 0);
+    }
     Ok(())
 }

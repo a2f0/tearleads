@@ -197,13 +197,17 @@ pub(crate) fn user_has_container_access(
 /// Verifies that `container_id` exists, `authed_user` holds at least `min_level`,
 /// and `expected_manifest_hash` matches the container's current manifest head.
 pub(crate) fn require_container_access_and_head(
-    srv: &SimServer,
+    srv: &mut SimServer,
     container_id: &str,
     authed_user: &str,
     min_level: Option<&str>,
     expected_manifest_hash: Option<&str>,
 ) -> Result<(), HttpResponse> {
-    let Some(ctr) = srv.containers.get(container_id) else {
+    let Some(current_hash) = srv
+        .containers
+        .get(container_id)
+        .map(|ctr| ctr.manifest_hash.clone())
+    else {
         return Err(json_response(
             404,
             &json!({ "code": "container_not_found", "error": "missing container" }),
@@ -212,12 +216,13 @@ pub(crate) fn require_container_access_and_head(
     if let Some(level) = min_level
         && !user_has_container_access(srv, container_id, authed_user, level)
     {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
         return Err(json_response(
             403,
             &json!({ "code": "forbidden", "error": "Forbidden" }),
         ));
     }
-    if expected_manifest_hash != Some(ctr.manifest_hash.as_str()) {
+    if expected_manifest_hash != Some(current_hash.as_str()) {
         return Err(json_response(
             409,
             &json!({ "code": "container_mutation_state_stale", "error": "stale container" }),

@@ -92,7 +92,7 @@ pub(crate) fn handle_mutation_route(
 }
 
 fn validate_create_parent(
-    srv: &SimServer,
+    srv: &mut SimServer,
     authed_user: &str,
     ctr_body: &Value,
     parent_id: Option<&str>,

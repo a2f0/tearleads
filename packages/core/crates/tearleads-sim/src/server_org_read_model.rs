@@ -440,7 +440,7 @@ impl SimOrgReadModel {
                 return Err(err.into());
             }
         }
-        let snapshot = self.snapshot_json();
+        let snapshot = self.snapshot_json(&self.user_id);
         let _ = apply_provisioned_read_model_snapshot(
             db,
             &self.organization_id,

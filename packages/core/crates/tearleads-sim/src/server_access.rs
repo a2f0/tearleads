@@ -1,11 +1,23 @@
 //! Container access-level resolution, signing-key registration, and session
 //! lifecycle helpers for [`SimServer`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::Value;
 
-use crate::server_types::SimServer;
+use crate::server_projections::SimProjections;
+use crate::server_types::{SimServer, SimServerContainer};
+
+/// Transactional snapshot of container/document mutation state on [`SimServer`].
+pub(crate) struct SimServerMutationSnapshot {
+    containers: BTreeMap<String, SimServerContainer>,
+    projections: SimProjections,
+    container_access_levels: BTreeMap<String, BTreeMap<String, String>>,
+    container_write_grants: BTreeMap<String, BTreeSet<String>>,
+    revoked_user_containers: BTreeMap<(String, String), (u64, String)>,
+    document_unlink_tombstones: BTreeMap<String, BTreeMap<String, (u64, String)>>,
+    next_seq: u64,
+}
 
 impl SimServer {
     /// Registers an ML-DSA-87 signing public key for `user_id`, enabling
@@ -191,6 +203,51 @@ impl SimServer {
             }
         }
         count
+    }
+
+    /// Captures container/projection/grant state so compound mutations can roll
+    /// back atomically if a later step fails.
+    pub(crate) fn snapshot_mutation_state(&self) -> SimServerMutationSnapshot {
+        SimServerMutationSnapshot {
+            containers: self.containers.clone(),
+            projections: self.projections.clone(),
+            container_access_levels: self.container_access_levels.clone(),
+            container_write_grants: self.container_write_grants.clone(),
+            revoked_user_containers: self.revoked_user_containers.clone(),
+            document_unlink_tombstones: self.document_unlink_tombstones.clone(),
+            next_seq: self.next_seq,
+        }
+    }
+
+    /// Restores a previously captured [`SimServerMutationSnapshot`].
+    pub(crate) fn restore_mutation_state(&mut self, snap: SimServerMutationSnapshot) {
+        self.containers = snap.containers;
+        self.projections = snap.projections;
+        self.container_access_levels = snap.container_access_levels;
+        self.container_write_grants = snap.container_write_grants;
+        self.revoked_user_containers = snap.revoked_user_containers;
+        self.document_unlink_tombstones = snap.document_unlink_tombstones;
+        self.next_seq = snap.next_seq;
+    }
+
+    /// Collects all non-revoked descendant container IDs under `root_id` in BFS order.
+    pub(crate) fn active_descendants(&self, root_id: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut queue = VecDeque::from([root_id.to_owned()]);
+        while let Some(pid) = queue.pop_front() {
+            let mut children: Vec<String> = self
+                .containers
+                .values()
+                .filter(|c| !c.revoked && c.parent_id.as_deref() == Some(pid.as_str()))
+                .map(|c| c.id.clone())
+                .collect();
+            children.sort();
+            for child in children {
+                out.push(child.clone());
+                queue.push_back(child);
+            }
+        }
+        out
     }
 }
 

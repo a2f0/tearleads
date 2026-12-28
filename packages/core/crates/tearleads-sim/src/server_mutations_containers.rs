@@ -1,7 +1,7 @@
 //! Verified client-initiated container mutation routes (`move`, `share`,
 //! `rekey`, `revoke`, `recite`) for [`SimServer`].
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
@@ -47,7 +47,7 @@ pub(crate) fn handle_container_mutation(
     };
     let is_rotation = matches!(action, "move" | "rekey" | "revoke");
     let descendants = if is_rotation {
-        collect_active_descendants(srv, container_id)
+        srv.active_descendants(container_id)
     } else {
         Vec::new()
     };
@@ -80,6 +80,7 @@ pub(crate) fn handle_container_mutation(
         .containers
         .get(container_id)
         .and_then(|c| c.parent_id.clone());
+    let snap = srv.snapshot_mutation_state();
     let mut ack = match apply_container_mutation_entry(
         srv,
         device_id,
@@ -90,7 +91,10 @@ pub(crate) fn handle_container_mutation(
         now_iso,
     ) {
         Ok(ack) => ack,
-        Err(resp) => return resp,
+        Err(resp) => {
+            srv.restore_mutation_state(snap);
+            return resp;
+        }
     };
 
     if is_rotation {
@@ -106,7 +110,10 @@ pub(crate) fn handle_container_mutation(
                 now_iso,
             ) {
                 Ok(c_ack) => carried_acks.push(c_ack),
-                Err(resp) => return resp,
+                Err(resp) => {
+                    srv.restore_mutation_state(snap);
+                    return resp;
+                }
             }
         }
         if let Some(obj) = ack.as_object_mut() {
@@ -118,6 +125,7 @@ pub(crate) fn handle_container_mutation(
         emit_mutation_hints(
             srv,
             device_id,
+            authed_user,
             container_id,
             action,
             event_type,
@@ -136,6 +144,7 @@ pub(crate) fn handle_container_mutation(
 fn emit_mutation_hints(
     srv: &mut SimServer,
     device_id: &str,
+    authed_user: &str,
     container_id: &str,
     action: &str,
     event_type: &str,
@@ -179,7 +188,7 @@ fn emit_mutation_hints(
         {
             srv.hint_shared_with_you(uid);
         }
-        attach_share_read_model_delta(srv, container_id, query, ack);
+        attach_share_read_model_delta(srv, authed_user, container_id, query, ack);
     }
 }
 
@@ -200,6 +209,7 @@ pub(crate) fn load_and_authorize_target(
     };
     audit_org_access(srv, device_id, &existing.organization_id);
     if existing.revoked {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
         return Err(json_response(
             403,
             &json!({ "code": "forbidden", "error": "Container is revoked" }),
@@ -217,6 +227,7 @@ pub(crate) fn load_and_authorize_target(
         "admin"
     };
     if !user_has_container_access(srv, cid, authed_user, min_access) {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
         return Err(json_response(
             403,
             &json!({ "code": "forbidden", "error": "Forbidden" }),
@@ -412,7 +423,7 @@ fn commit_updated_container_state(
 }
 
 fn validate_move_destination(
-    srv: &SimServer,
+    srv: &mut SimServer,
     container_id: &str,
     authed_user: &str,
     body: &Value,
@@ -444,27 +455,9 @@ fn validate_move_destination(
     Ok(())
 }
 
-fn collect_active_descendants(srv: &SimServer, root_id: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut queue = VecDeque::from([root_id.to_owned()]);
-    while let Some(pid) = queue.pop_front() {
-        let mut children: Vec<String> = srv
-            .containers
-            .values()
-            .filter(|c| !c.revoked && c.parent_id.as_deref() == Some(pid.as_str()))
-            .map(|c| c.id.clone())
-            .collect();
-        children.sort();
-        for child in children {
-            out.push(child.clone());
-            queue.push_back(child);
-        }
-    }
-    out
-}
-
 fn attach_share_read_model_delta(
     srv: &SimServer,
+    authed_user: &str,
     container_id: &str,
     query: &str,
     ack: &mut Value,
@@ -485,7 +478,7 @@ fn attach_share_read_model_delta(
     {
         obj.insert(
             "readModel".to_owned(),
-            rm.read_model_response_json(Some(cursor)),
+            rm.read_model_response_json(authed_user, Some(cursor)),
         );
     }
 }

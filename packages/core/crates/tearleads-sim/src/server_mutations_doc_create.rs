@@ -12,7 +12,7 @@ use tearleads_engine::sync::projections_wire::{
 
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_http_docs::apply_outgoing_updates;
-use crate::server_mutations_docs::{build_doc_kek_targets, normalize_ckb_fields};
+use crate::server_mutations_docs::normalize_ckb_fields;
 use crate::server_projections::SimSignedProjection;
 use crate::server_types::{SimServer, SimServerDocument};
 use crate::server_verify::{
@@ -74,6 +74,15 @@ pub(crate) fn create_and_store_document(
     )?;
     let (doc_id, org_id) = (doc_ev.object_id, doc_ev.organization_id);
     audit_org_access(srv, device_id, &org_id);
+    if srv.documents.contains_key(&doc_id) {
+        return Err(json_response(
+            409,
+            &json!({
+                "code": "document_manifest_already_exists",
+                "error": "Document already exists",
+            }),
+        ));
+    }
     let body = &doc_req["body"];
     let container_id = body
         .get("containerId")
@@ -96,44 +105,18 @@ pub(crate) fn create_and_store_document(
         .cloned()
         .unwrap_or(Value::Null);
     let target_hash = normalize_ckb_fields(&mut ckb, &doc_id);
-    let mut bundles = ctr_proj.bundles.clone();
-    bundles.insert(manifest_hash.clone(), served);
-    let doc_proj = SimSignedProjection {
-        organization_id: org_id.clone(),
-        projection: json!({
-            "documentId": doc_id,
-            "organizationId": org_id,
-            "documentManifest": manifest_hash,
-            "documentManifestHistory": [],
-            "documentContainerManifestHistory": [],
-            "documentManifestContainerPaths": [ctr_proj.projection.get("path").unwrap_or(&Value::Null)],
-            "authorizingContainerPaths": [ctr_proj.projection],
-            "linkedContainerPublicPaths": [],
-            "documentKekTargets": build_doc_kek_targets(&doc_id, &manifest_hash, &ckb),
-            "contentKeyBundle": ckb,
-        }),
-        bundles,
-    };
-    srv.documents.insert(
-        doc_id.clone(),
-        SimServerDocument {
-            id: doc_id.clone(),
-            organization_id: org_id,
-            linked_container_ids: vec![container_id.to_owned()],
-            manifest_hash: manifest_hash.clone(),
-            target_hash: target_hash.clone(),
-            content_key_epoch: 1,
-            historical_content_key_bundles: Vec::new(),
-            access_epoch: 1,
-            updates: Vec::new(),
-            update_ids: BTreeSet::new(),
-            latest_version_vector: String::new(),
-            purge_proof: None,
-            updated_at: now_iso.to_owned(),
-            discovery_order: 0,
-        },
+    insert_created_document(
+        srv,
+        &doc_id,
+        &org_id,
+        container_id,
+        &manifest_hash,
+        &target_hash,
+        served,
+        &ckb,
+        ctr_proj,
+        now_iso,
     );
-    srv.projections.documents.insert(doc_id.clone(), doc_proj);
 
     let mut ack = json!({
         "id": doc_id,
@@ -155,6 +138,64 @@ pub(crate) fn create_and_store_document(
     )?;
     srv.touch_document(&doc_id, now_iso);
     Ok(ack)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_created_document(
+    srv: &mut SimServer,
+    doc_id: &str,
+    org_id: &str,
+    container_id: &str,
+    manifest_hash: &str,
+    target_hash: &str,
+    served: Value,
+    ckb: &Value,
+    ctr_proj: SimSignedProjection,
+    now_iso: &str,
+) {
+    let mut bundles = ctr_proj.bundles;
+    bundles.insert(manifest_hash.to_owned(), served);
+    let doc_proj = SimSignedProjection {
+        organization_id: org_id.to_owned(),
+        projection: json!({
+            "documentId": doc_id,
+            "organizationId": org_id,
+            "documentManifest": manifest_hash,
+            "documentManifestHistory": [],
+            "documentContainerManifestHistory": [],
+            "documentManifestContainerPaths": [ctr_proj.projection.get("path").unwrap_or(&Value::Null)],
+            "authorizingContainerPaths": [ctr_proj.projection],
+            "linkedContainerPublicPaths": [],
+            "documentKekTargets": build_doc_kek_targets(doc_id, manifest_hash, ckb),
+            "contentKeyBundle": ckb,
+        }),
+        bundles,
+    };
+    srv.documents.insert(
+        doc_id.to_owned(),
+        SimServerDocument {
+            id: doc_id.to_owned(),
+            organization_id: org_id.to_owned(),
+            linked_container_ids: vec![container_id.to_owned()],
+            manifest_hash: manifest_hash.to_owned(),
+            target_hash: target_hash.to_owned(),
+            content_key_epoch: 1,
+            historical_content_key_bundles: Vec::new(),
+            access_epoch: 1,
+            updates: Vec::new(),
+            update_ids: BTreeSet::new(),
+            latest_version_vector: String::new(),
+            purge_proof: None,
+            updated_at: now_iso.to_owned(),
+            discovery_order: 0,
+        },
+    );
+    srv.projections
+        .documents
+        .insert(doc_id.to_owned(), doc_proj);
+    if let Some(tombs) = srv.document_unlink_tombstones.get_mut(container_id) {
+        tombs.remove(doc_id);
+    }
 }
 
 fn apply_doc_initial_sync(
@@ -198,7 +239,7 @@ fn apply_doc_initial_sync(
 }
 
 fn validate_doc_create_container(
-    srv: &SimServer,
+    srv: &mut SimServer,
     container_id: &str,
     authed_user: &str,
     body: &Value,
@@ -258,4 +299,64 @@ pub(crate) fn derive_doc_manifest_and_bundle(
     let digest =
         compute_access_manifest_bundle_digest(&served).map_err(|e| err400(e.to_string()))?;
     Ok((derived.manifest_hash, served, digest))
+}
+
+pub(crate) fn build_doc_kek_targets(doc_id: &str, manifest_hash: &str, ckb: &Value) -> Value {
+    let target_hash = ckb
+        .get("targetHash")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let targets_in = ckb
+        .get("targets")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut linked_mhs = Vec::with_capacity(targets_in.len());
+    let mut linked_ep_ids = Vec::with_capacity(targets_in.len());
+    let mut target_refs = Vec::with_capacity(targets_in.len());
+    for t in &targets_in {
+        let mh = t
+            .get("containerManifestHash")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let ep_id = t
+            .get("containerKeyEpochId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        linked_mhs.push(Value::String(mh.to_owned()));
+        linked_ep_ids.push(Value::String(ep_id.to_owned()));
+        target_refs.push(json!({
+            "containerId": t["containerId"],
+            "containerManifestHash": mh,
+            "containerKeyEpochId": ep_id,
+            "containerKeyEpoch": t["containerKeyEpoch"],
+        }));
+    }
+    document_kek_targets_json(
+        doc_id,
+        manifest_hash,
+        target_hash,
+        &linked_mhs,
+        &linked_ep_ids,
+        &target_refs,
+    )
+}
+
+/// Formats a `documentKekTargets` projection entry.
+pub(crate) fn document_kek_targets_json(
+    doc_id: &str,
+    manifest_hash: &str,
+    target_hash: &str,
+    linked_mhs: &[Value],
+    linked_ep_ids: &[Value],
+    targets: &[Value],
+) -> Value {
+    json!({
+        "documentId": doc_id,
+        "linkSetManifestHash": manifest_hash,
+        "documentKeyTargetHash": target_hash,
+        "linkedContainerManifestHashes": linked_mhs,
+        "linkedContainerKeyEpochIds": linked_ep_ids,
+        "targets": targets,
+    })
 }

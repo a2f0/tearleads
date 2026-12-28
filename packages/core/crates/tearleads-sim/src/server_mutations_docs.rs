@@ -7,7 +7,7 @@ use tearleads_client::ports::HttpResponse;
 use tearleads_core::canonical::compare_canonical_strings;
 
 use crate::server_http::{audit_org_access, json_response};
-use crate::server_mutations_doc_create::derive_doc_manifest_and_bundle;
+use crate::server_mutations_doc_create::{build_doc_kek_targets, derive_doc_manifest_and_bundle};
 use crate::server_types::{SimServer, SimServerDocument};
 use crate::server_verify::{
     require_container_access_and_head, user_can_write_document, verify_signed_access_event,
@@ -75,44 +75,21 @@ pub(crate) fn handle_document_link_set(
         Err(resp) => return resp,
     };
     let req_ckb = req_body.get("contentKeyBundle").unwrap_or(&Value::Null);
-    let next_ck_epoch = u32::try_from(
-        req_ckb
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            .unwrap_or(u64::from(doc.content_key_epoch)),
-    )
-    .unwrap_or(doc.content_key_epoch);
-    let next_target_hash = req_ckb
-        .get("targetHash")
-        .and_then(Value::as_str)
-        .unwrap_or(&doc.target_hash)
-        .to_owned();
-    let prev_ckb = srv
-        .projections
-        .documents
-        .get(doc_id)
-        .and_then(|p| p.projection.get("contentKeyBundle"))
-        .cloned();
-    update_stored_doc_projection_for_link_set(
-        srv, doc_id, target_cid, is_link, &next_hash, served, req_ckb,
+    commit_document_link_set_update(
+        srv,
+        device_id,
+        doc_id,
+        target_cid,
+        is_link,
+        event_type,
+        &next_hash,
+        &next_linked,
+        served,
+        req_ckb,
+        doc.content_key_epoch,
+        &doc.target_hash,
+        now_iso,
     );
-    if let Some(d) = srv.documents.get_mut(doc_id) {
-        record_historical_ckb(d, prev_ckb, next_ck_epoch);
-        d.linked_container_ids.clone_from(&next_linked);
-        d.manifest_hash.clone_from(&next_hash);
-        d.target_hash = next_target_hash;
-        d.content_key_epoch = next_ck_epoch;
-        d.access_epoch = d.access_epoch.saturating_add(1);
-    }
-    let mut affected = next_linked.clone();
-    if !affected.iter().any(|id| id == target_cid) {
-        affected.push(target_cid.to_owned());
-    }
-    srv.touch_document(doc_id, now_iso);
-    if !is_link {
-        srv.touch_container(target_cid, now_iso);
-    }
-    srv.hint_document_mutation(doc_id, &affected, event_type, device_id);
     json_response(
         200,
         &json!({
@@ -122,6 +99,71 @@ pub(crate) fn handle_document_link_set(
             "linkedContainerIds": next_linked,
         }),
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_document_link_set_update(
+    srv: &mut SimServer,
+    device_id: &str,
+    doc_id: &str,
+    target_cid: &str,
+    is_link: bool,
+    event_type: &str,
+    next_hash: &str,
+    next_linked: &[String],
+    served: Value,
+    req_ckb: &Value,
+    prev_ck_epoch: u32,
+    prev_target_hash: &str,
+    now_iso: &str,
+) {
+    let next_ck_epoch = u32::try_from(
+        req_ckb
+            .get("contentKeyEpoch")
+            .and_then(Value::as_u64)
+            .unwrap_or(u64::from(prev_ck_epoch)),
+    )
+    .unwrap_or(prev_ck_epoch);
+    let next_target_hash = req_ckb
+        .get("targetHash")
+        .and_then(Value::as_str)
+        .unwrap_or(prev_target_hash)
+        .to_owned();
+    let prev_ckb = srv
+        .projections
+        .documents
+        .get(doc_id)
+        .and_then(|p| p.projection.get("contentKeyBundle"))
+        .cloned();
+    update_stored_doc_projection_for_link_set(
+        srv, doc_id, target_cid, is_link, next_hash, served, req_ckb,
+    );
+    if let Some(d) = srv.documents.get_mut(doc_id) {
+        record_historical_ckb(d, prev_ckb, next_ck_epoch);
+        d.linked_container_ids = next_linked.to_vec();
+        next_hash.clone_into(&mut d.manifest_hash);
+        d.target_hash = next_target_hash;
+        d.content_key_epoch = next_ck_epoch;
+        d.access_epoch = d.access_epoch.saturating_add(1);
+    }
+    let mut affected = next_linked.to_vec();
+    if !affected.iter().any(|id| id == target_cid) {
+        affected.push(target_cid.to_owned());
+    }
+    srv.touch_document(doc_id, now_iso);
+    if is_link {
+        if let Some(tombs) = srv.document_unlink_tombstones.get_mut(target_cid) {
+            tombs.remove(doc_id);
+        }
+    } else {
+        let tomb_order = srv.alloc_seq();
+        srv.document_unlink_tombstones
+            .entry(target_cid.to_owned())
+            .or_default()
+            .insert(doc_id.to_owned(), (tomb_order, now_iso.to_owned()));
+        srv.touch_container(target_cid, now_iso);
+    }
+    srv.hint_document_mutation(doc_id, &affected, event_type, device_id);
 }
 
 /// Enforces epoch-race consistency on `POST /documents/:id/sync` (returning
@@ -279,6 +321,7 @@ fn validate_link_set_request(
         ));
     }
     if !user_can_write_document(srv, &doc, authed_user) {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
         return Err(json_response(
             403,
             &json!({ "code": "forbidden", "error": "Forbidden" }),
@@ -415,64 +458,4 @@ fn update_stored_doc_projection_for_link_set(
     doc_proj
         .bundles
         .insert(next_manifest_hash.to_owned(), served);
-}
-
-pub(crate) fn build_doc_kek_targets(doc_id: &str, manifest_hash: &str, ckb: &Value) -> Value {
-    let target_hash = ckb
-        .get("targetHash")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let targets_in = ckb
-        .get("targets")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut linked_mhs = Vec::with_capacity(targets_in.len());
-    let mut linked_ep_ids = Vec::with_capacity(targets_in.len());
-    let mut target_refs = Vec::with_capacity(targets_in.len());
-    for t in &targets_in {
-        let mh = t
-            .get("containerManifestHash")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let ep_id = t
-            .get("containerKeyEpochId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        linked_mhs.push(Value::String(mh.to_owned()));
-        linked_ep_ids.push(Value::String(ep_id.to_owned()));
-        target_refs.push(json!({
-            "containerId": t["containerId"],
-            "containerManifestHash": mh,
-            "containerKeyEpochId": ep_id,
-            "containerKeyEpoch": t["containerKeyEpoch"],
-        }));
-    }
-    document_kek_targets_json(
-        doc_id,
-        manifest_hash,
-        target_hash,
-        &linked_mhs,
-        &linked_ep_ids,
-        &target_refs,
-    )
-}
-
-/// Formats a `documentKekTargets` projection entry.
-pub(crate) fn document_kek_targets_json(
-    doc_id: &str,
-    manifest_hash: &str,
-    target_hash: &str,
-    linked_mhs: &[Value],
-    linked_ep_ids: &[Value],
-    targets: &[Value],
-) -> Value {
-    json!({
-        "documentId": doc_id,
-        "linkSetManifestHash": manifest_hash,
-        "documentKeyTargetHash": target_hash,
-        "linkedContainerManifestHashes": linked_mhs,
-        "linkedContainerKeyEpochIds": linked_ep_ids,
-        "targets": targets,
-    })
 }

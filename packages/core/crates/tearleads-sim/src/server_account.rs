@@ -258,7 +258,7 @@ fn handle_org_and_principal_get(
                 srv.org_read_models
                     .get(org_id)
                     .map_or_else(not_found, |rm| {
-                        json_response(200, &rm.read_model_response_json(cursor))
+                        json_response(200, &rm.read_model_response_json(user_id, cursor))
                     }),
             );
         }

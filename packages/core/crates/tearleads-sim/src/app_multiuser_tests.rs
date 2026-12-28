@@ -252,3 +252,196 @@ fn device_removal_revokes_keys_sessions_and_rotates_personal_org() -> Result<(),
     assert_eq!(world.device(LAPTOP)?.security_incident_count()?, 0);
     Ok(())
 }
+
+#[test]
+fn org_read_model_stale_cursor_serves_updated_roster_and_is_org_admin() -> Result<(), SimError> {
+    use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort as _, HttpRequest};
+
+    let mut world = AppWorld::new(0xB100_0007, &[LAPTOP])?;
+    let org_id = world.device(LAPTOP)?.user.organization_id.clone();
+    let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
+    let v1_cursor = world.server()?.org_read_models[&org_id].cursor();
+
+    let send_get = |http: &mut SimHttpPort, path: &str, bearer: &str| {
+        let resp = http
+            .send(&HttpRequest {
+                method: HttpMethod::Get,
+                url: format!("{}{path}", crate::server_http::SIM_API_ORIGIN),
+                headers: vec![HttpHeader {
+                    name: "Authorization".to_owned(),
+                    value: format!("Bearer {bearer}"),
+                }],
+                body: Vec::new(),
+            })
+            .unwrap();
+        (
+            resp.status,
+            serde_json::from_slice::<serde_json::Value>(&resp.body).unwrap(),
+        )
+    };
+    let mut http = SimHttpPort::new(
+        "probe".to_owned(),
+        std::sync::Arc::clone(&world.server),
+        SimClock::new_root(400),
+    );
+    let rm_path = format!("/organizations/{org_id}/read-model");
+
+    // Current cursor yields an empty delta with Alice flagged as org admin.
+    let (st, cur_delta) = send_get(
+        &mut http,
+        &format!("{rm_path}?cursor={v1_cursor}"),
+        &alice_tok,
+    );
+    assert_eq!(st, 200);
+    assert_eq!(cur_delta["mode"], "delta");
+    assert_eq!(cur_delta["currentUser"]["isOrgAdmin"], true);
+
+    // Enrolling Bob advances cursor_seq; Alice querying with stale v1_cursor must get a snapshot with Bob.
+    let bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
+    let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
+    let (st, stale_resp) = send_get(
+        &mut http,
+        &format!("{rm_path}?cursor={v1_cursor}"),
+        &alice_tok,
+    );
+    assert_eq!(st, 200);
+    assert_eq!(stale_resp["mode"], "snapshot");
+    assert_ne!(stale_resp["nextCursor"].as_str(), Some(v1_cursor.as_str()));
+    assert_eq!(stale_resp["currentUser"]["isOrgAdmin"], true);
+    let users = stale_resp["lanes"]["directory"]["users"]
+        .as_array()
+        .expect("directory users");
+    assert!(
+        users
+            .iter()
+            .any(|u| u["userId"].as_str() == Some(bob_uid.as_str()))
+    );
+
+    // Bob is a member, not an admin, so his read-model snapshot reports isOrgAdmin == false.
+    let (st, bob_snap) = send_get(&mut http, &rm_path, &bob_tok);
+    assert_eq!(st, 200);
+    assert_eq!(bob_snap["mode"], "snapshot");
+    assert_eq!(bob_snap["currentUser"]["isOrgAdmin"], false);
+    Ok(())
+}
+
+#[test]
+fn atomic_rollback_on_stale_carried_rekey_and_policy_conflict() -> Result<(), SimError> {
+    let mut world = AppWorld::new(0xB100_0006, &[LAPTOP])?;
+    let root_id = world.root_folder_id()?;
+    let _bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
+    world.start_all()?;
+
+    let alpha = world.device(LAPTOP)?.create_folder(&root_id, "Alpha")?;
+    let beta = world.device(LAPTOP)?.create_folder(&root_id, "Beta")?;
+    world.settle()?;
+    let nested = world.device(LAPTOP)?.create_folder(&alpha, "Nested")?;
+    world.settle()?;
+
+    // 1. Stale carried descendant rekey must roll back the parent container move atomically.
+    let (alpha_hash_before, alpha_parent_before, alpha_ep_before) = {
+        let c = &world.server()?.containers[&alpha];
+        (
+            c.manifest_hash.clone(),
+            c.parent_id.clone(),
+            c.key_epoch_id.clone(),
+        )
+    };
+    world.device(LAPTOP)?.hold_http_matching("/move");
+    world.device(LAPTOP)?.move_folder(&alpha, &beta)?;
+    for _ in 0..12 {
+        if world.device(LAPTOP)?.held_http_count() > 0 || !world.deliver_one_step(LAPTOP)? {
+            break;
+        }
+    }
+    assert_eq!(world.device(LAPTOP)?.release_held_http(), 1);
+    for _ in 0..24 {
+        if world.device(LAPTOP)?.held_http_count() > 0 || !world.deliver_one_step(LAPTOP)? {
+            break;
+        }
+    }
+    assert_eq!(world.device(LAPTOP)?.held_http_count(), 1);
+    world
+        .server()?
+        .containers
+        .get_mut(&nested)
+        .unwrap()
+        .manifest_hash = "0".repeat(64);
+    let fail_mark = world.mark_requests()?;
+    world.device(LAPTOP)?.clear_http_holds();
+    assert_eq!(world.device(LAPTOP)?.release_held_http(), 1);
+    let fail_reqs = world.server()?.requests.since(fail_mark, LAPTOP);
+    assert!(fail_reqs.iter().any(|r| {
+        r.route == "POST /containers/:containerId/move"
+            && matches!(r.outcome, crate::SimRequestOutcome::Answered(409))
+    }));
+    {
+        let srv = world.server()?;
+        let c = &srv.containers[&alpha];
+        assert_eq!(c.manifest_hash, alpha_hash_before);
+        assert_eq!(c.parent_id, alpha_parent_before);
+        assert_eq!(c.key_epoch_id, alpha_ep_before);
+    }
+
+    assert_policy_commit_auth_and_atomicity(&mut world, &alpha, &alpha_hash_before)
+}
+
+fn assert_policy_commit_auth_and_atomicity(
+    world: &mut AppWorld,
+    alpha: &str,
+    alpha_hash_before: &str,
+) -> Result<(), SimError> {
+    use tearleads_client::ports::{HttpHeader, HttpMethod, HttpPort as _, HttpRequest};
+
+    let org_id = world.device(LAPTOP)?.user.organization_id.clone();
+    let member_gid = world.server()?.org_read_models[&org_id]
+        .current_members()
+        .unwrap()
+        .head
+        .principal_id
+        .clone();
+    let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
+    let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
+    let mut http = SimHttpPort::new(
+        "probe".to_owned(),
+        std::sync::Arc::clone(&world.server),
+        SimClock::new_root(300),
+    );
+    let commit_path = format!("/organizations/{org_id}/groups/{member_gid}/policy-commit");
+    let send_put = |http: &mut SimHttpPort, bearer: &str, body: &serde_json::Value| {
+        let resp = http
+            .send(&HttpRequest {
+                method: HttpMethod::Put,
+                url: format!("{}{commit_path}", crate::server_http::SIM_API_ORIGIN),
+                headers: vec![HttpHeader {
+                    name: "Authorization".to_owned(),
+                    value: format!("Bearer {bearer}"),
+                }],
+                body: body.to_string().into_bytes(),
+            })
+            .unwrap();
+        (
+            resp.status,
+            serde_json::from_slice::<serde_json::Value>(&resp.body).unwrap(),
+        )
+    };
+    assert_eq!(send_put(&mut http, &bob_tok, &json!({})).0, 403);
+    let (status, resp) = send_put(
+        &mut http,
+        &alice_tok,
+        &json!({
+            "groupPolicy": {
+                "expectedPreviousStateHash": "stale",
+                "containerMutations": [{ "event": {}, "body": {} }],
+            },
+            "organizationPolicy": {},
+        }),
+    );
+    assert_eq!(status, 409);
+    assert_eq!(resp["code"], "principal_policy_conflict");
+    assert_eq!(
+        world.server()?.containers[alpha].manifest_hash,
+        alpha_hash_before
+    );
+    Ok(())
+}

@@ -139,9 +139,22 @@ impl SimPolicyVersion {
 }
 
 impl SimOrgReadModel {
-    /// Full v6 snapshot JSON matching `parse_org_read_model_page`.
+    /// Returns `true` when `user_id` is present in the current `Admins` group projection.
     #[must_use]
-    pub fn snapshot_json(&self) -> Value {
+    pub fn is_org_admin(&self, user_id: &str) -> bool {
+        self.current_admins().is_some_and(|admins| {
+            admins
+                .projection_json
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|m| m.get("userId").and_then(Value::as_str) == Some(user_id))
+        })
+    }
+
+    /// Full v6 snapshot JSON matching `parse_org_read_model_page`, scoped to `for_user_id`.
+    #[must_use]
+    pub fn snapshot_json(&self, for_user_id: &str) -> Value {
         let (Some(admins), Some(members), Some(org)) = (
             self.current_admins(),
             self.current_members(),
@@ -185,7 +198,7 @@ impl SimOrgReadModel {
             "mode": "snapshot",
             "hasMore": false,
             "nextCursor": self.cursor(),
-            "currentUser": { "isOrgAdmin": true },
+            "currentUser": { "isOrgAdmin": self.is_org_admin(for_user_id) },
             "lanes": {
                 "directory": {
                     "organizationId": self.organization_id,
@@ -237,23 +250,23 @@ impl SimOrgReadModel {
         })
     }
 
-    /// Serves a delta response when `cursor_query` carries a known cursor prefix,
-    /// or a full v6 snapshot otherwise.
+    /// Serves an empty delta response only when `cursor_query` matches the
+    /// latest cursor exactly; stale or absent cursors receive a full v6 snapshot.
     #[must_use]
-    pub fn read_model_response_json(&self, cursor_query: Option<&str>) -> Value {
-        let prefix = format!("sim-org-rm-v6_{}_", self.organization_id);
-        if cursor_query.is_some_and(|cursor| cursor.starts_with(&prefix)) {
+    pub fn read_model_response_json(&self, for_user_id: &str, cursor_query: Option<&str>) -> Value {
+        let current = self.cursor();
+        if cursor_query == Some(current.as_str()) {
             return json!({
                 "version": 6,
                 "organizationId": self.organization_id,
                 "mode": "delta",
                 "hasMore": false,
-                "nextCursor": self.cursor(),
-                "currentUser": { "isOrgAdmin": true },
+                "nextCursor": current,
+                "currentUser": { "isOrgAdmin": self.is_org_admin(for_user_id) },
                 "lanes": {},
             });
         }
-        self.snapshot_json()
+        self.snapshot_json(for_user_id)
     }
 
     /// Serves `GET /principals/:type/:id/policy` (`include_payload = true`) or
@@ -379,14 +392,35 @@ pub(crate) fn commit_group_policy(
             &json!({ "code": "forbidden", "error": "organization access denied" }),
         );
     }
+    let Some(mut candidate_rm) = srv.org_read_models.get(org_id).cloned() else {
+        return json_response(404, &json!({ "code": "not_found", "error": "not found" }));
+    };
+    if !candidate_rm.is_org_admin(user_id) {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
+        return json_response(
+            403,
+            &json!({ "code": "forbidden", "error": "organization admin required" }),
+        );
+    }
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
     let group_req = body.get("groupPolicy").unwrap_or(&Value::Null);
     let org_req = body.get("organizationPolicy").unwrap_or(&Value::Null);
+    let (group_head, org_head) =
+        match candidate_rm.commit_compound_policy(group_id, group_req, org_req) {
+            Ok(heads) => heads,
+            Err(err) => {
+                return json_response(
+                    409,
+                    &json!({ "code": "principal_policy_conflict", "error": err.to_string() }),
+                );
+            }
+        };
     let container_mutations = group_req
         .get("containerMutations")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let snap = srv.snapshot_mutation_state();
     let mut mutation_acks = Vec::with_capacity(container_mutations.len());
     for m_req in &container_mutations {
         match apply_container_mutation_entry(
@@ -399,21 +433,13 @@ pub(crate) fn commit_group_policy(
             now_iso,
         ) {
             Ok(ack) => mutation_acks.push(ack),
-            Err(resp) => return resp,
+            Err(resp) => {
+                srv.restore_mutation_state(snap);
+                return resp;
+            }
         }
     }
-    let Some(rm) = srv.org_read_models.get_mut(org_id) else {
-        return json_response(404, &json!({ "code": "not_found", "error": "not found" }));
-    };
-    let (group_head, org_head) = match rm.commit_compound_policy(group_id, group_req, org_req) {
-        Ok(heads) => heads,
-        Err(err) => {
-            return json_response(
-                409,
-                &json!({ "code": "principal_policy_conflict", "error": err.to_string() }),
-            );
-        }
-    };
+    srv.org_read_models.insert(org_id.to_owned(), candidate_rm);
     json_response(
         200,
         &json!({

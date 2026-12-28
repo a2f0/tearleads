@@ -220,7 +220,7 @@ pub struct SimAuditLog {
     pub session_refresh_rejections: u64,
     /// Count of requests or batch items rejected/deferred for an unsatisfied `minLsn`.
     pub min_lsn_rejections: u64,
-    /// Count of container/document mutation `AccessEvent`s rejected for bad signatures or access.
+    /// Count of container/document mutation `AccessEvent`s or mutation access checks rejected.
     pub access_event_rejections: u64,
 }
 
@@ -250,6 +250,8 @@ pub struct SimServer {
     pub container_access_levels: BTreeMap<String, BTreeMap<String, String>>,
     /// Per-user container revocation tombstones (`(user_id, container_id) -> (discovery_order, updated_at)`).
     pub revoked_user_containers: BTreeMap<(String, String), (u64, String)>,
+    /// Per-container document unlink tombstones (`container_id -> (document_id -> (discovery_order, updated_at))`).
+    pub document_unlink_tombstones: BTreeMap<String, BTreeMap<String, (u64, String)>>,
     /// When `true`, `POST /documents/:id/sync` verifies container write access and
     /// ML-DSA-87 `WriteHeader` signatures/hashes on every outgoing update.
     pub enforce_write_verification: bool,
