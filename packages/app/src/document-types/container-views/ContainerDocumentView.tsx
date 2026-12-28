@@ -11,6 +11,7 @@ import {
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
 import { getDocumentTypeDefinition } from "../registry";
+import { DocumentRowPlace } from "../shared/DocumentRowPlace";
 import { DefaultContainerView } from "./default/DefaultContainerView";
 import { useContainerViewResource } from "./shared/useContainerViewResource";
 
@@ -107,16 +108,19 @@ function ContainerViewSession(props: ContainerDocumentViewProps) {
             <h2>{document.title}</h2>
             <p>{node.name}</p>
           </header>
-          <view.View
-            key={document.id}
-            containerId={node.id}
-            localId={document.id}
-            documentId={document.documentId}
-            documentQueries={documentQueries}
-            readOnly={props.readOnly}
-            revision={revision}
-            onOpenDocument={props.onOpenDocument}
-          />
+          <div className="container-document-view-place" key={document.id}>
+            <DocumentRowPlace>
+              <view.View
+                containerId={node.id}
+                localId={document.id}
+                documentId={document.documentId}
+                documentQueries={documentQueries}
+                readOnly={props.readOnly}
+                revision={revision}
+                onOpenDocument={props.onOpenDocument}
+              />
+            </DocumentRowPlace>
+          </div>
         </div>
       ) : (
         props.children

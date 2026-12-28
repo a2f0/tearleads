@@ -6,7 +6,8 @@
   margin-block-end: var(--space-sm);
 }
 
-.container-document-view {
+.container-document-view,
+.container-document-view-place {
   display: grid;
   gap: var(--space-md);
   min-width: 0;
