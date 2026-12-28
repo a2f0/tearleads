@@ -1,6 +1,8 @@
+import type { CoreAsyncTransport } from "@tearleads/core";
 import { createAsyncEngineBillingProtoMethods } from "@tearleads/core/engine-billing";
-import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
+import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import {
+  type DispatchEngineHost,
   type EngineDispatchSync,
   editFolderThenKickAfterWrite,
 } from "./coLocatedRustDispatchSync";
@@ -27,7 +29,7 @@ type AsyncProjectionAndRemoteCommand = Exclude<
 >;
 
 async function dispatchAsyncBackupStreamCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: AsyncBackupStreamCommand,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
@@ -107,14 +109,26 @@ type AsyncRemoteWorkflowCommand = Extract<
   }
 >;
 
+function requireAsyncBillingTransport(
+  engine: DispatchEngineHost,
+  method: "remoteBillingWorkflow" | "remoteRootBillingAdmin",
+): CoreAsyncTransport {
+  if (typeof engine.protoTransport !== "function") {
+    throw new Error(
+      `DirectEngineHost must provide protoTransport() to execute '${method}'`,
+    );
+  }
+  const transport = engine.protoTransport();
+  return { dispatch: async (bytes) => transport.dispatch(bytes) };
+}
+
 async function dispatchAsyncRemoteWorkflowCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: AsyncRemoteWorkflowCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
-  const applyIfOpen = (
-    status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
-  ) => sync.applyStatus(status);
+  const applyIfOpen = (status: EngineWasmSyncStatus) =>
+    sync.applyStatus(status);
   switch (command.method) {
     case "openIdentity":
       return {
@@ -149,14 +163,14 @@ async function dispatchAsyncRemoteWorkflowCommand(
     }
     case "remoteBillingWorkflow": {
       const status = await createAsyncEngineBillingProtoMethods(
-        engine.protoTransport(),
+        requireAsyncBillingTransport(engine, command.method),
       ).remoteBillingWorkflow(command.input);
       applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
     case "remoteRootBillingAdmin": {
       const status = await createAsyncEngineBillingProtoMethods(
-        engine.protoTransport(),
+        requireAsyncBillingTransport(engine, command.method),
       ).remoteRootBillingAdmin(command.input);
       applyIfOpen(status);
       return { kind: "syncStatus", status };
@@ -183,7 +197,7 @@ type AsyncPolicyJournalCommand = Extract<
 >;
 
 async function dispatchAsyncPolicyJournalCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: AsyncPolicyJournalCommand,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
@@ -211,7 +225,7 @@ async function dispatchAsyncPolicyJournalCommand(
 }
 
 async function dispatchAsyncProjectionAndRemoteCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: AsyncProjectionAndRemoteCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
@@ -303,7 +317,7 @@ async function dispatchAsyncProjectionAndRemoteCommand(
 }
 
 export async function dispatchAsyncWorkflowCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineHost,
   command: CoLocatedRustEngineWorkflowCommand,
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {

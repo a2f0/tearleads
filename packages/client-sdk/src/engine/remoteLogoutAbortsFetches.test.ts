@@ -6,8 +6,8 @@ import type {
 } from "@tearleads/core/engine-wasm";
 import { dispatchAsyncWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustAsyncWorkflowDispatch";
 import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
-import { dispatchWorkflowEngineCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowDispatch";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import type { DirectEngineHost } from "./engineClientTypes";
 
 const SYNC_CONFIG = {
   apiOrigin: "https://api.example",
@@ -76,15 +76,15 @@ type Dispatch = (
 
 const dispatchers: ReadonlyArray<readonly [string, Dispatch]> = [
   [
-    "worker",
-    async ({ remoteAuthWorkflow, runner }, operation) =>
-      dispatchWorkflowEngineCommand(
-        { remoteAuthWorkflow } as unknown as Parameters<
-          typeof dispatchWorkflowEngineCommand
-        >[0],
+    "direct host",
+    ({ remoteAuthWorkflow, runner }, operation) => {
+      const host = { remoteAuthWorkflow } as unknown as DirectEngineHost;
+      return dispatchAsyncWorkflowCommand(
+        host,
         { input: { operation }, method: "remoteAuthWorkflow" },
-        runner,
-      ),
+        createRunnerDispatchSync(host, runner),
+      );
+    },
   ],
   [
     "async host",

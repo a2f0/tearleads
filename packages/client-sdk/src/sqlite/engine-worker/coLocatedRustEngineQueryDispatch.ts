@@ -1,15 +1,9 @@
-import type {
-  AsyncEngineHost,
-  EngineDomainMethods,
-  EngineQueryMethods,
-  EngineWasmSyncMethods,
-  EngineWasmSyncStatus,
-} from "@tearleads/core/engine-wasm";
+import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import type { DispatchEngineHost } from "./coLocatedRustDispatchSync";
 import type {
   CoLocatedRustEngineQueryCommand,
   CoLocatedRustEngineQueryResultPayload,
 } from "./coLocatedRustEngineQueryProtocol";
-import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 type ApplySyncStatus = (status: EngineWasmSyncStatus) => void;
 
@@ -67,38 +61,15 @@ type QueueOrThumbnailCommand = Exclude<
   DocumentListCommand | IdentityOrQueryCommand
 >;
 
-type QueryAndSyncMethods = EngineQueryMethods & EngineWasmSyncMethods;
-type DispatchMode = "sync" | "async";
-type ModeValue<M extends DispatchMode, T> = M extends "async" ? Promise<T> : T;
-type EngineForMode<M extends DispatchMode> = {
-  readonly [K in keyof QueryAndSyncMethods]: (
-    ...args: Parameters<QueryAndSyncMethods[K]>
-  ) => ModeValue<M, ReturnType<QueryAndSyncMethods[K]>>;
-};
-type ModeChain<M extends DispatchMode> = <A, B>(
-  val: ModeValue<M, A>,
-  next: (resolved: A) => ModeValue<M, B>,
-) => ModeValue<M, B>;
-type QueryFinisher<M extends DispatchMode> = <T>(
-  val: ModeValue<M, T>,
-  wrap: (resolved: T) => QueryOrSyncDispatchResult,
-) => ModeValue<M, QueryOrSyncDispatchResult>;
-
-const finishSync: QueryFinisher<"sync"> = (value, wrap) => wrap(value);
-const finishAsync: QueryFinisher<"async"> = async (value, wrap) =>
-  wrap(await value);
-const chainSync: ModeChain<"sync"> = (value, next) => next(value);
-const chainAsync: ModeChain<"async"> = async (value, next) => next(await value);
-
-function dispatchIdentityOrQuery<M extends DispatchMode>(
-  engine: EngineForMode<M>,
+async function dispatchIdentityOrQuery(
+  engine: DispatchEngineHost,
   request: IdentityOrQueryCommand,
-  finish: QueryFinisher<M>,
-): ModeValue<M, QueryOrSyncDispatchResult> {
+): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "bootstrapLocalRootContainer":
-      return finish(
-        engine.bootstrapLocalRootContainer({
+      return {
+        kind: "localRootBootstrapped",
+        result: await engine.bootstrapLocalRootContainer({
           ...(request.containerId !== undefined
             ? { containerId: request.containerId }
             : {}),
@@ -106,154 +77,145 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
             ? { organizationId: request.organizationId }
             : {}),
         }),
-        (result) => ({ kind: "localRootBootstrapped", result }),
-      );
+      };
     case "getBoundUserId":
-      return finish(
-        engine.getBoundUserId(
+      return {
+        kind: "boundUserId",
+        userId: await engine.getBoundUserId(
           request.identityTrustDomain,
           request.signingKeyFingerprint,
         ),
-        (userId) => ({ kind: "boundUserId", userId }),
-      );
+      };
     case "getOrganizationRoot":
-      return finish(engine.getOrganizationRoot(request.input), (root) => ({
+      return {
         kind: "organizationRoot",
-        root,
-      }));
+        root: await engine.getOrganizationRoot(request.input),
+      };
     case "setIdentityAccountBinding":
-      return finish(
-        engine.setIdentityAccountBinding(request.input),
-        (binding) => ({
-          binding,
-          kind: "identityAccountBinding",
-        }),
-      );
+      return {
+        binding: await engine.setIdentityAccountBinding(request.input),
+        kind: "identityAccountBinding",
+      };
     case "getDatabaseCharacteristics":
-      return finish(engine.getDatabaseCharacteristics(), (characteristics) => ({
-        characteristics,
+      return {
+        characteristics: await engine.getDatabaseCharacteristics(),
         kind: "databaseCharacteristics",
-      }));
+      };
     case "listLocalOrganizations":
-      return finish(engine.listLocalOrganizations(), (organizations) => ({
+      return {
         kind: "localOrganizations",
-        organizations,
-      }));
+        organizations: await engine.listLocalOrganizations(),
+      };
     case "loadDocumentSummary":
-      return finish(
-        engine.loadDocumentSummary(
+      return {
+        document: await engine.loadDocumentSummary(
           request.localId,
           request.requireHydrated !== undefined
             ? { requireHydrated: request.requireHydrated }
             : undefined,
         ),
-        (document) => ({ document, kind: "documentSummary" }),
-      );
+        kind: "documentSummary",
+      };
     case "findDocumentSummary":
-      return finish(
-        engine.findDocumentSummary(request.documentId, request.options),
-        (document) => ({ document, kind: "documentSummary" }),
-      );
+      return {
+        document: await engine.findDocumentSummary(
+          request.documentId,
+          request.options,
+        ),
+        kind: "documentSummary",
+      };
     case "searchDocumentsDetailed":
-      return finish(
-        engine.searchDocumentsDetailed(request.options),
-        (result) => ({ kind: "searchDocumentsDetailed", result }),
-      );
+      return {
+        kind: "searchDocumentsDetailed",
+        result: await engine.searchDocumentsDetailed(request.options),
+      };
     case "queryCalendarDetailed":
-      return finish(
-        engine.queryCalendarDetailed(request.options),
-        (result) => ({
-          kind: "calendarDetailed",
-          result,
-        }),
-      );
+      return {
+        kind: "calendarDetailed",
+        result: await engine.queryCalendarDetailed(request.options),
+      };
     case "listCalendarSources":
-      return finish(engine.listCalendarSources(request.options), (result) => ({
+      return {
         kind: "calendarSources",
-        result,
-      }));
+        result: await engine.listCalendarSources(request.options),
+      };
   }
 }
 
-function dispatchDocumentList<M extends DispatchMode>(
-  engine: EngineForMode<M>,
+async function dispatchDocumentList(
+  engine: DispatchEngineHost,
   request: DocumentListCommand,
-  finish: QueryFinisher<M>,
-): ModeValue<M, QueryOrSyncDispatchResult> {
+): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "listAllDocuments":
-      return finish(engine.listAllDocuments(request.options), (result) => ({
+      return {
         kind: "allDocuments",
-        result,
-      }));
+        result: await engine.listAllDocuments(request.options),
+      };
     case "listItemWindow":
-      return finish(engine.listItemWindow(request.input), (result) => ({
+      return {
         kind: "itemWindow",
-        result,
-      }));
+        result: await engine.listItemWindow(request.input),
+      };
     case "digestDocuments":
-      return finish(engine.digestDocuments(request.options), (shards) => ({
+      return {
         kind: "documentDigests",
-        shards,
-      }));
+        shards: await engine.digestDocuments(request.options),
+      };
     case "digestDocumentFolders":
-      return finish(engine.digestDocumentFolders(), (folders) => ({
-        folders,
+      return {
+        folders: await engine.digestDocumentFolders(),
         kind: "documentFolderDigests",
-      }));
+      };
     case "listDocumentFinalVoidUpdateIds":
-      return finish(
-        engine.listDocumentFinalVoidUpdateIds(request.documentId),
-        (updateIds) => ({ kind: "documentFinalVoidUpdateIds", updateIds }),
-      );
+      return {
+        kind: "documentFinalVoidUpdateIds",
+        updateIds: await engine.listDocumentFinalVoidUpdateIds(
+          request.documentId,
+        ),
+      };
   }
 }
 
-function dispatchQueueOrThumbnail<M extends DispatchMode>(
-  engine: EngineForMode<M>,
+async function dispatchQueueOrThumbnail(
+  engine: DispatchEngineHost,
   request: QueueOrThumbnailCommand,
-  finish: QueryFinisher<M>,
-): ModeValue<M, QueryOrSyncDispatchResult> {
+): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "listPendingWrites":
-      return finish(
-        engine.listPendingWrites({
+      return {
+        kind: "pendingWrites",
+        result: await engine.listPendingWrites({
           ...(request.limit !== undefined ? { limit: request.limit } : {}),
           ...(request.withLeavers !== undefined
             ? { withLeavers: request.withLeavers }
             : {}),
         }),
-        (result) => ({ kind: "pendingWrites", result }),
-      );
+      };
     case "loadDocumentSyncState":
-      return finish(engine.loadDocumentSyncState(request.localId), (state) => ({
+      return {
         kind: "documentSyncState",
-        state,
-      }));
+        state: await engine.loadDocumentSyncState(request.localId),
+      };
     case "confirmHeldPlace":
-      return finish(engine.confirmHeldPlace(request.input), (result) => ({
+      return {
         kind: "heldPlaceConfirmed",
-        result,
-      }));
+        result: await engine.confirmHeldPlace(request.input),
+      };
     case "dismissLocalSyncNotice":
-      return finish(
-        engine.dismissLocalSyncNotice(request.noticeId),
-        (result) => ({
-          kind: "localSyncNoticeDismissed",
-          result,
-        }),
-      );
+      return {
+        kind: "localSyncNoticeDismissed",
+        result: await engine.dismissLocalSyncNotice(request.noticeId),
+      };
     case "getBlobThumbnail":
-      return finish(
-        engine.getBlobThumbnail(request.storageKey),
-        (thumbnail) => ({
-          kind: "blobThumbnail",
-          thumbnail,
-        }),
-      );
+      return {
+        kind: "blobThumbnail",
+        thumbnail: await engine.getBlobThumbnail(request.storageKey),
+      };
     case "recordBlobThumbnail":
-      return finish(
-        engine.recordBlobThumbnail({
+      return {
+        kind: "blobThumbnail",
+        thumbnail: await engine.recordBlobThumbnail({
           mimeType: request.mimeType,
           ...(request.rendererVersion !== undefined
             ? { rendererVersion: request.rendererVersion }
@@ -261,43 +223,45 @@ function dispatchQueueOrThumbnail<M extends DispatchMode>(
           status: request.status,
           storageKey: request.storageKey,
         }),
-        (thumbnail) => ({ kind: "blobThumbnail", thumbnail }),
-      );
-    case "deleteBlobThumbnail":
-      return finish(engine.deleteBlobThumbnail(request.storageKey), (res) => ({
+      };
+    case "deleteBlobThumbnail": {
+      const res = await engine.deleteBlobThumbnail(request.storageKey);
+      return {
         deleted: res.deleted,
         kind: "blobThumbnailDeleted",
         storageKey: res.storageKey,
-      }));
-    case "clearBlobThumbnails":
-      return finish(engine.clearBlobThumbnails(), (res) => ({
+      };
+    }
+    case "clearBlobThumbnails": {
+      const res = await engine.clearBlobThumbnails();
+      return {
         clearedCount: res.clearedCount,
         kind: "blobThumbnailsCleared",
-      }));
+      };
+    }
     case "listBlobsNeedingThumbnails":
-      return finish(
-        engine.listBlobsNeedingThumbnails({
+      return {
+        kind: "blobsNeedingThumbnails",
+        result: await engine.listBlobsNeedingThumbnails({
           ...(request.after !== undefined ? { after: request.after } : {}),
           ...(request.limit !== undefined ? { limit: request.limit } : {}),
           ...(request.rendererVersion !== undefined
             ? { rendererVersion: request.rendererVersion }
             : {}),
         }),
-        (result) => ({ kind: "blobsNeedingThumbnails", result }),
-      );
+      };
     case "listContactIdentityCandidates":
-      return finish(
-        engine.listContactIdentityCandidates(request.options),
-        (candidates) => ({ candidates, kind: "contactIdentityCandidates" }),
-      );
+      return {
+        candidates: await engine.listContactIdentityCandidates(request.options),
+        kind: "contactIdentityCandidates",
+      };
   }
 }
 
-function dispatchLocalQuery<M extends DispatchMode>(
-  engine: EngineForMode<M>,
+async function dispatchLocalQuery(
+  engine: DispatchEngineHost,
   request: LocalQueryCommand,
-  finish: QueryFinisher<M>,
-): ModeValue<M, QueryOrSyncDispatchResult> {
+): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "listPendingWrites":
     case "loadDocumentSyncState":
@@ -309,109 +273,57 @@ function dispatchLocalQuery<M extends DispatchMode>(
     case "clearBlobThumbnails":
     case "listBlobsNeedingThumbnails":
     case "listContactIdentityCandidates":
-      return dispatchQueueOrThumbnail(engine, request, finish);
+      return dispatchQueueOrThumbnail(engine, request);
     case "digestDocuments":
     case "digestDocumentFolders":
     case "listAllDocuments":
     case "listDocumentFinalVoidUpdateIds":
     case "listItemWindow":
-      return dispatchDocumentList(engine, request, finish);
+      return dispatchDocumentList(engine, request);
     default:
-      return dispatchIdentityOrQuery(engine, request, finish);
+      return dispatchIdentityOrQuery(engine, request);
   }
 }
 
-function dispatchExtraSyncCommand<M extends DispatchMode>(
-  engine: EngineForMode<M>,
+async function dispatchExtraSyncCommand(
+  engine: DispatchEngineHost,
   request: SyncExtraCommand,
-  chain: ModeChain<M>,
-  finish: QueryFinisher<M>,
   applyStatus: ApplySyncStatus,
-): ModeValue<M, QueryOrSyncDispatchResult> {
-  const wrapStatus = (
-    status: EngineWasmSyncStatus,
-  ): QueryOrSyncDispatchResult => {
-    applyStatus(status);
-    return { kind: "syncStatus", status };
-  };
+): Promise<QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "syncRequestDocumentSync":
-      return finish(
-        chain(
-          engine.syncRequestDocumentSync(
-            request.localId,
-            request.documentId,
-            request.ifNeeded,
-          ),
-          () => engine.syncStep(),
-        ),
-        wrapStatus,
+      await engine.syncRequestDocumentSync(
+        request.localId,
+        request.documentId,
+        request.ifNeeded,
       );
+      break;
     case "syncRequestAttachmentSync":
-      return finish(
-        chain(
-          engine.syncRequestAttachmentSync(request.localId, request.documentId),
-          () => engine.syncStep(),
-        ),
-        wrapStatus,
+      await engine.syncRequestAttachmentSync(
+        request.localId,
+        request.documentId,
       );
+      break;
     case "syncWantGroupNames":
-      return finish(
-        chain(engine.syncWantGroupNames(request.organizationId), () =>
-          engine.syncStep(),
-        ),
-        wrapStatus,
-      );
+      await engine.syncWantGroupNames(request.organizationId);
+      break;
   }
+  const status = await engine.syncStep();
+  applyStatus(status);
+  return { kind: "syncStatus", status };
 }
 
-function dispatchQueryOrSyncShared<M extends DispatchMode>(
-  engine: EngineForMode<M>,
-  request: CoLocatedRustEngineQueryCommand,
-  chain: ModeChain<M>,
-  finish: QueryFinisher<M>,
-  applyStatus: ApplySyncStatus,
-): ModeValue<M, QueryOrSyncDispatchResult> {
-  switch (request.method) {
-    case "syncRequestDocumentSync":
-    case "syncRequestAttachmentSync":
-    case "syncWantGroupNames":
-      return dispatchExtraSyncCommand(
-        engine,
-        request,
-        chain,
-        finish,
-        applyStatus,
-      );
-    default:
-      return dispatchLocalQuery(engine, request, finish);
-  }
-}
-
-export function dispatchQueryOrSyncExtraCommand(
-  engine: EngineDomainMethods & EngineWasmSyncMethods,
-  request: CoLocatedRustEngineQueryCommand,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-): QueryOrSyncDispatchResult {
-  return dispatchQueryOrSyncShared<"sync">(
-    engine,
-    request,
-    chainSync,
-    finishSync,
-    (status) => syncRunner?.applyStatus(status),
-  );
-}
-
-export function dispatchAsyncQueryOrSyncExtraShared(
-  engine: AsyncEngineHost,
+export async function dispatchAsyncQueryOrSyncExtraShared(
+  engine: DispatchEngineHost,
   request: CoLocatedRustEngineQueryCommand,
   applyStatus: ApplySyncStatus,
 ): Promise<QueryOrSyncDispatchResult> {
-  return dispatchQueryOrSyncShared<"async">(
-    engine,
-    request,
-    chainAsync,
-    finishAsync,
-    applyStatus,
-  );
+  switch (request.method) {
+    case "syncRequestDocumentSync":
+    case "syncRequestAttachmentSync":
+    case "syncWantGroupNames":
+      return dispatchExtraSyncCommand(engine, request, applyStatus);
+    default:
+      return dispatchLocalQuery(engine, request);
+  }
 }

@@ -2,7 +2,7 @@ import {
   diffEngineSliceRevisions,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
-import { dispatchRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustEngineDispatch";
+import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import type {
@@ -44,13 +44,14 @@ export interface CreateDirectEngineTransportOptions {
   readonly allowLocalSeeding?: boolean | undefined;
 }
 
-function executeDirectCommand(
+async function executeDirectCommand(
   host: DirectEngineHost,
   command: EngineClientCommand,
   pushHub: CoLocatedRustPushEventHub,
   batcher: EngineInvalidationBatcher,
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
-): EngineClientCommandResult {
+  isClosed: () => boolean,
+): Promise<EngineClientCommandResult> {
   const before = ENGINE_READ_ONLY_METHODS.has(command.method)
     ? null
     : indexEngineSliceRevisions(host.listSliceRevisions());
@@ -58,11 +59,16 @@ function executeDirectCommand(
   batcher.pendingSlices = collected;
   let result: EngineClientCommandResult;
   try {
-    result = dispatchRustEngineCommand(host, command, syncRunner);
+    result = await dispatchAsyncRustEngineCommand(
+      host,
+      command,
+      syncRunner,
+      isClosed,
+    );
   } finally {
     batcher.pendingSlices = null;
   }
-  if (before !== null) {
+  if (!isClosed() && before !== null) {
     for (const slice of diffEngineSliceRevisions(
       before,
       host.listSliceRevisions(),
@@ -76,10 +82,11 @@ function executeDirectCommand(
       collected.add("blobs");
     }
   }
-  if (collected.size > 0) {
+  if (!isClosed() && collected.size > 0) {
     pushHub.emitInvalidation(Array.from(collected));
   }
-  const syncStatus = syncRunner ? null : extractCommandSyncStatus(result);
+  const syncStatus =
+    syncRunner || isClosed() ? null : extractCommandSyncStatus(result);
   if (syncStatus) {
     pushHub.emitSyncStatus(syncStatus);
   }
@@ -104,7 +111,7 @@ export function createDirectEngineTransport(
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
 
-  const runSerialized = <T>(fn: () => T): Promise<T> => {
+  const runSerialized = <T>(fn: () => Promise<T> | T): Promise<T> => {
     const run = queue.then(() => {
       if (closed) {
         throw new Error("Direct Rust engine transport is closed.");
@@ -176,6 +183,7 @@ export function createDirectEngineTransport(
           pushHub,
           batcher,
           syncRunner,
+          () => closed,
         );
       });
     },

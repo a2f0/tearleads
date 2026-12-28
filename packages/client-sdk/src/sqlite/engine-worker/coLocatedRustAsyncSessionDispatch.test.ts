@@ -3,7 +3,7 @@ import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm"
 import {
   shouldKickSyncAfterSessionEdit,
   shouldKickSyncAfterSessionOpen,
-} from "./coLocatedRustEngineExtraDispatch";
+} from "./coLocatedRustAsyncSessionDispatch";
 
 function opened(
   state: Partial<

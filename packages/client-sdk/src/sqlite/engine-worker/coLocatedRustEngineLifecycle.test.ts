@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { ErrorCode, TearleadsCoreError } from "@tearleads/core";
+import type {
+  EngineWasmSyncStatus,
+  EngineWasmWorkerSyncMethods,
+} from "@tearleads/core/engine-wasm";
+import { dispatchAsyncSyncCommand } from "./coLocatedRustAsyncSyncDispatch";
 import {
   buildTrappingEngineWasm,
   createFakeDb,
@@ -13,6 +18,7 @@ import {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "./coLocatedRustEngineWorker";
+import { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 import type { CoLocatedRustWorkerMessage } from "./coLocatedRustWorkerProtocol";
 import { describeWorkerError } from "./coLocatedRustWorkerResponses";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
@@ -401,6 +407,80 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
     expect(result.ok).toBe(false);
     expect(counts).toEqual({ closed: 1, deleted: 0, opened: 1 });
     expect(host.state.status).toBe("closed");
+  });
+
+  test("WASM trap during async sync control command transitions worker to failed and closes DB", async () => {
+    const { backend, counts } = createTrackingBackend();
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend,
+      wasmModule: trappingModule,
+    });
+    expect(
+      (
+        await dispatchEngineRequest(host, {
+          id: 1,
+          method: "open",
+          options: TEST_OPEN_OPTIONS,
+        })
+      ).ok,
+    ).toBe(true);
+    const trapped = await dispatchEngineRequest(host, {
+      id: 2,
+      method: "syncStatus",
+    });
+    expect(trapped.ok).toBe(false);
+    expect(host.state.status).toBe("failed");
+    expect(counts).toEqual({ closed: 1, deleted: 0, opened: 1 });
+    host.dispose();
+  });
+
+  test("dispatchAsyncSyncCommand does not retain config or session token if closed mid-command", async () => {
+    const status = {
+      authenticated: true,
+      effects: [],
+      lifecycle: "active",
+    } as unknown as EngineWasmSyncStatus;
+    const config = {
+      apiOrigin: "https://api.example",
+      appKind: "documents",
+      deviceId: "dev-1",
+      userId: "u-1",
+    };
+    const session = { issuedAtMs: 1, token: "tok-mid-close", userId: "u-1" };
+    const runCase = async (
+      mode: "setSession" | "startFresh" | "startReuse",
+    ) => {
+      let closed = false;
+      const runner = new CoLocatedRustSyncEffectRunner({
+        runSerializedSyncCallback: async () => {},
+      });
+      if (mode === "startReuse") runner.setActiveSyncConfig(config, "tok-old");
+      const close = () => {
+        closed = true;
+        runner.stop();
+        return status;
+      };
+      const engine = {
+        syncInit: mode === "startFresh" ? close : () => status,
+        syncRequestCrawl: () => status,
+        syncSetSession: mode === "startFresh" ? () => status : close,
+        syncStatus: () => status,
+        syncStep: () => status,
+      } as unknown as EngineWasmWorkerSyncMethods;
+      await dispatchAsyncSyncCommand(
+        engine,
+        mode === "setSession"
+          ? { method: "syncSetSession", session }
+          : { config, method: "syncStart", session },
+        runner,
+        () => closed,
+      );
+      expect(runner.matchesActiveSessionToken(session.token)).toBe(false);
+      expect(runner.matchesActiveSyncConfig(config)).toBe(false);
+    };
+    await runCase("setSession");
+    await runCase("startFresh");
+    await runCase("startReuse");
   });
 
   test("describeWorkerError preserves TearleadsCoreError error code alongside message", () => {

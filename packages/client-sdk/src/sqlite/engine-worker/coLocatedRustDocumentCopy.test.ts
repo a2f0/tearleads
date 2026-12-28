@@ -1,6 +1,9 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { EngineCopyDocumentResult } from "@tearleads/core/engine-wasm";
-import { dispatchExtraEngineCommand } from "./coLocatedRustEngineExtraDispatch";
+import type {
+  AsyncEngineHost,
+  EngineCopyDocumentResult,
+} from "@tearleads/core/engine-wasm";
+import { dispatchAsyncRustEngineCommand } from "./coLocatedRustAsyncDispatch";
 import { isCoLocatedRustEngineRequest } from "./coLocatedRustEngineProtocol";
 import { dirtySlicesForRustCommand } from "./coLocatedRustPushHub";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
@@ -52,13 +55,13 @@ describe("a copy of a document", () => {
     expect(views("contact")).toContain("contacts");
   });
 
-  test("starts its upload", () => {
+  test("starts its upload", async () => {
     const applyStatus = mock((_status: unknown) => {});
-    const payload = dispatchExtraEngineCommand(
+    const payload = await dispatchAsyncRustEngineCommand(
       {
-        copyDocument: () => copied("note"),
-        syncStep: () => ({}),
-      } as unknown as Parameters<typeof dispatchExtraEngineCommand>[0],
+        copyDocument: async () => copied("note"),
+        syncStep: async () => ({}),
+      } as unknown as AsyncEngineHost,
       command,
       {
         applyStatus,
