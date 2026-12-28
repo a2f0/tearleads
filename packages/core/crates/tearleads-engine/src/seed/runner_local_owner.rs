@@ -38,6 +38,7 @@ use super::documents::{
 use super::owner_merge::apply_owner_merge_to_loro_doc;
 use super::runner::{SeedContinuityLocalInput, SeedContinuityLocalReport};
 use super::runner_local_docs::seed_one_document_local;
+use super::runner_local_links::SeededDocRef;
 use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
 
@@ -53,7 +54,7 @@ pub(super) fn seed_owner_self_contact_local<S, B, A>(
     contacts_container_id: &str,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_ids_by_symbolic_id: &mut StringMap<String>,
+    doc_refs_by_symbolic_id: &mut StringMap<SeededDocRef>,
     input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,
@@ -123,7 +124,10 @@ where
             )?;
             report.documents_skipped_existing += 1;
             report.attachments_written += written;
-            Some(existing.document_id.unwrap_or(owner_doc_id))
+            Some(SeededDocRef {
+                local_id: existing.local_id,
+                expected_document_id: existing.document_id.unwrap_or(owner_doc_id),
+            })
         }
         None => seed_one_document_local(
             storage,
@@ -139,12 +143,15 @@ where
             timestamp_iso,
             report,
         )?
-        .map(|(_, doc_id)| doc_id),
+        .map(|(local_id, expected_document_id)| SeededDocRef {
+            local_id,
+            expected_document_id,
+        }),
     };
-    if let Some(doc_id) = maybe_doc_id
+    if let Some(doc_ref) = maybe_doc_id
         && let Some(ref sym_id) = owner_doc.id
     {
-        doc_ids_by_symbolic_id.insert(sym_id.clone(), doc_id);
+        doc_refs_by_symbolic_id.insert(sym_id.clone(), doc_ref);
     }
     Ok(())
 }

@@ -23,7 +23,7 @@ use super::container_metadata::CONTAINER_METADATA_APP_KIND;
 use super::deterministic::{
     derive_stable_document_id, seed_digest_bytes, seed_digest_str, seed_folder_id, seed_local_id,
 };
-use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
+use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity_local};
 use super::spec::{MemoryAssetSource, load_continuity_assets, parse_seed_spec_json};
 use super::verify::{VerifySeedLocalInput, verify_seed_local};
 
@@ -221,7 +221,7 @@ fn assert_v9_org_and_folders(
     );
     let rosa_local = seed_local_id(key, "root-1", dataset_sha256, "contact/0").unwrap();
     let rosa_doc_id = derive_stable_document_id(&rosa_local);
-    let rosa_links = list_document_container_links(db, &rosa_doc_id).unwrap();
+    let rosa_links = list_document_container_links(db, &rosa_local).unwrap();
     assert!(rosa_links.iter().any(|id| id == contacts_container_id));
     assert!(rosa_links.contains(&mom_id));
 
@@ -309,6 +309,7 @@ fn schema_v9_local_seed_and_verify_covers_all_features_and_is_multiday_idempoten
         owner_self_contact_local_id: Some(self_local_id),
         owner_encapsulation_public_key_b64: Some(enc_pub_b64),
         runtime_peer_seed: Some("device-seed-a"),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     };
     let r1 = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input_day1).unwrap();
     assert_eq!(r1.documents_created, 9);
@@ -427,6 +428,7 @@ fn local_seeding_skips_member_additions_on_remotely_purged_folder_docs() {
         owner_self_contact_local_id: None,
         owner_encapsulation_public_key_b64: None,
         runtime_peer_seed: None,
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     };
     let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &base_input).unwrap();
 

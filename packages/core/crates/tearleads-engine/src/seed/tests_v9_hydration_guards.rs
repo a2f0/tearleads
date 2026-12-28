@@ -32,11 +32,11 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_system_container_id};
-use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
+use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity_local};
 use super::tests_v9::build_v9_showcase_source;
 use super::verify::{VerifySeedLocalInput, verify_seed_local};
 
-fn seed_input<'a>(
+pub(super) fn seed_input<'a>(
     key: &'a [u8; 32],
     self_local: Option<&'a str>,
     peer_seed: &'a str,
@@ -52,10 +52,14 @@ fn seed_input<'a>(
         owner_self_contact_local_id: self_local,
         owner_encapsulation_public_key_b64: None,
         runtime_peer_seed: Some(peer_seed),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     }
 }
 
-fn verify_input<'a>(key: &'a [u8; 32], self_local: Option<&'a str>) -> VerifySeedLocalInput<'a> {
+pub(super) fn verify_input<'a>(
+    key: &'a [u8; 32],
+    self_local: Option<&'a str>,
+) -> VerifySeedLocalInput<'a> {
     VerifySeedLocalInput {
         root_id: "root-1",
         writer_user_id: "user-maya",
@@ -86,7 +90,12 @@ fn remote_folder_record(id: &str, parent_id: &str) -> ContainerRecord {
     }
 }
 
-fn remote_doc_record(app_kind: &str, local_id: &str, doc_id: &str, vv: String) -> DocumentRecord {
+pub(super) fn remote_doc_record(
+    app_kind: &str,
+    local_id: &str,
+    doc_id: &str,
+    vv: String,
+) -> DocumentRecord {
     DocumentRecord {
         app_kind: app_kind.to_owned(),
         local_id: local_id.to_owned(),
@@ -143,6 +152,62 @@ fn seed_downloaded_folder_meta(
     .unwrap();
 }
 
+pub(super) fn seed_remote_doc(
+    db: &mut impl tearleads_client::ports::StoragePort,
+    doc_kind: &str,
+    local_id: &str,
+    doc_id: &str,
+    contacts_id: Option<&str>,
+    peer_id: u64,
+    fields: &[(&str, &str)],
+) {
+    let doc = create_document_with_peer_id(peer_id).unwrap();
+    initialize_document_kind(&doc, doc_kind).unwrap();
+    let initial = StringMap::from_pairs(
+        fields
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), Some((*v).to_owned()))),
+    );
+    write_structured_fields(&doc, &initial).unwrap();
+    doc.commit();
+    let vv = encode_version_vector(&doc);
+    let snap = encode_base64(&export_full_history_snapshot(&doc).unwrap());
+    upsert_document(
+        db,
+        &remote_doc_record("documents", local_id, doc_id, vv.clone()),
+    )
+    .unwrap();
+    let _ = save_history_checkpoint_cas(
+        db,
+        &DocumentHistoryCheckpoint {
+            app_kind: "documents".to_owned(),
+            local_id: local_id.to_owned(),
+            snapshot: snap,
+            end_version_vector: vv,
+            revision: "remote-v1".to_owned(),
+            updated_at: "2026-03-01T00:00:00.000Z".to_owned(),
+        },
+        None,
+    )
+    .unwrap();
+    if let Some(cid) = contacts_id {
+        let _ = materialize_document_projections(
+            db,
+            &doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: Some(doc_id),
+                container_id: Some(cid),
+                organization_id: Some("org-1"),
+                icon: None,
+                updated_at: "2026-03-01T00:00:00.000Z",
+            },
+        )
+        .unwrap();
+        replace_document_container_links(db, local_id, &[cid], "2026-03-01T00:00:00.000Z").unwrap();
+    }
+}
+
 #[test]
 fn local_seed_merges_and_verifies_uuid_keyed_owner_self_contact() {
     let dir = TempTestDir::new("seed-v9-uuid-owner-merge");
@@ -157,53 +222,15 @@ fn local_seed_merges_and_verifies_uuid_keyed_owner_self_contact() {
     let self_local = "self_contact_v1_seconddevice01";
     let owner_doc_id = derive_stable_document_id(self_local);
     // Second device lists the remote self-contact under `local_id == document_id` (UUID).
-    let doc = create_document_with_peer_id(21).unwrap();
-    initialize_document_kind(&doc, "contact").unwrap();
-    let mut initial = StringMap::new();
-    initial.insert("firstName".to_owned(), Some("You".to_owned()));
-    initial.insert("isSelf".to_owned(), Some("1".to_owned()));
-    write_structured_fields(&doc, &initial).unwrap();
-    doc.commit();
-    let vv = encode_version_vector(&doc);
-    let snap = encode_base64(&export_full_history_snapshot(&doc).unwrap());
-    upsert_document(
+    seed_remote_doc(
         &mut db,
-        &remote_doc_record("documents", &owner_doc_id, &owner_doc_id, vv.clone()),
-    )
-    .unwrap();
-    let _ = save_history_checkpoint_cas(
-        &mut db,
-        &DocumentHistoryCheckpoint {
-            app_kind: "documents".to_owned(),
-            local_id: owner_doc_id.clone(),
-            snapshot: snap,
-            end_version_vector: vv,
-            revision: "remote-v1".to_owned(),
-            updated_at: "2026-03-01T00:00:00.000Z".to_owned(),
-        },
-        None,
-    )
-    .unwrap();
-    let _ = materialize_document_projections(
-        &mut db,
-        &doc,
-        &DocumentMaterializationInput {
-            local_id: &owner_doc_id,
-            document_id: Some(&owner_doc_id),
-            container_id: Some(&contacts_id),
-            organization_id: Some("org-1"),
-            icon: None,
-            updated_at: "2026-03-01T00:00:00.000Z",
-        },
-    )
-    .unwrap();
-    replace_document_container_links(
-        &mut db,
+        "contact",
         &owner_doc_id,
-        &[contacts_id.as_str()],
-        "2026-03-01T00:00:00.000Z",
-    )
-    .unwrap();
+        &owner_doc_id,
+        Some(&contacts_id),
+        21,
+        &[("firstName", "You"), ("isSelf", "1")],
+    );
 
     let mut source = build_v9_showcase_source();
     let input = seed_input(&key, Some(self_local), "device-2-uuid-owner");
@@ -297,32 +324,15 @@ fn local_seed_renames_uuid_keyed_organization_profile_in_place() {
 
     let org_preferred = "org-profile:org-1";
     let org_doc_id = derive_stable_document_id(org_preferred);
-    let doc = create_document_with_peer_id(22).unwrap();
-    initialize_document_kind(&doc, "organization_profile").unwrap();
-    let mut initial = StringMap::new();
-    initial.insert("name".to_owned(), Some("Personal Org".to_owned()));
-    write_structured_fields(&doc, &initial).unwrap();
-    doc.commit();
-    let vv = encode_version_vector(&doc);
-    let snap = encode_base64(&export_full_history_snapshot(&doc).unwrap());
-    upsert_document(
+    seed_remote_doc(
         &mut db,
-        &remote_doc_record("documents", &org_doc_id, &org_doc_id, vv.clone()),
-    )
-    .unwrap();
-    let _ = save_history_checkpoint_cas(
-        &mut db,
-        &DocumentHistoryCheckpoint {
-            app_kind: "documents".to_owned(),
-            local_id: org_doc_id.clone(),
-            snapshot: snap,
-            end_version_vector: vv,
-            revision: "remote-org-v1".to_owned(),
-            updated_at: "2026-03-01T00:00:00.000Z".to_owned(),
-        },
+        "organization_profile",
+        &org_doc_id,
+        &org_doc_id,
         None,
-    )
-    .unwrap();
+        22,
+        &[("name", "Personal Org")],
+    );
 
     let mut source = build_v9_showcase_source();
     let input = seed_input(&key, None, "device-2-uuid-org");

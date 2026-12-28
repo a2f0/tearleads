@@ -36,6 +36,7 @@ mod container_metadata_retry;
 mod container_metadata_trash;
 mod document_create_plan;
 mod document_local_helpers;
+mod document_local_persist;
 mod document_online_recovery;
 mod documents_prepare;
 mod documents_v9;
@@ -52,7 +53,9 @@ mod roster_grants;
 mod roster_profiles;
 mod roster_rematerialize;
 mod runner_local_additions;
+mod runner_local_containers;
 mod runner_local_docs;
+mod runner_local_links;
 mod runner_local_owner;
 mod runner_local_v9;
 mod runner_online;
@@ -80,6 +83,8 @@ mod tests_builder;
 mod tests_contacts_slot;
 #[cfg(test)]
 mod tests_deterministic;
+#[cfg(test)]
+mod tests_device_first_sync;
 #[cfg(test)]
 mod tests_doc_recovery;
 #[cfg(test)]

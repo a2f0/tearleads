@@ -118,12 +118,12 @@ pub(super) fn export_updated_meta_doc(
     })
 }
 
-pub(super) struct MetadataEditSpec<'a> {
-    pub(super) container: &'a ContainerRecord,
-    pub(super) writer: &'a RecordWriter,
-    pub(super) now_iso: &'a str,
-    pub(super) savepoint_name: &'a str,
-    pub(super) sync_projection_fields: bool,
+pub(crate) struct MetadataEditSpec<'a> {
+    pub(crate) container: &'a ContainerRecord,
+    pub(crate) writer: &'a RecordWriter,
+    pub(crate) now_iso: &'a str,
+    pub(crate) savepoint_name: &'a str,
+    pub(crate) sync_projection_fields: bool,
 }
 
 struct PersistedMetaRows {
@@ -208,7 +208,7 @@ fn update_container_projection_row<S: StoragePort + ?Sized>(
 /// updates `containers.display_name` / `icon` / `local_updated_at`, and keeps
 /// `container_search_content` synchronized atomically inside a `SAVEPOINT`.
 #[inline(never)]
-pub(super) fn persist_container_metadata_edit<S, R>(
+pub(crate) fn persist_container_metadata_edit<S, R>(
     storage: &mut S,
     rng: &mut R,
     spec: &MetadataEditSpec<'_>,

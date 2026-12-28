@@ -19,7 +19,9 @@ use super::documents::{
     resolve_seed_document_for_account,
 };
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
-use super::verify::{VerifySeedLocalInput, VerifySeedReport, verify_one_document_local};
+use super::verify::{
+    VerifiedLocalDocRef, VerifySeedLocalInput, VerifySeedReport, verify_one_document_local,
+};
 use super::verify_online::{apply_expected_file_additions, apply_expected_note_additions};
 
 pub(super) fn find_seeded_trash_container<S: StoragePort + ?Sized>(
@@ -54,7 +56,7 @@ pub(super) fn verify_folders_local<S, B, A>(
     parent_id: &str,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_ids_by_symbolic_id: &mut StringMap<String>,
+    doc_refs_by_symbolic_id: &mut StringMap<VerifiedLocalDocRef>,
     input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
 ) -> Result<(), SeedError>
@@ -87,7 +89,7 @@ where
             } else {
                 note.document.clone()
             };
-            let doc_id = verify_one_document_local(
+            let doc_ref = verify_one_document_local(
                 storage,
                 blob_store,
                 asset_source,
@@ -102,7 +104,7 @@ where
                 report,
             )?;
             if let Some(ref sym_id) = note.document.id {
-                doc_ids_by_symbolic_id.insert(sym_id.clone(), doc_id);
+                doc_refs_by_symbolic_id.insert(sym_id.clone(), doc_ref);
             }
         }
         for file in &folder.files {
@@ -115,7 +117,7 @@ where
                 &folder_id,
                 reference_date,
                 resolve_assignee,
-                doc_ids_by_symbolic_id,
+                doc_refs_by_symbolic_id,
                 input,
                 report,
             )?;
@@ -155,7 +157,7 @@ where
             &folder_id,
             reference_date,
             resolve_assignee,
-            doc_ids_by_symbolic_id,
+            doc_refs_by_symbolic_id,
             input,
             report,
         )?;
@@ -173,7 +175,7 @@ fn verify_folder_file_local<S, B, A>(
     folder_id: &str,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_ids_by_symbolic_id: &mut StringMap<String>,
+    doc_refs_by_symbolic_id: &mut StringMap<VerifiedLocalDocRef>,
     input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
 ) -> Result<(), SeedError>
@@ -232,7 +234,7 @@ where
     } else {
         base_resolved
     };
-    let verified_doc_id = verify_one_document_local(
+    let verified_doc_ref = verify_one_document_local(
         storage,
         blob_store,
         asset_source,
@@ -247,7 +249,7 @@ where
         report,
     )?;
     if let Some(ref sym_id) = file.document.id {
-        doc_ids_by_symbolic_id.insert(sym_id.clone(), verified_doc_id);
+        doc_refs_by_symbolic_id.insert(sym_id.clone(), verified_doc_ref);
     }
     Ok(())
 }
@@ -256,19 +258,19 @@ pub(super) fn verify_folder_links_and_primary_docs_local<S: StoragePort + ?Sized
     storage: &mut S,
     folders: &[ContinuityFolder],
     parent_id: &str,
-    doc_ids_by_symbolic_id: &StringMap<String>,
+    doc_refs_by_symbolic_id: &StringMap<VerifiedLocalDocRef>,
     signing_private_key: &[u8],
 ) -> Result<(), SeedError> {
     for folder in folders {
         let folder_id = seed_folder_id(signing_private_key, parent_id, &folder.name)?;
         for sym_id in &folder.linked_documents {
-            let Some(doc_id) = doc_ids_by_symbolic_id.get(sym_id) else {
+            let Some(doc_ref) = doc_refs_by_symbolic_id.get(sym_id) else {
                 return Err(SeedError::VerificationFailed(format!(
                     "Missing linked document target {sym_id} for folder {}",
                     folder.name
                 )));
             };
-            let links = list_document_container_links(storage, doc_id)?;
+            let links = list_document_container_links(storage, &doc_ref.link_key)?;
             if !links.iter().any(|id| id == &folder_id) {
                 return Err(SeedError::VerificationFailed(format!(
                     "Missing multi-folder link {sym_id} -> {}",
@@ -277,7 +279,7 @@ pub(super) fn verify_folder_links_and_primary_docs_local<S: StoragePort + ?Sized
             }
         }
         if let Some(ref primary_sym) = folder.primary_document {
-            if !doc_ids_by_symbolic_id.contains_key(primary_sym) {
+            if !doc_refs_by_symbolic_id.contains_key(primary_sym) {
                 return Err(SeedError::VerificationFailed(format!(
                     "Missing primaryDocument target {primary_sym} for folder {}",
                     folder.name
@@ -307,7 +309,7 @@ pub(super) fn verify_folder_links_and_primary_docs_local<S: StoragePort + ?Sized
             storage,
             &folder.folders,
             &folder_id,
-            doc_ids_by_symbolic_id,
+            doc_refs_by_symbolic_id,
             signing_private_key,
         )?;
     }

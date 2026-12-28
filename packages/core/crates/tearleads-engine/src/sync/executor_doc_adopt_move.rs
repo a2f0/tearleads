@@ -8,13 +8,13 @@ use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::document_runtime::IntentLinkOperation;
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, find_document_by_server_id, get_document, get_document_projection,
     list_document_create_targets, set_document_sync_failure,
 };
-use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::intent_ops::{get_local_intent, reset_local_intent_to_pending_cas};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
     FULL_RESCAN_REVALIDATION_PREFIX, is_full_rescan_revalidation,
@@ -146,7 +146,13 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
         )?;
         return Ok(());
     }
-    let link_refs: Vec<&str> = spec.server_linked.iter().map(String::as_str).collect();
+    let merged_links = merge_replayable_placement_links_and_unblock(
+        tx,
+        spec.document_id,
+        spec.server_linked,
+        spec.now_iso,
+    )?;
+    let link_refs: Vec<&str> = merged_links.iter().map(String::as_str).collect();
     update_local_document_projection_and_links(
         tx,
         spec.local_id,
@@ -155,6 +161,54 @@ pub(super) fn apply_adopted_links_and_optional_move<S: StoragePort + ?Sized>(
         &link_refs,
         spec.now_iso,
     )
+}
+
+fn merge_replayable_placement_links_and_unblock<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    document_id: &str,
+    server_linked: &[String],
+    now_iso: &str,
+) -> Result<Vec<String>, RepoError> {
+    let mut merged_links: Vec<String> = server_linked.to_vec();
+    let Some(existing_intent) =
+        get_local_intent(tx, LocalIntentLane::DocumentPlacement, document_id)?
+    else {
+        return Ok(merged_links);
+    };
+    if !is_replayable_placement_intent(&existing_intent) {
+        return Ok(merged_links);
+    }
+    let targets = list_intent_link_targets(tx, std::slice::from_ref(&existing_intent.id))?
+        .remove(&existing_intent.id)
+        .unwrap_or_default();
+    let mut all_wanted_synced = true;
+    for target in &targets {
+        if !target.operation.is_wanted() {
+            continue;
+        }
+        if !merged_links.iter().any(|cid| cid == &target.container_id) {
+            merged_links.push(target.container_id.clone());
+        }
+        if get_container(tx, &target.container_id)?
+            .is_none_or(|ctr| ctr.server_created_at.is_none())
+        {
+            all_wanted_synced = false;
+        }
+    }
+    if existing_intent.sync_status == LocalIntentSyncStatus::Blocked
+        && existing_intent.failure_code.is_none()
+        && all_wanted_synced
+    {
+        let _ = reset_local_intent_to_pending_cas(
+            tx,
+            LocalIntentLane::DocumentPlacement,
+            document_id,
+            &existing_intent.id,
+            &existing_intent.updated_at,
+            now_iso,
+        )?;
+    }
+    Ok(merged_links)
 }
 
 pub(super) fn build_primed_doc_projection_from_create(

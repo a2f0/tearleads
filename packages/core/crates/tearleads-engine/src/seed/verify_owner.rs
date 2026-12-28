@@ -8,7 +8,8 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::projectors::{RawFieldValue, project_document_state};
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_client::repos::documents::{
-    DocumentRecord, find_document_by_server_id, get_document,
+    DocumentRecord, find_document_by_server_id, get_document, get_document_projection,
+    list_document_container_links,
 };
 use tearleads_core::canonical::{StringMap, StringSet};
 
@@ -238,30 +239,53 @@ where
     Ok(())
 }
 
-/// Resolves a locally seeded fixture row, preferring server-ID lookup for owner
-/// contacts (which second devices list under UUID `local_id`).
+/// Resolves a locally seeded fixture row, preferring server-ID lookup (which
+/// second devices list under UUID `local_id`) and accepting both synced
+/// (`document_id == Some(expected_doc_id)`) and device-first (`document_id == None`)
+/// rows while rejecting mismatched server IDs.
 pub(super) fn resolve_local_fixture_row<S: StoragePort + ?Sized>(
     storage: &mut S,
-    is_owner: bool,
     preferred_local_id: &str,
     expected_doc_id: &str,
     fixture_key: &str,
 ) -> Result<DocumentRecord, SeedError> {
-    let doc_row = if is_owner {
-        match find_document_by_server_id(storage, "documents", expected_doc_id)? {
-            Some(doc) => Some(doc),
-            None => get_document(storage, "documents", preferred_local_id)?,
-        }
-    } else {
-        get_document(storage, "documents", preferred_local_id)?
+    let doc_row = match find_document_by_server_id(storage, "documents", expected_doc_id)? {
+        Some(doc) => Some(doc),
+        None => get_document(storage, "documents", preferred_local_id)?,
     }
     .ok_or_else(|| SeedError::VerificationFailed(format!("Missing fixture: {fixture_key}")))?;
-    let valid_doc_id = doc_row.document_id.as_deref() == Some(expected_doc_id)
-        || (is_owner && doc_row.document_id.is_none());
+    let valid_doc_id =
+        doc_row.document_id.as_deref() == Some(expected_doc_id) || doc_row.document_id.is_none();
     if !valid_doc_id {
         return Err(SeedError::VerificationFailed(format!(
             "Document ID mismatch: {fixture_key}"
         )));
     }
     Ok(doc_row)
+}
+
+pub(super) fn assert_local_seed_placement<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    doc_row: &DocumentRecord,
+    link_key: &str,
+    expected_folder: &str,
+    fixture_key: &str,
+    is_owner: bool,
+) -> Result<(), SeedError> {
+    let proj = get_document_projection(storage, &doc_row.local_id)?.ok_or_else(|| {
+        SeedError::VerificationFailed(format!("Missing projection: {fixture_key}"))
+    })?;
+    let discovered_in = proj.container_id.as_deref().unwrap_or("");
+    let links = list_document_container_links(storage, link_key)?;
+    let placement_ok = if is_owner && doc_row.document_id.is_none() && links.is_empty() {
+        discovered_in == expected_folder
+    } else {
+        super::verify::has_seed_placement(&links, discovered_in, expected_folder)
+    };
+    if !placement_ok {
+        return Err(SeedError::VerificationFailed(format!(
+            "Could not verify seed creator and placement: {fixture_key}"
+        )));
+    }
+    Ok(())
 }

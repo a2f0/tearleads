@@ -6,9 +6,7 @@
 use tearleads_core::canonical::StringMap;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::{
-    ContainerRecord, list_child_containers, upsert_container,
-};
+use tearleads_client::repos::containers::list_child_containers;
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
@@ -17,20 +15,18 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::calendar_resolve::{format_utc_iso_date, format_utc_iso_timestamp};
-use super::deterministic::{
-    CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v1,
-    derive_contacts_system_slot_v2, seed_system_container_id,
-};
-use super::document_builder::create_seeded_containers_local;
+use super::document_local_helpers::create_seeded_containers_local_with_sync_mode;
 use super::documents::{continuity_documents, continuity_folders, trash_seed_documents};
 pub use super::documents_prepare::founding_seed_matches;
 use super::roster::{MemberRegistrar, RosterProvisioningContext};
-use super::runner_local_docs::{seed_folder_contents_local, seed_one_document_local};
-use super::runner_local_owner::seed_owner_self_contact_local;
-use super::runner_local_v9::{
-    apply_local_folder_links_and_primary_docs, ensure_local_org_profile_name,
-    ensure_trash_container_local,
+use super::runner_local_containers::{
+    ensure_contacts_container_local, ensure_trash_container_local,
+    reject_offline_only_on_synced_workspace,
 };
+use super::runner_local_docs::{seed_folder_contents_local, seed_one_document_local};
+use super::runner_local_links::{SeededDocRef, apply_local_folder_links_and_primary_docs};
+use super::runner_local_owner::seed_owner_self_contact_local;
+use super::runner_local_v9::ensure_local_org_profile_name;
 pub use super::runner_online::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
 };
@@ -85,6 +81,23 @@ where
     )
 }
 
+/// Persistence mode for [`seed_continuity_local`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LocalSeedSyncMode {
+    /// Device-first syncable seeding (default): enqueues `container.create`
+    /// intents for seeded folders and system containers, leaves newly created
+    /// documents at `document_id: None` with `QueuedLocal` initial updates and
+    /// `document_pending_attachments`, and queues `document.placement` intents
+    /// for multi-folder links so background sync uploads everything cleanly.
+    #[default]
+    DeviceFirstSync,
+    /// Offline-only seeding for isolated non-synced databases: writes
+    /// `defer_remote_sync: true` folders and pre-assigned deterministic
+    /// `document_id`s without upload queues. Refused if the database holds
+    /// remote-synced containers (`server_created_at IS NOT NULL`).
+    OfflineOnly,
+}
+
 /// Configuration for [`seed_continuity_local`] (browser demo or offline local seeding).
 #[derive(Clone)]
 pub struct SeedContinuityLocalInput<'a> {
@@ -110,6 +123,8 @@ pub struct SeedContinuityLocalInput<'a> {
     /// (`org-profile`, pre-existing self-contact, `container-metadata`) use
     /// unique per-device CRDT peer IDs.
     pub runtime_peer_seed: Option<&'a str>,
+    /// Whether seeded records enqueue device-first remote sync or stay offline-only.
+    pub sync_mode: LocalSeedSyncMode,
 }
 
 impl std::fmt::Debug for SeedContinuityLocalInput<'_> {
@@ -120,6 +135,7 @@ impl std::fmt::Debug for SeedContinuityLocalInput<'_> {
             .field("writer_user_id", &self.writer_user_id)
             .field("reference_date", &self.reference_date)
             .field("apply_member_additions", &self.apply_member_additions)
+            .field("sync_mode", &self.sync_mode)
             .finish_non_exhaustive()
     }
 }
@@ -173,6 +189,9 @@ where
     K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
+    if input.sync_mode == LocalSeedSyncMode::OfflineOnly {
+        reject_offline_only_on_synced_workspace(storage, input.organization_id, input.root_id)?;
+    }
     let assets = load_continuity_assets(asset_source)?;
     let now_ms = clock.now_ms();
     let timestamp_iso = format_utc_iso_timestamp(now_ms);
@@ -181,14 +200,7 @@ where
         None => format_utc_iso_date(now_ms),
     };
 
-    let contacts_container_id = ensure_contacts_container_local(
-        storage,
-        input.organization_id,
-        input.root_id,
-        input.signing_private_key,
-        input.epoch1_user_encryption_secret_key,
-        &timestamp_iso,
-    )?;
+    let contacts_container_id = ensure_contacts_container_local(storage, input, &timestamp_iso)?;
 
     let mut report = SeedContinuityLocalReport {
         dataset_sha256: assets.dataset_sha256.clone(),
@@ -211,7 +223,7 @@ where
     let owner_contact_id = assets.spec.owner.as_ref().map(|o| o.id.as_str());
     let resolve_assignee =
         |cid: &str| (owner_contact_id == Some(cid)).then(|| input.writer_user_id.to_owned());
-    let mut doc_ids_by_symbolic_id: StringMap<String> = StringMap::new();
+    let mut doc_refs_by_symbolic_id: StringMap<SeededDocRef> = StringMap::new();
     seed_root_and_owner_docs_local(
         storage,
         blob_store,
@@ -220,14 +232,14 @@ where
         &contacts_container_id,
         &reference_date,
         &resolve_assignee,
-        &mut doc_ids_by_symbolic_id,
+        &mut doc_refs_by_symbolic_id,
         input,
         &timestamp_iso,
         &mut report,
     )?;
 
     let folders = continuity_folders(&assets.spec, &reference_date)?;
-    let folder_report = create_seeded_containers_local(
+    let folder_report = create_seeded_containers_local_with_sync_mode(
         storage,
         input.organization_id,
         input.root_id,
@@ -235,6 +247,7 @@ where
         input.writer_user_id,
         input.runtime_peer_seed,
         &folders,
+        input.sync_mode,
         &timestamp_iso,
     )?;
     report.folders_created = folder_report.created;
@@ -251,7 +264,7 @@ where
         &folder_report.folder_ids_by_path,
         &reference_date,
         &resolve_assignee,
-        &mut doc_ids_by_symbolic_id,
+        &mut doc_refs_by_symbolic_id,
         input,
         &timestamp_iso,
         &mut report,
@@ -272,10 +285,11 @@ where
         &folders,
         "",
         &folder_report.folder_ids_by_path,
-        &doc_ids_by_symbolic_id,
+        &doc_refs_by_symbolic_id,
         input.signing_private_key,
         input.writer_user_id,
         input.runtime_peer_seed,
+        input.sync_mode,
         &timestamp_iso,
     )?;
 
@@ -291,7 +305,7 @@ fn seed_root_and_owner_docs_local<S, B, A>(
     contacts_container_id: &str,
     reference_date: &str,
     resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    doc_ids_by_symbolic_id: &mut StringMap<String>,
+    doc_refs_by_symbolic_id: &mut StringMap<SeededDocRef>,
     input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,
@@ -309,7 +323,7 @@ where
         contacts_container_id,
         reference_date,
         resolve_assignee,
-        doc_ids_by_symbolic_id,
+        doc_refs_by_symbolic_id,
         input,
         timestamp_iso,
         report,
@@ -321,7 +335,7 @@ where
         } else {
             input.root_id
         };
-        if let Some((_, doc_id)) = seed_one_document_local(
+        if let Some((local_id, doc_id)) = seed_one_document_local(
             storage,
             blob_store,
             asset_source,
@@ -336,7 +350,13 @@ where
             report,
         )? && let Some(ref sym_id) = doc_spec.id
         {
-            doc_ids_by_symbolic_id.insert(sym_id.clone(), doc_id);
+            doc_refs_by_symbolic_id.insert(
+                sym_id.clone(),
+                SeededDocRef {
+                    local_id,
+                    expected_document_id: doc_id,
+                },
+            );
         }
     }
     Ok(())
@@ -363,8 +383,16 @@ where
     if trash_docs.is_empty() {
         return Ok(());
     }
-    let trash_container_id =
-        ensure_trash_container_local(storage, input.organization_id, input.root_id, timestamp_iso)?;
+    let trash_container_id = ensure_trash_container_local(
+        storage,
+        input.organization_id,
+        input.root_id,
+        input.signing_private_key,
+        input.writer_user_id,
+        input.runtime_peer_seed,
+        input.sync_mode,
+        timestamp_iso,
+    )?;
     for doc_spec in &trash_docs {
         let _ = seed_one_document_local(
             storage,
@@ -398,63 +426,4 @@ pub(super) fn find_existing_contacts_container<S: StoragePort + ?Sized>(
             &children, v1_slot, v2_slot,
         ),
     )
-}
-
-/// Resolves the active Contacts system slot for local/offline seeding
-/// (preferring v2 when available, falling back to v1 when unauthenticated) and
-/// returns `(existing_container_id, active_slot)`.
-fn resolve_local_contacts_slots_and_existing<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    root_id: &str,
-    signing_private_key: &[u8],
-    epoch1_user_encryption_secret_key: Option<&[u8]>,
-) -> Result<(Option<String>, String), SeedError> {
-    let v1_slot = derive_contacts_system_slot_v1(signing_private_key)?;
-    let v2_slot = match epoch1_user_encryption_secret_key.filter(|k| !k.is_empty()) {
-        Some(k) => Some(derive_contacts_system_slot_v2(k)?),
-        None => None,
-    };
-    let existing =
-        find_existing_contacts_container(storage, root_id, &v1_slot, v2_slot.as_deref())?;
-    let active_slot = v2_slot.unwrap_or(v1_slot);
-    Ok((existing, active_slot))
-}
-
-fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    root_id: &str,
-    signing_private_key: &[u8],
-    epoch1_user_encryption_secret_key: Option<&[u8]>,
-    timestamp_iso: &str,
-) -> Result<String, SeedError> {
-    let (existing, active_slot) = resolve_local_contacts_slots_and_existing(
-        storage,
-        root_id,
-        signing_private_key,
-        epoch1_user_encryption_secret_key,
-    )?;
-    if let Some(id) = existing {
-        return Ok(id);
-    }
-    let container_id = seed_system_container_id(signing_private_key, root_id, "contacts")?;
-    upsert_container(
-        storage,
-        &ContainerRecord {
-            id: container_id.clone(),
-            organization_id: organization_id.to_owned(),
-            parent_id: Some(root_id.to_owned()),
-            system_slot: Some(active_slot),
-            metadata_document_id: None,
-            effective_access_level: "admin".to_owned(),
-            display_name: Some(CONTACTS_CONTAINER_NAME.to_owned()),
-            icon: Some(CONTACTS_CONTAINER_ICON.to_owned()),
-            root_lane_member: false,
-            local_created_at: timestamp_iso.to_owned(),
-            local_updated_at: timestamp_iso.to_owned(),
-            server_created_at: None,
-            server_updated_at: None,
-        },
-    )?;
-    Ok(container_id)
 }

@@ -29,7 +29,7 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_container};
 
 use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_system_container_id};
-use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
+use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity_local};
 use super::tests_v9::build_v9_showcase_source;
 use super::tests_v9_repairs::minimal_owner_and_todo_source;
 use super::verify::{VerifySeedLocalInput, verify_seed_local};
@@ -148,6 +148,7 @@ fn local_seed_preserves_customised_self_contact_fields_and_extra_attachments_and
         owner_self_contact_local_id: Some(self_local),
         owner_encapsulation_public_key_b64: Some("enc-1"),
         runtime_peer_seed: Some("device-seed-custom"),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     };
     let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
 
@@ -246,6 +247,7 @@ fn local_seed_backfills_missing_folder_icon_on_v8_to_v9_reseed_and_queues_placem
         owner_self_contact_local_id: None,
         owner_encapsulation_public_key_b64: None,
         runtime_peer_seed: Some("device-seed-v8-reseed"),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     };
     let report = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
     assert_eq!(report.folders_existing, 1);
@@ -417,6 +419,7 @@ fn local_seed_respects_removed_owner_photo_across_same_tag_second_device_changed
         owner_self_contact_local_id: Some(self_local),
         owner_encapsulation_public_key_b64: Some("enc-1"),
         runtime_peer_seed: Some("device-seed-detach"),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     };
     let verify_in = VerifySeedLocalInput {
         root_id: "root-1",

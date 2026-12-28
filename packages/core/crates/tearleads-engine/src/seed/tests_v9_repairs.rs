@@ -32,7 +32,7 @@ use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_containe
 use super::deterministic::{
     derive_stable_document_id, seed_digest_bytes, seed_digest_str, seed_system_container_id,
 };
-use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
+use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity_local};
 use super::spec::MemoryAssetSource;
 use super::verify::{VerifySeedLocalInput, verify_seed_local};
 
@@ -211,6 +211,7 @@ fn local_seed_merges_preexisting_app_bootstrapped_self_contact_and_queues_delta(
         owner_self_contact_local_id: Some(self_local_id),
         owner_encapsulation_public_key_b64: Some(enc_pub_b64),
         runtime_peer_seed: Some("device-seed-self"),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     };
     let r1 = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
     assert_eq!(r1.documents_skipped_existing, 1);
@@ -361,6 +362,7 @@ fn local_org_profile_rename_queues_delta_and_respects_tail_rename() {
         owner_self_contact_local_id: None,
         owner_encapsulation_public_key_b64: None,
         runtime_peer_seed: Some("device-seed-org"),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     };
     let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
     let after_tail = reconstruct_document_from_storage(&mut db, "documents", org_local, 1).unwrap();
@@ -432,6 +434,7 @@ fn local_seed_merges_unsynced_you_contact_queues_uploads_and_verifies() {
         owner_self_contact_local_id: Some(self_local),
         owner_encapsulation_public_key_b64: Some("enc-1"),
         runtime_peer_seed: Some("device-seed-unsynced"),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     };
     let report = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
     assert_eq!(report.attachments_written, 2);

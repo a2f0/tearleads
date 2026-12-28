@@ -25,7 +25,7 @@ use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed
 use super::deterministic::{
     derive_stable_document_id, seed_folder_id, seed_local_id, seed_system_container_id,
 };
-use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
+use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity_local};
 use super::tests_v9::build_v9_showcase_source;
 use super::verify::{VerifySeedLocalInput, verify_seed_local};
 
@@ -54,6 +54,7 @@ fn local_v9_input<'a>(key: &'a [u8; 32], seed: &'a str) -> SeedContinuityLocalIn
         owner_self_contact_local_id: None,
         owner_encapsulation_public_key_b64: None,
         runtime_peer_seed: Some(seed),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     }
 }
 
@@ -78,6 +79,32 @@ fn local_seed_preserves_customised_folder_icon_and_primary_document_and_verifies
     let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
     let health_local = seed_local_id(&key, "root-1", &report.dataset_sha256, "file/0").unwrap();
     let health_doc_id = derive_stable_document_id(&health_local);
+    // Simulate `health-policy` finishing sync before user sets it as Mom's primary document.
+    let mut health_row =
+        tearleads_client::repos::documents::get_document(&mut db, "documents", &health_local)
+            .unwrap()
+            .unwrap();
+    health_row.document_id = Some(health_doc_id.clone());
+    upsert_document(&mut db, &health_row).unwrap();
+    let _ = tearleads_client::ports::StoragePort::exec(
+        &mut db,
+        &tearleads_client::ports::SqlQuery {
+            sql: r#"UPDATE "document_projection" SET document_id = ?1 WHERE local_id = ?2"#
+                .to_owned(),
+            bindings: vec![
+                tearleads_client::ports::SqlValue::Text(health_doc_id.clone()),
+                tearleads_client::ports::SqlValue::Text(health_local.clone()),
+            ],
+        },
+    )
+    .unwrap();
+    tearleads_client::repos::documents::replace_document_container_links(
+        &mut db,
+        &health_doc_id,
+        &["root-1", mom_id.as_str()],
+        "2026-04-01T12:00:00.000Z",
+    )
+    .unwrap();
     let mut fam = get_container(&mut db, &family_id).unwrap().unwrap();
     fam.icon = Some("theme:star".to_owned());
     upsert_container(&mut db, &fam).unwrap();

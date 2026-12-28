@@ -8,7 +8,7 @@ use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone,
 };
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
-use tearleads_client::repos::documents::record_document_create_target;
+use tearleads_client::repos::documents::{get_document, record_document_create_target};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
@@ -223,6 +223,11 @@ fn is_placement_intent_blocked<S: StoragePort + ?Sized>(
 ) -> Result<bool, SyncError> {
     if tearleads_engine::editing::is_cancelled(intent) {
         return Ok(false);
+    }
+    if let Some(local_id) = intent.local_id.as_deref().filter(|id| !id.is_empty())
+        && get_document(storage, app_kind, local_id)?.is_some_and(|doc| doc.document_id.is_none())
+    {
+        return Ok(true);
     }
     if has_held_place(
         storage,

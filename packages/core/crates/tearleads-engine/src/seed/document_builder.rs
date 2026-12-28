@@ -6,16 +6,11 @@ use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::projectors::{ProjectedDocumentState, project_document_state};
 use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
+    AttachmentBlobProjectionRecord, PendingAttachmentRecord,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
-    upsert_document,
+    DocumentSyncFailure, find_document_by_server_id, get_document,
 };
-use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, get_history_checkpoint, save_history_checkpoint_cas,
-};
-use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{
@@ -25,20 +20,21 @@ use crate::crdt::document_shape::{
     write_seed_tag, write_structured_fields,
 };
 use crate::crdt::{
-    create_document, encode_base64, encode_version_vector, export_all_updates,
-    export_full_history_snapshot,
+    create_document, encode_version_vector, export_all_updates, export_full_history_snapshot,
 };
-use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::attachments::seed_file_key;
 
 use super::SeedError;
-use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
+use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid, derive_stable_document_id};
 pub use super::document_create_plan::{
     SeededDocumentCreatePlan, build_seeded_document_create_plan,
 };
 pub use super::document_local_helpers::{
     LocalSeedContainersReport, apply_file_addition_to_doc, apply_file_addition_to_doc_with_options,
     apply_note_addition_to_doc, create_seeded_containers_local, deterministic_addition_row_id,
+};
+use super::document_local_persist::{
+    build_queued_initial_seed_update, persist_seeded_document_local,
 };
 use super::documents::{OWNER_SEED_DOCUMENT_KEY, PreparedAttachment, SeedDocument};
 use super::owner_merge::{owner_seed_row_id, record_initial_owner_seeded_markers};
@@ -284,28 +280,96 @@ where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
 {
-    if let Some(existing_doc) = get_document(storage, "documents", params.local_id)? {
+    let expected_server_id = params
+        .document_id
+        .map_or_else(|| derive_stable_document_id(params.local_id), str::to_owned);
+    let existing_doc = match get_document(storage, "documents", params.local_id)? {
+        Some(doc) => Some(doc),
+        None => find_document_by_server_id(storage, "documents", &expected_server_id)?,
+    };
+    if let Some(existing_doc) = existing_doc {
         if matches!(
             existing_doc.sync_failure,
             DocumentSyncFailure::RemotelyPurged { .. }
         ) {
             return Ok(LocalSeedDocumentOutcome::SkippedPurged {
-                local_id: params.local_id.to_owned(),
+                local_id: existing_doc.local_id,
             });
         }
         // Never overwrite an existing non-purged document (matches `writeContinuityDocument.ts`).
-        let proj =
-            tearleads_client::repos::documents::get_document_projection(storage, params.local_id)?;
+        let proj = tearleads_client::repos::documents::get_document_projection(
+            storage,
+            &existing_doc.local_id,
+        )?;
         return Ok(LocalSeedDocumentOutcome::SkippedExisting {
-            local_id: params.local_id.to_owned(),
+            local_id: existing_doc.local_id,
             container_id: proj.and_then(|p| p.container_id),
         });
     }
 
+    let device_first_sync = params.document_id.is_none();
     let built = build_seeded_loro_document(build_input)?;
-    let mut blob_records = Vec::with_capacity(build_input.attachments.len());
+    let written = write_seeded_document_blobs(
+        blob_store,
+        params,
+        build_input.attachments,
+        device_first_sync,
+    )?;
+
+    let queued_initial = if device_first_sync {
+        build_queued_initial_seed_update(
+            build_input.signing_private_key,
+            params.local_id,
+            params.timestamp_iso,
+            &built.updates,
+        )?
+    } else {
+        None
+    };
+
+    if let Err(err) = persist_seeded_document_local(
+        storage,
+        params,
+        &built,
+        queued_initial.as_ref(),
+        &written.blob_records,
+        &written.pending_attachments,
+    ) {
+        for key in written.newly_written_keys.iter().rev() {
+            let _ = blob_store.delete_blob(key);
+        }
+        return Err(err);
+    }
+
+    Ok(LocalSeedDocumentOutcome::Created {
+        local_id: params.local_id.to_owned(),
+        document_id: params.document_id.map(str::to_owned),
+        container_id: params.container_id.to_owned(),
+        title: built.projected.title,
+        attachments_written: written.blob_records.len(),
+    })
+}
+
+struct WrittenSeedBlobs {
+    blob_records: Vec<AttachmentBlobProjectionRecord>,
+    pending_attachments: Vec<PendingAttachmentRecord>,
+    newly_written_keys: Vec<String>,
+}
+
+fn write_seeded_document_blobs<B: BlobStorePort + ?Sized>(
+    blob_store: &mut B,
+    params: &LocalSeedDocumentParams<'_>,
+    attachments: &[PreparedAttachment],
+    device_first_sync: bool,
+) -> Result<WrittenSeedBlobs, SeedError> {
+    let mut blob_records = Vec::with_capacity(attachments.len());
+    let mut pending_attachments = Vec::with_capacity(if device_first_sync {
+        attachments.len()
+    } else {
+        0
+    });
     let mut newly_written_keys: Vec<String> = Vec::new();
-    for att in build_input.attachments {
+    for att in attachments {
         let storage_key = seed_file_key(&att.intent.content_sha256);
         let existed = blob_store.open_byte_source(&storage_key)?.is_some();
         if let Err(err) = blob_store.write_blob(&storage_key, &att.bytes) {
@@ -317,112 +381,38 @@ where
         if !existed {
             newly_written_keys.push(storage_key.clone());
         }
+        let byte_length = i64::try_from(att.intent.byte_length).unwrap_or(i64::MAX);
         blob_records.push(AttachmentBlobProjectionRecord {
             local_id: params.local_id.to_owned(),
             slot_id: att.intent.slot_id.clone(),
-            blob_id: Some(format!("seed-blob-{}", att.intent.slot_id)),
-            storage_key,
+            blob_id: (!device_first_sync).then(|| format!("seed-blob-{}", att.intent.slot_id)),
+            storage_key: storage_key.clone(),
             mime_type: att.intent.mime_type.clone(),
-            byte_length: i64::try_from(att.intent.byte_length).unwrap_or(i64::MAX),
+            byte_length,
             content_sha256: att.intent.content_sha256.clone(),
             updated_at: params.timestamp_iso.to_owned(),
             detached_at: None,
         });
-    }
-
-    if let Err(err) = persist_seeded_document_local(storage, params, &built, &blob_records) {
-        for key in newly_written_keys.iter().rev() {
-            let _ = blob_store.delete_blob(key);
+        if device_first_sync {
+            pending_attachments.push(PendingAttachmentRecord {
+                local_id: params.local_id.to_owned(),
+                slot_id: att.intent.slot_id.clone(),
+                name: att.intent.name.clone(),
+                mime_type: att.intent.mime_type.clone(),
+                storage_key,
+                byte_length,
+                content_sha256: att.intent.content_sha256.clone(),
+                created_at: params.timestamp_iso.to_owned(),
+                requeued: false,
+                upload: None,
+            });
         }
-        return Err(err);
     }
-
-    Ok(LocalSeedDocumentOutcome::Created {
-        local_id: params.local_id.to_owned(),
-        document_id: params.document_id.map(str::to_owned),
-        container_id: params.container_id.to_owned(),
-        title: built.projected.title,
-        attachments_written: blob_records.len(),
+    Ok(WrittenSeedBlobs {
+        blob_records,
+        pending_attachments,
+        newly_written_keys,
     })
-}
-
-fn persist_seeded_document_local<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    params: &LocalSeedDocumentParams<'_>,
-    built: &BuiltSeedDocument,
-    blob_records: &[AttachmentBlobProjectionRecord],
-) -> Result<(), SeedError> {
-    let snapshot_b64 = encode_base64(&built.snapshot);
-    let rev = format!("seed-{}", built.seed_tag.as_deref().unwrap_or("initial"));
-    run_in_savepoint(storage, "seed_create_doc_local", |tx| {
-        upsert_document(
-            tx,
-            &DocumentRecord {
-                app_kind: "documents".to_owned(),
-                local_id: params.local_id.to_owned(),
-                document_id: params.document_id.map(str::to_owned),
-                access_epoch: 1,
-                access_state_hash: None,
-                effective_access_level: "admin".to_owned(),
-                last_commit_lsn: None,
-                pending_base_version: Some(built.version_vector.clone()),
-                pull_continuation: None,
-                peer_salt: None,
-                committed_version: None,
-                recovery_generation: 0,
-                recovery_document_id: None,
-                snapshot_end_version: built.version_vector.clone(),
-                restored_from_backup: false,
-                sync_failure: DocumentSyncFailure::None,
-                updated_at: params.timestamp_iso.to_owned(),
-            },
-        )?;
-        let existing_rev =
-            get_history_checkpoint(tx, "documents", params.local_id)?.map(|c| c.revision);
-        let saved = save_history_checkpoint_cas(
-            tx,
-            &DocumentHistoryCheckpoint {
-                app_kind: "documents".to_owned(),
-                local_id: params.local_id.to_owned(),
-                snapshot: snapshot_b64.clone(),
-                end_version_vector: built.version_vector.clone(),
-                revision: rev.clone(),
-                updated_at: params.timestamp_iso.to_owned(),
-            },
-            existing_rev.as_deref(),
-        )?;
-        if !saved {
-            return Err(RepoError::Conflict(format!(
-                "history checkpoint CAS conflict seeding local document {}",
-                params.local_id
-            )));
-        }
-        if let Some(doc_id) = params.document_id {
-            replace_document_container_links(
-                tx,
-                doc_id,
-                &[params.container_id],
-                params.timestamp_iso,
-            )?;
-        }
-        for rec in blob_records {
-            upsert_attachment_blob_projection(tx, rec)?;
-        }
-        let _ = materialize_document_projections(
-            tx,
-            &built.doc,
-            &DocumentMaterializationInput {
-                local_id: params.local_id,
-                document_id: params.document_id,
-                container_id: Some(params.container_id),
-                organization_id: Some(params.organization_id),
-                icon: None,
-                updated_at: params.timestamp_iso,
-            },
-        )?;
-        Ok(())
-    })?;
-    Ok(())
 }
 
 /// Deterministic RFC-4122 row UUID for Continuity seed rows (`{local_id}/row/{idx}`).

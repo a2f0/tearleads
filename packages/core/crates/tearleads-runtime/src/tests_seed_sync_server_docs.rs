@@ -1,0 +1,284 @@
+//! Document create/projection/sync/link/attachment handlers for [`super::SeedSyncServer`].
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::mutations::derive_document_link_set_manifest_from_state;
+use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
+
+use crate::tests_live_sync::ORG_ID;
+use crate::tests_remote_mutations_fixtures::build_doc_create_ack;
+
+use super::{SeedSyncServer, StoredDoc};
+
+pub(crate) fn mock_doc_sync_response(
+    doc_id: &str,
+    commit_lsn: &str,
+    commit_lsn_mode: &str,
+    accepted: &[String],
+) -> Value {
+    json!({
+        "documentId": doc_id,
+        "commitLsn": commit_lsn,
+        "commitLsnMode": commit_lsn_mode,
+        "acceptedOutgoingUpdateIds": accepted,
+        "contentKeyBundles": [],
+        "updates": [],
+        "pullPage": {
+            "hasMore": false,
+            "nextCursor": Value::Null,
+            "throughUpdateCount": 0,
+            "throughUpdateId": Value::Null,
+        },
+    })
+}
+
+pub(crate) fn mock_multipart_stage_response(
+    stage_id: &str,
+    upload_id: &str,
+    part_url: &str,
+    body: &Value,
+) -> Value {
+    let part = &body["firstParts"][0];
+    json!({
+        "stageId": stage_id,
+        "uploadId": upload_id,
+        "organizationId": ORG_ID,
+        "byteLength": body["byteLength"],
+        "sha256": body["sha256"],
+        "completed": false,
+        "expiresAt": "2026-04-08T00:00:00.000Z",
+        "uploadedParts": [],
+        "partUploads": [{
+            "partNumber": part["partNumber"],
+            "byteLength": part["byteLength"],
+            "contentMd5": part["contentMd5"],
+            "source": {
+                "kind": "signed-url",
+                "url": part_url,
+                "expiresAt": "2026-04-08T00:00:00.000Z",
+            },
+        }],
+    })
+}
+
+pub(crate) fn mock_attachment_bind_response(blob_id: &str, body: &Value) -> Value {
+    let ev_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&serde_json::to_string(&body["event"]).unwrap()).unwrap(),
+    ));
+    let write_header_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::WriteHeader,
+        &parse_canonical_json(&serde_json::to_string(&body["stagedBlob"]["writeHeader"]).unwrap())
+            .unwrap(),
+    ));
+    json!({
+        "bindingId": body["body"]["bindingId"],
+        "blobId": blob_id,
+        "documentId": body["body"]["documentId"],
+        "slotId": body["body"]["slotId"],
+        "previousBindingId": Value::Null,
+        "documentManifestHash": body["body"]["documentManifestHash"],
+        "blobAccessManifestHash": body["stagedBlob"]["writeHeader"]["accessManifestHash"],
+        "blobKeyTargetHash": body["contentKeyBundle"]["targetHash"],
+        "contentKeyEpoch": body["contentKeyBundle"]["contentKeyEpoch"],
+        "eventHash": ev_hash,
+        "writeHeaderHash": write_header_hash,
+    })
+}
+
+impl SeedSyncServer {
+    pub(super) fn store_created_document(&mut self, req: &Value) -> Value {
+        let ack = build_doc_create_ack(req);
+        let (body, event) = (&req["body"], &req["event"]);
+        let doc_id = event["objectId"].as_str().unwrap().to_owned();
+        let org_id = event["organizationId"].as_str().unwrap().to_owned();
+        let cid = body["containerId"].as_str().unwrap().to_owned();
+        let ev_hash = ack["eventHash"].as_str().unwrap().to_owned();
+        let derived = derive_document_link_set_manifest_from_state(&json!({
+            "version": 1,
+            "documentId": doc_id,
+            "organizationId": org_id,
+            "epoch": 1,
+            "previousManifestHash": Value::Null,
+            "eventHash": ev_hash,
+            "linkedContainerIds": [&cid],
+        }))
+        .unwrap();
+        let full = json!({
+            "event": { "body": body, "event": event, "eventHash": ev_hash },
+            "manifest": derived.manifest,
+            "manifestHash": derived.manifest_hash,
+            "state": derived.state,
+        });
+        let served = to_served_access_manifest_bundle(&full).unwrap();
+        let ctr = self.containers.get(&cid).unwrap();
+        let ctr_mh = ctr.proj_wire["path"].as_array().unwrap().last().unwrap();
+        let ctr_ke = ctr.proj_wire["containerKeks"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap();
+        let mut ckb = req["contentKeyBundle"].clone();
+        ckb["documentId"] = json!(doc_id);
+        let target_hash = ckb["targetHash"].as_str().unwrap().to_owned();
+        let kek_targets = json!({
+            "documentId": doc_id,
+            "linkSetManifestHash": derived.manifest_hash,
+            "documentKeyTargetHash": target_hash,
+            "linkedContainerManifestHashes": [ctr_mh],
+            "linkedContainerKeyEpochIds": [ctr_ke["containerKeyEpochId"]],
+            "targets": [{
+                "containerId": cid,
+                "containerManifestHash": ctr_mh,
+                "containerKeyEpochId": ctr_ke["containerKeyEpochId"],
+                "containerKeyEpoch": ctr_ke["containerKeyEpoch"],
+            }],
+        });
+        self.docs.insert(
+            doc_id.clone(),
+            StoredDoc {
+                doc_id,
+                org_id,
+                manifest_hash: derived.manifest_hash,
+                manifest_bundle: served,
+                linked_containers: vec![cid],
+                content_key_bundle: ckb,
+                kek_targets,
+            },
+        );
+        ack
+    }
+
+    pub(super) fn create_document(&mut self, req: &Value) -> Value {
+        let doc_id = req["event"]["objectId"].as_str().unwrap().to_owned();
+        self.created_docs.push(doc_id.clone());
+        self.events_order.push(format!("create_doc:{doc_id}"));
+        self.store_created_document(req)
+    }
+
+    pub(super) fn build_doc_projection_wire(
+        &self,
+        doc: &StoredDoc,
+    ) -> (Value, BTreeMap<String, Value>) {
+        let mut bundles = BTreeMap::new();
+        bundles.insert(doc.manifest_hash.clone(), doc.manifest_bundle.clone());
+        let mut doc_paths = Vec::new();
+        let mut auth_paths = Vec::new();
+        for cid in &doc.linked_containers {
+            let ctr = self.containers.get(cid).unwrap();
+            for (h, b) in &ctr.bundles {
+                bundles.insert(h.clone(), b.clone());
+            }
+            doc_paths.push(ctr.proj_wire["path"].clone());
+            auth_paths.push(ctr.proj_wire.clone());
+        }
+        let proj = json!({
+            "documentId": doc.doc_id,
+            "organizationId": doc.org_id,
+            "documentManifest": doc.manifest_hash,
+            "documentManifestHistory": [],
+            "documentContainerManifestHistory": [],
+            "documentManifestContainerPaths": doc_paths,
+            "authorizingContainerPaths": auth_paths,
+            "linkedContainerPublicPaths": [],
+            "documentKekTargets": doc.kek_targets,
+            "contentKeyBundle": doc.content_key_bundle,
+        });
+        (proj, bundles)
+    }
+
+    pub(super) fn query_doc_projections(&self, body: &Value) -> Value {
+        let mut bundles = serde_json::Map::new();
+        let mut results = Vec::new();
+        for did in body["documentIds"].as_array().unwrap() {
+            let did = did.as_str().unwrap();
+            let doc = self
+                .docs
+                .get(did)
+                .expect("unknown document projection query");
+            let (proj, doc_bundles) = self.build_doc_projection_wire(doc);
+            for (h, b) in doc_bundles {
+                bundles.insert(h, b);
+            }
+            results.push(json!({ "documentId": did, "projection": proj }));
+        }
+        json!({
+            "bundles": bundles,
+            "omittedBundles": [],
+            "policyEvidenceByOrganization": { ORG_ID: { "organizationPayloads": [] } },
+            "results": results,
+        })
+    }
+
+    pub(super) fn handle_doc_sync(&mut self, doc_id: &str, body: &Value) -> Value {
+        self.synced_docs.push(doc_id.to_owned());
+        let committed: Vec<String> = body["outgoingUpdates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|u| u["id"].as_str().map(str::to_owned))
+            .collect();
+        mock_doc_sync_response(doc_id, "0/2", "tracked", &committed)
+    }
+
+    pub(super) fn handle_doc_link(&mut self, doc_id: &str, req: &Value) -> Value {
+        let target_cid = req["body"]["containerId"].as_str().unwrap().to_owned();
+        let doc = self
+            .docs
+            .get_mut(doc_id)
+            .expect("POST /link for unknown doc");
+        if !doc.linked_containers.contains(&target_cid) {
+            doc.linked_containers.push(target_cid.clone());
+        }
+        let ev = &req["event"];
+        let ev_hash = hex_lower(&keying_domain_hash(
+            KeyingHashDomain::AccessEvent,
+            &parse_canonical_json(&serde_json::to_string(ev).unwrap()).unwrap(),
+        ));
+        let prev_epoch = doc.manifest_bundle["state"]["epoch"].as_u64().unwrap_or(1);
+        let derived = derive_document_link_set_manifest_from_state(&json!({
+            "version": 1,
+            "documentId": doc_id,
+            "organizationId": doc.org_id,
+            "epoch": prev_epoch + 1,
+            "previousManifestHash": ev["previousManifestHash"],
+            "eventHash": ev_hash,
+            "linkedContainerIds": doc.linked_containers,
+        }))
+        .unwrap();
+        let full = json!({
+            "event": { "body": req["body"], "event": ev, "eventHash": ev_hash },
+            "manifest": derived.manifest,
+            "manifestHash": derived.manifest_hash,
+            "state": derived.state,
+        });
+        doc.manifest_hash.clone_from(&derived.manifest_hash);
+        doc.manifest_bundle = to_served_access_manifest_bundle(&full).unwrap();
+        if let Some(ckb) = req.get("contentKeyBundle").filter(|v| !v.is_null()) {
+            let mut next_ckb = ckb.clone();
+            next_ckb["documentId"] = json!(doc_id);
+            doc.content_key_bundle = next_ckb;
+        }
+        self.linked_docs.push((doc_id.to_owned(), target_cid));
+        self.events_order.push(format!("link_doc:{doc_id}"));
+        json!({ "ok": true, "manifestHash": derived.manifest_hash })
+    }
+
+    pub(super) fn handle_attachment_bind(&mut self, path: &str, body: &Value) -> Value {
+        let blob_id = path
+            .split("/blobs/")
+            .nth(1)
+            .and_then(|s| s.split('/').next())
+            .unwrap()
+            .to_owned();
+        let doc_id = body["body"]["documentId"].as_str().unwrap().to_owned();
+        let slot_id = body["body"]["slotId"].as_str().unwrap().to_owned();
+        self.bound_attachments.push((doc_id, slot_id));
+        mock_attachment_bind_response(&blob_id, body)
+    }
+}

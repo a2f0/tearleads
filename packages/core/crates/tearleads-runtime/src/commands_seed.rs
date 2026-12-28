@@ -14,7 +14,7 @@ use tearleads_engine::seed::refusals::{
     SeedSyncRefusalsLocalInput, SeedSyncRefusalsLocalResult, seed_sync_refusals_local,
 };
 use tearleads_engine::seed::runner::{
-    SeedContinuityLocalInput, SeedContinuityLocalReport, seed_continuity_local,
+    LocalSeedSyncMode, SeedContinuityLocalInput, SeedContinuityLocalReport, seed_continuity_local,
 };
 use tearleads_engine::seed::spec::MemoryAssetSource;
 use tearleads_engine::seed::verify::{VerifySeedLocalInput, VerifySeedReport, verify_seed_local};
@@ -209,10 +209,17 @@ pub(crate) fn seed_local_continuity_core<H: EngineHostCallbacks>(
             owner_self_contact_local_id: owner_self_local_id.as_deref(),
             owner_encapsulation_public_key_b64: owner_enc_pub_b64.as_deref(),
             runtime_peer_seed: Some(&runtime_peer_seed),
+            sync_mode: LocalSeedSyncMode::DeviceFirstSync,
         },
     )
     .map_err(|e| ("seed_error", e.to_string()))?;
     state.primary_doc_cache.clear();
+    if let Some(rt) = state.sync.as_mut() {
+        let mut storage = HostStoragePort::new(host);
+        let mut rng = HostRng::new(host);
+        rt.enqueue_durable_outbound_syncs(&mut storage, &mut rng, false);
+        rt.engine.request_local_intents_replay();
+    }
     Ok(res)
 }
 

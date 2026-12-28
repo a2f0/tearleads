@@ -20,7 +20,7 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::deterministic::{seed_digest_bytes, seed_digest_str, seed_system_container_id};
-use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
+use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity_local};
 use super::spec::MemoryAssetSource;
 use super::verify::{VerifySeedLocalInput, verify_seed_local};
 
@@ -80,6 +80,7 @@ pub(super) fn owner_input<'a>(
         owner_self_contact_local_id: Some(self_local),
         owner_encapsulation_public_key_b64: Some("enc-1"),
         runtime_peer_seed: Some("device-seed-owner-rows"),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     }
 }
 
@@ -366,6 +367,7 @@ fn calendar_member_additions_differing_only_by_date_all_apply_survive_edits_and_
         owner_self_contact_local_id: None,
         owner_encapsulation_public_key_b64: None,
         runtime_peer_seed: Some("device-seed-cal-date"),
+        sync_mode: LocalSeedSyncMode::DeviceFirstSync,
     };
     let r1 = seed_continuity_local(&mut db, &mut blobs, &clock, &mut src, &input).unwrap();
     let cal_local =
