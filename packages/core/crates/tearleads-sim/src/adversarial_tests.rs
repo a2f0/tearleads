@@ -195,6 +195,7 @@ fn revoked_container_quarantine_fence_blocks_dishonest_replay() -> Result<(), Si
                 id: "ctr-sim-child".to_owned(),
                 organization_id: SIM_ORG_ID.to_owned(),
                 parent_id: Some(SIM_CONTAINER_ID.to_owned()),
+                system_slot: None,
                 manifest_hash: cluster.trust.container_manifest_hash.clone(),
                 key_epoch_id: cluster.trust.container_key_epoch_id.clone(),
                 revoked: false,

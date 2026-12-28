@@ -34,17 +34,17 @@ const MAX_DELIVERIES: usize = 10_000;
 
 /// Devices of one user, the server they sync with, and the folders it holds.
 pub struct AppWorld {
-    server: Arc<Mutex<SimServer>>,
+    pub(crate) server: Arc<Mutex<SimServer>>,
     /// Only deliveries and timed waits move it.
-    clock: SimClock,
-    devices: Vec<AppDevice>,
-    folders: Vec<SeededContainer>,
-    user: AppUser,
+    pub(crate) clock: SimClock,
+    pub(crate) devices: Vec<AppDevice>,
+    pub(crate) folders: Vec<SeededContainer>,
+    pub(crate) user: AppUser,
     author: ContainerMutationAuthor,
     reader: UserEncryptionTarget,
-    rng: SimRng,
+    pub(crate) rng: SimRng,
     /// Dropped last, because it deletes the devices' databases.
-    directory: TempSimDir,
+    pub(crate) directory: TempSimDir,
 }
 
 impl std::fmt::Debug for AppWorld {
@@ -209,6 +209,7 @@ impl AppWorld {
                     id: folder.id.clone(),
                     organization_id: folder.signed.organization_id.clone(),
                     parent_id: folder.parent_id.clone(),
+                    system_slot: None,
                     manifest_hash: folder.manifest_hash.clone(),
                     key_epoch_id: folder.key_epoch_id.clone(),
                     revoked: false,
@@ -222,7 +223,7 @@ impl AppWorld {
                 .projections
                 .containers
                 .insert(folder.id.clone(), folder.signed.clone());
-            server.grant_container_write(&folder.id, &self.user.user_id);
+            server.grant_container_admin(&folder.id, &self.user.user_id);
         }
         self.publish_document(metadata, &folder, &now_iso)?;
         let id = folder.id.clone();
@@ -253,6 +254,7 @@ impl AppWorld {
                 manifest_hash: document.manifest_hash,
                 target_hash: document.target_hash,
                 content_key_epoch: 1,
+                historical_content_key_bundles: Vec::new(),
                 access_epoch: 1,
                 update_ids: BTreeSet::from([update_id.clone()]),
                 updates: vec![SimCommittedDocUpdate {
@@ -415,7 +417,7 @@ impl AppWorld {
     }
 }
 
-fn root_keys(rng: &mut SimRng) -> Result<RootKeyMaterial, SimError> {
+pub(crate) fn root_keys(rng: &mut SimRng) -> Result<RootKeyMaterial, SimError> {
     let mut signing_seed = [0_u8; 32];
     let mut recovery_seed = [0_u8; 64];
     rng.fill_bytes(&mut signing_seed)?;

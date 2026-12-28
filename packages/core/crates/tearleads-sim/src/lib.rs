@@ -8,9 +8,17 @@ mod adversarial_realtime_tests;
 #[cfg(test)]
 mod adversarial_tests;
 #[cfg(test)]
+mod app_atomicity_tests;
+#[cfg(test)]
+mod app_authz_parity_tests;
+#[cfg(test)]
 mod app_damaged_name_tests;
 #[cfg(test)]
 mod app_device_tests;
+#[cfg(test)]
+mod app_multiuser_tests;
+#[cfg(test)]
+mod app_mutation_tests;
 #[cfg(test)]
 mod app_org_read_model_tests;
 #[cfg(test)]
@@ -28,6 +36,8 @@ mod app_scenario_tests;
 #[cfg(test)]
 mod app_slice_tests;
 #[cfg(test)]
+mod bolero_multiuser_tests;
+#[cfg(test)]
 mod bolero_tests;
 #[cfg(test)]
 mod convergence_tests;
@@ -44,6 +54,8 @@ pub mod app_device;
 mod app_device_genesis;
 mod app_edits;
 mod app_host;
+mod app_multiuser;
+mod app_mutations;
 mod app_network;
 mod app_refresh;
 mod app_rpc;
@@ -63,7 +75,6 @@ pub mod invariants;
 pub mod request_log;
 pub mod rng;
 pub mod server_account;
-mod server_discovery;
 pub mod server_http;
 pub mod server_http_bindings;
 pub mod server_http_blobs;
@@ -71,8 +82,18 @@ pub mod server_http_docs;
 pub mod server_org_read_model;
 pub mod server_projections;
 pub mod server_types;
-mod server_verify;
 pub mod server_ws;
+
+mod server_access;
+mod server_discovery;
+mod server_mutations;
+mod server_mutations_containers;
+mod server_mutations_doc_create;
+mod server_mutations_docs;
+mod server_mutations_proj;
+mod server_org_policy_routes;
+mod server_org_read_model_wire;
+mod server_verify;
 mod server_ws_hints;
 
 pub use app_device::AppDevice;

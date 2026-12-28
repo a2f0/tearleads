@@ -9,16 +9,20 @@ use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::container::access::{
+    AccessEventBody, verify_signed_access_event as core_verify_access_event,
+};
 use tearleads_core::keying::document::header::WriteHeader;
 use tearleads_core::keying::enums::ContentObjectKind;
-use tearleads_core::keying::{JsString, read_artifact};
+use tearleads_core::keying::{JsString, Obligations, read_artifact, read_artifacts};
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ml_dsa87_verify};
 use tearleads_engine::sync::crypto::auth_challenge_signing_bytes;
 use tearleads_engine::sync::crypto_records::{
     compute_document_content_record_ciphertext_hash, compute_document_content_record_metadata_hash,
 };
-use tearleads_engine::sync::{artifact_from_json, hex_lower};
+use tearleads_engine::sync::{artifact_from_json, hex_lower, verify_obligations};
 
+use crate::server_access::{user_can_write_document, user_has_container_access};
 use crate::server_http::json_response;
 use crate::server_types::{SimServer, SimServerDocument};
 
@@ -45,12 +49,18 @@ pub fn parse_wal_lsn(raw: &str) -> Option<u64> {
     Some((u64::from(hi) << 32) | u64::from(lo))
 }
 
-/// Outcome of checking a request's `minLsn` precondition against the replica.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MinLsnStatus {
-    Satisfied,
-    Lagging,
-    Invalid,
+/// Validates an optional `minLsn` request field at schema-parse time, matching
+/// `documentSyncSchema.ts` and `documentPullQuery.ts`: absent or `null` returns
+/// `Ok(None)`, a valid WAL LSN returns `Ok(Some(u64))`, and an empty or malformed
+/// value returns `Err(400 invalid_request)`.
+pub(crate) fn validate_opt_min_lsn(container: &Value) -> Result<Option<u64>, HttpResponse> {
+    match container.get("minLsn") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => parse_wal_lsn(raw)
+            .map(Some)
+            .ok_or_else(invalid_min_lsn_response),
+        Some(_) => Err(invalid_min_lsn_response()),
+    }
 }
 
 /// Consumes at most one per-request transient replica-lag fault for `device_id`
@@ -68,48 +78,35 @@ pub(crate) fn consume_request_replica_lag(srv: &mut SimServer, device_id: &str) 
     false
 }
 
-/// Evaluates one `minLsn` precondition against the simulated replica ceiling
-/// and a per-request transient lag decision.
-pub(crate) fn evaluate_min_lsn(
-    srv: &mut SimServer,
-    min_lsn: Option<&str>,
-    transient_lag: bool,
-) -> MinLsnStatus {
-    let Some(min_lsn_raw) = min_lsn.filter(|s| !s.is_empty()) else {
-        return MinLsnStatus::Satisfied;
-    };
-    let Some(required) = parse_wal_lsn(min_lsn_raw) else {
-        return MinLsnStatus::Invalid;
-    };
+/// Returns `true` when the simulated replica is behind `required_lsn` (or hit a
+/// transient replica-lag fault for this request).
+pub(crate) fn is_min_lsn_lagging(srv: &SimServer, required_lsn: u64, transient_lag: bool) -> bool {
     if transient_lag {
-        srv.audit.min_lsn_rejections = srv.audit.min_lsn_rejections.saturating_add(1);
-        return MinLsnStatus::Lagging;
+        return true;
     }
     let effective = srv
         .faults
         .replica_lsn_ceiling
         .map_or(srv.next_seq, |ceiling| srv.next_seq.min(ceiling));
-    if effective < required {
-        srv.audit.min_lsn_rejections = srv.audit.min_lsn_rejections.saturating_add(1);
-        return MinLsnStatus::Lagging;
-    }
-    MinLsnStatus::Satisfied
+    effective < required_lsn
 }
 
-/// Single-request `minLsn` check for `POST /documents/:id/sync`.
-pub(crate) fn check_min_lsn(
+/// Evaluates one validated `minLsn` precondition for `POST /documents/:id/sync`,
+/// returning `Err(503)` when lagging and incrementing `audit.min_lsn_rejections`.
+pub(crate) fn enforce_sync_min_lsn(
     srv: &mut SimServer,
     device_id: &str,
-    min_lsn: Option<&str>,
-) -> MinLsnStatus {
-    let Some(min_lsn_raw) = min_lsn.filter(|s| !s.is_empty()) else {
-        return MinLsnStatus::Satisfied;
+    required_lsn: Option<u64>,
+) -> Result<(), HttpResponse> {
+    let Some(required) = required_lsn else {
+        return Ok(());
     };
-    if parse_wal_lsn(min_lsn_raw).is_none() {
-        return MinLsnStatus::Invalid;
-    }
     let transient_lag = consume_request_replica_lag(srv, device_id);
-    evaluate_min_lsn(srv, Some(min_lsn_raw), transient_lag)
+    if is_min_lsn_lagging(srv, required, transient_lag) {
+        srv.audit.min_lsn_rejections = srv.audit.min_lsn_rejections.saturating_add(1);
+        return Err(min_lsn_unsatisfied_response());
+    }
+    Ok(())
 }
 
 /// Builds the real API's `503` response for an unsatisfied `minLsn`.
@@ -150,32 +147,191 @@ pub(crate) fn verify_auth_challenge_signature(
     Ok(())
 }
 
-/// Checks whether `authed_user` has write access to `doc` through at least one
-/// non-revoked linked container.
-fn user_can_write_document(srv: &SimServer, doc: &SimServerDocument, authed_user: &str) -> bool {
-    let active_containers: Vec<&str> = doc
-        .linked_container_ids
-        .iter()
-        .filter(|cid| srv.containers.get(cid.as_str()).is_some_and(|c| !c.revoked))
-        .map(String::as_str)
-        .collect();
-    if active_containers.is_empty() {
-        return false;
+/// Checks that an existing object's organization and manifest head match the
+/// incoming signed `AccessEvent`.
+pub(crate) fn require_org_and_manifest_head(
+    srv: &mut SimServer,
+    object_org_id: &str,
+    event_org_id: &str,
+    current_manifest_hash: &str,
+    event_prev_hash: Option<&str>,
+    stale_code: Option<&str>,
+) -> Result<(), HttpResponse> {
+    if object_org_id != event_org_id {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
+        return Err(json_response(
+            409,
+            &json!({ "code": "organization_mismatch", "error": "organization mismatch" }),
+        ));
     }
-    let any_grants_tracked = active_containers
-        .iter()
-        .any(|cid| srv.container_write_grants.contains_key(*cid));
-    if any_grants_tracked {
-        return active_containers.iter().any(|cid| {
-            srv.container_write_grants
-                .get(*cid)
-                .is_some_and(|users| users.contains(authed_user))
-        });
+    if event_prev_hash != Some(current_manifest_hash) {
+        let body = match stale_code {
+            Some(code) => json!({ "code": code, "error": "stale manifest head" }),
+            None => json!({ "error": "Document manifest is stale" }),
+        };
+        return Err(json_response(409, &body));
     }
-    if !srv.accounts.is_empty() {
-        return srv.has_active_org_membership(authed_user, &doc.organization_id);
+    Ok(())
+}
+
+/// Verifies that `container_id` exists, belongs to `expected_org_id`, `authed_user`
+/// holds at least `min_level`, and `expected_manifest_hash` matches the container's
+/// current manifest head.
+pub(crate) fn require_container_access_and_head(
+    srv: &mut SimServer,
+    container_id: &str,
+    expected_org_id: &str,
+    authed_user: &str,
+    min_level: Option<&str>,
+    expected_manifest_hash: Option<&str>,
+    for_document_route: bool,
+) -> Result<(), HttpResponse> {
+    let Some((ctr_org_id, current_hash)) = srv
+        .containers
+        .get(container_id)
+        .map(|ctr| (ctr.organization_id.clone(), ctr.manifest_hash.clone()))
+    else {
+        let (st, code, err) = if for_document_route {
+            (409, "container_unavailable", "container unavailable")
+        } else {
+            (404, "container_not_found", "missing container")
+        };
+        return Err(json_response(st, &json!({ "code": code, "error": err })));
+    };
+    if ctr_org_id != expected_org_id {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
+        return Err(json_response(
+            409,
+            &json!({ "code": "organization_mismatch", "error": "Container organization mismatch" }),
+        ));
     }
-    true
+    if let Some(level) = min_level
+        && !user_has_container_access(srv, container_id, authed_user, level)
+    {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
+        return Err(json_response(
+            403,
+            &json!({ "code": "forbidden", "error": "Forbidden" }),
+        ));
+    }
+    if expected_manifest_hash != Some(current_hash.as_str()) {
+        let code = if for_document_route {
+            "document_sync_state_stale"
+        } else {
+            "container_mutation_state_stale"
+        };
+        return Err(json_response(
+            409,
+            &json!({ "code": code, "error": "stale container" }),
+        ));
+    }
+    Ok(())
+}
+
+/// Verified metadata extracted from a client-signed `AccessEvent`.
+pub(crate) struct VerifiedServerAccessEvent {
+    pub(crate) event_hash: String,
+    pub(crate) object_id: String,
+    pub(crate) organization_id: String,
+    pub(crate) previous_manifest_hash: Option<String>,
+}
+
+/// Verifies a client-signed `AccessEvent` (`container.*` / `document.*`) using
+/// `tearleads-core`'s production verifier and real ML-DSA-87 signature checks.
+pub(crate) fn verify_signed_access_event(
+    srv: &mut SimServer,
+    authed_user: &str,
+    expected_object_kind: &str,
+    expected_object_id: Option<&str>,
+    expected_event_type: &str,
+    event: &Value,
+    body: &Value,
+) -> Result<VerifiedServerAccessEvent, HttpResponse> {
+    let reject = |srv: &mut SimServer, status: u16, code: &str, msg: String| {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
+        json_response(status, &json!({ "code": code, "error": msg }))
+    };
+    let Some(signer_fp) = event.get("signerKeyFingerprint").and_then(Value::as_str) else {
+        return Err(reject(
+            srv,
+            400,
+            "invalid_access_event",
+            "missing signerKeyFingerprint".to_owned(),
+        ));
+    };
+    let Some(public_key) = srv
+        .user_by_fingerprint
+        .get(signer_fp)
+        .filter(|owner| owner.as_str() == authed_user)
+        .and_then(|_| srv.signing_public_keys.get(signer_fp))
+        .cloned()
+    else {
+        return Err(reject(srv, 403, "forbidden", "Forbidden".to_owned()));
+    };
+    let event_art = artifact_from_json(event)
+        .map_err(|e| reject(srv, 400, "invalid_access_event", format!("event JSON: {e}")))?;
+    let body_art = artifact_from_json(body)
+        .map_err(|e| reject(srv, 400, "invalid_access_event", format!("body JSON: {e}")))?;
+    let mut obligations = Obligations::new();
+    let parsed = read_artifacts(
+        [(Some(&body_art), "body"), (Some(&event_art), "event")],
+        |[body_v, event_v]| {
+            let v = core_verify_access_event(
+                AccessEventBody::Value(body_v),
+                event_v,
+                &public_key,
+                &mut obligations,
+            )?;
+            Ok::<_, tearleads_core::keying::KeyingRefusal>((
+                hex_lower(&v.event_hash),
+                v.event.unsigned.object_kind.as_str().to_owned(),
+                v.event.unsigned.event_type.as_str().to_owned(),
+                v.event
+                    .unsigned
+                    .object_id
+                    .well_formed()
+                    .unwrap_or("")
+                    .to_owned(),
+                v.event
+                    .unsigned
+                    .organization_id
+                    .well_formed()
+                    .unwrap_or("")
+                    .to_owned(),
+                v.event
+                    .unsigned
+                    .signer_user_id
+                    .well_formed()
+                    .unwrap_or("")
+                    .to_owned(),
+                v.event.unsigned.previous_manifest_hash.map(str::to_owned),
+            ))
+        },
+    )
+    .map_err(|e| reject(srv, 400, "invalid_access_event", format!("artifact: {e}")))?
+    .map_err(|e| reject(srv, 400, "invalid_access_event", format!("refusal: {e}")))?;
+    verify_obligations(&obligations)
+        .map_err(|e| reject(srv, 400, "invalid_access_event", format!("signature: {e}")))?;
+
+    let (event_hash, kind, ev_type, object_id, organization_id, signer_uid, prev_hash) = parsed;
+    if kind != expected_object_kind
+        || ev_type != expected_event_type
+        || signer_uid != authed_user
+        || expected_object_id.is_some_and(|want| want != object_id)
+    {
+        return Err(reject(
+            srv,
+            400,
+            "invalid_access_event",
+            "access event does not match route or authenticated signer".to_owned(),
+        ));
+    }
+    Ok(VerifiedServerAccessEvent {
+        event_hash,
+        object_id,
+        organization_id,
+        previous_manifest_hash: prev_hash,
+    })
 }
 
 /// Verifies access rights and every outgoing update's ML-DSA-87 `WriteHeader`
@@ -198,7 +354,7 @@ pub(crate) fn verify_outgoing_updates_auth_and_headers(
         ));
     };
     if !user_can_write_document(srv, doc, authed_user) {
-        srv.audit.write_header_rejections = srv.audit.write_header_rejections.saturating_add(1);
+        srv.audit.write_access_denials = srv.audit.write_access_denials.saturating_add(1);
         return Err(json_response(
             403,
             &json!({ "code": "forbidden", "error": "user lacks write access to document" }),

@@ -103,6 +103,14 @@ impl AppNetwork {
         self.held_requests.len()
     }
 
+    #[cfg(test)]
+    pub(crate) fn held_request_bodies(&self) -> Vec<Vec<u8>> {
+        self.held_requests
+            .iter()
+            .map(|(_, req)| req.body.clone())
+            .collect()
+    }
+
     /// Executes every held request against `SimServer` in FIFO (`reversed = false`)
     /// or LIFO (`reversed = true`) order and queues the resulting arrivals.
     pub(crate) fn release_held_requests(&mut self, reversed: bool) -> usize {

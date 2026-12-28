@@ -10,13 +10,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tearleads_client::ports::{ClockPort, RngPort};
-#[cfg(test)]
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::device_enrollments::{
     UserDeviceEnrollment, get_user_device_enrollment,
 };
 use tearleads_engine::auth::device_enrollment::{
-    RootKeyMaterial, decode_key_epoch_secrets, enroll_user_device,
+    RootKeyMaterial, decode_enrollment_keys, decode_key_epoch_secrets, enroll_user_device,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
@@ -82,6 +80,8 @@ pub struct AppDevice {
     online: bool,
     /// `None` while the app is closed.
     app: Option<OpenApp>,
+    /// Completed remote workflow results observed from `SyncStatus`.
+    pub(crate) remote_workflow_results: Vec<pb::RemoteWorkflowResult>,
 }
 
 impl std::fmt::Debug for AppDevice {
@@ -135,9 +135,16 @@ impl AppDevice {
             network: AppNetwork::new(name, server, clock),
             online: true,
             app: None,
+            remote_workflow_results: Vec::new(),
         };
         device.open()?;
         device.enroll(is_genesis)?;
+        let enrollment = device.enrollment()?;
+        let keys = decode_enrollment_keys(&enrollment)?;
+        let fp = hex_lower(&tearleads_core::hash::sha256_bytes(
+            &keys.signing_public_key,
+        ));
+        lock_server(server)?.bind_session_fingerprint(&device.session.token, &fp);
         Ok(device)
     }
 
@@ -188,20 +195,6 @@ impl AppDevice {
             .ok_or_else(|| SimError::Internal(format!("{} is not enrolled", self.name)))
     }
 
-    /// Makes the stored copy of a folder's name unreadable, as a damaged file does.
-    #[cfg(test)]
-    pub(crate) fn damage_folder_name(&mut self, folder_id: &str) -> Result<(), SimError> {
-        let app = self.app.as_mut().ok_or_else(closed)?;
-        let damaged = app.engine.host.database()?.exec(&SqlQuery {
-            sql: "UPDATE document_history_checkpoints SET snapshot = 'AAAA'
-                  WHERE app_kind = 'container-metadata' AND local_id = ?1"
-                .to_owned(),
-            bindings: vec![SqlValue::Text(folder_id.to_owned())],
-        })?;
-        assert_eq!(damaged.rows_affected, 1, "{folder_id} has a stored name");
-        Ok(())
-    }
-
     /// Name of the device, which is also its ID in the server's request log.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -235,6 +228,13 @@ impl AppDevice {
         let mut status = answer
             .status
             .ok_or_else(|| SimError::Internal(format!("{method}: no status")))?;
+        if let Some(pb::sync_workflow_result::Result::RemoteWorkflow(rw)) = status
+            .last_workflow_result
+            .as_mut()
+            .and_then(|wr| wr.result.take())
+        {
+            self.remote_workflow_results.push(rw);
+        }
         for mut effect in std::mem::take(&mut status.effects) {
             if let Some(effect) = effect.effect.take() {
                 self.network.execute(effect)?;
@@ -450,6 +450,14 @@ impl AppDevice {
             ),
         }?;
         Ok(true)
+    }
+
+    /// Mutable access to the device's open SQLite storage.
+    pub(crate) fn database(
+        &mut self,
+    ) -> Result<&mut tearleads_sqlite::NativeSqliteConnection, SimError> {
+        let app = self.app.as_mut().ok_or_else(closed)?;
+        app.engine.host.database()
     }
 
     pub(crate) fn next_timer_due(&self) -> Option<u64> {

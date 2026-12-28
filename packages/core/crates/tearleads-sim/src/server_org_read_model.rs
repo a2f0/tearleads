@@ -1,22 +1,66 @@
-//! Simulated organization read-model v6 and founding principal policy routes
-//! (`GET /organizations/:id/read-model`, `GET /organizations/:id/policy-history`,
-//! `GET /principals/:type/:id/policy`, `GET /principals/history`).
+//! Simulated organization read-model v6 state, founding policy authoring,
+//! multi-user member admission, compound policy commit, and SQLite persistence.
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{RngPort, StoragePort};
-use tearleads_core::hash::sha256_bytes;
-use tearleads_engine::admin::org_read_model::apply_provisioned_read_model_snapshot;
-use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
-use tearleads_engine::auth::register_policies::{
-    BuiltPrincipalPolicy, RegistrationAuthorContext, build_founding_principal_policies,
-    persist_founding_principal_policies,
+use tearleads_client::repos::checkpoints::{
+    advance_principal_policy_checkpoint, pin_principal_policy_owner,
 };
+use tearleads_client::repos::principal_policy::{
+    PrincipalPolicyBundle, save_current_principal_policy_bundle,
+};
+use tearleads_client::repos::run_in_savepoint;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::identity::user_identity_bundle_fingerprint;
+use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::admin::org_read_model::apply_provisioned_read_model_snapshot;
+use tearleads_engine::admin::policy_history::{
+    PersistPolicyHistoryIndexInput, persist_verified_policy_history_index,
+};
+use tearleads_engine::admin::policy_mutations::{
+    AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput, InitialOrgPolicyInput,
+    MemberEncryptionTarget, OrgDirectorySuccessorInput, OrganizationAuthorityDescriptor,
+    PrincipalProjectionEntry, PrincipalSigner, build_add_group_member_policy,
+    build_initial_group_policy, build_initial_organization_policy,
+    build_organization_directory_successor_policy,
+};
+use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
+use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::document_write::random_uuid_v4;
+use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{SyncError, hex_lower};
 
 use crate::server_http::SIM_API_ORIGIN;
+pub use crate::server_org_read_model_wire::SimPolicyVersion;
 
-/// Simulated server state for one organization's read model and founding v1
+/// Parameters for adding a new member to a simulated organization read model.
+pub(crate) struct SimAddMemberInput<'a> {
+    pub(crate) checkpoints: RecipientCheckpoints,
+    pub(crate) founder: (&'a RootKeyMaterial, &'a MemberEncryptionTarget, &'a [u8]),
+    pub(crate) new_member: (&'a RootKeyMaterial, &'a MemberEncryptionTarget),
+    pub(crate) now_iso: &'a str,
+}
+
+/// Directory entry for one organization member served by the read model.
+#[derive(Debug, Clone)]
+pub struct SimOrgDirectoryUser {
+    /// Member user ID.
+    pub user_id: String,
+    /// Root ML-DSA-87 signing key fingerprint.
+    pub signing_key_fingerprint: String,
+    /// Root ML-KEM-1024 encapsulation key fingerprint.
+    pub encapsulation_key_fingerprint: String,
+    /// Whether this member is the personal-organization owner.
+    pub is_personal_owner: bool,
+    /// Latest user key epoch.
+    pub user_key_epoch: u64,
+    /// Member's device-chain state hash used when wrapping successor principal keys.
+    pub user_device_state_hash: String,
+    /// Member's ML-KEM-1024 public encryption key for wrapping successor principal keys.
+    pub encryption_public_key: Vec<u8>,
+}
+
+/// Simulated server state for one organization's read model and versioned
 /// principal policies (`Admins`, `Members`, `Organization`).
 #[derive(Debug, Clone)]
 pub struct SimOrgReadModel {
@@ -24,16 +68,14 @@ pub struct SimOrgReadModel {
     pub organization_id: String,
     /// Founding user identifier.
     pub user_id: String,
-    /// Founder root signing key SHA-256 fingerprint.
-    pub signing_key_fingerprint: String,
-    /// Founder root encapsulation key SHA-256 fingerprint.
-    pub encapsulation_key_fingerprint: String,
-    /// Founding `Admins` group policy (v1).
-    pub admin_policy: BuiltPrincipalPolicy,
-    /// Founding `Members` group policy (v1).
-    pub member_policy: BuiltPrincipalPolicy,
-    /// Founding `Organization` policy (v1).
-    pub org_policy: BuiltPrincipalPolicy,
+    /// Directory members in the organization.
+    pub directory_users: Vec<SimOrgDirectoryUser>,
+    /// Versioned `Admins` group policy chain (v1..=current).
+    pub admin_versions: Vec<SimPolicyVersion>,
+    /// Versioned `Members` group policy chain (v1..=current).
+    pub member_versions: Vec<SimPolicyVersion>,
+    /// Versioned `Organization` policy chain (v1..=current).
+    pub org_versions: Vec<SimPolicyVersion>,
     /// Monotonic read-model cursor sequence (`>= 1`).
     pub cursor_seq: u64,
     /// Timestamp used for founding snapshot rows.
@@ -46,7 +88,9 @@ impl SimOrgReadModel {
     ///
     /// # Errors
     /// Returns [`SyncError`] if signing or RNG fails.
-    pub fn build_founding<R: RngPort + ?Sized>(
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_founding<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+        db: &mut S,
         rng: &mut R,
         user_id: &str,
         organization_id: &str,
@@ -55,43 +99,242 @@ impl SimOrgReadModel {
         epoch1_secret: &[u8; 32],
         now_iso: &str,
     ) -> Result<Self, SyncError> {
-        let root_container_id = random_uuid_v4(rng)?;
-        let org_metadata_container_id = random_uuid_v4(rng)?;
+        let admin_group_id = random_uuid_v4(rng)?;
+        let member_group_id = random_uuid_v4(rng)?;
         let signing_fp = hex_lower(&sha256_bytes(&root_keys.signing_public_key));
         let enc_fp = hex_lower(&sha256_bytes(&root_keys.recovery_public_key));
-        let signer_device_id = format!("signing-key:{signing_fp}");
-        let ctx = RegistrationAuthorContext {
-            api_origin: SIM_API_ORIGIN,
-            user_id,
-            organization_id,
-            root_signing_public_key: &root_keys.signing_public_key,
-            root_recovery_public_key: &root_keys.recovery_public_key,
-            signer_signing_public_key: &root_keys.signing_public_key,
-            signer_signing_secret_key: &root_keys.signing_secret_key,
-            signer_key_fingerprint: &signing_fp,
-            signer_device_id: &signer_device_id,
-            user_device_state_hash: genesis_device_state_hash,
-            user_key_epoch: 1,
-            user_epoch_secret: epoch1_secret,
-            signed_at: now_iso,
+        let founder_enc = derive_user_encryption_key_pair(epoch1_secret)?;
+        let founder_proj = PrincipalProjectionEntry {
+            user_id: user_id.to_owned(),
+            role: "admin".to_owned(),
+            identity_bundle_fingerprint: user_identity_bundle_fingerprint(
+                SIM_API_ORIGIN,
+                user_id,
+                &root_keys.signing_public_key,
+                &root_keys.recovery_public_key,
+            ),
         };
-        let (admin_policy, member_policy, org_policy) = build_founding_principal_policies(
+        let founder_target = MemberEncryptionTarget {
+            user_id: user_id.to_owned(),
+            user_device_state_hash: genesis_device_state_hash.to_owned(),
+            user_key_epoch: 1,
+            public_key: founder_enc.public_key,
+        };
+        let signer = PrincipalSigner {
+            user_id,
+            device_id: "root",
+            signing_public_key: &root_keys.signing_public_key,
+            signing_secret_key: &root_keys.signing_secret_key,
+            checkpoints: RecipientCheckpoints::load_with_identities(db)?,
+        };
+        let admin_payload =
+            encode_canonical_base64(br#"{"format":"group-metadata-v1","role":"admins"}"#);
+        let member_payload =
+            encode_canonical_base64(br#"{"format":"group-metadata-v1","role":"members"}"#);
+        let mut init_group = |group_id: &str, payload_ciphertext: &str| {
+            build_initial_group_policy(
+                rng,
+                &signer,
+                &InitialGroupPolicyInput {
+                    group_id,
+                    payload_ciphertext,
+                    initial_projection: std::slice::from_ref(&founder_proj),
+                    initial_member_targets: std::slice::from_ref(&founder_target),
+                    initial_grants: &[],
+                    external_authority: None,
+                    signed_at: now_iso,
+                },
+            )
+        };
+        let admin_out = init_group(&admin_group_id, &admin_payload)?;
+        let member_out = init_group(&member_group_id, &member_payload)?;
+        let org_out = build_initial_organization_policy(
             rng,
-            &ctx,
-            &root_container_id,
-            &org_metadata_container_id,
+            &signer,
+            &InitialOrgPolicyInput {
+                organization_id,
+                admin_group_id: &admin_group_id,
+                member_group_id: &member_group_id,
+                group_heads: &[admin_out.head.clone(), member_out.head.clone()],
+                founder_projection: &founder_proj,
+                founder_target: &founder_target,
+                signed_at: now_iso,
+            },
         )?;
         Ok(Self {
             organization_id: organization_id.to_owned(),
             user_id: user_id.to_owned(),
-            signing_key_fingerprint: signing_fp,
-            encapsulation_key_fingerprint: enc_fp,
-            admin_policy,
-            member_policy,
-            org_policy,
+            directory_users: vec![SimOrgDirectoryUser {
+                user_id: user_id.to_owned(),
+                signing_key_fingerprint: signing_fp,
+                encapsulation_key_fingerprint: enc_fp,
+                is_personal_owner: true,
+                user_key_epoch: 1,
+                user_device_state_hash: genesis_device_state_hash.to_owned(),
+                encryption_public_key: founder_target.public_key,
+            }],
+            admin_versions: vec![SimPolicyVersion::from_request(&admin_out.request_json)?],
+            member_versions: vec![SimPolicyVersion::from_request(&member_out.request_json)?],
+            org_versions: vec![SimPolicyVersion::from_request(&org_out.request_json)?],
             cursor_seq: 1,
             now_iso: now_iso.to_owned(),
         })
+    }
+
+    /// Builds a signed successor `(groupPolicy, organizationPolicy)` request pair
+    /// adding `input.new_member` to `Members` without mutating `self`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if signing or policy construction fails.
+    pub(crate) fn build_add_member_compound_request<R: RngPort + ?Sized>(
+        &self,
+        rng: &mut R,
+        input: SimAddMemberInput<'_>,
+    ) -> Result<(Value, Value), SyncError> {
+        let current_members = self
+            .current_members()
+            .ok_or_else(|| SyncError::protocol("missing members policy"))?
+            .to_snapshot();
+        let current_org = self
+            .current_org()
+            .ok_or_else(|| SyncError::protocol("missing org policy"))?
+            .to_snapshot();
+        let current_admins = self
+            .current_admins()
+            .ok_or_else(|| SyncError::protocol("missing admins policy"))?
+            .to_snapshot();
+        let (founder_root_keys, founder_target, founder_enc_secret_key) = input.founder;
+        let (new_member_root_keys, new_member_target) = input.new_member;
+        let signer = PrincipalSigner {
+            user_id: &self.user_id,
+            device_id: "root",
+            signing_public_key: &founder_root_keys.signing_public_key,
+            signing_secret_key: &founder_root_keys.signing_secret_key,
+            checkpoints: input.checkpoints,
+        };
+        let new_member_uid = new_member_target.user_id.as_str();
+        let new_member_proj = PrincipalProjectionEntry {
+            user_id: new_member_uid.to_owned(),
+            role: "member".to_owned(),
+            identity_bundle_fingerprint: user_identity_bundle_fingerprint(
+                SIM_API_ORIGIN,
+                new_member_uid,
+                &new_member_root_keys.signing_public_key,
+                &new_member_root_keys.recovery_public_key,
+            ),
+        };
+        let current_member_targets: Vec<MemberEncryptionTarget> = self
+            .directory_users
+            .iter()
+            .map(|u| MemberEncryptionTarget {
+                user_id: u.user_id.clone(),
+                user_device_state_hash: u.user_device_state_hash.clone(),
+                user_key_epoch: u.user_key_epoch,
+                public_key: u.encryption_public_key.clone(),
+            })
+            .collect();
+        let next_members = build_add_group_member_policy(
+            rng,
+            &signer,
+            &AddGroupMemberInput {
+                context: GroupPolicyUpdateContext {
+                    current: &current_members,
+                    external_authority: Some(&current_admins.head),
+                    signed_at: input.now_iso,
+                    container_mutations: None,
+                },
+                target_member: &new_member_proj,
+                target_encryption: new_member_target,
+                current_member_targets: &current_member_targets,
+                signer_encryption_secret_key: Some(founder_enc_secret_key),
+            },
+        )?;
+        let next_desc = OrganizationAuthorityDescriptor {
+            organization_id: self.organization_id.clone(),
+            admin_group_id: current_admins.head.principal_id.clone(),
+            member_group_id: current_members.head.principal_id.clone(),
+            group_heads: vec![current_admins.head.clone(), next_members.head.clone()],
+        };
+        let next_org = build_organization_directory_successor_policy(
+            rng,
+            &signer,
+            &OrgDirectorySuccessorInput {
+                current: &current_org,
+                next_descriptor: &next_desc,
+                admin_projection: &current_admins.projection,
+                admin_targets: std::slice::from_ref(founder_target),
+                signer_encryption_secret_key: Some(founder_enc_secret_key),
+                signed_at: input.now_iso,
+            },
+        )?;
+        Ok((next_members.request_json, next_org.request_json))
+    }
+
+    /// Signs a successor `Members` + `Organization` policy pair vouching for a
+    /// new organization member and updates the read-model directory.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if signing or policy construction fails.
+    pub(crate) fn add_member_for_sim<R: RngPort + ?Sized>(
+        &mut self,
+        rng: &mut R,
+        input: SimAddMemberInput<'_>,
+    ) -> Result<(), SyncError> {
+        let (new_member_root_keys, new_member_target) = input.new_member;
+        let new_uid = new_member_target.user_id.clone();
+        let sig_fp = hex_lower(&sha256_bytes(&new_member_root_keys.signing_public_key));
+        let enc_fp = hex_lower(&sha256_bytes(&new_member_root_keys.recovery_public_key));
+        let user_key_epoch = new_member_target.user_key_epoch;
+        let user_device_state_hash = new_member_target.user_device_state_hash.clone();
+        let encryption_public_key = new_member_target.public_key.clone();
+        let (members_req, org_req) = self.build_add_member_compound_request(rng, input)?;
+        self.member_versions
+            .push(SimPolicyVersion::from_request(&members_req)?);
+        self.org_versions
+            .push(SimPolicyVersion::from_request(&org_req)?);
+        self.directory_users.push(SimOrgDirectoryUser {
+            user_id: new_uid,
+            signing_key_fingerprint: sig_fp,
+            encapsulation_key_fingerprint: enc_fp,
+            is_personal_owner: false,
+            user_key_epoch,
+            user_device_state_hash,
+            encryption_public_key,
+        });
+        let _ = self.advance_cursor();
+        Ok(())
+    }
+
+    pub(crate) fn current_admins(&self) -> Option<&SimPolicyVersion> {
+        self.admin_versions.last()
+    }
+
+    pub(crate) fn current_members(&self) -> Option<&SimPolicyVersion> {
+        self.member_versions.last()
+    }
+
+    pub(crate) fn current_org(&self) -> Option<&SimPolicyVersion> {
+        self.org_versions.last()
+    }
+
+    pub(crate) fn chain_for(
+        &self,
+        principal_type: &str,
+        principal_id: &str,
+    ) -> Option<&[SimPolicyVersion]> {
+        for chain in [
+            self.org_versions.as_slice(),
+            self.admin_versions.as_slice(),
+            self.member_versions.as_slice(),
+        ] {
+            if let Some(first) = chain.first()
+                && first.head.principal_type == principal_type
+                && first.head.principal_id == principal_id
+            {
+                return Some(chain);
+            }
+        }
+        None
     }
 
     /// Current URL-safe read-model cursor for this organization.
@@ -106,203 +349,93 @@ impl SimOrgReadModel {
         self.cursor()
     }
 
-    /// Full v6 snapshot JSON matching `parse_org_read_model_page`.
-    #[must_use]
-    pub fn snapshot_json(&self) -> Value {
-        json!({
-            "version": 6,
-            "organizationId": self.organization_id,
-            "mode": "snapshot",
-            "hasMore": false,
-            "nextCursor": self.cursor(),
-            "currentUser": { "isOrgAdmin": true },
-            "lanes": {
-                "directory": {
-                    "organizationId": self.organization_id,
-                    "profileDocumentId": Value::Null,
-                    "users": [{
-                        "userId": self.user_id,
-                        "signingKeyFingerprint": self.signing_key_fingerprint,
-                        "encapsulationKeyFingerprint": self.encapsulation_key_fingerprint,
-                        "isPersonalOrganizationOwner": true,
-                        "createdAt": self.now_iso,
-                        "status": "active",
-                        "profileDocumentId": Value::Null,
-                        "joinedAt": self.now_iso,
-                        "updatedAt": self.now_iso,
-                        "disabledAt": Value::Null,
-                        "disabledByUserId": Value::Null,
-                        "leaveRequest": Value::Null,
-                        "twoFactorRequired": false,
-                        "userKeyEpoch": 1,
-                    }],
-                },
-                "groups": {
-                    "organizationId": self.organization_id,
-                    "memberGroupId": self.member_policy.principal_id,
-                    "groups": [
-                        {
-                            "organizationId": self.organization_id,
-                            "groupId": self.admin_policy.principal_id,
-                            "createdAt": self.now_iso,
-                            "isBuiltin": true,
-                            "currentState": verified_state_json(&self.admin_policy),
-                        },
-                        {
-                            "organizationId": self.organization_id,
-                            "groupId": self.member_policy.principal_id,
-                            "createdAt": self.now_iso,
-                            "isBuiltin": true,
-                            "currentState": verified_state_json(&self.member_policy),
-                        },
-                    ],
-                },
-                "groupMemberships": {
-                    "organizationId": self.organization_id,
-                    "groups": [
-                        {
-                            "groupId": self.admin_policy.principal_id,
-                            "stateHash": self.admin_policy.state_hash,
-                            "members": [{ "userId": self.user_id, "role": "admin" }],
-                        },
-                        {
-                            "groupId": self.member_policy.principal_id,
-                            "stateHash": self.member_policy.state_hash,
-                            "members": [{ "userId": self.user_id, "role": "admin" }],
-                        },
-                    ],
-                    "deletedGroupIds": [],
-                },
-                "grants": {
-                    "organizationId": self.organization_id,
-                    "grants": [],
-                },
-                "organizationPolicy": {
-                    "organizationId": self.organization_id,
-                    "currentState": verified_state_json(&self.org_policy),
-                },
-            },
-        })
-    }
-
-    /// Serves a delta response when `cursor_query` carries a known cursor prefix,
-    /// or a full v6 snapshot otherwise.
-    #[must_use]
-    pub fn read_model_response_json(&self, cursor_query: Option<&str>) -> Value {
-        let prefix = format!("sim-org-rm-v6_{}_", self.organization_id);
-        if cursor_query.is_some_and(|cursor| cursor.starts_with(&prefix)) {
-            return json!({
-                "version": 6,
-                "organizationId": self.organization_id,
-                "mode": "delta",
-                "hasMore": false,
-                "nextCursor": self.cursor(),
-                "currentUser": { "isOrgAdmin": true },
-                "lanes": {},
-            });
-        }
-        self.snapshot_json()
-    }
-
-    /// Serves `GET /principals/:type/:id/policy` (`include_payload = true`) or
-    /// `GET /principals/history?grant=...` (`include_payload = false`).
-    #[must_use]
-    pub fn policy_page_json(
-        &self,
-        principal_type: &str,
-        principal_id: &str,
-        include_payload: bool,
-    ) -> Option<Value> {
-        let policy = [&self.org_policy, &self.admin_policy, &self.member_policy]
-            .into_iter()
-            .find(|p| p.principal_type == principal_type && p.principal_id == principal_id)?;
-        let mut page = json!({
-            "currentState": policy.state_json,
-            "currentProjection": policy.projection_json,
-            "currentGrants": policy.grants_json,
-            "previousStates": [],
-            "historyPage": {
-                "afterVersion": 0,
-                "nextAfterVersion": Value::Null,
-            },
-        });
-        if include_payload && let Some(obj) = page.as_object_mut() {
-            obj.insert("currentPayload".to_owned(), policy.payload_json.clone());
-            obj.insert(
-                "currentMemberEnvelopes".to_owned(),
-                json!({
-                    "principalType": policy.principal_type,
-                    "principalId": policy.principal_id,
-                    "epoch": 1,
-                    "stateHash": policy.state_hash,
-                    "envelopes": policy.member_envelopes_json,
-                }),
-            );
-        }
-        Some(page)
-    }
-
-    /// Serves `GET /organizations/:id/policy-history?stateHash=...&beforeVersion=...`.
-    #[must_use]
-    pub fn policy_history_page_json(
-        &self,
-        state_hash: &str,
-        before_version: Option<u64>,
-    ) -> Option<Value> {
-        if state_hash != self.org_policy.state_hash {
-            return None;
-        }
-        let bv = before_version.unwrap_or(2);
-        Some(json!({
-            "organizationId": self.organization_id,
-            "stateHash": self.org_policy.state_hash,
-            "beforeVersion": bv,
-            "nextBeforeVersion": Value::Null,
-            "evidence": {
-                "organization": {
-                    "head": self.org_policy.referenced_head_json(),
-                    "grant": grant_token(&self.org_policy),
-                },
-                "organizationPayloads": [{
-                    "reference": self.org_policy.referenced_head_json(),
-                    "payload": self.org_policy.payload_json,
-                }],
-                "groups": [
-                    {
-                        "head": self.admin_policy.referenced_head_json(),
-                        "grant": grant_token(&self.admin_policy),
-                    },
-                    {
-                        "head": self.member_policy.referenced_head_json(),
-                        "grant": grant_token(&self.member_policy),
-                    },
-                ],
-            },
-        }))
-    }
-
-    /// Serves `GET /principals/history?grant=...` for a grant token issued by
-    /// [`Self::policy_history_page_json`].
-    #[must_use]
-    pub fn projection_history_page_json(&self, grant: &str) -> Option<Value> {
-        let rest = grant.strip_prefix("sim-grant_")?;
-        let (principal_type, principal_id) = rest.split_once('_')?;
-        self.policy_page_json(principal_type, principal_id, false)
-    }
-
-    /// Persists the founding v1 policies and v6 read-model snapshot into a
+    /// Persists the current policies and v6 read-model snapshot into a
     /// genesis device's SQLite database (mirroring `POST /auth/register`).
     ///
     /// # Errors
     /// Returns [`SyncError`] if persistence fails.
     pub fn persist_in_db<S: StoragePort + ?Sized>(&self, db: &mut S) -> Result<(), SyncError> {
-        persist_founding_principal_policies(
-            db,
-            &self.organization_id,
-            &[&self.admin_policy, &self.member_policy, &self.org_policy],
-            &self.now_iso,
-        )?;
-        let snapshot = self.snapshot_json();
+        for p in [
+            self.current_admins(),
+            self.current_members(),
+            self.current_org(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let ver_i64 = i64::try_from(p.head.version).unwrap_or(1);
+            let _ = pin_principal_policy_owner(
+                db,
+                &p.head.principal_type,
+                &p.head.principal_id,
+                &self.organization_id,
+            )?;
+            let _ = advance_principal_policy_checkpoint(
+                db,
+                &p.head.principal_type,
+                &p.head.principal_id,
+                &self.organization_id,
+                ver_i64,
+                &p.head.state_hash,
+                &self.now_iso,
+            )?;
+            let bundle = PrincipalPolicyBundle {
+                principal_type: p.head.principal_type.clone(),
+                principal_id: p.head.principal_id.clone(),
+                state_hash: p.head.state_hash.clone(),
+                is_current: true,
+                identity_bundle_format: 1,
+                current_state_json: p.state_json.to_string(),
+                current_payload_json: p.payload_json.to_string(),
+                current_projection_json: p.projection_json.to_string(),
+                current_grants_json: p.grants_json.to_string(),
+                current_member_envelopes_json: p.member_envelopes_json.to_string(),
+                previous_states_json: "[]".to_owned(),
+                updated_at: self.now_iso.clone(),
+            };
+            let _ = save_current_principal_policy_bundle(
+                db,
+                &bundle,
+                ver_i64,
+                None,
+                Some((ver_i64, p.head.state_hash.as_str())),
+                &[],
+            )?;
+            let entry = json!({
+                "state": &p.state_json,
+                "projection": &p.projection_json,
+                "grants": &p.grants_json,
+            });
+            let current_bundle = json!({
+                "currentState": &p.state_json,
+                "currentProjection": &p.projection_json,
+                "currentGrants": &p.grants_json,
+                "currentPayload": &p.payload_json,
+                "currentMemberEnvelopes": &p.member_envelopes_json,
+            });
+            let payload_ct = p.payload_json.get("ciphertext").and_then(Value::as_str);
+            let sp = run_in_savepoint(db, "sim_persist_policy_idx", |sp| {
+                persist_verified_policy_history_index(
+                    sp,
+                    &PersistPolicyHistoryIndexInput {
+                        force_full_rewrite: false,
+                        current_payload_ciphertext: payload_ct,
+                        current_bundle: Some(&current_bundle),
+                        entries: std::slice::from_ref(&entry),
+                        principal_id: &p.head.principal_id,
+                        principal_type: &p.head.principal_type,
+                        organization_id: &self.organization_id,
+                    },
+                )
+                .map_err(|e| tearleads_client::repos::RepoError::Conflict(e.to_string()))
+            });
+            if let Err(err @ tearleads_client::repos::RepoError::SavepointRollbackFailed { .. }) =
+                sp
+            {
+                return Err(err.into());
+            }
+        }
+        let snapshot = self.snapshot_json(&self.user_id);
         let _ = apply_provisioned_read_model_snapshot(
             db,
             &self.organization_id,
@@ -312,21 +445,4 @@ impl SimOrgReadModel {
         )?;
         Ok(())
     }
-}
-
-fn verified_state_json(policy: &BuiltPrincipalPolicy) -> Value {
-    json!({
-        "stateHash": policy.state_hash,
-        "version": 1,
-        "keyEpoch": 1,
-        "keyFingerprint": policy.key_fingerprint,
-        "memberCount": 1,
-    })
-}
-
-fn grant_token(policy: &BuiltPrincipalPolicy) -> String {
-    format!(
-        "sim-grant_{}_{}",
-        policy.principal_type, policy.principal_id
-    )
 }

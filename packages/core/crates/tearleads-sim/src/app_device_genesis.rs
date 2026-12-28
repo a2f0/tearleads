@@ -49,6 +49,7 @@ where
         now_iso,
     )?;
     let org_model = SimOrgReadModel::build_founding(
+        db,
         rng,
         &user.user_id,
         &user.organization_id,

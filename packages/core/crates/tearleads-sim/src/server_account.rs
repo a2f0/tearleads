@@ -16,6 +16,7 @@ use tearleads_engine::sync::device_chain::USER_DEVICE_CHAIN_PAGE_LIMIT;
 use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
 
 use crate::server_http::{audit_org_access, json_response};
+use crate::server_org_policy_routes::{commit_group_policy, sync_org_directory_on_device_state};
 use crate::server_types::SimServer;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
@@ -119,6 +120,23 @@ impl SimServer {
         })
     }
 
+    /// Adds a non-personal organization membership for `user_id` if not already present.
+    pub fn add_org_membership(&mut self, user_id: &str, organization_id: &str) {
+        if let Some(account) = self.accounts.get_mut(user_id)
+            && !account
+                .memberships
+                .iter()
+                .any(|m| m.get("organizationId").and_then(Value::as_str) == Some(organization_id))
+        {
+            account.memberships.push(json!({
+                "organizationId": organization_id,
+                "isPersonalOrganizationOwner": false,
+                "syncPaused": false,
+                "leaveRequestedAt": Value::Null,
+            }));
+        }
+    }
+
     /// Toggles `syncPaused` on `user_id`'s membership in `organization_id` and
     /// optionally updates `isPersonalOrganizationOwner` (pauses on shared
     /// organizations propagate from the server to all devices).
@@ -144,6 +162,14 @@ impl SimServer {
         }
     }
 
+    /// Returns the latest committed `(version, state_hash)` of `user_id`'s device chain.
+    pub(crate) fn account_chain_head(&self, user_id: &str) -> Option<(i64, String)> {
+        let head = &self.accounts.get(user_id)?.chain.head;
+        let ver = head.get("version")?.as_i64()?;
+        let hash = head.get("stateHash")?.as_str()?.to_owned();
+        Some((ver, hash))
+    }
+
     /// Advances the server's read-model cursor for `organization_id` and returns
     /// the new cursor, if the organization is registered.
     pub fn advance_org_read_model_cursor(&mut self, organization_id: &str) -> Option<String> {
@@ -160,10 +186,20 @@ pub(crate) fn handle_account_route(
     user_id: &str,
     req: &HttpRequest,
     path: &str,
+    now_iso: &str,
 ) -> Option<HttpResponse> {
     let (pathname, query) = path.split_once('?').unwrap_or((path, ""));
     if req.method == HttpMethod::Put && pathname == "/auth/device-state" {
         return Some(commit_device_state(srv, user_id, req));
+    }
+    if req.method == HttpMethod::Put
+        && let Some(rest) = pathname.strip_prefix("/organizations/")
+        && let Some((org_id, group_rest)) = rest.split_once("/groups/")
+        && let Some(group_id) = group_rest.strip_suffix("/policy-commit")
+    {
+        return Some(commit_group_policy(
+            srv, device_id, user_id, org_id, group_id, req, now_iso,
+        ));
     }
     if req.method != HttpMethod::Get {
         return None;
@@ -230,7 +266,7 @@ fn handle_org_and_principal_get(
                 srv.org_read_models
                     .get(org_id)
                     .map_or_else(not_found, |rm| {
-                        json_response(200, &rm.read_model_response_json(cursor))
+                        json_response(200, &rm.read_model_response_json(user_id, cursor))
                     }),
             );
         }
@@ -261,16 +297,35 @@ fn handle_org_and_principal_get(
                 .map_or_else(not_found, |body| json_response(200, &body)),
         );
     }
-    if let Some(rest) = pathname.strip_prefix("/principals/")
-        && let Some(trimmed) = rest.strip_suffix("/policy")
-        && let Some((principal_type, principal_id)) = trimmed.split_once('/')
-    {
-        return Some(
-            srv.org_read_models
-                .values()
-                .find_map(|rm| rm.policy_page_json(principal_type, principal_id, true))
-                .map_or_else(not_found, |body| json_response(200, &body)),
-        );
+    if let Some(rest) = pathname.strip_prefix("/principals/") {
+        if let Some(trimmed) = rest.strip_suffix("/policy/member-envelopes")
+            && let Some((principal_type, principal_id)) = trimmed.split_once('/')
+        {
+            let state_hash = query_param(query, "stateHash").unwrap_or("");
+            return Some(
+                srv.org_read_models
+                    .values()
+                    .find_map(|rm| {
+                        rm.member_envelopes_json(principal_type, principal_id, state_hash)
+                    })
+                    .map_or_else(not_found, |body| json_response(200, &body)),
+            );
+        }
+        if let Some(trimmed) = rest.strip_suffix("/policy")
+            && let Some((principal_type, principal_id)) = trimmed.split_once('/')
+        {
+            let after_version = query_param(query, "afterVersion")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            return Some(
+                srv.org_read_models
+                    .values()
+                    .find_map(|rm| {
+                        rm.policy_page_json(principal_type, principal_id, true, after_version)
+                    })
+                    .map_or_else(not_found, |body| json_response(200, &body)),
+            );
+        }
     }
     None
 }
@@ -344,12 +399,16 @@ fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) ->
         .iter()
         .map(|d| d.signing_key_fingerprint.clone())
         .collect();
+    let new_key_epoch = state.get("keyEpoch").and_then(Value::as_u64);
+    let new_enc_pk = link
+        .get("userEncryptionPublicKey")
+        .and_then(Value::as_str)
+        .and_then(decode_canonical_base64);
     account.chain.links.push(link);
     account.chain.head = head.clone();
     account.chain.key_envelopes = field("keyEnvelopes");
     account.chain.sealed_user_keyring = field("sealedUserKeyring");
 
-    // Synchronize the server's active signing keys with the committed device state.
     for pk in &added_keys {
         let _ = srv.register_signing_key(user_id, pk);
     }
@@ -363,7 +422,15 @@ fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) ->
         .collect();
     for fp in stale_fps {
         srv.revoke_signing_key(&fp);
+        let _ = srv.expire_sessions_for_fingerprint(&fp);
     }
+    sync_org_directory_on_device_state(
+        srv,
+        user_id,
+        &state_hash,
+        new_key_epoch,
+        new_enc_pk.as_deref(),
+    );
     json_response(200, &json!({ "head": head }))
 }
 
