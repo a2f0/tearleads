@@ -84,17 +84,12 @@ function transitionRunning(
     case "hidden":
       return { hasProgress, message, status: "entering" };
     case "entering":
-      if (state.hasProgress && !hasProgress) return state;
-      if (state.hasProgress === hasProgress && state.message === message) {
-        return state;
-      }
-      return { hasProgress, message, status: "entering" };
     case "visible":
       if (state.hasProgress && !hasProgress) return state;
       if (state.hasProgress === hasProgress && state.message === message) {
         return state;
       }
-      return { hasProgress, message, status: "visible" };
+      return { hasProgress, message, status: state.status };
     case "leaving":
       return hasProgress
         ? { hasProgress: true, message, status: "visible" }
