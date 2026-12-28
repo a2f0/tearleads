@@ -128,18 +128,20 @@ function QrScanCamera<T>({
 /** Payload-agnostic QR camera scanner control reusable across pairing and recovery. */
 export function QrScanControl<T>({
   copy,
+  defaultScanning = false,
   disabled,
   label,
   onScan,
   parse,
 }: {
   readonly copy: QrScanCopy;
+  readonly defaultScanning?: boolean | undefined;
   readonly disabled: boolean;
   readonly label: string;
   readonly onScan: (parsed: T) => void;
   readonly parse: (raw: string) => T | null;
 }) {
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState(defaultScanning && !disabled);
   if (disabled && scanning) setScanning(false);
 
   if (scanning && !disabled) {

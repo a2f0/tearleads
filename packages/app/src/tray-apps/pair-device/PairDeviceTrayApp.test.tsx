@@ -190,7 +190,7 @@ test("supports switching between both directions with mouse and keyboard, cancel
   const dialog = view.getByRole("dialog", { name: "Pair Device" });
   expect(dialog.closest(".mini-app-modal-backdrop--viewport")).not.toBeNull();
   expect(
-    within(dialog).getByRole("button", { name: "Scan Pairing QR Code" }),
+    within(dialog).getByLabelText("Device pairing QR code camera"),
   ).toBeTruthy();
   expect(within(dialog).getByLabelText("Pairing code")).toBeTruthy();
 

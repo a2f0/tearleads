@@ -45,6 +45,7 @@ const DEVICE_PAIRING_QR_COPY: QrScanCopy = {
 
 export interface ApproveDevicePairingFlowProps {
   readonly cancelRef?: RefObject<HTMLButtonElement | null> | undefined;
+  readonly defaultScanning?: boolean | undefined;
   readonly embedded?: boolean | undefined;
   readonly onApproved?: ((deviceId: string) => void) | undefined;
   readonly onBusyChange?: ((busy: boolean) => void) | undefined;
@@ -61,6 +62,7 @@ function canReadClipboard(): boolean {
 
 function EnterPairingCodeForm({
   cancelRef,
+  defaultScanning,
   embedded,
   error,
   fetching,
@@ -71,6 +73,7 @@ function EnterPairingCodeForm({
   titleId,
 }: {
   readonly cancelRef?: RefObject<HTMLButtonElement | null> | undefined;
+  readonly defaultScanning: boolean;
   readonly embedded: boolean;
   readonly error: string | null;
   readonly fetching: boolean;
@@ -119,6 +122,7 @@ function EnterPairingCodeForm({
       </p>
       <QrScanControl
         copy={DEVICE_PAIRING_QR_COPY}
+        defaultScanning={defaultScanning}
         disabled={fetching}
         label="Scan Pairing QR Code"
         onScan={(token) => {
@@ -295,6 +299,7 @@ function ConfirmDeviceForm({
 
 export function ApproveDevicePairingFlow({
   cancelRef,
+  defaultScanning = false,
   embedded = false,
   onApproved,
   onBusyChange,
@@ -327,6 +332,7 @@ export function ApproveDevicePairingFlow({
     return (
       <EnterPairingCodeForm
         cancelRef={cancelRef}
+        defaultScanning={defaultScanning}
         embedded={embedded}
         error={state.status === "entering" ? state.error : null}
         fetching={state.status === "fetching"}
