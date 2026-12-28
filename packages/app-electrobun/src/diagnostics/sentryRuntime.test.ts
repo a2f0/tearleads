@@ -22,6 +22,7 @@ const configured = {
 const mocks: Record<string, string> = {
   "@tearleads/client-sdk": `export function createEngineClient() { return {}; }
     export function createIndexedDbWrappingKeyKeystore() { return {}; }
+    export function createNativeBridgeLocalKeyringManifestStore() { return {}; }
     export function createNativeBridgeWrappingKeyKeystore() { return {}; }
     export function createRemoteEngineTransport() { return {}; }
     export function createNativeEngineIdentityKeys() { return {}; }

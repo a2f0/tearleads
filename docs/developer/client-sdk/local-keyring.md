@@ -48,18 +48,28 @@ Native shells (Electrobun and Capacitor) inject a host-backed
 [`WrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/types.ts)
 built with
 [`createNativeBridgeWrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/nativeBridgeKeystore.ts)
-through `createWrappingKeyKeystore` in
+through `createWrappingKeyKeystore` and a host-backed
+[`LocalKeyringManifestStore`](../../../packages/client-sdk/src/client/localKeyring/types.ts)
+built with
+[`createNativeBridgeLocalKeyringManifestStore`](../../../packages/client-sdk/src/client/localKeyring/nativeBridgeManifestStore.ts)
+through `createLocalKeyringManifestStore` in
 [`AppHostConfig`](../../../packages/app/src/host/AppHostConfig.ts) — using
 macOS Keychain, Windows Credential Manager, Linux D-Bus Secret Service, iOS
-Keychain, or Android Keystore — so raw wrapping-key bytes never enter WebView
+Keychain, or Android Keystore for wrapping keys and native OS app-data storage
+(`Utils.paths.userData/native-keyring/` on Electrobun,
+`Application Support/tearleads/keyring/` on iOS,
+`noBackupFilesDir/tearleads/keyring/` on Android) for manifests — so neither
+raw wrapping-key bytes nor local keyring manifests depend on WebView
 IndexedDB while `LocalKeyringLockProvider` keeps optional PIN locking enabled.
 On upgrade from an earlier `"raw-bytes"` install, the native bridge keystore
 lazily unwraps pre-existing `"browser-indexeddb"` manifests (plain or
 PIN-locked), atomically re-wraps them onto the OS keystore, and deletes the
 superseded IndexedDB raw-bytes key; fresh installs never open the legacy
 IndexedDB wrapping-key store. On Linux, Electrobun pins its resolved keystore
-mode (`os-keychain` vs headless `browser-indexeddb` using non-extractable
-Chromium CEF `CryptoKey`s) across boots until a device reset. Native Capacitor
+mode (`os-keychain` with native manifests under `userData/native-keyring/` vs
+headless `browser-indexeddb` keeping both non-extractable Chromium CEF
+`CryptoKey`s and manifests together in IndexedDB) across boots until a device
+reset. Native Capacitor
 iOS and Android boots require the native OS keystore and fail closed without
 falling back to `raw-bytes` in WebView IndexedDB. Standalone WKWebView-only
 shells lacking a native keystore bridge retain

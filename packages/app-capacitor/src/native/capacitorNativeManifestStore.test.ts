@@ -14,10 +14,6 @@ import {
   capacitorManifestScopeHash,
   createCapacitorNativeLocalKeyringManifestStore,
 } from "./capacitorNativeManifestStore";
-import {
-  INITIAL_LEGACY_MANIFEST_BACKING_STATE,
-  transitionLegacyManifestBackingState,
-} from "./capacitorNativeManifestStoreState";
 
 function createInMemoryManifestPlugin(): {
   readonly files: Map<string, string>;
@@ -393,20 +389,6 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
     await expect(store.deleteManifest(scope)).rejects.toThrow(
       "store is closed",
     );
-
-    // State machine rejects late open after close and returns the late store for cleanup.
-    const lateStore = createMemoryLocalKeyringManifestStore();
-    const closedState = transitionLegacyManifestBackingState(
-      INITIAL_LEGACY_MANIFEST_BACKING_STATE,
-      { type: "close" },
-    );
-    expect(closedState.state.status).toBe("closed");
-    const lateOpen = transitionLegacyManifestBackingState(closedState.state, {
-      store: lateStore,
-      type: "open",
-    });
-    expect(lateOpen.state.status).toBe("closed");
-    expect(lateOpen.closeStore).toBe(lateStore);
   });
 
   test("rejects scope-mismatched native payloads and malformed plugin responses", async () => {

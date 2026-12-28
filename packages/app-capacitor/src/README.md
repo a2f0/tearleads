@@ -20,7 +20,7 @@ areas:
 - [`native/`](native/) owns the `TearleadsEngine` native Rust engine,
   keystore, and manifest store bridge (`tearleadsEnginePlugin.ts`,
   `capacitorNativeEngineClient.ts`, `capacitorNativeKeystore.ts`,
-  `capacitorNativeManifestStore.ts`, `capacitorNativeManifestStoreState.ts`),
+  `capacitorNativeManifestStore.ts`),
   host config wiring (`capacitorStorageHostOptions.ts`), and fail-closed boot
   recovery (`storageBootRecoveryState.ts`, `capacitorStorageBoot.tsx`).
 

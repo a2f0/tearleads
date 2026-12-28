@@ -3,6 +3,17 @@ import {
   verifyNativeBridgeRequest,
 } from "./nativeBridgeAuth";
 import {
+  emptyNoStore,
+  errorMessage,
+  jsonNoStore,
+  NO_STORE_HEADERS,
+  PayloadTooLargeError,
+  readBoundedBinaryBody,
+  readBoundedJsonObject,
+  readRequiredString,
+  textNoStore,
+} from "./nativeBridgeHttp";
+import {
   ELECTROBUN_NATIVE_BRIDGE_PREFIX,
   ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER,
   ELECTROBUN_NATIVE_ENGINE_PATH,
@@ -18,6 +29,11 @@ import {
   isNativeKeystorePath,
 } from "./nativeKeystoreBridge";
 import type { NativeKeystoreManager } from "./nativeKeystoreManager";
+import {
+  handleNativeManifestRequest,
+  isNativeManifestPath,
+} from "./nativeManifestBridge";
+import type { NativeManifestManager } from "./nativeManifestManager";
 
 // Upper bound for the Electrobun Bun HTTP server's `maxRequestBodySize`,
 // giving headroom above MAX_ENGINE_PROTO_REQUEST_BYTES (360 MiB) for binary
@@ -29,87 +45,18 @@ const MAX_ENGINE_JSON_REQUEST_BYTES = 64 * 1024;
 // Matches MAX_ENGINE_WASM_REQUEST_BYTES (360 MiB) for raw binary Protobuf
 // RpcRequest payloads sent to tearleads_native_engine_proto_call.
 const MAX_ENGINE_PROTO_REQUEST_BYTES = 360 * 1024 * 1024;
-const UTF8_DECODER = new TextDecoder();
-const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
 
 export interface NativeBridgeHandlerDependencies {
   readonly authPolicy: NativeBridgeAuthPolicy;
   readonly engineManager: NativeEngineManager | null;
   readonly keystoreManager?: NativeKeystoreManager | null | undefined;
+  readonly manifestManager?: NativeManifestManager | null | undefined;
   readonly onStorageWipe?: (() => Promise<void>) | undefined;
 }
 
-class PayloadTooLargeError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "PayloadTooLargeError";
-  }
-}
-
-function jsonNoStore(body: unknown, status = 200): Response {
-  return Response.json(body, { headers: NO_STORE_HEADERS, status });
-}
-
-function textNoStore(message: string, status: number): Response {
-  return new Response(message, { headers: NO_STORE_HEADERS, status });
-}
-
-function emptyNoStore(status = 204): Response {
-  return new Response(null, { headers: NO_STORE_HEADERS, status });
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message.length > 0
-    ? error.message
-    : String(error);
-}
-
-async function readBoundedBinaryBody(
-  req: Request,
-  maxBytes: number,
-): Promise<Uint8Array> {
-  const declaredLength = req.headers.get("content-length");
-  if (declaredLength !== null) {
-    const parsedLength = Number(declaredLength);
-    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
-      throw new PayloadTooLargeError(`Request body exceeds ${maxBytes} bytes.`);
-    }
-  }
-  const bytes = new Uint8Array(await req.arrayBuffer());
-  if (bytes.byteLength > maxBytes) {
-    throw new PayloadTooLargeError(`Request body exceeds ${maxBytes} bytes.`);
-  }
-  return bytes;
-}
-
-async function readJsonObject(
-  req: Request,
-  maxBytes: number,
-): Promise<object | null> {
-  const bytes = await readBoundedBinaryBody(req, maxBytes);
-  try {
-    const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      Array.isArray(parsed)
-    ) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function readStringField(body: object, field: string): string | null {
-  const value = Reflect.get(body, field);
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
 function parseEngineRequest(body: object): NativeEngineRpcRequest | null {
-  const connectionId = readStringField(body, "connectionId");
-  const method = readStringField(body, "method");
+  const connectionId = readRequiredString(body, "connectionId");
+  const method = readRequiredString(body, "method");
   if (!connectionId || !method) {
     return null;
   }
@@ -139,14 +86,15 @@ async function handleEngineRequest(
       503,
     );
   }
-  let body: object | null;
-  try {
-    body = await readJsonObject(req, MAX_ENGINE_JSON_REQUEST_BYTES);
-  } catch (error) {
-    if (error instanceof PayloadTooLargeError) {
-      return jsonNoStore({ message: error.message, ok: false }, 413);
-    }
-    throw error;
+  const body = await readBoundedJsonObject(req, MAX_ENGINE_JSON_REQUEST_BYTES);
+  if (body === "too-large") {
+    return jsonNoStore(
+      {
+        message: `Request body exceeds ${MAX_ENGINE_JSON_REQUEST_BYTES} bytes.`,
+        ok: false,
+      },
+      413,
+    );
   }
   if (!body) {
     return jsonNoStore(
@@ -226,12 +174,13 @@ async function handleEngineProtoRequest(
 async function handleStorageWipe(
   deps: NativeBridgeHandlerDependencies,
 ): Promise<Response> {
-  const { engineManager, keystoreManager } = deps;
-  if (!engineManager && !keystoreManager) {
+  const { engineManager, keystoreManager, manifestManager } = deps;
+  if (!engineManager && !keystoreManager && !manifestManager) {
     return textNoStore("Native storage backend is unavailable.", 503);
   }
   try {
     await engineManager?.wipeOwnStorage();
+    await manifestManager?.wipeAll();
     await keystoreManager?.wipeAll();
     await deps.onStorageWipe?.();
     return emptyNoStore(204);
@@ -256,6 +205,13 @@ function dispatchNativeBridgeRoute(
       pathname,
       req,
       deps.keystoreManager ?? null,
+    );
+  }
+  if (isNativeManifestPath(pathname)) {
+    return handleNativeManifestRequest(
+      pathname,
+      req,
+      deps.manifestManager ?? null,
     );
   }
   if (pathname === ELECTROBUN_NATIVE_STORAGE_WIPE_PATH) {

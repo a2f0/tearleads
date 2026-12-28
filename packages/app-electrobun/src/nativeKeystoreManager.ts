@@ -15,8 +15,9 @@ import {
   readKeystoreStateFile,
   writeKeystoreStateFile,
 } from "./nativeKeystoreStateFile";
+import { ScopedWipeLock } from "./nativeScopedLock";
 
-export { ELECTROBUN_KEYSTORE_STATE_FILE, NativeKeystoreError };
+export { ELECTROBUN_KEYSTORE_STATE_FILE };
 export const ELECTROBUN_KEYSTORE_PROVIDER = "electrobun-os-keychain";
 export const ELECTROBUN_KEYSTORE_ALGORITHM = "aes-256-gcm";
 
@@ -158,8 +159,7 @@ export class NativeKeystoreManager {
   private readonly randomBytes: (size: number) => Uint8Array;
   private readonly service: string;
   private readonly stateFilePath: string;
-  private readonly locksByKeyId = new Map<string, Promise<void>>();
-  private activeWipe: Promise<void> | null = null;
+  private readonly scopedLock = new ScopedWipeLock();
   private stateQueue: Promise<void> = Promise.resolve();
   private knownKeyIds = new Set<string>();
   private stateLoaded = false;
@@ -324,15 +324,8 @@ export class NativeKeystoreManager {
   }
 
   async wipeAll(): Promise<void> {
-    while (this.activeWipe) {
-      await this.activeWipe;
-    }
-    const { promise: wipeGate, resolve: finishWipe } =
-      Promise.withResolvers<void>();
-    this.activeWipe = wipeGate;
-    try {
-      await Promise.allSettled([...this.locksByKeyId.values()]);
-      await this.runSerializedState(async () => {
+    await this.scopedLock.withWipe(() =>
+      this.runSerializedState(async () => {
         try {
           await this.loadStateLocked();
         } catch (error) {
@@ -354,11 +347,8 @@ export class NativeKeystoreManager {
           this.knownKeyIds.delete(keyId);
         }
         await rm(this.stateFilePath, { force: true });
-      });
-    } finally {
-      this.activeWipe = null;
-      finishWipe();
-    }
+      }),
+    );
   }
 
   private readKeyOrThrow(keyId: string): Uint8Array<ArrayBuffer> {
@@ -378,26 +368,8 @@ export class NativeKeystoreManager {
     return decodeStoredKey(encoded);
   }
 
-  private async withKeyLock<T>(
-    keyId: string,
-    fn: () => Promise<T>,
-  ): Promise<T> {
-    while (this.activeWipe) {
-      await this.activeWipe;
-    }
-    const previous = this.locksByKeyId.get(keyId) ?? Promise.resolve();
-    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
-    const chain = previous.then(() => gate);
-    this.locksByKeyId.set(keyId, chain);
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-      if (this.locksByKeyId.get(keyId) === chain) {
-        this.locksByKeyId.delete(keyId);
-      }
-    }
+  private withKeyLock<T>(keyId: string, fn: () => Promise<T>): Promise<T> {
+    return this.scopedLock.withKey(keyId, fn);
   }
 
   private async runSerializedState(fn: () => Promise<void>): Promise<void> {

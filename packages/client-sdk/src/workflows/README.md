@@ -24,7 +24,9 @@ types, diagnostics, billing/root HTTP workflows, and pure metadata helpers.
   commits stale state.
 - Native desktop and mobile hosts construct their OS-keychain
   `WrappingKeyKeystore` through
-  [`createNativeBridgeWrappingKeyKeystore`](../client/localKeyring/nativeBridgeKeystore.ts).
+  [`createNativeBridgeWrappingKeyKeystore`](../client/localKeyring/nativeBridgeKeystore.ts)
+  and their native app-data `LocalKeyringManifestStore` through
+  [`createNativeBridgeLocalKeyringManifestStore`](../client/localKeyring/nativeBridgeManifestStore.ts).
 - See the [SDK guide](../../../../docs/developer/client-sdk.md) and
   [public API reference](../../../../docs/developer/client-sdk/public-api.md).
 
