@@ -299,6 +299,23 @@ pub(crate) fn sync_container_direct_grants(
             }
         }
     }
+    let mut removed_group_users = Vec::new();
+    if let Some(old_groups) = srv.container_group_grants.get(container_id)
+        && let Some(org_id) = srv
+            .containers
+            .get(container_id)
+            .map(|c| c.organization_id.as_str())
+        && let Some(rm) = srv.org_read_models.get(org_id)
+    {
+        for gid in old_groups.keys().filter(|g| !new_groups.contains_key(*g)) {
+            removed_group_users.extend(
+                srv.accounts
+                    .keys()
+                    .filter(|uid| rm.is_group_member(gid, uid))
+                    .cloned(),
+            );
+        }
+    }
     if new_groups.is_empty() {
         srv.container_group_grants.remove(container_id);
     } else {
@@ -317,6 +334,15 @@ pub(crate) fn sync_container_direct_grants(
     }
     for (uid, lvl) in new_users {
         srv.grant_container_access(container_id, &uid, &lvl);
+    }
+    for uid in removed_group_users {
+        if srv.effective_container_access(container_id, &uid).is_none() {
+            let order = srv.alloc_seq();
+            srv.revoked_user_containers.insert(
+                (uid, container_id.to_owned()),
+                (order, now_iso.to_owned(), None),
+            );
+        }
     }
 }
 

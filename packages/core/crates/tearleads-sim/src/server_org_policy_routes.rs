@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
 use tearleads_engine::sync::SyncError;
 
@@ -170,15 +171,22 @@ pub(crate) fn commit_group_policy(
     let snap = srv.snapshot_mutation_state();
     let mut mutation_acks = Vec::with_capacity(container_mutations.len());
     for m_req in &container_mutations {
-        match apply_container_mutation_entry(
-            srv,
-            device_id,
-            user_id,
-            None,
-            "container.rekey",
-            m_req,
-            now_iso,
+        let ev_type = m_req
+            .pointer("/event/eventType")
+            .and_then(Value::as_str)
+            .unwrap_or("container.rekey");
+        if !matches!(
+            ev_type,
+            "container.rekey" | "container.grant" | "container.revoke"
         ) {
+            srv.restore_mutation_state(snap);
+            return json_response(
+                400,
+                &json!({ "code": "invalid_request", "error": "unsupported policy container mutation" }),
+            );
+        }
+        match apply_container_mutation_entry(srv, device_id, user_id, None, ev_type, m_req, now_iso)
+        {
             Ok(ack) => mutation_acks.push(ack),
             Err(resp) => {
                 srv.restore_mutation_state(snap);
@@ -315,4 +323,53 @@ pub(crate) fn sync_org_directory_on_device_state(
         let co_refs: Vec<&str> = co_members.iter().map(String::as_str).collect();
         srv.hint_user_key_epoch_changed(user_id, ep, &co_refs, &direct_cids);
     }
+}
+
+/// Enforces `assertOrganizationMetadataRoot` (`organizationMetadataRoot.ts:64-90`):
+/// when `state` is the organization's derived metadata root, its `directGrants` must
+/// contain ONLY the reserved `Admins` (`admin`) and `Members` (`read`) group grants.
+pub(crate) fn validate_org_metadata_root_grants(
+    srv: &mut SimServer,
+    org_id: &str,
+    state: &Value,
+) -> Result<(), HttpResponse> {
+    let expected_slot = derive_organization_metadata_container_system_slot(org_id).ok();
+    let is_meta_root = expected_slot.is_some()
+        && state.get("systemSlot").and_then(Value::as_str) == expected_slot.as_deref();
+    if !is_meta_root {
+        return Ok(());
+    }
+    let grants = state
+        .get("directGrants")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let has_group_grant = |gid: &str, level: &str| {
+        grants.iter().any(|g| {
+            g.get("subjectType").and_then(Value::as_str) == Some("group")
+                && g.get("subjectId").and_then(Value::as_str) == Some(gid)
+                && g.get("accessLevel").and_then(Value::as_str) == Some(level)
+        })
+    };
+    let valid_grants = srv
+        .org_read_models
+        .get(org_id)
+        .and_then(|rm| Some((rm.current_admins()?, rm.current_members()?)))
+        .is_some_and(|(admins, members)| {
+            state.get("parentContainerId").is_none_or(Value::is_null)
+                && grants.len() == 2
+                && has_group_grant(&admins.head.principal_id, "admin")
+                && has_group_grant(&members.head.principal_id, "read")
+        });
+    if !valid_grants {
+        srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
+        return Err(json_response(
+            403,
+            &json!({
+                "code": "forbidden",
+                "error": "Organization metadata requires only reserved Admins and Members grants on an independent root",
+            }),
+        ));
+    }
+    Ok(())
 }

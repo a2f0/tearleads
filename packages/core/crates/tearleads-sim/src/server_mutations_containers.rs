@@ -9,11 +9,12 @@ use crate::server_access::{
     sync_container_direct_grants, user_has_container_access,
 };
 use crate::server_http::{audit_org_access, json_response};
-use crate::server_mutations::validate_carried_rekeys;
+use crate::server_mutations::{assert_carried_rekeys_below, check_owed_carried_rekeys};
 use crate::server_mutations_proj::{
     build_kek_and_mutation_ack, build_manifest_history, build_updated_container_projection,
     derive_next_container_bundle, refresh_dependent_projections,
 };
+use crate::server_org_policy_routes::validate_org_metadata_root_grants;
 use crate::server_projections::SimSignedProjection;
 use crate::server_types::{SimServer, SimServerContainer};
 use crate::server_verify::{
@@ -58,10 +59,6 @@ pub(crate) fn handle_container_mutation(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if is_rotation && let Err(resp) = validate_carried_rekeys(srv, &descendants, &carried) {
-        return resp;
-    }
-
     let prev_parent = srv
         .containers
         .get(container_id)
@@ -72,45 +69,46 @@ pub(crate) fn handle_container_mutation(
         Vec::new()
     };
     let snap = srv.snapshot_mutation_state();
-    let mut ack = match apply_container_mutation_entry(
-        srv,
-        device_id,
-        authed_user,
-        Some(container_id),
-        event_type,
-        req_body,
-        now_iso,
-    ) {
+    // Authorize and apply the target mutation FIRST so unauthorized or stale callers
+    // receive 403 / container_mutation_state_stale without learning descendant IDs
+    // (`packages/api/src/workflows/containers/mutations/index.ts:207-223`).
+    let mut ack = match (|| -> Result<Value, HttpResponse> {
+        let mut ack = apply_container_mutation_entry(
+            srv,
+            device_id,
+            authed_user,
+            Some(container_id),
+            event_type,
+            req_body,
+            now_iso,
+        )?;
+        if is_rotation {
+            assert_carried_rekeys_below(&descendants, &carried)?;
+            let mut carried_acks = Vec::with_capacity(carried.len());
+            for rekey_req in &carried {
+                carried_acks.push(apply_container_mutation_entry(
+                    srv,
+                    device_id,
+                    authed_user,
+                    None,
+                    "container.rekey",
+                    rekey_req,
+                    now_iso,
+                )?);
+            }
+            check_owed_carried_rekeys(srv, &descendants, &carried)?;
+            if let Some(obj) = ack.as_object_mut() {
+                obj.insert("containerRekeys".to_owned(), Value::Array(carried_acks));
+            }
+        }
+        Ok(ack)
+    })() {
         Ok(ack) => ack,
         Err(resp) => {
             srv.restore_mutation_state(snap);
             return resp;
         }
     };
-
-    if is_rotation {
-        let mut carried_acks = Vec::with_capacity(carried.len());
-        for rekey_req in &carried {
-            match apply_container_mutation_entry(
-                srv,
-                device_id,
-                authed_user,
-                None,
-                "container.rekey",
-                rekey_req,
-                now_iso,
-            ) {
-                Ok(c_ack) => carried_acks.push(c_ack),
-                Err(resp) => {
-                    srv.restore_mutation_state(snap);
-                    return resp;
-                }
-            }
-        }
-        if let Some(obj) = ack.as_object_mut() {
-            obj.insert("containerRekeys".to_owned(), Value::Array(carried_acks));
-        }
-    }
 
     if action == "move" {
         record_move_access_loss_tombstones(srv, &before_move_access, now_iso);
@@ -327,6 +325,11 @@ pub(crate) fn apply_container_mutation_entry(
             &json!({ "code": "invalid_request", "error": "expectedManifestHash mismatch" }),
         ));
     }
+    validate_org_metadata_root_grants(
+        srv,
+        &existing.organization_id,
+        full_bundle.get("state").unwrap_or(&Value::Null),
+    )?;
     commit_updated_container_state(
         srv,
         &existing,

@@ -14,6 +14,7 @@ use crate::server_mutations_docs::handle_document_link_set;
 use crate::server_mutations_proj::{
     build_kek_and_mutation_ack, build_updated_container_projection,
 };
+use crate::server_org_policy_routes::validate_org_metadata_root_grants;
 use crate::server_types::{SimServer, SimServerContainer};
 use crate::server_verify::{require_container_access_and_head, verify_signed_access_event};
 
@@ -99,6 +100,20 @@ fn validate_create_parent(
     ctr_body: &Value,
     parent_id: Option<&str>,
 ) -> Result<(), HttpResponse> {
+    if let Some(slot) = ctr_body.get("systemSlot").and_then(Value::as_str)
+        && srv
+            .containers
+            .values()
+            .any(|c| c.organization_id == org_id && c.system_slot.as_deref() == Some(slot))
+    {
+        return Err(json_response(
+            409,
+            &json!({
+                "code": "container_system_slot_conflict",
+                "error": "System container already exists for organization",
+            }),
+        ));
+    }
     let Some(pid) = parent_id else {
         let expected_slot = derive_organization_metadata_container_system_slot(org_id).ok();
         let is_metadata_root = expected_slot.is_some()
@@ -112,8 +127,10 @@ fn validate_create_parent(
                 }),
             ));
         }
-        let rm = srv.org_read_models.get(org_id);
-        let is_admin = rm.is_some_and(|rm| rm.is_org_admin(authed_user));
+        let is_admin = srv
+            .org_read_models
+            .get(org_id)
+            .is_some_and(|rm| rm.is_org_admin(authed_user));
         if !is_admin {
             srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
             return Err(json_response(
@@ -121,37 +138,7 @@ fn validate_create_parent(
                 &json!({ "code": "forbidden", "error": "Forbidden" }),
             ));
         }
-        // Match `assertOrganizationMetadataRoot` (`organizationMetadataRoot.ts:64-90`).
-        let grants = ctr_body
-            .get("directGrants")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let has_group_grant = |gid: &str, level: &str| {
-            grants.iter().any(|g| {
-                g.get("subjectType").and_then(Value::as_str) == Some("group")
-                    && g.get("subjectId").and_then(Value::as_str) == Some(gid)
-                    && g.get("accessLevel").and_then(Value::as_str) == Some(level)
-            })
-        };
-        let valid_grants = rm
-            .and_then(|rm| Some((rm.current_admins()?, rm.current_members()?)))
-            .is_some_and(|(admins, members)| {
-                grants.len() == 2
-                    && has_group_grant(&admins.head.principal_id, "admin")
-                    && has_group_grant(&members.head.principal_id, "read")
-            });
-        if !valid_grants {
-            srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
-            return Err(json_response(
-                403,
-                &json!({
-                    "code": "forbidden",
-                    "error": "Organization metadata requires only reserved Admins and Members grants on an independent root",
-                }),
-            ));
-        }
-        return Ok(());
+        return validate_org_metadata_root_grants(srv, org_id, ctr_body);
     };
     let min_level = if ctr_body.get("systemSlot").and_then(Value::as_str).is_some() {
         "admin"
@@ -447,12 +434,8 @@ pub(crate) fn required_carried_rekey_descendants(
         .collect()
 }
 
-/// Validates carried `containerRekeys` on a rotation (`move`, `rekey`, `revoke`):
-/// 1. Every carried rekey must target a strict active descendant (`carriedRekeyAncestry.ts`).
-/// 2. Every owed descendant in `required_carried_rekey_descendants` must be covered
-///    (`grantedPathCurrency.ts`).
-pub(crate) fn validate_carried_rekeys(
-    srv: &SimServer,
+/// Rejects any carried rekey not targeting a strict active descendant (`carriedRekeyAncestry.ts`).
+pub(crate) fn assert_carried_rekeys_below(
     descendants: &[String],
     carried: &[Value],
 ) -> Result<(), HttpResponse> {
@@ -468,6 +451,15 @@ pub(crate) fn validate_carried_rekeys(
             }),
         ));
     }
+    Ok(())
+}
+
+/// Checks post-mutation carried-rekey coverage against the owed closure (`grantedPathCurrency.ts`).
+pub(crate) fn check_owed_carried_rekeys(
+    srv: &SimServer,
+    descendants: &[String],
+    carried: &[Value],
+) -> Result<(), HttpResponse> {
     let required = required_carried_rekey_descendants(srv, descendants);
     if !required.is_empty() {
         crate::server_mutations_proj::check_carried_rekey_coverage(&required, carried)?;

@@ -414,3 +414,78 @@ fn crash_after_document_create_commit_adopts_on_409_retry() -> Result<(), SimErr
     }
     Ok(())
 }
+
+pub(crate) fn assert_unauth_and_stale_rotation_hide_owed_descendants(
+    world: &mut AppWorld,
+    alpha: &str,
+    beta: &str,
+    held_move: &Value,
+) -> Result<(), SimError> {
+    let org_id = world.device(LAPTOP)?.user.organization_id.clone();
+    let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
+    let bob_tok = world.device(BOB_LAPTOP)?.initial_session_token().to_owned();
+    let mut http = SimHttpPort::new(
+        "probe".to_owned(),
+        std::sync::Arc::clone(&world.server),
+        SimClock::new_root(485),
+    );
+    let move_path = format!("/containers/{alpha}/move");
+    let (alpha_mh, beta_mh) = {
+        let srv = world.server()?;
+        (
+            srv.containers[alpha].manifest_hash.clone(),
+            srv.containers[beta].manifest_hash.clone(),
+        )
+    };
+    let bob_author = enrolled_mutation_author(world, BOB_LAPTOP, &org_id)?;
+    let mv_body = held_move["body"].clone();
+    let (bob_ev, _) = crate::app_authz_parity_tests::sign_test_event(
+        &mut world.rng,
+        &bob_author,
+        (
+            "container",
+            alpha,
+            "container.move",
+            Some(&alpha_mh),
+            std::slice::from_ref(&beta_mh),
+            "00000000-0000-4000-8000-000000000120",
+        ),
+        &mv_body,
+    );
+    let before_rej = world.server()?.audit.access_event_rejections;
+    let (st_bob, resp_bob) = send_post_json(
+        &mut http,
+        &move_path,
+        &bob_tok,
+        &json!({ "body": mv_body, "event": bob_ev }),
+    );
+    assert_eq!(st_bob, 403);
+    assert!(resp_bob.get("requiredContainerIds").is_none());
+    assert!(world.server()?.audit.access_event_rejections > before_rej);
+
+    let alice_author = enrolled_mutation_author(world, LAPTOP, &org_id)?;
+    let stale_prev = "f".repeat(64);
+    let (stale_ev, _) = crate::app_authz_parity_tests::sign_test_event(
+        &mut world.rng,
+        &alice_author,
+        (
+            "container",
+            alpha,
+            "container.move",
+            Some(&stale_prev),
+            &[beta_mh],
+            "00000000-0000-4000-8000-000000000121",
+        ),
+        &mv_body,
+    );
+    let (st_stale, resp_stale) = send_post_json(
+        &mut http,
+        &move_path,
+        &alice_tok,
+        &json!({ "body": mv_body, "event": stale_ev }),
+    );
+    assert_eq!(st_stale, 409);
+    assert_eq!(resp_stale["code"], "container_mutation_state_stale");
+    assert!(resp_stale.get("requiredContainerIds").is_none());
+    Ok(())
+}

@@ -391,59 +391,97 @@ fn org_metadata_root_enforces_reserved_grants_discovery_slot_and_system_move_gua
         (&alice_uid, &alice_tok, &bob_uid, &bob_tok),
         (cid, &derived_slot),
     )?;
-    assert_system_child_move_rejected(&mut world, &mut http, &author, &alice_tok, &root_id)
+    assert_system_child_move_and_share_rejected(
+        &mut world,
+        &mut http,
+        &author,
+        (&alice_tok, &bob_uid),
+        (cid, &root_id, &derived_slot),
+        (&reserved_grants, &principal_heads),
+    )
 }
 
-fn assert_system_child_move_rejected(
+fn assert_system_child_move_and_share_rejected(
     world: &mut AppWorld,
     http: &mut SimHttpPort,
     author: &ContainerMutationAuthor,
-    alice_tok: &str,
-    root_id: &str,
+    users: (&str, &str),
+    ids: (&str, &str, &str),
+    grants_and_heads: (&Value, &Value),
 ) -> Result<(), SimError> {
-    let sys_child = world.device(LAPTOP)?.create_folder(root_id, "Trash")?;
-    let dest = world.device(LAPTOP)?.create_folder(root_id, "Dest")?;
-    world.settle()?;
-    let (sys_mh, dest_mh) = {
-        let mut srv = world.server()?;
-        srv.containers.get_mut(&sys_child).unwrap().system_slot = Some("sys_v1_trash".to_owned());
+    let (alice_tok, bob_uid) = users;
+    let (cid, root_id, derived_slot) = ids;
+    let (reserved_grants, principal_heads) = grants_and_heads;
+    // Duplicate (organizationId, systemSlot) with a new container UUID -> 409 conflict.
+    let req_dup = signed_metadata_root_create_body(
+        world,
+        author,
+        "00000000-0000-4000-8000-000000000119",
+        "00000000-0000-4000-8000-000000000118",
+        derived_slot,
+        reserved_grants,
+        principal_heads,
+    );
+    let (st_dup, resp_dup) = send_post_json(
+        http,
+        "/containers/with-metadata-document",
+        alice_tok,
+        &req_dup,
+    );
+    assert_eq!(st_dup, 409);
+    assert_eq!(resp_dup["code"], "container_system_slot_conflict");
+
+    // Adding an extra user grant via /share on the metadata root -> 403 (`builtinGrants.ts`).
+    let (meta_mh, bob_head) = {
+        let srv = world.server()?;
+        let bob_dir = srv.org_read_models[&author.organization_id]
+            .directory_users
+            .iter()
+            .find(|u| u.user_id == bob_uid)
+            .expect("bob in org directory");
+        let bob_key_fp = tearleads_engine::sync::hex_lower(&tearleads_core::hash::sha256_bytes(
+            &bob_dir.encryption_public_key,
+        ));
         (
-            srv.containers[&sys_child].manifest_hash.clone(),
-            srv.containers[&dest].manifest_hash.clone(),
+            srv.containers[cid].manifest_hash.clone(),
+            json!({
+                "userId": bob_uid,
+                "userDeviceStateHash": bob_dir.user_device_state_hash,
+                "userKeyEpoch": bob_dir.user_key_epoch,
+                "keyFingerprint": bob_key_fp,
+            }),
         )
     };
-    let kek_pk = encode_canonical_base64(
-        &derive_user_encryption_key_pair(&[9_u8; 32])
-            .unwrap()
-            .public_key,
-    );
-    let mv_body = json!({
-        "eventType": "container.move",
-        "parentContainerId": dest,
-        "parentManifestHash": dest_mh,
-        "containerKeyEpochId": "00000000-0000-4000-8000-000000000111",
-        "containerKeyPublicKey": kek_pk,
+    let share_body = json!({
+        "eventType": "container.grant",
+        "grant": { "subjectType": "user", "subjectId": bob_uid, "accessLevel": "write" },
+        "referencedUserDeviceHead": bob_head,
     });
-    let (mv_ev, _) = sign_test_event(
+    let (sh_ev, _) = sign_test_event(
         &mut world.rng,
         author,
         (
             "container",
-            &sys_child,
-            "container.move",
-            Some(&sys_mh),
-            &[dest_mh],
-            "00000000-0000-4000-8000-000000000112",
+            cid,
+            "container.grant",
+            Some(&meta_mh),
+            &[],
+            "00000000-0000-4000-8000-000000000117",
         ),
-        &mv_body,
+        &share_body,
     );
-    let (st_mv, resp_mv) = send_post_json(
+    let (st_sh, resp_sh) = send_post_json(
         http,
-        &format!("/containers/{sys_child}/move"),
+        &format!("/containers/{cid}/share"),
         alice_tok,
-        &json!({ "body": mv_body, "event": mv_ev }),
+        &json!({ "body": share_body, "event": sh_ev }),
     );
-    assert_eq!(st_mv, 400);
-    assert_eq!(resp_mv["error"], "System container cannot be moved");
-    Ok(())
+    assert_eq!(st_sh, 403);
+    assert_eq!(
+        resp_sh["error"],
+        "Organization metadata requires only reserved Admins and Members grants on an independent root"
+    );
+    crate::app_authz_parity_tests::assert_system_child_move_rejected(
+        world, http, author, alice_tok, root_id,
+    )
 }

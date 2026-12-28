@@ -437,3 +437,57 @@ fn assert_revoked_and_detached_blob_routes(
         }
     }
 }
+
+pub(crate) fn assert_system_child_move_rejected(
+    world: &mut AppWorld,
+    http: &mut SimHttpPort,
+    author: &ContainerMutationAuthor,
+    alice_tok: &str,
+    root_id: &str,
+) -> Result<(), SimError> {
+    let sys_child = world.device(LAPTOP)?.create_folder(root_id, "Trash")?;
+    let dest = world.device(LAPTOP)?.create_folder(root_id, "Dest")?;
+    world.settle()?;
+    let (sys_mh, dest_mh) = {
+        let mut srv = world.server()?;
+        srv.containers.get_mut(&sys_child).unwrap().system_slot = Some("sys_v1_trash".to_owned());
+        (
+            srv.containers[&sys_child].manifest_hash.clone(),
+            srv.containers[&dest].manifest_hash.clone(),
+        )
+    };
+    let kek_pk = tearleads_core::keying::base64::encode_canonical_base64(
+        &tearleads_engine::sync::crypto::derive_user_encryption_key_pair(&[9_u8; 32])
+            .unwrap()
+            .public_key,
+    );
+    let mv_body = json!({
+        "eventType": "container.move",
+        "parentContainerId": dest,
+        "parentManifestHash": dest_mh,
+        "containerKeyEpochId": "00000000-0000-4000-8000-000000000111",
+        "containerKeyPublicKey": kek_pk,
+    });
+    let (mv_ev, _) = sign_test_event(
+        &mut world.rng,
+        author,
+        (
+            "container",
+            &sys_child,
+            "container.move",
+            Some(&sys_mh),
+            &[dest_mh],
+            "00000000-0000-4000-8000-000000000112",
+        ),
+        &mv_body,
+    );
+    let (st_mv, resp_mv) = send_post_json(
+        http,
+        &format!("/containers/{sys_child}/move"),
+        alice_tok,
+        &json!({ "body": mv_body, "event": mv_ev }),
+    );
+    assert_eq!(st_mv, 400);
+    assert_eq!(resp_mv["error"], "System container cannot be moved");
+    Ok(())
+}

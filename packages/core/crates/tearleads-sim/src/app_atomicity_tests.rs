@@ -73,7 +73,14 @@ fn atomic_rollback_on_stale_carried_rekey_and_policy_conflict() -> Result<(), Si
         .expect("carried rekey for nested_b")
         .clone();
 
-    // 0. Carried rekey targeting a container outside `alpha`'s subtree (`beta`) -> 409.
+    // 0a. Unauthorized (non-admin Bob) and stale-head (Alice) moves over `alpha` (which owes
+    //     [nested_a, nested_b]) must fail with 403 / container_mutation_state_stale without
+    //     leaking `requiredContainerIds` (`mutations/index.ts:207-223`).
+    crate::app_mutation_tests::assert_unauth_and_stale_rotation_hide_owed_descendants(
+        &mut world, &alpha, &beta, &held_move,
+    )?;
+
+    // 0b. Carried rekey targeting a container outside `alpha`'s subtree (`beta`) -> 409.
     let alpha_before = container_snapshot(&world, &alpha)?;
     let beta_before = container_snapshot(&world, &beta)?;
     {

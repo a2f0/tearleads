@@ -196,13 +196,15 @@ share:
 - **Authorization.** `SimServer` verifies ML-DSA-87 `/auth/challenge` +
   `/auth/verify` signatures, models session expiry and `401
   session_refresh_required` renewal, enforces per-user access scoping on
-  discovery lanes and writer projections, verifies ML-DSA-87 `AccessEvent`
-  signatures and container write/admin grants on mutation routes, and verifies
-  container write grants and `WriteHeader` ML-DSA-87 signatures/hashes on
+  discovery lanes, writer projections, DEK logs, and attachment/blob routes
+  (resolving both direct user grants and group grants against the simulated
+  organization read model), verifies ML-DSA-87 `AccessEvent` signatures and
+  container write/admin grants on mutation routes, and verifies container write
+  grants and `WriteHeader` ML-DSA-87 signatures/hashes on
   `POST /documents/:documentId/sync` when signing keys are registered (default
   in `AppWorld` and `SimCluster`). Full server-side principal-policy signature
-  chain verification and group-grant container authorization still belong to
-  the real API.
+  chain verification and mandatory complete-set group-grant container
+  rematerialization on policy commits still belong to the real API.
 - **Hints.** `SimServer` broadcasts `document_update_created` (for edits,
   attachment binds, and attachment detaches) and exposes emitters for
   `container_mutation_created`, `container_children_changed`,
