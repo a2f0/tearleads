@@ -14,6 +14,7 @@ mod suites_engine_edit_structured;
 mod suites_engine_native;
 mod suites_engine_read;
 mod suites_engine_sync;
+mod suites_engine_sync_proto;
 mod suites_workspace;
 
 use std::io::{self, Write as _};

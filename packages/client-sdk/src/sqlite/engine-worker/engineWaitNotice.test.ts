@@ -41,7 +41,7 @@ class FakeWorker implements CoLocatedRustDedicatedWorker {
 
   constructor(private readonly url: string | URL) {
     FakeWorker.last = this;
-    if (this.broken) setTimeout(() => this.crash());
+    if (this.broken) queueMicrotask(() => this.crash());
   }
   crash(): void {
     this.emit("error", new Event("error"));
@@ -52,7 +52,7 @@ class FakeWorker implements CoLocatedRustDedicatedWorker {
     if (type !== "message" || this.broken || this.reported) return;
     this.reported = true;
     const data = { event: "workerStarted" };
-    setTimeout(() =>
+    queueMicrotask(() =>
       this.emit("message", new MessageEvent("message", { data })),
     );
   }
@@ -71,7 +71,7 @@ class FakeWorker implements CoLocatedRustDedicatedWorker {
           ? { kind: "closed" }
           : { bytes: rpcOk([]), kind: "rawProto" };
     const data = { id: Reflect.get(request, "id"), ok: true, payload };
-    setTimeout(() =>
+    queueMicrotask(() =>
       this.emit("message", new MessageEvent("message", { data })),
     );
   }
@@ -336,7 +336,9 @@ test("crashes far apart are not reported as a stopped engine", async () => {
 });
 
 test("an engine that crashes each time it has opened is reported", async () => {
-  const tab = await browser()("/engine/a/engine-worker.js");
+  const tab = await browser()("/engine/a/engine-worker.js", {
+    retryBaseDelayMs: 10,
+  });
   for (let crash = 1; crash <= 3; crash += 1) {
     await version(tab);
     FakeWorker.last?.crash();
