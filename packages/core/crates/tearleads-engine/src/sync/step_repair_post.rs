@@ -83,11 +83,11 @@ impl RepairDocumentAncestorsStep {
             RepairPhase::AwaitCarriedRekeyPost {
                 ctx,
                 carried_plans,
-                stage_id,
+                stage,
             } => {
                 let raw = require_incoming_response(incoming, "carried_rekey_post")?;
                 Ok(self
-                    .handle_carried_rekey_post(deps, ctx, &carried_plans, stage_id, raw)?
+                    .handle_carried_rekey_post(deps, ctx, &carried_plans, stage, raw)?
                     .map(SyncStepProgress::NeedHttp))
             }
             RepairPhase::RefreshTarget { target, sub } => Ok(self

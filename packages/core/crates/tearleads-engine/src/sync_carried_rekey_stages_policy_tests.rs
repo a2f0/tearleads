@@ -88,6 +88,7 @@ impl<'c, H: HttpPort + ?Sized + 'c> PolicyStageDriver<'c> for FakePolicyDriver<'
                 Ok(StagedPolicySubmitOutcome::InitialRefusal {
                     outcome: FakeOutcome::Refused(label),
                     conflict,
+                    skip_abandon: label == "unauthorized",
                 })
             }
         }
@@ -230,10 +231,13 @@ fn run_staged_policy_commit_handles_commit_incomplete_stale_refusal_and_outcome_
         ]
     );
 
-    // 3. Definite InitialRefusal -> exactly one DELETE abandon.
+    // 3. Definite InitialRefusal -> exactly one DELETE abandon; terminal auth skips DELETE.
     let (refused, log, _) = run_fake(vec![SubmitAction::Refuse("policy-conflict", None)], None);
     assert_eq!(refused.unwrap(), FakeOutcome::Refused("policy-conflict"));
     assert_eq!(log.deleted_stages, vec!["stage-pol-1"]);
+    let (unauth, log, _) = run_fake(vec![SubmitAction::Refuse("unauthorized", None)], None);
+    assert_eq!(unauth.unwrap(), FakeOutcome::Refused("unauthorized"));
+    assert_eq!(log.deleted_stages, Vec::<String>::new());
 
     // 4. OutcomeUnknown -> zero DELETEs so journal replay can recover.
     let (unknown, log, _) = run_fake(vec![SubmitAction::Unknown], None);

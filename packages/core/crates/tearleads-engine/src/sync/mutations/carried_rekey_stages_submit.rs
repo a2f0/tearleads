@@ -20,15 +20,43 @@ use super::carried_rekey_stages::{
     parse_carried_rekey_stage_conflict, should_skip_stage_abandon,
     upload_carried_rekey_stage_chunks,
 };
+use super::carried_rekey_stages_policy::{
+    any_stale_manifest_head_changed, carried_rekey_stage_stale_error,
+    carried_rekey_stage_stale_error_with_citations, extract_stage_stale_citations,
+};
 use super::carried_rekeys::{
     SubmittedContainerRotation, check_unread_people_of_folders,
     fetch_served_descendant_projections, path_container_ids, place_served_descendant,
 };
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::projection_verify::is_missing_projection_signer;
-use super::wire_types::carried_rekey_stage_stale_error;
 use super::wire_types::{ContainerMutationPlanHead, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
+
+fn validate_stale_stage_ids(
+    expected_ids: &[String],
+    stale_ids: &[String],
+) -> Result<(StringSet, Vec<String>), SyncError> {
+    let expected_set: StringSet = expected_ids.iter().cloned().collect();
+    let mut stale_set = StringSet::new();
+    let mut unique_stale = Vec::with_capacity(stale_ids.len());
+    for cid in stale_ids {
+        if !expected_set.contains(cid) {
+            return Err(SyncError::Protocol(format!(
+                "carried-rekey stage reported unexpected stale containerId {cid}"
+            )));
+        }
+        if stale_set.insert(cid.clone()) {
+            unique_stale.push(cid.clone());
+        }
+    }
+    if unique_stale.is_empty() {
+        return Err(SyncError::protocol(
+            "carried-rekey stage reported empty staleContainerIds",
+        ));
+    }
+    Ok((stale_set, unique_stale))
+}
 
 #[allow(clippy::too_many_arguments)]
 fn resign_stale_staged_descendants<S, H, K, C, R>(
@@ -52,26 +80,26 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let expected_set: StringSet = expected_ids.iter().cloned().collect();
-    let mut stale_set = StringSet::new();
-    let mut unique_stale = Vec::with_capacity(stale_ids.len());
-    for cid in stale_ids {
-        if !expected_set.contains(cid) {
-            return Err(SyncError::Protocol(format!(
-                "carried-rekey stage reported unexpected stale containerId {cid}"
-            )));
-        }
-        if stale_set.insert(cid.clone()) {
-            unique_stale.push(cid.clone());
-        }
-    }
-    if unique_stale.is_empty() {
-        return Err(SyncError::protocol(
-            "carried-rekey stage reported empty staleContainerIds",
-        ));
-    }
+    let (stale_set, unique_stale) = validate_stale_stage_ids(expected_ids, stale_ids)?;
 
     let refreshed = fetch_served_descendant_projections(client, &unique_stale, held)?;
+    let prev_req = |cid: &str| {
+        expected_ids
+            .iter()
+            .zip(carried_plans.iter())
+            .find(|(id, _)| id.as_str() == cid)
+            .map(|(_, plan)| &plan.request)
+    };
+    if !any_stale_manifest_head_changed(&unique_stale, prev_req, &refreshed) {
+        let (principal_heads, user_ids) =
+            extract_stage_stale_citations(unique_stale.iter().filter_map(|cid| prev_req(cid)));
+        return Err(carried_rekey_stage_stale_error_with_citations(
+            "carried-rekey stage stale due to updated cited policy or user key",
+            &unique_stale,
+            &principal_heads,
+            &user_ids,
+        ));
+    }
     let primary_org_id = &primary_plan.head.organization_id;
     let primary_scope = std::slice::from_ref(&primary_plan.writer_projection);
     let mut unread_signers = Vec::new();

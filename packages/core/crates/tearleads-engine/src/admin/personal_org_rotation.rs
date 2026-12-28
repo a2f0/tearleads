@@ -22,7 +22,7 @@ use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_remat::is_rotation_pending;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
-    load_org_and_descriptor, trust_own_devices,
+    load_org_and_descriptor, refresh_own_devices, trust_own_devices,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal_settlement::resend_before_rotation;
@@ -229,6 +229,8 @@ where
                     && !is_rotation_pending(storage, &api_origin, organization_id, actor)? =>
             {
                 retries += 1;
+                trust.member_targets.clear();
+                refresh_own_devices(storage, client, actor, &mut trust, now_iso)?;
                 (cur_org, cur_desc, cur_admins, members_summary) = load_initial_personal_groups(
                     storage,
                     client,

@@ -7,10 +7,14 @@ use tearleads_engine::admin::granted_folders::query_folders_to_rewrite;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::mutations::carried_rekey_stages::parse_carried_rekey_stage_conflict;
+use tearleads_engine::sync::mutations::carried_rekey_stages::{
+    parse_carried_rekey_stage_conflict, should_skip_stage_abandon,
+};
 use tearleads_engine::sync::mutations::carried_rekey_stages_policy::{
-    PolicyStageDriver, StagedPolicySubmitOutcome, collect_missing_carried_entries,
-    expand_policy_staged_resign_targets, partition_carried_mutations, run_staged_policy_commit,
+    PolicyStageDriver, StagedPolicySubmitOutcome, any_stale_manifest_head_changed,
+    carried_rekey_stage_stale_error_with_citations, collect_missing_carried_entries,
+    expand_policy_staged_resign_targets, extract_stage_stale_citations,
+    partition_carried_mutations, run_staged_policy_commit,
 };
 use tearleads_engine::sync::mutations::{
     ContainerRotationPlanInput, build_container_rekey_plan, check_unread_people_of_folders,
@@ -62,6 +66,24 @@ fn resign_stale_group_entries<H: EngineHostCallbacks>(
         check_known_organization(ports.storage, served)?;
     }
     verify_projections_batch_for_stage(ports, inputs, to_resign, &fetched)?;
+    let prev_req = |cid: &str| {
+        batch
+            .heads
+            .iter()
+            .zip(batch.requests.iter())
+            .find(|(h, _)| h.container_id == cid)
+            .map(|(_, req)| req)
+    };
+    if !any_stale_manifest_head_changed(to_resign, prev_req, &fetched) {
+        let (principal_heads, user_ids) =
+            extract_stage_stale_citations(to_resign.iter().filter_map(|cid| prev_req(cid)));
+        return Err(carried_rekey_stage_stale_error_with_citations(
+            "carried-rekey stage stale due to updated cited policy or user key",
+            to_resign,
+            &principal_heads,
+            &user_ids,
+        ));
+    }
     let checkpoints = inputs
         .as_ctx(ports.signers)
         .load_checkpoints(ports.storage)?;
@@ -198,7 +220,12 @@ impl<'c, H: EngineHostCallbacks> PolicyStageDriver<'c>
             }
             JournalSubmitOutcome::InitialRefusal { ref error } => {
                 let conflict = parse_carried_rekey_stage_conflict(error).ok().flatten();
-                StagedPolicySubmitOutcome::InitialRefusal { outcome, conflict }
+                let skip_abandon = should_skip_stage_abandon(error);
+                StagedPolicySubmitOutcome::InitialRefusal {
+                    outcome,
+                    conflict,
+                    skip_abandon,
+                }
             }
         })
     }

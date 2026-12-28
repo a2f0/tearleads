@@ -148,7 +148,7 @@ pub(super) enum RepairPhase {
     AwaitCarriedRekeyPost {
         ctx: Box<RekeyContext>,
         carried_plans: Vec<ContainerRotationPlan>,
-        stage_id: Option<String>,
+        stage: Option<(String, usize)>,
     },
     RefreshTarget {
         target: Box<TargetRepairState>,

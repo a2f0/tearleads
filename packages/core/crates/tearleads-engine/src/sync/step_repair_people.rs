@@ -1,6 +1,4 @@
-//! The part of [`RepairDocumentAncestorsStep`] that nobody depends on: new folder keys for
-//! people who replaced theirs. See [`super::people_with_newer_keys`].
-
+//! Optional folder rekeys for people who replaced their keys. See [`super::people_with_newer_keys`].
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -20,6 +18,7 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection_checkpoints::{container_projection_is_current, keying_incident_code};
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
+use super::step_repair_staged::StageRetryState;
 use super::step_repair_targets::{RepairStepError, read_target};
 use super::verified_read::is_rollback_refusal;
 use super::vouched_users::refused_devices;
@@ -45,8 +44,17 @@ pub(super) struct KeptKeys {
 pub(super) struct Level {
     pub(super) id: String,
     pub(super) needed_by: NeededBy,
-    /// Bounded count of stale-stage refreshes attempted while repairing this level.
-    pub(super) stage_stale_retries: usize,
+    pub(super) stage_retry: StageRetryState,
+}
+
+impl Level {
+    fn new(id: &str, needed_by: NeededBy) -> Self {
+        Self {
+            id: id.to_owned(),
+            needed_by,
+            stage_retry: StageRetryState::default(),
+        }
+    }
 }
 
 /// The people whom a new key for a folder needs.
@@ -162,11 +170,13 @@ impl RepairPhase {
 /// Whether the next write may ask for the key again. What else fails would fail again, and
 /// cost each write a few requests.
 fn may_try_again(err: &SyncError) -> bool {
+    if super::mutations::is_retryable_stage_conflict(err) {
+        return true;
+    }
     let is_about_people = matches!(
         err,
         SyncError::RecipientBehind(_) | SyncError::PeopleUnread(_) | SyncError::SignersUnread(_)
-    ) || (err.is_http_status(409)
-        && !super::mutations::is_retryable_stage_conflict(err));
+    ) || err.is_http_status(409);
     !is_about_people && err.is_temporary()
 }
 
@@ -308,26 +318,22 @@ impl RepairDocumentAncestorsStep {
         target: &TargetRepairState,
         outdated: &[String],
     ) -> Option<Level> {
-        let needed = |id: &str| Level {
-            id: id.to_owned(),
-            needed_by: NeededBy::TheWrite,
-            stage_stale_retries: 0,
-        };
         let mut owed = self.owed_folders(deps, target);
         for id in path_states(&target.projection).filter_map(container_id) {
             if outdated.iter().any(|it| it == id) {
-                return Some(needed(id));
+                return Some(Level::new(id, NeededBy::TheWrite));
             }
             if let Some(at) = owed.iter().position(|folder| folder.container_id == id) {
                 let folder = owed.swap_remove(at);
-                return Some(Level {
-                    id: id.to_owned(),
-                    needed_by: NeededBy::people_in(target.clone(), vec![folder]),
-                    stage_stale_retries: 0,
-                });
+                return Some(Level::new(
+                    id,
+                    NeededBy::people_in(target.clone(), vec![folder]),
+                ));
             }
         }
-        outdated.first().map(|id| needed(id))
+        outdated
+            .first()
+            .map(|id| Level::new(id, NeededBy::TheWrite))
     }
 
     /// Reads a target that this device held before its folders get keys that nobody depends

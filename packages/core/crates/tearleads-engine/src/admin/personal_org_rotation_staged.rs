@@ -15,11 +15,14 @@ use super::policy_journal::{
 };
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::carried_rekey_stages::parse_carried_rekey_stage_conflict;
+use crate::sync::mutations::carried_rekey_stages::{
+    parse_carried_rekey_stage_conflict, should_skip_stage_abandon,
+};
 use crate::sync::mutations::carried_rekey_stages_policy::{
-    PolicyStageDriver, StagedPolicySubmitOutcome, collect_missing_carried_entries,
-    expand_policy_staged_resign_targets, partition_carried_mutations, run_staged_policy_commit,
-    should_stage_policy_mutations,
+    PolicyStageDriver, StagedPolicySubmitOutcome, any_stale_manifest_head_changed,
+    carried_rekey_stage_stale_error_with_citations, collect_missing_carried_entries,
+    expand_policy_staged_resign_targets, extract_stage_stale_citations,
+    partition_carried_mutations, run_staged_policy_commit, should_stage_policy_mutations,
 };
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerRotationPlanInput, MAX_STAGED_CARRIED_REKEYS,
@@ -61,6 +64,24 @@ where
         &mut ProvenDeletions::default(),
         ctx,
     )?;
+    let prev_req = |cid: &str| {
+        plan_state
+            .heads
+            .iter()
+            .zip(plan_state.requests.iter())
+            .find(|(h, _)| h.container_id == cid)
+            .map(|(_, req)| req)
+    };
+    if !any_stale_manifest_head_changed(to_resign, prev_req, &refreshed) {
+        let (principal_heads, user_ids) =
+            extract_stage_stale_citations(to_resign.iter().filter_map(|cid| prev_req(cid)));
+        return Err(carried_rekey_stage_stale_error_with_citations(
+            "carried-rekey stage stale due to updated cited policy or user key",
+            to_resign,
+            &principal_heads,
+            &user_ids,
+        ));
+    }
     let checkpoints = ctx.load_checkpoints(storage)?;
     let resign_set: StringSet = to_resign.iter().cloned().collect();
     let mut active_paths: Vec<Value> = Vec::with_capacity(plan_state.authored_paths.len());
@@ -233,7 +254,12 @@ where
             }
             JournalSubmitOutcome::InitialRefusal { ref error } => {
                 let conflict = parse_carried_rekey_stage_conflict(error).ok().flatten();
-                StagedPolicySubmitOutcome::InitialRefusal { outcome, conflict }
+                let skip_abandon = should_skip_stage_abandon(error);
+                StagedPolicySubmitOutcome::InitialRefusal {
+                    outcome,
+                    conflict,
+                    skip_abandon,
+                }
             }
         })
     }

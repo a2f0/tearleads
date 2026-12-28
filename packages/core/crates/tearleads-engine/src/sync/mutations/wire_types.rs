@@ -2,7 +2,7 @@
 //! conflict parsers (`container_descendant_rekeys_required`,
 //! `document_sync_descendant_rekeys_required`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::documents::REFUTED_FOLDER_ROLE_REFUSAL_CODE;
 use tearleads_client::repos::intent_ops::{RecordIntentErrorCas, record_local_intent_error_cas};
@@ -13,7 +13,6 @@ use tearleads_client::repos::intents::{
 
 use super::super::SyncError;
 use super::super::document_write::DocumentCreateAck;
-use super::super::error::HttpStatusError;
 
 /// Maximum carried descendant rekeys permitted in one inline rotation request
 /// (`MAX_ROTATION_CONTAINER_REKEYS` in `@tearleads/validators`), chunk size,
@@ -424,41 +423,27 @@ pub(super) fn keeps_one_item(err: &SyncError) -> bool {
         || matches!(err, SyncError::ContainerAuthorAccess(_))
 }
 
-/// Returns `true` when `err` is a transient carried-rekey stage `409` conflict
-/// (`limit_reached`, `expired`, `stale`, or `incomplete`) that may succeed later.
+/// Returns `true` when `err` is a transient carried-rekey stage conflict
+/// (`limit_reached`, `expired`, `not_found`, `stale`, or `incomplete`) that
+/// may succeed later (including `404 carried_rekey_stage_not_found` after
+/// expiry cleanup during chunk upload).
 #[must_use]
 pub(crate) fn is_retryable_stage_conflict(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::HttpStatus(http)
-            if http.status == 409
+            if (http.status == 409
                 && matches!(
                     http.code.as_deref(),
                     Some(
                         CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED
                             | CODE_CARRIED_REKEY_STAGE_EXPIRED
+                            | CODE_CARRIED_REKEY_STAGE_NOT_FOUND
                             | CODE_CARRIED_REKEY_STAGE_STALE
                             | CODE_CARRIED_REKEY_STAGE_INCOMPLETE
                     )
-                )
+                ))
+                || (http.status == 404
+                    && http.code.as_deref() == Some(CODE_CARRIED_REKEY_STAGE_NOT_FOUND))
     )
-}
-
-/// Builds a retryable `409 carried_rekey_stage_stale` conflict error.
-#[must_use]
-pub(crate) fn carried_rekey_stage_stale_error(
-    message: &str,
-    stale_container_ids: &[String],
-) -> SyncError {
-    SyncError::HttpStatus(Box::new(HttpStatusError {
-        status: 409,
-        code: Some(CODE_CARRIED_REKEY_STAGE_STALE.to_owned()),
-        message: message.to_owned(),
-        retry_after_ms: None,
-        body: Some(json!({
-            "code": CODE_CARRIED_REKEY_STAGE_STALE,
-            "error": message,
-            "staleContainerIds": stale_container_ids,
-        })),
-    }))
 }

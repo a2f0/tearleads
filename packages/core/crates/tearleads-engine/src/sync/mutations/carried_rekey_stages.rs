@@ -428,7 +428,7 @@ where
 /// errors still attempt abandonment so uncommitted stages do not exhaust the
 /// server's per-user stage quota for 15 minutes.
 #[must_use]
-pub(crate) fn should_skip_stage_abandon(err: &SyncError) -> bool {
+pub fn should_skip_stage_abandon(err: &SyncError) -> bool {
     err.is_step_http_yield()
         || err.is_storage_full()
         || matches!(

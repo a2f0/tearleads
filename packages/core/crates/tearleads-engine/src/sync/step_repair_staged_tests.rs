@@ -21,8 +21,9 @@ use crate::test_support::FixedClock;
 
 use super::mutations::{
     CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED,
-    CODE_CARRIED_REKEY_STAGE_STALE, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
-    MAX_ROTATION_CONTAINER_REKEYS, rebase_container_writer_projection,
+    CODE_CARRIED_REKEY_STAGE_NOT_FOUND, CODE_CARRIED_REKEY_STAGE_STALE,
+    CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, MAX_ROTATION_CONTAINER_REKEYS,
+    rebase_container_writer_projection,
 };
 use super::projections_wire::HeldProjectionCitations;
 use super::recite_test_fixtures::apply_rekey_ack;
@@ -116,6 +117,7 @@ enum Mode {
     PromoteStageStaleOnce,
     StageLimitOnCreate,
     StageExpiredOnChunk1,
+    StageNotFound404OnChunk1,
     UnauthorizedOnChunk2,
 }
 
@@ -162,6 +164,12 @@ fn handle_stage_chunk_put(
         return status_resp(
             409,
             &json!({ "code": CODE_CARRIED_REKEY_STAGE_EXPIRED, "error": "stage expired" }),
+        );
+    }
+    if matches!(mode, Mode::StageNotFound404OnChunk1) && *calls == 1 {
+        return status_resp(
+            404,
+            &json!({ "code": CODE_CARRIED_REKEY_STAGE_NOT_FOUND, "error": "stage swept" }),
         );
     }
     if matches!(mode, Mode::FailChunk2With500) && *calls == 2 {
@@ -438,3 +446,5 @@ fn step_repair_abandons_stage_before_refreshing_stale_cited_policy() {
 
 #[path = "step_repair_staged_people_tests.rs"]
 mod people_tests;
+#[path = "step_repair_staged_policy_advance_tests.rs"]
+mod policy_advance_tests;

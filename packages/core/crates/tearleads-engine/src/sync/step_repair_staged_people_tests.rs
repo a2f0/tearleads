@@ -136,6 +136,12 @@ fn temporary_stage_conflicts_do_not_permanently_exclude_folder() {
         ("quota_limit", Mode::StageLimitOnCreate, 0, false),
         ("stage_expired", Mode::StageExpiredOnChunk1, 0, true),
         (
+            "stage_not_found_404",
+            Mode::StageNotFound404OnChunk1,
+            0,
+            true,
+        ),
+        (
             "stale_without_retry_budget",
             Mode::StaleOnFirstStageChunk1,
             25,

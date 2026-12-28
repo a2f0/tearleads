@@ -1,22 +1,23 @@
 //! Staged carried-rekey upload, promotion, and best-effort abandonment phases
 //! for [`super::step_repair::RepairDocumentAncestorsStep`].
 
+#[path = "step_repair_staged_retry.rs"]
+mod retry;
+
 use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::MAX_WORKFLOW_HTTP_STEPS;
+use super::SyncError;
+use super::mutations::ContainerRotationPlan;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use super::mutations::carried_rekey_stages::{
-    CarriedRekeyStageConflict, CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
-    build_create_carried_rekey_stage_body, chunk_staged_carried_rekeys,
+    CarriedRekeyStageConflict, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
     parse_carried_rekey_stage_conflict, parse_carried_rekey_stage_status,
     should_skip_stage_abandon,
 };
-use super::mutations::wire_types::{ContainerMutationPlanHead, carried_rekey_stage_stale_error};
-use super::mutations::{
-    ContainerRotationPlan, MAX_ROTATION_CONTAINER_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
-};
-use super::projections_citations::MAX_WRITER_PROJECTION_BATCH_ITEMS;
+use super::mutations::carried_rekey_stages_policy::carried_rekey_stage_stale_error;
+use super::mutations::wire_types::ContainerMutationPlanHead;
 use super::step_http::{
     StepPorts, StepRuntimeDeps, decode_step_json_response, require_incoming_response,
 };
@@ -25,19 +26,15 @@ use super::step_repair::{RekeyContext, RepairDocumentAncestorsStep, RepairPhase}
 use super::step_repair_carried::commit_rotation_ack;
 use super::step_repair_people::{NeededBy, OnFailure};
 use super::step_repair_targets::{RepairStepError, classify_rekey_error};
-use super::{SyncError, validate_path_segment};
 
-/// Conservative HTTP request estimate to query, upload (if staged), and submit
-/// `descendant_count` carried descendant rekeys.
-pub(super) const fn estimated_carried_rekey_steps(descendant_count: usize) -> usize {
-    let query_pages = descendant_count.div_ceil(MAX_WRITER_PROJECTION_BATCH_ITEMS);
-    let stage_steps = if descendant_count > MAX_ROTATION_CONTAINER_REKEYS {
-        1_usize.saturating_add(descendant_count.div_ceil(MAX_STAGED_CARRIED_REKEYS_CHUNK))
-    } else {
-        0
-    };
-    query_pages.saturating_add(stage_steps).saturating_add(1)
-}
+use self::retry::{
+    RESERVED_CALLER_WRITE_STEPS, StagedConflictRetry, build_stage_abandon_request,
+    build_stage_chunk_request, build_staged_promote_request, estimated_staged_retry_steps,
+};
+pub(super) use self::retry::{
+    StageRetryState, build_stage_create_request, build_staged_chunks_for_plans,
+    estimated_carried_rekey_steps,
+};
 
 /// Continuation executed once a best-effort `DELETE` stage abandonment settles.
 pub(super) enum AfterStageAbandon {
@@ -81,83 +78,6 @@ pub(super) struct StagedRepairChunkUpload {
     pub(super) next_chunk: usize,
 }
 
-pub(super) fn build_stage_create_request<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
-    primary_plan: &ContainerRotationPlan,
-    unique_ids: &[String],
-) -> Result<HttpRequest, SyncError> {
-    let body = build_create_carried_rekey_stage_body(
-        &primary_plan.head.organization_id,
-        CarriedRekeyStageTarget::ContainerRotation {
-            target_container_id: &primary_plan.head.container_id,
-        },
-        unique_ids,
-    );
-    deps.env.build_json_request(
-        HttpMethod::Post,
-        "/containers/carried-rekey-stages",
-        Some(&body),
-        true,
-    )
-}
-
-pub(super) fn build_stage_chunk_request<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
-    stage_id: &str,
-    chunk_body: &Value,
-) -> Result<HttpRequest, SyncError> {
-    validate_path_segment(stage_id, "stageId")?;
-    let path = format!("/containers/carried-rekey-stages/{stage_id}/chunks");
-    deps.env
-        .build_json_request(HttpMethod::Put, &path, Some(chunk_body), true)
-}
-
-pub(super) fn build_staged_promote_request<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
-    endpoint: &str,
-    primary_plan: &ContainerRotationPlan,
-    stage_id: &str,
-) -> Result<HttpRequest, SyncError> {
-    let mut body = primary_plan.request.clone();
-    if let Some(obj) = body.as_object_mut() {
-        let _ = obj.remove("containerRekeys");
-        let _ = obj.insert(
-            "carriedRekeyStageId".to_owned(),
-            Value::String(stage_id.to_owned()),
-        );
-    }
-    deps.env
-        .build_json_request(HttpMethod::Post, endpoint, Some(&body), true)
-}
-
-pub(super) fn build_stage_abandon_request<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
-    stage_id: &str,
-) -> Result<HttpRequest, SyncError> {
-    validate_path_segment(stage_id, "stageId")?;
-    let path = format!("/containers/carried-rekey-stages/{stage_id}");
-    deps.env
-        .build_json_request(HttpMethod::Delete, &path, None, true)
-}
-
-pub(super) fn build_staged_chunks_for_plans(
-    unique_ids: &[String],
-    carried_plans: &[ContainerRotationPlan],
-) -> Result<Vec<Value>, SyncError> {
-    let entries: Vec<(String, Value)> = unique_ids
-        .iter()
-        .zip(carried_plans.iter())
-        .map(|(cid, plan)| (cid.clone(), plan.request.clone()))
-        .collect();
-    let chunks = chunk_staged_carried_rekeys(&entries);
-    if chunks.is_empty() {
-        return Err(SyncError::protocol(
-            "staged carried-rekey repair produced no upload chunks",
-        ));
-    }
-    Ok(chunks)
-}
-
 impl RepairDocumentAncestorsStep {
     pub(super) fn step_carried_stage<P: StepPorts>(
         &mut self,
@@ -191,29 +111,39 @@ impl RepairDocumentAncestorsStep {
         &self,
         needed_by: &NeededBy,
         carried_count: usize,
+        chunk_count: usize,
     ) -> bool {
-        // abandon + fetch level + initial 409 rekey + carried work + refresh target
-        let retry_steps = estimated_carried_rekey_steps(carried_count).saturating_add(4);
+        let retry_steps = estimated_staged_retry_steps(carried_count, chunk_count);
         if self.keys_can_wait && matches!(needed_by, NeededBy::People(_)) {
             return retry_steps <= self.spent.left_for_recites();
         }
-        self.spent.requests_sent().saturating_add(retry_steps) <= MAX_WORKFLOW_HTTP_STEPS
+        self.spent
+            .requests_sent()
+            .saturating_add(retry_steps)
+            .saturating_add(RESERVED_CALLER_WRITE_STEPS)
+            <= MAX_WORKFLOW_HTTP_STEPS
     }
 
-    pub(super) fn retry_or_fail_staged_conflict<P: StepPorts>(
+    fn retry_or_fail_staged_conflict<P: StepPorts>(
         &mut self,
         deps: &StepRuntimeDeps<'_, P>,
         ctx: RekeyContext,
-        stage_id: &str,
-        carried_count: usize,
+        retry: &StagedConflictRetry<'_>,
         on_failure: OnFailure,
         fallback_error: RepairStepError,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         let mut level = ctx.level;
-        if level.stage_stale_retries < MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS
-            && self.has_budget_for_staged_retry(&level.needed_by, carried_count)
+        if level.stage_retry.retries < MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS
+            && self.has_budget_for_staged_retry(
+                &level.needed_by,
+                retry.carried_plans.len(),
+                retry.chunk_count,
+            )
         {
-            level.stage_stale_retries = level.stage_stale_retries.saturating_add(1);
+            level.stage_retry.retries = level.stage_retry.retries.saturating_add(1);
+            level
+                .stage_retry
+                .record_stale(retry.carried_plans, retry.stale_ids);
             let next_phase = RepairPhase::FetchStaleLevelContainer {
                 sub: Box::new(FetchVerifiedProjectionStep::container(level.id.clone())),
                 target: ctx.target,
@@ -221,27 +151,27 @@ impl RepairDocumentAncestorsStep {
             };
             return self.abandon_stage_then(
                 deps,
-                stage_id,
+                retry.stage_id,
                 on_failure,
                 AfterStageAbandon::Resume(Box::new(next_phase)),
             );
         }
         self.abandon_stage_then(
             deps,
-            stage_id,
+            retry.stage_id,
             on_failure,
             AfterStageAbandon::Fail(Box::new(fallback_error)),
         )
     }
 
-    pub(super) fn is_retryable_stage_promote_conflict(err: &SyncError) -> bool {
-        matches!(
-            parse_carried_rekey_stage_conflict(err),
-            Ok(Some(
-                CarriedRekeyStageConflict::Stale { .. }
-                    | CarriedRekeyStageConflict::Incomplete { .. }
-            ))
-        )
+    fn retryable_promote_stale_ids(err: &SyncError) -> Option<Vec<String>> {
+        match parse_carried_rekey_stage_conflict(err) {
+            Ok(Some(CarriedRekeyStageConflict::Stale {
+                stale_container_ids,
+            })) => Some(stale_container_ids),
+            Ok(Some(CarriedRekeyStageConflict::Incomplete { .. })) => Some(Vec::new()),
+            _ => None,
+        }
     }
 
     pub(super) fn abandon_stage_then<P: StepPorts>(
@@ -354,7 +284,6 @@ impl RepairDocumentAncestorsStep {
             }
         };
         if !status.stale_container_ids.is_empty() {
-            let carried_count = upload.carried_plans.len();
             let err = classify_rekey_error(
                 deps.exec,
                 &upload.ctx.target.projection,
@@ -364,14 +293,13 @@ impl RepairDocumentAncestorsStep {
                     &status.stale_container_ids,
                 ),
             );
-            return self.retry_or_fail_staged_conflict(
-                deps,
-                *upload.ctx,
-                &upload.stage_id,
-                carried_count,
-                on_failure,
-                err,
-            );
+            let retry = StagedConflictRetry {
+                stage_id: &upload.stage_id,
+                chunk_count: upload.chunks.len(),
+                carried_plans: &upload.carried_plans,
+                stale_ids: &status.stale_container_ids,
+            };
+            return self.retry_or_fail_staged_conflict(deps, *upload.ctx, &retry, on_failure, err);
         }
         if let Some(chunk) = upload.chunks.get(upload.next_chunk) {
             let req = match build_stage_chunk_request(deps, &upload.stage_id, chunk) {
@@ -405,10 +333,11 @@ impl RepairDocumentAncestorsStep {
                 );
             }
         };
+        let chunk_count = upload.chunks.len();
         self.phase = RepairPhase::AwaitCarriedRekeyPost {
             ctx: upload.ctx,
             carried_plans: upload.carried_plans,
-            stage_id: Some(upload.stage_id),
+            stage: Some((upload.stage_id, chunk_count)),
         };
         Ok(Some(promote_req))
     }
@@ -418,7 +347,7 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         ctx: Box<RekeyContext>,
         carried_plans: &[ContainerRotationPlan],
-        stage_id: Option<String>,
+        stage: Option<(String, usize)>,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         match decode_step_json_response(raw) {
@@ -441,21 +370,22 @@ impl RepairDocumentAncestorsStep {
                 Ok(None)
             }
             Err(err) => {
-                if let Some(ref sid) = stage_id
-                    && Self::is_retryable_stage_promote_conflict(&err)
+                if let Some((ref sid, chunk_count)) = stage
+                    && let Some(stale_ids) = Self::retryable_promote_stale_ids(&err)
                 {
                     let on_failure = ctx.level.needed_by.on_failure(OnFailure::KeepKeys);
                     let fallback =
                         classify_rekey_error(deps.exec, &ctx.target.projection, &ctx.level.id, err);
-                    return self.retry_or_fail_staged_conflict(
-                        deps,
-                        *ctx,
-                        sid,
-                        carried_plans.len(),
-                        on_failure,
-                        fallback,
-                    );
+                    let retry = StagedConflictRetry {
+                        stage_id: sid,
+                        chunk_count,
+                        carried_plans,
+                        stale_ids: &stale_ids,
+                    };
+                    return self
+                        .retry_or_fail_staged_conflict(deps, *ctx, &retry, on_failure, fallback);
                 }
+                let stage_id = stage.map(|(sid, _)| sid);
                 let on_failure = ctx.level.needed_by.on_failure(OnFailure::ReadAgain);
                 match self.handle_rekey_refusal(deps, ctx, err) {
                     Ok(()) => {

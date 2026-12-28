@@ -342,3 +342,6 @@ fn personal_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_out
         "chunk 500 failure must still abandon stage-pers-1"
     );
 }
+
+#[path = "personal_org_rotation_staged_resign_tests.rs"]
+mod resign_tests;

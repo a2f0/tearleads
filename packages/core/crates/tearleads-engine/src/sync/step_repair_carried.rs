@@ -38,7 +38,9 @@ use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::enforce_container_projection_checkpoint;
 use super::step_projection_signers::{apply_accepted_trust, retain_staged_for_group_refs};
-use super::step_recipient_refresh::{DeferredSignerRefreshStep, OutdatedRecipients};
+use super::step_recipient_refresh::{
+    DeferredSignerRefreshStep, OutdatedRecipients, RecipientRefreshStep,
+};
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
 use super::step_repair_people::NeededBy;
 use super::step_repair_staged::{
@@ -368,6 +370,27 @@ impl RepairDocumentAncestorsStep {
             self.read_target_again(ctx.target, &ctx.level);
             return Ok(None);
         }
+        if let Some(stale_err) = ctx
+            .level
+            .stage_retry
+            .take_unchanged_stale_error(served_by_id)
+        {
+            let cited = OutdatedRecipients::named_by(
+                deps.storage,
+                Some(&ctx.primary_plan.head.organization_id),
+                &stale_err,
+                deps.exec,
+                &mut self.policy_reads,
+            )?;
+            if !cited.is_empty() {
+                self.rollback.query_sent();
+                self.phase = RepairPhase::RefreshCitedPolicies {
+                    ctx,
+                    refresh: RecipientRefreshStep::new(cited),
+                };
+                return Ok(None);
+            }
+        }
         let (_, plan, _) = build_primary_rekey_request(deps, &ctx.stale_proj).map_err(|err| {
             classify_rekey_error(deps.exec, &ctx.target.projection, &ctx.level.id, err)
         })?;
@@ -415,7 +438,7 @@ impl RepairDocumentAncestorsStep {
                 self.phase = RepairPhase::AwaitCarriedRekeyPost {
                     ctx,
                     carried_plans,
-                    stage_id: None,
+                    stage: None,
                 };
                 Ok(Some(req))
             }

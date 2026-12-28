@@ -4,11 +4,12 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_core::canonical::StringSet;
 
 use super::super::SyncError;
+use super::super::error::HttpStatusError;
 use super::super::http::SyncHttpClient;
 use super::carried_rekey_stages::{
     CARRIED_REKEY_STAGE_INLINE_MAX_BYTES, CarriedRekeyStageConflict, CarriedRekeyStageTarget,
@@ -18,7 +19,7 @@ use super::carried_rekey_stages::{
 };
 use super::carried_rekeys::path_container_ids;
 use super::wire_types::{
-    ContainerMutationPlanHead, MAX_ROTATION_CONTAINER_REKEYS, carried_rekey_stage_stale_error,
+    CODE_CARRIED_REKEY_STAGE_STALE, ContainerMutationPlanHead, MAX_ROTATION_CONTAINER_REKEYS,
 };
 
 /// Returns `true` when a `principal_policy` commit should offload its carried
@@ -159,6 +160,111 @@ pub fn collect_missing_carried_entries(
     (entries.len() == missing_set.len()).then_some(entries)
 }
 
+/// Extracts deduplicated cited group `principalHeads` and `userIds` from
+/// staged container mutation requests so outer refresh loops can refresh
+/// advanced policies or user key epochs when container heads did not move.
+#[must_use]
+pub fn extract_stage_stale_citations<'a>(
+    requests: impl IntoIterator<Item = &'a Value>,
+) -> (Vec<Value>, Vec<String>) {
+    let mut seen_groups = StringSet::new();
+    let mut seen_users = StringSet::new();
+    let mut principal_heads = Vec::new();
+    let mut user_ids = Vec::new();
+    for req in requests {
+        if let Some(heads) = req.get("principalPolicyRefs").and_then(Value::as_array) {
+            for head in heads {
+                let is_group = head.get("principalType").and_then(Value::as_str) == Some("group");
+                if let Some(pid) = head.get("principalId").and_then(Value::as_str)
+                    && is_group
+                    && !pid.is_empty()
+                    && seen_groups.insert(pid.to_owned())
+                {
+                    principal_heads.push(head.clone());
+                }
+            }
+        }
+        if let Some(users) = req
+            .pointer("/body/referencedUserDeviceHeads")
+            .and_then(Value::as_array)
+        {
+            for head in users {
+                if let Some(uid) = head.get("userId").and_then(Value::as_str)
+                    && !uid.is_empty()
+                    && seen_users.insert(uid.to_owned())
+                {
+                    user_ids.push(uid.to_owned());
+                }
+            }
+        }
+    }
+    (principal_heads, user_ids)
+}
+
+/// Returns `true` if at least one container in `stale_ids` has a refreshed leaf
+/// `manifestHash` different from the `previousManifestHash` it was signed
+/// against (or lacks manifest state metadata). Returns `false` when every stale
+/// container's own manifest head is unchanged, meaning staleness came from an
+/// advanced cited group policy or user key epoch.
+#[must_use]
+pub fn any_stale_manifest_head_changed<'a>(
+    stale_ids: &[String],
+    prev_request: impl Fn(&str) -> Option<&'a Value>,
+    refreshed: &BTreeMap<String, Value>,
+) -> bool {
+    for cid in stale_ids {
+        let Some(prev_hash) = prev_request(cid)
+            .and_then(|req| req.pointer("/event/previousManifestHash"))
+            .and_then(Value::as_str)
+        else {
+            return true;
+        };
+        let live_hash = refreshed
+            .get(cid)
+            .and_then(|proj| proj.get("path")?.as_array()?.last())
+            .and_then(|leaf| leaf.get("manifestHash"))
+            .and_then(Value::as_str);
+        if live_hash != Some(prev_hash) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Builds a retryable `409 carried_rekey_stage_stale` conflict error carrying
+/// optional cited group `principalHeads` and `userIds` so outer refresh loops
+/// can advance stale recipient policies or user key epochs.
+#[must_use]
+pub fn carried_rekey_stage_stale_error_with_citations(
+    message: &str,
+    stale_container_ids: &[String],
+    principal_heads: &[Value],
+    user_ids: &[String],
+) -> SyncError {
+    SyncError::HttpStatus(Box::new(HttpStatusError {
+        status: 409,
+        code: Some(CODE_CARRIED_REKEY_STAGE_STALE.to_owned()),
+        message: message.to_owned(),
+        retry_after_ms: None,
+        body: Some(json!({
+            "code": CODE_CARRIED_REKEY_STAGE_STALE,
+            "error": message,
+            "staleContainerIds": stale_container_ids,
+            "principalHeads": principal_heads,
+            "userIds": user_ids,
+        })),
+    }))
+}
+
+/// Builds a retryable `409 carried_rekey_stage_stale` conflict error.
+#[must_use]
+pub(crate) fn carried_rekey_stage_stale_error(
+    message: &str,
+    stale_container_ids: &[String],
+) -> SyncError {
+    carried_rekey_stage_stale_error_with_citations(message, stale_container_ids, &[], &[])
+}
+
 /// Outcome returned by [`PolicyStageDriver::submit`].
 #[derive(Debug)]
 pub enum StagedPolicySubmitOutcome<T> {
@@ -172,6 +278,9 @@ pub enum StagedPolicySubmitOutcome<T> {
         outcome: T,
         /// Parsed carried-rekey stage conflict (`stale` / `incomplete` / ...), if any.
         conflict: Option<CarriedRekeyStageConflict>,
+        /// True when sending a best-effort `DELETE` abandon would fail against
+        /// an unusable session/account/storage (e.g. 401, 2FA, deleted account).
+        skip_abandon: bool,
     },
 }
 
@@ -213,7 +322,7 @@ pub trait PolicyStageDriver<'c> {
 
 enum StageLoopEnd<T> {
     KeepStage(T),
-    AbandonStage(T),
+    AbandonStage { outcome: T, skip_abandon: bool },
 }
 
 fn drive_staged_policy_loop<'c, D: PolicyStageDriver<'c>>(
@@ -251,9 +360,11 @@ fn drive_staged_policy_loop<'c, D: PolicyStageDriver<'c>>(
             | StagedPolicySubmitOutcome::OutcomeUnknown(outcome) => {
                 return Ok(StageLoopEnd::KeepStage(outcome));
             }
-            StagedPolicySubmitOutcome::InitialRefusal { outcome, conflict }
-                if round < MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS =>
-            {
+            StagedPolicySubmitOutcome::InitialRefusal {
+                outcome,
+                conflict,
+                skip_abandon,
+            } if round < MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS => {
                 if let Some(conflict) = conflict {
                     match conflict {
                         CarriedRekeyStageConflict::Stale {
@@ -283,10 +394,20 @@ fn drive_staged_policy_loop<'c, D: PolicyStageDriver<'c>>(
                         | CarriedRekeyStageConflict::TargetMismatch => {}
                     }
                 }
-                return Ok(StageLoopEnd::AbandonStage(outcome));
+                return Ok(StageLoopEnd::AbandonStage {
+                    outcome,
+                    skip_abandon,
+                });
             }
-            StagedPolicySubmitOutcome::InitialRefusal { outcome, .. } => {
-                return Ok(StageLoopEnd::AbandonStage(outcome));
+            StagedPolicySubmitOutcome::InitialRefusal {
+                outcome,
+                skip_abandon,
+                ..
+            } => {
+                return Ok(StageLoopEnd::AbandonStage {
+                    outcome,
+                    skip_abandon,
+                });
             }
         }
     }
@@ -323,8 +444,13 @@ pub fn run_staged_policy_commit<'c, D: PolicyStageDriver<'c>>(
 
     match drive_staged_policy_loop(driver, &stage_id, inline_requests, carried_entries) {
         Ok(StageLoopEnd::KeepStage(outcome)) => Ok(outcome),
-        Ok(StageLoopEnd::AbandonStage(outcome)) => {
-            abandon_carried_rekey_stage_best_effort(driver.sync_client_mut(), &stage_id)?;
+        Ok(StageLoopEnd::AbandonStage {
+            outcome,
+            skip_abandon,
+        }) => {
+            if !skip_abandon {
+                abandon_carried_rekey_stage_best_effort(driver.sync_client_mut(), &stage_id)?;
+            }
             Ok(outcome)
         }
         Err(err) => {
