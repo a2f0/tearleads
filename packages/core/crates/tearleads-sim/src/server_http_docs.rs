@@ -53,18 +53,33 @@ pub(crate) fn handle_document_sync(
     if let Some(conflict_resp) = maybe_inject_sync_conflict(srv, device_id, !outgoing.is_empty()) {
         return conflict_resp;
     }
+    let content_key_epoch = body
+        .get("contentKeyEpoch")
+        .and_then(Value::as_u64)
+        .filter(|&e| e >= 1)
+        .unwrap_or(u64::from(doc_epoch));
+    // Match `syncDocument.ts`: write authorization, WriteHeader verification,
+    // and duplicate/conflict checks run before the `minLsn` precondition so
+    // 400/403/409 refusals take precedence over a retryable 503.
+    if let Err(resp) = verify_outgoing_updates_auth_and_headers(
+        srv,
+        doc_id,
+        authed_user,
+        content_key_epoch,
+        &outgoing,
+    ) {
+        return resp;
+    }
+    if let Some(refusal) = refuse_outgoing_updates(srv, doc_id, &outgoing) {
+        return refusal;
+    }
     let min_lsn = body.get("minLsn").and_then(Value::as_str);
     match check_min_lsn(srv, device_id, min_lsn) {
         MinLsnStatus::Satisfied => {}
         MinLsnStatus::Lagging => return min_lsn_unsatisfied_response(),
         MinLsnStatus::Invalid => return invalid_min_lsn_response(),
     }
-    let content_key_epoch = body
-        .get("contentKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .unwrap_or(u64::from(doc_epoch));
-    let pushed = match apply_outgoing_updates(
+    let pushed = apply_outgoing_updates(
         srv,
         doc_id,
         device_id,
@@ -72,10 +87,7 @@ pub(crate) fn handle_document_sync(
         content_key_epoch,
         &outgoing,
         now_iso,
-    ) {
-        Ok(res) => res,
-        Err(resp) => return resp,
-    };
+    );
 
     if !pushed.inserted.is_empty() {
         srv.touch_document(doc_id, now_iso);
@@ -285,18 +297,8 @@ fn apply_outgoing_updates(
     content_key_epoch: u64,
     outgoing: &[Value],
     now_iso: &str,
-) -> Result<PushedUpdates, HttpResponse> {
+) -> PushedUpdates {
     let mut pushed = PushedUpdates::default();
-    verify_outgoing_updates_auth_and_headers(
-        srv,
-        doc_id,
-        authed_user,
-        content_key_epoch,
-        outgoing,
-    )?;
-    if let Some(refusal) = refuse_outgoing_updates(srv, doc_id, outgoing) {
-        return Err(refusal);
-    }
     for upd in outgoing {
         let uid = update_id(upd);
         if uid.is_empty() {
@@ -336,7 +338,7 @@ fn apply_outgoing_updates(
         pushed.inserted.push(uid.to_owned());
         pushed.commit_lsn = Some(lsn);
     }
-    Ok(pushed)
+    pushed
 }
 
 fn build_sync_pull_response(

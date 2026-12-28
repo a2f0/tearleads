@@ -250,22 +250,7 @@ fn document_sync_returns_403_for_revoked_writer_key_or_container_grant() -> Resu
     let mut seeded = seed_genuine_write(0x5E1F_0003)?;
     let body = json!({ "outgoingUpdates": [seeded.update] });
 
-    // 1. Revoked writer signing key -> 403 Forbidden (matching signerPublicKey.ts:218).
-    seeded
-        .cluster
-        .server
-        .lock()
-        .unwrap()
-        .revoke_signing_key(&seeded.dev0_fp);
-    let (status, resp) = send_json(
-        &mut seeded.http,
-        &seeded.sync_path,
-        Some(&seeded.dev0_token),
-        &body,
-    );
-    assert_eq!((status, resp["code"].as_str()), (403, Some("forbidden")));
-
-    // 2. Revoked container write grant -> 403 forbidden.
+    // 1. Revoked container write grant with an active key -> 403 from container access guard.
     seeded
         .cluster
         .server
@@ -278,7 +263,50 @@ fn document_sync_returns_403_for_revoked_writer_key_or_container_grant() -> Resu
         Some(&seeded.dev0_token),
         &body,
     );
-    assert_eq!((status, resp["code"].as_str()), (403, Some("forbidden")));
+    assert_eq!(
+        (status, resp["code"].as_str(), resp["error"].as_str()),
+        (
+            403,
+            Some("forbidden"),
+            Some("user lacks write access to document")
+        )
+    );
+
+    // Restoring the grant makes the identical idempotent retry pass (proving only the grant blocked it).
+    seeded
+        .cluster
+        .server
+        .lock()
+        .unwrap()
+        .grant_container_write(SIM_CONTAINER_ID, "user-sim-1");
+    assert_eq!(
+        send_json(
+            &mut seeded.http,
+            &seeded.sync_path,
+            Some(&seeded.dev0_token),
+            &body,
+        )
+        .0,
+        200
+    );
+
+    // 2. Revoked writer signing key with an active grant -> 403 Forbidden (signerPublicKey.ts:218).
+    seeded
+        .cluster
+        .server
+        .lock()
+        .unwrap()
+        .revoke_signing_key(&seeded.dev0_fp);
+    let (status, resp) = send_json(
+        &mut seeded.http,
+        &seeded.sync_path,
+        Some(&seeded.dev0_token),
+        &body,
+    );
+    assert_eq!(
+        (status, resp["code"].as_str(), resp["error"].as_str()),
+        (403, Some("forbidden"), Some("Forbidden"))
+    );
 
     let srv = seeded.cluster.server.lock().unwrap();
     assert_eq!(srv.documents[SIM_DOC_ID].updates.len(), 1);

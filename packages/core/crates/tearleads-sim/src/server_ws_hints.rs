@@ -255,11 +255,40 @@ impl SimServer {
         }
     }
 
-    /// Hints every connected device of `user_id` that a newer user key epoch is available.
-    pub fn hint_user_key_epoch_changed(&mut self, user_id: &str, key_epoch: u32) {
-        self.push_frame_to_user(
-            user_id,
-            &json!({ "type": "user_key_epoch_changed", "userId": user_id, "keyEpoch": key_epoch }),
-        );
+    /// Hints connected devices of `user_id`, any co-member in `recipient_user_ids`,
+    /// or any peer covering `container_ids` that `user_id` opened a newer key epoch
+    /// (matching `packages/api/src/realtime/hintScoping.ts`).
+    pub fn hint_user_key_epoch_changed(
+        &mut self,
+        user_id: &str,
+        key_epoch: u32,
+        recipient_user_ids: &[&str],
+        container_ids: &[String],
+    ) {
+        let frame = json!({
+            "type": "user_key_epoch_changed",
+            "userId": user_id,
+            "keyEpoch": key_epoch,
+        })
+        .to_string();
+        let targets: Vec<String> = self
+            .ws_sessions
+            .iter()
+            .filter(|&(device_id, session)| {
+                session.connected
+                    && !self.faults.lost_hint_devices.contains(device_id)
+                    && (session.user_id == user_id
+                        || recipient_user_ids.contains(&session.user_id.as_str())
+                        || container_ids
+                            .iter()
+                            .any(|cid| self.is_covered(cid, &session.declared_containers)))
+            })
+            .map(|(device_id, _)| device_id.clone())
+            .collect();
+        for device_id in targets {
+            if let Some(session) = self.ws_sessions.get_mut(&device_id) {
+                session.outbound_frames.push_back(frame.clone());
+            }
+        }
     }
 }

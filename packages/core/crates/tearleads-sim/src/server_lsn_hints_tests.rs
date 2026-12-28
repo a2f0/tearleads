@@ -51,7 +51,13 @@ fn replica_lag_min_lsn_rolls_back_sync_and_validates_syntax() {
 
     let (server, mut http) = lsn_test_server();
 
-    // 1. Malformed minLsn returns 400 without consuming lag counters.
+    // 1. Malformed minLsn returns 400 without consuming seeded transient lag counters.
+    server
+        .lock()
+        .unwrap()
+        .faults
+        .replica_lag_responses_remaining
+        .insert("laptop".to_owned(), 1);
     let (status, bad) = send_json(
         &mut http,
         "/documents/doc-a/sync",
@@ -61,6 +67,15 @@ fn replica_lag_min_lsn_rolls_back_sync_and_validates_syntax() {
     assert_eq!(
         (status, bad["code"].as_str()),
         (400, Some("invalid_request"))
+    );
+    assert_eq!(
+        server
+            .lock()
+            .unwrap()
+            .faults
+            .replica_lag_responses_remaining
+            .remove("laptop"),
+        Some(1)
     );
 
     // 2. Unsatisfied minLsn rolls back outgoing updates with 503.
@@ -76,7 +91,7 @@ fn replica_lag_min_lsn_rolls_back_sync_and_validates_syntax() {
     assert_eq!((status, resp["error"].as_str()), (503, Some(MIN_LSN_ERR)));
     assert!(server.lock().unwrap().documents["doc-a"].updates.is_empty());
 
-    // 3. Satisfied minLsn succeeds and commits.
+    // 3. Satisfied minLsn succeeds and commits; conflict (409) wins over unsatisfied minLsn (503).
     let current = server.lock().unwrap().current_lsn();
     let (status, _) = send_json(
         &mut http,
@@ -89,6 +104,19 @@ fn replica_lag_min_lsn_rolls_back_sync_and_validates_syntax() {
     );
     assert_eq!(status, 200);
     assert_eq!(server.lock().unwrap().documents["doc-a"].updates.len(), 1);
+    let (status, conflict) = send_json(
+        &mut http,
+        "/documents/doc-a/sync",
+        Some("tok"),
+        &json!({
+            "minLsn": "0/FF",
+            "outgoingUpdates": [{ "id": "u-ok", "plaintextHash": "different" }],
+        }),
+    );
+    assert_eq!(
+        (status, conflict["code"].as_str()),
+        (409, Some("document_sync_update_id_conflict"))
+    );
 }
 
 #[test]
@@ -240,7 +268,7 @@ fn non_update_realtime_hints_scope_payloads_per_recipient() {
         s.hint_shared_with_you("ada");
         s.hint_organization_memberships_changed("ada");
         s.hint_organization_read_model_access_revoked("ada", "org-1");
-        s.hint_user_key_epoch_changed("ada", 2);
+        s.hint_user_key_epoch_changed("ada", 2, &[], &["work".to_owned()]);
     }
 
     // Recipient covering ONLY previous parent `root` gets downgraded container_children_changed,
@@ -284,7 +312,8 @@ fn non_update_realtime_hints_scope_payloads_per_recipient() {
             "updatedAt": NOW,
         })
     );
-    // Bob covers ONLY `work`: receives neither parentId nor previousParentId, and no Ada hints.
+    // Bob covers ONLY `work`: receives neither parentId nor previousParentId, gets
+    // user_key_epoch_changed because he covers granted container `work`, and no Ada-only hints.
     assert_eq!(
         drain_ws_json(&bob_direct),
         vec![
@@ -302,6 +331,7 @@ fn non_update_realtime_hints_scope_payloads_per_recipient() {
                 "documentId": "doc-1",
                 "eventType": "document.link",
             }),
+            json!({ "type": "user_key_epoch_changed", "userId": "ada", "keyEpoch": 2 }),
         ]
     );
 }
