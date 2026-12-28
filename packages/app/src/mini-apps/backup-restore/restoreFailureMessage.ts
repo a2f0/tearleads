@@ -1,7 +1,9 @@
 import {
   BackupRestoreConflictError,
+  isStorageFullError,
   type SecurityIncidentRecordingStatus,
 } from "@tearleads/client-sdk";
+import { formatStorageFullRecoveryMessage } from "../../utils/storageFullRecovery";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 
 const RECORDING_OUTCOME: Record<SecurityIncidentRecordingStatus, string> = {
@@ -20,6 +22,9 @@ function rollbackOutcome(failures: ReadonlyArray<unknown>): string {
 export function restoreFailureMessage(error: unknown): string {
   if (error instanceof BackupRestoreConflictError) {
     return `Restore refused: this backup disagrees with this device's purge record for document ${error.conflict.documentId}. ${RECORDING_OUTCOME[error.recording]} and the local database was left unchanged.${rollbackOutcome(error.rollbackFailures)}`;
+  }
+  if (isStorageFullError(error)) {
+    return formatStorageFullRecoveryMessage("Restore failed");
   }
   return unknownErrorMessage(error);
 }

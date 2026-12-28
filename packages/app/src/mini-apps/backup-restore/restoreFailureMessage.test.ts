@@ -86,3 +86,31 @@ test("a conflict that also left attachment bytes unrolled names the rollback fai
     `${REFUSAL} The conflict was recorded as a security incident and the local database was left unchanged. 1 restored attachment blob(s) could not be rolled back and still hold the backup's bytes.`,
   );
 });
+
+test("storage-full restore errors surface actionable recovery guidance", () => {
+  expect(
+    restoreFailureMessage(
+      new Error(
+        "[RESOURCE_EXHAUSTED] [storage_full] storage full: SQLITE_FULL: database or disk is full",
+      ),
+    ),
+  ).toBe(
+    "Restore failed: device storage is full. Free disk space or remove large files, then try again.",
+  );
+  expect(
+    restoreFailureMessage(
+      new DOMException("Origin quota exceeded", "QuotaExceededError"),
+    ),
+  ).toBe(
+    "Restore failed: device storage is full. Free disk space or remove large files, then try again.",
+  );
+  expect(
+    restoreFailureMessage(
+      new Error(
+        "[RESOURCE_EXHAUSTED] [backup_session_limit] too many active backup sessions",
+      ),
+    ),
+  ).toBe(
+    "[RESOURCE_EXHAUSTED] [backup_session_limit] too many active backup sessions",
+  );
+});

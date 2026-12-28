@@ -3,6 +3,7 @@ import {
   BackupRestoreConflictError,
   createBlobByteSource,
   type FileSaver,
+  isStorageFullError,
 } from "@tearleads/client-sdk";
 import { type ChangeEvent, useCallback, useRef, useState } from "react";
 import { useCryptoSession } from "../../providers/crypto/CryptoSessionProvider";
@@ -17,6 +18,7 @@ import {
 import { useFileSaver } from "../../providers/file-saver/FileSaverProvider";
 import { useLog } from "../../providers/logging/LogProvider";
 import { downloadBytesAsFile } from "../../utils/downloadFile";
+import { formatStorageFullRecoveryMessage } from "../../utils/storageFullRecovery";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { restoreFailureMessage } from "./restoreFailureMessage";
 import { reloadAfterRestore } from "./restoreReload";
@@ -98,7 +100,11 @@ function useExportBackupAction({
       log("Local backup exported");
     } catch (operationError: unknown) {
       logError("Failed to export local backup", operationError);
-      setError(unknownErrorMessage(operationError));
+      setError(
+        isStorageFullError(operationError)
+          ? formatStorageFullRecoveryMessage("Export failed")
+          : unknownErrorMessage(operationError),
+      );
     } finally {
       setBusy(null);
       setProgress(null);

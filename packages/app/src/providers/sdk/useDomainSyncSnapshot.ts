@@ -1,8 +1,9 @@
-import type {
-  DomainScope,
-  DomainSyncSnapshot,
-  EngineClient,
-  EngineWasmSyncStatus,
+import {
+  type DomainScope,
+  type DomainSyncSnapshot,
+  type EngineClient,
+  type EngineWasmSyncStatus,
+  isStorageFullError,
 } from "@tearleads/client-sdk";
 import { isEngineSyncRetrying } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useState } from "react";
@@ -48,7 +49,36 @@ const EMPTY_ENGINE_SYNC_SNAPSHOT: DomainSyncSnapshot =
 interface EngineSyncSnapshotStore {
   getRetrying: () => boolean;
   getSnapshot: () => DomainSyncSnapshot;
+  getStorageFullLaneKey: () => string | null;
   subscribe: (listener: () => void) => () => void;
+}
+
+/**
+ * Builds a deterministic primitive key for any active sync lane error (or
+ * primary attention string) indicating local storage exhaustion, or `null`
+ * when no sync lane is blocked on disk/quota capacity.
+ */
+export function selectStorageFullLaneKey(
+  status: EngineWasmSyncStatus | null,
+): string | null {
+  if (status === null) return null;
+  const entries: string[] = [];
+  for (const [laneKey, errorText] of Object.entries(
+    status.lastLaneErrors ?? {},
+  )) {
+    if (isStorageFullError(errorText)) {
+      entries.push(`${laneKey}=${errorText}`);
+    }
+  }
+  if (
+    status.primaryAttention !== null &&
+    isStorageFullError(status.primaryAttention)
+  ) {
+    entries.push(`primaryAttention=${status.primaryAttention}`);
+  }
+  if (entries.length === 0) return null;
+  entries.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  return entries.join("\0");
 }
 
 const syncSnapshotStoresByClient = new WeakMap<
@@ -64,6 +94,7 @@ function getOrCreateEngineSyncSnapshotStore(
 
   let snapshot = projectEngineSyncSnapshot(null, null);
   let retrying = false;
+  let storageFullLaneKey: string | null = null;
   let hydrated = false;
   let unsubscribeEngine: (() => void) | null = null;
   const listeners = new Set<() => void>();
@@ -72,6 +103,7 @@ function getOrCreateEngineSyncSnapshotStore(
     hydrated = true;
     retrying = status !== null && isEngineSyncRetrying(status);
     snapshot = projectEngineSyncSnapshot(status, snapshot);
+    storageFullLaneKey = selectStorageFullLaneKey(status);
     for (const listener of [...listeners]) {
       listener();
     }
@@ -99,6 +131,7 @@ function getOrCreateEngineSyncSnapshotStore(
   const store: EngineSyncSnapshotStore = {
     getRetrying: () => retrying,
     getSnapshot: () => snapshot,
+    getStorageFullLaneKey: () => storageFullLaneKey,
     subscribe(listener) {
       listeners.add(listener);
       ensureSubscribed();
@@ -119,6 +152,7 @@ const NOOP_SUBSCRIBE = () => () => undefined;
 
 const GET_EMPTY_ENGINE_SYNC_SNAPSHOT = () => EMPTY_ENGINE_SYNC_SNAPSHOT;
 const GET_NOT_RETRYING = () => false;
+const GET_NO_STORAGE_FULL_LANE = () => null;
 
 function useEngineSyncStoreValue<T>(
   select: (store: EngineSyncSnapshotStore) => () => T,
@@ -153,6 +187,19 @@ export function useEngineSyncRetrying(): boolean {
   return useEngineSyncStoreValue(
     (store) => store.getRetrying,
     GET_NOT_RETRYING,
+  );
+}
+
+/**
+ * Deterministic key describing any active background sync lane currently
+ * failing with a `storage_full` error, or `null` when no lane is blocked on
+ * storage capacity. Compares by primitive identity so consumers only re-render
+ * when storage-full lane status changes.
+ */
+export function useEngineStorageFullLaneKey(): string | null {
+  return useEngineSyncStoreValue(
+    (store) => store.getStorageFullLaneKey,
+    GET_NO_STORAGE_FULL_LANE,
   );
 }
 

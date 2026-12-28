@@ -138,9 +138,10 @@ export function createCoLocatedRustWorkerCommandRunner(options: {
             timeoutMessage(command.method, error.timeoutMs),
           );
         }
-        // An engine error crosses the worker boundary as its code and message.
+        // An engine error crosses the worker boundary as its code and message,
+        // keeping the typed core error on `cause` for local classifiers.
         throw error instanceof TearleadsCoreError
-          ? new Error(describeWorkerError(error))
+          ? new Error(describeWorkerError(error), { cause: error })
           : error;
       }
     },

@@ -383,6 +383,7 @@ export {
 export type { AuthoredPrincipalMutation } from "./data/principals/principalMutationJournalShape";
 export type { SecurityIncidentRecordingStatus } from "./data/shared/securityIncidents";
 export { isDatabaseUnavailableError } from "./data/sqlite/availability/databaseUnavailable";
+export { isStorageFullError } from "./data/sqlite/availability/storageFull";
 export {
   getRuntimePeerSeed,
   rotateRuntimePeerSeed,

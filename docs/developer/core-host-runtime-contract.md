@@ -210,7 +210,7 @@ Every stateless and stateful RPC uses the envelope defined in
 | `ERROR_CODE_INTERNAL` | `3` | Unexpected storage, cryptographic, or runtime failure |
 | `ERROR_CODE_UNIMPLEMENTED` | `4` | Unknown RPC method or commercial billing RPC invoked on an OSS build |
 | `ERROR_CODE_NOT_FOUND` | `5` | Target container, document, session, or blob does not exist |
-| `ERROR_CODE_RESOURCE_EXHAUSTED` | `6` | Hard limit or local storage capacity exceeded (e.g., `storage_full` from native/WASM `SQLITE_FULL`, OS `ENOSPC`/`EDQUOT`, or host-surfaced `QuotaExceededError` — note upstream browser `opfs-sahpool` converts VFS `xWrite` exceptions into `SQLITE_IOERR` unless the host surfaces `QuotaExceededError` directly; blob/backup byte ceiling, `backup_session_limit`, VFS `TooLarge`, or ViewModel `CapacityExceeded`) |
+| `ERROR_CODE_RESOURCE_EXHAUSTED` | `6` | Hard limit or local storage capacity exceeded (e.g., `storage_full` from native/WASM `SQLITE_FULL`, OS `ENOSPC`/`EDQUOT`, or host-surfaced `QuotaExceededError` — including browser `opfs-sahpool` `xWrite` quota errors captured via `@tearleads/sqlite-worker/vfs-error` and attached as `Error.cause` in `coLocatedSqliteWasmBackend.ts`; blob/backup byte ceiling, `backup_session_limit`, VFS `TooLarge`, or ViewModel `CapacityExceeded`) |
 
 **Buffer isolation rule**: Decoders MUST ignore unknown fields
 (`readUnknownFields: false` in TypeScript) and copy decoded `bytes` fields onto
