@@ -33,6 +33,9 @@ export type {
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustCommandTypes";
+
+import { bulkRustCommandTimeoutMs } from "./rustCommandTimeout";
+
 export type { CoLocatedRustDedicatedWorker } from "./coLocatedRustWorkerProtocol";
 
 export type CoLocatedRustWorkerClientStatus =
@@ -187,7 +190,7 @@ export class CoLocatedRustWorkerClient {
 
     const commands = createCoLocatedRustWorkerCommandRunner({
       runtimePeerSeed: this.sanitizedOpenOptions.runtimePeerSeed,
-      send: (request) => {
+      send: (request, isBulk) => {
         if (
           (this.state.status !== "opening" && this.state.status !== "ready") ||
           this.state.generation !== generation
@@ -198,7 +201,13 @@ export class CoLocatedRustWorkerClient {
         }
         const id = this.nextRequestId;
         this.nextRequestId += 1;
-        return this.sendRequest(worker, { ...request, id });
+        return this.sendRequest(
+          worker,
+          { ...request, id },
+          isBulk
+            ? bulkRustCommandTimeoutMs(this.commandTimeoutMs)
+            : this.commandTimeoutMs,
+        );
       },
     });
     this.state = {
@@ -337,11 +346,11 @@ export class CoLocatedRustWorkerClient {
       const openPayloadOptions: CoLocatedEngineOpenOptions = this.blobKeyCopy
         ? { ...this.sanitizedOpenOptions, blobKey: this.blobKeyCopy.slice() }
         : this.sanitizedOpenOptions;
-      await this.sendRequest(worker, {
-        id: openId,
-        method: "open",
-        options: openPayloadOptions,
-      });
+      await this.sendRequest(
+        worker,
+        { id: openId, method: "open", options: openPayloadOptions },
+        this.openTimeoutMs,
+      );
       if (!this.isOpeningGeneration(generation)) {
         return;
       }
@@ -372,9 +381,8 @@ export class CoLocatedRustWorkerClient {
   private sendRequest(
     worker: CoLocatedRustDedicatedWorker,
     request: CoLocatedRustWorkerRequest,
+    timeoutMs = this.commandTimeoutMs,
   ): Promise<CoLocatedRustWorkerResultPayload> {
-    const timeoutMs =
-      request.method === "open" ? this.openTimeoutMs : this.commandTimeoutMs;
     return new Promise<CoLocatedRustWorkerResultPayload>((resolve, reject) => {
       const timeoutId = setTimeout(() => {
         this.pending.delete(request.id);
