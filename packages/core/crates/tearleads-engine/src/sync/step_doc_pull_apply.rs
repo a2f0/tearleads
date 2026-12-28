@@ -6,7 +6,9 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use super::SyncError;
+use super::document_loro_isolation::{
+    LoroWindowPolicy, max_pull_pages_for, scope_needs_isolated_pull,
+};
 use super::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
 use super::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, parse_document_sync_response,
@@ -20,14 +22,15 @@ use super::held_people::HeldPeople;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_pull::{DrainPullPagesStep, PullPhase};
 use super::step_doc_pull_dek::{
-    CommittedFrontierState, DekRecoveryNeed, DekRecoveryState, MAX_PULL_PAGES_PER_SYNC,
-    PullPageContext, apply_pulled_page_and_next_frontier, begin_dek_recovery,
-    build_pull_page_request, continue_dek_after_current_kek_logs, finalize_dek_log_recovery,
+    CommittedFrontierState, DekRecoveryNeed, DekRecoveryState, PullPageContext, PulledDocScope,
+    apply_pulled_page_and_next_frontier, begin_dek_recovery, continue_dek_after_current_kek_logs,
+    finalize_dek_log_recovery,
 };
 use super::step_doc_verify::verify_pulled_page_and_next_frontier;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
+use super::{SyncError, validate_path_segment};
 
 impl DrainPullPagesStep {
     pub(super) fn handle_next_page_response(
@@ -114,9 +117,12 @@ impl DrainPullPagesStep {
         if let Some(ref vv) = page.response.pull_page.committed_version_vector {
             self.committed_frontier = CommittedFrontierState::Received(vv.clone());
         }
-        if page.page_count >= MAX_PULL_PAGES_PER_SYNC {
+        let page_limit = max_pull_pages_for(
+            self.verify.is_none() && page.base_frontier.max_page_updates.is_some(),
+        );
+        if page.page_count >= page_limit {
             return Err(SyncError::Protocol(format!(
-                "document pull exceeded {MAX_PULL_PAGES_PER_SYNC} pages for {}",
+                "document pull exceeded {page_limit} pages for {}",
                 self.document_id
             )));
         }
@@ -284,25 +290,16 @@ impl DrainPullPagesStep {
         page: PullPageContext,
         recovered_deks: &RecoveredDocumentDeks,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
+        let doc = PulledDocScope {
+            app_kind: &self.app_kind,
+            local_id: &self.local_id,
+            document_id: &self.document_id,
+            doc_projection: &self.doc_projection,
+        };
         let next = if let Some(ref mut verify) = self.verify {
-            verify_pulled_page_and_next_frontier(
-                deps,
-                &self.document_id,
-                &self.doc_projection,
-                page,
-                recovered_deks,
-                verify,
-            )?
+            verify_pulled_page_and_next_frontier(verify, deps, &doc, page, recovered_deks)?
         } else {
-            apply_pulled_page_and_next_frontier(
-                deps,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                &self.doc_projection,
-                page,
-                recovered_deks,
-            )?
+            apply_pulled_page_and_next_frontier(deps, &doc, page, recovered_deks)?
         };
         if let Some((base_frontier, next_frontier, page_count)) = next {
             self.pulled_multiple_pages = true;
@@ -419,6 +416,14 @@ pub(super) fn build_batch_pull_http_request<P: StepPorts>(
         if has_queued_history_updates(deps.storage, &ak, &lid).unwrap_or(true) {
             continue;
         }
+        if deps.exec.loro_window_policy() != LoroWindowPolicy::Disabled {
+            let own_lifetime_id = deps.exec.ensure_loro_lifetime_id(deps.env.now_ms);
+            if scope_needs_isolated_pull(deps.storage, &ak, &lid, &did, &own_lifetime_id)
+                .unwrap_or(true)
+            {
+                continue;
+            }
+        }
         let Ok(extra_peer_id) = deps.exec.peer_id_for_document(deps.storage, &ak, &lid) else {
             continue;
         };
@@ -460,4 +465,22 @@ pub(super) fn apply_recovery_frontier_override(
     frontier.processed_through_update_id = None;
     *sent_cursor = None;
     Ok(())
+}
+
+pub(super) fn build_pull_page_request<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    frontier: &DocumentPullFrontier,
+    include_committed_frontier: bool,
+) -> Result<HttpRequest, SyncError> {
+    validate_path_segment(&frontier.document_id, "documentId")?;
+    let mut body = Map::new();
+    frontier.write_fields_into(&mut body)?;
+    if include_committed_frontier {
+        body.insert("includeCommittedFrontier".to_owned(), Value::Bool(true));
+    }
+    body.insert("outgoingUpdates".to_owned(), Value::Array(Vec::new()));
+    let path = format!("/documents/{}/sync", frontier.document_id);
+    let body_val = Value::Object(body);
+    deps.env
+        .build_json_request(HttpMethod::Post, &path, Some(&body_val), true)
 }

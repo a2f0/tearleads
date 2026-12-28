@@ -59,7 +59,7 @@ afterwards. **Read** means it comes from the code alone.
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
 | 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Run | Fixed: such a row is dropped |
 | 18 | Checking a folder that comes back | Read | Fixed: [its signed state decides](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences) |
-| 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none, listed only |
+| 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | Partially fixed: wired in [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs) under `IsolateOnly`; hosts still need clean-exit markers for `CountVisibleDeaths` |
 | 20 | Restoring a store subscription | Read | Fixed by B19 |
 
 Three more are covered by work already under way, and are not described below:

@@ -6,13 +6,19 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::SqlValue;
+use tearleads_client::repos::document_runtime::{
+    LoroRuntimeAttemptInput, record_loro_runtime_attempt, set_loro_isolation,
+};
+use tearleads_client::repos::verdicts::MAX_LORO_RUNTIME_ATTEMPTS;
 
-use super::super::{DEVICE_ID, ORG_ID, TestActor, USER_ID};
+use super::super::{DEVICE_ID, NOW, ORG_ID, Ports, Storage, TestActor, USER_ID};
 use super::{
     DAMAGE, Device, FOLDER, KIND, NAME, Server, expect_untouched, name_sync, read_pages,
     renamed_elsewhere, with_new_document,
 };
 use crate::sync::SyncError;
+use crate::sync::document_loro_isolation::LoroWindowPolicy;
+use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::step_doc::PullFinishAction;
 use crate::sync::step_doc_pull::DrainPullPagesStep;
 use crate::sync::step_doc_verify::{VerifyDocumentHistoryStepMachine, VerifyPhase};
@@ -173,4 +179,123 @@ fn a_damaged_name_without_an_end_stays() {
         DAMAGE,
         LIMIT_OF_PAGES,
     );
+}
+
+#[test]
+fn a_check_skips_final_loro_runtime_void_and_recovers_window_open_error() {
+    let (mut server, _, mut writer) = history_with_a_reused_number(156);
+    let poisoned_id = server.updates[4]["id"].as_str().unwrap().to_owned();
+    for _ in 0..MAX_LORO_RUNTIME_ATTEMPTS {
+        let _ = record_loro_runtime_attempt(
+            &mut writer.db,
+            &LoroRuntimeAttemptInput {
+                app_kind: KIND,
+                local_id: FOLDER,
+                document_id: NAME,
+                update_id: &poisoned_id,
+                judge: DOCUMENT_VERDICT_JUDGE,
+                message: "crash",
+                now_iso: NOW,
+            },
+        )
+        .unwrap();
+    }
+    // Corrupt the signed writeHeader so any attempt to verify/decrypt/import
+    // the final LoroRuntime void fails instead of skipping it.
+    server.updates[4]["writeHeader"]["signature"] = json!("AAAA");
+
+    let deferred_id = server.updates[3]["id"].as_str().unwrap().to_owned();
+    let report = check(&mut writer, &mut server, None);
+    assert_eq!(report["servedUpdateCount"], 5);
+    assert_eq!(report["voidUpdateCount"], 2);
+    let has_update_3 = |rep: &Value| {
+        rep["ranges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|range| range["updateId"] == deferred_id)
+    };
+    assert!(has_update_3(&report));
+
+    // With NO_REBUILD, update 2 dirties scratch, update 3 is deferred, and
+    // update 4 is a known final LoroRuntime void judged even while Deferring;
+    // retry must still judge update 3 and never double-count update 4.
+    let deferred_report = check(&mut writer, &mut server, NO_REBUILD);
+    assert_eq!(deferred_report["servedUpdateCount"], 5);
+    assert_eq!(deferred_report["voidUpdateCount"], 2);
+    assert!(has_update_3(&deferred_report));
+    assert_eq!(deferred_report, report);
+
+    // An error while opening the History window must call end_loro_window()
+    // so the lifetime does not stay stuck in Reading.
+    writer
+        .exec
+        .set_loro_window_policy(LoroWindowPolicy::CountVisibleDeaths);
+    let _ = writer.sql(
+        "CREATE TEMP TRIGGER fail_loro_win BEFORE INSERT ON \"document_loro_windows\" \
+         BEGIN SELECT RAISE(ABORT, 'injected window open error'); END",
+    );
+    let mut failing = VerifyDocumentHistoryStepMachine::new(KIND, FOLDER, NAME);
+    failing.phase = VerifyPhase::Drain(with_new_document(whole_read(None)));
+    let err = writer
+        .run(&mut server, |deps, inc| failing.step(deps, inc), |_| ())
+        .unwrap_err();
+    assert!(err.contains("injected window open error"), "got: {err}");
+    let _ = writer.sql("DROP TRIGGER fail_loro_win");
+
+    let next = writer.exec.begin_loro_read_window(1).unwrap();
+    assert!(
+        next.as_ref().counts,
+        "lifetime must return to Idle after open_loro_window error"
+    );
+    writer.exec.end_loro_window();
+}
+
+#[test]
+fn an_isolating_sync_pull_crosses_64_single_update_pages() {
+    let (mut server, mut reader, _) = renamed_elsewhere(157);
+    server.page_size = 1;
+    server.endless = true;
+
+    // Non-isolating sync still stops at the 64-page ceiling.
+    let err = reader.sync_name(&mut server).unwrap_err();
+    assert!(err.contains("exceeded 64 pages"), "got: {err}");
+    assert_eq!(server.reads, LIMIT_OF_PAGES);
+
+    // Isolating sync (`maxPageUpdates: 1`) crosses page 64 cleanly.
+    server.reads = 0;
+    server.endless = true;
+    set_loro_isolation(&mut reader.db, KIND, FOLDER, Some((NAME, r#"["u-other"]"#))).unwrap();
+    let mut sync = name_sync();
+    let mut incoming = None;
+    let mut finished = false;
+    for _ in 0..80 {
+        let mut deps = crate::sync::step_http::StepRuntimeDeps::<Ports<'_>> {
+            exec: &mut reader.exec,
+            storage: &mut Storage {
+                db: &mut reader.db,
+                busy_after: &mut reader.busy_after,
+            },
+            blob_store: None,
+            crypto: &crate::blobs::PureRustBulkCrypto,
+            rng: &mut reader.rng,
+            held_citations: &mut reader.held,
+            editing_sessions: None,
+            env: crate::sync::step_machine_attach_security_tests::SEC_ENV,
+        };
+        match sync.step(&mut deps, incoming.take()).unwrap() {
+            crate::sync::step_http::SyncStepProgress::NeedHttp(req) => {
+                if server.reads >= 66 {
+                    server.endless = false;
+                }
+                incoming = Some(Ok(server.answer(&req)));
+            }
+            crate::sync::step_http::SyncStepProgress::Done(()) => {
+                finished = true;
+                break;
+            }
+        }
+    }
+    assert!(finished, "isolating pull did not finish");
+    assert!(server.reads > LIMIT_OF_PAGES, "reads: {}", server.reads);
 }

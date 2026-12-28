@@ -7,6 +7,8 @@ use tearleads_core::canonical::StringSet;
 use loro::LoroDoc;
 use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
+use tearleads_client::repos::document_runtime::LoroWindowKind;
+use tearleads_client::repos::verdicts::{DocumentVoidStage, list_recorded_import_voids};
 
 use crate::crdt::{encode_base64, export_full_history_snapshot};
 use crate::editing::{
@@ -14,6 +16,11 @@ use crate::editing::{
 };
 
 use super::SyncError;
+use super::document_loro_isolation::{
+    claim_foreign_loro_windows_for_exec, close_loro_window, open_loro_window,
+    read_isolating_page_limit,
+};
+use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_pull_judge::{
     DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES, JudgePageContext, judge_pulled_updates_on_scratch,
 };
@@ -24,7 +31,7 @@ use super::executor_doc_purge::{pull_frontier_expectations, read_bundle_epoch};
 use super::held_people::HeldPeople;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::step_doc_pull::DrainPullPagesStep;
-use super::step_doc_pull_dek::{MAX_PULL_PAGES_PER_SYNC, PullPageContext};
+use super::step_doc_pull_dek::{MAX_PULL_PAGES_PER_SYNC, PullPageContext, PulledDocScope};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::tail_settlement::reconstruct_document_from_storage;
@@ -76,22 +83,73 @@ pub(super) fn build_raw_pull_frontier(
     })
 }
 
+struct OpenedVerifyHistoryWindow {
+    known_final_runtime_voids: tearleads_core::canonical::StringMap<DocumentVoidStage>,
+    window: Option<(super::document_loro_isolation::OwnedLoroWindowScope, bool)>,
+}
+
+fn open_verify_history_window<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    doc: &PulledDocScope<'_>,
+    updates: &[super::document_sync_wire::DocumentSyncUpdateWire],
+) -> Result<OpenedVerifyHistoryWindow, SyncError> {
+    let known_final_runtime_voids = tearleads_core::canonical::StringMap::from_pairs(
+        list_recorded_import_voids(
+            deps.storage,
+            doc.app_kind,
+            doc.local_id,
+            DOCUMENT_VERDICT_JUDGE,
+        )?
+        .into_iter()
+        .filter(|v| v.stage == DocumentVoidStage::LoroRuntime && v.is_final())
+        .map(|v| (v.update_id, v.stage)),
+    );
+    let page_update_ids: Vec<String> = updates
+        .iter()
+        .filter(|u| !known_final_runtime_voids.contains_key(u.id.as_str()))
+        .map(|u| u.id.clone())
+        .collect();
+    let window = match deps.exec.begin_loro_history_window(deps.env.now_ms) {
+        Some(scope) => match open_loro_window(
+            deps.storage,
+            doc.app_kind,
+            doc.local_id,
+            doc.document_id,
+            scope.as_ref(),
+            LoroWindowKind::History,
+            &page_update_ids,
+            DOCUMENT_VERDICT_JUDGE,
+            deps.env.now_iso,
+        ) {
+            Ok(written) => Some((scope, written)),
+            Err(err) => {
+                deps.exec.end_loro_window();
+                return Err(err.into());
+            }
+        },
+        None => None,
+    };
+    Ok(OpenedVerifyHistoryWindow {
+        known_final_runtime_voids,
+        window,
+    })
+}
+
 /// Judges a page, and returns what to ask for next.
 ///
 /// If some updates were put off, that is the same page once more. The others are not judged again,
 /// so that the rest gets a limit of its own, still in the order of the server. Without that order,
 /// a later update could take the place of one that was put off.
 pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
-    document_id: &str,
-    doc_projection: &Value,
+    state: &mut VerifyScratchState,
+    deps: &mut StepRuntimeDeps<'_, P>,
+    doc: &PulledDocScope<'_>,
     mut page: PullPageContext,
     recovered_deks: &RecoveredDocumentDeks,
-    state: &mut VerifyScratchState,
 ) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
-    let organization_id = extract_doc_org_id(doc_projection)?;
+    let organization_id = extract_doc_org_id(doc.doc_projection)?;
     let _ = VouchedUsers::compared_for_document(
-        doc_projection,
+        doc.doc_projection,
         &organization_id,
         &page.held,
         deps.exec.group_policies(),
@@ -101,21 +159,24 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         .updates
         .retain(|update| !state.judged_ids.contains(&update.id));
     let auths = build_document_write_authorizations_for_updates(
-        doc_projection,
+        doc.doc_projection,
         &page.response.content_key_bundles,
         &page.response.updates,
         deps.exec.group_policies(),
     )?;
     let base_snapshot = export_full_history_snapshot(&state.signed)?;
-    let empty_voids = tearleads_core::canonical::StringMap::new();
+    let OpenedVerifyHistoryWindow {
+        known_final_runtime_voids,
+        window,
+    } = open_verify_history_window(deps, doc, &page.response.updates)?;
     let writer_public_keys = state
         .held
         .effective_signers_for_org(deps.exec, Some(&organization_id));
-    let judged = judge_pulled_updates_on_scratch(
+    let judged_res = judge_pulled_updates_on_scratch(
         deps.crypto,
         &page.response.updates,
         &JudgePageContext {
-            document_id,
+            document_id: doc.document_id,
             organization_id: &organization_id,
             own_peer_id: 1,
             own_held_counter: 0,
@@ -123,25 +184,71 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
             deks: recovered_deks,
             writer_public_keys: &writer_public_keys,
             document_authorizations: &auths,
-            known_final_voids: &empty_voids,
+            known_final_voids: &known_final_runtime_voids,
             rebuild_budget_bytes: state
                 .rebuild_budget_bytes
                 .unwrap_or(DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES),
         },
-    )?;
+    );
+    drop(writer_public_keys);
+    if let Some((scope, opened)) = window {
+        if opened {
+            let _ = close_loro_window(deps.storage, doc.app_kind, doc.local_id, scope.as_ref());
+        }
+        deps.exec.end_loro_window();
+    }
+    let judged = judged_res?;
     state.signed = judged.scratch;
     let judged_count = page.response.updates.len() - judged.deferred_ids.len();
     state.served_update_count = state.served_update_count.saturating_add(judged_count);
     state.void_update_count = state.void_update_count.saturating_add(judged.voids.len());
+    append_credited_page_updates(
+        &mut state.credited,
+        &page.response.updates,
+        &judged.accepted,
+    );
 
-    let accepted_ids: tearleads_core::canonical::StringSet =
-        judged.accepted.iter().map(|a| a.id.as_str()).collect();
-    for wire in &page.response.updates {
+    if judged.deferred_ids.is_empty() {
+        let Some(next_cursor) = page.response.pull_page.next_cursor else {
+            return Ok(None);
+        };
+        state.page_cursor = Some(next_cursor);
+    } else {
+        // Known final voids can be recorded after a deferred update, so exclude
+        // deferred updates by id rather than assuming a prefix split.
+        let deferred: StringSet = judged.deferred_ids.iter().map(String::as_str).collect();
+        state.judged_ids.extend(
+            page.response
+                .updates
+                .into_iter()
+                .filter(|update| !deferred.contains(update.id.as_str()))
+                .map(|update| update.id),
+        );
+    }
+    let next_page_count = page.page_count.saturating_add(1);
+    if next_page_count >= MAX_PULL_PAGES_PER_SYNC {
+        state.is_incomplete = true;
+        return Ok(None);
+    }
+    let mut next_frontier = page.base_frontier.clone();
+    next_frontier.local_version_vector = None;
+    next_frontier.processed_through_update_id = None;
+    next_frontier.pull_cursor.clone_from(&state.page_cursor);
+    Ok(Some((page.base_frontier, next_frontier, next_page_count)))
+}
+
+fn append_credited_page_updates(
+    credited: &mut Vec<CreditedHistoryUpdate>,
+    updates: &[super::document_sync_wire::DocumentSyncUpdateWire],
+    accepted: &[super::document_pull_judge::AcceptedRemoteUpdate],
+) {
+    let accepted_ids: StringSet = accepted.iter().map(|a| a.id.as_str()).collect();
+    for wire in updates {
         if !accepted_ids.contains(wire.id.as_str()) {
             continue;
         }
         let hdr = &wire.write_header;
-        state.credited.push(CreditedHistoryUpdate {
+        credited.push(CreditedHistoryUpdate {
             created_at: wire.created_at.clone(),
             partial_end_version_vector: wire.partial_end_version_vector.clone(),
             partial_start_version_vector: wire.partial_start_version_vector.clone(),
@@ -163,29 +270,6 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
                 .to_owned(),
         });
     }
-
-    if judged.deferred_ids.is_empty() {
-        let Some(next_cursor) = page.response.pull_page.next_cursor else {
-            return Ok(None);
-        };
-        state.page_cursor = Some(next_cursor);
-    } else {
-        // An update that was put off is behind all that were judged.
-        let judged_updates = page.response.updates.into_iter().take(judged_count);
-        state
-            .judged_ids
-            .extend(judged_updates.map(|update| update.id));
-    }
-    let next_page_count = page.page_count.saturating_add(1);
-    if next_page_count >= MAX_PULL_PAGES_PER_SYNC {
-        state.is_incomplete = true;
-        return Ok(None);
-    }
-    let mut next_frontier = page.base_frontier.clone();
-    next_frontier.local_version_vector = None;
-    next_frontier.processed_through_update_id = None;
-    next_frontier.pull_cursor.clone_from(&state.page_cursor);
-    Ok(Some((page.base_frontier, next_frontier, next_page_count)))
 }
 
 pub(super) enum VerifyPhase {
@@ -301,6 +385,38 @@ impl VerifyDocumentHistoryStepMachine {
         })
     }
 
+    fn unavailable_if_isolating<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
+        let _ = claim_foreign_loro_windows_for_exec(
+            deps.exec,
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            DOCUMENT_VERDICT_JUDGE,
+            deps.env.now_ms,
+            deps.env.now_iso,
+        )?;
+        if read_isolating_page_limit(
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+        )?
+        .is_none()
+        {
+            return Ok(None);
+        }
+        Ok(Some(SyncStepProgress::Done(crate::json_obj! {
+            "status": "unavailable",
+            "reason": "unsettled",
+            "servedUpdateCount": 0,
+            "voidUpdateCount": 0,
+        })))
+    }
+
     /// Advances verification until the next HTTP request is needed or the drain completes,
     /// returning the JSON result payload.
     ///
@@ -315,12 +431,20 @@ impl VerifyDocumentHistoryStepMachine {
         loop {
             match std::mem::replace(&mut self.phase, VerifyPhase::Done) {
                 VerifyPhase::FetchProjection(mut sub) => {
+                    if incoming.is_none()
+                        && let Some(done) = self.unavailable_if_isolating(deps)?
+                    {
+                        return Ok(done);
+                    }
                     match sub.step(deps, incoming.take(), &mut self.warmed_users)? {
                         SyncStepProgress::NeedHttp(req) => {
                             self.phase = VerifyPhase::FetchProjection(sub);
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
                         SyncStepProgress::Done(proj) => {
+                            if let Some(done) = self.unavailable_if_isolating(deps)? {
+                                return Ok(done);
+                            }
                             self.phase =
                                 VerifyPhase::Drain(Box::new(DrainPullPagesStep::verify_raw(
                                     self.app_kind.clone(),

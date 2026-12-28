@@ -17,6 +17,7 @@ use crate::editing::DOCUMENTS_APP_KIND;
 use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for_doc;
 
 use super::SyncError;
+use super::document_loro_isolation::read_isolating_page_limit;
 use super::document_pull::read_sendable_processed_cursor;
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::req_field;
@@ -118,6 +119,7 @@ pub(super) fn build_current_frontier<S: StoragePort + ?Sized>(
     };
     let (expected_ls, expected_th) = pull_frontier_expectations(doc_projection)?;
     let content_key_epoch = read_bundle_epoch(doc_projection)?;
+    let max_page_updates = read_isolating_page_limit(storage, app_kind, local_id, document_id)?;
     let min_lsn = get_document(storage, app_kind, local_id)?.and_then(|d| d.last_commit_lsn);
     Ok((
         DocumentPullFrontier {
@@ -126,7 +128,7 @@ pub(super) fn build_current_frontier<S: StoragePort + ?Sized>(
             expected_link_set_manifest_hash: expected_ls,
             expected_target_hash: expected_th,
             local_version_vector: local_vv,
-            max_page_updates: None,
+            max_page_updates,
             min_lsn,
             processed_through_update_id: sent_cursor.clone(),
             pull_cursor: None,
