@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { expectLinkedBesideSidebar } from "./routedSidebar";
 import { switchToWindowedDesktop } from "./windowedDesktop";
 
 /*
@@ -44,20 +45,7 @@ test("an item opens beside the sidebar on a tablet, and reopens from its link", 
   await addExpiringPassport(page);
   await page.goto("/app/calendar");
   await entry(page).click({ timeout: 60_000 });
-  await expect(openItem(page)).toBeVisible();
-  await expect(page).toHaveURL(ITEM_PATH);
-
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  const sidebar = await page.locator(".routed-pane-sidebar").boundingBox();
-  const item = await openItem(page).boundingBox();
-  if (!sidebar || !item) {
-    throw new Error("Expected the sidebar beside the open item.");
-  }
-  expect(item.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
-
-  await page.reload();
-  await expect(openItem(page)).toBeVisible({ timeout: 60_000 });
-  await expect(page).toHaveURL(ITEM_PATH);
+  await expectLinkedBesideSidebar(page, openItem(page), ITEM_PATH);
   await page.goBack();
   await expect(entry(page)).toBeVisible();
   await expect(page).toHaveURL(/\/app\/calendar$/u);
