@@ -17,7 +17,7 @@ For the full document link, unlink, sync, and purge permission matrix, see
 | Route | Request Schema | Role & Keying Semantics |
 | --- | --- | --- |
 | `POST /documents` | [`DocumentCreateRequest`](../../packages/validators/src/request/document.ts) | Signs initial `document.link` event, empty `blobRewraps`, writer-signed `signedBundle`, and optional `initialSync` birth seed |
-| `POST /documents/:documentId/link` | [`DocumentLinkSetMutationRequest`](../../packages/validators/src/request/document.ts) | Additive link at current `contentKeyEpoch` (omitting `signedBundle` when `contentKeyRotated` is `false`), or heals stale bundle by advancing epoch +1; enforces 256 carried-rekey cap under org lock when link leaves `>= 2` containers |
+| `POST /documents/:documentId/link` | [`DocumentLinkSetMutationRequest`](../../packages/validators/src/request/document.ts) | Additive link at current `contentKeyEpoch` (omitting `signedBundle` when `contentKeyRotated` is `false`), or heals stale bundle by advancing epoch +1; enforces 1,024 carried-rekey cap under org lock when link leaves `>= 2` containers |
 | `POST /documents/:documentId/unlink` | `DocumentLinkSetMutationRequest` | Subtractive unlink; **MUST** advance `contentKeyEpoch` by +1 with writer-signed `signedBundle`, `predecessorBridge`, and `sealedKeyring`; never refused by carry cap |
 
 - **`TLP-04-R01` (Link-set request artifacts):** Every create or link-set
@@ -38,7 +38,7 @@ For the full document link, unlink, sync, and purge permission matrix, see
   derived link-set manifest, and content-key bundle against derived document
   [KEK targets](../glossary/keys.md#key-target). When a `document.link` leaves
   a document linked to `>= 2` containers, the API **MUST** enforce the
-  organization-wide 256 carried-rekey cap under the organization lock
+  organization-wide 1,024 carried-rekey cap under the organization lock
   ([`assertOrganizationCarriedRekeyCap`](../../packages/api/src/workflows/containers/mutations/shared/carriedRekeyCap.ts)).
 
 ## Birth Seed And Lost-Response Adoption
@@ -258,7 +258,7 @@ missing or unknown codes **MUST** fail closed as terminal errors (`TLP-04-R13`):
 | `400 document_sync_content_key_epoch_ahead` | Bundle epoch ahead of server's latest stored epoch | Refresh projection once; retry only if server reports an older epoch |
 | `409 document_manifest_already_exists` | Stable-id create retry hit committed document | Adopt only for stable-id create retry, within the adoption scope (`TLP-04-R14`); terminal for other callers |
 | `409 document_link_attachments_changed` | `blobRewraps` does not match exact active bindings | List attachments afresh bypassing caches and retry once (`TLP-04-R06`) |
-| `409 container_carried_rekey_limit_reached` | Multi-container link would push org past 256 carry nodes | Terminal structural refusal |
+| `409 container_carried_rekey_limit_reached` | Multi-container link would push org past 1,024 carry nodes | Terminal structural refusal |
 | `409 container_unavailable` | Cited container path element has no live row | Terminal refusal |
 | `404 document_not_found` | Positive document-absence proof (never inferred from bare `404`) | Permitted to run destructive local teardown / fetch purge proof (`TLP-06`) |
 | `409 document_projection_*` (`container_conflict`, `container_unavailable`, `content_key_bundle_missing`, `head_missing`, `kek_targets_unavailable`, `state_invalid`) | Document writer-projection dependency failures (deliberately remapped from `404` to `409` so dependency misses never trigger document teardown) | Report specific dependency failure without tearing down the local document |

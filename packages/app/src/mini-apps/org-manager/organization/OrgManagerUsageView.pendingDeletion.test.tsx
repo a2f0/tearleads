@@ -37,6 +37,7 @@ afterEach(cleanupIdentityManagerTestEnvironment);
 function makePage(
   blobId: string,
   nextAfterId: string | null = null,
+  status: "eligible" | "deletion-pending" = "eligible",
 ): RootRequestOutcome<PendingBlobDeletionsPage> {
   return {
     ok: true as const,
@@ -46,11 +47,14 @@ function makePage(
           blobId,
           organizationId: "organization-a",
           byteLength: 4096,
-          status: "eligible" as const,
-          dereferencedAt: "2026-11-12T10:00:00.000Z",
-          eligibleAfter: "2026-11-13T10:00:00.000Z",
+          status,
+          dereferencedAt:
+            status === "deletion-pending" ? null : "2026-11-12T10:00:00.000Z",
+          eligibleAfter:
+            status === "deletion-pending" ? null : "2026-11-13T10:00:00.000Z",
           reclaimAttemptedAt: null,
-          prunedAt: null,
+          prunedAt:
+            status === "deletion-pending" ? "2026-11-14T10:00:00.000Z" : null,
           objectDeleteAttemptedAt: null,
         },
       ],
@@ -61,7 +65,11 @@ function makePage(
 
 const ADMIN_PENDING_PAGE = makePage("private-pending-blob");
 const MEMBER_PENDING_PAGE_1 = makePage("member-pending-blob-1", "m1/next-page");
-const MEMBER_PENDING_PAGE_2 = makePage("member-pending-blob-2", null);
+const MEMBER_PENDING_PAGE_2 = makePage(
+  "member-pending-blob-2",
+  null,
+  "deletion-pending",
+);
 
 interface UsageScopeProps {
   readonly isOrgAdmin: boolean | null;
@@ -157,6 +165,8 @@ test("non-admin members read the scoped queue, paginate, and distinguish empty f
 
     fireEvent.click(view.getByRole("button", { name: "Load more" }));
     await view.findByText("member-pending-blob-2");
+    expect(view.getByText("Object deletion pending")).toBeTruthy();
+    expect(view.getByText("Live state pruned")).toBeTruthy();
     expect(memberRequest).toHaveBeenLastCalledWith("organization-a", {
       cursor: "m1/next-page",
       limit: 50,

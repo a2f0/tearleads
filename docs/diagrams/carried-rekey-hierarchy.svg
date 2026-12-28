@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="534" viewBox="0 0 600 534" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Carried descendant rekeys across inaccessible intermediates</title>
-  <desc>When Root rotates on a revoke, move, or rekey, every proper ancestor of a directly granted container (Mid above Leaf) and every container holding a multi-linked document plus its proper ancestors must be rekeyed atomically in the same transaction (up to MAX_ROTATION_CONTAINER_REKEYS = 256, enforced structurally on share, move, and multi-link). This prevents stranding a Leaf-only writer who has no access to Mid. Unshared single-link branches still rekey lazily on their next write.</desc>
+  <desc>When Root rotates on a revoke, move, or rekey, every proper ancestor of a directly granted container (Mid above Leaf) and every container holding a multi-linked document plus its proper ancestors must be rekeyed atomically in the same transaction (up to MAX_STAGED_CARRIED_REKEYS = 1,024 — inline up to 256 or promoted from 64-entry stages — enforced structurally on share, move, and multi-link). This prevents stranding a Leaf-only writer who has no access to Mid. Unshared single-link branches still rekey lazily on their next write.</desc>
   <defs>
     <marker id="carried-rekey-hierarchy-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <marker id="carried-rekey-hierarchy-key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
@@ -40,7 +40,7 @@
 
   <rect x="16" y="36" width="568" height="64" rx="4" class="kbox"/>
   <text x="28" y="56" class="name">Root container · rotated in transaction (epoch n -&gt; n + 1)</text>
-  <text x="28" y="74" class="mono">Carries owed containerRekeys[] atomically; refuses incomplete batches</text>
+  <text x="28" y="74" class="mono">Inline containerRekeys[] (&lt;= 256) or staged promotion (&lt;= 1,024)</text>
   <text x="28" y="91" class="meta">Self-revoker losing access fails with container_descendant_rekeys_inaccessible.</text>
 
   <path d="M164 100 V156" class="kedge" marker-end="url(#carried-rekey-hierarchy-key-arrow)"/>
@@ -79,12 +79,12 @@
   <text x="320" y="342" class="meta">Not carried in Root's transaction.</text>
   <text x="320" y="358" class="meta">First writer repairs parent-first.</text>
 
-  <text x="16" y="410" class="colhead">3. STRUCTURAL CARRY CEILING (MAX_ROTATION_CONTAINER_REKEYS = 256)</text>
+  <text x="16" y="410" class="colhead">3. STRUCTURAL CARRY CEILING (1,024 STAGED / 256 INLINE)</text>
 
   <rect x="16" y="422" width="568" height="78" rx="4" class="box"/>
   <text x="28" y="442" class="name">Bounded before growth · never blocks revoke, rekey, unlink, or purge</text>
   <text x="28" y="460" class="mono">share / move / link -&gt; 409 container_carried_rekey_limit_reached</text>
   <text x="28" y="480" class="meta">Every reachable org tree fits one rotation tx with zero lazy remainder on owed paths.</text>
 
-  <text x="16" y="520" class="meta">Model-checked in formal/tla/container-keying/InaccessibleIntermediateRepair.tla.</text>
+  <text x="16" y="520" class="meta">Model-checked in InaccessibleIntermediateRepair.tla &amp; StagedCarriedRekeys.tla.</text>
 </svg>

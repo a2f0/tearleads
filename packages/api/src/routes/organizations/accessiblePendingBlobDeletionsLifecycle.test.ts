@@ -3,9 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import {
   accessManifestContainerGrantProjection,
   attachmentBindings,
-  organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   accessiblePendingDeletionPath,
@@ -13,16 +11,14 @@ import {
   fetchAccessiblePendingDeletionsPage,
   injectContainerGrantProjection,
   seedDetachedBlobForDocument,
+  setupForeignRosterProfileFixture,
   setupSharedPendingDeletionOrgFixture,
 } from "../../../test/helpers/blobs/accessiblePendingDeletionFixtures";
-import { createCompositeContainer } from "../../../test/helpers/containers/createFixtures";
 import { removeMemberGroupUser } from "../../../test/helpers/organizationMember";
 import {
-  fetchContainerProjection,
   revokePureApiContainer,
   sharePureApiContainer,
 } from "../../../test/helpers/pureApiContainerOps";
-import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
 import { routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { runListAccessiblePendingBlobDeletionsWorkflow } from "../../workflows/blobs/accessiblePendingDeletions";
@@ -172,41 +168,12 @@ test("multiple former bindings, rebinding, projection tampering and foreign rost
       ),
     );
 
-  const currentRoot = await fetchContainerProjection(
-    f.owner,
-    f.rootContainerId,
-  );
-  const { container: rosterContainer } = await createCompositeContainer({
-    parent: currentRoot.bundle,
-    parentKekState: currentRoot.kekState,
-    signer: f.owner,
-    systemSlot: organizationRosterProfileContainerSystemSlot(f.organizationId),
-  });
-  const bobProfileDoc = await createPureApiDocument({
-    containerId: rosterContainer.containerId,
-    owner: f.owner,
-  });
-  await db
-    .update(organizationRosterEntries)
-    .set({ profileDocumentId: bobProfileDoc.documentId })
-    .where(
-      and(
-        eq(organizationRosterEntries.organizationId, f.organizationId),
-        eq(organizationRosterEntries.userId, f.bob.userId),
-      ),
-    );
+  const { bobProfileDoc, rosterContainer } =
+    await setupForeignRosterProfileFixture(f);
   const bobProfileBlob = await seedDetachedBlobForDocument({
     documentId: bobProfileDoc.documentId,
     organizationId: f.organizationId,
   });
-  for (const recipient of [f.alice, f.bob]) {
-    await sharePureApiContainer({
-      accessLevel: "read",
-      containerId: f.rootContainerId,
-      recipient,
-      signer: f.owner,
-    });
-  }
   await injectContainerGrantProjection({
     accessLevel: "admin",
     containerId: rosterContainer.containerId,

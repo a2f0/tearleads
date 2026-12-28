@@ -17,8 +17,16 @@ the entire stage atomically inside the committing container rotation or
 principal policy rematerialization transaction.
 
 This specification maps directly onto the schema tables, stage lifecycle
-endpoints, staleness verification, promotion hooks, and expiry sweep for
-issue #3602; the Rust client uploader and cap raise follow in the final slice.
+endpoints, staleness verification, promotion hooks, expiry sweep, 1,024
+organization structural carry cap
+([`assertOrganizationCarriedRekeyCap`](../../../packages/api/src/workflows/containers/mutations/shared/carriedRekeyCap.ts)),
+and Rust client staged uploaders
+([`submit_staged_rotation_carrying_descendants`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/carried_rekey_stages_submit.rs),
+[`step_repair_staged.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_staged.rs),
+[`submit_with_carried_rekeys`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_staged.rs),
+and
+[`submit_staged_group_commit`](../../../packages/core/crates/tearleads-runtime/src/commands_remote_org_remat_staged.rs))
+for issue #3602.
 
 | Model action or predicate | Production seam |
 | --- | --- |

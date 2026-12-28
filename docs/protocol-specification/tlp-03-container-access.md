@@ -112,11 +112,11 @@ grant matrix, see
 
 | Route | Request Schema | Notes & Structural Carry Cap |
 | --- | --- | --- |
-| `POST /containers/with-metadata-document` | Wraps [`ContainerMutationRequest`](../../packages/validators/src/request/container.ts) + [`DocumentCreateRequest`](../../packages/validators/src/request/document.ts) + optional `initialMetadataSync` | Seed follows [document create seed](../sync/document-link-and-sync-protocol.md) rules; direct grants subject to 256-node carry ceiling |
-| `POST /containers/:containerId/share` | `ContainerMutationRequest` | Enforces 256-node carry ceiling under org lock (`409 container_carried_rekey_limit_reached`), including group policy grant additions |
-| `POST /containers/:containerId/revoke` | `ContainerRotationRequest` | Adds optional carried `containerRekeys[]` (up to [`MAX_ROTATION_CONTAINER_REKEYS`](../../packages/validators/src/util/containerKekKeyringWire.ts) = `256`) or mutually exclusive `carriedRekeyStageId`; never refused by carry ceiling; requires full owed closure |
+| `POST /containers/with-metadata-document` | Wraps [`ContainerMutationRequest`](../../packages/validators/src/request/container.ts) + [`DocumentCreateRequest`](../../packages/validators/src/request/document.ts) + optional `initialMetadataSync` | Seed follows [document create seed](../sync/document-link-and-sync-protocol.md) rules; direct grants subject to 1,024-node carry ceiling |
+| `POST /containers/:containerId/share` | `ContainerMutationRequest` | Enforces 1,024-node carry ceiling under org lock (`409 container_carried_rekey_limit_reached`), including group policy grant additions |
+| `POST /containers/:containerId/revoke` | `ContainerRotationRequest` | Adds optional carried `containerRekeys[]` (up to [`MAX_ROTATION_CONTAINER_REKEYS`](../../packages/validators/src/util/containerKekKeyringWire.ts) = `256`) or mutually exclusive `carriedRekeyStageId` (up to `MAX_STAGED_CARRIED_REKEYS` = `1,024`); never refused by carry ceiling; requires full owed closure |
 | `POST /containers/:containerId/rekey` | `ContainerRotationRequest` | Same carried closure and `carriedRekeyStageId` rule; never refused by carry ceiling |
-| `POST /containers/:containerId/move` | `ContainerRotationRequest` | Subtree move under non-root parent enforces 256-node carry ceiling; accepts inline `containerRekeys[]` or mutually exclusive `carriedRekeyStageId`; requires full owed closure |
+| `POST /containers/:containerId/move` | `ContainerRotationRequest` | Subtree move under non-root parent enforces 1,024-node carry ceiling; accepts inline `containerRekeys[]` or mutually exclusive `carriedRekeyStageId`; requires full owed closure |
 | `POST /containers/:containerId/recite` | `ContainerReciteRequest` | Advances manifest head only; cites previous head and current path |
 | `POST /containers/carried-rekey-stages` | [`CreateCarriedRekeyStageRequest`](../../packages/validators/src/request/carriedRekeyStage.ts) | Opens an uncommitted carried-rekey stage (`201`, up to `1,024` unique `expectedContainerIds`, `15 min` TTL, per-user cap `4`, per-org cap `8`) bound to `container_rotation` (requires write access on `targetContainerId`) or `principal_policy` (requires org admin); invisible until promoted |
 | `GET /containers/carried-rekey-stages/:stageId` | — | Returns owned stage progress (`stagedContainerIds`, `missingContainerIds`) and parent-first `staleContainerIds` (direct heads, cited policies/device epochs, and cascading staged parent citations) |
@@ -303,7 +303,7 @@ statement text):
 | `409 container_ancestor_rekeys_required` | First direct grant sits below a chain pinned to a retired epoch | Re-key the stale ancestor chain first (`requiredContainerIds`), then retry |
 | `409 container_descendant_rekeys_required` | Rotation omitted owed carried descendant rekeys | Sign and carry the rekeys named in `requiredContainerIds` parent-first, then retry |
 | `409 container_descendant_rekeys_inaccessible` | Self-revoker lacks write access on owed carried levels | Terminal; another authorized member must complete the revoke |
-| `409 container_carried_rekey_limit_reached` | Share, move, or multi-link would exceed 256 carry nodes | Terminal structural refusal |
+| `409 container_carried_rekey_limit_reached` | Share, move, or multi-link would exceed 1,024 carry nodes | Terminal structural refusal |
 | `409 container_path_too_deep` | Create or move exceeds `MAX_CONTAINER_PATH_LENGTH` (`100`) | Terminal for that path; abandon queued move or keep create intent until re-parented |
 | `409 container_manifest_already_exists` | Stable-id create retry hit committed container | Proves container committed; **MAY** adopt after verifying epoch-1 birth lineage (`containerManifestHistory` signer, organization, and `systemSlot`), reconciling peer moves/rekeys or queueing an owed move from the verified head parent, deferring on `container_cycle`, crawling parent lanes on `404 container_not_found` until a `deleted` tombstone settles an unedited birth seed or retains dormant offline edits, and terminally parking proven `foreign_container_create` collisions ([`ContainerCreateAdoption.tla`](../../formal/tla/local-trust/ContainerCreateAdoption.md), [`ContainerAdoption.lean`](../../formal/lean/Tearleads/Sync/ContainerAdoption.lean)) |
 | `409 document_manifest_already_exists` | Compound create conflicted on document manifest | **MUST** treat as terminal unless client independently verifies both remote artifacts (conflict can roll back newly created container) |
@@ -388,6 +388,7 @@ checkpoint, and conflict rules live in
 - **Formal models & proofs:** Covered by
   [`NoBrickedDevice.tla`](../../formal/tla/container-keying/NoBrickedDevice.tla),
   [`InaccessibleIntermediateRepair.tla`](../../formal/tla/container-keying/InaccessibleIntermediateRepair.tla),
+  [`StagedCarriedRekeys.tla`](../../formal/tla/container-keying/StagedCarriedRekeys.tla),
   [`KeyringReachability.tla`](../../formal/tla/container-keying/KeyringReachability.tla),
   [`ManifestHistory.tla`](../../formal/tla/container-keying/ManifestHistory.tla),
   [`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla),

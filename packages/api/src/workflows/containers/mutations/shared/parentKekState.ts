@@ -53,7 +53,7 @@ export async function assertParentKekStateCurrent(
   // never re-key the levels above its own container: the sharer, who can,
   // repairs that chain before sharing. A container that already carries a
   // grant is exempt: rotations above it must keep its chain current (every
-  // reachable tree fits inside `MAX_ROTATION_CONTAINER_REKEYS`), so a further
+  // reachable tree fits inside `MAX_STAGED_CARRIED_REKEYS`), so a further
   // grant, or a group rematerialization refreshing one, adds no new obligation.
   const isFirstGrant =
     eventType === "container.grant" &&

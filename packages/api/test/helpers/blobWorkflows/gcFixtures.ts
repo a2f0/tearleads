@@ -297,5 +297,5 @@ export async function createDereferencedBindRaceFixture() {
     root,
     slotId: "gc-race-rebind",
   });
-  return { blobId, document, owner, rebind, sweepAt };
+  return { blobId, document, owner, rebind, root, sweepAt };
 }

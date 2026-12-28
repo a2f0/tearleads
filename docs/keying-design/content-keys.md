@@ -303,7 +303,7 @@ granted container — and every container holding a multi-linked document
 (`>= 2` linked containers) along with its proper ancestors — always has a
 current parent edge**.
 
-![Carried descendant rekeys: when Root rotates, Mid above a directly granted Leaf and any multi-linked container plus its proper ancestors rotate atomically in the same transaction up to the 256-node structural cap, while unshared branches repair lazily.](../diagrams/carried-rekey-hierarchy.svg)
+![Carried descendant rekeys: when Root rotates, Mid above a directly granted Leaf and any multi-linked container plus its proper ancestors rotate atomically in the same transaction up to the 1,024-node structural cap (256 inline or up to 1,024 staged), while unshared branches repair lazily.](../diagrams/carried-rekey-hierarchy.svg)
 
 | Rule | Enforcement & Behavior |
 | --- | --- |
@@ -313,11 +313,13 @@ current parent edge**.
 | **Inline document/blob repairs** | Checked against the same rule; under the invariant a stale container is never above a granted or multi-linked container, so honest inline repairs cannot trip it. |
 | **Group rematerialization** | Held to the same rule: a rekey or revoke among a policy's containers carries what it owes parent-first under the rotation it rides; a level stranded between two of its containers is carried unnamed; each entry cites heads left by earlier entries, grants included. |
 | **Lazy unshared branches** | Containers with no grant or multi-linked document beneath them still repair lazily (first writer wins), keeping rotation cost proportional to shared/multi-linked structure rather than total subtree size. |
-| **Structural 256-node cap** | The org's non-root structural carry-node count is capped at `256` (`MAX_ROTATION_CONTAINER_REKEYS`): `share` (including group policy grant additions and creates with direct grants), subtree `move` under a non-root parent, and multi-container document `link` refuse atomically with `409 container_carried_rekey_limit_reached`, while `revoke`, `rekey`, `unlink`, and `purge` are never refused. Every reachable tree fits one rotation with no lazy remainder (staged scale-up tracked in [#3602](https://github.com/a2f0/tearleads/issues/3602); see [limits-hard.md](../limits-hard.md#container-keying)). |
+| **Structural 1,024-node cap** | The org's non-root structural carry-node count is capped at `1,024` (`MAX_STAGED_CARRIED_REKEYS`): `share` (including group policy grant additions and creates with direct grants), subtree `move` under a non-root parent, and multi-container document `link` refuse atomically with `409 container_carried_rekey_limit_reached`, while `revoke`, `rekey`, `unlink`, and `purge` are never refused. Closures up to `256` (`MAX_ROTATION_CONTAINER_REKEYS`) travel inline in one request, and larger closures up to `1,024` upload in 64-entry chunks to an uncommitted carried-rekey stage and promote atomically in the committing transaction with no lazy remainder (see [limits-hard.md](../limits-hard.md#container-keying)). |
 
 The
 [inaccessible-intermediate repair model](../../formal/tla/container-keying/InaccessibleIntermediateRepair.md)
-covers this rule and the rejected alternatives.
+and
+[staged carried-rekey model](../../formal/tla/container-keying/StagedCarriedRekeys.md)
+cover this rule, staged promotion, and the rejected alternatives.
 
 ## Blob Content Keys
 

@@ -69,17 +69,18 @@ subtree — every proper ancestor of a directly granted container plus every
 container holding a multi-linked document (`>= 2` linked containers) and its
 proper ancestors strictly below the rotated container — and requires the entire
 closure with no lazy-remainder waiver. Every reachable organization tree fits
-inside [`MAX_ROTATION_CONTAINER_REKEYS`](../../../packages/validators/src/util/containerKekKeyringWire.ts)
-(256): [`assertOrganizationCarriedRekeyCap`](../../../packages/api/src/workflows/containers/mutations/shared/carriedRekeyCap.ts)
+inside [`MAX_STAGED_CARRIED_REKEYS`](../../../packages/validators/src/util/containerKekKeyringWire.ts)
+(1,024; carried inline up to `MAX_ROTATION_CONTAINER_REKEYS` = 256, or promoted
+atomically from 64-entry stages up to 1,024 as modeled in
+[`StagedCarriedRekeys.md`](./StagedCarriedRekeys.md)):
+[`assertOrganizationCarriedRekeyCap`](../../../packages/api/src/workflows/containers/mutations/shared/carriedRekeyCap.ts)
 enforces that ceiling structurally under the organization lock on share
 (including group policy grant additions and creates with direct grants),
 subtree move under a non-root parent, and multi-container document link — never
 on revoke, rekey, unlink, or purge — returning
 `container_carried_rekey_limit_reached` (409) before a tree can grow past the
-cap (future additive staged scale-up past 256 is tracked in
-[#3602](https://github.com/a2f0/tearleads/issues/3602), and
-[docs/limits-hard.md](../../../docs/limits-hard.md#container-keying) documents the
-structural bound). The matching precondition on a
+cap ([docs/limits-hard.md](../../../docs/limits-hard.md#container-keying)
+documents the structural bound). The matching precondition on a
 container's first direct grant, a current chain above it, is enforced by
 [`assertParentKekStateCurrent`](../../../packages/api/src/workflows/containers/mutations/shared/parentKekState.ts)
 and is not modeled: the grant exists from `Init`. Ordinary group
