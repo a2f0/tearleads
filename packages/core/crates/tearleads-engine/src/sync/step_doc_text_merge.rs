@@ -257,15 +257,26 @@ fn merge_mid_lines<'a>(
         let (b_next, r_next, l_next) = next_common_anchor(
             &remote_by_base,
             &local_by_base,
-            bi + 1,
+            bi,
             remote_mid.len(),
             local_mid.len(),
         );
-        emit_conflict_deduped(
-            remote_mid.get(ri..r_next).unwrap_or(&[]),
-            local_mid.get(li..l_next).unwrap_or(&[]),
-            out,
-        );
+        let b_chunk = base_mid.get(bi..b_next).unwrap_or(&[]);
+        let r_chunk = remote_mid.get(ri..r_next).unwrap_or(&[]);
+        let l_chunk = local_mid.get(li..l_next).unwrap_or(&[]);
+        if r_chunk == l_chunk || l_chunk == b_chunk {
+            out.extend_from_slice(r_chunk);
+        } else if r_chunk == b_chunk {
+            out.extend_from_slice(l_chunk);
+        } else if !b_chunk.is_empty()
+            && b_chunk.len() < base_mid.len()
+            && b_chunk.len().saturating_mul(r_chunk.len()) <= MAX_LCS_CELLS
+            && b_chunk.len().saturating_mul(l_chunk.len()) <= MAX_LCS_CELLS
+        {
+            merge_mid_lines(b_chunk, r_chunk, l_chunk, out);
+        } else {
+            emit_conflict_deduped(r_chunk, l_chunk, out);
+        }
         (bi, ri, li) = (b_next, r_next, l_next);
     }
     let (r_tail, l_tail) = (

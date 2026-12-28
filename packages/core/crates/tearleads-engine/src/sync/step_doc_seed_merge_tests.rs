@@ -47,6 +47,13 @@ fn merge_three_way_text_covers_disjoint_conflicts_shared_inserts_newlines_and_ov
             "aA\nbB\n",
         ),
         ("adjacent line deletes", "A\nB\nC", "B\nC", "A\nC", "C"),
+        (
+            "both insert before unchanged base line",
+            "1\n2\n3",
+            "R\n1\n2\n3",
+            "L\n1\nM\n2\n3",
+            "R\nL\n1\nM\n2\n3",
+        ),
     ];
     for (name, base, remote, local, expected) in cases {
         assert_eq!(
@@ -56,14 +63,29 @@ fn merge_three_way_text_covers_disjoint_conflicts_shared_inserts_newlines_and_ov
         );
     }
 
-    // Oversized note (> 500x500 > MAX_LCS_CELLS): A edits first line, B edits last line.
-    let mut base_lines: Vec<String> = (0..600).map(|i| format!("line-{i:04}")).collect();
+    // Oversized note (> 500x500 > MAX_LCS_CELLS) with repeated blank lines next
+    // to a remote edit, a remote delete, and a local edit.
+    let base_lines: Vec<String> = (0..600)
+        .map(|i| {
+            if i % 5 == 2 {
+                String::new()
+            } else {
+                format!("line-{i:04}")
+            }
+        })
+        .collect();
     let base = base_lines.join("\n");
     let mut remote_lines = base_lines.clone();
     if let Some(first) = remote_lines.first_mut() {
         *first = "line-0000-remote".to_owned();
     }
-    let mut local_lines = base_lines.clone();
+    if let Some(slot) = remote_lines.get_mut(13) {
+        *slot = "line-0013-remote-edit".to_owned();
+    }
+    // Delete line 23 (adjacent to blank line 22).
+    remote_lines.remove(23);
+
+    let mut local_lines = base_lines;
     if let Some(last) = local_lines.last_mut() {
         *last = "line-0599-local".to_owned();
     }
@@ -71,13 +93,15 @@ fn merge_three_way_text_covers_disjoint_conflicts_shared_inserts_newlines_and_ov
     let merged_lines: Vec<&str> = merged.split('\n').collect();
     assert_eq!(
         merged_lines.len(),
-        600,
-        "oversized merge must not duplicate body"
+        599,
+        "oversized merge must keep delete and avoid duplicating body"
     );
     assert_eq!(merged_lines.first().copied(), Some("line-0000-remote"));
+    assert_eq!(merged_lines.get(13).copied(), Some("line-0013-remote-edit"));
+    assert!(!merged_lines.contains(&"line-0013"));
+    assert!(!merged_lines.contains(&"line-0023"));
     assert_eq!(merged_lines.last().copied(), Some("line-0599-local"));
-    assert_eq!(merged_lines.get(300).copied(), Some("line-0300"));
-    base_lines.clear();
+    assert_eq!(merged_lines.get(299).copied(), Some("line-0300"));
 }
 
 #[test]
