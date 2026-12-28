@@ -5,7 +5,11 @@ import {
 } from "../device-descriptor/deviceDescriptorText";
 
 export type ApproveDevicePairingState =
-  | { readonly status: "entering"; readonly error: string | null }
+  | {
+      readonly autoScan: boolean;
+      readonly error: string | null;
+      readonly status: "entering";
+    }
   | { readonly status: "fetching"; readonly request: symbol }
   | {
       readonly status: "confirming";
@@ -31,6 +35,7 @@ export type ApproveDevicePairingState =
     };
 
 export type ApproveDevicePairingEvent =
+  | { readonly type: "back" }
   | { readonly type: "reset" }
   | { readonly type: "inspect"; readonly request: symbol }
   | {
@@ -62,6 +67,7 @@ export type ApproveDevicePairingEvent =
     };
 
 export const INITIAL_APPROVE_DEVICE_PAIRING_STATE: ApproveDevicePairingState = {
+  autoScan: true,
   error: null,
   status: "entering",
 };
@@ -80,7 +86,7 @@ function transitionFetching(
     };
   }
   if (event.type === "inspect-failed" && state.request === event.request) {
-    return { error: event.message, status: "entering" };
+    return { autoScan: false, error: event.message, status: "entering" };
   }
   return state;
 }
@@ -113,6 +119,9 @@ export function transitionApproveDevicePairing(
   event: ApproveDevicePairingEvent,
 ): ApproveDevicePairingState {
   if (event.type === "reset") return INITIAL_APPROVE_DEVICE_PAIRING_STATE;
+  if (state.status === "confirming" && event.type === "back") {
+    return { autoScan: false, error: null, status: "entering" };
+  }
   if (state.status === "entering" && event.type === "inspect") {
     return { request: event.request, status: "fetching" };
   }

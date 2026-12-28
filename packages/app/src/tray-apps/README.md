@@ -30,7 +30,9 @@ switch. This folder supplies the apps:
   [`keyboard-shortcuts/`](keyboard-shortcuts/), [`pair-device/`](pair-device/),
   [`sync-status/`](sync-status/), and [`network-control/`](network-control/).
   **Pair Device** opens the two-way public-key device pairing dialog without
-  moving the recovery phrase: approve another device by scanning or pasting its
+  moving the recovery phrase: approve another device by scanning (the QR camera
+  starts on by default when opening this direction, prompting for camera
+  permission and falling back to manual scan if unavailable) or pasting its
   pairing code (when an unlocked, signed-in identity is active), or pair this
   device by displaying a QR and pairing code for a signed-in device to approve.
   It hides while the local keyring is locked, the screensaver is active, or

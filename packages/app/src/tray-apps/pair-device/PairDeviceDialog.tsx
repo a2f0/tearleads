@@ -214,6 +214,7 @@ function PairDeviceDialogBody({
   const content =
     state.direction === "approve" ? (
       <ApproveDevicePairingFlow
+        defaultScanning
         embedded
         key={state.authorizedIdentity}
         onApproved={onApprovedOtherDevice}
