@@ -146,3 +146,172 @@ jobs:
           path: ${{ runner.temp }}/libfuzzer-crashes
           if-no-files-found: ignore
           retention-days: 30
+
+  unsafe-scope:
+    name: Detect unsafe-crate changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Determine whether sanitizers and Miri should run
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
+          if grep -Eq '^(packages/core/crates/tearleads-(sqlite|native|wasm|engine-wasm|ffi|host)/|packages/core/mobile/android/|packages/core/include/tearleads_native\.h$|packages/core/native-abi\.json$|packages/core/Cargo\.(toml|lock)$|packages/core/scripts/run(Miri|Sanitizers)\.sh$|\.github/workflows/kani-and-fuzz\.yml$)' <<< "$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  miri:
+    name: Miri ABI and buffer checks
+    needs: unsafe-scope
+    if: needs.unsafe-scope.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust toolchain
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          version: 2026.12.16
+          install_args: rust
+          cache: true
+
+      - name: Cache Miri toolchain and target artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.rustup/toolchains/${{ env.KANI_NIGHTLY_TOOLCHAIN }}-x86_64-unknown-linux-gnu
+            packages/core/target/miri
+          key: miri-${{ runner.os }}-${{ env.KANI_NIGHTLY_TOOLCHAIN }}-${{ hashFiles('packages/core/Cargo.lock') }}
+          restore-keys: |
+            miri-${{ runner.os }}-${{ env.KANI_NIGHTLY_TOOLCHAIN }}-
+
+      - name: Install pinned nightly toolchain with Miri
+        run: |
+          if ! cargo +"$KANI_NIGHTLY_TOOLCHAIN" miri --version >/dev/null 2>&1; then
+            rustup toolchain install "$KANI_NIGHTLY_TOOLCHAIN" --profile minimal --component miri,rust-src
+          else
+            rustup component add --toolchain "$KANI_NIGHTLY_TOOLCHAIN" rust-src
+          fi
+
+      - name: Run Miri ABI and buffer checks
+        env:
+          MIRI_TOOLCHAIN: ${{ env.KANI_NIGHTLY_TOOLCHAIN }}
+          MIRI_TARGET_DIR: ${{ github.workspace }}/packages/core/target/miri
+        run: bash packages/core/scripts/runMiri.sh
+
+  asan-ubsan:
+    name: ASan and UBSan (native, sqlite, JNI C)
+    needs: unsafe-scope
+    if: needs.unsafe-scope.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust and Java toolchains
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          version: 2026.12.16
+          install_args: rust java
+          cache: true
+
+      - name: Cache ASan toolchain and target artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.rustup/toolchains/${{ env.KANI_NIGHTLY_TOOLCHAIN }}-x86_64-unknown-linux-gnu
+            packages/core/target/san-asan
+            packages/core/target/san-asan-jni
+          key: asan-${{ runner.os }}-${{ env.KANI_NIGHTLY_TOOLCHAIN }}-${{ hashFiles('packages/core/Cargo.lock') }}
+          restore-keys: |
+            asan-${{ runner.os }}-${{ env.KANI_NIGHTLY_TOOLCHAIN }}-
+
+      - name: Install pinned nightly toolchain
+        run: |
+          if ! rustc +"$KANI_NIGHTLY_TOOLCHAIN" --version >/dev/null 2>&1; then
+            rustup toolchain install "$KANI_NIGHTLY_TOOLCHAIN" --profile minimal --component rust-src
+          fi
+
+      - name: Run ASan and UBSan on native, sqlite, and JNI C harness
+        env:
+          SANITIZER_TOOLCHAIN: ${{ env.KANI_NIGHTLY_TOOLCHAIN }}
+          SANITIZER_TARGET_DIR: ${{ github.workspace }}/packages/core/target/san-asan
+        run: |
+          bash packages/core/scripts/runSanitizers.sh asan
+          bash packages/core/scripts/runSanitizers.sh jni
+
+  tsan:
+    name: TSan (native sync and sqlite threads)
+    needs: unsafe-scope
+    if: needs.unsafe-scope.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust toolchain
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          version: 2026.12.16
+          install_args: rust
+          cache: true
+
+      - name: Cache TSan toolchain and target artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.rustup/toolchains/${{ env.KANI_NIGHTLY_TOOLCHAIN }}-x86_64-unknown-linux-gnu
+            packages/core/target/san-tsan
+          key: tsan-${{ runner.os }}-${{ env.KANI_NIGHTLY_TOOLCHAIN }}-${{ hashFiles('packages/core/Cargo.lock') }}
+          restore-keys: |
+            tsan-${{ runner.os }}-${{ env.KANI_NIGHTLY_TOOLCHAIN }}-
+
+      - name: Install pinned nightly toolchain with rust-src
+        run: |
+          if ! rustc +"$KANI_NIGHTLY_TOOLCHAIN" --version >/dev/null 2>&1; then
+            rustup toolchain install "$KANI_NIGHTLY_TOOLCHAIN" --profile minimal --component rust-src
+          else
+            rustup component add --toolchain "$KANI_NIGHTLY_TOOLCHAIN" rust-src
+          fi
+
+      - name: Run TSan on native sync and sqlite thread suites
+        env:
+          SANITIZER_TOOLCHAIN: ${{ env.KANI_NIGHTLY_TOOLCHAIN }}
+          SANITIZER_TARGET_DIR: ${{ github.workspace }}/packages/core/target/san-tsan
+        run: bash packages/core/scripts/runSanitizers.sh tsan

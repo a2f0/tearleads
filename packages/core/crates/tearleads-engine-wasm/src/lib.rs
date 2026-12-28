@@ -189,7 +189,7 @@ mod sync_step_lanes;
 mod sync_step_setup;
 mod sync_stored_device;
 mod sync_workflow_codec;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 mod wasm_abi;
 
 #[cfg(test)]

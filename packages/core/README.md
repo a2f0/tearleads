@@ -29,9 +29,9 @@ Protobuf-generated TypeScript bindings.
 | `crates/tearleads-sim/` | Pure-Rust seeded deterministic multi-device and adversarial-API sync simulator (`test:sim`, also run in `test:rust` with Bolero schedule fuzzing) driving real `SyncEngine`, `tearleads-sqlite` ChaCha20 databases, and `loro` documents under partitions, crashes, clock skew, and dishonest-API faults while asserting TLA+ safety invariants, and running the app's engine runtime to assert its ViewModel slices and [request budgets](../../docs/sync/rust-sync-engine-and-simulator.md#the-apps-runtime-on-the-simulator) |
 | `native-abi.json` | Single-source-of-truth C ABI manifest checked by `tearleads-native/build.rs` and rendered to [`src/generatedNativeAbi.ts`](src/generatedNativeAbi.ts) and [`include/tearleads_native.h`](include/tearleads_native.h) |
 | `include/tearleads_native.h` | Generated C ABI header consumed by iOS `TearleadsNative.xcframework` and Android `tearleads_jni.c` |
-| `mobile/android/tearleads_jni.c` | C JNI shim compiled into `libtearleads_native_jni.so` for Capacitor Android (`build:mobile:android`) |
+| `mobile/android/tearleads_jni.c` | C JNI shim compiled into `libtearleads_native_jni.so` for Capacitor Android (`build:mobile:android`), verified with the host ASan/UBSan C harness (`mobile/android/tearleads_jni_test.c`) |
 | `src/` | Generated Protobuf TypeScript codecs + synchronous service clients, minimal RPC transport, and `bun:ffi` native bridge (`@tearleads/core/native`) |
-| `scripts/` | Direct `cargo` WASM builds (`buildWasm.sh`, `buildEngineWasm.sh`), native `cdylib` (`buildNative.sh`), mobile native (`buildMobileNative.sh`), standalone CLI binary packaging (`packageCliBinary.sh`), Kani verification (`runKani.sh`), hydrated `libFuzzer` runner (`runLibfuzzer.sh`, with its seed and target helper `libfuzzerCorpus.ts`), type-checked WASM runtime (`wasmRuntime.ts`), `@bufbuild/protoplugin` client generator, and Protobuf + native-ABI freshness scripts |
+| `scripts/` | Direct `cargo` WASM builds (`buildWasm.sh`, `buildEngineWasm.sh`), native `cdylib` (`buildNative.sh`), mobile native (`buildMobileNative.sh`), standalone CLI binary packaging (`packageCliBinary.sh`), Kani verification (`runKani.sh`), hydrated `libFuzzer` runner (`runLibfuzzer.sh`, with its seed and target helper `libfuzzerCorpus.ts`), Miri ABI/buffer runner (`runMiri.sh`), ASan/UBSan/TSan + JNI C sanitizer runner (`runSanitizers.sh`), type-checked WASM runtime (`wasmRuntime.ts`), `@bufbuild/protoplugin` client generator, and Protobuf + native-ABI freshness scripts |
 
 ## Adding a service
 
@@ -337,6 +337,8 @@ bun run --cwd packages/core build:cli-rust
 bun run --cwd packages/core test:cli-rust
 bun run --cwd packages/core test:fuzz
 bun run --cwd packages/core check:kani
+bun run --cwd packages/core check:miri
+bun run --cwd packages/core check:sanitizers
 bun run --cwd packages/core fuzz:libfuzzer
 bun run --cwd packages/core test:host
 bun run --cwd packages/core test:sim
