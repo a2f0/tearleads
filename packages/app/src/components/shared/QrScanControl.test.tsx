@@ -122,3 +122,35 @@ test("defaultScanning does not start while disabled and does not auto-restart af
   expect(view.queryByLabelText("Pairing QR camera")).toBeNull();
   expect(camera.getUserMedia).not.toHaveBeenCalled();
 });
+
+test("defaultScanning falls back to the trigger button with a neutral hint when camera fails, keeping alert for manual retry", async () => {
+  camera = installRecoveryQrCamera("unrelated QR");
+  camera.getUserMedia.mockRejectedValue(
+    new DOMException("denied", "NotAllowedError"),
+  );
+
+  const view = render(
+    <QrScanControl
+      copy={COPY}
+      defaultScanning
+      disabled={false}
+      label="Scan Pairing QR"
+      onScan={() => {}}
+      parse={parsePair}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(view.getByRole("button", { name: "Scan Pairing QR" })).toBeTruthy();
+  });
+  expect(view.queryByLabelText("Pairing QR camera")).toBeNull();
+  expect(view.queryByRole("alert")).toBeNull();
+  expect(
+    view.getByText(/Camera access was denied.*paste the pairing code/u),
+  ).toBeTruthy();
+
+  fireEvent.click(view.getByRole("button", { name: "Scan Pairing QR" }));
+  const alert = await view.findByRole("alert");
+  expect(alert.textContent).toContain("Camera access was denied");
+  expect(view.getByLabelText("Pairing QR camera")).toBeTruthy();
+});

@@ -332,7 +332,9 @@ export function ApproveDevicePairingFlow({
     return (
       <EnterPairingCodeForm
         cancelRef={cancelRef}
-        defaultScanning={defaultScanning}
+        defaultScanning={
+          defaultScanning && state.status === "entering" && state.autoScan
+        }
         embedded={embedded}
         error={state.status === "entering" ? state.error : null}
         fetching={state.status === "fetching"}
@@ -358,7 +360,7 @@ export function ApproveDevicePairingFlow({
         onApprove={() =>
           void runApprove(state.candidate, state.descriptor, state.label)
         }
-        onBack={() => dispatch({ type: "reset" })}
+        onBack={() => dispatch({ type: "back" })}
         onDescriptorChange={(descriptor) =>
           dispatch({ descriptor, type: "edit-descriptor" })
         }

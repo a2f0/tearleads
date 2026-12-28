@@ -41,13 +41,24 @@ function scanHint(
   }
 }
 
+type QrScanControlState =
+  | { readonly notice: string | null; readonly status: "idle" }
+  | { readonly source: "auto" | "manual"; readonly status: "scanning" };
+
+const IDLE_QR_SCAN_CONTROL_STATE: QrScanControlState = {
+  notice: null,
+  status: "idle",
+};
+
 function QrScanCamera<T>({
   copy,
+  onAutoStartError,
   onCancel,
   onScan,
   parse,
 }: {
   readonly copy: QrScanCopy;
+  readonly onAutoStartError?: ((message: string) => void) | undefined;
   readonly onCancel: () => void;
   readonly onScan: (parsed: T) => void;
   readonly parse: (raw: string) => T | null;
@@ -58,6 +69,13 @@ function QrScanCamera<T>({
     INITIAL_RECOVERY_KEY_SCAN_STATE,
   );
   const cancel = useEffectEvent(onCancel);
+  const handleError = useEffectEvent((message: string) => {
+    if (onAutoStartError) {
+      onAutoStartError(message);
+      return;
+    }
+    dispatch({ type: "fail", message });
+  });
   const accept = useEffectEvent((value: string) => {
     const parsed = parse(value);
     if (parsed === null) return false;
@@ -71,7 +89,7 @@ function QrScanCamera<T>({
     const stop = startRecoveryKeyCamera(video, {
       fallbackAction: copy.fallbackAction,
       onDecode: (value) => accept(value),
-      onError: (message) => dispatch({ type: "fail", message }),
+      onError: (message) => handleError(message),
       onFrame: (frame) => dispatch({ type: "frame", frame }),
     });
     const close = () => {
@@ -141,29 +159,50 @@ export function QrScanControl<T>({
   readonly onScan: (parsed: T) => void;
   readonly parse: (raw: string) => T | null;
 }) {
-  const [scanning, setScanning] = useState(defaultScanning && !disabled);
-  if (disabled && scanning) setScanning(false);
+  const [control, setControl] = useState<QrScanControlState>(() =>
+    defaultScanning && !disabled
+      ? { source: "auto", status: "scanning" }
+      : IDLE_QR_SCAN_CONTROL_STATE,
+  );
+  if (disabled && (control.status === "scanning" || control.notice !== null)) {
+    setControl(IDLE_QR_SCAN_CONTROL_STATE);
+  }
 
-  if (scanning && !disabled) {
+  if (control.status === "scanning" && !disabled) {
     return (
       <QrScanCamera
         copy={copy}
-        onCancel={() => setScanning(false)}
+        onAutoStartError={
+          control.source === "auto"
+            ? (message) => setControl({ notice: message, status: "idle" })
+            : undefined
+        }
+        onCancel={() => setControl(IDLE_QR_SCAN_CONTROL_STATE)}
         onScan={(parsed) => {
-          setScanning(false);
+          setControl(IDLE_QR_SCAN_CONTROL_STATE);
           onScan(parsed);
         }}
         parse={parse}
       />
     );
   }
-  return (
+
+  const button = (
     <MiniAppButton
       disabled={disabled}
-      onClick={() => setScanning(true)}
+      onClick={() => setControl({ source: "manual", status: "scanning" })}
       type="button"
     >
       {label}
     </MiniAppButton>
   );
+  if (control.status === "idle" && control.notice && !disabled) {
+    return (
+      <div className="recovery-key-scan">
+        {button}
+        <MiniAppStatus>{control.notice}</MiniAppStatus>
+      </div>
+    );
+  }
+  return button;
 }
