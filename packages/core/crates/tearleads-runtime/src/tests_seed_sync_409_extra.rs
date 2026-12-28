@@ -405,3 +405,90 @@ fn add_edit_readd_on_seeded_note_reconciles_on_409_without_unresolved_dependenci
     assert_eq!(text_b, expected);
     env.assert_no_voids();
 }
+
+#[test]
+fn owner_self_contact_v1_vs_v2_seed_tag_mismatch_reconciles_without_duplicate_rows() {
+    use tearleads_engine::crdt::document_shape::{
+        RawFieldValue, list_document_attachments, read_raw_structured_fields,
+    };
+
+    use super::reconcile_409_owner::{OwnerTwoDeviceHarness, edit_open_doc};
+
+    let build_version = |email: &str, extra_v2: bool| -> Value {
+        let mut fields = json!({ "firstName": "Maya", "lastName": "Reyes", "email": email });
+        let mut rows = vec![json!({ "recordType": "phone", "label": "Home", "value": "555-0100" })];
+        let mut photos = Vec::new();
+        let mut files: Vec<(&str, &[u8])> =
+            vec![("tearleads/maya.png", b"\x89PNG\x01\x02\x03\x04")];
+        if extra_v2 {
+            fields["website"] = json!("https://maya.example");
+            rows.push(json!({ "recordType": "phone", "label": "Office", "value": "555-0300" }));
+            photos.push(json!({ "file": "photo-v2.jpg", "mimeType": "image/jpeg" }));
+            files.push(("tearleads/photo-v2.jpg", b"\xFF\xD8\xFF\xE0V2PHOTO"));
+        }
+        let seed_json = json!({
+            "schemaVersion": 10,
+            "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+            "owner": { "id": "maya-reyes", "avatar": { "file": "maya.png", "mimeType": "image/png" }, "photos": photos, "fields": fields, "rows": rows }
+        }).to_string();
+        pack_seed_assets_with_files(&seed_json, &files)
+    };
+
+    let mut env = OwnerTwoDeviceHarness::new();
+    let v1_params = env.seed_params(&build_version("maya@v1.example", false));
+    let _ = call_ok(
+        &env.host_a,
+        &mut env.state_a,
+        "seedLocalContinuity",
+        &v1_params,
+    );
+    edit_open_doc(
+        &env.host_a,
+        &mut env.state_a,
+        &env.self_local,
+        RUNTIME_SEED,
+        &json!({ "kind": "patchFields", "patch": { "firstName": "Maya-A" } }),
+    );
+    pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
+
+    let v2_params = env.seed_params(&build_version("maya@v2.example", true));
+    let _ = call_ok(
+        &env.host_b,
+        &mut env.state_b,
+        "seedLocalContinuity",
+        &v2_params,
+    );
+    edit_open_doc(
+        &env.host_b,
+        &mut env.state_b,
+        &env.self_local,
+        RUNTIME_SEED_B,
+        &json!({ "kind": "patchFields", "patch": { "bio": "B offline note" } }),
+    );
+    env.sync_b_and_pull_a();
+
+    for (label, host) in [("dev_a", &env.host_a), ("dev_b", &env.host_b)] {
+        let doc = load_doc(host, &env.self_local);
+        let fields = read_raw_structured_fields(&doc);
+        for (k, want) in [
+            ("firstName", "Maya-A"),
+            ("website", "https://maya.example"),
+            ("bio", "B offline note"),
+        ] {
+            assert_eq!(
+                fields.get(k),
+                Some(&RawFieldValue::String(want.to_owned())),
+                "{label} field {k} mismatch: {fields:?}"
+            );
+        }
+        let rows = list_document_rows(&doc);
+        let count = |v: &str| {
+            rows.iter()
+                .filter(|r| r.fields.get("value").map(String::as_str) == Some(v))
+                .count()
+        };
+        assert_eq!(count("555-0100"), 1, "{label} duplicated Home: {rows:?}");
+        assert_eq!(count("555-0300"), 1, "{label} missing Office: {rows:?}");
+        assert_eq!(list_document_attachments(&doc).len(), 2, "{label}");
+    }
+}

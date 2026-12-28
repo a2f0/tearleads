@@ -46,6 +46,10 @@ pub(super) struct VerifyScratchState {
     pub(super) rebuild_budget_bytes: Option<usize>,
     /// The cursor that the page was asked for with.
     pub(super) page_cursor: Option<String>,
+    /// Cursors already followed by multi-pass seed verification (cleared on restart).
+    pub(super) seen_cursors: StringSet,
+    /// Number of multi-pass seed verification continuations followed since last restart.
+    pub(super) continuations: u32,
     /// The updates that are judged, of pages of which others were put off.
     judged_ids: StringSet,
     /// Vouched newcomers carried across pages of this read-only verification pass.

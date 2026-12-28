@@ -31,15 +31,15 @@ use super::ordered_json::{OrderedFields, OrderedJson};
 
 /// Loro `content` map key storing the sorted JSON array of owner contact field
 /// names previously seeded onto this self-contact.
-pub(super) const OWNER_SEEDED_FIELDS_KEY: &str = "seededOwnerFields";
+pub(crate) const OWNER_SEEDED_FIELDS_KEY: &str = "seededOwnerFields";
 
 /// Loro `content` map key storing the sorted JSON array of content-derived
 /// owner contact row IDs previously seeded onto this self-contact.
-pub(super) const OWNER_SEEDED_ROWS_KEY: &str = "seededOwnerRows";
+pub(crate) const OWNER_SEEDED_ROWS_KEY: &str = "seededOwnerRows";
 
 /// Loro `content` map key storing the sorted JSON array of attachment slot IDs
 /// previously seeded onto this self-contact.
-pub(super) const OWNER_SEEDED_SLOTS_KEY: &str = "seededOwnerSlots";
+pub(crate) const OWNER_SEEDED_SLOTS_KEY: &str = "seededOwnerSlots";
 
 /// Derives a deterministic content-addressed row UUID for a Continuity owner
 /// contact row so inserting or reordering fixture rows never collides with or
@@ -66,7 +66,7 @@ pub(super) fn owner_seed_row_id(
 }
 
 /// Reads a synced JSON-encoded string set from the Loro `content` map.
-pub(super) fn read_owner_seeded_set(doc: &LoroDoc, key: &str) -> StringSet {
+pub(crate) fn read_owner_seeded_set(doc: &LoroDoc, key: &str) -> StringSet {
     let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
     let Some(ValueOrContainer::Value(LoroValue::String(raw))) = content.get(key) else {
         return StringSet::new();
@@ -77,7 +77,7 @@ pub(super) fn read_owner_seeded_set(doc: &LoroDoc, key: &str) -> StringSet {
 }
 
 /// Writes a sorted JSON-encoded string set into the Loro `content` map.
-pub(super) fn write_owner_seeded_set(
+pub(crate) fn write_owner_seeded_set(
     doc: &LoroDoc,
     key: &str,
     values: &StringSet,

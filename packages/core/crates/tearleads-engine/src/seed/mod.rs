@@ -41,7 +41,7 @@ mod document_online_recovery;
 mod documents_prepare;
 mod documents_v9;
 mod held_containers;
-mod owner_merge;
+pub(crate) mod owner_merge;
 mod refusals_blocked;
 mod refusals_local;
 mod refusals_recovery;

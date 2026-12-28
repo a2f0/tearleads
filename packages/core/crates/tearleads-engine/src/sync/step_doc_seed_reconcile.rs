@@ -8,25 +8,20 @@ use loro::{LoroDoc, VersionVector};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::documents::{DocumentRecord, get_document, get_document_projection};
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, get_history_checkpoint,
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, get_history_checkpoint,
     list_history_tail_updates, list_queued_history_updates,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 use zeroize::Zeroizing;
 
-use crate::crdt::document_shape::{
-    DocumentRowAttribution, RawFieldValue, list_document_rows, read_document_text,
-    read_raw_structured_fields, read_seed_tag, set_document_text, upsert_document_row,
-    write_structured_fields,
-};
+use crate::crdt::document_shape::read_seed_tag;
 use crate::crdt::{
     decode_base64, decode_version_vector, encode_encoded_version_vector, encode_version_vector,
-    export_full_history_snapshot, export_updates_since, import_updates, satisfies_version_vector,
+    export_full_history_snapshot, export_updates_since, import_snapshot, satisfies_version_vector,
 };
 use crate::editing::{DOCUMENTS_APP_KIND, read_stored_document_icon};
 use crate::materializer::{DocumentMaterializationInput, materialize_pulled_document_projections};
-use crate::seed::documents::append_note_addition;
 
 use super::super::SyncError;
 use super::super::document_write::random_uuid_v4;
@@ -41,6 +36,8 @@ use super::super::tail_settlement::reconstruct_document_from_storage;
 
 #[path = "step_doc_seed_merge.rs"]
 mod seed_merge;
+
+const MAX_SEED_VERIFY_CONTINUATIONS: u32 = 128;
 
 enum AdoptedSeedMode {
     PureSeed(DocumentHistoryCheckpoint),
@@ -62,7 +59,7 @@ enum ResolvedAdoptedSeed {
     },
     OwnerMerge {
         expected_prev_rev: Option<String>,
-        plan: seed_merge::OwnerMergeReplayPlan,
+        plan: seed_merge::owner::OwnerMergeReplayPlan,
     },
 }
 
@@ -138,87 +135,6 @@ fn server_holds_own_seed_lineage(
     Ok(seed_vv
         .iter()
         .any(|(peer, ctr)| *ctr > 0 && signed_ops.get(peer).copied().unwrap_or(0) > 0))
-}
-
-/// Re-applies any `seed-add:` additions (note text suffix, structured field
-/// updates, or new rows) that were baked into a `seed-*+add` checkpoint (i.e.
-/// covered by `cp_end_vv`) and are absent from `target`, without duplicating
-/// founding content. Later `seed-add:` rows built on top of post-seed `local:`
-/// edits are excluded here and carried forward by `replay_post_seed_edits`.
-fn reapply_missing_seed_additions(
-    target: &LoroDoc,
-    cp_end_vv: &str,
-    tail: &[DocumentHistoryUpdate],
-) -> Result<(), SyncError> {
-    let mut init_blobs = Vec::new();
-    let mut add_blobs = Vec::new();
-    for u in tail {
-        if u.id.starts_with("seed-init:") {
-            init_blobs.push(Zeroizing::new(decode_base64(&u.update_data)?));
-        } else if u.id.starts_with("seed-add:")
-            && let HistoryUpdateState::QueuedLocal {
-                partial: Some(ref range),
-                ..
-            } = u.state
-            && satisfies_version_vector(Some(cp_end_vv), &range.end_version_vector)?
-        {
-            add_blobs.push(Zeroizing::new(decode_base64(&u.update_data)?));
-        }
-    }
-    if init_blobs.is_empty() || add_blobs.is_empty() {
-        return Ok(());
-    }
-    let local_base = LoroDoc::new();
-    import_updates(&local_base, &init_blobs)?;
-    let local_full = LoroDoc::new();
-    import_updates(&local_full, &init_blobs)?;
-    import_updates(&local_full, &add_blobs)?;
-
-    let (base_text, full_text) = (
-        read_document_text(&local_base),
-        read_document_text(&local_full),
-    );
-    if full_text != base_text
-        && let Some(addition) = full_text
-            .strip_prefix(&base_text)
-            .map(|s| s.trim_start_matches('\n'))
-            .filter(|s| !s.is_empty())
-        && let Some(next) = append_note_addition(&read_document_text(target), addition)
-    {
-        set_document_text(target, &next)?;
-    }
-    let base_fields = read_raw_structured_fields(&local_base);
-    let target_fields = read_raw_structured_fields(target);
-    let mut patch = StringMap::new();
-    for (key, val) in read_raw_structured_fields(&local_full) {
-        if base_fields.get(key.as_str()) != Some(&val)
-            && target_fields.get(key.as_str()) == base_fields.get(key.as_str())
-            && let RawFieldValue::String(s) = val
-        {
-            let _ = patch.insert(key, Some(s));
-        }
-    }
-    if !patch.is_empty() {
-        write_structured_fields(target, &patch)?;
-    }
-    let base_rows: StringSet = list_document_rows(&local_base)
-        .into_iter()
-        .map(|r| r.id)
-        .collect();
-    let target_rows: StringSet = list_document_rows(target)
-        .into_iter()
-        .map(|r| r.id)
-        .collect();
-    for row in list_document_rows(&local_full) {
-        if !base_rows.contains(row.id.as_str()) && !target_rows.contains(row.id.as_str()) {
-            let attr = DocumentRowAttribution {
-                user_id: row.updated_by,
-                at: row.updated_at,
-            };
-            upsert_document_row(target, &row.id, &row.fields, &attr)?;
-        }
-    }
-    Ok(())
 }
 
 fn commit_adopted_seed_replacement_cas<S: StoragePort + ?Sized>(
@@ -327,15 +243,16 @@ impl DocumentSyncStepMachine {
         sub: &mut DrainPullPagesStep,
         expected_seed_tag: &str,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
-        let Some(verify) = sub.take_verify_scratch() else {
+        let Some(mut verify) = sub.take_verify_scratch() else {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         };
         if verify.is_incomplete {
             if let Some(ref cursor) = verify.page_cursor
-                && self.budget.last_seed_verify_cursor.as_deref() != Some(cursor.as_str())
+                && verify.continuations < MAX_SEED_VERIFY_CONTINUATIONS
+                && verify.seen_cursors.insert(cursor.clone())
             {
-                self.budget.last_seed_verify_cursor = Some(cursor.clone());
+                verify.continuations = verify.continuations.saturating_add(1);
                 let proj = self.current_projection()?.clone();
                 let next_sub = DrainPullPagesStep::pull_all(
                     self.app_kind.clone(),
@@ -358,9 +275,12 @@ impl DocumentSyncStepMachine {
             )));
         }
         let signed_ops = verify.signed.oplog_vv();
-        if signed_ops.is_empty()
-            || read_seed_tag(&verify.signed).as_deref() != Some(expected_seed_tag)
-        {
+        let remote_tag = read_seed_tag(&verify.signed);
+        let tags_match = remote_tag.as_deref() == Some(expected_seed_tag);
+        let owner_tag_mismatch = !tags_match
+            && remote_tag.is_some()
+            && seed_merge::owner::is_owner_self_contact(&verify.signed);
+        if signed_ops.is_empty() || (!tags_match && !owner_tag_mismatch) {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         }
@@ -378,7 +298,8 @@ impl DocumentSyncStepMachine {
         let resolved = match state.mode {
             AdoptedSeedMode::PureSeed(cp) => ResolvedAdoptedSeed::PureSeed { cp },
             AdoptedSeedMode::OwnerMerge(cp) => {
-                let Some(plan) = seed_merge::build_owner_merge_plan(cp.as_ref(), &state.tail)?
+                let Some(plan) =
+                    seed_merge::owner::build_owner_merge_plan(cp.as_ref(), &state.tail)?
                 else {
                     self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                     return Ok(None);
@@ -405,6 +326,7 @@ impl DocumentSyncStepMachine {
             &state.row,
             state.tail,
             &resolved,
+            owner_tag_mismatch.then_some(expected_seed_tag),
         )
     }
 
@@ -418,9 +340,16 @@ impl DocumentSyncStepMachine {
         row: &DocumentRecord,
         tail: Vec<DocumentHistoryUpdate>,
         resolved: &ResolvedAdoptedSeed,
+        owner_version_tag: Option<&str>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let local_recon =
             reconstruct_document_from_storage(deps.storage, &self.app_kind, &self.local_id, 1)?;
+        if owner_version_tag.is_some()
+            && !seed_merge::owner::is_owner_self_contact(&local_recon.doc)
+        {
+            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+            return Ok(None);
+        }
         let old_peer =
             deps.exec
                 .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
@@ -436,13 +365,30 @@ impl DocumentSyncStepMachine {
         let mut working = seed_merge::clone_doc_with_peer(signed, write_peer)?;
         match resolved {
             ResolvedAdoptedSeed::PureSeed { cp } => {
-                if cp.revision.ends_with("+add") {
-                    reapply_missing_seed_additions(&working, &cp.end_version_vector, &tail)?;
+                if let Some(tag) = owner_version_tag {
+                    let seed_doc = LoroDoc::new();
+                    if !cp.snapshot.is_empty() {
+                        import_snapshot(&seed_doc, &Zeroizing::new(decode_base64(&cp.snapshot)?))?;
+                    }
+                    seed_merge::owner::merge_owner_seed_version_onto(&working, &seed_doc, tag)?;
+                } else if cp.revision.ends_with("+add") {
+                    seed_merge::reapply_missing_seed_additions(
+                        &working,
+                        &cp.end_version_vector,
+                        &tail,
+                    )?;
                 }
                 seed_merge::replay_post_seed_edits(&mut working, cp, &local_recon.doc, write_peer)?;
             }
             ResolvedAdoptedSeed::OwnerMerge { plan, .. } => {
-                seed_merge::replay_owner_merge_plan(&working, plan)?;
+                if let Some(tag) = owner_version_tag {
+                    seed_merge::owner::merge_owner_seed_version_onto(
+                        &working,
+                        &plan.latest_seed_doc,
+                        tag,
+                    )?;
+                }
+                seed_merge::owner::replay_owner_merge_plan(&working, plan)?;
             }
         }
 

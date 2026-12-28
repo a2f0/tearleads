@@ -73,19 +73,19 @@ fn owner_seed_assets(email: &str, include_extra_photo_and_row: bool) -> Value {
     pack_seed_assets_with_files(&seed_json, &files)
 }
 
-struct OwnerTwoDeviceHarness {
-    host_a: NativeCallbackHost,
-    state_a: WasmEngineState,
-    host_b: NativeCallbackHost,
-    state_b: WasmEngineState,
-    actor: LiveActor,
-    server: SeedSyncServer,
-    self_local: String,
-    owner_doc_id: String,
+pub(super) struct OwnerTwoDeviceHarness {
+    pub(super) host_a: NativeCallbackHost,
+    pub(super) state_a: WasmEngineState,
+    pub(super) host_b: NativeCallbackHost,
+    pub(super) state_b: WasmEngineState,
+    pub(super) actor: LiveActor,
+    pub(super) server: SeedSyncServer,
+    pub(super) self_local: String,
+    pub(super) owner_doc_id: String,
 }
 
 impl OwnerTwoDeviceHarness {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let (host_a, mut state_a, actor) = setup_authed_engine(true);
         let (host_b, mut state_b, _) = setup_authed_engine(true);
         let _ = call_ok(
@@ -122,7 +122,7 @@ impl OwnerTwoDeviceHarness {
         }
     }
 
-    fn seed_params(&self, assets: &Value) -> Value {
+    pub(super) fn seed_params(&self, assets: &Value) -> Value {
         json!({
             "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
             "signingPrivateKeyBase64": encode_canonical_base64(&self.actor.author.signer_secret_key),
@@ -150,7 +150,7 @@ impl OwnerTwoDeviceHarness {
         )
     }
 
-    fn sync_b_and_pull_a(&mut self) {
+    pub(super) fn sync_b_and_pull_a(&mut self) {
         pump_until_idle(&self.host_b, &mut self.state_b, &mut self.server);
         assert!(
             self.server
@@ -178,7 +178,7 @@ impl OwnerTwoDeviceHarness {
     }
 }
 
-fn edit_open_doc(
+pub(super) fn edit_open_doc(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     local_id: &str,

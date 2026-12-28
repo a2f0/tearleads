@@ -220,31 +220,38 @@ fn build_owner_merge_plan_orders_tail_causally_when_clock_moves_backwards() {
     };
     use crate::crdt::{
         encode_base64, encode_version_vector, export_updates_since, get_import_blob_metadata,
+        import_updates,
     };
 
-    use super::{build_owner_merge_plan, replay_owner_merge_plan};
+    use super::owner::{build_owner_merge_plan, replay_owner_merge_plan};
 
-    let doc = create_document_with_peer_id(77).unwrap();
+    // Peer 77 writes the local edit (`b1`); a DIFFERENT peer 99 (mirroring
+    // `commands_seed`'s fresh random `runtime_peer_seed`) imports `b1` and
+    // writes `seed-owner:` (`b2`) whose cross-peer dependency lives in
+    // `dependency_version_vector`, NOT `partial_start_version_vector`.
+    let doc1 = create_document_with_peer_id(77).unwrap();
     write_structured_fields(
-        &doc,
+        &doc1,
         &StringMap::from_pairs([
             ("firstName".to_owned(), Some("Alex".to_owned())),
             ("isSelf".to_owned(), Some("1".to_owned())),
         ]),
     )
     .unwrap();
-    doc.commit();
-    let vv1 = encode_version_vector(&doc);
-    let b1 = export_updates_since(&doc, None).unwrap();
+    doc1.commit();
+    let vv1 = encode_version_vector(&doc1);
+    let b1 = export_updates_since(&doc1, None).unwrap();
     let m1 = get_import_blob_metadata(&b1).unwrap();
 
+    let doc2 = create_document_with_peer_id(99).unwrap();
+    import_updates(&doc2, &[zeroize::Zeroizing::new(b1.clone())]).unwrap();
     write_structured_fields(
-        &doc,
+        &doc2,
         &StringMap::from_pairs([("lastName".to_owned(), Some("Reyes".to_owned()))]),
     )
     .unwrap();
-    doc.commit();
-    let b2 = export_updates_since(&doc, Some(&vv1)).unwrap();
+    doc2.commit();
+    let b2 = export_updates_since(&doc2, Some(&vv1)).unwrap();
     let m2 = get_import_blob_metadata(&b2).unwrap();
 
     let mk = |id: &str, uid: &str, bytes: &[u8], start: String, end: String, ts: &str| {
@@ -264,8 +271,8 @@ fn build_owner_merge_plan_orders_tail_causally_when_clock_moves_backwards() {
             },
         }
     };
-    // Simulate clock moving backwards: dependent `seed-owner:` has earlier `created_at`
-    // and therefore appears BEFORE its causal parent `local:` in stored order.
+    // Simulate clock moving backwards: cross-peer dependent `seed-owner:` has
+    // earlier `created_at` and appears BEFORE its causal parent `local:`.
     let reversed_tail = vec![
         mk(
             "seed-owner:u2",
@@ -285,7 +292,7 @@ fn build_owner_merge_plan_orders_tail_causally_when_clock_moves_backwards() {
         ),
     ];
     let plan = build_owner_merge_plan(None, &reversed_tail)
-        .expect("causal ordering must avoid UnresolvedDependencies")
+        .expect("cross-peer causal ordering must avoid UnresolvedDependencies")
         .expect("plan");
     let target = create_document_with_peer_id(88).unwrap();
     write_structured_fields(
