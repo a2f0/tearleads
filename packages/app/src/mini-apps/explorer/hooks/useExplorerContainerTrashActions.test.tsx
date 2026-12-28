@@ -315,31 +315,37 @@ const DELETED = {
 };
 
 /** What the Explorer does, in order, when Delete Forever ends with `outcome`. */
-async function deleteForever(outcome: typeof DELETED | Error | null) {
+async function deleteForever(
+  outcome: typeof DELETED | Error | null,
+  containerId = "viewer-trash",
+  extraNodes: ReadonlyArray<ContainerNode> = [],
+) {
   const steps: string[] = [];
+  const purgeCalls: Array<[string, string, string]> = [];
   const step = (name: string) => (detail?: unknown) => {
     steps.push(detail === undefined ? name : `${name}: ${detail}`);
   };
   const { result } = renderHook(() =>
     useExplorerDocumentTrashActions({
-      ...createHarness(),
+      ...createHarness({ nodes: [...nodes, ...extraNodes] }),
       beginSelectionFollowUp: () => step("select"),
       bumpDocumentListRevision: step("read the list"),
       moveDocument: async () => null,
       onDocumentLinksChanged: step("links changed"),
-      purgeDocument: async () => {
+      purgeDocument: async (docId, sourceContainerId, expectedTrashId) => {
+        purgeCalls.push([docId, sourceContainerId, expectedTrashId]);
         if (outcome instanceof Error) throw outcome;
         return outcome;
       },
       reportBackgroundError: step("report"),
     }),
   );
-  await act(() => result.current.purgeDocument("note", "viewer-trash"));
-  return steps;
+  await act(() => result.current.purgeDocument("note", containerId));
+  return { purgeCalls, steps };
 }
 
 test("a document that Delete Forever kept is reported, and its folder read again", async () => {
-  expect(await deleteForever(null)).toEqual([
+  expect((await deleteForever(null)).steps).toEqual([
     "report: null",
     "read the list",
     "links changed: viewer-trash",
@@ -348,17 +354,26 @@ test("a document that Delete Forever kept is reported, and its folder read again
 });
 
 test("a document that Delete Forever could not delete is reported", async () => {
-  expect(await deleteForever(new Error("offline"))).toEqual([
+  expect((await deleteForever(new Error("offline"))).steps).toEqual([
     "report: null",
     "report: Some items could not be permanently deleted.",
   ]);
 });
 
 test("a document that Delete Forever deleted is not reported", async () => {
-  expect(await deleteForever(DELETED)).toEqual([
+  const { purgeCalls, steps } = await deleteForever(DELETED);
+  expect(steps).toEqual([
     "report: null",
     "read the list",
     "links changed: viewer-trash",
     "select: viewer-trash",
   ]);
+  expect(purgeCalls).toEqual([["note", "viewer-trash", "viewer-trash"]]);
+});
+
+test("Delete Forever from a Trash subfolder binds both subfolder and enclosing Trash", async () => {
+  const { purgeCalls } = await deleteForever(DELETED, "viewer-trash-sub", [
+    node("viewer-trash-sub", VIEWER_ORG, "viewer-trash"),
+  ]);
+  expect(purgeCalls).toEqual([["note", "viewer-trash-sub", "viewer-trash"]]);
 });

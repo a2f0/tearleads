@@ -244,6 +244,7 @@ mod purge_placement_tests;
 pub mod purge_run;
 /// What a confirmed permanent deletion covers, across all of its runs.
 pub mod purge_selection;
+mod purge_settle;
 mod purge_signers;
 mod purge_standing;
 #[cfg(test)]

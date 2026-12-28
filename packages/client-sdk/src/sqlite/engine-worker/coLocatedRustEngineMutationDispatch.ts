@@ -106,6 +106,76 @@ type ContainerMutationCommand = Extract<
   }
 >;
 
+type DeletePurgeMutationCommand = Extract<
+  ContainerMutationCommand,
+  {
+    readonly method:
+      | "deleteContainer"
+      | "purgeContainer"
+      | "emptyTrash"
+      | "purgeDocument";
+  }
+>;
+
+function purgeDocumentOptions(
+  request: Extract<
+    DeletePurgeMutationCommand,
+    { readonly method: "purgeDocument" }
+  >,
+) {
+  if (
+    request.expectedContainerId === undefined &&
+    request.expectedTrashId === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(request.expectedContainerId !== undefined
+      ? { expectedContainerId: request.expectedContainerId }
+      : {}),
+    ...(request.expectedTrashId !== undefined
+      ? { expectedTrashId: request.expectedTrashId }
+      : {}),
+  };
+}
+
+function dispatchDeletePurgeMutation<M extends "sync" | "async">(
+  engine: ModeEngine<M>,
+  request: DeletePurgeMutationCommand,
+  ops: MutationOps<M>,
+): ModeVal<M, MutationDispatchResult> {
+  switch (request.method) {
+    case "deleteContainer":
+      return mapWithRemoteStatus(
+        ops,
+        engine.deleteContainer(request.containerId, request.requiredAncestorId),
+        (result) => ({ kind: "containerDeleted", result }),
+      );
+    case "purgeContainer":
+      return mapWithRemoteStatus(
+        ops,
+        engine.purgeContainer(request.containerId, request.continuation),
+        (result) => ({ kind: "containerPurged", result }),
+      );
+    case "emptyTrash":
+      return mapWithRemoteStatus(
+        ops,
+        engine.emptyTrash(request.trashContainerId, request.continuation),
+        (result) => ({ kind: "containerPurged", result }),
+      );
+    case "purgeDocument":
+      return mapWithRemoteStatus(
+        ops,
+        engine.purgeDocument(
+          request.localId,
+          request.documentId,
+          purgeDocumentOptions(request),
+        ),
+        (result) => ({ kind: "documentPurged", result }),
+      );
+  }
+}
+
 function dispatchContainerMutation<M extends "sync" | "async">(
   engine: ModeEngine<M>,
   request: ContainerMutationCommand,
@@ -159,30 +229,8 @@ function dispatchContainerMutation<M extends "sync" | "async">(
         engine.discardBlockedContainerCreate(request.containerId),
         (result) => ({ kind: "blockedContainerCreateDiscarded", result }),
       );
-    case "deleteContainer":
-      return mapWithRemoteStatus(
-        ops,
-        engine.deleteContainer(request.containerId, request.requiredAncestorId),
-        (result) => ({ kind: "containerDeleted", result }),
-      );
-    case "purgeContainer":
-      return mapWithRemoteStatus(
-        ops,
-        engine.purgeContainer(request.containerId, request.continuation),
-        (result) => ({ kind: "containerPurged", result }),
-      );
-    case "emptyTrash":
-      return mapWithRemoteStatus(
-        ops,
-        engine.emptyTrash(request.trashContainerId, request.continuation),
-        (result) => ({ kind: "containerPurged", result }),
-      );
-    case "purgeDocument":
-      return mapWithRemoteStatus(
-        ops,
-        engine.purgeDocument(request.localId, request.documentId),
-        (result) => ({ kind: "documentPurged", result }),
-      );
+    default:
+      return dispatchDeletePurgeMutation(engine, request, ops);
   }
 }
 

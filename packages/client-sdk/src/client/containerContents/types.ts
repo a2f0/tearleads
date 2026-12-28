@@ -156,6 +156,8 @@ export interface SetActiveDocumentContainerInput
 }
 
 export interface PurgeDocumentInput {
+  readonly expectedContainerId?: string | null | undefined;
+  readonly expectedTrashId?: string | null | undefined;
   readonly note: DocumentSummary;
 }
 

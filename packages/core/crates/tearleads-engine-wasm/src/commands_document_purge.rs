@@ -5,8 +5,8 @@ use serde_json::Value;
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::documents::get_document;
-use tearleads_engine::sync::mutations::purge_local_document_rows;
 use tearleads_engine::sync::purge_placement::ExpectedPurgePlacement;
+use tearleads_proto::engine::v1::LocalCopyCondition;
 
 #[cfg(test)]
 use crate::commands::{opt_str, req_str};
@@ -15,6 +15,7 @@ use crate::commands_container_delete_purge::remote_mode_status_json;
 use crate::commands_container_delete_purge::{
     ContainerDeletePurgeSpec, start_delete_purge_tape_raw,
 };
+use crate::commands_doc_lifecycle::delete_document_core;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
@@ -35,6 +36,8 @@ pub(crate) fn purge_document_core<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     local_id: &str,
     requested_doc_id: Option<&str>,
+    expected_container_id: Option<&str>,
+    expected_trash_id: Option<&str>,
 ) -> Result<PurgeDocumentOutcome, (&'static str, String)> {
     let now_ms = host.now_ms();
     let existing = {
@@ -60,11 +63,34 @@ pub(crate) fn purge_document_core<H: EngineHostCallbacks>(
         .map(str::to_owned);
     let Some(server_doc_id) = effective_doc_id else {
         let deleted = if existing.is_some() {
-            let mut storage = HostStoragePort::new(host);
-            purge_local_document_rows(&mut storage, local_id)
-                .map_err(crate::cmd_errors::repo_err)?;
-            state.primary_doc_cache.clear();
-            true
+            let placement_holds = {
+                let mut storage = HostStoragePort::new(host);
+                ExpectedPurgePlacement::local_document_matches(
+                    &mut storage,
+                    local_id,
+                    expected_container_id,
+                    expected_trash_id,
+                )
+                .map_err(crate::cmd_errors::repo_err)?
+            };
+            if placement_holds {
+                let purge_blobs = state.blob_encryption.is_some();
+                let out = delete_document_core(
+                    host,
+                    state,
+                    local_id,
+                    purge_blobs,
+                    true,
+                    LocalCopyCondition::NeverSent,
+                    None,
+                )?;
+                if out.deleted {
+                    state.primary_doc_cache.clear();
+                }
+                out.deleted
+            } else {
+                false
+            }
         } else {
             false
         };
@@ -75,8 +101,14 @@ pub(crate) fn purge_document_core<H: EngineHostCallbacks>(
         });
     };
     let mut storage = HostStoragePort::new(host);
-    let expected = ExpectedPurgePlacement::document(&mut storage, local_id, &server_doc_id)
-        .map_err(crate::cmd_errors::repo_err)?;
+    let expected = ExpectedPurgePlacement::document_in(
+        &mut storage,
+        local_id,
+        &server_doc_id,
+        expected_container_id,
+        expected_trash_id,
+    )
+    .map_err(crate::cmd_errors::repo_err)?;
     let (effects, workflow) = start_delete_purge_tape_raw(
         host,
         state,
@@ -100,7 +132,16 @@ pub(crate) fn cmd_purge_document<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let requested_doc_id = opt_str(params, "documentId")?;
-    match purge_document_core(host, state, local_id, requested_doc_id)? {
+    let expected_container_id = opt_str(params, "expectedContainerId")?;
+    let expected_trash_id = opt_str(params, "expectedTrashId")?;
+    match purge_document_core(
+        host,
+        state,
+        local_id,
+        requested_doc_id,
+        expected_container_id,
+        expected_trash_id,
+    )? {
         PurgeDocumentOutcome::Local {
             deleted,
             document_id,

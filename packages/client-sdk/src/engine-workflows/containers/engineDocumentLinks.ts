@@ -167,8 +167,13 @@ async function purgeEngineDocument(
   input: Parameters<ContainerDocumentLinks["purgeDocument"]>[0],
 ): Promise<PurgeDocumentResult | null> {
   const { documentId, id: localId } = input.note;
+  const expectedContainerId = input.expectedContainerId ?? undefined;
+  const expectedTrashId = input.expectedTrashId ?? undefined;
+  const hasPlacementConstraint =
+    expectedContainerId !== undefined || expectedTrashId !== undefined;
   if (
     documentId === null &&
+    !hasPlacementConstraint &&
     (await deleteEngineLocalDocument(client, localId, "never-sent"))
   ) {
     return {
@@ -183,6 +188,8 @@ async function purgeEngineDocument(
       client,
       {
         ...(documentId === null ? {} : { documentId }),
+        ...(expectedContainerId !== undefined ? { expectedContainerId } : {}),
+        ...(expectedTrashId !== undefined ? { expectedTrashId } : {}),
         localId,
         method: "purgeDocument",
       },

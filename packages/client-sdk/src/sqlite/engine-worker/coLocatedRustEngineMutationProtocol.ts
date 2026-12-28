@@ -90,6 +90,8 @@ export type CoLocatedRustEngineMutationRequest =
       readonly method: "purgeDocument";
       readonly localId: string;
       readonly documentId?: string;
+      readonly expectedContainerId?: string;
+      readonly expectedTrashId?: string;
     }
   | {
       readonly id: number;

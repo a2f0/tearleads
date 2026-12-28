@@ -240,6 +240,7 @@ interface ExplorerDocumentTrashActionsParams {
   purgeDocument: (
     documentId: string,
     sourceContainerId: string,
+    expectedTrashId: string,
   ) => Promise<PurgeDocumentResult | null>;
   /** Tells the user that a document was not deleted (the explorer banner). */
   reportBackgroundError: (message: string | null) => void;
@@ -337,6 +338,7 @@ function useExplorerPurgeDocument(
           trashSystemSlot: explorer.trashSystemSlot,
         });
         if (
+          !trashContainerId ||
           !isExplorerContainerUnderTrash(
             explorer.nodes,
             currentContainerId,
@@ -350,6 +352,7 @@ function useExplorerPurgeDocument(
         const purgedDocument = await purgeDocumentMutation(
           documentId,
           currentContainerId,
+          trashContainerId,
         );
         // A document that was kept may be in another folder by now.
         bumpDocumentListRevision();

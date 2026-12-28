@@ -402,6 +402,8 @@ mod tests_remote_purge_fixtures;
 #[cfg(test)]
 mod tests_remote_purge_meanwhile;
 #[cfg(test)]
+mod tests_remote_purge_menu_placement;
+#[cfg(test)]
 mod tests_remote_purge_placement;
 #[cfg(test)]
 mod tests_remote_purge_time;

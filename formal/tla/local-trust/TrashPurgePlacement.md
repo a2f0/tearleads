@@ -6,43 +6,43 @@ device restores the note from Trash, moves it to another Trash or sibling
 folder, multi-links it into a live folder, or moves an enclosing subfolder out
 of Trash. It separates the folder and Trash bound to the context menu from
 hydrated local state, the verified signed head, the pre-submit local check, and
-the server's locked commit checks, and reproduces the open #4105 Trash-purge
-race when `BindMenuFolder` and `BindMenuTrash` are disabled.
+the server's locked commit checks, verifying the #4105 Trash-purge placement
+guards (`BindMenuFolder` and `BindMenuTrash`).
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `ClickDeleteForever`, `BindMenuFolder`, `BindMenuTrash` | [`useExplorerDocumentTrashActions`](../../../packages/app/src/mini-apps/explorer/hooks/useExplorerContainerTrashActions.ts) rechecks Trash ancestry and calls [`usePurgeDocumentAction`](../../../packages/app/src/mini-apps/explorer/hooks/useSelectedDocumentActions.ts), which verifies the folder via `resolveExplorerActionDocument` and drops it when building `PurgeDocumentInput` for [`purgeEngineDocument`](../../../packages/client-sdk/src/engine-workflows/containers/engineDocumentLinks.ts); [`purge_document_core`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_document_purge.rs) then calls [`ExpectedPurgePlacement.document`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs) with `enclosing_trash`. Widening `PurgeDocumentInput` and pinning the menu's folder and Trash root is the required fix for #4105 |
+| `ClickDeleteForever`, `BindMenuFolder`, `BindMenuTrash` | [`useExplorerDocumentTrashActions`](../../../packages/app/src/mini-apps/explorer/hooks/useExplorerContainerTrashActions.ts) rechecks Trash ancestry and forwards both the menu folder and resolved Trash ID to [`usePurgeDocumentAction`](../../../packages/app/src/mini-apps/explorer/hooks/useSelectedDocumentActions.ts), which verifies the folder via `resolveExplorerActionDocument` and pins `expectedContainerId` and `expectedTrashId` on `PurgeDocumentInput` for [`purgeEngineDocument`](../../../packages/client-sdk/src/engine-workflows/containers/engineDocumentLinks.ts); [`purge_document_core`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_document_purge.rs) passes them to [`ExpectedPurgePlacement.document_in`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs) (and [`ExpectedPurgePlacement.local_document_matches`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs) for local-only notes) instead of re-reading hydrated SQLite links |
 | `SyncHydrate` | [`store_links_of_head`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_purge.rs) updates SQLite's local link rows from verified remote heads and [`upsert_hydrated_container_in_tx`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs) updates container parent edges from hydrated container listings before `ExpectedPurgePlacement.document` reads SQLite |
 | `ListingHideOrLocalMove` | [`hold_listed_tombstones`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements_listing.rs) hides a document in a folder or a local user move relinks it out of Trash before submission |
 | `FetchHead` | [`DefaultSyncLaneExecutor.purge_document`](../../../packages/core/crates/tearleads-engine/src/sync/executor_workflows.rs) fetches and verifies the document's current signed writer projection before signing |
 | `SignAndSubmit`, `RecheckShownBeforeSubmit`, `CheckSignedHeadPlacement` | `DefaultSyncLaneExecutor.purge_document` calls [`ExpectedPurgePlacement.of_document_at`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs) right before submission, and [`submit_and_commit_document_purge`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_purge.rs) checks [`ExpectedPurgePlacement.split_links`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs) so no purge is signed unless the sole signed link still lies inside the expected folder and signed Trash |
 | `ServerCommit`, `ServerChecksExactHead`, `RequireSoleContainer` | [`runPurgeDocumentWorkflow`](../../../packages/api/src/workflows/documents/mutations/purgeDocument.ts) locks the organization and document heads, enforces sole-container cardinality via `resolveSolePurgeContainerId`, and verifies exact document and container-path manifest heads via [`verifyDocumentPurgeRequest`](../../../packages/api/src/workflows/documents/mutations/shared/purgeVerification.ts) and [`verify_document_purge_event`](../../../packages/core/crates/tearleads-core/src/keying/document/access/purge.rs) |
 
-## Open protocol requirement (#4105)
+## Protocol preconditions (#4105)
 
-`BindMenuFolder = TRUE` and `BindMenuTrash = TRUE` specify the protocol fix
-required to close the open #4105 "Delete forever" vs. Trash-restore race.
+`BindMenuFolder = TRUE` and `BindMenuTrash = TRUE` are enforced end-to-end to
+close the #4105 "Delete forever" vs. Trash-restore race.
 When the user clicks "Delete forever",
 [`useExplorerDocumentTrashActions`](../../../packages/app/src/mini-apps/explorer/hooks/useExplorerContainerTrashActions.ts)
-checks that the menu folder is under Trash in React state, and
-[`usePurgeDocumentAction`](../../../packages/app/src/mini-apps/explorer/hooks/useSelectedDocumentActions.ts)
-re-queries the document in that folder via `resolveExplorerActionDocument`
-(refusing if hydration already moved the document before the click). However,
-[`PurgeDocumentInput`](../../../packages/client-sdk/src/client/containerContents/types.ts)
-carries only `note`, so `usePurgeDocumentAction` drops `sourceContainerId` and
-the resolved Trash container ID before calling
+checks that the menu folder is under Trash in React state and passes both
+`currentContainerId` and `trashContainerId` to
+[`usePurgeDocumentAction`](../../../packages/app/src/mini-apps/explorer/hooks/useSelectedDocumentActions.ts),
+which re-queries the document in that folder via
+`resolveExplorerActionDocument` and sets `expectedContainerId` and
+`expectedTrashId` on
+[`PurgeDocumentInput`](../../../packages/client-sdk/src/client/containerContents/types.ts).
 [`purgeEngineDocument`](../../../packages/client-sdk/src/engine-workflows/containers/engineDocumentLinks.ts)
+forwards both fields on `PurgeDocumentRequest` into
+[`purge_document_core`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_document_purge.rs),
 and
-[`purge_document_core`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_document_purge.rs).
-If background sync hydrates a remote restore of the note (or moves its
-enclosing Trash subfolder `sub` out of Trash) in the window between those app
-checks and
-[`ExpectedPurgePlacement.document`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs),
-`ExpectedPurgePlacement.document` reads SQLite's newly hydrated placement and
-`enclosing_trash` returns `None`, so the workflow signs and commits a permanent
-purge of the restored live note. Widening `PurgeDocumentInput` and forwarding
-both the menu's folder and Trash root into `ExpectedPurgePlacement` closes both
-halves of the race.
+[`ExpectedPurgePlacement.document_in`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs)
+pins the menu folder and Trash root instead of reading hydrated SQLite links or
+`enclosing_trash`. If background sync hydrates a remote restore of the note (or
+moves its enclosing Trash subfolder `sub` out of Trash) in the window between
+the app checks and `purge_document_core`, both the pre-submit `of_document_at`
+recheck and the signed-head `split_links` check keep the document instead of
+signing a purge. Local-only notes check the same menu folder and Trash bindings
+through `ExpectedPurgePlacement.local_document_matches`.
 
 ## Bounds and abstractions
 

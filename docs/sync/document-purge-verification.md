@@ -118,7 +118,11 @@ the document's verified head, which must not be older than its own checkpoints
 - The signed path runs through the selected folder, below the parent it was
   selected in.
 - If the folder was shown in the Trash, the signed path runs through that Trash,
-  and the Trash has its slot in its own signed state.
+  and the Trash has its slot in its own signed state. Single-document "Delete
+  forever" also forwards the menu's folder (`expectedContainerId`) and enclosing
+  Trash (`expectedTrashId`) into `ExpectedPurgePlacement::document_in` so a
+  restore or subfolder move hydrated right before the command starts cannot
+  re-anchor the expected placement outside Trash.
 
 If any of this fails, or the user may no longer read the document, nothing is
 signed. The client sets the document's local

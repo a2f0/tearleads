@@ -95,8 +95,9 @@ durable `containerStore`, the synchronously readable `view`, and the background
 converge through durable sync lanes without blocking on the network. The view's
 `ready` reflects **local** hydration only (never auth/network), while the
 reconciler owns remote discovery and prioritizes the active container.
-Permanently destroy with
-`tearleads.containerContents.documentLinks().purgeDocument({ note })`; remote
+Permanently destroy with `documentLinks().purgeDocument` (passing
+`expectedContainerId` and `expectedTrashId` pins the menu's folder and Trash
+root against concurrent background hydration); remote
 purge requires one link and verifies its
 [signed proof](../../../sync/document-purge-verification.md). It, and a container
 store's `purgeContainer` and `emptyTrash`, delete only what is still in the

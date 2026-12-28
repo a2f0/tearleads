@@ -20,3 +20,20 @@ test("the next run of a deletion carries its continuation as text", () => {
     ]);
   }
 });
+
+test("purgeDocument validates optional expectedContainerId and expectedTrashId", () => {
+  for (const field of ["expectedContainerId", "expectedTrashId"] as const) {
+    const accepts = (value: unknown) =>
+      hasValidMutationMethodPayload(
+        { [field]: value, localId: "doc-1", method: "purgeDocument" },
+        "purgeDocument",
+      );
+    expect([undefined, "ctr-1", "", null, 42].map(accepts)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+  }
+});
