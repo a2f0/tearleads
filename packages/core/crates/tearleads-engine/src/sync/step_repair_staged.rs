@@ -36,6 +36,12 @@ pub(super) use self::retry::{
     estimated_carried_rekey_steps,
 };
 
+/// Metadata retained for an open carried-rekey stage awaiting promotion.
+pub(super) struct StagedRepairUpload {
+    pub(super) stage_id: String,
+    pub(super) chunk_count: usize,
+}
+
 /// Continuation executed once a best-effort `DELETE` stage abandonment settles.
 pub(super) enum AfterStageAbandon {
     Fail(Box<RepairStepError>),
@@ -337,7 +343,10 @@ impl RepairDocumentAncestorsStep {
         self.phase = RepairPhase::AwaitCarriedRekeyPost {
             ctx: upload.ctx,
             carried_plans: upload.carried_plans,
-            stage: Some((upload.stage_id, chunk_count)),
+            stage: Some(StagedRepairUpload {
+                stage_id: upload.stage_id,
+                chunk_count,
+            }),
         };
         Ok(Some(promote_req))
     }
@@ -347,7 +356,7 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         ctx: Box<RekeyContext>,
         carried_plans: &[ContainerRotationPlan],
-        stage: Option<(String, usize)>,
+        stage: Option<StagedRepairUpload>,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         match decode_step_json_response(raw) {
@@ -370,22 +379,22 @@ impl RepairDocumentAncestorsStep {
                 Ok(None)
             }
             Err(err) => {
-                if let Some((ref sid, chunk_count)) = stage
+                if let Some(ref staged) = stage
                     && let Some(stale_ids) = Self::retryable_promote_stale_ids(&err)
                 {
                     let on_failure = ctx.level.needed_by.on_failure(OnFailure::KeepKeys);
                     let fallback =
                         classify_rekey_error(deps.exec, &ctx.target.projection, &ctx.level.id, err);
                     let retry = StagedConflictRetry {
-                        stage_id: sid,
-                        chunk_count,
+                        stage_id: &staged.stage_id,
+                        chunk_count: staged.chunk_count,
                         carried_plans,
                         stale_ids: &stale_ids,
                     };
                     return self
                         .retry_or_fail_staged_conflict(deps, *ctx, &retry, on_failure, fallback);
                 }
-                let stage_id = stage.map(|(sid, _)| sid);
+                let stage_id = stage.map(|staged| staged.stage_id);
                 let on_failure = ctx.level.needed_by.on_failure(OnFailure::ReadAgain);
                 match self.handle_rekey_refusal(deps, ctx, err) {
                     Ok(()) => {

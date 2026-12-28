@@ -209,7 +209,6 @@ fn retryable_stage_conflicts_trigger_start_over_and_replan() {
         (409, CODE_CARRIED_REKEY_STAGE_EXPIRED),
         (409, CODE_CARRIED_REKEY_STAGE_NOT_FOUND),
         (404, CODE_CARRIED_REKEY_STAGE_NOT_FOUND),
-        (409, CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED),
     ] {
         let err = stage_err(status, code);
         assert!(
@@ -227,17 +226,24 @@ fn retryable_stage_conflicts_trigger_start_over_and_replan() {
         assert!(matches!(basis, ChangeBasis::Unread { conflicts: 1, .. }));
     }
 
-    let mismatch = stage_err(409, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH);
-    assert!(!is_overtaken(&mismatch));
-    let mut basis = ChangeBasis::Read {
-        state_hash: "h".repeat(64),
-        conflicts: 0,
-    };
-    assert!(!basis.start_over_after(&mismatch));
+    // Quota exhaustion is retryable later, but neither it nor target mismatch triggers immediate re-plan.
+    let limit_reached = stage_err(409, CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED);
+    assert!(tearleads_engine::sync::mutations::is_retryable_stage_conflict(&limit_reached));
+    for non_overtaken in [
+        limit_reached,
+        stage_err(409, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH),
+    ] {
+        assert!(!is_overtaken(&non_overtaken));
+        let mut basis = ChangeBasis::Read {
+            state_hash: "h".repeat(64),
+            conflicts: 0,
+        };
+        assert!(!basis.start_over_after(&non_overtaken));
+    }
 }
 
 #[test]
-fn stale_staged_ancestor_of_inline_grant_replans_and_commits() {
+fn stale_staged_ancestor_of_inline_grant_yields_overtaken_conflict() {
     use tearleads_client::ports::HttpMethod;
     use tearleads_engine::admin::policy_journal::JournalSubmitOutcome;
     use tearleads_engine::sync::mutations::CODE_CARRIED_REKEY_STAGE_STALE;
@@ -301,6 +307,8 @@ fn group_policy_stage_driver_returns_citations_when_stale_head_unchanged() {
         body["staleContainerIds"],
         json!(["ctr-parent", "ctr-child"])
     );
+    assert_eq!(body["userIds"], json!([driver_tests::STAGE_USER_ID]));
+    assert_eq!(body["principalHeads"], json!([]));
 }
 
 #[test]

@@ -136,7 +136,7 @@ pub use self::plan_share::{
     ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
 };
 pub use self::purge_limits::purge_request_limit;
-pub(crate) use self::wire_types::is_retryable_stage_conflict;
+pub(crate) use self::wire_types::is_stage_overtaken_conflict;
 pub(crate) use self::workflows_context::{
     fetch_single_container_projection, query_single_container_projection,
 };
@@ -161,7 +161,8 @@ pub use self::wire_types::{
     ContainerRotationAck, MAX_CONTAINER_PATH_LENGTH, MAX_CONTAINER_RECITATION_EPOCH,
     MAX_INLINE_CONTAINER_REKEYS, MAX_RECITES_PER_PASS, MAX_ROTATION_CONTAINER_REKEYS,
     MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
-    classify_container_mutation_http_error, parse_descendant_rekeys_required,
+    classify_container_mutation_http_error, is_retryable_stage_conflict, is_retryable_stage_status,
+    parse_descendant_rekeys_required,
 };
 pub use self::workflows::{
     ContainerMutationContext, CreatedContainerResult, RotatedContainerResult, create_container,

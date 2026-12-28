@@ -423,27 +423,50 @@ pub(super) fn keeps_one_item(err: &SyncError) -> bool {
         || matches!(err, SyncError::ContainerAuthorAccess(_))
 }
 
+/// Returns `true` when `(status, code)` represents a transient carried-rekey
+/// stage conflict (`limit_reached`, `expired`, `not_found`, `stale`, or
+/// `incomplete`, including `404 carried_rekey_stage_not_found` after expiry
+/// cleanup during chunk upload).
+#[must_use]
+pub fn is_retryable_stage_status(status: u16, code: Option<&str>) -> bool {
+    (status == 409
+        && matches!(
+            code,
+            Some(
+                CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED
+                    | CODE_CARRIED_REKEY_STAGE_EXPIRED
+                    | CODE_CARRIED_REKEY_STAGE_NOT_FOUND
+                    | CODE_CARRIED_REKEY_STAGE_STALE
+                    | CODE_CARRIED_REKEY_STAGE_INCOMPLETE
+            )
+        ))
+        || (status == 404 && code == Some(CODE_CARRIED_REKEY_STAGE_NOT_FOUND))
+}
+
+/// Returns `true` when `err` indicates a carried-rekey stage was invalidated
+/// or swept (`expired`, `not_found`, `stale`, or `incomplete`, including
+/// `404 carried_rekey_stage_not_found`), so immediately re-reading and
+/// re-planning can recover. Excludes `limit_reached` (quota exhaustion needs
+/// caller backoff rather than immediate re-plan).
+#[must_use]
+pub(crate) fn is_stage_overtaken_conflict(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus(http)
+            if is_retryable_stage_status(http.status, http.code.as_deref())
+                && http.code.as_deref() != Some(CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED)
+    )
+}
+
 /// Returns `true` when `err` is a transient carried-rekey stage conflict
 /// (`limit_reached`, `expired`, `not_found`, `stale`, or `incomplete`) that
 /// may succeed later (including `404 carried_rekey_stage_not_found` after
 /// expiry cleanup during chunk upload).
 #[must_use]
-pub(crate) fn is_retryable_stage_conflict(err: &SyncError) -> bool {
+pub fn is_retryable_stage_conflict(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::HttpStatus(http)
-            if (http.status == 409
-                && matches!(
-                    http.code.as_deref(),
-                    Some(
-                        CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED
-                            | CODE_CARRIED_REKEY_STAGE_EXPIRED
-                            | CODE_CARRIED_REKEY_STAGE_NOT_FOUND
-                            | CODE_CARRIED_REKEY_STAGE_STALE
-                            | CODE_CARRIED_REKEY_STAGE_INCOMPLETE
-                    )
-                ))
-                || (http.status == 404
-                    && http.code.as_deref() == Some(CODE_CARRIED_REKEY_STAGE_NOT_FOUND))
+            if is_retryable_stage_status(http.status, http.code.as_deref())
     )
 }

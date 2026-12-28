@@ -184,9 +184,13 @@ pub fn extract_stage_stale_citations<'a>(
                 }
             }
         }
-        if let Some(users) = req
-            .pointer("/body/referencedUserDeviceHeads")
-            .and_then(Value::as_array)
+        for users in [
+            req.get("userRecipientKeys").and_then(Value::as_array),
+            req.pointer("/body/referencedUserDeviceHeads")
+                .and_then(Value::as_array),
+        ]
+        .into_iter()
+        .flatten()
         {
             for head in users {
                 if let Some(uid) = head.get("userId").and_then(Value::as_str)

@@ -19,12 +19,12 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SessionContext;
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_STALE, ContainerMutationContext, ContainerRotationPlan,
-    ContainerRotationPlanInput, MAX_ROTATION_CONTAINER_REKEYS, build_container_rekey_plan,
-    rebase_container_writer_projection,
+    ContainerRotationPlanInput, ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS,
+    build_container_rekey_plan, rebase_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
 use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, make_ctx, make_root_plan, signer_keys_for, status_resp,
@@ -84,7 +84,17 @@ fn build_personal_resign_plan_state(
     ctx: &ContainerMutationContext<'_>,
 ) -> PersonalResignFixture {
     let root_create = make_root_plan(actor_rng, TEST_ORG_ID, "ctr-root", alice);
-    let parent_v1 = folder_in(rng, &root_create.writer_projection, "ctr-parent", alice);
+    let parent_raw = folder_in(rng, &root_create.writer_projection, "ctr-parent", alice);
+    let (parent_v1, _) = share_container_to(
+        rng,
+        &parent_raw,
+        alice,
+        &ContainerShareRecipient::User {
+            target: &alice.target,
+            access_level: "write",
+        },
+        "2026-12-28T19:59:00.000Z",
+    );
     let child_v1 = folder_in(rng, &parent_v1, "ctr-child", alice);
 
     let mut temp_keks = StringMap::new();
@@ -337,7 +347,7 @@ fn personal_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
         trace.uploaded_batches.last().unwrap(),
         &vec!["ctr-parent".to_owned(), "ctr-child".to_owned()]
     );
-    assert_eq!(plan_state.heads[1].epoch, 3);
+    assert_eq!(plan_state.heads[1].epoch, 4);
     assert_eq!(
         plan_state.requests[1]
             .pointer("/event/previousManifestHash")
@@ -383,4 +393,84 @@ fn personal_policy_stage_driver_returns_citations_when_stale_head_unchanged() {
         body["staleContainerIds"],
         json!(["ctr-parent", "ctr-child"])
     );
+    assert_eq!(body["userIds"], json!([TEST_USER_ID]));
+    assert_eq!(body["principalHeads"], json!([]));
+}
+
+#[test]
+fn personal_org_rotation_retries_404_stage_not_found_and_backs_off_on_limit_reached() {
+    use crate::admin::personal_org_rotation::rotate_personal_org_after_device_removal;
+    use crate::admin::policy_types::PrincipalGrantEntry;
+    use crate::admin_personal_org_rotation_fixtures::{
+        NOW_ISO, NOW_MS, ORG_ID, StatefulPersonalOrgHttp, container_owner,
+    };
+    use crate::admin_personal_org_rotation_tests::{
+        admin_client, build_user_keys_map, setup_with_admin_grants,
+    };
+    use crate::sync::mutations::{
+        CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
+    };
+
+    let build_staged = |seed: u8, child_seed: u64| {
+        let mut rng = TestRng(seed);
+        let root_id = "55555555-5555-4555-8555-555555555555";
+        let grant = PrincipalGrantEntry {
+            container_id: root_id.to_owned(),
+            access_level: "admin".to_owned(),
+        };
+        let (root, d1, mut db, d3, db3, mut http) = setup_with_admin_grants(&mut rng, &[grant]);
+        let mut mat = build_user_keys_map(&mut db);
+        let alice = container_owner(&mut rng, &mut mat);
+        let root_proj = make_root_plan(&mut rng, ORG_ID, root_id, &alice).writer_projection;
+        http.container = root_proj.clone();
+        let mut child_rng = SplitMixRng(child_seed);
+        for i in 0..=MAX_ROTATION_CONTAINER_REKEYS {
+            let cid = format!("66666666-6666-4666-8666-{i:012}");
+            let child = folder_in(&mut child_rng, &root_proj, &cid, &alice);
+            let _ = http.extra_containers.insert(cid.clone(), child);
+            http.require_carried_ids.push(cid);
+        }
+        (rng, root, d1, db, d3, db3, mat, http)
+    };
+    let clock = FixedClock(NOW_MS);
+    let run_rot = |db: &mut tearleads_sqlite::NativeSqliteConnection,
+                   http: &mut StatefulPersonalOrgHttp,
+                   rng: &mut TestRng,
+                   actor: &PersonalOrgRotationActor<'_>| {
+        let mut held = HeldProjectionCitations::default();
+        let mut client = admin_client(http, &clock);
+        rotate_personal_org_after_device_removal(
+            db,
+            &mut client,
+            &PureRustBulkCrypto,
+            rng,
+            &mut held,
+            actor,
+            ORG_ID,
+            None,
+            NOW_MS,
+            NOW_ISO,
+        )
+    };
+
+    // 404 carried_rekey_stage_not_found during real staged chunk upload retries cleanly.
+    let (mut rng1, root1, _d1, mut db1, _d3, _db3, mat1, mut http1) = build_staged(71, 0x57A6_0404);
+    http1.stage_chunk_refusals = vec![(404, CODE_CARRIED_REKEY_STAGE_NOT_FOUND.to_owned())];
+    let actor1 = mat1.actor(&root1);
+    let outcome = run_rot(&mut db1, &mut http1, &mut rng1, &actor1).unwrap();
+    assert!(outcome.rotated_admins && outcome.rotated_members);
+    assert_eq!(http1.commit_count, 2);
+    assert_eq!(http1.stage_creates, 2);
+    assert!(http1.stage_chunk_puts >= 6);
+
+    // 409 carried_rekey_stage_limit_reached on POST /carried-rekey-stages backs off with zero spin.
+    let (mut rng2, root2, _d1b, mut db2, _d3b, _db3b, mat2, mut http2) =
+        build_staged(72, 0x57A6_0409);
+    http2.stage_create_refusals = vec![(409, CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED.to_owned())];
+    let actor2 = mat2.actor(&root2);
+    let err = run_rot(&mut db2, &mut http2, &mut rng2, &actor2).unwrap_err();
+    assert!(err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED));
+    assert_eq!(http2.stage_creates, 1);
+    assert_eq!(http2.stage_chunk_puts, 0);
+    assert_eq!(http2.commit_count, 0);
 }
