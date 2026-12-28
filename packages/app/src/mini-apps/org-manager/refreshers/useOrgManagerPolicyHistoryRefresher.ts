@@ -1,9 +1,21 @@
 import type { OrganizationPolicyHistory } from "@tearleads/client-sdk";
-import { type Dispatch, type SetStateAction, useCallback } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+} from "react";
 import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
 import type { useOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGuard";
-import { mergeOrganizationPolicyHistoryPage } from "../policy-history/organizationPolicyHistoryPages";
+import { isSettledOrganizationPolicyHistoryPage } from "../policy-history/organizationPolicyHistoryPages";
+import {
+  type PolicyHistoryHydrationEvent,
+  type PolicyHistoryHydrationStatus,
+  transitionPolicyHistoryHydration,
+} from "../policy-history/policyHistoryHydrationState";
 import {
   beginManagedLoading,
   clearErrorIfRequested,
@@ -11,11 +23,11 @@ import {
   type RefreshBehaviorOptions,
   setUnknownError,
 } from "../refresh";
-
-type PolicyHistoryActions = Pick<
-  ReturnType<typeof useOrgManagerActions>,
-  "loadLocalPolicyHistory" | "loadPolicyHistory"
->;
+import {
+  applyMergedPolicyHistory,
+  type PolicyHistoryActions,
+  runLocalFirstPolicyHistoryLoad,
+} from "./policyHistoryRefreshLoad";
 
 interface OrgManagerPolicyHistoryRefresherInput {
   readonly appData: ReturnType<typeof useTearleadsRuntime>;
@@ -23,151 +35,12 @@ interface OrgManagerPolicyHistoryRefresherInput {
   readonly canLoadAuthenticatedOrgData: boolean;
   readonly markOrganizationPolicyHistorySettled: () => void;
   readonly orgManagerActions: ReturnType<typeof useOrgManagerActions>;
+  readonly scopeKey?: string | undefined;
   readonly setError: Dispatch<SetStateAction<string | null>>;
   readonly setLoading: Dispatch<SetStateAction<boolean>>;
   readonly setOrganizationPolicyHistory: Dispatch<
     SetStateAction<OrganizationPolicyHistory | null>
   >;
-}
-
-interface PolicyHistoryLoadContext {
-  readonly actions: PolicyHistoryActions;
-  readonly isCurrentRequest: () => boolean;
-  readonly markSettled: () => void;
-  readonly online: boolean;
-  readonly setHistory: Dispatch<
-    SetStateAction<OrganizationPolicyHistory | null>
-  >;
-  readonly supersedeLocalPaints: () => void;
-}
-
-const FAIL_CLOSED_POLICY_ERROR_CODES = new Set([
-  "account_deleted",
-  "account_suspended",
-  "device_removed",
-  "false_group_policy",
-]);
-
-function readObjectField(error: unknown, key: string): unknown {
-  return typeof error === "object" && error !== null && key in error
-    ? (error as Record<string, unknown>)[key]
-    : undefined;
-}
-
-/**
- * Cryptographic, keying, protocol, and account-removal refusals fail closed
- * and must clear the displayed policy history rather than keeping stale rows.
- * Operational/transient failures (timeouts, cancelled workflows, failed session
- * setup, HTTP 5xx) retain the already-verified local snapshot while surfacing
- * the error banner.
- */
-function isPolicyHistoryRefusal(error: unknown): boolean {
-  const errorCode = readObjectField(error, "errorCode");
-  if (
-    typeof errorCode === "string" &&
-    FAIL_CLOSED_POLICY_ERROR_CODES.has(errorCode)
-  ) {
-    return true;
-  }
-  const name = readObjectField(error, "name");
-  const status = readObjectField(error, "status");
-  return (
-    name === "EngineRemoteWorkflowError" &&
-    errorCode === null &&
-    status === null
-  );
-}
-
-function applyMergedPolicyHistory(
-  setHistory: Dispatch<SetStateAction<OrganizationPolicyHistory | null>>,
-  page: OrganizationPolicyHistory,
-  source: "local" | "remote",
-): void {
-  setHistory((previous) =>
-    mergeOrganizationPolicyHistoryPage(previous, page, source),
-  );
-}
-
-/**
- * A null remote reconcile is either a transient decline (offline or session
- * not ready) or an authoritative denial that purged SQLite. Re-reading SQLite
- * distinguishes them: retained rows stay painted; absence clears the view.
- */
-async function resolveRetainedPolicyHistory(
-  ctx: PolicyHistoryLoadContext,
-): Promise<void> {
-  const retained = await ctx.actions.loadLocalPolicyHistory();
-  if (!ctx.isCurrentRequest()) {
-    return;
-  }
-  if (retained === null) {
-    ctx.setHistory(null);
-    return;
-  }
-  applyMergedPolicyHistory(ctx.setHistory, retained, "local");
-}
-
-async function reconcileRemotePolicyHistory(
-  ctx: PolicyHistoryLoadContext,
-  localLoaded: boolean,
-): Promise<void> {
-  try {
-    const remotePage = await ctx.actions.loadPolicyHistory();
-    if (!ctx.isCurrentRequest()) {
-      return;
-    }
-    if (remotePage !== null) {
-      // Drop any earlier in-flight local paint triggered mid-read so a stale
-      // `isComplete: false` snapshot cannot overwrite the settled remote page.
-      ctx.supersedeLocalPaints();
-      applyMergedPolicyHistory(ctx.setHistory, remotePage, "remote");
-      return;
-    }
-    await resolveRetainedPolicyHistory(ctx);
-  } catch (remoteError) {
-    if (!ctx.isCurrentRequest()) {
-      return;
-    }
-    if (!localLoaded || isPolicyHistoryRefusal(remoteError)) {
-      ctx.setHistory(null);
-    } else {
-      await resolveRetainedPolicyHistory(ctx).catch(() => {
-        if (ctx.isCurrentRequest()) {
-          ctx.setHistory(null);
-        }
-      });
-    }
-    throw remoteError;
-  }
-}
-
-async function runLocalFirstPolicyHistoryLoad(
-  ctx: PolicyHistoryLoadContext,
-): Promise<void> {
-  let localPage: OrganizationPolicyHistory | null;
-  try {
-    localPage = await ctx.actions.loadLocalPolicyHistory();
-  } catch (localError) {
-    if (ctx.isCurrentRequest()) {
-      ctx.setHistory(null);
-    }
-    throw localError;
-  }
-  if (!ctx.isCurrentRequest()) {
-    return;
-  }
-  const localLoaded = localPage !== null;
-  if (localPage !== null) {
-    applyMergedPolicyHistory(ctx.setHistory, localPage, "local");
-    ctx.markSettled();
-  }
-  if (!ctx.online) {
-    if (localPage === null) {
-      ctx.setHistory(null);
-    }
-    return;
-  }
-  await reconcileRemotePolicyHistory(ctx, localLoaded);
 }
 
 /**
@@ -180,7 +53,9 @@ function useLocalPolicyHistoryPainter(input: {
   readonly actions: PolicyHistoryActions;
   readonly beginRequest: ReturnType<typeof useOrgManagerRequestGuard>;
   readonly canLoadAuthenticatedOrgData: boolean;
+  readonly dispatchHydration: Dispatch<PolicyHistoryHydrationEvent>;
   readonly markSettled: () => void;
+  readonly onlineRef: { readonly current: boolean };
   readonly organizationId: string | null;
   readonly setHistory: Dispatch<
     SetStateAction<OrganizationPolicyHistory | null>
@@ -190,7 +65,9 @@ function useLocalPolicyHistoryPainter(input: {
     actions,
     beginRequest,
     canLoadAuthenticatedOrgData,
+    dispatchHydration,
     markSettled,
+    onlineRef,
     organizationId,
     setHistory,
   } = input;
@@ -214,6 +91,11 @@ function useLocalPolicyHistoryPainter(input: {
         return;
       }
       applyMergedPolicyHistory(setHistory, localPage, "local");
+      dispatchHydration({
+        complete: isSettledOrganizationPolicyHistoryPage(localPage),
+        online: onlineRef.current,
+        type: "page_updated",
+      });
       markSettled();
     } catch {
       // Progressive local repaints are best-effort; foreground catch-up
@@ -223,103 +105,266 @@ function useLocalPolicyHistoryPainter(input: {
     actions,
     beginRequest,
     canLoadAuthenticatedOrgData,
+    dispatchHydration,
     markSettled,
+    onlineRef,
     organizationId,
     setHistory,
   ]);
 }
 
+function usePolicyHistoryHydrationState(
+  scopeKey: string,
+  online: boolean,
+  setError: Dispatch<SetStateAction<string | null>>,
+) {
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+  const ownErrorRef = useRef<string | null>(null);
+  const [hydrationStatus, dispatchHydration] = useReducer(
+    transitionPolicyHistoryHydration,
+    "unavailable",
+  );
+
+  const previousScopeRef = useRef(scopeKey);
+  useEffect(() => {
+    if (previousScopeRef.current === scopeKey) {
+      return;
+    }
+    previousScopeRef.current = scopeKey;
+    ownErrorRef.current = null;
+    dispatchHydration({ online: onlineRef.current, type: "reset" });
+  }, [scopeKey]);
+
+  useEffect(() => {
+    dispatchHydration({ online, type: "connectivity_changed" });
+  }, [online]);
+
+  const clearOwnError = useCallback(() => {
+    const previousError = ownErrorRef.current;
+    ownErrorRef.current = null;
+    if (previousError !== null) {
+      setError((current) => (current === previousError ? null : current));
+    }
+  }, [setError]);
+
+  const recordOwnError = useCallback(
+    (nextError: unknown) => {
+      setUnknownError((message) => {
+        ownErrorRef.current = message;
+        setError(message);
+      }, nextError);
+    },
+    [setError],
+  );
+
+  const resetOwnError = useCallback(() => {
+    ownErrorRef.current = null;
+  }, []);
+
+  return {
+    clearOwnError,
+    dispatchHydration,
+    hydrationStatus,
+    onlineRef,
+    recordOwnError,
+    resetOwnError,
+  };
+}
+
+interface PolicyHistoryRefreshCallbackInput {
+  readonly actions: PolicyHistoryActions;
+  readonly beginRequest: ReturnType<typeof useOrgManagerRequestGuard>;
+  readonly canLoadAuthenticatedOrgData: boolean;
+  readonly clearOwnError: () => void;
+  readonly dispatchHydration: Dispatch<PolicyHistoryHydrationEvent>;
+  readonly markSettled: () => void;
+  readonly online: boolean;
+  readonly onlineRef: { readonly current: boolean };
+  readonly recordOwnError: (error: unknown) => void;
+  readonly resetOwnError: () => void;
+  readonly setError: Dispatch<SetStateAction<string | null>>;
+  readonly setHistory: Dispatch<
+    SetStateAction<OrganizationPolicyHistory | null>
+  >;
+  readonly setLoading: Dispatch<SetStateAction<boolean>>;
+}
+
+async function runPolicyHistoryRefresh(
+  input: PolicyHistoryRefreshCallbackInput,
+  options: RefreshBehaviorOptions,
+): Promise<void> {
+  const isCurrentRequest = input.beginRequest("organizationPolicyHistory");
+  if (!isCurrentRequest()) {
+    return;
+  }
+  if (!input.canLoadAuthenticatedOrgData) {
+    beginManagedLoading(
+      input.beginRequest,
+      input.setLoading,
+      "organizationPolicyHistory",
+      false,
+    )();
+    input.beginRequest("organizationPolicyHistoryLocal");
+    input.setHistory(null);
+    input.dispatchHydration({
+      online: input.onlineRef.current,
+      type: "reset",
+    });
+    return;
+  }
+
+  const { shouldClearError, shouldManageLoading } = getRefreshBehavior(options);
+  const releaseLoading = beginManagedLoading(
+    input.beginRequest,
+    input.setLoading,
+    "organizationPolicyHistory",
+    shouldManageLoading,
+  );
+  if (shouldClearError) {
+    input.resetOwnError();
+  }
+  clearErrorIfRequested(shouldClearError, input.setError);
+  input.dispatchHydration({ online: input.online, type: "refresh_started" });
+
+  let finalComplete = false;
+  try {
+    finalComplete = await runLocalFirstPolicyHistoryLoad({
+      actions: input.actions,
+      clearOwnError: input.clearOwnError,
+      isCurrentRequest,
+      markSettled: input.markSettled,
+      onRetainedComplete: (complete) => {
+        finalComplete = complete;
+      },
+      online: input.online,
+      setHistory: input.setHistory,
+      supersedeLocalPaints: () => {
+        input.beginRequest("organizationPolicyHistoryLocal");
+      },
+    });
+  } catch (nextError) {
+    if (isCurrentRequest()) {
+      input.recordOwnError(nextError);
+    }
+  } finally {
+    if (isCurrentRequest()) {
+      input.dispatchHydration({
+        complete: finalComplete,
+        online: input.onlineRef.current,
+        type: "refresh_settled",
+      });
+      releaseLoading();
+      input.markSettled();
+    }
+  }
+}
+
+function usePolicyHistoryRefreshCallback(
+  input: PolicyHistoryRefreshCallbackInput,
+) {
+  const {
+    actions,
+    beginRequest,
+    canLoadAuthenticatedOrgData,
+    clearOwnError,
+    dispatchHydration,
+    markSettled,
+    online,
+    onlineRef,
+    recordOwnError,
+    resetOwnError,
+    setError,
+    setHistory,
+    setLoading,
+  } = input;
+
+  return useCallback(
+    (options: RefreshBehaviorOptions = {}) =>
+      runPolicyHistoryRefresh(
+        {
+          actions,
+          beginRequest,
+          canLoadAuthenticatedOrgData,
+          clearOwnError,
+          dispatchHydration,
+          markSettled,
+          online,
+          onlineRef,
+          recordOwnError,
+          resetOwnError,
+          setError,
+          setHistory,
+          setLoading,
+        },
+        options,
+      ),
+    [
+      actions,
+      beginRequest,
+      canLoadAuthenticatedOrgData,
+      clearOwnError,
+      dispatchHydration,
+      markSettled,
+      online,
+      onlineRef,
+      recordOwnError,
+      resetOwnError,
+      setError,
+      setHistory,
+      setLoading,
+    ],
+  );
+}
+
 /**
- * Local-first organization policy history refresher and non-cancelling local
- * snapshot painter.
+ * Local-first organization policy history refresher, closed hydration state,
+ * and non-cancelling local snapshot painter.
  */
 export function useOrgManagerPolicyHistoryRefresher(
   input: OrgManagerPolicyHistoryRefresherInput,
-) {
-  const {
-    appData,
-    beginRequest,
-    canLoadAuthenticatedOrgData,
-    markOrganizationPolicyHistorySettled,
-    orgManagerActions,
-    setError,
-    setLoading,
-    setOrganizationPolicyHistory,
-  } = input;
-  const organizationId = appData.auth.organizationId;
-  const online = appData.state?.online ?? true;
-
+): {
+  readonly hydrationStatus: PolicyHistoryHydrationStatus;
+  readonly paintLocalOrganizationPolicyHistory: () => Promise<void>;
+  readonly refreshOrganizationPolicyHistory: (
+    options?: RefreshBehaviorOptions,
+  ) => Promise<void>;
+} {
+  const organizationId = input.appData.auth.organizationId;
+  const online = input.appData.state?.online ?? true;
+  const hydration = usePolicyHistoryHydrationState(
+    input.scopeKey ?? organizationId ?? "",
+    online,
+    input.setError,
+  );
   const paintLocalOrganizationPolicyHistory = useLocalPolicyHistoryPainter({
-    actions: orgManagerActions,
-    beginRequest,
-    canLoadAuthenticatedOrgData,
-    markSettled: markOrganizationPolicyHistorySettled,
+    actions: input.orgManagerActions,
+    beginRequest: input.beginRequest,
+    canLoadAuthenticatedOrgData: input.canLoadAuthenticatedOrgData,
+    dispatchHydration: hydration.dispatchHydration,
+    markSettled: input.markOrganizationPolicyHistorySettled,
+    onlineRef: hydration.onlineRef,
     organizationId,
-    setHistory: setOrganizationPolicyHistory,
+    setHistory: input.setOrganizationPolicyHistory,
+  });
+  const refreshOrganizationPolicyHistory = usePolicyHistoryRefreshCallback({
+    actions: input.orgManagerActions,
+    beginRequest: input.beginRequest,
+    canLoadAuthenticatedOrgData: input.canLoadAuthenticatedOrgData,
+    clearOwnError: hydration.clearOwnError,
+    dispatchHydration: hydration.dispatchHydration,
+    markSettled: input.markOrganizationPolicyHistorySettled,
+    online,
+    onlineRef: hydration.onlineRef,
+    recordOwnError: hydration.recordOwnError,
+    resetOwnError: hydration.resetOwnError,
+    setError: input.setError,
+    setHistory: input.setOrganizationPolicyHistory,
+    setLoading: input.setLoading,
   });
 
-  const refreshOrganizationPolicyHistory = useCallback(
-    async (options: RefreshBehaviorOptions = {}): Promise<void> => {
-      const isCurrentRequest = beginRequest("organizationPolicyHistory");
-      if (!isCurrentRequest()) {
-        return;
-      }
-      if (!canLoadAuthenticatedOrgData) {
-        beginManagedLoading(
-          beginRequest,
-          setLoading,
-          "organizationPolicyHistory",
-          false,
-        )();
-        setOrganizationPolicyHistory(null);
-        return;
-      }
-
-      const { shouldClearError, shouldManageLoading } =
-        getRefreshBehavior(options);
-      const releaseLoading = beginManagedLoading(
-        beginRequest,
-        setLoading,
-        "organizationPolicyHistory",
-        shouldManageLoading,
-      );
-      clearErrorIfRequested(shouldClearError, setError);
-
-      try {
-        await runLocalFirstPolicyHistoryLoad({
-          actions: orgManagerActions,
-          isCurrentRequest,
-          markSettled: markOrganizationPolicyHistorySettled,
-          online,
-          setHistory: setOrganizationPolicyHistory,
-          supersedeLocalPaints: () => {
-            beginRequest("organizationPolicyHistoryLocal");
-          },
-        });
-      } catch (nextError) {
-        if (isCurrentRequest()) {
-          setUnknownError(setError, nextError);
-        }
-      } finally {
-        if (isCurrentRequest()) {
-          releaseLoading();
-          markOrganizationPolicyHistorySettled();
-        }
-      }
-    },
-    [
-      beginRequest,
-      canLoadAuthenticatedOrgData,
-      markOrganizationPolicyHistorySettled,
-      online,
-      orgManagerActions,
-      setError,
-      setLoading,
-      setOrganizationPolicyHistory,
-    ],
-  );
-
   return {
+    hydrationStatus: hydration.hydrationStatus,
     paintLocalOrganizationPolicyHistory,
     refreshOrganizationPolicyHistory,
   };

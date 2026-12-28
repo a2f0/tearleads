@@ -19,6 +19,7 @@ import {
   getPolicyHistoryRows,
   type PolicyHistoryNames,
 } from "./policyHistoryEntries";
+import type { PolicyHistoryHydrationStatus } from "./policyHistoryHydrationState";
 
 type PolicyHistoryPages =
   OrganizationGroupPolicyHistory | OrganizationPolicyHistory;
@@ -29,20 +30,18 @@ type PolicyHistoryPages =
  * and closes for good when a refresh drops the page it was on.
  */
 function PolicyHistoryVersions({
-  canHydrate,
   history,
+  hydrationStatus,
   names,
 }: {
-  canHydrate: boolean;
   history: PolicyHistoryPages;
+  hydrationStatus: PolicyHistoryHydrationStatus;
   names: PolicyHistoryNames;
 }) {
   const [openStateHash, setOpenStateHash] = useState<string | null>(null);
-  const isComplete =
-    "isComplete" in history ? (history.isComplete ?? true) : true;
   const rows = useMemo(
-    () => getPolicyHistoryRows(history.entries, isComplete, canHydrate),
-    [canHydrate, history.entries, isComplete],
+    () => getPolicyHistoryRows(history.entries, hydrationStatus),
+    [history.entries, hydrationStatus],
   );
   const openRow =
     openStateHash === null
@@ -71,19 +70,19 @@ function PolicyHistoryVersions({
 }
 
 export function PolicyHistorySection({
-  canHydrate = true,
   directory,
   groups,
   history,
+  hydrationStatus = "ready",
   loadMore,
   memberGroupId = null,
   pending = false,
   profileDisplayNamesByUserId = EMPTY_PROFILE_DISPLAY_NAMES,
 }: {
-  canHydrate?: boolean | undefined;
   directory: OrganizationDirectory | null;
   groups?: readonly OrganizationGroupSummary[] | undefined;
   history: PolicyHistoryPages | null;
+  hydrationStatus?: PolicyHistoryHydrationStatus | undefined;
   loadMore?: (() => Promise<void>) | undefined;
   // Only an organization's history names groups.
   memberGroupId?: string | null | undefined;
@@ -117,8 +116,8 @@ export function PolicyHistorySection({
         </MiniAppStatus>
       ) : (
         <PolicyHistoryVersions
-          canHydrate={canHydrate}
           history={history}
+          hydrationStatus={hydrationStatus}
           names={{
             directory,
             groups,

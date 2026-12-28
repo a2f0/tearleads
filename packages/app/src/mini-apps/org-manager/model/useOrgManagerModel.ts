@@ -231,6 +231,7 @@ export function useOrgManagerModel() {
   }, [rosterActions.clearRosterProfileEditRequest, selectUser]);
   const {
     invalidateSelectedGroupDetails,
+    organizationPolicyHistoryHydration,
     paintLocalOrganizationPolicyHistory,
     refreshDataUsage,
     refreshDirectoryAndGroups,
@@ -247,6 +248,7 @@ export function useOrgManagerModel() {
     dataUsageRef,
     orgManagerActions,
     resetSelectedRosterUser,
+    scopeKey: orgManagerScopeKey,
     selectGroup,
     selectedGroupIdRef,
     selectedGroupStateHashRef,
@@ -446,6 +448,7 @@ export function useOrgManagerModel() {
     dataUsagePending,
     grantsPending,
     groupDetailsPending,
+    organizationPolicyHistoryHydration,
     organizationPolicyHistoryPending,
     loading,
     loadingUserDetail,
@@ -453,7 +456,6 @@ export function useOrgManagerModel() {
     members: activeMembers,
     memberUserIds,
     mutating,
-    online: appData.state.online,
     openGrantRoute,
     openGroupRoute,
     openCreateGroupDialog,

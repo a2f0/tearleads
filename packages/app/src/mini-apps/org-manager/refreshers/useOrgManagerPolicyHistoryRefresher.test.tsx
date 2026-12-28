@@ -57,6 +57,7 @@ function renderPolicyHistoryRefresher(input: {
         } as unknown as Parameters<
           typeof useOrgManagerPolicyHistoryRefresher
         >[0]["orgManagerActions"],
+        scopeKey,
         setError: (next) => {
           lastError = typeof next === "function" ? next(lastError) : next;
         },
@@ -76,6 +77,9 @@ function renderPolicyHistoryRefresher(input: {
   return {
     getError: () => lastError,
     getSettledCount: () => settledCount,
+    setErrorMessage: (next: string | null) => {
+      lastError = next;
+    },
     view,
   };
 }
@@ -300,4 +304,145 @@ test("supersedes an earlier in-flight local paint when the remote fallback settl
   });
 
   expect(view.result.current.history).toEqual(remoteFallback);
+  expect(view.result.current.hydrationStatus).toBe("unavailable");
+});
+
+test("supersedes an earlier in-flight local paint when a refusal or HTTP 403 clears history", async () => {
+  const localPage: OrganizationPolicyHistory = {
+    ...organizationHistory(organizationEntry(2)),
+    isComplete: true,
+  };
+  let localCall = 0;
+  let remoteRejection: Error = Object.assign(new Error("False group policy"), {
+    errorCode: "false_group_policy",
+    name: "EngineRemoteWorkflowError",
+    status: null,
+  });
+  const midReadLocal = createDeferred<OrganizationPolicyHistory | null>();
+  const remoteDeferred = createDeferred<OrganizationPolicyHistory | null>();
+  const { getError, view } = renderPolicyHistoryRefresher({
+    loadLocalPolicyHistory: () => {
+      localCall += 1;
+      return localCall === 1
+        ? Promise.resolve(localPage)
+        : midReadLocal.promise;
+    },
+    loadPolicyHistory: () =>
+      localCall <= 2 ? remoteDeferred.promise : Promise.reject(remoteRejection),
+    online: true,
+  });
+
+  let refreshPromise!: Promise<void>;
+  let paintPromise!: Promise<void>;
+  await act(async () => {
+    refreshPromise = view.result.current.refreshOrganizationPolicyHistory();
+    await Promise.resolve();
+    paintPromise = view.result.current.paintLocalOrganizationPolicyHistory();
+    await Promise.resolve();
+  });
+
+  // Refusal clears history and supersedes the mid-read local paint so it
+  // cannot put cleared rows back.
+  await act(async () => {
+    remoteDeferred.reject(remoteRejection);
+    await refreshPromise;
+    midReadLocal.resolve(localPage);
+    await paintPromise;
+  });
+  expect(view.result.current.history).toBeNull();
+  expect(getError()).toBe("False group policy");
+
+  // Plain HTTP 403 (lost access on org or Admins/Members) also fails closed.
+  remoteRejection = Object.assign(new Error("Forbidden"), {
+    errorCode: null,
+    name: "EngineRemoteWorkflowError",
+    status: 403,
+  });
+  localCall = 0;
+  const { getError: getForbiddenError, view: forbiddenView } =
+    renderPolicyHistoryRefresher({
+      loadLocalPolicyHistory: async () => localPage,
+      loadPolicyHistory: async () => {
+        throw remoteRejection;
+      },
+      online: true,
+    });
+  await act(async () => {
+    await forbiddenView.result.current.refreshOrganizationPolicyHistory();
+  });
+  expect(forbiddenView.result.current.history).toBeNull();
+  expect(getForbiddenError()).toBe("Forbidden");
+});
+
+test("settles hydrationStatus to unavailable when a partial local page hits remote rejection or null, then recovers and clears own error", async () => {
+  const partialLocal: OrganizationPolicyHistory = {
+    ...organizationHistory(
+      organizationEntry(2, {
+        groupChanges: [
+          groupChange({
+            changes: null,
+            grantChanges: null,
+            groupDetailsStatus: "pending",
+          }),
+        ],
+      }),
+    ),
+    isComplete: false,
+  };
+  const completePage: OrganizationPolicyHistory = {
+    ...organizationHistory(organizationEntry(2)),
+    isComplete: true,
+  };
+  let remoteMode: "reject" | "null" | "complete" = "reject";
+  const { getError, setErrorMessage, view } = renderPolicyHistoryRefresher({
+    loadLocalPolicyHistory: async () => partialLocal,
+    loadPolicyHistory: async () => {
+      if (remoteMode === "reject") {
+        throw new Error("Workflow timed out");
+      }
+      return remoteMode === "null" ? null : completePage;
+    },
+    online: true,
+  });
+
+  // Partial local page + transient rejection -> retains page, settles to
+  // "unavailable" (never stuck in "loading") alongside the error banner.
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory();
+  });
+  expect(view.result.current.history).toEqual(partialLocal);
+  expect(view.result.current.hydrationStatus).toBe("unavailable");
+  expect(getError()).toBe("Workflow timed out");
+
+  // Partial local page + null remote decline -> also settles to "unavailable".
+  remoteMode = "null";
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory({
+      clearError: false,
+    });
+  });
+  expect(view.result.current.history).toEqual(partialLocal);
+  expect(view.result.current.hydrationStatus).toBe("unavailable");
+  expect(getError()).toBe("Workflow timed out");
+
+  // Reconnect / cursor recovery (`clearError: false`) clears this resource's
+  // own prior timeout error and settles hydration to "ready".
+  remoteMode = "complete";
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory({
+      clearError: false,
+    });
+  });
+  expect(view.result.current.history).toEqual(completePage);
+  expect(view.result.current.hydrationStatus).toBe("ready");
+  expect(getError()).toBeNull();
+
+  // Unrelated errors survive a `clearError: false` recovery.
+  setErrorMessage("Failed to create group");
+  await act(async () => {
+    await view.result.current.refreshOrganizationPolicyHistory({
+      clearError: false,
+    });
+  });
+  expect(getError()).toBe("Failed to create group");
 });

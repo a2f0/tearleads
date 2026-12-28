@@ -16,6 +16,7 @@ import { MiniAppRowText } from "../../../components/mini-app/rows/MiniAppRow";
 import { compactFingerprint, EMPTY_PROFILE_DISPLAY_NAMES } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { PolicyHistorySection } from "../policy-history/PolicyHistory";
+import type { PolicyHistoryHydrationStatus } from "../policy-history/policyHistoryHydrationState";
 import { OrganizationProfileEditor } from "./OrganizationProfileEditor";
 
 type OrganizationDetailTabId = "profile" | "policy-history";
@@ -31,10 +32,10 @@ export function OrganizationView({
   directory,
   groups,
   memberGroupId,
-  online = true,
   organizationId,
   pending,
   policyHistory,
+  policyHistoryHydration = "ready",
   policyHistoryPending,
   loadMoreHistory,
   profileDisplayNamesByUserId = EMPTY_PROFILE_DISPLAY_NAMES,
@@ -42,12 +43,12 @@ export function OrganizationView({
   directory: OrganizationDirectory | null;
   groups: readonly OrganizationGroupSummary[];
   memberGroupId: string | null;
-  online?: boolean | undefined;
   organizationId: string;
   // The directory (which the profile editor derives `canEdit` from) has not
   // settled yet.
   pending: boolean;
   policyHistory: OrganizationPolicyHistory | null;
+  policyHistoryHydration?: PolicyHistoryHydrationStatus | undefined;
   // Policy history runs its own refresh, so it settles separately.
   policyHistoryPending: boolean;
   loadMoreHistory?: (() => Promise<void>) | undefined;
@@ -106,10 +107,10 @@ export function OrganizationView({
         </div>
         {activeTab === "policy-history" ? (
           <PolicyHistorySection
-            canHydrate={online}
             directory={directory}
             groups={groups}
             history={policyHistory}
+            hydrationStatus={policyHistoryHydration}
             loadMore={loadMoreHistory}
             memberGroupId={memberGroupId}
             pending={policyHistoryPending}

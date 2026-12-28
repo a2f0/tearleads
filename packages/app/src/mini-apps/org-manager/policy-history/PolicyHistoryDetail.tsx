@@ -14,6 +14,7 @@ import { compactFingerprint } from "../display";
 import { getOrgManagerPolicyRoleLabel, ORG_MANAGER_LABELS } from "../labels";
 import {
   describeUnnamedChange,
+  getMissingPolicyDirectoriesLabel,
   getPolicyGrantTransition,
   getPolicyGroupChanges,
   getPolicyGroupName,
@@ -24,6 +25,7 @@ import {
   type PolicyHistoryRow,
   type PolicyMemberChange,
 } from "./policyHistoryEntries";
+import type { PolicyHistoryHydrationStatus } from "./policyHistoryHydrationState";
 import {
   getPolicyGroupChangeLabel,
   getPolicyTransitionLabel,
@@ -67,29 +69,29 @@ function MemberChangeRow({
 
 function getMissingGroupDetailsLabel(
   status: OrganizationPolicyGroupChange["groupDetailsStatus"],
-  canHydrate: boolean,
-  isComplete: boolean,
+  hydrationStatus: PolicyHistoryHydrationStatus,
 ): string {
   if (status !== "pending") {
     return POLICY_HISTORY_LABELS.groupDetailsGone;
   }
-  if (!canHydrate) {
-    return POLICY_HISTORY_LABELS.groupDetailsOffline;
+  switch (hydrationStatus) {
+    case "loading":
+      return POLICY_HISTORY_LABELS.groupDetailsLoading;
+    case "offline":
+      return POLICY_HISTORY_LABELS.groupDetailsOffline;
+    case "ready":
+    case "unavailable":
+      return POLICY_HISTORY_LABELS.groupDetailsUnavailable;
   }
-  return isComplete
-    ? POLICY_HISTORY_LABELS.groupDetailsUnavailable
-    : POLICY_HISTORY_LABELS.groupDetailsLoading;
 }
 
 function GroupChangeSection({
-  canHydrate,
   change,
-  isComplete,
+  hydrationStatus,
   names,
 }: {
-  canHydrate: boolean;
   change: OrganizationPolicyGroupChange;
-  isComplete: boolean;
+  hydrationStatus: PolicyHistoryHydrationStatus;
   names: PolicyHistoryNames;
 }) {
   const members = change.changes ?? [];
@@ -97,8 +99,7 @@ function GroupChangeSection({
   const rotated = isPolicyKeyRotated(change);
   const missingDetailsLabel = getMissingGroupDetailsLabel(
     change.groupDetailsStatus,
-    canHydrate,
-    isComplete,
+    hydrationStatus,
   );
 
   return (
@@ -163,16 +164,14 @@ function PolicyChangeSections({
     return <MiniAppStatus>{describeUnnamedChange(row)}</MiniAppStatus>;
   }
 
-  const canHydrate = row.canHydrate !== false;
-  const isComplete = row.isComplete !== false;
+  const hydrationStatus = row.hydrationStatus ?? "ready";
 
   return (
     <>
       {groups.map((change) => (
         <GroupChangeSection
-          canHydrate={canHydrate}
           change={change}
-          isComplete={isComplete}
+          hydrationStatus={hydrationStatus}
           key={change.groupId}
           names={names}
         />
@@ -192,9 +191,7 @@ function PolicyChangeSections({
       ) : null}
       {groupChanges?.changes === null ? (
         <MiniAppStatus>
-          {row.isComplete === false && canHydrate
-            ? POLICY_HISTORY_LABELS.groupDetailsLoadingBody
-            : POLICY_HISTORY_LABELS.groupDetailsUnavailable}
+          {getMissingPolicyDirectoriesLabel(hydrationStatus)}
         </MiniAppStatus>
       ) : null}
     </>

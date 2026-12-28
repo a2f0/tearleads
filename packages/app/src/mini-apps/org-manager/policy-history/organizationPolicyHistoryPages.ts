@@ -42,7 +42,7 @@ export function appendOrganizationPolicyHistoryPage(
   return { ...page, entries: [...previous.entries, ...page.entries] };
 }
 
-function isSettledOrganizationPolicyHistoryPage(
+export function isSettledOrganizationPolicyHistoryPage(
   page: OrganizationPolicyHistory,
 ): boolean {
   return (

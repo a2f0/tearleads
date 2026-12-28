@@ -11,6 +11,7 @@ import {
   getRosterUserLabel,
 } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
+import type { PolicyHistoryHydrationStatus } from "./policyHistoryHydrationState";
 import {
   getPolicyFolderAccessLabel,
   getPolicyGroupChangeLabel,
@@ -32,11 +33,9 @@ type PolicyGrantChange = NonNullable<
 
 /** One signed version, as both the list and its detail read it. */
 export interface PolicyHistoryRow {
-  /** False while offline so pending/incomplete rows do not claim to be loading. */
-  readonly canHydrate?: boolean | undefined;
   readonly entry: PolicyHistoryEntry;
-  /** False while an incomplete local snapshot is still hydrating group details. */
-  readonly isComplete?: boolean | undefined;
+  /** Closed hydration state for missing or pending group details. */
+  readonly hydrationStatus?: PolicyHistoryHydrationStatus | undefined;
   /** Null for the first version, or while the version before is not loaded. */
   readonly previousKeyEpoch: number | null;
 }
@@ -52,15 +51,13 @@ export interface PolicyHistoryNames {
 
 export function getPolicyHistoryRows(
   entries: ReadonlyArray<PolicyHistoryEntry>,
-  isComplete = true,
-  canHydrate = true,
+  hydrationStatus: PolicyHistoryHydrationStatus = "ready",
 ): PolicyHistoryRow[] {
   return entries.map((entry, index) => {
     const older = entries[index + 1];
     return {
-      ...(canHydrate ? {} : { canHydrate: false }),
       entry,
-      ...(isComplete ? {} : { isComplete: false }),
+      ...(hydrationStatus === "ready" ? {} : { hydrationStatus }),
       previousKeyEpoch:
         older?.version === entry.version - 1 ? older.keyEpoch : null,
     };
@@ -204,18 +201,29 @@ function describeGroupChange(
     : parts.map((part) => `${groupName}: ${part}`);
 }
 
+export function getMissingPolicyDirectoriesLabel(
+  hydrationStatus: PolicyHistoryHydrationStatus = "ready",
+): string {
+  switch (hydrationStatus) {
+    case "loading":
+      return POLICY_HISTORY_LABELS.groupDetailsLoadingBody;
+    case "offline":
+      return POLICY_HISTORY_LABELS.groupDetailsOffline;
+    case "ready":
+    case "unavailable":
+      return POLICY_HISTORY_LABELS.groupDetailsUnavailable;
+  }
+}
+
 /** What a version with no change to name says instead. */
 export function describeUnnamedChange({
-  canHydrate,
   entry,
-  isComplete,
+  hydrationStatus,
   previousKeyEpoch,
 }: PolicyHistoryRow): string {
   const groupChanges = getPolicyGroupChanges(entry);
   if (groupChanges?.changes === null) {
-    return isComplete === false && canHydrate !== false
-      ? POLICY_HISTORY_LABELS.groupDetailsLoadingBody
-      : POLICY_HISTORY_LABELS.groupDetailsUnavailable;
+    return getMissingPolicyDirectoriesLabel(hydrationStatus);
   }
   if (isPolicyKeyRotated({ keyEpoch: entry.keyEpoch, previousKeyEpoch })) {
     return POLICY_HISTORY_LABELS.keyRotated;
@@ -264,13 +272,12 @@ export function describePolicyChanges(
     (change) => change.groupDetailsStatus === "pending",
   );
   if (missingDirectories || pendingGroups) {
-    const loading = row.canHydrate !== false && row.isComplete === false;
-    const notice = loading
-      ? POLICY_HISTORY_LABELS.groupDetailsLoadingNotice
-      : POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice;
-    const detail = loading
-      ? POLICY_HISTORY_LABELS.groupDetailsLoadingBody
-      : POLICY_HISTORY_LABELS.groupDetailsUnavailable;
+    const hydrationStatus = row.hydrationStatus ?? "ready";
+    const notice =
+      hydrationStatus === "loading"
+        ? POLICY_HISTORY_LABELS.groupDetailsLoadingNotice
+        : POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice;
+    const detail = getMissingPolicyDirectoriesLabel(hydrationStatus);
     return {
       changes: phrases,
       notice,

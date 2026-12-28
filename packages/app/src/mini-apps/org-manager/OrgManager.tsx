@@ -132,9 +132,9 @@ function OrgManagerContent({
         directory={model.directory}
         groups={model.groups}
         memberGroupId={model.memberGroupId}
-        online={model.online}
         organizationId={organizationId}
         pending={model.dataPending}
+        policyHistoryHydration={model.organizationPolicyHistoryHydration}
         policyHistoryPending={model.organizationPolicyHistoryPending}
         policyHistory={model.organizationPolicyHistory}
         loadMoreHistory={model.loadMoreOrganizationHistory}

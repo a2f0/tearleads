@@ -15,6 +15,7 @@ import {
   getPolicyMembershipChanges,
   type PolicyHistoryEntry,
 } from "./policyHistoryEntries";
+import { transitionPolicyHistoryHydration } from "./policyHistoryHydrationState";
 import { POLICY_HISTORY_LABELS } from "./policyHistoryLabels";
 
 function describeEntry(
@@ -200,14 +201,14 @@ test("a version knows the epoch before it only from its direct predecessor", () 
   expect(rows.map((row) => row.previousKeyEpoch)).toEqual([2, null, null]);
 });
 
-test("incomplete snapshots distinguish loading group details from unavailable details", () => {
+test("hydration status distinguishes loading, settled unavailable, and offline details", () => {
   const loadingDirectories = describePolicyChanges(
     {
       entry: organizationEntry(3, {
         changes: [ALICE_ADDED],
         groupChanges: null,
       }),
-      isComplete: false,
+      hydrationStatus: "loading",
       previousKeyEpoch: null,
     },
     NAMES,
@@ -221,7 +222,7 @@ test("incomplete snapshots distinguish loading group details from unavailable de
   const loadingUnnamed = describePolicyChanges(
     {
       entry: organizationEntry(3, { changes: [], groupChanges: null }),
-      isComplete: false,
+      hydrationStatus: "loading",
       previousKeyEpoch: null,
     },
     NAMES,
@@ -241,33 +242,62 @@ test("incomplete snapshots distinguish loading group details from unavailable de
       }),
     ],
   });
-  expect(
-    describePolicyChanges(
-      { entry: pendingEntry, isComplete: false, previousKeyEpoch: null },
-      NAMES,
-    ),
-  ).toEqual({
-    changes: ["Group updated: Support"],
-    notice: POLICY_HISTORY_LABELS.groupDetailsLoadingNotice,
-    title: `Group updated: Support\n${POLICY_HISTORY_LABELS.groupDetailsLoadingBody}`,
-  });
+  for (const [hydrationStatus, notice, detail] of [
+    [
+      "loading",
+      POLICY_HISTORY_LABELS.groupDetailsLoadingNotice,
+      POLICY_HISTORY_LABELS.groupDetailsLoadingBody,
+    ],
+    [
+      "unavailable",
+      POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+      POLICY_HISTORY_LABELS.groupDetailsUnavailable,
+    ],
+    [
+      "offline",
+      POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+      POLICY_HISTORY_LABELS.groupDetailsOffline,
+    ],
+  ] as const) {
+    expect(
+      describePolicyChanges(
+        { entry: pendingEntry, hydrationStatus, previousKeyEpoch: null },
+        NAMES,
+      ),
+    ).toEqual({
+      changes: ["Group updated: Support"],
+      notice,
+      title: `Group updated: Support\n${detail}`,
+    });
+  }
 
-  // Offline (canHydrate: false) never claims to be loading.
+  // Pure hydration state machine transitions.
   expect(
-    describePolicyChanges(
-      {
-        canHydrate: false,
-        entry: pendingEntry,
-        isComplete: false,
-        previousKeyEpoch: null,
-      },
-      NAMES,
-    ),
-  ).toEqual({
-    changes: ["Group updated: Support"],
-    notice: POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
-    title: `Group updated: Support\n${POLICY_HISTORY_LABELS.groupDetailsUnavailable}`,
-  });
+    transitionPolicyHistoryHydration("unavailable", {
+      online: true,
+      type: "refresh_started",
+    }),
+  ).toBe("loading");
+  expect(
+    transitionPolicyHistoryHydration("loading", {
+      complete: false,
+      online: true,
+      type: "refresh_settled",
+    }),
+  ).toBe("unavailable");
+  expect(
+    transitionPolicyHistoryHydration("unavailable", {
+      complete: true,
+      online: true,
+      type: "page_updated",
+    }),
+  ).toBe("ready");
+  expect(
+    transitionPolicyHistoryHydration("loading", {
+      online: false,
+      type: "connectivity_changed",
+    }),
+  ).toBe("offline");
 });
 
 test("mergeOrganizationPolicyHistoryPage preserves details across 503 fallback and allows subsequent local repaints", () => {
