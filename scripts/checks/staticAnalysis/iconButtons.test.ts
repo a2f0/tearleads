@@ -3,21 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { withTypeScript } from "../../lib/typescriptApi";
-import { collectIconButtonViolations, scanIconButtons } from "../iconButtons";
+import { iconButtonRule, scanIconButtons } from "../iconButtons";
+import { scanSource } from "../sourceScan";
 
 const linter = resolve(import.meta.dir, "../lintIconButtons.ts");
 const repoRoot = resolve(import.meta.dir, "../../..");
-
-async function problemsIn(jsx: string): Promise<string[]> {
-  const violations = await withTypeScript((api) =>
-    collectIconButtonViolations(
-      api,
-      "View.tsx",
-      `export const View = () => ${jsx};\n`,
-    ),
-  );
-  return violations.map((violation) => violation.problem);
-}
 
 test("every icon-only button in the app takes the shared size", async () => {
   expect(await withTypeScript((api) => scanIconButtons(api, repoRoot))).toEqual(
@@ -25,47 +15,45 @@ test("every icon-only button in the app takes the shared size", async () => {
   );
 });
 
-test.each([
-  ["a plain button", "<button><XIcon /></button>"],
-  [
-    "the app's button",
-    '<MiniAppButton className="x"><XIcon /></MiniAppButton>',
-  ],
-  ["a link", '<a href="/"><XIcon /></a>'],
-  ["an inline svg", "<button><svg><title>Close</title></svg></button>"],
-  ["an icon in a wrapper", "<button><span><XIcon /></span></button>"],
-  ["either of two icons", "<button>{on ? <AIcon /> : <BIcon />}</button>"],
-  ["an optional icon", "<button>{on && <AIcon />}{null}</button>"],
-  [
-    "a class that only resembles it",
-    '<button className="mini-icon-button"><XIcon /></button>',
-  ],
-])("%s that draws only an icon needs the class", async (_name, jsx) => {
-  expect(await problemsIn(jsx)).toEqual(["missing-class"]);
-});
+const MISSING = ["missing-class"];
+const SYMBOL = ["symbol"];
 
-test.each([
-  ["text", '<button className="icon-button">+</button>'],
-  ["an entity", '<button className="icon-button">&times;</button>'],
-  ["a string", '<button className="icon-button">{"▶"}</button>'],
-])("a character drawn as %s is not an icon", async (_name, jsx) => {
-  expect(await problemsIn(jsx)).toEqual(["symbol"]);
-});
-
-test.each([
-  ["the class", '<button className="icon-button x"><XIcon /></button>'],
-  [
-    "the class among others",
-    '<button className={classNames("icon-button", on && "x")}><XIcon /></button>',
-  ],
-  ["a label", "<button><XIcon /> Close</button>"],
-  ["a label from code", "<button><XIcon />{label}</button>"],
-  ["unknown content", "<button>{children}</button>"],
-  ["words", "<button>Aa</button>"],
-  ["no content", "<button />"],
-  ["another element", "<div><XIcon /></div>"],
-])("a button with %s passes", async (_name, jsx) => {
-  expect(await problemsIn(jsx)).toEqual([]);
+test("only a button that draws nothing but an icon needs the class", async () => {
+  const cases: [string, string[]][] = [
+    ["<button><XIcon /></button>", MISSING],
+    ['<MiniAppButton className="x"><XIcon /></MiniAppButton>', MISSING],
+    ['<a href="/"><XIcon /></a>', MISSING],
+    ["<button><svg><title>Close</title></svg></button>", MISSING],
+    ["<button><span><XIcon /></span></button>", MISSING],
+    ["<button>{on ? <AIcon /> : <BIcon />}</button>", MISSING],
+    ["<button>{on && <AIcon />}{null}</button>", MISSING],
+    ['<button className="mini-icon-button"><XIcon /></button>', MISSING],
+    // A character is not an icon, with or without the class.
+    ['<button className="icon-button">+</button>', SYMBOL],
+    ['<button className="icon-button">&times;</button>', SYMBOL],
+    ['<button className="icon-button">{"▶"}</button>', SYMBOL],
+    ['<button className="icon-button x"><XIcon /></button>', []],
+    [`<button className={\`icon-button \${x}\`}><XIcon /></button>`, []],
+    [`<button className={\`\${x} icon-button\`}><XIcon /></button>`, []],
+    ['<button className={classNames("icon-button", x)}><XIcon /></button>', []],
+    ["<button><XIcon /> Close</button>", []],
+    ["<button><XIcon />{label}</button>", []],
+    ["<button>{children}</button>", []],
+    ["<button>Aa</button>", []],
+    ["<button />", []],
+    ["<div><XIcon /></div>", []],
+  ];
+  const found = await withTypeScript((api) =>
+    Promise.all(
+      cases.map(async ([jsx]) => {
+        const source = `export const View = () => ${jsx};\n`;
+        const all = await scanSource(api, "View.tsx", source, iconButtonRule);
+        const problems: string[] = all.map(({ problem }) => problem);
+        return [jsx, problems] satisfies [string, string[]];
+      }),
+    ),
+  );
+  expect(found).toEqual(cases);
 });
 
 test("the check names the button and ignores tests", () => {

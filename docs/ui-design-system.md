@@ -380,7 +380,7 @@ from `--control-height` and `--control-icon-size`. To add one:
   than shrinking it. The calendar's month cells have no add button on a phone for
   this reason.
 - For the rare button that should stand out, such as a player's Play, set
-  `--icon-button-size` to something larger.
+  `--icon-button-size` to a multiple of `--control-height`.
 
 Never judge these sizes by the `rem` in the source. In a window `1rem` is about
 13px, not 16px, so a `1.5rem` button there is 20px wide. Use the two tokens, and

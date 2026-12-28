@@ -1,8 +1,8 @@
 import { readdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import * as ts from "typescript/ast";
-import { parseSourceFile, type TypeScriptApi } from "../lib/typescriptApi";
+import type { TypeScriptApi } from "../lib/typescriptApi";
+import { type SourceLocation, scanSources } from "./sourceScan";
 
 /**
  * Where every icon-only button takes the shared size. `@tearleads/windowing`
@@ -22,11 +22,10 @@ const buttonTags = new Set(["a", "button", "MiniAppButton"]);
  */
 type Drawn = "icon" | "other" | "symbol" | "text";
 
-export interface IconButtonViolation {
-  readonly column: number;
-  readonly filePath: string;
-  readonly line: number;
-  readonly problem: "missing-class" | "symbol";
+type IconButtonProblem = "missing-class" | "symbol";
+
+export interface IconButtonViolation extends SourceLocation {
+  readonly problem: IconButtonProblem;
 }
 
 function listIconButtonSources(root: string): string[] {
@@ -40,6 +39,17 @@ function isLiteral(
   node: ts.Node,
 ): node is ts.NoSubstitutionTemplateLiteral | ts.StringLiteral {
   return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+}
+
+/** The written parts of a template that also has `${...}` in it. */
+function isTemplatePart(
+  node: ts.Node,
+): node is ts.TemplateHead | ts.TemplateMiddle | ts.TemplateTail {
+  return (
+    ts.isTemplateHead(node) ||
+    ts.isTemplateMiddle(node) ||
+    ts.isTemplateTail(node)
+  );
 }
 
 function drawnText(text: string): Drawn[] {
@@ -95,7 +105,10 @@ function hasIconButtonClass(
   );
   let found = false;
   const visit = (node: ts.Node): void => {
-    if (isLiteral(node) && node.text.split(/\s+/u).includes(iconButtonClass)) {
+    if (
+      (isLiteral(node) || isTemplatePart(node)) &&
+      node.text.split(/\s+/u).includes(iconButtonClass)
+    ) {
       found = true;
     }
     node.forEachChild(visit);
@@ -104,48 +117,21 @@ function hasIconButtonClass(
   return found;
 }
 
-function iconButtonProblem(
-  node: ts.JsxElement,
+export function iconButtonRule(
+  node: ts.Node,
   sourceFile: ts.SourceFile,
-): IconButtonViolation["problem"] | null {
+): { readonly problem: IconButtonProblem } | null {
+  if (!ts.isJsxElement(node)) return null;
   const { openingElement } = node;
   if (!buttonTags.has(openingElement.tagName.getText(sourceFile))) return null;
   const drawn = new Set(
     [...node.children].flatMap((child) => drawnBy(child, sourceFile)),
   );
   if (drawn.size === 0 || drawn.has("text") || drawn.has("other")) return null;
-  if (drawn.has("symbol")) return "symbol";
+  if (drawn.has("symbol")) return { problem: "symbol" };
   return hasIconButtonClass(openingElement, sourceFile)
     ? null
-    : "missing-class";
-}
-
-export async function collectIconButtonViolations(
-  api: TypeScriptApi,
-  filePath: string,
-  sourceText: string,
-): Promise<IconButtonViolation[]> {
-  const sourceFile = await parseSourceFile(api, filePath, sourceText);
-  const violations: IconButtonViolation[] = [];
-  const visit = (node: ts.Node): void => {
-    const problem = ts.isJsxElement(node)
-      ? iconButtonProblem(node, sourceFile)
-      : null;
-    if (problem) {
-      const { character, line } = sourceFile.getLineAndCharacterOfPosition(
-        node.getStart(sourceFile),
-      );
-      violations.push({
-        column: character + 1,
-        filePath,
-        line: line + 1,
-        problem,
-      });
-    }
-    node.forEachChild(visit);
-  };
-  visit(sourceFile);
-  return violations;
+    : { problem: "missing-class" };
 }
 
 export async function scanIconButtons(
@@ -155,14 +141,5 @@ export async function scanIconButtons(
   const filePaths = iconButtonRoots.flatMap((root) =>
     listIconButtonSources(join(cwd, root)),
   );
-  const violations = await Promise.all(
-    filePaths.map(async (filePath) =>
-      collectIconButtonViolations(
-        api,
-        relative(cwd, filePath).replace(/\\/gu, "/"),
-        await readFile(filePath, "utf8"),
-      ),
-    ),
-  );
-  return violations.flat();
+  return scanSources(api, cwd, filePaths, iconButtonRule);
 }

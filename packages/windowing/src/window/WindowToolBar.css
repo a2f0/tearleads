@@ -11,9 +11,9 @@
    * border, which counts toward a border-box height.
    */
   box-sizing: border-box;
-  min-height: max(
-    var(--window-bar-height),
-    calc(var(--window-control-size) + var(--border-width))
+  min-height: calc(
+    max(var(--window-bar-height), var(--window-control-size)) +
+    var(--border-width)
   );
   background: var(--color-muted);
   border-top: var(--border-width) solid var(--color-hairline);

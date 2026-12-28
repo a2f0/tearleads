@@ -55,7 +55,7 @@
 }
 
 .media-preview-audio-button--primary {
-  --icon-button-size: 2.75rem;
+  --icon-button-size: calc(var(--control-height) * 1.25);
   border-color: var(--color-accent, currentColor);
   background: var(--color-accent, currentColor);
   color: var(--color-accent-foreground, #ffffff);

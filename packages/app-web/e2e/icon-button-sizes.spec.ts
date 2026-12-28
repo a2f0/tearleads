@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
-import { showExplorerSidebar } from "../screenshots/appShell";
+import { openWindowedApp, showExplorerSidebar } from "../screenshots/appShell";
 import { expect, test } from "./appTest";
+import { settleAnimations } from "./searchPage";
 import { openWindowedDesktop } from "./windowedDesktop";
 
 /*
@@ -24,14 +25,9 @@ interface IconButton {
 }
 
 async function iconButtons(page: Page): Promise<IconButton[]> {
-  return page.evaluate(async (excluded) => {
-    // A box read during an entrance slide lands off the pixel grid.
-    await Promise.all(
-      document
-        .getAnimations()
-        .filter((item) => item.effect?.getComputedTiming().endTime !== Infinity)
-        .map((item) => item.finished.catch(() => undefined)),
-    );
+  // A box read during an entrance slide lands off the pixel grid.
+  await settleAnimations(page);
+  return page.evaluate((excluded) => {
     const size = (element: Element) => {
       const { height, width } = element.getBoundingClientRect();
       return [width, height]
@@ -40,8 +36,11 @@ async function iconButtons(page: Page): Promise<IconButton[]> {
     };
     return [...document.querySelectorAll("button")].flatMap((button) => {
       const icon = button.querySelector("svg");
-      // The window controls draw theirs as text, such as "×".
-      const text = button.textContent.trim();
+      // The window controls draw theirs as text, such as "×". An icon's own
+      // <title> is not a label the button draws.
+      const label = button.cloneNode(true) as HTMLButtonElement;
+      for (const svg of label.querySelectorAll("svg")) svg.remove();
+      const text = label.textContent.trim();
       if (
         (icon ? text !== "" : !/^[^\p{L}\p{N}]+$/u.test(text)) ||
         !button.checkVisibility({ visibilityProperty: true }) ||
@@ -136,11 +135,7 @@ test("windows draw every icon-only button at one size", async ({ page }) => {
   await openWindowedDesktop(page);
   const pane = page.locator(".pane:not(.pane-hidden)").first();
   for (const { app, named, prepare, title } of SCREENS) {
-    await pane.getByRole("button", { name: "Menu", exact: true }).click();
-    await page
-      .locator(".menu")
-      .getByRole("button", { name: title, exact: true })
-      .click();
+    await openWindowedApp(page, title);
     const window = pane.getByRole("region", { name: title, exact: true });
     await expect(window).toBeVisible();
     if (app === "explorer") await showExplorerSidebar(window);
@@ -161,21 +156,28 @@ test("a window's toolbar keeps its height without buttons", async ({
   page,
 }) => {
   await openWindowedDesktop(page);
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
+  await openWindowedApp(page, "Explorer");
   const toolbar = page.locator(".window-toolbar").first();
   await expect(toolbar.getByRole("button").first()).toBeVisible();
+  // With a Back button too, whose text sets the height once the font is large.
   const heights = await toolbar.evaluate((bar) => {
-    const filled = bar.getBoundingClientRect().height;
-    for (const child of bar.children) {
-      if (child instanceof HTMLElement) child.style.display = "none";
-    }
-    return { empty: bar.getBoundingClientRect().height, filled };
+    const back = document.createElement("button");
+    back.className = "window-toolbar-button";
+    back.textContent = "Back";
+    bar.prepend(back);
+    return ["16px", "24px"].map((fontSize) => {
+      document.documentElement.style.fontSize = fontSize;
+      bar.style.fontSize = fontSize;
+      const measure = (display: string) => {
+        for (const child of bar.children) {
+          if (child instanceof HTMLElement) child.style.display = display;
+        }
+        return bar.getBoundingClientRect().height;
+      };
+      return { empty: measure("none"), filled: measure("") };
+    });
   });
-  expect(heights.empty).toBe(heights.filled);
+  for (const { empty, filled } of heights) expect(empty).toBe(filled);
 });
 
 for (const [device, viewport] of [
