@@ -42,16 +42,15 @@ async function countPurge(
 }
 
 test("deleting documents costs the same statements for one or many", async () => {
-  // Budget: 11 statements with history retained, 15 without (14 and 18 before
-  // rotation baseline stages, staged segments, and their spans were retired),
-  // for any batch.
+  // Budget: 12 statements with history retained, 16 without (11 and 15 before
+  // `blob_deletion_document_provenance` cleanup was added), for any batch.
   for (const count of [1, 3]) {
     const ids = await insertDocuments(count);
-    expect(await countPurge(ids, false)).toBe(15);
+    expect(await countPurge(ids, false)).toBe(16);
     expect(
       await db.select().from(documents).where(inArray(documents.id, ids)),
     ).toEqual([]);
-    expect(await countPurge(await insertDocuments(count), true)).toBe(11);
+    expect(await countPurge(await insertDocuments(count), true)).toBe(12);
   }
 });
 
