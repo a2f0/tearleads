@@ -1,8 +1,6 @@
-//! Reads again the users and groups that a key is about to be wrapped for, once
-//! this device or the server is past the state the executor holds of them.
-
+//! Reads again outdated users and groups before wrapping keys.
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_client::subsystems::identity::USER_KEY_EPOCH_STALE_ERROR_CODE;
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -13,11 +11,9 @@ use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principal_signers::ReferencedGroupTarget;
 use super::executor_principals::{StagedGroupPolicyWarmup, commit_warmed_group_policies};
 use super::held_people::HeldPeople;
-use super::http::SyncHttpClient;
-use super::mutations::GroupPrincipalPolicyRef;
+use super::mutations::{CODE_CARRIED_REKEY_STAGE_STALE, GroupPrincipalPolicyRef};
 use super::named_identity::{have_had, named_devices};
 use super::principal_sync::ExpectedPrincipalHead;
-use super::projections_wire::HeldProjectionCitations;
 use super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_policy_warmup::GroupPolicyWarmupStep;
@@ -25,9 +21,7 @@ use super::verified_read::{MAX_VERIFIED_READ_RESTARTS, as_contradiction};
 
 const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
 
-/// How often an operation is planned again to read people and signers whom it lacks. Three
-/// are needed at most: for the people of the folder, the signers below it, and the people
-/// below it. The server could name other folders below each time.
+/// Max times an operation re-plans to read lacking people and signers.
 const MAX_ROUNDS_OF_UNREAD: u8 = 4;
 
 #[inline(never)]
@@ -193,7 +187,7 @@ impl OutdatedRecipients {
         if http.status != 409 {
             return Ok(named);
         }
-        if code == USER_KEY_EPOCH_STALE_ERROR_CODE {
+        if code == USER_KEY_EPOCH_STALE_ERROR_CODE || code == CODE_CARRIED_REKEY_STAGE_STALE {
             let people = body.get("userIds").and_then(Value::as_array);
             let people = people.into_iter().flatten().filter_map(Value::as_str);
             // Without a key of theirs, nothing was wrapped for them.
@@ -201,12 +195,26 @@ impl OutdatedRecipients {
                 people.filter(|id| exec.user_target_for_org(organization_id, id).is_some());
             named.users = people.map(str::to_owned).collect();
         }
-        if code != CODE_PRINCIPAL_POLICY_STALE {
+        if code != CODE_PRINCIPAL_POLICY_STALE && code != CODE_CARRIED_REKEY_STAGE_STALE {
             return Ok(named);
         }
-        let heads = body.get("principalHeads").and_then(Value::as_array);
-        for head in heads.into_iter().flatten().filter_map(parse_group_head) {
-            named.add_cited(storage, head)?;
+        for head in body
+            .get("principalHeads")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let parsed = parse_group_head(head).or_else(|| {
+                (code == CODE_CARRIED_REKEY_STAGE_STALE
+                    && head.get("principalType").and_then(Value::as_str) == Some("group"))
+                .then(|| head.get("principalId").and_then(Value::as_str))
+                .flatten()
+                .and_then(|pid| exec.group_policies().get(pid))
+                .map(|p| held_group(p, "").head)
+            });
+            if let Some(parsed) = parsed {
+                named.add_cited(storage, parsed)?;
+            }
         }
         Ok(named)
     }
@@ -220,8 +228,9 @@ impl OutdatedRecipients {
     ) -> Result<(), SyncError> {
         if let Some(known) = get_principal_policy_checkpoint(storage, "group", &head.principal_id)?
         {
+            let organization_id = known.organization_id;
             self.groups.push(ReferencedGroupTarget {
-                organization_id: known.organization_id,
+                organization_id,
                 head,
             });
         }
@@ -469,27 +478,4 @@ impl RecipientRefreshStep {
     }
 }
 
-/// The ports that a blocking operation is planned and sent with.
-#[allow(missing_debug_implementations)]
-pub struct MutationPorts<
-    'p,
-    'c,
-    S: ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: ?Sized,
-    R: ?Sized,
-> {
-    /// Executor that holds the recipients.
-    pub exec: &'p mut DefaultSyncLaneExecutor,
-    /// Local database.
-    pub storage: &'p mut S,
-    /// API client.
-    pub client: &'p mut SyncHttpClient<'c, H, K>,
-    /// Bulk crypto.
-    pub crypto: &'p C,
-    /// Randomness.
-    pub rng: &'p mut R,
-    /// Bundles held for citation.
-    pub held: &'p mut HeldProjectionCitations,
-}
+pub use super::step_recipient_refresh_ports::MutationPorts;

@@ -18,9 +18,10 @@ use super::step_projection_checkpoints::document_projection_is_current;
 use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, RecipientReads, RecipientRefreshStep,
 };
-use super::step_repair_people::{Level, NeededBy, PeopleForAKey, read_target};
+use super::step_repair_people::{Level, NeededBy, PeopleForAKey};
 use super::step_repair_recite::ReciteDescendantsStep;
-use super::step_repair_targets::{RepairStepError, has_outdated_folders};
+use super::step_repair_staged::StagedRepairPhase;
+use super::step_repair_targets::{RepairStepError, has_outdated_folders, read_target};
 use super::verified_read::RollbackCheck;
 
 #[derive(Clone)]
@@ -129,6 +130,8 @@ pub(super) enum RepairPhase {
     AwaitCarriedDescendantProjections {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
+        fetched_count: usize,
+        served_by_id: BTreeMap<String, Value>,
     },
     RefreshCarriedRecipients {
         ctx: Box<RekeyContext>,
@@ -141,9 +144,11 @@ pub(super) enum RepairPhase {
         ctx: Box<RekeyContext>,
         refresh: RecipientRefreshStep,
     },
+    CarriedStage(StagedRepairPhase),
     AwaitCarriedRekeyPost {
         ctx: Box<RekeyContext>,
         carried_plans: Vec<ContainerRotationPlan>,
+        stage: Option<(String, usize)>,
     },
     RefreshTarget {
         target: Box<TargetRepairState>,

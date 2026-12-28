@@ -11,7 +11,7 @@ use crate::sync::document_stale_heal::plan_stale_document_content_key_heal;
 use crate::sync::mutations::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
     CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ChildContainerCreateInput,
-    ContainerRotationPlanInput, ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS,
+    ContainerRotationPlanInput, ContainerShareRecipient, MAX_STAGED_CARRIED_REKEYS,
     build_child_container_create_plan, build_container_rekey_plan,
     build_metadata_document_create_plan, parse_descendant_rekeys_required,
     plan_carried_descendant_rekeys, rebase_on_deepest_ancestor, rekey_container, share_container,
@@ -198,7 +198,7 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
     known_keks: &StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
     let crypto = &PureRustBulkCrypto;
-    // Cap enforcement: MAX_ROTATION_CONTAINER_REKEYS + 1 -> ContainerCarriedRekeyLimit!
+    // Cap enforcement: MAX_STAGED_CARRIED_REKEYS + 1 -> ContainerCarriedRekeyLimit!
     let primary_plan = build_container_rekey_plan(
         crypto,
         rng,
@@ -215,7 +215,7 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
         },
     )
     .unwrap();
-    let too_many: Vec<String> = (0..=MAX_ROTATION_CONTAINER_REKEYS)
+    let too_many: Vec<String> = (0..=MAX_STAGED_CARRIED_REKEYS)
         .map(|i| format!("ctr-d-{i}"))
         .collect();
     let cap_err = plan_carried_descendant_rekeys(

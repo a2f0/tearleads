@@ -16,15 +16,15 @@ use super::personal_org_rotation_acks::persist_committed_acks;
 use super::personal_org_rotation_rekey::{
     fetch_verified_projections, plan_rekeys_for_ids, renew_returned_ancestors,
 };
+use super::personal_org_rotation_staged::submit_with_carried_rekeys;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, load_group_summary,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal::{
     AuthoredPrincipalMutation, DeviceSignerScope, JournalReadResult, JournalRecoveryOutcome,
-    JournalSigningKeypair, JournalSubmitOutcome, PrincipalMutationJournalScope,
-    read_journaled_principal_mutation, recover_journaled_principal_mutation,
-    submit_journaled_principal_mutation,
+    PrincipalMutationJournalScope, read_journaled_principal_mutation,
+    recover_journaled_principal_mutation,
 };
 use super::policy_mutations::{
     MemberEncryptionTarget, OrganizationAuthorityDescriptor, PrincipalGrantEntry, PrincipalHeadRef,
@@ -36,14 +36,12 @@ use super::policy_snapshot::{
 use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
-    GroupPrincipalPolicyRef, MAX_ROTATION_CONTAINER_REKEYS, parse_descendant_rekeys_required,
+    GroupPrincipalPolicyRef,
 };
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::extract_member_identities;
 use crate::sync::{SyncError, hex_lower};
-
-const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
 
 #[derive(Default)]
 pub(super) struct RekeyPlanState {
@@ -52,6 +50,7 @@ pub(super) struct RekeyPlanState {
     pub(super) temp_keks: StringMap<Zeroizing<[u8; 32]>>,
     pub(super) heads: Vec<ContainerMutationPlanHead>,
     pub(super) requests: Vec<Value>,
+    pub(super) carried_container_ids: StringSet,
 }
 
 /// The directory of the organization once one of its groups is at `head`.
@@ -393,100 +392,4 @@ where
     })();
     effects.signed_access.merge(sink.into_inner());
     res
-}
-
-#[allow(clippy::too_many_arguments)]
-fn submit_with_carried_rekeys<S, H, K, R, C>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    actor: &PersonalOrgRotationActor<'_>,
-    organization_id: &str,
-    group_id: &str,
-    mut group_policy_req: Value,
-    org_policy_req: &Value,
-    ctx: &ContainerMutationContext<'_>,
-    plan_state: &mut RekeyPlanState,
-    effects: &mut PersonalOrgRotationEffects,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
-    let scope =
-        build_rotation_journal_scope(client.as_sync_client().api_origin(), organization_id, actor);
-    let mut round = 0_usize;
-    loop {
-        if let Some(gp_obj) = group_policy_req.as_object_mut() {
-            let _ = gp_obj.insert(
-                "containerMutations".to_owned(),
-                Value::Array(plan_state.requests.clone()),
-            );
-        }
-        let compound = crate::json_obj! {
-            "groupPolicy": &group_policy_req,
-            "organizationPolicy": org_policy_req,
-        };
-        let outcome = submit_journaled_principal_mutation(
-            storage,
-            client,
-            rng,
-            &scope,
-            &AuthoredPrincipalMutation::Compound {
-                group_id: group_id.to_owned(),
-                request: compound.clone(),
-            },
-            JournalSigningKeypair {
-                public_key: actor.signer_signing_public_key,
-                secret_key: actor.signer_signing_secret_key,
-            },
-            None,
-        )?;
-        match outcome {
-            JournalSubmitOutcome::Committed { response } => {
-                effects
-                    .committed_requests
-                    .push((compound, response.clone()));
-                return Ok(response);
-            }
-            JournalSubmitOutcome::InitialRefusal { error }
-                if round < MAX_CARRIED_REKEY_ROUNDS
-                    && let Ok(Some(required_ids)) = parse_descendant_rekeys_required(&error) =>
-            {
-                let missing: Vec<String> = required_ids
-                    .into_iter()
-                    .filter(|cid| !plan_state.heads.iter().any(|h| h.container_id == *cid))
-                    .collect();
-                if missing.is_empty()
-                    || plan_state.heads.len().saturating_add(missing.len())
-                        > MAX_ROTATION_CONTAINER_REKEYS
-                {
-                    return Err(error);
-                }
-                let none = StringSet::new();
-                let fetched = fetch_verified_projections(
-                    storage,
-                    client,
-                    crypto,
-                    rng,
-                    held,
-                    &missing,
-                    &none,
-                    None,
-                    &mut ProvenDeletions::default(),
-                    ctx,
-                )?;
-                plan_state.projections_by_id.extend(fetched);
-                plan_rekeys_for_ids(storage, crypto, rng, ctx, &missing, plan_state)?;
-                round += 1;
-            }
-            JournalSubmitOutcome::InitialRefusal { error }
-            | JournalSubmitOutcome::OutcomeUnknown { error } => return Err(error),
-        }
-    }
 }

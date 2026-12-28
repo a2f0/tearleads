@@ -52,6 +52,7 @@ pub(crate) struct StatefulPersonalOrgHttp {
     /// The statuses that the next commits fail with; the ones after them succeed.
     pub(crate) refusals: Vec<u16>,
     pub(crate) commit_count: usize,
+    pub(crate) auth_fetches: usize,
     /// What the server answers when it is asked for a container. It says that the
     /// container was deleted if this is null.
     pub(crate) container: Value,
@@ -77,6 +78,7 @@ impl StatefulPersonalOrgHttp {
             commit_failure: None,
             refusals: Vec::new(),
             commit_count: 0,
+            auth_fetches: 0,
             container: Value::Null,
             deletion: Value::Null,
             next_chain: None,
@@ -154,6 +156,7 @@ impl HttpPort for StatefulPersonalOrgHttp {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
         let path = request.url.strip_prefix(ORIGIN).unwrap_or(&request.url);
         if path.starts_with("/auth/") {
+            self.auth_fetches += 1;
             return self.chain.send(request);
         }
         let base = path.split('?').next().unwrap_or(path);
