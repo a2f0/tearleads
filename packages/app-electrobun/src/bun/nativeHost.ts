@@ -36,6 +36,7 @@ import {
   ELECTROBUN_MANIFEST_DIR_NAME,
   NativeManifestManager,
 } from "../nativeManifestManager";
+import { SaveFileStreamManager } from "../saveFileStreamManager";
 
 export const DEFAULT_ELECTROBUN_KEYCHAIN_SERVICE =
   "com.tearleads.app.dev.local-keyring";
@@ -303,7 +304,9 @@ export function createElectrobunNativeHost(
   options: {
     readonly allowedHost: string;
     readonly allowedOrigin: string;
+    readonly downloadsDir?: string | undefined;
     readonly keychainService?: string | undefined;
+    readonly onRevealDownload?: ((path: string) => void) | undefined;
     readonly packageDir: string | undefined;
     readonly userDataDir: string;
   },
@@ -351,6 +354,14 @@ export function createElectrobunNativeHost(
     bridgeConfig,
     options.allowedOrigin,
   );
+  const saveFileStreamManager = options.downloadsDir
+    ? new SaveFileStreamManager({
+        downloadsDir: options.downloadsDir,
+        onRevealDownload: options.onRevealDownload,
+      })
+    : null;
+  // Reclaim any crash-leftover `.part` files from prior sessions in the background.
+  void saveFileStreamManager?.sweepOrphans().catch(() => undefined);
   const handleRequest = createNativeBridgeHandler({
     authPolicy: {
       allowedHost: options.allowedHost,
@@ -361,14 +372,17 @@ export function createElectrobunNativeHost(
     keystoreManager,
     manifestManager,
     onStorageWipe: wipeAuxiliaryStorage,
+    saveFileStreamManager,
   });
 
   return {
     bridgeConfig,
     async close() {
+      await saveFileStreamManager?.close();
       engineManager.closeAll();
     },
     closeSync() {
+      saveFileStreamManager?.closeSync();
       engineManager.closeAll();
     },
     handleRequest,
