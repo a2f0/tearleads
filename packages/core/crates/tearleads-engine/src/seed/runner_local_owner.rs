@@ -24,7 +24,6 @@ use crate::crdt::{
 };
 use crate::editing::resolve_export_base_version;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
-use crate::sync::attachments::seed_file_key;
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::resolve_record_writer;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
@@ -35,7 +34,9 @@ use super::documents::{
     PreparedAttachment, SeedDocument, continuity_seed_tag, owner_seed_document,
     prepare_continuity_attachments, with_continuity_avatar,
 };
-use super::owner_merge::apply_owner_merge_to_loro_doc;
+use super::owner_merge::{
+    apply_owner_merge_to_loro_doc, eligible_owner_blob_slots, write_missing_owner_blobs,
+};
 use super::runner::{SeedContinuityLocalInput, SeedContinuityLocalReport};
 use super::runner_local_docs::seed_one_document_local;
 use super::runner_local_links::SeededDocRef;
@@ -207,15 +208,24 @@ where
     let slots_before = collect_attachment_slot_ids(&recon.doc);
     let (held_slots, detached_slots) = collect_projection_slot_sets(storage, local_id)?;
 
-    // When merging into an unsynced contact (`document_id: None`, e.g. created
-    // with `defer_initial_update = true` before Contacts syncs), export from the
-    // stored `pending_base_version` so held birth edits (`document_kind`,
-    // `isSelf`) are included in the queued update instead of being stranded.
+    let pre_merge_vv = encode_version_vector(&recon.doc);
     let export_base_vv = if existing.document_id.is_none() {
         resolve_export_base_version(existing, &recon.doc)?
     } else {
-        encode_version_vector(&recon.doc)
+        pre_merge_vv.clone()
     };
+    let mut queued_rows = Vec::new();
+    if existing.document_id.is_none() && export_base_vv != pre_merge_vv {
+        push_owner_delta(
+            &mut queued_rows,
+            &mut rng,
+            "local",
+            &recon.doc,
+            &export_base_vv,
+            local_id,
+            timestamp_iso,
+        )?;
+    }
     if !tag_matches {
         apply_owner_merge_to_loro_doc(
             &recon.doc,
@@ -230,31 +240,83 @@ where
         )?;
         recon.doc.commit();
     }
+    finish_owner_merge_local(
+        storage,
+        blob_store,
+        existing,
+        local_id,
+        contacts_container_id,
+        organization_id,
+        &recon,
+        &slots_before,
+        &held_slots,
+        prepared,
+        &pre_merge_vv,
+        &mut queued_rows,
+        &mut rng,
+        timestamp_iso,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_owner_merge_local<S, B>(
+    storage: &mut S,
+    blob_store: &mut B,
+    existing: &DocumentRecord,
+    local_id: &str,
+    contacts_container_id: &str,
+    organization_id: &str,
+    recon: &crate::sync::tail_settlement::ReconstructedDocumentHistory,
+    slots_before: &StringSet,
+    held_slots: &StringSet,
+    prepared: &[PreparedAttachment],
+    pre_merge_vv: &str,
+    queued_rows: &mut Vec<DocumentHistoryUpdate>,
+    rng: &mut SeedDeterministicRng,
+    timestamp_iso: &str,
+) -> Result<usize, SeedError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+{
     let end_vv = encode_version_vector(&recon.doc);
     let eligible_slots = eligible_owner_blob_slots(
         existing.document_id.is_none(),
-        &slots_before,
+        slots_before,
         collect_attachment_slot_ids(&recon.doc),
     );
     let (blob_records, newly_written_keys) = write_missing_owner_blobs(
         blob_store,
         local_id,
         prepared,
-        &held_slots,
+        held_slots,
         &eligible_slots,
         timestamp_iso,
     )?;
-    let queued_row = if export_base_vv == end_vv {
-        None
-    } else {
-        let delta_bytes = export_updates_since(&recon.doc, Some(&export_base_vv))?;
-        let update_id = random_uuid_v4(&mut rng)?;
-        build_queued_owner_delta(&delta_bytes, update_id, local_id, timestamp_iso)?
-    };
-    if queued_row.is_none() && blob_records.is_empty() {
+    if pre_merge_vv != end_vv {
+        let prefix = if existing.document_id.is_none() {
+            "seed-owner"
+        } else {
+            "local"
+        };
+        push_owner_delta(
+            queued_rows,
+            rng,
+            prefix,
+            &recon.doc,
+            pre_merge_vv,
+            local_id,
+            timestamp_iso,
+        )?;
+    }
+    if queued_rows.is_empty() && blob_records.is_empty() {
         return Ok(0);
     }
-    let snapshot = export_full_history_snapshot(&recon.doc)?;
+    let snapshot = if existing.document_id.is_some() {
+        export_full_history_snapshot(&recon.doc)?
+    } else {
+        Vec::new()
+    };
     let expected_rev = recon.checkpoint.as_ref().map(|c| c.revision.as_str());
     let next_rev = expected_rev.map_or_else(
         || "seed-owner-merge".to_owned(),
@@ -271,7 +333,7 @@ where
         &end_vv,
         expected_rev,
         &next_rev,
-        queued_row.as_ref(),
+        queued_rows,
         &blob_records,
         timestamp_iso,
     );
@@ -308,39 +370,27 @@ fn collect_projection_slot_sets<S: StoragePort + ?Sized>(
     Ok((held_slots, detached_slots))
 }
 
-/// Queue local blob uploads only for slots newly added by this merge or for
-/// unsynced contacts (`document_id: None`); synced pre-existing slots on a
-/// second device are left for normal attachment hydration.
-fn eligible_owner_blob_slots(
-    is_unsynced: bool,
-    slots_before: &StringSet,
-    slots_after: StringSet,
-) -> StringSet {
-    if is_unsynced {
-        slots_after
-    } else {
-        slots_after
-            .into_iter()
-            .filter(|slot| !slots_before.contains(slot.as_str()))
-            .collect()
-    }
-}
-
-fn build_queued_owner_delta(
-    delta_bytes: &[u8],
-    update_id: String,
+#[allow(clippy::too_many_arguments)]
+fn push_owner_delta(
+    out: &mut Vec<DocumentHistoryUpdate>,
+    rng: &mut SeedDeterministicRng,
+    id_prefix: &str,
+    doc: &loro::LoroDoc,
+    from_vv: &str,
     local_id: &str,
     timestamp_iso: &str,
-) -> Result<Option<DocumentHistoryUpdate>, SeedError> {
+) -> Result<(), SeedError> {
+    let delta_bytes = export_updates_since(doc, Some(from_vv))?;
     if delta_bytes.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
-    let delta_meta = get_import_blob_metadata(delta_bytes)?;
-    Ok(Some(DocumentHistoryUpdate {
-        id: format!("local:{update_id}"),
+    let update_id = random_uuid_v4(rng)?;
+    let delta_meta = get_import_blob_metadata(&delta_bytes)?;
+    out.push(DocumentHistoryUpdate {
+        id: format!("{id_prefix}:{update_id}"),
         app_kind: "documents".to_owned(),
         local_id: local_id.to_owned(),
-        update_data: encode_base64(delta_bytes),
+        update_data: encode_base64(&delta_bytes),
         created_at: timestamp_iso.to_owned(),
         state: HistoryUpdateState::QueuedLocal {
             update_id,
@@ -350,7 +400,8 @@ fn build_queued_owner_delta(
             }),
             rekey_count: 0,
         },
-    }))
+    });
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -365,39 +416,57 @@ fn persist_owner_merge_local<S: StoragePort + ?Sized>(
     end_vv: &str,
     expected_rev: Option<&str>,
     next_rev: &str,
-    queued_row: Option<&DocumentHistoryUpdate>,
+    queued_rows: &[DocumentHistoryUpdate],
     blob_records: &[(AttachmentBlobProjectionRecord, &PreparedAttachment)],
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
     let doc_id_owned = existing.document_id.clone();
     run_in_savepoint(storage, "seed_merge_owner_self_contact", |tx| {
-        if let Some(row) = queued_row {
-            let saved = save_history_checkpoint_cas(
-                tx,
-                &DocumentHistoryCheckpoint {
-                    app_kind: "documents".to_owned(),
-                    local_id: local_id.to_owned(),
-                    snapshot: encode_base64(snapshot),
-                    end_version_vector: end_vv.to_owned(),
-                    revision: next_rev.to_owned(),
-                    updated_at: timestamp_iso.to_owned(),
-                },
-                expected_rev,
-            )?;
-            if !saved {
-                return Err(RepoError::Conflict(format!(
-                    "history checkpoint CAS conflict merging owner self-contact {local_id}"
-                )));
+        if !queued_rows.is_empty() {
+            if doc_id_owned.is_some() {
+                let saved = save_history_checkpoint_cas(
+                    tx,
+                    &DocumentHistoryCheckpoint {
+                        app_kind: "documents".to_owned(),
+                        local_id: local_id.to_owned(),
+                        snapshot: encode_base64(snapshot),
+                        end_version_vector: end_vv.to_owned(),
+                        revision: next_rev.to_owned(),
+                        updated_at: timestamp_iso.to_owned(),
+                    },
+                    expected_rev,
+                )?;
+                if !saved {
+                    return Err(RepoError::Conflict(format!(
+                        "history checkpoint CAS conflict merging owner self-contact {local_id}"
+                    )));
+                }
             }
-            append_history_updates(tx, std::slice::from_ref(row))?;
             let mut next_row = existing.clone();
             end_vv.clone_into(&mut next_row.snapshot_end_version);
             next_row.pending_base_version = Some(end_vv.to_owned());
             timestamp_iso.clone_into(&mut next_row.updated_at);
             upsert_document(tx, &next_row)?;
         }
-        for (blob_rec, att) in blob_records {
+        for (blob_rec, _) in blob_records {
             upsert_attachment_blob_projection(tx, blob_rec)?;
+        }
+        let _ = materialize_document_projections(
+            tx,
+            doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: doc_id_owned.as_deref(),
+                container_id: Some(contacts_container_id),
+                organization_id: Some(organization_id),
+                icon: None,
+                updated_at: timestamp_iso,
+            },
+        )?;
+        if !queued_rows.is_empty() {
+            append_history_updates(tx, queued_rows)?;
+        }
+        for (blob_rec, att) in blob_records {
             // Queue pending uploads for both synced and unsynced pre-existing
             // self-contacts so photos upload as soon as the contact syncs.
             upsert_pending_attachment(
@@ -416,71 +485,7 @@ fn persist_owner_merge_local<S: StoragePort + ?Sized>(
                 },
             )?;
         }
-        let _ = materialize_document_projections(
-            tx,
-            doc,
-            &DocumentMaterializationInput {
-                local_id,
-                document_id: doc_id_owned.as_deref(),
-                container_id: Some(contacts_container_id),
-                organization_id: Some(organization_id),
-                icon: None,
-                updated_at: timestamp_iso,
-            },
-        )?;
         Ok(())
     })?;
     Ok(())
-}
-
-type OwnerBlobWriteResult<'a> = (
-    Vec<(AttachmentBlobProjectionRecord, &'a PreparedAttachment)>,
-    Vec<String>,
-);
-
-fn write_missing_owner_blobs<'a, B>(
-    blob_store: &mut B,
-    local_id: &str,
-    prepared: &'a [PreparedAttachment],
-    held_slots: &StringSet,
-    eligible_slots: &StringSet,
-    timestamp_iso: &str,
-) -> Result<OwnerBlobWriteResult<'a>, SeedError>
-where
-    B: BlobStorePort + ?Sized,
-{
-    let mut records = Vec::new();
-    let mut newly_written_keys: Vec<String> = Vec::new();
-    for att in prepared {
-        let slot = att.intent.slot_id.as_str();
-        if held_slots.contains(slot) || !eligible_slots.contains(slot) {
-            continue;
-        }
-        let storage_key = seed_file_key(&att.intent.content_sha256);
-        let existed = blob_store.open_byte_source(&storage_key)?.is_some();
-        if let Err(err) = blob_store.write_blob(&storage_key, &att.bytes) {
-            for key in newly_written_keys.iter().rev() {
-                let _ = blob_store.delete_blob(key);
-            }
-            return Err(SeedError::Blob(err));
-        }
-        if !existed {
-            newly_written_keys.push(storage_key.clone());
-        }
-        records.push((
-            AttachmentBlobProjectionRecord {
-                local_id: local_id.to_owned(),
-                slot_id: att.intent.slot_id.clone(),
-                blob_id: None,
-                storage_key,
-                mime_type: att.intent.mime_type.clone(),
-                byte_length: i64::try_from(att.intent.byte_length).unwrap_or(i64::MAX),
-                content_sha256: att.intent.content_sha256.clone(),
-                updated_at: timestamp_iso.to_owned(),
-                detached_at: None,
-            },
-            att,
-        ));
-    }
-    Ok((records, newly_written_keys))
 }

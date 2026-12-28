@@ -23,7 +23,7 @@ use tearleads_client::repos::intents::{
     LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
-use tearleads_client::repos::typed_places::choose_shown_folders;
+use tearleads_client::repos::typed_places::{choose_folders, choose_shown_folders};
 use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
 
 use crate::auth::derive_stable_document_id;
@@ -246,6 +246,7 @@ fn cancel_unsynced_placement_intent<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), RepoError> {
     let planned_doc_id = derive_stable_document_id(&result.local_id);
+    let primary = result.primary_container_id.clone();
     let removed = run_in_savepoint(storage, "cancel_unsynced_placement", |tx| {
         let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, &planned_doc_id)?
         else {
@@ -259,7 +260,13 @@ fn cancel_unsynced_placement_intent<S: StoragePort + ?Sized>(
             LocalIntentLane::DocumentPlacement,
             &planned_doc_id,
         )?;
-        replace_document_container_links(tx, &result.local_id, &[], now_iso)?;
+        let remaining: Vec<&str> = if primary.is_empty() {
+            Vec::new()
+        } else {
+            vec![primary.as_str()]
+        };
+        choose_folders(tx, &result.local_id, &remaining)?;
+        replace_document_container_links(tx, &result.local_id, &remaining, now_iso)?;
         Ok(true)
     })?;
     if removed {

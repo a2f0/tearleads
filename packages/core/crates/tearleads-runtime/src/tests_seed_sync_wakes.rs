@@ -412,3 +412,64 @@ fn seeded_docs_and_folder_links_sync_in_shared_workspace_without_consent_hold() 
     let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
     assert!(status["primaryAttention"].is_null(), "status={status}");
 }
+
+#[test]
+fn cancelling_unsynced_folder_link_narrows_document_typed_places() {
+    use crate::tests_live_sync::USER_ID;
+    use crate::tests_mutations::{ROOT_ID, upsert_root};
+    use crate::tests_seed_local::install_blob_key;
+    use tearleads_core::keying::base64::encode_canonical_base64;
+    use tearleads_engine::seed::deterministic::{seed_folder_id, seed_local_id};
+
+    let (host, mut state, actor) = setup_authed_engine(true);
+    install_blob_key(&host, &mut state, true);
+    upsert_root(&host, &mut state);
+
+    let signing_sk = &actor.author.signer_secret_key;
+    let target_id = seed_folder_id(signing_sk, ROOT_ID, "SharedTarget").unwrap();
+    let _ = setup_shared_root_and_target(&host, &mut state, &actor, &target_id);
+
+    let seed_json = json!({
+        "schemaVersion": 10,
+        "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        "notes": [{ "id": "shared-note", "text": "Shared workspace note" }],
+        "folders": [{
+            "name": "SharedTarget",
+            "linkedDocuments": ["shared-note"],
+            "notes": [],
+            "files": []
+        }]
+    })
+    .to_string();
+    let seeded = call_ok(
+        &host,
+        &mut state,
+        "seedLocalContinuity",
+        &json!({
+            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
+            "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
+            "assets": super::cases::pack_seed_assets_with_files(&seed_json, &[]),
+        }),
+    );
+    let dataset_sha = seeded["datasetSha256"].as_str().unwrap();
+    let note_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "note/0").unwrap();
+    let before = read_typed_places(&host, &note_local);
+    assert!(
+        before.iter().any(|c| c == &target_id),
+        "linked folder must be recorded before cancel: {before:?}"
+    );
+
+    // Pure-cancel the unsynced placement intent (`relinkDocument` with empty targets).
+    let cancelled = call_ok(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({ "localId": note_local }),
+    );
+    assert_eq!(cancelled["changed"], true, "{cancelled}");
+    assert_eq!(
+        read_typed_places(&host, &note_local),
+        vec![ROOT_ID.to_owned()],
+        "cancelling unsynced folder link must narrow document_typed_places back to primary folder"
+    );
+}

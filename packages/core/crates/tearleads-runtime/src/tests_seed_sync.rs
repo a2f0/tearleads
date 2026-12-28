@@ -25,6 +25,8 @@ pub(crate) mod mock_server;
 mod reconcile_409;
 #[path = "tests_seed_sync_409_extra.rs"]
 mod reconcile_409_extra;
+#[path = "tests_seed_sync_409_owner.rs"]
+mod reconcile_409_owner;
 #[path = "tests_seed_sync_wakes.rs"]
 mod wakes;
 

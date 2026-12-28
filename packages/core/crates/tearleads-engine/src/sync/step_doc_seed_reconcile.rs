@@ -44,15 +44,40 @@ mod seed_merge;
 
 const MAX_SEED_VERIFY_CONTINUATIONS: u32 = 4;
 
+enum AdoptedSeedMode {
+    PureSeed(DocumentHistoryCheckpoint),
+    OwnerMerge(Option<DocumentHistoryCheckpoint>),
+}
+
+impl AdoptedSeedMode {
+    fn checkpoint_revision(&self) -> Option<&str> {
+        match self {
+            Self::PureSeed(cp) => Some(cp.revision.as_str()),
+            Self::OwnerMerge(cp) => cp.as_ref().map(|c| c.revision.as_str()),
+        }
+    }
+}
+
 struct AdoptedSeedState {
     row: DocumentRecord,
-    cp: DocumentHistoryCheckpoint,
+    mode: AdoptedSeedMode,
     tail: Vec<DocumentHistoryUpdate>,
 }
 
+fn is_pure_seed_revision(revision: &str) -> bool {
+    revision.starts_with("seed-")
+        && revision != "seed-owner-merge"
+        && !revision.ends_with("+owner-seed")
+        && revision != "seed-org-profile"
+        && !revision.ends_with("+org-name")
+}
+
 /// Loads local Continuity seed state when the document has never synced
-/// (`last_commit_lsn` and `committed_version` absent), its durable checkpoint
-/// carries a `seed-*` revision, and queued outbound updates exist.
+/// (`last_commit_lsn` and `committed_version` absent), queued outbound updates
+/// exist, and the document is either a pure Continuity seed (`seed-init:` with
+/// a pure `seed-*` checkpoint) or an unsynced owner self-contact merge
+/// (`seed-owner:`). Legacy owner-merge / org-profile revisions without
+/// `seed-owner:` are excluded so pre-merge edits are never dropped.
 fn load_adopted_seed_state<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -70,18 +95,23 @@ fn load_adopted_seed_state<S: StoragePort + ?Sized>(
     if row.last_commit_lsn.is_some() || row.committed_version.is_some() {
         return Ok(None);
     }
-    let Some(cp) = get_history_checkpoint(storage, app_kind, local_id)? else {
-        return Ok(None);
-    };
-    if !cp.revision.starts_with("seed-") {
-        return Ok(None);
-    }
     let queued = list_queued_history_updates(storage, app_kind, local_id)?;
     if queued.is_empty() {
         return Ok(None);
     }
+    let cp = get_history_checkpoint(storage, app_kind, local_id)?;
+    let mode = if queued.iter().any(|u| u.id.starts_with("seed-owner:")) {
+        AdoptedSeedMode::OwnerMerge(cp)
+    } else if let Some(cp) = cp
+        && is_pure_seed_revision(&cp.revision)
+        && queued.iter().any(|u| u.id.starts_with("seed-init:"))
+    {
+        AdoptedSeedMode::PureSeed(cp)
+    } else {
+        return Ok(None);
+    };
     let tail = list_history_tail_updates(storage, app_kind, local_id)?;
-    Ok(Some(AdoptedSeedState { row, cp, tail }))
+    Ok(Some(AdoptedSeedState { row, mode, tail }))
 }
 
 /// Returns `true` when `signed_ops` already contains this device's own local
@@ -190,7 +220,7 @@ fn commit_adopted_seed_replacement_cas<S: StoragePort + ?Sized>(
         else {
             return Ok(false);
         };
-        if Some(live.cp.revision.as_str()) != commit.expected_prev_rev
+        if live.mode.checkpoint_revision() != commit.expected_prev_rev
             || live.row.snapshot_end_version != expected_local_end_vv
             || live.tail.len() != consumed_set.len()
             || !live
@@ -329,11 +359,34 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         };
         let signed_vv = encode_encoded_version_vector(&signed_ops);
-        if server_holds_own_seed_lineage(&signed_ops, &signed_vv, &state.cp.end_version_vector)? {
+        let owner_stages = match &state.mode {
+            AdoptedSeedMode::PureSeed(_) => None,
+            AdoptedSeedMode::OwnerMerge(cp) => {
+                let Some(stages) = seed_merge::build_owner_merge_stages(cp.as_ref(), &state.tail)?
+                else {
+                    self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+                    return Ok(None);
+                };
+                Some(stages)
+            }
+        };
+        let lineage_vv = match (&state.mode, owner_stages.as_ref()) {
+            (AdoptedSeedMode::PureSeed(cp), _) => cp.end_version_vector.as_str(),
+            (AdoptedSeedMode::OwnerMerge(_), Some(stages)) => stages.lineage_vv.as_str(),
+            (AdoptedSeedMode::OwnerMerge(_), None) => "",
+        };
+        if server_holds_own_seed_lineage(&signed_ops, &signed_vv, lineage_vv)? {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         }
-        self.apply_adopted_seed_reconcile(deps, &verify.signed, &signed_ops, &signed_vv, state)
+        self.apply_adopted_seed_reconcile(
+            deps,
+            &verify.signed,
+            &signed_ops,
+            &signed_vv,
+            state,
+            owner_stages.as_ref(),
+        )
     }
 
     fn apply_adopted_seed_reconcile<P: StepPorts>(
@@ -343,6 +396,7 @@ impl DocumentSyncStepMachine {
         signed_ops: &VersionVector,
         signed_vv: &str,
         state: AdoptedSeedState,
+        owner_stages: Option<&seed_merge::OwnerMergeStages>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let local_recon =
             reconstruct_document_from_storage(deps.storage, &self.app_kind, &self.local_id, 1)?;
@@ -359,10 +413,21 @@ impl DocumentSyncStepMachine {
             (Some(salt), peer)
         };
         let mut working = seed_merge::clone_doc_with_peer(signed, write_peer)?;
-        if state.cp.revision.ends_with("+add") {
-            reapply_missing_seed_additions(&working, &state.tail)?;
+        match (&state.mode, owner_stages) {
+            (AdoptedSeedMode::PureSeed(cp), _) => {
+                if cp.revision.ends_with("+add") {
+                    reapply_missing_seed_additions(&working, &state.tail)?;
+                }
+                seed_merge::replay_post_seed_edits(&mut working, cp, &local_recon.doc, write_peer)?;
+            }
+            (AdoptedSeedMode::OwnerMerge(_), Some(stages)) => {
+                seed_merge::replay_owner_merge_edits(&working, stages)?;
+            }
+            (AdoptedSeedMode::OwnerMerge(_), None) => {
+                self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+                return Ok(None);
+            }
         }
-        seed_merge::replay_post_seed_edits(&mut working, &state.cp, &local_recon.doc, write_peer)?;
 
         let unsent = if working.oplog_vv() == *signed_ops {
             Zeroizing::new(Vec::new())
@@ -373,6 +438,7 @@ impl DocumentSyncStepMachine {
         let end_vv = encode_version_vector(&working);
         let consumed_row_ids: Vec<String> = state.tail.into_iter().map(|u| u.id).collect();
         let (new_rev, outbox_uid) = (random_uuid_v4(deps.rng)?, random_uuid_v4(deps.rng)?);
+        let expected_prev_rev = state.mode.checkpoint_revision();
         let replaced = commit_adopted_seed_replacement_cas(
             deps.storage,
             &self.document_id,
@@ -381,7 +447,7 @@ impl DocumentSyncStepMachine {
             &PeerRecoveryCommit {
                 app_kind: &self.app_kind,
                 local_id: &self.local_id,
-                expected_prev_rev: Some(&state.cp.revision),
+                expected_prev_rev,
                 new_rev: &new_rev,
                 snap: &snapshot,
                 end_vv: &end_vv,

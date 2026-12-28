@@ -5,10 +5,14 @@
 
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
+
+use crate::blobs::BlobStorePort;
+use crate::sync::attachments::seed_file_key;
 
 use crate::crdt::document_shape::{
     DOCUMENT_CONTENT_MAP_KEY, DocumentAttachment, DocumentRowAttribution, add_document_attachments,
@@ -272,4 +276,74 @@ pub(super) fn persist_owner_merge_online<S: StoragePort + ?Sized>(
         Ok(())
     })?;
     Ok(())
+}
+
+pub(super) type OwnerBlobWriteResult<'a> = (
+    Vec<(AttachmentBlobProjectionRecord, &'a PreparedAttachment)>,
+    Vec<String>,
+);
+
+/// Queue local blob uploads only for slots newly added by this merge or for
+/// unsynced contacts (`document_id: None`); synced pre-existing slots on a
+/// second device are left for normal attachment hydration.
+pub(super) fn eligible_owner_blob_slots(
+    is_unsynced: bool,
+    slots_before: &StringSet,
+    slots_after: StringSet,
+) -> StringSet {
+    if is_unsynced {
+        slots_after
+    } else {
+        slots_after
+            .into_iter()
+            .filter(|slot| !slots_before.contains(slot.as_str()))
+            .collect()
+    }
+}
+
+pub(super) fn write_missing_owner_blobs<'a, B>(
+    blob_store: &mut B,
+    local_id: &str,
+    prepared: &'a [PreparedAttachment],
+    held_slots: &StringSet,
+    eligible_slots: &StringSet,
+    timestamp_iso: &str,
+) -> Result<OwnerBlobWriteResult<'a>, SeedError>
+where
+    B: BlobStorePort + ?Sized,
+{
+    let mut records = Vec::new();
+    let mut newly_written_keys: Vec<String> = Vec::new();
+    for att in prepared {
+        let slot = att.intent.slot_id.as_str();
+        if held_slots.contains(slot) || !eligible_slots.contains(slot) {
+            continue;
+        }
+        let storage_key = seed_file_key(&att.intent.content_sha256);
+        let existed = blob_store.open_byte_source(&storage_key)?.is_some();
+        if let Err(err) = blob_store.write_blob(&storage_key, &att.bytes) {
+            for key in newly_written_keys.iter().rev() {
+                let _ = blob_store.delete_blob(key);
+            }
+            return Err(SeedError::Blob(err));
+        }
+        if !existed {
+            newly_written_keys.push(storage_key.clone());
+        }
+        records.push((
+            AttachmentBlobProjectionRecord {
+                local_id: local_id.to_owned(),
+                slot_id: att.intent.slot_id.clone(),
+                blob_id: None,
+                storage_key,
+                mime_type: att.intent.mime_type.clone(),
+                byte_length: i64::try_from(att.intent.byte_length).unwrap_or(i64::MAX),
+                content_sha256: att.intent.content_sha256.clone(),
+                updated_at: timestamp_iso.to_owned(),
+                detached_at: None,
+            },
+            att,
+        ));
+    }
+    Ok((records, newly_written_keys))
 }

@@ -8,7 +8,7 @@
 //! field key, and attachment slot ID so neither device's offline work is lost.
 
 use loro::LoroDoc;
-use tearleads_client::repos::history::DocumentHistoryCheckpoint;
+use tearleads_client::repos::history::{DocumentHistoryCheckpoint, DocumentHistoryUpdate};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
@@ -21,7 +21,7 @@ use crate::crdt::document_shape::{
 use crate::crdt::{
     EngineCrdtError, carry_edits, create_document_with_peer_id, decode_base64,
     decode_version_vector, encode_version_vector, export_full_history_snapshot, import_snapshot,
-    satisfies_version_vector,
+    import_updates, satisfies_version_vector,
 };
 use crate::editing::{read_stored_document_icon, write_stored_document_icon};
 
@@ -223,6 +223,188 @@ pub(super) fn replay_post_seed_edits(
         }
     }
     replay_post_seed_semantic(working, &seed_doc, local_doc)
+}
+
+/// Staged Loro snapshots around an unsynced owner self-contact's `seed-owner:`
+/// merge so 409 reconciliation preserves pre-merge user customizations and
+/// post-merge edits without overwriting remote peers' non-conflicting fields.
+pub(super) struct OwnerMergeStages {
+    pre_seed_base: LoroDoc,
+    pre_merge: LoroDoc,
+    post_owner: LoroDoc,
+    local_full: LoroDoc,
+    pub(super) lineage_vv: String,
+}
+
+pub(super) fn build_owner_merge_stages(
+    cp: Option<&DocumentHistoryCheckpoint>,
+    tail: &[DocumentHistoryUpdate],
+) -> Result<Option<OwnerMergeStages>, SyncError> {
+    let Some(first_owner) = tail.iter().position(|u| u.id.starts_with("seed-owner:")) else {
+        return Ok(None);
+    };
+    let Some(last_owner) = tail.iter().rposition(|u| u.id.starts_with("seed-owner:")) else {
+        return Ok(None);
+    };
+    let cp_bytes = match cp.filter(|c| !c.snapshot.is_empty()) {
+        Some(c) => Some(Zeroizing::new(decode_base64(&c.snapshot)?)),
+        None => None,
+    };
+    let has_pure_seed_cp = cp.is_some_and(|c| {
+        c.revision.starts_with("seed-")
+            && tail
+                .get(..first_owner)
+                .unwrap_or(&[])
+                .iter()
+                .any(|u| u.id.starts_with("seed-init:"))
+    });
+    let pre_seed_base = LoroDoc::new();
+    if has_pure_seed_cp && let Some(ref bytes) = cp_bytes {
+        import_snapshot(&pre_seed_base, bytes)?;
+    }
+    let pre_merge = LoroDoc::new();
+    if let Some(ref bytes) = cp_bytes {
+        import_snapshot(&pre_merge, bytes)?;
+    }
+    for row in tail.get(..first_owner).unwrap_or(&[]) {
+        let blob = Zeroizing::new(decode_base64(&row.update_data)?);
+        import_updates(&pre_merge, &[blob])?;
+    }
+    let post_owner = clone_doc_with_peer(&pre_merge, 1)?;
+    for row in tail.get(first_owner..=last_owner).unwrap_or(&[]) {
+        let blob = Zeroizing::new(decode_base64(&row.update_data)?);
+        import_updates(&post_owner, &[blob])?;
+    }
+    let local_full = clone_doc_with_peer(&post_owner, 1)?;
+    for row in tail.get(last_owner + 1..).unwrap_or(&[]) {
+        let blob = Zeroizing::new(decode_base64(&row.update_data)?);
+        import_updates(&local_full, &[blob])?;
+    }
+    let lineage_vv = encode_version_vector(&post_owner);
+    Ok(Some(OwnerMergeStages {
+        pre_seed_base,
+        pre_merge,
+        post_owner,
+        local_full,
+        lineage_vv,
+    }))
+}
+
+fn replay_preserved_owner_pre_merge(
+    target: &LoroDoc,
+    stages: &OwnerMergeStages,
+) -> Result<(), SyncError> {
+    let base_fields = read_raw_structured_fields(&stages.pre_seed_base);
+    let pre_fields = read_raw_structured_fields(&stages.pre_merge);
+    let post_fields = read_raw_structured_fields(&stages.post_owner);
+    let target_fields = read_raw_structured_fields(target);
+    let mut patch = StringMap::new();
+    for (k, pre_val) in &pre_fields {
+        if k == "isSelf" || k == "seedTag" {
+            continue;
+        }
+        if base_fields.get(k.as_str()) != Some(pre_val)
+            && post_fields.get(k.as_str()) == Some(pre_val)
+            && target_fields.get(k.as_str()) != Some(pre_val)
+            && let RawFieldValue::String(s) = pre_val
+        {
+            let _ = patch.insert(k.clone(), Some(s.clone()));
+        }
+    }
+    if !patch.is_empty() {
+        write_structured_fields(target, &patch)?;
+    }
+
+    let base_rows: StringMap<_> = list_document_rows(&stages.pre_seed_base)
+        .into_iter()
+        .map(|r| (r.id, r.fields))
+        .collect();
+    let post_rows: StringMap<_> = list_document_rows(&stages.post_owner)
+        .into_iter()
+        .map(|r| (r.id, r.fields))
+        .collect();
+    let target_rows: StringMap<_> = list_document_rows(target)
+        .into_iter()
+        .map(|r| (r.id, r.fields))
+        .collect();
+    for row in list_document_rows(&stages.pre_merge) {
+        if base_rows.get(row.id.as_str()) != Some(&row.fields)
+            && post_rows.get(row.id.as_str()) == Some(&row.fields)
+            && target_rows.get(row.id.as_str()) != Some(&row.fields)
+        {
+            let attr = DocumentRowAttribution {
+                user_id: row.updated_by,
+                at: row.updated_at,
+            };
+            replace_document_row(target, &row.id, &row.fields, &attr)?;
+        }
+    }
+
+    let base_atts: StringMap<_> = list_document_attachments(&stages.pre_seed_base)
+        .into_iter()
+        .map(|a| (a.slot_id.clone(), a))
+        .collect();
+    let post_slots: StringSet = list_document_attachments(&stages.post_owner)
+        .into_iter()
+        .map(|a| a.slot_id)
+        .collect();
+    let target_slots: StringSet = list_document_attachments(target)
+        .into_iter()
+        .map(|a| a.slot_id)
+        .collect();
+    let added_atts: Vec<_> = list_document_attachments(&stages.pre_merge)
+        .into_iter()
+        .filter(|a| {
+            base_atts.get(a.slot_id.as_str()) != Some(a)
+                && post_slots.contains(a.slot_id.as_str())
+                && !target_slots.contains(a.slot_id.as_str())
+        })
+        .collect();
+    if !added_atts.is_empty() {
+        add_document_attachments(target, &added_atts)?;
+    }
+
+    let (base_icon, pre_icon, post_icon) = (
+        read_stored_document_icon(&stages.pre_seed_base),
+        read_stored_document_icon(&stages.pre_merge),
+        read_stored_document_icon(&stages.post_owner),
+    );
+    if pre_icon != base_icon
+        && pre_icon == post_icon
+        && pre_icon != read_stored_document_icon(target)
+    {
+        let _ = write_stored_document_icon(target, pre_icon.as_deref())?;
+    }
+
+    let (base_text, pre_text, post_text) = (
+        read_document_text(&stages.pre_seed_base),
+        read_document_text(&stages.pre_merge),
+        read_document_text(&stages.post_owner),
+    );
+    if pre_text != base_text && pre_text == post_text {
+        let target_text = read_document_text(target);
+        let merged = text_merge::merge_three_way_text(&base_text, &target_text, &pre_text);
+        if merged != target_text {
+            set_document_text(target, &merged)?;
+        }
+    }
+    target.commit();
+    Ok(())
+}
+
+/// Replays both pre-merge user customizations preserved through `seed-owner:`
+/// and any post-seed edits made after `seed-owner:` onto `working`.
+pub(super) fn replay_owner_merge_edits(
+    working: &LoroDoc,
+    stages: &OwnerMergeStages,
+) -> Result<(), SyncError> {
+    replay_preserved_owner_pre_merge(working, stages)?;
+    stages.local_full.commit();
+    let local_end_vv = encode_version_vector(&stages.local_full);
+    if !satisfies_version_vector(Some(&stages.lineage_vv), &local_end_vv)? {
+        replay_post_seed_semantic(working, &stages.post_owner, &stages.local_full)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
