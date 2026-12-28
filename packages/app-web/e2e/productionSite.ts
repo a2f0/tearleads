@@ -8,7 +8,12 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { createServer } from "node:http";
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,6 +46,8 @@ export interface ProductionSite {
   readonly origin: string;
   /** Publishes another directory, as a deploy does. */
   readonly serve: (distDir: string) => void;
+  /** Forwards non-asset API requests to a local API origin (same-origin for CSP). */
+  readonly setApiOrigin: (apiOrigin: string | null) => void;
   /** While silent, the server takes every request and never answers it. */
   readonly setSilent: (silent: boolean) => void;
 }
@@ -61,6 +68,34 @@ async function readDeployCspHeader(): Promise<string> {
   return match[1].trim();
 }
 
+function proxyToApi(
+  apiOrigin: string,
+  request: IncomingMessage,
+  response: ServerResponse,
+): void {
+  const target = new URL(request.url ?? "/", apiOrigin);
+  // Keep the client's Host header so the dev API binds registration/login
+  // challenges to the same-origin proxy address the client signed for.
+  const upstream = httpRequest(
+    {
+      headers: { ...request.headers, connection: "close" },
+      hostname: target.hostname,
+      method: request.method ?? "GET",
+      path: `${target.pathname}${target.search}`,
+      port: target.port,
+    },
+    (upstreamRes) => {
+      response.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+      upstreamRes.pipe(response);
+    },
+  );
+  upstream.on("error", () => {
+    if (!response.headersSent) response.writeHead(502);
+    response.end();
+  });
+  request.pipe(upstream);
+}
+
 /** Builds one variant into `dist/` and serves it as Cloudflare does. */
 export async function startProductionSite(
   variant: string,
@@ -68,6 +103,7 @@ export async function startProductionSite(
   const cspHeader = await readDeployCspHeader();
   const distDir = join(appDir, "dist");
   let servedDir = distDir;
+  let apiOrigin: string | null = null;
   let isSilent = false;
   let lostRequests = 0;
   const server = createServer((request, response) => {
@@ -75,6 +111,10 @@ export async function startProductionSite(
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
     if (pathname === LOST_REQUEST_PATH) {
       lostRequests += 1;
+      return;
+    }
+    if (apiOrigin !== null && request.method !== "GET") {
+      proxyToApi(apiOrigin, request, response);
       return;
     }
     // Cloudflare Static Assets redirects this filename to its canonical URL.
@@ -97,6 +137,10 @@ export async function startProductionSite(
         response.end(bytes);
       },
       () => {
+        if (apiOrigin !== null) {
+          proxyToApi(apiOrigin, request, response);
+          return;
+        }
         response.writeHead(404);
         response.end();
       },
@@ -137,6 +181,9 @@ export async function startProductionSite(
       origin,
       serve: (nextDir) => {
         servedDir = nextDir;
+      },
+      setApiOrigin: (nextApiOrigin) => {
+        apiOrigin = nextApiOrigin;
       },
       setSilent: (silent) => {
         isSilent = silent;

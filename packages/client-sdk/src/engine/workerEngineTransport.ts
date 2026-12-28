@@ -53,33 +53,6 @@ export function createWorkerEngineTransport(
   };
 }
 
-function appendAllowLocalSeedingHash(rawHash: string): string {
-  const stripped = rawHash.startsWith("#") ? rawHash.slice(1) : rawHash;
-  const params = new URLSearchParams(stripped);
-  params.set("allowLocalSeeding", "1");
-  return `#${params.toString()}`;
-}
-
-function resolveBrowserWorkerUrl(
-  workerUrl: string | URL | undefined,
-  allowLocalSeeding: boolean | undefined,
-): string | URL | undefined {
-  if (allowLocalSeeding !== true) {
-    return workerUrl;
-  }
-  const base = workerUrl ?? "/engine-worker.js";
-  if (typeof base === "string") {
-    const hashIdx = base.indexOf("#");
-    if (hashIdx === -1) {
-      return `${base}#allowLocalSeeding=1`;
-    }
-    return `${base.slice(0, hashIdx)}${appendAllowLocalSeedingHash(base.slice(hashIdx))}`;
-  }
-  const copy = new URL(base.href);
-  copy.hash = appendAllowLocalSeedingHash(copy.hash);
-  return copy;
-}
-
 /**
  * Opens a reactive browser {@link EngineClient} backed by the co-located
  * `/engine-worker.js` Dedicated Worker coordinator with ownership of its
@@ -99,11 +72,8 @@ export function createBrowserRustEngineClient(options: {
   readonly scopeKey: string;
   readonly workerUrl?: string | URL | undefined;
 }): EngineClient {
-  const resolvedWorkerUrl = resolveBrowserWorkerUrl(
-    options.workerUrl,
-    options.allowLocalSeeding,
-  );
   const coordinator = createBrowserRustEngineCoordinator({
+    ...(options.allowLocalSeeding === true ? { allowLocalSeeding: true } : {}),
     ...(options.onEngineWait !== undefined
       ? { onEngineWait: options.onEngineWait }
       : {}),
@@ -120,8 +90,8 @@ export function createBrowserRustEngineClient(options: {
         : {}),
       scopeKey: options.scopeKey,
     },
-    ...(resolvedWorkerUrl !== undefined
-      ? { workerUrl: resolvedWorkerUrl }
+    ...(options.workerUrl !== undefined
+      ? { workerUrl: options.workerUrl }
       : {}),
   });
   return createEngineClient(

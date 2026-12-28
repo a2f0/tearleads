@@ -385,63 +385,69 @@ describe("non-native transport seeding gate, sync-status extraction, and restore
     expect(remoteCalls).toEqual(["syncInit", "syncStep"]);
   });
 
-  test("registerCoLocatedRustEngineWorker reads self.location allowLocalSeeding opt-in", async () => {
+  test("registerCoLocatedRustEngineWorker reads self.name and self.location allowLocalSeeding opt-in", async () => {
     const originalLocation = Object.getOwnPropertyDescriptor(
       globalThis,
       "location",
     );
-    const makeScope = () => ({
+    const originalName = Object.getOwnPropertyDescriptor(globalThis, "name");
+    const restore = (key: string, desc: PropertyDescriptor | undefined) => {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else Reflect.deleteProperty(globalThis, key);
+    };
+    const scope = {
       addEventListener() {},
       postMessage() {},
       removeEventListener() {},
-    });
-    const probeLocation = async (href: string) => {
-      Object.defineProperty(globalThis, "location", {
-        configurable: true,
-        value: { href },
-        writable: true,
-      });
-      const host = registerCoLocatedRustEngineWorker(makeScope());
-      try {
-        return await dispatchEngineRequest(host, {
-          id: 1,
-          method: "seedLocalSyncRefusals",
-          params: SAMPLE_REFUSALS_PARAMS,
-        });
-      } finally {
-        host.dispose();
-      }
     };
+    const baseUrl = "https://app.example.test/engine-worker.js";
+    // Service Worker cache responses strip URL fragments from self.location.href,
+    // so WorkerOptions.name (`self.name`) is the primary startup opt-in channel.
+    const cases: ReadonlyArray<readonly [string, string | undefined, RegExp]> =
+      [
+        [baseUrl, undefined, /disabled on this engine transport/],
+        [baseUrl, "allowLocalSeeding=0", /disabled on this engine transport/],
+        [baseUrl, "allowLocalSeeding=1", /worker is not open/],
+        [baseUrl, "foo=bar&allowLocalSeeding=1", /worker is not open/],
+        [
+          `${baseUrl}#foo=bar&allowLocalSeeding=1`,
+          undefined,
+          /worker is not open/,
+        ],
+        [`${baseUrl}?allowLocalSeeding=1`, undefined, /worker is not open/],
+      ];
     try {
-      const blocked = await probeLocation(
-        "https://app.example.test/engine-worker.js",
-      );
-      expect(blocked.ok).toBe(false);
-      if (!blocked.ok) {
-        expect(blocked.error).toMatch(/disabled on this engine transport/);
-      }
-
-      const hashOptIn = await probeLocation(
-        "https://app.example.test/engine-worker.js#foo=bar&allowLocalSeeding=1",
-      );
-      expect(hashOptIn.ok).toBe(false);
-      if (!hashOptIn.ok) {
-        expect(hashOptIn.error).toMatch(/worker is not open/);
-      }
-
-      const queryOptIn = await probeLocation(
-        "https://app.example.test/engine-worker.js?allowLocalSeeding=1",
-      );
-      expect(queryOptIn.ok).toBe(false);
-      if (!queryOptIn.ok) {
-        expect(queryOptIn.error).toMatch(/worker is not open/);
+      for (const [href, name, expectedError] of cases) {
+        Object.defineProperty(globalThis, "location", {
+          configurable: true,
+          value: { href },
+          writable: true,
+        });
+        if (name !== undefined) {
+          Object.defineProperty(globalThis, "name", {
+            configurable: true,
+            value: name,
+            writable: true,
+          });
+        } else {
+          Reflect.deleteProperty(globalThis, "name");
+        }
+        const host = registerCoLocatedRustEngineWorker(scope);
+        try {
+          const response = await dispatchEngineRequest(host, {
+            id: 1,
+            method: "seedLocalSyncRefusals",
+            params: SAMPLE_REFUSALS_PARAMS,
+          });
+          expect(response.ok).toBe(false);
+          if (!response.ok) expect(response.error).toMatch(expectedError);
+        } finally {
+          host.dispose();
+        }
       }
     } finally {
-      if (originalLocation) {
-        Object.defineProperty(globalThis, "location", originalLocation);
-      } else {
-        Reflect.deleteProperty(globalThis, "location");
-      }
+      restore("location", originalLocation);
+      restore("name", originalName);
     }
   });
 });

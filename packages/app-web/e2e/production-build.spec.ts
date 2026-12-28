@@ -2,11 +2,13 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { DEMO_BOOTSTRAP_SYNC_TIMEOUT_MS } from "./demoServer";
 import { cjkPdf, uploadAndOpenPdf } from "./pdfFixtures";
 import { menuButton, PAGE_CORE, waitForServiceWorker } from "./productionPage";
 import { observeProductionSentry } from "./productionSentryAssertions";
 import { type ProductionSite, startProductionSite } from "./productionSite";
 import { testReleaseUpdate } from "./releaseUpdateTests";
+import { SIGNED_IN_API_URL } from "./signedInServer";
 
 async function assertDemoLayout(page: Page): Promise<void> {
   const originalViewport = page.viewportSize();
@@ -203,6 +205,64 @@ function testSilentServer(site: () => ProductionSite): void {
   });
 }
 
+function testDemoContinuitySeeding(site: () => ProductionSite): void {
+  test("continuity seeding works when the engine worker comes from the service worker", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000 + DEMO_BOOTSTRAP_SYNC_TIMEOUT_MS);
+    site().setApiOrigin(SIGNED_IN_API_URL);
+    try {
+      await page.goto(site().origin);
+      const leftPane = page.locator(".pane-left");
+      const rightPane = page.locator(".pane-right");
+      await expect(leftPane).toBeVisible();
+      await expect(rightPane).toBeVisible();
+      await waitForServiceWorker(page);
+      // Wait for both peers' initial registration and bootstrap sync to settle
+      // before reloading so in-flight POSTs are not aborted mid-flight (see demo-reload).
+      await Promise.all([
+        expect(
+          leftPane.getByRole("button", {
+            exact: true,
+            name: "All changes synced",
+          }),
+        ).toBeVisible({ timeout: DEMO_BOOTSTRAP_SYNC_TIMEOUT_MS }),
+        expect(
+          rightPane.getByRole("button", {
+            exact: true,
+            name: "All changes synced",
+          }),
+        ).toBeVisible({ timeout: DEMO_BOOTSTRAP_SYNC_TIMEOUT_MS }),
+      ]);
+
+      // Reload under the controlling service worker so /engine/*/engine-worker.js
+      // is served from Cache Storage (whose cached Response.url has no #fragment).
+      await page.reload();
+      await expect(leftPane).toBeVisible();
+      await waitForServiceWorker(page);
+
+      await leftPane.getByRole("button", { exact: true, name: "Menu" }).click();
+      await leftPane.getByRole("link", { name: "System Monitor" }).click();
+      const seedTab = leftPane.getByRole("tab", { name: "Seed" });
+      await expect(seedTab).toBeVisible({ timeout: 30_000 });
+      await seedTab.click();
+
+      const seedContinuityButton = leftPane.getByRole("button", {
+        name: "Seed Continuity Dataset",
+      });
+      await expect(seedContinuityButton).toBeEnabled({ timeout: 30_000 });
+      await seedContinuityButton.click();
+
+      await expect(
+        leftPane.getByText(/Seeded Continuity dataset/u),
+      ).toBeVisible({ timeout: 45_000 });
+      await expect(leftPane.getByText("Seeding failed")).toHaveCount(0);
+    } finally {
+      site().setApiOrigin(null);
+    }
+  });
+}
+
 for (const variant of ["app", "demo"]) {
   test.describe(`production ${variant}`, () => {
     let site: ProductionSite;
@@ -290,6 +350,9 @@ for (const variant of ["app", "demo"]) {
       testPageCoreDownload(() => site);
       testReleaseUpdate(() => site);
       testSilentServer(() => site);
+    }
+    if (variant === "demo") {
+      testDemoContinuitySeeding(() => site);
     }
   });
 }

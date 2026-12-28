@@ -29,6 +29,13 @@ export interface CreateBrowserRustEngineCoordinatorOptions
     CreateCoLocatedRustEngineCoordinatorOptions,
     "createWorker" | "engineId"
   > {
+  /**
+   * Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`,
+   * `seedLocalSyncRefusals`) inside the worker. Delivered via
+   * `WorkerOptions.name` so Service Worker cache responses cannot strip it
+   * from the worker URL. Defaults to `false`.
+   */
+  readonly allowLocalSeeding?: boolean | undefined;
   /** Reports why the engine does not serve this tab, and `null` once it does. */
   readonly onEngineWait?:
     | ((reason: EngineWaitReason | null) => void)
@@ -63,6 +70,7 @@ export function createBrowserRustEngineCoordinator(
   options: CreateBrowserRustEngineCoordinatorOptions,
 ): CoLocatedRustEngineCoordinator {
   const {
+    allowLocalSeeding,
     onEngineWait,
     workerUrl = DEFAULT_RUST_ENGINE_WORKER_URL,
     workerConstructor,
@@ -73,9 +81,13 @@ export function createBrowserRustEngineCoordinator(
     evictCachedDatabasePages();
   }
   const notice = onEngineWait ? createEngineWaitNotice(onEngineWait) : null;
+  const workerOptions: WorkerOptions =
+    allowLocalSeeding === true
+      ? { name: "allowLocalSeeding=1", type: "module" }
+      : { type: "module" };
   return createCoLocatedRustEngineCoordinator({
     ...rest,
-    createWorker: () => new ResolvedWorker(workerUrl, { type: "module" }),
+    createWorker: () => new ResolvedWorker(workerUrl, workerOptions),
     engineId: String(workerUrl).replace(/#.*$/u, ""),
     onLeaderChange: (event) => {
       // First: the host's callback may throw, and the wait is over either way.

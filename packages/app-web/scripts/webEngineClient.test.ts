@@ -30,14 +30,17 @@ afterEach(() => {
 
 describe("createWebEngineClient", () => {
   test("creates an EngineClient targeting the development server's /engine-worker.js, forwards blobKey/runtimePeerSeed, and deletes cleanly", async () => {
-    const workerUrls: Array<string | URL> = [];
+    const workerCreations: Array<{
+      readonly options: WorkerOptions | undefined;
+      readonly url: string | URL;
+    }> = [];
     const postedRequests: Array<unknown> = [];
     let terminatedCount = 0;
 
     class StubWorker {
       private readonly listeners = new Set<(event: MessageEvent) => void>();
-      constructor(url: string | URL) {
-        workerUrls.push(url);
+      constructor(url: string | URL, options?: WorkerOptions) {
+        workerCreations.push({ options, url });
         // A worker reports by itself once its script runs.
         queueMicrotask(() => this.emit({ event: "workerStarted" }));
       }
@@ -151,7 +154,10 @@ describe("createWebEngineClient", () => {
       scopeKey: "scope-other",
     });
 
-    expect(workerUrls).toEqual(["/engine-worker.js", "/engine-worker.js"]);
+    expect(workerCreations).toEqual([
+      { options: { type: "module" }, url: "/engine-worker.js" },
+      { options: { type: "module" }, url: "/engine-worker.js" },
+    ]);
     expect(terminatedCount).toBe(2);
     expect(postedRequests.at(-1)).toMatchObject({
       method: "delete",
@@ -163,17 +169,21 @@ describe("createWebEngineClient", () => {
       },
     });
 
-    // Ephemeral seed-account engine client opens in-memory with allowLocalSeeding opt-in.
+    // Ephemeral seed-account engine client opens in-memory with allowLocalSeeding
+    // opt-in delivered via WorkerOptions.name so Service Worker cache hits keep it.
     const seedClient = await createWebSeedAccountEngineClient();
     const seedVer = await seedClient.dispatch({ method: "version" });
     expect(seedVer.kind).toBe("version");
-    expect(workerUrls.at(-1)).toBe("/engine-worker.js#allowLocalSeeding=1");
+    expect(workerCreations.at(-1)).toEqual({
+      options: { name: "allowLocalSeeding=1", type: "module" },
+      url: "/engine-worker.js",
+    });
     await seedClient.close();
 
     // A release names its own worker, in each of the three ways to start one.
     const releaseWorker = "/engine/abc123/engine-worker.js";
     process.env.BUN_PUBLIC_ENGINE_WORKER_URL = releaseWorker;
-    workerUrls.length = 0;
+    workerCreations.length = 0;
     const releaseClient = await createWebEngineClient({
       dbName: "web-engine-release",
       key: "test-key",
@@ -182,6 +192,15 @@ describe("createWebEngineClient", () => {
     });
     await releaseClient.dispatch({ method: "version" });
     await releaseClient.close();
+    const releaseDemoClient = await createWebEngineClient({
+      allowLocalSeeding: true,
+      dbName: "web-engine-demo-release",
+      key: "test-key",
+      persistence: "memory",
+      scopeKey: "scope-demo-release",
+    });
+    await releaseDemoClient.dispatch({ method: "version" });
+    await releaseDemoClient.close();
     await deleteWebEngineDatabase({
       dbName: "/app-identity-release.db",
       persistence: "opfs-sahpool",
@@ -190,10 +209,17 @@ describe("createWebEngineClient", () => {
     const releaseSeedClient = await createWebSeedAccountEngineClient();
     await releaseSeedClient.dispatch({ method: "version" });
     await releaseSeedClient.close();
-    expect(workerUrls).toEqual([
-      releaseWorker,
-      releaseWorker,
-      `${releaseWorker}#allowLocalSeeding=1`,
+    expect(workerCreations).toEqual([
+      { options: { type: "module" }, url: releaseWorker },
+      {
+        options: { name: "allowLocalSeeding=1", type: "module" },
+        url: releaseWorker,
+      },
+      { options: { type: "module" }, url: releaseWorker },
+      {
+        options: { name: "allowLocalSeeding=1", type: "module" },
+        url: releaseWorker,
+      },
     ]);
   });
 });
