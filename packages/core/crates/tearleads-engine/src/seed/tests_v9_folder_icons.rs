@@ -99,6 +99,7 @@ fn local_seed_backfills_synced_v8_folder_icon_via_container_metadata_crdt() {
         .get_map("container")
         .insert("displayName", "Family")
         .unwrap();
+    meta_doc.commit();
     let meta_vv = encode_version_vector(&meta_doc);
     let mut record = v9_base_doc_record(
         CONTAINER_METADATA_APP_KIND,
