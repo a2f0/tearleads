@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use crate::admin::http::AdminHttpClient;
 use crate::admin::personal_org_rotation::{
     PendingPersonalOrgRotationFlushOutcome, PersonalOrgRotationActor,
-    flush_pending_personal_org_rotation,
+    flush_pending_personal_org_rotation, rotate_personal_org_after_device_removal,
 };
 use crate::admin::policy_mutations_ops::{
     InitialGroupPolicyInput, InitialOrgPolicyInput, build_initial_group_policy,
@@ -455,4 +455,38 @@ fn concurrent_409_conflicts_retry_bounded_and_clear_pending_marker() {
     let actor3 = mat3.actor(&root);
     let res3 = run_flush(&mut db3, &mut http, &mut rng, &mut held, &actor3).unwrap();
     assert!(matches!(res3, PendingPersonalOrgRotationFlushOutcome::None));
+}
+
+#[test]
+fn admins_commits_then_members_409_skips_re_rotating_admins_even_with_unconditional_epoch() {
+    let mut rng = TestRng(65);
+    let (root, _dir1, mut db1, _dir3, _db3, mut http) =
+        setup_two_devices_removed_to_epoch2(&mut rng);
+    let mat1 = build_user_keys_map(&mut db1);
+    let actor1 = mat1.actor(&root);
+    let mut held = HeldProjectionCitations::default();
+    let clock = FixedClock(NOW_MS);
+
+    // 1st commit (Admins) succeeds, 2nd commit (Members) hits 409, 3rd commit (Members retry) succeeds.
+    http.refusals = vec![200, 409];
+    let mut client = admin_client(&mut http, &clock);
+    let outcome = rotate_personal_org_after_device_removal(
+        &mut db1,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+        &actor1,
+        ORG_ID,
+        None,
+        NOW_MS,
+        NOW_ISO,
+    )
+    .unwrap();
+    drop(client);
+    assert!(!outcome.skipped);
+    assert!(outcome.rotated_admins);
+    assert!(outcome.rotated_members);
+    // Exactly 2 commits total: Admins was NOT rotated a second time on retry!
+    assert_eq!(http.commit_count, 2);
 }

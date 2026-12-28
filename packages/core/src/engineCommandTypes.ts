@@ -1,5 +1,9 @@
 import type { EngineListLocalIntentsOptions } from "./engineLocalIntents";
 import type { EngineMutationMethods } from "./engineMutationTypes";
+import type {
+  EngineLocalPolicyHistoryPage,
+  EngineLocalPolicyHistoryPageInput,
+} from "./engineProtoPolicyHistoryMappers";
 import type { EngineQueryMethods } from "./engineQueryTypes";
 import type { EngineSessionMethods } from "./engineSessionTypes";
 import type { EngineWasmHostState } from "./engineWasmState";
@@ -306,6 +310,9 @@ export interface EngineDomainMethods
     organizationId: string,
     requesterUserId?: string,
   ): EngineOrgReadModelResult;
+  getLocalPolicyHistoryPage(
+    input: EngineLocalPolicyHistoryPageInput,
+  ): EngineLocalPolicyHistoryPage | null;
   listOrgSyncPauses(): EngineOrgSyncPausesResult;
   setOrgSyncPause(
     organizationId: string,

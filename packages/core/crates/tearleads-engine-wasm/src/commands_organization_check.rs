@@ -18,6 +18,7 @@ use tearleads_engine::sync::step_projection_checkpoints::{
 };
 use tearleads_engine::sync::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
 
+use crate::commands_verified_read::policy_parallel::ORG_POLICY_HISTORY_PROGRESS_KEY;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteWorkflowOpState, http_request_digest,
@@ -316,7 +317,11 @@ impl WasmSyncRuntime {
             run.answers = answers;
             if report.settled > 0 {
                 run.settled += report.settled;
-                push_invalidation_effect(effects, &["org-manager"]);
+                let slice = match run.check {
+                    OrganizationCheck::OrgPolicyWarm { .. } => ORG_POLICY_HISTORY_PROGRESS_KEY,
+                    _ => "org-manager",
+                };
+                push_invalidation_effect(effects, &[slice]);
                 self.note_shared_org_rotation_wanted(
                     Some(run.organization_id.clone()),
                     host.now_ms(),

@@ -138,9 +138,9 @@ where
             "organization policy-history beforeVersion must be >= 2",
         ));
     }
-    let path = organization_policy_history_path(organization_id, state_hash, before_version);
+    let path = organization_policy_history_path(organization_id, state_hash, before_version, None);
     let resp = client.get_json(&path, true)?;
-    parse_organization_policy_history_page(&resp, organization_id, state_hash, before_version)
+    parse_organization_policy_history_page(&resp, organization_id, state_hash, before_version, None)
 }
 
 /// Path of one page of an organization's policy history.
@@ -148,11 +148,15 @@ pub(super) fn organization_policy_history_path(
     organization_id: &str,
     state_hash: &str,
     before_version: Option<u64>,
+    after_version: Option<u64>,
 ) -> String {
     let mut path = format!("/organizations/{organization_id}/policy-history");
     push_query_param(&mut path, "stateHash", state_hash);
     if let Some(bv) = before_version {
         push_query_param(&mut path, "beforeVersion", &bv.to_string());
+    }
+    if let Some(av) = after_version {
+        push_query_param(&mut path, "afterVersion", &av.to_string());
     }
     path
 }
@@ -288,6 +292,7 @@ pub(super) fn parse_organization_policy_history_page(
     expected_org_id: &str,
     expected_state_hash: &str,
     expected_before: Option<u64>,
+    expected_after: Option<u64>,
 ) -> Result<OrganizationPolicyHistoryPage, SyncError> {
     let ctx = "org_policy_history";
     let root = req_obj(value, ctx)?;
@@ -346,7 +351,14 @@ pub(super) fn parse_organization_policy_history_page(
     let payloads_arr = req_array(ev, "organizationPayloads", "org_policy_history.evidence")?;
     let organization_payloads = payloads_arr
         .iter()
-        .map(|item| parse_organization_payload_evidence(item, expected_org_id, before_version))
+        .map(|item| {
+            parse_organization_payload_evidence(
+                item,
+                expected_org_id,
+                before_version,
+                expected_after,
+            )
+        })
         .collect::<Result<Vec<_>, SyncError>>()?;
     let groups_arr = req_array(ev, "groups", "org_policy_history.evidence")?;
     let mut group_sources = Vec::with_capacity(groups_arr.len());
@@ -369,6 +381,7 @@ fn parse_organization_payload_evidence(
     item: &Value,
     expected_org_id: &str,
     before_version: u64,
+    expected_after: Option<u64>,
 ) -> Result<OrganizationDirectoryPayloadEvidence, SyncError> {
     let obj = req_obj(item, "org_policy_history.organizationPayloads.item")?;
     let ref_val = obj
@@ -378,6 +391,7 @@ fn parse_organization_payload_evidence(
     if reference.principal_type != "organization"
         || reference.principal_id != expected_org_id
         || reference.version >= before_version
+        || expected_after.is_some_and(|after| reference.version <= after)
     {
         return Err(SyncError::Protocol(
             "organizationPayload reference outside target organization or beforeVersion window"

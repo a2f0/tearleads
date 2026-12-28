@@ -57,6 +57,8 @@ pub use sync::abi::{
     tearleads_native_engine_cancel_background_sync, tearleads_native_engine_enable_native_sync,
     tearleads_native_engine_poll_events, tearleads_native_engine_run_background_sync,
 };
+#[cfg(all(not(target_arch = "wasm32"), feature = "test-support"))]
+pub use sync::parsers as sync_parsers;
 
 include!(concat!(env!("OUT_DIR"), "/native_abi_contract.rs"));
 

@@ -9,6 +9,8 @@ pub(crate) mod events;
 pub(crate) mod handle_mode;
 mod http;
 mod http_deliver;
+#[cfg(feature = "test-support")]
+pub mod parsers;
 pub(crate) mod proto;
 pub(crate) mod runtime;
 mod worker;

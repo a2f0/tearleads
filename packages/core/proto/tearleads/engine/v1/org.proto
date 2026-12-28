@@ -3,6 +3,7 @@ syntax = "proto3";
 package tearleads.engine.v1;
 
 import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/org_policy_history.proto";
 
 // Stateful local organization read-model, identity pin binding, sync-pause,
 // local intent/notice, security incident, device enrollment, local org data
@@ -14,6 +15,7 @@ service EngineOrgService {
   rpc GetOrganizationRoot(GetOrganizationRootRequest) returns (GetOrganizationRootResponse);
   rpc ListLocalOrganizations(ListLocalOrganizationsRequest) returns (ListLocalOrganizationsResponse);
   rpc GetOrgReadModel(GetOrgReadModelRequest) returns (GetOrgReadModelResponse);
+  rpc GetLocalPolicyHistoryPage(GetLocalPolicyHistoryPageRequest) returns (GetLocalPolicyHistoryPageResponse);
   rpc ListOrgSyncPauses(ListOrgSyncPausesRequest) returns (ListOrgSyncPausesResponse);
   rpc SetOrgSyncPause(SetOrgSyncPauseRequest) returns (SetOrgSyncPauseResponse);
   rpc ListLocalIntents(ListLocalIntentsRequest) returns (ListLocalIntentsResponse);

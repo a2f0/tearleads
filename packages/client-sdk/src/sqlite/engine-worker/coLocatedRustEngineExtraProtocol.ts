@@ -14,6 +14,8 @@ import type {
   EngineListLocalIntentsOptions,
   EngineLocalCopyCondition,
   EngineLocalIntentSummary,
+  EngineLocalPolicyHistoryPage,
+  EngineLocalPolicyHistoryPageInput,
   EngineLocalSyncNoticeSummary,
   EngineOpenDocumentSessionInput,
   EngineOrgReadModelResult,
@@ -91,6 +93,11 @@ export type CoLocatedRustEngineExtraRequest =
       readonly method: "getOrgReadModel";
       readonly organizationId: string;
       readonly requesterUserId?: string;
+    }
+  | {
+      readonly id: number;
+      readonly method: "getLocalPolicyHistoryPage";
+      readonly input: EngineLocalPolicyHistoryPageInput;
     }
   | { readonly id: number; readonly method: "listOrgSyncPauses" }
   | {
@@ -190,6 +197,10 @@ export type CoLocatedRustEngineExtraResultPayload =
   | {
       readonly kind: "orgReadModel";
       readonly readModel: EngineOrgReadModelResult;
+    }
+  | {
+      readonly kind: "localPolicyHistoryPage";
+      readonly page: EngineLocalPolicyHistoryPage | null;
     }
   | {
       readonly kind: "orgSyncPauses";

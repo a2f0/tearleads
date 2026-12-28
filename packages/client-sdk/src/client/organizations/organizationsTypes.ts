@@ -208,6 +208,9 @@ export interface Organizations {
   loadPolicyHistory: (
     beforeVersion?: number,
   ) => Promise<OrganizationPolicyHistory | null>;
+  loadLocalPolicyHistory: (
+    beforeVersion?: number,
+  ) => Promise<OrganizationPolicyHistory | null>;
   loadUserDetail: (userId: string) => Promise<OrganizationUserDetail | null>;
   updateRosterEntry: (
     userId: string,

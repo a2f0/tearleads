@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+
+// Local-first verified policy history page snapshot messages referenced by
+// `EngineOrgService.GetLocalPolicyHistoryPage` in `org.proto`.
+
+enum PolicyHistoryPrincipalType {
+  POLICY_HISTORY_PRINCIPAL_TYPE_UNSPECIFIED = 0;
+  POLICY_HISTORY_PRINCIPAL_TYPE_ORGANIZATION = 1;
+  POLICY_HISTORY_PRINCIPAL_TYPE_GROUP = 2;
+}
+
+enum PolicyHistoryGroupDetailsStatus {
+  POLICY_HISTORY_GROUP_DETAILS_STATUS_UNSPECIFIED = 0;
+  POLICY_HISTORY_GROUP_DETAILS_STATUS_READY = 1;
+  POLICY_HISTORY_GROUP_DETAILS_STATUS_PENDING = 2;
+  POLICY_HISTORY_GROUP_DETAILS_STATUS_UNAVAILABLE = 3;
+}
+
+message GetLocalPolicyHistoryPageRequest {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  PolicyHistoryPrincipalType principal_type = 2;
+  string principal_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  string pinned_state_hash = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional uint64 before_version = 5;
+}
+
+message PolicyHistoryMemberChange {
+  string change_type = 1;
+  string user_id = 2;
+  optional string previous_role = 3;
+  optional string next_role = 4;
+}
+
+message PolicyHistoryGrantChange {
+  string container_id = 1;
+  optional string previous_access = 2;
+  optional string next_access = 3;
+}
+
+message PolicyHistoryGroupChange {
+  string group_id = 1;
+  string change_type = 2;
+  optional uint64 previous_version = 3;
+  uint64 version = 4;
+  optional uint64 previous_key_epoch = 5;
+  uint64 key_epoch = 6;
+  PolicyHistoryGroupDetailsStatus group_details_status = 7;
+  bool has_details = 8;
+  repeated PolicyHistoryMemberChange changes = 9;
+  repeated PolicyHistoryGrantChange grant_changes = 10;
+}
+
+message PolicyHistoryEntry {
+  uint64 version = 1;
+  string state_hash = 2;
+  uint64 key_epoch = 3;
+  uint64 member_count = 4;
+  string signer_user_id = 5;
+  string signer_user_key_fingerprint = 6;
+  string signed_at = 7;
+  string created_at = 8;
+  repeated PolicyHistoryMemberChange changes = 9;
+  bool has_group_changes = 10;
+  repeated PolicyHistoryGroupChange group_changes = 11;
+}
+
+message LocalPolicyHistoryPage {
+  PolicyHistoryPrincipalType principal_type = 1;
+  string principal_id = 2;
+  optional uint64 next_before_version = 3;
+  repeated PolicyHistoryEntry entries = 4;
+  bool is_complete = 5;
+}
+
+message GetLocalPolicyHistoryPageResponse {
+  optional LocalPolicyHistoryPage page = 1;
+}

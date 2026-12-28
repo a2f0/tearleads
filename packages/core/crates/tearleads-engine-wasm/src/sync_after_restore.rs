@@ -26,6 +26,12 @@ impl WasmSyncRuntime {
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.engine.forget_organization_pauses();
         self.memberships.refresh_pending = true;
+        if let Some(org_id) = self.active_organization_id().map(str::to_owned) {
+            if self.is_realtime_acknowledged() {
+                self.org_read_model_syncs.enqueue_hint(&org_id, None);
+            }
+            self.checks.org_policy_warm.start_over(&org_id);
+        }
         self.engine.request_container_crawl(None);
         if let Some(executor) = self.executor.as_mut() {
             executor.clear_prefetched_doc_caches();

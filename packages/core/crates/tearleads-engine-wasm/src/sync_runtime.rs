@@ -3,6 +3,8 @@
 //! execute `fetch()`, `WebSocket`, and `setTimeout()` asynchronously without
 //! blocking local SQLite UI queries or using synchronous XHR / `SharedArrayBuffer`.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -13,6 +15,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands_organization_check::OrganizationChecks;
+use crate::commands_verified_read::policy_parallel::ParallelPolicyReadWorkflow;
 use crate::enrollment_retry::EnrollmentRetry;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::personal_org_rotation_retry::{PersonalOrgRotationEvent, PersonalOrgRotationRetry};
@@ -143,6 +146,8 @@ pub(crate) struct WasmSyncRuntime {
     /// Untrusted realtime `user_key_epoch_changed` hints observed on the active
     /// connection (`user_id -> max hinted key_epoch`), cleared on disconnect.
     pub(crate) hinted_user_key_epochs: StringMap<u32>,
+    /// Active foreground parallel `loadPolicyHistoryPage` workflows keyed by `workflow_id`.
+    pub(crate) parallel_policy_reads: BTreeMap<u64, ParallelPolicyReadWorkflow>,
 }
 
 impl WasmSyncRuntime {
@@ -192,6 +197,7 @@ impl WasmSyncRuntime {
             attempted_root_proof_backfills: std::cell::RefCell::new(StringSet::new()),
             lost_ops_reconcile_cursor: None,
             hinted_user_key_epochs: StringMap::new(),
+            parallel_policy_reads: BTreeMap::new(),
         }
     }
 
@@ -320,7 +326,8 @@ impl WasmSyncRuntime {
         let workflow_result = self
             .expire_stalled_login_enrollment(host, &mut effects)
             .or_else(|| self.expire_stalled_removal_rotation(host, &mut effects))
-            .or_else(|| self.finish_released_reads(host, sync_deps, &mut effects));
+            .or_else(|| self.finish_released_reads(host, sync_deps, &mut effects))
+            .or_else(|| self.pump_parallel_policy_reads(host, &mut effects));
         self.pump_effects(host, sync_deps, &mut effects);
         (effects, workflow_result)
     }

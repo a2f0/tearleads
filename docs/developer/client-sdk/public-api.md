@@ -92,6 +92,12 @@ lists the documents that the device holds. Choose by what the caller shows:
   canonical slice invalidation batches without forcing a `getSliceSnapshot`
   read, so document writes and hydrated attachments refresh views without
   triggering on thumbnail-only writes or empty sync status ticks.
+- `EngineClient.onPolicyHistoryUpdated` observes progressive local organization
+  policy-history commits (from `loadPolicyHistory` and background warming)
+  without invalidating unrelated `"org-manager"` ViewModel snapshots; pair it
+  with `Organizations.loadLocalPolicyHistory(beforeVersion?)` and
+  `OrganizationPolicyGroupDetailsStatus` (`"ready" | "pending" | "unavailable"`)
+  for local-first progressive policy-history rendering.
 
 ## Local Document Indexes
 

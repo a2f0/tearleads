@@ -23,6 +23,7 @@ export type {
   OrganizationLeaveRequestResult,
   OrganizationMembership,
   OrganizationPolicyGroupChange,
+  OrganizationPolicyGroupDetailsStatus,
   OrganizationPolicyHistory,
   OrganizationPolicyHistoryEntry,
   OrganizationProfile,

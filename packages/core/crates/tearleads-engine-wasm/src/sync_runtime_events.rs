@@ -291,6 +291,7 @@ impl WasmSyncRuntime {
         self.primed_bootstrap = None;
         self.org_read_model_syncs.clear();
         self.hinted_user_key_epochs.clear();
+        self.parallel_policy_reads.clear();
         self.checks.clear();
         self.inspected_pairings.clear();
         self.pending_ack_discovery_recovery = false;
@@ -352,6 +353,13 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         for op in self.driver.take_all_http() {
+            if let PendingHttpOp::RemoteWorkflow(ref wf) = op
+                && let crate::remote_tape::RemoteWorkflowOpState::PolicyHistorySlot(st) =
+                    wf.as_ref()
+                && self.parallel_policy_reads.remove(&st.workflow_id).is_none()
+            {
+                continue;
+            }
             let result = self
                 .requeue_interrupted_op(host, op, effects)
                 .and_then(|op| {
@@ -381,11 +389,19 @@ impl WasmSyncRuntime {
         }
         self.drop_own_workflows();
         let mut effects = Vec::new();
-        let cancelled = self.driver.take_all_http().into_iter();
-        self.cancelled_workflow_results.extend(
-            cancelled
-                .filter_map(|op| cancel_workflow(host, op, CancelReason::Stopped, &mut effects)),
-        );
+        let cancelled = self.driver.take_all_http();
+        for op in cancelled {
+            if let PendingHttpOp::RemoteWorkflow(ref wf) = op
+                && let crate::remote_tape::RemoteWorkflowOpState::PolicyHistorySlot(st) =
+                    wf.as_ref()
+                && self.parallel_policy_reads.remove(&st.workflow_id).is_none()
+            {
+                continue;
+            }
+            if let Some(res) = cancel_workflow(host, op, CancelReason::Stopped, &mut effects) {
+                self.cancelled_workflow_results.push(res);
+            }
+        }
         self.driver
             .transition(DriverEvent::ResetForLogout, &mut effects);
         self.drive_ws(&mut effects, |engine, ws| {

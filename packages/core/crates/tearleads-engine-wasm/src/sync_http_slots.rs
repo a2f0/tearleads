@@ -5,7 +5,8 @@
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::HttpRequest;
 use tearleads_client::sync::http_slots::{
-    BackgroundPass, HttpSlotClass, HttpSlotRefusal, HttpSlotUse, SessionGate,
+    BackgroundPass, HttpSlotClass, HttpSlotRefusal, HttpSlotUse, MAX_FOREGROUND_CONCURRENT_HTTP,
+    SessionGate,
 };
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
@@ -55,6 +56,7 @@ impl RemoteWorkflowOpState {
             Self::Tape(_) | Self::OrganizationCheck(_) => None,
             Self::Answered(st) => Some(st.workflow.policy),
             Self::VerifiedRead(st) => Some(st.workflow.policy),
+            Self::PolicyHistorySlot(_) => Some(OrgOperation::LoadPolicyHistoryPage.policy()),
             Self::OrgReadModel(st) => {
                 (!st.background).then(|| OrgOperation::SyncReadModel.policy())
             }
@@ -204,6 +206,21 @@ impl WasmSyncRuntime {
     /// Whether a foreground read could start now, for status reports.
     pub(crate) fn can_start_foreground_concurrent(&self) -> bool {
         self.can_start_authenticated(FOREGROUND_READ)
+    }
+
+    /// Remaining foreground HTTP slots that a parallel policy-history read may
+    /// occupy at `now_ms` without exceeding `MAX_FOREGROUND_CONCURRENT_HTTP` or
+    /// violating an active exclusive drain lease.
+    pub(crate) fn available_parallel_foreground_slots(&self, now_ms: u64) -> usize {
+        if !self.admits(FOREGROUND_READ, now_ms) {
+            return 0;
+        }
+        let fg_count = self
+            .driver
+            .ops()
+            .filter(|op| op.slot_use().class == HttpSlotClass::ForegroundConcurrent)
+            .count();
+        MAX_FOREGROUND_CONCURRENT_HTTP.saturating_sub(fg_count)
     }
 
     /// Whether an exclusive workflow could start now, for status reports.

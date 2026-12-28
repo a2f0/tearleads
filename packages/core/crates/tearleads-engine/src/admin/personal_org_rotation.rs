@@ -15,6 +15,9 @@ use crate::sync::SyncError;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::http::AdminHttpClient;
+use super::personal_org_rotation_acks::{
+    GroupRotationState, RotationProgress, should_rotate_group,
+};
 use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_remat::is_rotation_pending;
 use super::personal_org_rotation_trust::{
@@ -23,7 +26,7 @@ use super::personal_org_rotation_trust::{
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal_settlement::resend_before_rotation;
-use super::policy_mutations::{OrganizationAuthorityDescriptor, PrincipalMemberEnvelope};
+use super::policy_mutations::OrganizationAuthorityDescriptor;
 use super::policy_snapshot::parse_snapshot_from_summary;
 
 /// Authenticated signing & unwrap credentials for rotating a personal organization.
@@ -104,8 +107,7 @@ pub struct PersonalOrgRotationOutcome {
 pub enum PendingPersonalOrgRotationFlushOutcome {
     /// Neither a satisfied pending marker nor stale personal-org envelopes existed.
     None,
-    /// Rotation completed (or cleared a satisfied marker whose envelopes were already current,
-    /// or settled a saved change).
+    /// Rotation completed (or cleared a satisfied marker / settled a saved change).
     Rotated {
         /// Whether `Admins` group was rotated.
         rotated_admins: bool,
@@ -116,9 +118,6 @@ pub enum PendingPersonalOrgRotationFlushOutcome {
     },
 }
 
-/// Maximum retries after an HTTP `409` version conflict when a surviving sibling
-/// device concurrently rotates `Admins` and/or `Members` (e.g. via
-/// `user_key_epoch_changed` wake-up hints).
 const MAX_CONFLICT_RETRIES: usize = 2;
 
 /// Rotates the user's personal organization `Admins` and `Members` reserved
@@ -171,19 +170,17 @@ where
         &cur_org,
         now_iso,
     )?;
-    let recovered_group_id = resent.group_id;
-    let mut rotated_admins_done =
-        recovered_group_id.as_deref() == Some(cur_desc.admin_group_id.as_str());
-    let mut rotated_members_done =
-        recovered_group_id.as_deref() == Some(cur_desc.member_group_id.as_str());
+    let mut progress = RotationProgress::from_recovered(resent.group_id.as_deref(), &cur_desc);
     let mut retries = 0;
     loop {
-        let rotate_admins = should_rotate_group(
-            &parse_snapshot_from_summary(&cur_admins)?.member_envelopes,
-            actor.user_id,
-            min_user_key_epoch,
-        );
-        let rotate_members = cur_desc.member_group_id != cur_desc.admin_group_id
+        let rotate_admins = !progress.admins.rotated_this_call()
+            && should_rotate_group(
+                &parse_snapshot_from_summary(&cur_admins)?.member_envelopes,
+                actor.user_id,
+                min_user_key_epoch,
+            );
+        let rotate_members = !progress.members.rotated_this_call()
+            && cur_desc.member_group_id != cur_desc.admin_group_id
             && should_rotate_group(
                 &parse_snapshot_from_summary(&members_summary)?.member_envelopes,
                 actor.user_id,
@@ -191,9 +188,9 @@ where
             );
         if !rotate_admins && !rotate_members {
             return Ok(PersonalOrgRotationOutcome {
-                skipped: !rotated_admins_done && !rotated_members_done,
-                rotated_admins: rotated_admins_done,
-                rotated_members: rotated_members_done,
+                skipped: !progress.admins.is_done() && !progress.members.is_done(),
+                rotated_admins: progress.admins.is_done(),
+                rotated_members: progress.members.is_done(),
                 effects,
             });
         }
@@ -211,8 +208,7 @@ where
             cur_admins,
             rotate_admins,
             rotate_members,
-            &mut rotated_admins_done,
-            &mut rotated_members_done,
+            &mut progress,
             now_iso,
             now_epoch_ms,
             &mut effects,
@@ -220,8 +216,8 @@ where
             Ok(()) => {
                 return Ok(PersonalOrgRotationOutcome {
                     skipped: false,
-                    rotated_admins: rotated_admins_done,
-                    rotated_members: rotated_members_done,
+                    rotated_admins: progress.admins.is_done(),
+                    rotated_members: progress.members.is_done(),
                     effects,
                 });
             }
@@ -260,8 +256,7 @@ fn execute_selected_personal_rotations<S, H, K, R, C>(
     mut cur_admins: VerifiedPrincipalHistorySummary,
     rotate_admins: bool,
     rotate_members: bool,
-    rotated_admins_done: &mut bool,
-    rotated_members_done: &mut bool,
+    progress: &mut RotationProgress,
     now_iso: &str,
     now_epoch_ms: i64,
     effects: &mut PersonalOrgRotationEffects,
@@ -292,7 +287,7 @@ where
             now_epoch_ms,
             effects,
         )?;
-        *rotated_admins_done = true;
+        progress.admins = GroupRotationState::RotatedThisCall;
         if rotate_members {
             (cur_org, cur_desc) = load_org_and_descriptor(
                 storage,
@@ -347,7 +342,7 @@ where
             now_epoch_ms,
             effects,
         )?;
-        *rotated_members_done = true;
+        progress.members = GroupRotationState::RotatedThisCall;
     }
     Ok(())
 }
@@ -481,17 +476,4 @@ where
         )?
     };
     Ok((cur_org, cur_desc, cur_admins, members_summary))
-}
-
-fn should_rotate_group(
-    envelopes: &[PrincipalMemberEnvelope],
-    user_id: &str,
-    min_user_key_epoch: Option<u64>,
-) -> bool {
-    min_user_key_epoch.is_none_or(|min_ep| {
-        envelopes
-            .iter()
-            .find(|e| e.user_id == user_id)
-            .is_some_and(|e| e.user_key_epoch < min_ep)
-    })
 }

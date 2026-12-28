@@ -4,6 +4,10 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
+pub use super::identity_pin_decisions::{
+    GlobalPinCandidateMatch, OrgObservedPinUpsertDecision, OrgPinGlobalCheckState,
+    decide_org_observed_pin_upsert, step_org_pin_global_check,
+};
 use super::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, decode_identity_pin_row,
     get_bound_user_id_for_signing_key, get_trusted_user_identity_pin, req_provenance,
@@ -48,6 +52,13 @@ pub(super) fn pin_keys_match(
         && left.encapsulation_key_fingerprint == right.encapsulation_key_fingerprint
 }
 
+pub(super) fn text_bindings(values: &[&str]) -> Vec<SqlValue> {
+    values
+        .iter()
+        .map(|v| SqlValue::Text((*v).to_owned()))
+        .collect()
+}
+
 /// Reads an organization-scoped observed pin by
 /// `(identity_trust_domain, organization_id, user_id)`.
 ///
@@ -70,11 +81,7 @@ pub fn get_org_observed_identity_pin<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         SQL,
-        vec![
-            SqlValue::Text(identity_trust_domain.to_owned()),
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-        ],
+        text_bindings(&[identity_trust_domain, organization_id, user_id]),
     )?;
     let Some(row) = res.rows.first() else {
         return Ok(None);
@@ -127,16 +134,83 @@ pub fn get_bound_user_id_for_org_signing_key<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         SQL,
-        vec![
-            SqlValue::Text(identity_trust_domain.to_owned()),
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(signing_key_fingerprint.to_owned()),
-        ],
+        text_bindings(&[
+            identity_trust_domain,
+            organization_id,
+            signing_key_fingerprint,
+        ]),
     )?;
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
     Ok(Some(req_text(row, TABLE, "user_id")?))
+}
+
+struct OrgPinLookup {
+    global: Option<TrustedUserIdentityPin>,
+    global_bound: Option<String>,
+    org_existing: Option<TrustedUserIdentityPin>,
+    org_bound: Option<String>,
+}
+
+fn apply_org_observed_pin_decision<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    organization_id: &str,
+    pin: &TrustedUserIdentityPin,
+    lookup: OrgPinLookup,
+    decision: OrgObservedPinUpsertDecision,
+) -> Result<TrustedUserIdentityPin, RepoError> {
+    let equiv = |detail: String| {
+        RepoError::equivocation_detected(
+            format!(
+                "org_observed_identity:{}/{organization_id}/{}",
+                pin.identity_trust_domain, pin.user_id
+            ),
+            detail,
+        )
+    };
+    match decision {
+        OrgObservedPinUpsertDecision::InvalidOrganizationId => Err(RepoError::invalid_input(
+            "organization_observed_identity_pins requires non-empty organization_id",
+        )),
+        OrgObservedPinUpsertDecision::InvalidFormatVersion => {
+            Err(RepoError::InvalidInput(format!(
+                "organization identity pin format_version must be 1, got {}",
+                pin.format_version
+            )))
+        }
+        OrgObservedPinUpsertDecision::InvalidProvenance => Err(RepoError::invalid_input(
+            "organization_observed_identity_pins stores only observed provenance",
+        )),
+        OrgObservedPinUpsertDecision::ReuseGlobalPin => lookup.global.ok_or_else(|| {
+            RepoError::corrupt_row(TABLE, "user_id", "missing global pin for reuse".to_owned())
+        }),
+        OrgObservedPinUpsertDecision::KeepExistingOrgPin => lookup.org_existing.ok_or_else(|| {
+            RepoError::corrupt_row(TABLE, "user_id", "missing org pin for reuse".to_owned())
+        }),
+        OrgObservedPinUpsertDecision::EquivocationGlobalSameUser => Err(equiv(
+            "identity pin keys or fingerprints conflict with stored pin".to_owned(),
+        )),
+        OrgObservedPinUpsertDecision::EquivocationGlobalSigningKey => Err(equiv(format!(
+            "signing key fingerprint already bound to user {}",
+            lookup.global_bound.unwrap_or_default()
+        ))),
+        OrgObservedPinUpsertDecision::EquivocationOrgSameUser => Err(equiv(
+            "identity pin keys or fingerprints conflict with stored organization pin".to_owned(),
+        )),
+        OrgObservedPinUpsertDecision::EquivocationOrgSigningKey => Err(equiv(format!(
+            "signing key fingerprint already bound to user {} in organization {organization_id}",
+            lookup.org_bound.unwrap_or_default()
+        ))),
+        OrgObservedPinUpsertDecision::Insert => {
+            let _ = exec_sql(
+                tx,
+                INSERT_ORG_PIN_SQL,
+                pin_insert_params(pin, organization_id),
+            )?;
+            Ok(pin.clone())
+        }
+    }
 }
 
 /// Inserts an immutable organization-scoped `Observed` identity pin for
@@ -159,79 +233,75 @@ pub fn upsert_org_observed_identity_pin<S: StoragePort + ?Sized>(
     organization_id: &str,
     pin: &TrustedUserIdentityPin,
 ) -> Result<TrustedUserIdentityPin, RepoError> {
-    if organization_id.is_empty() {
-        return Err(RepoError::invalid_input(
-            "organization_observed_identity_pins requires non-empty organization_id",
-        ));
-    }
-    if pin.format_version != 1 {
-        return Err(RepoError::InvalidInput(format!(
-            "organization identity pin format_version must be 1, got {}",
-            pin.format_version
-        )));
-    }
-    if pin.provenance != IdentityPinProvenance::Observed {
-        return Err(RepoError::invalid_input(
-            "organization_observed_identity_pins stores only observed provenance",
-        ));
-    }
-    let scope = format!(
-        "org_observed_identity:{}/{organization_id}/{}",
-        pin.identity_trust_domain, pin.user_id
+    let pre = decide_org_observed_pin_upsert(
+        organization_id.is_empty(),
+        pin.format_version,
+        pin.provenance,
+        None,
+        false,
+        None,
+        false,
     );
-    let equiv = |detail: String| RepoError::equivocation_detected(scope.clone(), detail);
+    if pre != OrgObservedPinUpsertDecision::Insert {
+        let empty = OrgPinLookup {
+            global: None,
+            global_bound: None,
+            org_existing: None,
+            org_bound: None,
+        };
+        return apply_org_observed_pin_decision(storage, organization_id, pin, empty, pre);
+    }
     run_in_savepoint(storage, "upsert_org_identity_pin", |tx| {
-        if let Some(global) =
-            get_trusted_user_identity_pin(tx, &pin.identity_trust_domain, &pin.user_id)?
-        {
-            if !pin_keys_match(&global, pin) {
-                return Err(equiv(
-                    "identity pin keys or fingerprints conflict with stored pin".to_owned(),
-                ));
-            }
-            return Ok(global);
-        }
-        if let Some(bound_user_id) = get_bound_user_id_for_signing_key(
-            tx,
-            &pin.identity_trust_domain,
-            &pin.signing_key_fingerprint,
-        )? && bound_user_id != pin.user_id
-        {
-            return Err(equiv(format!(
-                "signing key fingerprint already bound to user {bound_user_id}"
-            )));
-        }
-        if let Some(existing) = get_org_observed_identity_pin(
-            tx,
-            &pin.identity_trust_domain,
-            organization_id,
-            &pin.user_id,
-        )? {
-            if !pin_keys_match(&existing, pin) {
-                return Err(equiv(
-                    "identity pin keys or fingerprints conflict with stored organization pin"
-                        .to_owned(),
-                ));
-            }
-            return Ok(existing);
-        }
-        if let Some(bound_user_id) = get_bound_user_id_for_org_signing_key(
-            tx,
-            &pin.identity_trust_domain,
-            organization_id,
-            &pin.signing_key_fingerprint,
-        )? && bound_user_id != pin.user_id
-        {
-            return Err(equiv(format!(
-                "signing key fingerprint already bound to user {bound_user_id} in organization {organization_id}"
-            )));
-        }
-        let _ = exec_sql(
-            tx,
-            INSERT_ORG_PIN_SQL,
-            pin_insert_params(pin, organization_id),
-        )?;
-        Ok(pin.clone())
+        let global = get_trusted_user_identity_pin(tx, &pin.identity_trust_domain, &pin.user_id)?;
+        let global_match = global.as_ref().map(|row| pin_keys_match(row, pin));
+        let global_bound = if global_match.is_none() {
+            get_bound_user_id_for_signing_key(
+                tx,
+                &pin.identity_trust_domain,
+                &pin.signing_key_fingerprint,
+            )?
+            .filter(|uid| uid != &pin.user_id)
+        } else {
+            None
+        };
+        let org_existing = if global_match.is_none() && global_bound.is_none() {
+            get_org_observed_identity_pin(
+                tx,
+                &pin.identity_trust_domain,
+                organization_id,
+                &pin.user_id,
+            )?
+        } else {
+            None
+        };
+        let org_match = org_existing.as_ref().map(|row| pin_keys_match(row, pin));
+        let org_bound = if global_match.is_none() && global_bound.is_none() && org_match.is_none() {
+            get_bound_user_id_for_org_signing_key(
+                tx,
+                &pin.identity_trust_domain,
+                organization_id,
+                &pin.signing_key_fingerprint,
+            )?
+            .filter(|uid| uid != &pin.user_id)
+        } else {
+            None
+        };
+        let decision = decide_org_observed_pin_upsert(
+            organization_id.is_empty(),
+            pin.format_version,
+            pin.provenance,
+            global_match,
+            global_bound.is_some(),
+            org_match,
+            org_bound.is_some(),
+        );
+        let lookup = OrgPinLookup {
+            global,
+            global_bound,
+            org_existing,
+            org_bound,
+        };
+        apply_org_observed_pin_decision(tx, organization_id, pin, lookup, decision)
     })
 }
 
@@ -249,11 +319,7 @@ pub(super) fn clear_org_observed_pins_superseded_by<S: StoragePort + ?Sized>(
         r#"DELETE FROM "organization_observed_identity_pins"
            WHERE identity_trust_domain = ?1
              AND (user_id = ?2 OR signing_key_fingerprint = ?3)"#,
-        vec![
-            SqlValue::Text(identity_trust_domain.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-            SqlValue::Text(signing_key_fingerprint.to_owned()),
-        ],
+        text_bindings(&[identity_trust_domain, user_id, signing_key_fingerprint]),
     )?;
     Ok(())
 }

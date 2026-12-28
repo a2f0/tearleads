@@ -12,6 +12,7 @@ import {
 import { runEngineRemoteOrgWorkflow } from "../engineRemoteWorkflow";
 import { findOrSyncOrgReadModel } from "./engineOrgMutationEnv";
 import {
+  mapLocalOrganizationPolicyHistoryPage,
   parseGroupPolicyHistoryPage,
   parseOrganizationPolicyHistoryPage,
 } from "./engineOrgPolicyHistoryPage";
@@ -61,6 +62,48 @@ async function openPolicyHistoryReader({
     online,
   );
   return readModel ? { organizationId, readModel } : null;
+}
+
+/**
+ * Zero-HTTP local-first verified snapshot of one page of the active
+ * organization's policy history from SQLite. Works offline and before remote
+ * authentication; returns `null` if no verified local history covers the head.
+ */
+export async function loadLocalEngineOrganizationPolicyHistory(input: {
+  readonly beforeVersion?: number | undefined;
+  readonly client: EngineClient;
+  readonly organizationId: string;
+  readonly userId: string;
+}): Promise<OrganizationPolicyHistory | null> {
+  const rmResponse = await input.client.dispatch({
+    method: "getOrgReadModel",
+    organizationId: input.organizationId,
+    requesterUserId: input.userId,
+  });
+  const stateHash =
+    rmResponse.kind === "orgReadModel"
+      ? rmResponse.readModel.state?.organizationStateHash
+      : null;
+  if (!stateHash) return null;
+  const pageResponse = await input.client.dispatch({
+    input: {
+      ...(input.beforeVersion === undefined
+        ? {}
+        : { beforeVersion: input.beforeVersion }),
+      organizationId: input.organizationId,
+      pinnedStateHash: stateHash,
+      principalId: input.organizationId,
+      principalType: "organization",
+    },
+    method: "getLocalPolicyHistoryPage",
+  });
+  if (pageResponse.kind !== "localPolicyHistoryPage" || !pageResponse.page) {
+    return null;
+  }
+  return mapLocalOrganizationPolicyHistoryPage(
+    pageResponse.page,
+    input.organizationId,
+  );
 }
 
 /** One page of what each version of the organization's policy changed. */

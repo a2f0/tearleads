@@ -15,12 +15,9 @@ pub(crate) use crate::sync_root_refresh::{
     RootListingRefreshEvent, RootListingRefreshState, transition_root_listing_refresh,
 };
 
-/// Closed state of the single reconciled wakeup timer slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WakeupTimerState {
-    Idle,
-    Armed { timer_id: u64, fire_at_ms: u64 },
-}
+#[path = "sync_state_timer.rs"]
+mod timer;
+pub(crate) use timer::WakeupTimerState;
 
 /// Typed events transitioning [`WasmSyncDriverState`].
 pub(crate) enum DriverEvent {
@@ -43,13 +40,11 @@ pub(crate) enum IntentReplayWaitState {
     WaitingParentListing,
 }
 
-/// One HTTP operation in flight.
+/// Closed state of one in-flight HTTP operation.
 #[derive(Debug)]
 struct InFlightHttp {
     op: PendingHttpOp,
-    /// Answer that arrived while a local-intent replay was open. The replay
-    /// repeats its steps against live SQLite, so rows committed between two of
-    /// them would change what it sends.
+    /// Held while an intent replay is open so committed rows cannot alter replay.
     held_response: Option<Result<HttpResponse, PortError>>,
 }
 
@@ -175,8 +170,7 @@ impl WasmSyncDriverState {
         })
     }
 
-    /// Keeps `response` for later if finishing its operation now would commit
-    /// rows under an open local-intent replay. Otherwise returns it.
+    /// Holds `response` when finishing now would commit rows under an open intent replay.
     pub(crate) fn hold_response(
         &mut self,
         request_id: u64,
@@ -218,9 +212,7 @@ impl WasmSyncDriverState {
         Some((flight.op, flight.held_response?))
     }
 
-    /// Takes back the next request of an operation that a refused session can no
-    /// longer answer, before the host sends it. `first_id` is the first request
-    /// ID that this turn could have handed out.
+    /// Takes back the next request of an operation that a refused session cannot answer.
     pub(crate) fn take_refused_follow_up(
         &mut self,
         session_refused: bool,
@@ -244,11 +236,15 @@ impl WasmSyncDriverState {
         self.ops().map(PendingHttpOp::request_id).collect()
     }
 
-    /// Every workflow a foreground caller waits for.
+    /// Every workflow a foreground caller waits for (deduplicated, oldest first).
     pub(crate) fn active_foreground_workflow_ids(&self) -> Vec<u64> {
-        self.ops()
-            .filter_map(PendingHttpOp::foreground_workflow_id)
-            .collect()
+        let mut ids = Vec::new();
+        for id in self.ops().filter_map(PendingHttpOp::foreground_workflow_id) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
     }
 
     #[must_use]
@@ -305,8 +301,7 @@ impl WasmSyncDriverState {
         })
     }
 
-    /// Active non-cancelled live document/metadata/attachment HTTP operations
-    /// with their actual `app_kind` (`""` for attachment ops).
+    /// Active non-cancelled live document/metadata/attachment ops (`app_kind`, `local_id`, `doc_id`).
     #[must_use]
     pub(crate) fn in_flight_live_document_ops(&self) -> Vec<(&str, &str, &str)> {
         self.ops()
@@ -358,12 +353,14 @@ impl WasmSyncDriverState {
                 desired_at_ms,
             } => {
                 self.last_now_ms = now_ms;
-                self.reconcile_timer(now_ms, desired_at_ms, effects);
+                self.timer
+                    .reconcile(&mut self.next_timer_id, now_ms, desired_at_ms, effects);
             }
             DriverEvent::SuspendOffline | DriverEvent::ResetForLogout => {
                 self.http_ops.clear();
                 self.drain = transition_exclusive_drain(self.drain, ExclusiveDrainEvent::Ended);
-                self.reconcile_timer(0, None, effects);
+                self.timer
+                    .reconcile(&mut self.next_timer_id, 0, None, effects);
             }
         }
     }
@@ -377,13 +374,34 @@ impl WasmSyncDriverState {
     }
 
     /// Drops an in-flight remote workflow so its late response is ignored.
-    /// Returns `true` if a matching in-flight operation was removed.
     pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) -> bool {
         let before = self.http_ops.len();
         self.http_ops.retain(|flight| {
             !matches!(&flight.op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
         });
         self.http_ops.len() < before
+    }
+
+    /// Drops an in-flight remote workflow and strips any unsent `SendHttp` effects for it.
+    pub(crate) fn drop_remote_workflow_removing_effects(
+        &mut self,
+        workflow_id: u64,
+        effects: &mut Vec<HostEffect>,
+    ) -> bool {
+        let mut dropped_ids = Vec::new();
+        self.http_ops.retain(|flight| {
+            let drop = matches!(&flight.op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id);
+            if drop {
+                dropped_ids.push(flight.op.request_id());
+            }
+            !drop
+        });
+        if !dropped_ids.is_empty() {
+            effects.retain(|e| {
+                !matches!(e, HostEffect::SendHttp { request_id, .. } if dropped_ids.contains(request_id))
+            });
+        }
+        !dropped_ids.is_empty()
     }
 
     /// Consumes the matching in-flight HTTP operation.
@@ -400,9 +418,7 @@ impl WasmSyncDriverState {
         Some(self.http_ops.remove(idx).op)
     }
 
-    /// Returns `true` when `request_id` belongs to an in-flight `AttachmentSync`
-    /// or `RecoverDetachedAttachments` step machine (which may receive raw binary
-    /// blob downloads up to `MAX_SYNC_HTTP_BLOB_BODY_BYTES`).
+    /// Returns `true` when `request_id` is an attachment/detached-recovery op.
     #[must_use]
     pub(crate) fn is_attachment_sync_request(&self, request_id: u64) -> bool {
         self.ops().any(|op| match op {
@@ -416,19 +432,14 @@ impl WasmSyncDriverState {
         })
     }
 
-    /// Marks an in-flight `DocumentSync` or `AttachmentSync` operation as
-    /// cancelled when credentials are replaced mid-pass, returning the
-    /// lane-typed [`CancelledLiveSync`] target so it re-queues cleanly under
-    /// the new executor.
+    /// Marks an in-flight live sync op as cancelled on credential replacement.
     pub(crate) fn cancel_inflight_live_sync(&mut self) -> Option<CancelledLiveSync> {
         self.http_ops
             .iter_mut()
             .find_map(|flight| flight.op.cancel_live_sync())
     }
 
-    /// Marks an in-flight document or attachment sync as cancelled if it targets
-    /// `local_id` or `server_doc_id`, so that a late answer cannot bring back a
-    /// locally deleted document.
+    /// Marks an in-flight document or attachment sync targeting `local_id`/`server_doc_id` cancelled.
     pub(crate) fn cancel_inflight_document_op(
         &mut self,
         local_id: &str,
@@ -457,43 +468,6 @@ impl WasmSyncDriverState {
 
     /// Consumes a fired timer iff its ID matches the currently armed timer.
     pub(crate) fn consume_fired_timer(&mut self, timer_id: u64) -> bool {
-        match self.timer {
-            WakeupTimerState::Armed { timer_id: id, .. } if id == timer_id => {
-                self.timer = WakeupTimerState::Idle;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    fn reconcile_timer(
-        &mut self,
-        now_ms: u64,
-        desired_at_ms: Option<u64>,
-        effects: &mut Vec<HostEffect>,
-    ) {
-        match (self.timer, desired_at_ms) {
-            (WakeupTimerState::Idle, None) => {}
-            (WakeupTimerState::Armed { timer_id, .. }, None) => {
-                self.timer = WakeupTimerState::Idle;
-                effects.push(HostEffect::CancelTimer { timer_id });
-            }
-            (WakeupTimerState::Armed { fire_at_ms, .. }, Some(target)) if fire_at_ms == target => {}
-            (prev, Some(target)) => {
-                if let WakeupTimerState::Armed { timer_id, .. } = prev {
-                    effects.push(HostEffect::CancelTimer { timer_id });
-                }
-                let timer_id = self.next_timer_id;
-                self.next_timer_id = self.next_timer_id.saturating_add(1);
-                self.timer = WakeupTimerState::Armed {
-                    timer_id,
-                    fire_at_ms: target,
-                };
-                effects.push(HostEffect::ScheduleTimer {
-                    timer_id,
-                    delay_ms: target.saturating_sub(now_ms),
-                });
-            }
-        }
+        self.timer.consume_fired(timer_id)
     }
 }

@@ -114,22 +114,7 @@ impl ScopeRowMap {
     }
 }
 
-/// Returns `true` when `name` (ASCII case-insensitive) names one of the 8
-/// monotonic security-anchor tables.
-#[must_use]
-pub fn is_security_anchor_table_name(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "organization_founders"
-            | "organization_observed_identity_pins"
-            | "principal_grant_retirements"
-            | "access_manifest_checkpoints"
-            | "principal_policy_checkpoints"
-            | "trusted_user_identity_pins"
-            | "document_purge_checkpoints"
-            | "security_incidents"
-    )
-}
+pub use super::device_tables::is_security_anchor_table_name;
 
 pub(crate) fn require_string<'a>(
     row: &'a BackupRow,

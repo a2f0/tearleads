@@ -1,6 +1,5 @@
-//! Savepoint rollback-on-yield wrapper, shared parameter codecs, and state
-//! types for step-driven remote workflows on
-//! [`crate::sync_runtime::WasmSyncRuntime`].
+//! Savepoint rollback-on-yield wrapper, shared parameter codecs, and state types
+//! for step-driven remote workflows on [`crate::sync_runtime::WasmSyncRuntime`].
 
 use std::fmt;
 
@@ -31,6 +30,7 @@ use crate::commands_remote_root::RootAdminSpec;
 use crate::commands_remote_rotation_marker::TapePrecommitReplay;
 use crate::commands_remote_stepped_read::SteppedReadOpState;
 use crate::commands_verified_read::VerifiedReadOpState;
+use crate::commands_verified_read::policy_parallel::PolicyHistorySlotOpState;
 pub(crate) use crate::remote_tape_codec::{
     encode_diverged_result, encode_remote_workflow_result, encode_remote_workflow_result_flagged,
     encode_sync_error_payload, outlives_the_run, push_invalidation_effect, req_b64_bytes,
@@ -39,12 +39,11 @@ pub(crate) use crate::remote_tape_codec::{
 #[cfg(test)]
 pub(crate) use crate::remote_tape_codec::{opt_bool_tri, opt_u32};
 
-/// Hard upper bound on HTTP round-trips for a single tape-driven remote workflow.
+/// Hard upper bound on HTTP round-trips for one tape-driven remote workflow.
 pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = tearleads_engine::sync::MAX_WORKFLOW_HTTP_STEPS;
 
-/// One recorded HTTP exchange bound to the canonical SHA-256 digest of its
-/// originating request. Response body bytes are zeroized automatically on drop
-/// so secrets (e.g. 2FA setup secrets or recovery codes) do not linger in memory.
+/// One recorded HTTP exchange bound to the SHA-256 digest of its request.
+/// Response body bytes are zeroized automatically on drop.
 #[derive(Debug)]
 pub(crate) struct RecordedHttpStep {
     pub(crate) request_digest: [u8; 32],
@@ -281,6 +280,7 @@ pub(crate) enum RemoteWorkflowOpState {
     SteppedRead(Box<SteppedReadOpState>),
     RecoverDetachedAttachments(Box<RecoverDetachedAttachmentsOpState>),
     VerifiedRead(Box<VerifiedReadOpState>),
+    PolicyHistorySlot(Box<PolicyHistorySlotOpState>),
     Answered(Box<AnsweredWorkflowOpState>),
     OrganizationCheck(Box<OrganizationCheckOpState>),
 }
@@ -293,6 +293,7 @@ impl RemoteWorkflowOpState {
             Self::SteppedRead(st) => st.workflow_id,
             Self::RecoverDetachedAttachments(st) => st.workflow_id,
             Self::VerifiedRead(st) => st.workflow_id,
+            Self::PolicyHistorySlot(st) => st.workflow_id,
             Self::Answered(st) => st.workflow_id,
             Self::OrganizationCheck(st) => st.workflow_id,
         }
@@ -305,6 +306,7 @@ impl RemoteWorkflowOpState {
             Self::SteppedRead(st) => st.request_id,
             Self::RecoverDetachedAttachments(st) => st.request_id,
             Self::VerifiedRead(st) => st.request_id,
+            Self::PolicyHistorySlot(st) => st.request_id,
             Self::Answered(st) => st.request_id,
             Self::OrganizationCheck(st) => st.request_id,
         }
@@ -313,7 +315,9 @@ impl RemoteWorkflowOpState {
     pub(crate) const fn workflow_kind(&self) -> &'static str {
         match self {
             Self::Tape(st) => st.run.spec.workflow_kind(),
-            Self::OrgReadModel(_) | Self::OrganizationCheck(_) => "remoteOrgWorkflow",
+            Self::OrgReadModel(_) | Self::OrganizationCheck(_) | Self::PolicyHistorySlot(_) => {
+                "remoteOrgWorkflow"
+            }
             Self::SteppedRead(_) | Self::RecoverDetachedAttachments(_) => "remoteContainerMutation",
             Self::VerifiedRead(st) => st.workflow.names.kind,
             Self::Answered(st) => st.workflow.spec.workflow_kind(),
@@ -335,7 +339,8 @@ impl RemoteWorkflowOpState {
             | Self::OrganizationCheck(_)
             | Self::SteppedRead(_)
             | Self::RecoverDetachedAttachments(_)
-            | Self::VerifiedRead(_) => false,
+            | Self::VerifiedRead(_)
+            | Self::PolicyHistorySlot(_) => false,
         }
     }
 
@@ -347,6 +352,7 @@ impl RemoteWorkflowOpState {
             Self::SteppedRead(st) => st.read.operation().wire_name(),
             Self::RecoverDetachedAttachments(_) => "recoverDetachedAttachments",
             Self::VerifiedRead(st) => st.workflow.names.operation,
+            Self::PolicyHistorySlot(_) => "loadPolicyHistoryPage",
             Self::Answered(st) => st.workflow.spec.operation_name(),
         }
     }
@@ -384,6 +390,7 @@ impl fmt::Debug for RemoteWorkflowOpState {
                 write!(f, "RecoverDetachedAttachments(req={})", st.request_id)
             }
             Self::VerifiedRead(st) => write!(f, "{st:?}"),
+            Self::PolicyHistorySlot(st) => write!(f, "{st:?}"),
             Self::Answered(st) => write!(f, "{st:?}"),
             Self::OrganizationCheck(st) => write!(f, "{st:?}"),
         }

@@ -29,6 +29,7 @@ export const EXTRA_ENGINE_METHODS = new Set<string>([
   "inspectDocumentHistory",
   "runIndexBackfillBatch",
   "getOrgReadModel",
+  "getLocalPolicyHistoryPage",
   "listOrgSyncPauses",
   "setOrgSyncPause",
   "listLocalIntents",
@@ -239,6 +240,25 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
     (obj) =>
       isNonEmptyString(prop(obj, "organizationId")) &&
       isOptStr(prop(obj, "requesterUserId")),
+  ],
+  [
+    "getLocalPolicyHistoryPage",
+    (obj) => {
+      const input = prop(obj, "input");
+      if (!isPlainRecord(input)) return false;
+      const principalType = prop(input, "principalType");
+      const beforeVersion = prop(input, "beforeVersion");
+      return (
+        isNonEmptyString(prop(input, "organizationId")) &&
+        (principalType === "organization" || principalType === "group") &&
+        isNonEmptyString(prop(input, "principalId")) &&
+        isNonEmptyString(prop(input, "pinnedStateHash")) &&
+        (beforeVersion === undefined ||
+          (typeof beforeVersion === "number" &&
+            Number.isSafeInteger(beforeVersion) &&
+            beforeVersion >= 2))
+      );
+    },
   ],
   [
     "getSliceSnapshot",

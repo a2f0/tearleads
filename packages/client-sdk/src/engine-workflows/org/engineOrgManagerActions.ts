@@ -24,6 +24,7 @@ import {
 import {
   loadEngineGroupPolicyHistory,
   loadEngineOrganizationPolicyHistory,
+  loadLocalEngineOrganizationPolicyHistory,
 } from "./engineOrgPolicyHistory";
 import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
 import {
@@ -52,6 +53,7 @@ export type EngineOrganizationActions = Pick<
   | "loadGroupPresentationDetails"
   | "loadLocalDataUsage"
   | "loadLocalDirectoryAndGroups"
+  | "loadLocalPolicyHistory"
   | "loadPolicyHistory"
   | "loadUserDetail"
   | "revokeGrant"
@@ -206,6 +208,7 @@ function createEngineOrgUsageAndHistoryActions(
   | "loadDeviceDataUsage"
   | "loadGroupPresentationDetails"
   | "loadLocalDataUsage"
+  | "loadLocalPolicyHistory"
   | "loadPolicyHistory"
 > {
   const loadLocalDataUsage: Organizations["loadLocalDataUsage"] = async () => {
@@ -274,6 +277,16 @@ function createEngineOrgUsageAndHistoryActions(
       }
     },
     loadLocalDataUsage,
+    loadLocalPolicyHistory: async (beforeVersion) => {
+      const scope = activeOrgScope(tearleads);
+      if (!scope) return null;
+      return loadLocalEngineOrganizationPolicyHistory({
+        beforeVersion,
+        client,
+        organizationId: scope.organizationId,
+        userId: scope.userId,
+      });
+    },
     loadPolicyHistory: (beforeVersion) =>
       loadEngineOrganizationPolicyHistory({
         apiBaseUrl,

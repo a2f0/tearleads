@@ -12,9 +12,11 @@ import {
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import {
   createEngineClientEventHub,
+  createEngineClientTransportPushHandlers,
   describeEngineError,
   emitTo,
   invokeListenerSafely,
+  ORG_POLICY_HISTORY_PROGRESS_KEY,
 } from "./engineClientListeners";
 import {
   canonicalizeSliceKey,
@@ -108,20 +110,13 @@ class EngineClientImpl implements EngineClient {
     }
     if (typeof transport.subscribePushEvents === "function") {
       this.hasTransportPush = true;
-      this.unsubscribeTransportPush = transport.subscribePushEvents({
-        onEngineRestart: () => {
-          // Views are read again: what the old engine announced last may be lost.
-          this.handleInvalidation(ENGINE_SLICE_IDS);
-          emitTo(this.events.engineRestart, undefined);
-        },
-        onHttpMetric: (event) => emitTo(this.events.httpMetric, event),
-        onInvalidateSlices: (sliceKeys) => this.handleInvalidation(sliceKeys),
-        onPaymentRequired: (organizationId) =>
-          emitTo(this.events.paymentRequired, organizationId),
-        onSyncError: (message) => emitTo(this.events.syncError, message),
-        onSyncStatus: (status) => emitTo(this.events.syncStatus, status),
-        onSyncTrace: (message) => emitTo(this.events.syncTrace, message),
-      });
+      this.unsubscribeTransportPush = transport.subscribePushEvents(
+        createEngineClientTransportPushHandlers(
+          this.events,
+          ENGINE_SLICE_IDS,
+          (sliceKeys) => this.handleInvalidation(sliceKeys),
+        ),
+      );
     } else {
       this.hasTransportPush = false;
       this.unsubscribeTransportPush = null;
@@ -238,6 +233,10 @@ class EngineClientImpl implements EngineClient {
 
   onPaymentRequired(listener: (organizationId: string) => void): () => void {
     return this.subscribeSet(this.events.paymentRequired, listener);
+  }
+
+  onPolicyHistoryUpdated(listener: () => void): () => void {
+    return this.subscribeSet(this.events.policyHistoryUpdated, listener);
   }
 
   onSlicesInvalidated(
@@ -473,6 +472,9 @@ class EngineClientImpl implements EngineClient {
   private handleInvalidation(rawSliceKeys: ReadonlyArray<string>): void {
     if (this.isClosed()) {
       return;
+    }
+    if (rawSliceKeys.includes(ORG_POLICY_HISTORY_PROGRESS_KEY)) {
+      emitTo(this.events.policyHistoryUpdated, undefined);
     }
     const slices = normalizeInvalidatedSlices(rawSliceKeys);
     if (slices.length === 0) {

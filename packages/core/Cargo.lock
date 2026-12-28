@@ -2365,6 +2365,7 @@ dependencies = [
  "tearleads-engine",
  "tearleads-engine-wasm",
  "tearleads-ffi",
+ "tearleads-native",
  "tearleads-proto",
  "tearleads-viewmodels",
 ]

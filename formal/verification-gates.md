@@ -106,11 +106,14 @@ leaves / 16-leaf mutations plus 24 checkpoint-wrapper cases for transparency;
 lineage-floor cases in Rust `tearleads-engine`; plus 35 canonical
 UTF-16 ordering / `.tbu` v19 backup security-anchor cases, 61 sync
 create-adoption / system-slot fold cases, and 988 HTTP slot and workflow
-admission cases in Rust). Twenty-six direct Kani proof harnesses across
+admission cases in Rust). Thirty-four direct Kani proof harnesses across
 [`kani_proofs.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
+[`kani_proofs_backup_tables.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_backup_tables.rs),
 [`kani_proofs_checkpoints.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoints.rs),
 [`kani_proofs_checkpoint_decisions.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoint_decisions.rs),
 [`kani_proofs_http_slots.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_http_slots.rs),
+[`kani_proofs_identity_pins.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_identity_pins.rs),
+[`kani_proofs_placements.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_placements.rs),
 [`kani_proofs_sync.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync.rs),
 [`kani_proofs_sync_lanes.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync_lanes.rs),
 and
@@ -118,8 +121,10 @@ and
 (verified under CBMC in
 [`.github/workflows/kani-and-fuzz.yml`](../.github/workflows/kani-and-fuzz.yml)
 and continuously sampled by Bolero in `cargo test`) further cover Rust
-transparency verifier guards and hex-digest normalization, framing, ordering,
-date math, checkpoint/epoch transitions, and sync state-machine guards. Broader
+transparency verifier guards and hex-digest normalization, framing, backup table
+classification, ordering, date math, checkpoint/epoch transitions, global and
+organization-scoped identity pin supersession, held-placement and
+purge-placement preconditions, and sync state-machine guards. Broader
 multi-party keying histories, signature verification, and storage atomicity
 remain covered by the property tests and bounded TLA+ models.
 

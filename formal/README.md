@@ -15,7 +15,7 @@ cryptographic verification, database constraints, or integration tests.
 | --- | --- | --- | --- |
 | [`tla/`](./tla/README.md) | TLA+ / TLC | Bounded state-space safety and liveness models across concurrency, keying, sync, attachments, local trust, realtime, and backup restore, plus fault-injected implementation trace bridges and negative controls | [TLA+ guide](./tla/README.md) and [model index](./tla/models.md) |
 | [`lean/`](./lean/README.md) | Lean 4 + `leanchecker-paranoid` | Unbounded machine-checked proofs for the keying transparency log (Gate F3 of #2192), container path-access, checkpoint, and KEK lineage algebra (Gate F4 of #2682), canonical UTF-16 ordering, `.tbu` v19 backup security-anchor merges, sync create-adoption / system-slot fold algebra, and HTTP slot admission, bound to production code via committed vector fixtures | [Lean proofs guide](./lean/README.md) |
-| [`tearleads-fuzz`](../packages/core/crates/tearleads-fuzz/src/lib.rs) | Kani (CI) + Bolero (`cargo test` & nightly `libFuzzer`) | 26 `#[kani::proof]` harnesses over production Rust functions (Merkle split, transparency `verify_inclusion`/`verify_consistency` guards and `digest_from_hex`, canonical UTF-16 order, `.tbu` headers and IV injectivity, Gregorian date bijection, access-manifest / principal-policy / document-purge checkpoint transitions, and sync settlement / reconciliation / catch-up / lane / pause / HTTP slot state machines) plus single-`check!()` Bolero fuzz harnesses with committed UTF-8 `.hex` seed corpora | [Lean Charon/Kani decision](./lean/README.md#charon-and-aeneas-rust-to-lean-extraction-evaluation) |
+| [`tearleads-fuzz`](../packages/core/crates/tearleads-fuzz/src/lib.rs) | Kani (CI) + Bolero (`cargo test` & nightly `libFuzzer`) | 34 `#[kani::proof]` harnesses over production Rust functions (Merkle split, transparency `verify_inclusion`/`verify_consistency` guards and `digest_from_hex`, canonical UTF-16 order, `.tbu` headers/IV injectivity and backup table classification, Gregorian date bijection, access-manifest / principal-policy / document-purge checkpoint transitions, global & organization-scoped identity pin supersession, and sync settlement / reconciliation / catch-up / lane / pause / HTTP slot / held-placement / purge-placement state machines) plus single-`check!()` Bolero fuzz harnesses with committed UTF-8 `.hex` seed corpora | [Lean Charon/Kani decision](./lean/README.md#charon-and-aeneas-rust-to-lean-extraction-evaluation) |
 | [`verification-gates.md`](./verification-gates.md) | Cross-layer matrix | Maps the no-bricked-device requirement, keying verifier properties, and member identity admission rules to the TLA+ models, `fast-check` property suites, and Lean proofs that enforce them | [Verification gates](./verification-gates.md) |
 
 ## How the layers fit together
@@ -52,7 +52,7 @@ cryptographic verification, database constraints, or integration tests.
   verify production Rust trust-kernel, transparency verifier and wire-hex,
   framing, date-math, checkpoint/epoch
   transition, and sync state-machine predicates directly without modeling
-  indirection. The 26 `#[kani::proof]` harnesses run under real CBMC in CI via
+  indirection. The 34 `#[kani::proof]` harnesses run under real CBMC in CI via
   [`.github/workflows/kani-and-fuzz.yml`](../.github/workflows/kani-and-fuzz.yml)
   (`Kani proofs`) whenever [`packages/core/`](../packages/core/) changes and on
   the nightly schedule; the same workflow runs `libFuzzer` nightly across all

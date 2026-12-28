@@ -13,6 +13,10 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::documents::get_document_projection;
 use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
+use tearleads_client::sync::purge_placement_decisions::{
+    FolderPurgeHoldCheck, RootTrashCheckPlan, decide_folder_purge_hold, decide_root_trash_check,
+    document_remains_in_purge_selection, purge_placement_path_holds,
+};
 use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
@@ -153,7 +157,10 @@ impl ExpectedPurgePlacement {
     ) -> Result<Self, RepoError> {
         if self.let_go_at.get() != Some(&requests) {
             let now = Self::document(storage, local_id, document_id)?.folders;
-            if now.is_empty() || !now.iter().all(|folder| self.folders.contains(folder)) {
+            if !document_remains_in_purge_selection(
+                now.is_empty(),
+                now.iter().all(|folder| self.folders.contains(folder)),
+            ) {
                 return Ok(self.narrowed_to(StringSet::new()));
             }
             let _ = self.let_go_at.set(requests);
@@ -204,14 +211,20 @@ impl ExpectedPurgePlacement {
                 .filter_map(|bundle| bundle.get("state"))
                 .any(|state| text(state, "containerId") == Some(id) && is_expected(state))
         };
-        self.root.as_ref().is_none_or(|(id, parent)| {
-            passes(id, &|state| {
-                text(state, "parentContainerId") == parent.as_deref()
-            })
-        }) && self
-            .trash_id
-            .as_ref()
-            .is_none_or(|id| passes(id, &is_signed_trash))
+        let (expects_root, root_matches) = match &self.root {
+            Some((id, parent)) => (
+                true,
+                passes(id, &|state| {
+                    text(state, "parentContainerId") == parent.as_deref()
+                }),
+            ),
+            None => (false, false),
+        };
+        let (expects_trash, trash_matches) = match &self.trash_id {
+            Some(id) => (true, passes(id, &is_signed_trash)),
+            None => (false, false),
+        };
+        purge_placement_path_holds(expects_root, root_matches, expects_trash, trash_matches)
     }
 
     /// The folder whose signed path decides for what is in `folder`: one that was
@@ -256,15 +269,19 @@ impl ExpectedPurgePlacement {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        let Some(was_sent) = was_sent else {
-            return Ok(false);
-        };
-        if !was_sent {
-            return Ok(self.root.as_ref().is_some_and(|(root, _)| root == folder));
+        match decide_folder_purge_hold(
+            was_sent,
+            self.root.as_ref().is_some_and(|(root, _)| root == folder),
+        ) {
+            FolderPurgeHoldCheck::Refuse => Ok(false),
+            FolderPurgeHoldCheck::AllowUnsentRoot => Ok(true),
+            FolderPurgeHoldCheck::VerifySignedProjection => {
+                let current = fetch_and_verify_container_projection(
+                    exec, storage, client, held, folder, now_iso,
+                )?;
+                Ok(self.holds_projection(&current))
+            }
         }
-        let current =
-            fetch_and_verify_container_projection(exec, storage, client, held, folder, now_iso)?;
-        Ok(self.holds_projection(&current))
     }
 
     /// Whether the selected folder is in a signed Trash, if this device shows
@@ -284,17 +301,30 @@ impl ExpectedPurgePlacement {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        let (Some((root, _)), Some(trash)) = (&self.root, &self.trash_id) else {
-            return Ok(true);
+        let root_id = self.root.as_ref().map(|(root, _)| root.as_str());
+        let root_is_trash = root_id.is_some() && root_id == self.trash_id.as_deref();
+        let cached = if root_is_trash && let Some(root) = root_id {
+            exec.cached_container_projection(storage, root)?
+        } else {
+            None
         };
-        // A folder may have been restored since it was cached, and the API would
-        // still delete the folders inside it. The Trash itself never moves.
-        if root == trash
-            && let Some(known) = exec.cached_container_projection(storage, root)?
-        {
-            return Ok(self.holds_projection(known));
+        match decide_root_trash_check(
+            root_id.is_some(),
+            self.trash_id.is_some(),
+            root_is_trash,
+            cached.is_some(),
+        ) {
+            RootTrashCheckPlan::NoTrashConstraint => Ok(true),
+            RootTrashCheckPlan::UseCachedTrashProjection => {
+                Ok(cached.is_some_and(|known| self.holds_projection(known)))
+            }
+            RootTrashCheckPlan::FetchAndVerifyRoot => {
+                let Some(root) = root_id else {
+                    return Ok(false);
+                };
+                self.holds_folder(exec, storage, client, held, root, root_was_sent, now_iso)
+            }
         }
-        self.holds_folder(exec, storage, client, held, root, root_was_sent, now_iso)
     }
 
     fn holds_projection(&self, container_projection: &Value) -> bool {

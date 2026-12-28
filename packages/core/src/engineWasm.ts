@@ -122,6 +122,16 @@ export {
   UnreadablePolicyJournalReason,
   VfsEntryKind,
 } from "./engineProtoClients";
+export type {
+  EngineLocalPolicyHistoryEntry,
+  EngineLocalPolicyHistoryGrantChange,
+  EngineLocalPolicyHistoryGroupChange,
+  EngineLocalPolicyHistoryGroupDetailsStatus,
+  EngineLocalPolicyHistoryMemberChange,
+  EngineLocalPolicyHistoryPage,
+  EngineLocalPolicyHistoryPageInput,
+  EngineLocalPolicyHistoryPrincipalType,
+} from "./engineProtoPolicyHistoryMappers";
 export { encodeSyncInstallCredentialsRequestProto } from "./engineProtoSyncMappers";
 export type {
   EngineBlobsNeedingThumbnailsResult,

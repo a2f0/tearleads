@@ -30,11 +30,11 @@ pub(super) struct PageWindow {
     /// Version after the newest one shown.
     pub(super) before_version: u64,
     /// Oldest version shown.
-    first_version: u64,
+    pub(super) first_version: u64,
     /// Entry before the oldest one shown, which that one is compared with.
-    predecessor: Option<Value>,
+    pub(super) predecessor: Option<Value>,
     /// Entries shown, oldest first.
-    entries: Vec<Value>,
+    pub(super) entries: Vec<Value>,
 }
 
 /// Signed group directories of a page's organization versions.
@@ -52,6 +52,8 @@ pub(super) struct PageGroups {
     pub(super) directories: PageDirectories,
     /// Entries of the group versions the page compares.
     pub(super) states: EntriesByHash,
+    /// Groups whose verified history has not yet been fetched locally.
+    pub(super) pending: StringSet,
     /// Deleted groups whose history the server no longer gives out.
     pub(super) unavailable: StringSet,
 }
@@ -70,6 +72,8 @@ impl PageGroups {
     fn details_of(&self, group_id: &str) -> GroupDetails<'_> {
         if self.unavailable.contains(group_id) {
             GroupDetails::Unavailable
+        } else if self.pending.contains(group_id) {
+            GroupDetails::Pending
         } else {
             GroupDetails::Held(&self.states)
         }
@@ -81,6 +85,8 @@ impl PageGroups {
 enum GroupDetails<'a> {
     /// The directory dropped the group, whose own policy did not change.
     Dropped,
+    /// Verified group history is not cached on this device yet.
+    Pending,
     /// The server no longer gives out the group's history.
     Unavailable,
     Held(&'a EntriesByHash),
@@ -143,14 +149,16 @@ impl PageWindow {
         })
     }
 
-    /// Checks that `payloads` hold the directory each version signed, and compares
-    /// every version's directory with the one before.
-    pub(super) fn bind_directory_payloads(
+    /// Combines an already cryptographically bound contiguous cached prefix with
+    /// newly fetched delta `payloads`, returning the full [`PageDirectories`] and
+    /// ONLY the newly verified delta payloads to persist.
+    pub(super) fn bind_directory_payloads_with_prefix(
         &self,
-        payloads: &[OrganizationDirectoryPayloadEvidence],
+        cached_prefix: &[VerifiedOrganizationDirectoryPayload],
+        delta_payloads: &[OrganizationDirectoryPayloadEvidence],
     ) -> Result<(PageDirectories, Vec<VerifiedOrganizationDirectoryPayload>), SyncError> {
         let signed: Vec<&Value> = self.predecessor.iter().chain(&self.entries).collect();
-        if payloads.len() != signed.len() {
+        if cached_prefix.len().saturating_add(delta_payloads.len()) != signed.len() {
             return Err(SyncError::protocol(
                 "organization policy history is missing a directory",
             ));
@@ -160,9 +168,38 @@ impl PageWindow {
         let mut admin_group_id = String::new();
         let mut members_id = String::new();
         let mut changes = Vec::with_capacity(self.entries.len());
-        let mut verified = Vec::with_capacity(payloads.len());
-        for (entry, payload) in signed.into_iter().zip(payloads) {
-            let bound = bind_organization_directory_payload(payload, entry)?;
+        let mut newly_verified = Vec::with_capacity(delta_payloads.len());
+        for (index, entry) in signed.into_iter().enumerate() {
+            let bound = if let Some(cached) = cached_prefix.get(index) {
+                let expected_hash = entry
+                    .pointer("/state/stateHash")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| SyncError::protocol("verified history entry missing state"))?;
+                let expected_version = entry
+                    .pointer("/state/version")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| SyncError::protocol("verified history entry missing version"))?;
+                if cached.reference.state_hash != expected_hash
+                    || cached.reference.version != expected_version
+                {
+                    return Err(SyncError::protocol(
+                        "cached directory prefix names another version",
+                    ));
+                }
+                cached
+            } else {
+                let delta_idx = index - cached_prefix.len();
+                let verified = bind_organization_directory_payload(
+                    delta_payloads.get(delta_idx).ok_or_else(|| {
+                        SyncError::protocol("organization policy history is missing a directory")
+                    })?,
+                    entry,
+                )?;
+                newly_verified.push(verified);
+                newly_verified.last().ok_or_else(|| {
+                    SyncError::protocol("organization policy history is missing a directory")
+                })?
+            };
             if let Some(previous) = previous {
                 changes.push(diff_organization_group_heads(
                     &previous,
@@ -172,7 +209,6 @@ impl PageWindow {
             previous = Some(bound.descriptor.group_heads.clone());
             admin_group_id.clone_from(&bound.descriptor.admin_group_id);
             members_id.clone_from(&bound.descriptor.member_group_id);
-            verified.push(bound);
         }
         let mut heads = previous.into_iter().flatten();
         let admins = heads.find(|head| head.principal_id == admin_group_id);
@@ -183,7 +219,36 @@ impl PageWindow {
             members_id,
             changes,
         };
-        Ok((directories, verified))
+        Ok((directories, newly_verified))
+    }
+
+    /// Computes [`PageDirectories`] directly from already cryptographically bound
+    /// directory payloads covering the entire window (`predecessor` + `entries`).
+    pub(super) fn directories_from_bound(
+        &self,
+        bound: &[VerifiedOrganizationDirectoryPayload],
+    ) -> Result<PageDirectories, SyncError> {
+        let (directories, _) = self.bind_directory_payloads_with_prefix(bound, &[])?;
+        Ok(directories)
+    }
+
+    /// Diffs for a non-empty contiguous bound prefix starting at `directory_version_range().0`.
+    pub(super) fn prefix_group_head_diffs(
+        &self,
+        cached_prefix: &[VerifiedOrganizationDirectoryPayload],
+    ) -> Vec<OrganizationGroupHeadDiff> {
+        let mut previous = self.predecessor.is_none().then(Vec::new);
+        let mut changes = Vec::new();
+        for bound in cached_prefix {
+            if let Some(previous) = previous {
+                changes.push(diff_organization_group_heads(
+                    &previous,
+                    &bound.descriptor.group_heads,
+                ));
+            }
+            previous = Some(bound.descriptor.group_heads.clone());
+        }
+        changes
     }
 
     /// Inclusive version range covered by this window (including predecessor if any).
@@ -371,7 +436,7 @@ fn describe_group_change(
     head: &PrincipalHeadRef,
     details: GroupDetails<'_>,
 ) -> Result<Value, SyncError> {
-    let (changes, grant_changes) = match details {
+    let (status, changes, grant_changes) = match details {
         GroupDetails::Held(states) => {
             let entry_of = |head: &PrincipalHeadRef| {
                 states
@@ -381,12 +446,14 @@ fn describe_group_change(
             let before = previous.map(entry_of).transpose()?;
             let after = entry_of(head)?;
             (
+                "ready",
                 describe_member_changes(before, after)?,
                 describe_grant_changes(before, after)?,
             )
         }
-        GroupDetails::Dropped => (crate::json_arr![], crate::json_arr![]),
-        GroupDetails::Unavailable => (Value::Null, Value::Null),
+        GroupDetails::Dropped => ("ready", crate::json_arr![], crate::json_arr![]),
+        GroupDetails::Pending => ("pending", Value::Null, Value::Null),
+        GroupDetails::Unavailable => ("unavailable", Value::Null, Value::Null),
     };
     Ok(crate::json_obj! {
         "groupId": &head.principal_id,
@@ -395,6 +462,7 @@ fn describe_group_change(
         "version": head.version,
         "previousKeyEpoch": previous.map(|head| head.key_epoch),
         "keyEpoch": head.key_epoch,
+        "groupDetailsStatus": status,
         "changes": changes,
         "grantChanges": grant_changes,
     })

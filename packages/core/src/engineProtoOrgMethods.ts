@@ -26,11 +26,16 @@ import {
   mapOrgSyncPausesResponse,
   mapSecurityIncident,
 } from "./engineProtoOrgMappers";
+import {
+  buildGetLocalPolicyHistoryPageRequest,
+  mapLocalPolicyHistoryPageResponse,
+} from "./engineProtoPolicyHistoryMappers";
 import type { AsyncifyMethods } from "./transport";
 
 type OrgReadMethodKey =
   | "getBoundUserId"
   | "getDeviceEnrollment"
+  | "getLocalPolicyHistoryPage"
   | "getOrganizationRoot"
   | "getOrgReadModel"
   | "getPolicyJournalStatus"
@@ -53,6 +58,30 @@ export type EngineProtoOrgMethodKey = OrgReadMethodKey | OrgWriteMethodKey;
 type SyncOrgProtoMethods = Pick<EngineDomainMethods, EngineProtoOrgMethodKey>;
 type AsyncOrgProtoMethods = AsyncifyMethods<SyncOrgProtoMethods>;
 
+function buildSetOrgSyncPauseRequest(
+  organizationId: string,
+  paused: boolean,
+  resumeNonce: string | undefined,
+) {
+  return {
+    organizationId,
+    paused,
+    ...(resumeNonce !== undefined ? { resumeNonce } : {}),
+  };
+}
+
+function mapSetOrgSyncPauseResponse(res: {
+  organizationId: string;
+  paused: boolean;
+  pausedCount: bigint;
+}) {
+  return {
+    organizationId: res.organizationId,
+    paused: res.paused,
+    pausedCount: Number(res.pausedCount),
+  };
+}
+
 function createOrgReadMethods(
   clients: EngineProtoClients,
 ): Pick<EngineDomainMethods, OrgReadMethodKey> {
@@ -71,6 +100,13 @@ function createOrgReadMethods(
         userId,
       });
       return res.enrollment ? mapDeviceEnrollment(res.enrollment) : null;
+    },
+    getLocalPolicyHistoryPage(input) {
+      return mapLocalPolicyHistoryPageResponse(
+        clients.org.getLocalPolicyHistoryPage(
+          buildGetLocalPolicyHistoryPageRequest(input),
+        ),
+      );
     },
     getOrganizationRoot(input) {
       return mapOrganizationRootResponse(
@@ -153,16 +189,11 @@ function createOrgWriteMethods(
       );
     },
     setOrgSyncPause(organizationId, paused, resumeNonce) {
-      const res = clients.org.setOrgSyncPause({
-        organizationId,
-        paused,
-        ...(resumeNonce !== undefined ? { resumeNonce } : {}),
-      });
-      return {
-        organizationId: res.organizationId,
-        paused: res.paused,
-        pausedCount: Number(res.pausedCount),
-      };
+      return mapSetOrgSyncPauseResponse(
+        clients.org.setOrgSyncPause(
+          buildSetOrgSyncPauseRequest(organizationId, paused, resumeNonce),
+        ),
+      );
     },
   };
 }
@@ -193,6 +224,13 @@ function createAsyncOrgReadMethods(
         userId,
       });
       return res.enrollment ? mapDeviceEnrollment(res.enrollment) : null;
+    },
+    async getLocalPolicyHistoryPage(input) {
+      return mapLocalPolicyHistoryPageResponse(
+        await clients.org.getLocalPolicyHistoryPage(
+          buildGetLocalPolicyHistoryPageRequest(input),
+        ),
+      );
     },
     async getOrganizationRoot(input) {
       return mapOrganizationRootResponse(
@@ -278,16 +316,11 @@ function createAsyncOrgWriteMethods(
       );
     },
     async setOrgSyncPause(organizationId, paused, resumeNonce) {
-      const res = await clients.org.setOrgSyncPause({
-        organizationId,
-        paused,
-        ...(resumeNonce !== undefined ? { resumeNonce } : {}),
-      });
-      return {
-        organizationId: res.organizationId,
-        paused: res.paused,
-        pausedCount: Number(res.pausedCount),
-      };
+      return mapSetOrgSyncPauseResponse(
+        await clients.org.setOrgSyncPause(
+          buildSetOrgSyncPauseRequest(organizationId, paused, resumeNonce),
+        ),
+      );
     },
   };
 }

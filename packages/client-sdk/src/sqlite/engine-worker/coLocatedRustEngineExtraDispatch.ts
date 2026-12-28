@@ -218,6 +218,11 @@ function dispatchOrgSliceExtra(
           request.requesterUserId,
         ),
       };
+    case "getLocalPolicyHistoryPage":
+      return {
+        kind: "localPolicyHistoryPage",
+        page: engine.getLocalPolicyHistoryPage(request.input),
+      };
     case "listOrgSyncPauses":
       return { kind: "orgSyncPauses", pauses: engine.listOrgSyncPauses() };
     case "setOrgSyncPause": {
@@ -340,6 +345,7 @@ export function dispatchExtraEngineCommand(
     case "takeRemoteWorkflowResult":
       return dispatchWorkflowEngineCommand(engine, request, syncRunner);
     case "getOrgReadModel":
+    case "getLocalPolicyHistoryPage":
     case "listOrgSyncPauses":
     case "setOrgSyncPause":
     case "listLocalIntents":
