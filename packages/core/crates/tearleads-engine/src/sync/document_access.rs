@@ -277,16 +277,15 @@ impl ReadDocumentAccessStepMachine {
             org_id,
             bindings,
             &held,
-        );
-        match outcome {
-            Ok(Some(vouched)) => {
+        )
+        .and_then(|vouched| {
+            if let Some(vouched) = vouched {
                 held.store_vouched(deps, &vouched)?;
-                Ok(SyncStepProgress::Done(show_document_access(
-                    doc_projection,
-                    bindings,
-                )))
             }
-            Ok(None) => Ok(SyncStepProgress::Done(show_document_access(
+            Ok(())
+        });
+        match outcome {
+            Ok(()) => Ok(SyncStepProgress::Done(show_document_access(
                 doc_projection,
                 bindings,
             ))),

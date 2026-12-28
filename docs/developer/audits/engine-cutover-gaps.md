@@ -305,9 +305,9 @@ organization, and "another organization cannot sync" never showed.
 reads final void verdicts via `list_final_void_update_ids`
 ([`verdicts.rs:108`](../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)).
 [`engineRuntimeShellAttribution.ts`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShellAttribution.ts)
-filters `loadDocumentEditAttribution`, `loadDocumentInfo`, and
-`loadDocumentAttributionRanges` (using the single compact endpoint when there
-are no local voids), [`documentInfo.ts`](../../../packages/app/src/stores/explorer/documentInfo.ts)
+filters `loadDocumentEditAttribution` and `loadDocumentAttributionRanges` (using
+the single compact endpoint when there are no local voids),
+[`documentInfo.ts`](../../../packages/app/src/stores/explorer/documentInfo.ts)
 populates `voidUpdateCount`, and the harness's raw-SQL filter was removed.
 
 Before (`5eb6eb47f`), the shell returned the server's attribution unfiltered and

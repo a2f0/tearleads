@@ -10,10 +10,13 @@ import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngi
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import {
   documentInfoRefreshKey,
-  loadEngineLocalDocumentInfo,
   subscribeDocumentSyncCompletions,
   useExplorerDocumentInfoLoader,
 } from "./documentInfo";
+import {
+  loadEngineLocalDocumentInfo,
+  useExplorerLocalDocumentInfoLoader,
+} from "./documentInfoLocal";
 import * as DocumentRuntime from "./documentRuntime";
 
 const activeSpies: Array<{ mockRestore: () => void }> = [];
@@ -277,7 +280,7 @@ test("a document's info holds the security values that the engine sent", async (
 });
 
 function renderDocumentInfoLoader(input: {
-  readonly answer: Readonly<Record<string, unknown>>;
+  readonly answer?: Readonly<Record<string, unknown>>;
   readonly attribution?: Awaited<
     ReturnType<
       ReturnType<
@@ -287,6 +290,7 @@ function renderDocumentInfoLoader(input: {
   >;
   readonly documentId?: string | null;
   readonly online?: boolean;
+  readonly remoteError?: Error;
 }) {
   const dispatched: Array<string> = [];
   const attributionCalls: Array<{
@@ -298,6 +302,7 @@ function renderDocumentInfoLoader(input: {
     dispatch: async (command: { readonly method: string }) => {
       dispatched.push(command.method);
       if (command.method === "remoteContainerMutation") {
+        if (input.remoteError) throw input.remoteError;
         return {
           kind: "syncStatus",
           status: {
@@ -435,4 +440,34 @@ test("useExplorerDocumentInfoLoader fails closed on verification refusal and una
   const localOnly = await offline.load("loc-1");
   expect(localOnly.remoteInfo).toBeNull();
   expect(offline.dispatched).not.toContain("remoteContainerMutation");
+});
+
+test("paused org sync degrades Get Info to local info and local-only loader skips remote reads", async () => {
+  const midFlightPaused = renderDocumentInfoLoader({
+    answer: {
+      error: "sync is paused for document 'srv-doc-1'",
+      errorCode: "org_sync_paused",
+      ok: false,
+    },
+  });
+  const midFlightInfo = await midFlightPaused.load("loc-1");
+  expect(midFlightInfo.local.documentId).toBe("srv-doc-1");
+  expect(midFlightInfo.remoteInfo).toBeNull();
+
+  const preStartPaused = renderDocumentInfoLoader({
+    remoteError: new Error(
+      "[org_sync_paused] sync is paused for document 'srv-doc-1'",
+    ),
+  });
+  const preStartInfo = await preStartPaused.load("loc-1");
+  expect(preStartInfo.local.documentId).toBe("srv-doc-1");
+  expect(preStartInfo.remoteInfo).toBeNull();
+
+  const localView = renderHook(() => useExplorerLocalDocumentInfoLoader());
+  const localInfo = await localView.result.current("loc-1");
+  expect(localInfo.local.documentId).toBe("srv-doc-1");
+  expect(localInfo.remoteInfo).toBeNull();
+  expect(
+    preStartPaused.dispatched.filter((m) => m === "remoteContainerMutation"),
+  ).toHaveLength(1);
 });

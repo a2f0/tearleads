@@ -21,6 +21,7 @@ import {
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { usePeerUserId } from "../../shell/pane/dual-pane";
+import { useExplorerLocalDocumentInfoLoader } from "../../stores/explorer/documentInfoLocal";
 import { useExplorer } from "../../stores/explorer/ExplorerProvider";
 import {
   BlobPickProvider,
@@ -320,9 +321,10 @@ function ExplorerContent() {
     },
     [model.openInlineDocument],
   );
+  const loadLocalDocumentInfo = useExplorerLocalDocumentInfoLoader();
   const downloadDocument = useExplorerDocumentDownload({
     blobStore: appData.infra.blobStore,
-    loadDocumentInfo: model.loadDocumentInfo,
+    loadDocumentInfo: loadLocalDocumentInfo,
     logError: appData.util.logError,
   });
   useWindowFileMenuItem({
