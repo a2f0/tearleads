@@ -14,8 +14,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
+import { ContainerDocumentViewHost } from "../../../test/helpers/containerDocumentViewHost";
 import { getDocumentTypeDefinition } from "../registry";
-import { ContainerDocumentView } from "./ContainerDocumentView";
 
 afterEach(cleanup);
 const contact: DocumentSummary = {
@@ -74,7 +74,7 @@ test("same-primary refresh preserves draft and focus, but an unavailable result 
     const load = mock(async () => contact as DocumentSummary | null);
     p.documentQueries.loadContainerDocumentSummary = load;
     const view = render(
-      <ContainerDocumentView {...p}>Contents</ContainerDocumentView>,
+      <ContainerDocumentViewHost {...p}>Contents</ContainerDocumentViewHost>,
     );
     await waitFor(() =>
       expect(view.queryByRole("textbox") !== null).toBe(true),
@@ -84,9 +84,9 @@ test("same-primary refresh preserves draft and focus, but an unavailable result 
     fireEvent.change(input, { target: { value: "unsaved" } });
     load.mockImplementation(() => pending.promise);
     view.rerender(
-      <ContainerDocumentView {...p} revision={1}>
+      <ContainerDocumentViewHost {...p} revision={1}>
         Contents
-      </ContainerDocumentView>,
+      </ContainerDocumentViewHost>,
     );
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
     expect(view.queryByRole("textbox") === input).toBe(true);
@@ -97,9 +97,9 @@ test("same-primary refresh preserves draft and focus, but an unavailable result 
     expect(input.value).toBe("unsaved");
     load.mockImplementation(async () => null);
     view.rerender(
-      <ContainerDocumentView {...p} revision={2}>
+      <ContainerDocumentViewHost {...p} revision={2}>
         Contents
-      </ContainerDocumentView>,
+      </ContainerDocumentViewHost>,
     );
     await waitFor(() =>
       expect(view.queryByRole("textbox") === null).toBe(true),
@@ -123,7 +123,7 @@ test.each(["primary", "account", "container", "access", "failed"])(
       const load = mock(async () => contact as DocumentSummary | null);
       p.documentQueries.loadContainerDocumentSummary = load;
       const view = render(
-        <ContainerDocumentView {...p}>Contents</ContainerDocumentView>,
+        <ContainerDocumentViewHost {...p}>Contents</ContainerDocumentViewHost>,
       );
       await waitFor(() =>
         expect(view.queryByRole("textbox") !== null).toBe(true),
@@ -137,7 +137,9 @@ test.each(["primary", "account", "container", "access", "failed"])(
       if (reason === "access")
         next.node = { ...node, effectiveAccessLevel: "read" };
       view.rerender(
-        <ContainerDocumentView {...next}>Contents</ContainerDocumentView>,
+        <ContainerDocumentViewHost {...next}>
+          Contents
+        </ContainerDocumentViewHost>,
       );
       if (reason !== "failed")
         expect(view.queryByRole("textbox") === null).toBe(true);
@@ -156,7 +158,7 @@ test("unavailable primary notice stays visible across sync revision refreshes", 
   const load = mock(async () => null as DocumentSummary | null);
   p.documentQueries.loadContainerDocumentSummary = load;
   const view = render(
-    <ContainerDocumentView {...p}>Contents</ContainerDocumentView>,
+    <ContainerDocumentViewHost {...p}>Contents</ContainerDocumentViewHost>,
   );
 
   await waitFor(() =>
@@ -169,9 +171,9 @@ test("unavailable primary notice stays visible across sync revision refreshes", 
 
   load.mockImplementation(() => pending.promise);
   view.rerender(
-    <ContainerDocumentView {...p} revision={1}>
+    <ContainerDocumentViewHost {...p} revision={1}>
       Contents
-    </ContainerDocumentView>,
+    </ContainerDocumentViewHost>,
   );
   await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
 

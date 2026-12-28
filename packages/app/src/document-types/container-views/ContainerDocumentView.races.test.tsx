@@ -7,10 +7,10 @@ import {
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { ContainerDocumentViewHost } from "../../../test/helpers/containerDocumentViewHost";
 import * as Contact from "../contact/ContactDocumentApp";
 import * as Notes from "../note/NoteDocumentApp";
 import { getDocumentTypeDefinition } from "../registry";
-import { ContainerDocumentView } from "./ContainerDocumentView";
 
 afterEach(cleanup);
 const node: ContainerNode = {
@@ -73,7 +73,9 @@ test("late notes and medications do not cross container or account boundaries", 
     );
     p.documentQueries.listContainerDocumentSidebarWindow = loadNotes;
     const view = render(
-      <ContainerDocumentView {...p}>{contents()}</ContainerDocumentView>,
+      <ContainerDocumentViewHost {...p}>
+        {contents()}
+      </ContainerDocumentViewHost>,
     );
     // The contact view lists medications and notes; both answers arrive late.
     await waitFor(() =>
@@ -84,7 +86,9 @@ test("late notes and medications do not cross container or account boundaries", 
     const next = setup();
     next.node = { ...node, id: "other" };
     view.rerender(
-      <ContainerDocumentView {...next}>{contents()}</ContainerDocumentView>,
+      <ContainerDocumentViewHost {...next}>
+        {contents()}
+      </ContainerDocumentViewHost>,
     );
     await waitFor(() =>
       expect(view.queryByText("No notes in this container.")).not.toBeNull(),
@@ -127,7 +131,9 @@ test.each(["no-primary", "unavailable", "failed"])(
       return null;
     };
     const view = render(
-      <ContainerDocumentView {...p}>{contents()}</ContainerDocumentView>,
+      <ContainerDocumentViewHost {...p}>
+        {contents()}
+      </ContainerDocumentViewHost>,
     );
     await act(async () => {});
     expect(view.getByText("Normal listing")).toBeTruthy();
@@ -150,7 +156,9 @@ test.each(["container", "account"])(
       const old = Promise.withResolvers<DocumentSummary | null>();
       p.documentQueries.loadContainerDocumentSummary = () => old.promise;
       const view = render(
-        <ContainerDocumentView {...p}>{contents()}</ContainerDocumentView>,
+        <ContainerDocumentViewHost {...p}>
+          {contents()}
+        </ContainerDocumentViewHost>,
       );
       const next = setup();
       if (reason === "container") next.node = { ...node, id: "other" };
@@ -159,7 +167,9 @@ test.each(["container", "account"])(
         id: "new-local",
       });
       view.rerender(
-        <ContainerDocumentView {...next}>{contents()}</ContainerDocumentView>,
+        <ContainerDocumentViewHost {...next}>
+          {contents()}
+        </ContainerDocumentViewHost>,
       );
       await waitFor(() => expect(view.queryByText("new-local")).not.toBeNull());
       await act(async () => {

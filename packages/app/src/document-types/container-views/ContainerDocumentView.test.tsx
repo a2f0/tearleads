@@ -13,6 +13,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { ContainerDocumentViewHost } from "../../../test/helpers/containerDocumentViewHost";
 import { HostBack } from "../../../test/helpers/documentRowHost";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import * as Contact from "../contact/ContactDocumentApp";
@@ -20,7 +21,6 @@ import * as Notes from "../note/NoteDocumentApp";
 import { getDocumentTypeDefinition } from "../registry";
 import { DocumentRowDetail } from "../shared/DocumentRowDetail";
 import { useDocumentRowPlace } from "../shared/DocumentRowPlace";
-import { ContainerDocumentView } from "./ContainerDocumentView";
 
 afterEach(cleanup);
 const node: ContainerNode = {
@@ -63,7 +63,7 @@ function props(overrides = {}) {
 
 test("missing primary falls back to contents without management controls", async () => {
   const view = render(
-    <ContainerDocumentView
+    <ContainerDocumentViewHost
       {...props({
         documentQueries: {
           ...props().documentQueries,
@@ -72,7 +72,7 @@ test("missing primary falls back to contents without management controls", async
       })}
     >
       <div>Normal listing</div>
-    </ContainerDocumentView>,
+    </ContainerDocumentViewHost>,
   );
   await waitFor(() =>
     expect(
@@ -128,9 +128,9 @@ test("contact view shows scoped read-only notes below it in bounded pages", asyn
   };
   try {
     const view = render(
-      <ContainerDocumentView {...props({ documentQueries: queries })}>
+      <ContainerDocumentViewHost {...props({ documentQueries: queries })}>
         <div>Normal listing</div>
-      </ContainerDocumentView>,
+      </ContainerDocumentViewHost>,
     );
     await waitFor(() =>
       expect(view.queryByText("note-0:folder:true") !== null).toBe(true),
@@ -165,9 +165,9 @@ test("registered primary renders with its exact identity and can return to Conte
   );
   try {
     const view = render(
-      <ContainerDocumentView {...props()}>
+      <ContainerDocumentViewHost {...props()}>
         <div>Normal listing</div>
-      </ContainerDocumentView>,
+      </ContainerDocumentViewHost>,
     );
     await waitFor(() =>
       expect(view.queryByText("Contact local-contact in folder") !== null).toBe(
@@ -218,9 +218,9 @@ test("a row opened in a folder's view stands in for the view, under its title", 
     const view = render(
       <WithWindowToolbar>
         <HostBack />
-        <ContainerDocumentView {...props()}>
+        <ContainerDocumentViewHost {...props()}>
           <div>Normal listing</div>
-        </ContainerDocumentView>
+        </ContainerDocumentViewHost>
       </WithWindowToolbar>,
     );
     const opener = await view.findByRole("button", { name: "Open row" });
@@ -266,9 +266,9 @@ test.each(["note", "future-kind"])(
     };
     try {
       const view = render(
-        <ContainerDocumentView {...props({ documentQueries: queries })}>
+        <ContainerDocumentViewHost {...props({ documentQueries: queries })}>
           <div>Normal listing</div>
-        </ContainerDocumentView>,
+        </ContainerDocumentViewHost>,
       );
       await waitFor(() =>
         expect(view.queryByText("preview note-0")).not.toBeNull(),

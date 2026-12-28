@@ -374,3 +374,27 @@ test("a document's open row is part of its route", () => {
     parseExplorerRouteSegments(document),
   );
 });
+
+test.each([
+  { folderPlace: { view: "contents" }, path: ["contents"] },
+  { folderPlace: { rowId: "row-1", view: "row" }, path: ["rows", "row-1"] },
+] as const)(
+  "a folder's place $path is on the folder's path",
+  ({ folderPlace, path }) => {
+    const route: ExplorerRoute = { folderPlace, view: "selection" };
+    const segments = ["containers", "container-1", ...path];
+    expect(formatExplorerRouteSegments(route, "container-1")).toEqual(segments);
+    expect(parseExplorerRouteSegments(segments)).toEqual({
+      route,
+      selectedId: "container-1",
+    });
+  },
+);
+
+test("a folder's path without a known place is the folder", () => {
+  for (const path of [["rows"], ["elsewhere"]]) {
+    expect(
+      parseExplorerRouteSegments(["containers", "container-1", ...path]),
+    ).toEqual({ route: { view: "selection" }, selectedId: "container-1" });
+  }
+});

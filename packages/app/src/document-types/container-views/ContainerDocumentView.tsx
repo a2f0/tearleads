@@ -11,15 +11,27 @@ import {
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
 import { getDocumentTypeDefinition } from "../registry";
-import { DocumentRowPlace } from "../shared/DocumentRowPlace";
+import {
+  type DocumentRowNavigation,
+  DocumentRowPlace,
+} from "../shared/DocumentRowPlace";
 import { DefaultContainerView } from "./default/DefaultContainerView";
 import { useContainerViewResource } from "./shared/useContainerViewResource";
+
+/** What the folder shows of its document, as the folder's host keeps it. */
+export interface ContainerDocumentPlace {
+  readonly rows: DocumentRowNavigation;
+  readonly setShowContents: (showContents: boolean) => void;
+  /** Whether the folder's contents stand in for its document's view. */
+  readonly showContents: boolean;
+}
 
 interface ContainerDocumentViewProps {
   children: ReactNode;
   documentQueries: ContainerDocumentQueries;
   node: ContainerNode;
   onOpenDocument: (localId: string, containerId: string) => void;
+  place: ContainerDocumentPlace;
   readOnly: boolean;
   revision: number;
   scope: DomainScope;
@@ -67,7 +79,7 @@ function resolveContainerView(document: DocumentSummary) {
 
 function ContainerViewSession(props: ContainerDocumentViewProps) {
   const { node, documentQueries, revision } = props;
-  const [showContents, setShowContents] = useState(false);
+  const { rows, setShowContents, showContents } = props.place;
   const primary = usePrimaryDocument(props);
   const document =
     primary.status === "ready" || primary.status === "refreshing"
@@ -109,7 +121,7 @@ function ContainerViewSession(props: ContainerDocumentViewProps) {
             <p>{node.name}</p>
           </header>
           <div className="container-document-view-place" key={document.id}>
-            <DocumentRowPlace>
+            <DocumentRowPlace navigation={rows}>
               <view.View
                 containerId={node.id}
                 localId={document.id}

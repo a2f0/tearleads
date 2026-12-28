@@ -12,8 +12,12 @@ interface ExplorerInfoPage {
   place?: ExplorerInfoPlace | undefined;
 }
 
+/** What a folder that opens on its own document shows instead, if anything. */
+export type ExplorerFolderPlace =
+  { view: "contents" } | { view: "row"; rowId: string };
+
 export type ExplorerRoute =
-  | { view: "selection" }
+  | { view: "selection"; folderPlace?: ExplorerFolderPlace | undefined }
   | { view: "blob-browser"; blobId: string | null; storageKey: string | null }
   | { view: "sync-lanes" }
   | ({ view: "sync-lane-detail"; laneKey: string } & ExplorerInfoPage)
@@ -117,6 +121,28 @@ function parseExplorerBlobRoute(
   };
 }
 
+function parseExplorerFolderPlace(
+  name: string | undefined,
+  rowId: string | undefined,
+): ExplorerFolderPlace | undefined {
+  if (name === "contents") return { view: "contents" };
+  return name === "rows" && rowId ? { rowId, view: "row" } : undefined;
+}
+
+function formatExplorerFolder(
+  folderId: string,
+  place: ExplorerFolderPlace | undefined,
+): ReadonlyArray<string> {
+  switch (place?.view) {
+    case "contents":
+      return ["containers", folderId, "contents"];
+    case "row":
+      return ["containers", folderId, "rows", place.rowId];
+    default:
+      return ["items", folderId];
+  }
+}
+
 function parseExplorerContainerRoute(
   pathSegments: ReadonlyArray<string>,
 ): ExplorerRouteSnapshot {
@@ -170,7 +196,13 @@ function parseExplorerContainerRoute(
         };
   }
 
-  return { route: DEFAULT_EXPLORER_ROUTE, selectedId: containerId };
+  const folderPlace = parseExplorerFolderPlace(third, fourth);
+  return {
+    route: folderPlace
+      ? { folderPlace, view: "selection" }
+      : DEFAULT_EXPLORER_ROUTE,
+    selectedId: containerId,
+  };
 }
 
 function parseExplorerSyncRoute(
@@ -239,7 +271,9 @@ export function formatExplorerRouteSegments(
 ): ReadonlyArray<string> {
   switch (route.view) {
     case "selection":
-      return selectedId ? ["items", selectedId] : [];
+      return selectedId
+        ? formatExplorerFolder(selectedId, route.folderPlace)
+        : [];
     case "blob-browser":
       return formatBlobBrowserSegments(route);
     case "sync-lanes":
