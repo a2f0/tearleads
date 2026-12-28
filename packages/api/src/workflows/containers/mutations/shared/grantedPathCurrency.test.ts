@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   MAX_INLINE_CONTAINER_REKEYS,
-  MAX_ROTATION_CONTAINER_REKEYS,
+  MAX_STAGED_CARRIED_REKEYS,
 } from "@tearleads/validators/util";
 import {
   owedLevelsOnChain,
@@ -33,23 +33,21 @@ test("a fully current closure refuses nothing", () => {
 });
 
 // Structural guards at share, link, and move keep every reachable tree within
-// MAX_ROTATION_CONTAINER_REKEYS, so requiredCarriedRekeys never waives stranded
+// MAX_STAGED_CARRIED_REKEYS, so requiredCarriedRekeys never waives stranded
 // levels past the cap.
 
 test("no lazy-remainder waiver: any stranded level in a closure owes the whole closure", () => {
-  const overflowing = levels(MAX_ROTATION_CONTAINER_REKEYS + 2);
+  const overflowing = levels(MAX_STAGED_CARRIED_REKEYS + 2);
   expect(
     requiredCarriedRekeys({
       closureIds: overflowing,
-      strandedIds: new Set(overflowing.slice(MAX_ROTATION_CONTAINER_REKEYS)),
+      strandedIds: new Set(overflowing.slice(MAX_STAGED_CARRIED_REKEYS)),
     }),
   ).toEqual(overflowing);
   expect(
     requiredCarriedRekeys({
       closureIds: overflowing,
-      strandedIds: new Set(
-        overflowing.slice(MAX_ROTATION_CONTAINER_REKEYS - 1),
-      ),
+      strandedIds: new Set(overflowing.slice(MAX_STAGED_CARRIED_REKEYS - 1)),
     }),
   ).toEqual(overflowing);
 });

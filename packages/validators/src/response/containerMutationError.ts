@@ -21,7 +21,7 @@ export const CONTAINER_MUTATION_ERROR_CODES = {
   // containerUnavailable; the envelope schema below already admits them through
   // the document union.
   // A share, create-with-grant, or move would push the organization's non-root
-  // structural carry-node count past `MAX_ROTATION_CONTAINER_REKEYS`.
+  // structural carry-node count past `MAX_STAGED_CARRIED_REKEYS`.
   carriedRekeyLimitReached: CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
   containerUnavailable: CONTAINER_UNAVAILABLE_ERROR_CODE,
   // A rotation left a descendant above a granted container pinned to a retired

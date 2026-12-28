@@ -42,7 +42,7 @@ The API verifies the event, verifies
 [heads](../glossary/sync.md#head), loads referenced
 [principal policies](../glossary/principals.md#principal-policy-state), derives
 the document link-set manifest, stores the manifest head, enforces the
-organization-wide 256 carried-rekey container cap under the organization lock
+organization-wide 1,024 carried-rekey container cap under the organization lock
 when a `document.link` places a document in multiple containers
 ([`assertOrganizationCarriedRekeyCap`](../../packages/api/src/workflows/containers/mutations/shared/carriedRekeyCap.ts),
 [`mutateDocumentLinkSet.ts`](../../packages/api/src/workflows/documents/mutations/mutateDocumentLinkSet.ts)),

@@ -72,9 +72,9 @@ export function containerUnavailable(label: string): ContainerMutationError {
 /**
  * A share, create-with-grant, move, or multi-container document link would
  * leave the organization with more non-root structural carry nodes than
- * `MAX_ROTATION_CONTAINER_REKEYS`, so a later ancestor rotation could not carry
- * them all in one transaction. Revoke, rekey, unlink, and purge are never
- * refused for this cap.
+ * `MAX_STAGED_CARRIED_REKEYS`, so a later ancestor rotation could not carry
+ * them all in one transaction (even via carried-rekey stage promotion). Revoke,
+ * rekey, unlink, and purge are never refused for this cap.
  */
 export function containerCarriedRekeyLimitReached(): ContainerMutationError {
   const message = "Organization carried descendant rekey limit reached";

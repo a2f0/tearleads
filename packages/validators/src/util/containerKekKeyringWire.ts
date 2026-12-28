@@ -73,22 +73,25 @@ export const CONTAINER_KEK_LOG_PAGE_LIMIT = 256;
 export const MAX_INLINE_CONTAINER_REKEYS = 16;
 
 /**
- * Maximum descendant rekeys one container rotation may carry. A rotation must
- * re-key, in its own transaction, every descendant strictly below the topmost
- * rotated container that sits above a directly granted container or holds (or
- * sits above) a multi-linked document (`>= 2` linked containers), so no writer
- * ever waits on another device's write.
+ * Maximum descendant rekeys carried inline inside one container rotation or
+ * group policy commit request. A rotation must re-key, in its own transaction,
+ * every descendant strictly below the topmost rotated container that sits above
+ * a directly granted container or holds (or sits above) a multi-linked document
+ * (`>= 2` linked containers), so no writer ever waits on another device's write.
  *
- * The ceiling is enforced structurally at `share`, `link`, and `move` (counting
- * every non-root structural carry node in the organization — a superset of any
- * single-container or group rotation's carried closure) and never at `revoke`
- * or `rekey`. Every reachable tree therefore fits inside one rotation with no
- * lazy remainder.
+ * Closures above this inline ceiling (up to `MAX_STAGED_CARRIED_REKEYS`, 1,024)
+ * upload in bounded chunks (`MAX_STAGED_CARRIED_REKEYS_CHUNK`) to an uncommitted
+ * carried-rekey stage and promote atomically inside the committing transaction.
+ * The organization structural carry ceiling (`MAX_STAGED_CARRIED_REKEYS`) is
+ * enforced at `share`, `link`, and `move` (counting every non-root structural
+ * carry node in the organization — a superset of any single-container or group
+ * rotation's carried closure) and never at `revoke` or `rekey`. Every reachable
+ * tree therefore fits inside one committing transaction with no lazy remainder.
  *
  * Each carried rekey carries one ML-DSA-87 signature (~6.2 KiB base64), one
  * ML-KEM-1024 public key (~2.1 KiB base64), its parent ML-KEM-1024 wrap
  * (~2.1 KiB base64), path/policy references, and a sealed keyring (64 bytes per
- * retained epoch, ~85.3 bytes base64). Even a full 256-rekey batch at
+ * retained epoch, ~85.3 bytes base64). Even a full 256-rekey inline batch at
  * multi-epoch histories stays comfortably inside the 32 MiB request ceiling
  * (`MAX_MULTIPART_BLOB_PART_BYTES`) and the single-request signature
  * verification budget.
@@ -107,7 +110,7 @@ export const MAX_STAGED_CARRIED_REKEYS_CHUNK = 64;
 
 /**
  * Maximum carried descendant rekeys in one staged rotation (`#3602`), and the
- * staged organization structural carry ceiling once staged promotion is active.
+ * organization structural carry ceiling enforced at `share`, `link`, and `move`.
  */
 export const MAX_STAGED_CARRIED_REKEYS = 1024;
 

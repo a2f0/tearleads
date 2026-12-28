@@ -36,7 +36,7 @@ interface PathNode {
  * Whether a rotation that leaves `strandedIds` stale must be refused, and what
  * it must then carry. `closureIds` is every level it owes, parent-first.
  *
- * Every reachable tree fits inside `MAX_ROTATION_CONTAINER_REKEYS` because
+ * Every reachable tree fits inside `MAX_STAGED_CARRIED_REKEYS` because
  * share, link, and move enforce the org-wide structural carry-node cap before
  * committing, so there is no lazy-remainder waiver: if any level in
  * `closureIds` is stranded, the entire closure is owed. Assumes greenfield
@@ -297,10 +297,12 @@ async function assertGrantedPathsCurrentBelow(input: {
       strandedIds.add(node.id);
     }
   }
-  // Every reachable tree fits inside MAX_ROTATION_CONTAINER_REKEYS (enforced
-  // structurally at share, link, and move), so the entire owed closure is
-  // required with no lazy-remainder waiver. A refused inline write is repaired
-  // by the SDK as standalone rotations.
+  // Every reachable tree fits inside MAX_STAGED_CARRIED_REKEYS (enforced
+  // structurally at share, link, and move; carried inline up to
+  // MAX_ROTATION_CONTAINER_REKEYS or via carried-rekey stage promotion up to
+  // MAX_STAGED_CARRIED_REKEYS), so the entire owed closure is required with no
+  // lazy-remainder waiver. A refused inline write is repaired by the SDK as
+  // standalone rotations.
   const required = requiredCarriedRekeys({
     closureIds: closure.map((node) => node.id),
     strandedIds,
