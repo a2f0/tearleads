@@ -250,6 +250,8 @@ pub(crate) fn handle_detach(
             .is_some_and(|b| b.binding_id == binding_id && b.blob_id == blob_id)
     {
         slots.remove(slot_id);
+        // Matches `createAttachmentDetachDocumentEvent`: hint peers with no updateIds.
+        srv.hint_document_update(doc_id, &[], device_id);
     }
     json_response(
         200,

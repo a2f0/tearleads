@@ -76,8 +76,8 @@ pub struct AppDevice {
     blobs: AppBlobs,
     /// Per-install seed of the CRDT peer IDs of this device.
     pub(crate) peer_seed: String,
-    session: pb::SyncSetSessionRequest,
-    network: AppNetwork,
+    pub(crate) session: pb::SyncSetSessionRequest,
+    pub(crate) network: AppNetwork,
     /// Whether the device has a network, which it knows also while closed.
     online: bool,
     /// `None` while the app is closed.

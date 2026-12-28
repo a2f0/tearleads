@@ -16,6 +16,7 @@ use crate::server_http_blobs::{handle_blob_route, handle_r2_signed_request};
 use crate::server_http_docs::{handle_document_pulls, handle_document_sync, handle_purge_proof};
 use crate::server_projections::handle_projection_route;
 use crate::server_types::SimServer;
+use crate::server_verify::verify_auth_challenge_signature;
 
 /// Canonical simulated API origin.
 pub const SIM_API_ORIGIN: &str = "https://sim-api.tearleads.test";
@@ -139,6 +140,40 @@ impl SimHttpPort {
     }
 }
 
+fn resolve_authenticated_user(
+    srv: &mut SimServer,
+    device_id: &str,
+    req: &HttpRequest,
+) -> Result<String, HttpResponse> {
+    let Some(tok) = bearer_token(&req.headers) else {
+        return Err(json_response(
+            401,
+            &json!({ "code": "unauthorized", "error": "missing bearer token" }),
+        ));
+    };
+    if let Some(rem) = srv.faults.expire_next_session_requests.get_mut(device_id)
+        && *rem > 0
+        && srv.sessions.contains_key(tok)
+    {
+        *rem -= 1;
+        srv.expire_session(tok);
+    }
+    if srv.expired_sessions.contains(tok) {
+        srv.audit.session_refresh_rejections =
+            srv.audit.session_refresh_rejections.saturating_add(1);
+        return Err(json_response(
+            401,
+            &json!({ "code": "session_refresh_required", "error": "Session expired" }),
+        ));
+    }
+    srv.sessions.get(tok).cloned().ok_or_else(|| {
+        json_response(
+            401,
+            &json!({ "code": "session_invalid", "error": "invalid session" }),
+        )
+    })
+}
+
 fn route_api_request(
     srv: &mut SimServer,
     device_id: &str,
@@ -147,19 +182,11 @@ fn route_api_request(
     now_iso: &str,
 ) -> HttpResponse {
     if req.method == HttpMethod::Post && path.starts_with("/auth/") {
-        return handle_auth(srv, req, path);
+        return handle_auth(srv, device_id, req, path);
     }
-    let Some(tok) = bearer_token(&req.headers) else {
-        return json_response(
-            401,
-            &json!({ "code": "unauthorized", "error": "missing bearer token" }),
-        );
-    };
-    let Some(authed_user) = srv.sessions.get(tok).cloned() else {
-        return json_response(
-            401,
-            &json!({ "code": "session_invalid", "error": "invalid session" }),
-        );
+    let authed_user = match resolve_authenticated_user(srv, device_id, req) {
+        Ok(uid) => uid,
+        Err(resp) => return resp,
     };
 
     if let Some(response) = handle_account_route(srv, device_id, &authed_user, req, path) {
@@ -197,57 +224,39 @@ fn route_api_request(
     )
 }
 
-fn handle_auth(srv: &mut SimServer, req: &HttpRequest, path: &str) -> HttpResponse {
+fn handle_auth(
+    srv: &mut SimServer,
+    device_id: &str,
+    req: &HttpRequest,
+    path: &str,
+) -> HttpResponse {
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
     match (req.method, path) {
         (HttpMethod::Post, "/auth/challenge") => {
             let seq = srv.alloc_seq();
-            json_response(200, &json!({ "challenge": format!("{seq:064x}") }))
-        }
-        (HttpMethod::Post, "/auth/verify") => {
-            let fp = body
+            let challenge = format!("{seq:064x}");
+            if let Some(fp) = body
                 .get("fingerprint")
                 .and_then(Value::as_str)
-                .unwrap_or("");
-            let real_uid = srv
-                .user_by_fingerprint
-                .get(fp)
-                .cloned()
-                .unwrap_or_else(|| "user-unknown".to_owned());
-            let uid = if let Some(spoof) = srv.faults.spoof_next_auth_user_id.take() {
-                srv.audit.adversarial_attacks_injected =
-                    srv.audit.adversarial_attacks_injected.saturating_add(1);
-                spoof
-            } else {
-                real_uid
-            };
-            let seq = srv.alloc_seq();
-            let token = format!("sim-tok-{seq}");
-            let ticket = format!("sim-ws-tkt-{seq}");
-            srv.sessions.insert(token.clone(), uid.clone());
-            srv.ws_tickets.insert(ticket.clone(), uid.clone());
-            json_response(
-                200,
-                &json!({
-                    "authenticated": true,
-                    "token": token,
-                    "userId": uid,
-                    "wsTicket": ticket,
-                }),
-            )
+                .filter(|s| !s.is_empty())
+            {
+                srv.pending_auth_challenges
+                    .insert(fp.to_owned(), challenge.clone());
+            }
+            json_response(200, &json!({ "challenge": challenge }))
         }
+        (HttpMethod::Post, "/auth/verify") => handle_auth_verify(srv, &body),
         (HttpMethod::Post, "/auth/logout") => {
             if let Some(tok) = bearer_token(&req.headers) {
                 srv.sessions.remove(tok);
+                srv.expired_sessions.remove(tok);
             }
             json_response(200, &json!({ "ok": true }))
         }
         (HttpMethod::Post, "/auth/ws-ticket") => {
-            let Some(tok) = bearer_token(&req.headers) else {
-                return json_response(401, &json!({ "error": "unauthorized" }));
-            };
-            let Some(uid) = srv.sessions.get(tok).cloned() else {
-                return json_response(401, &json!({ "error": "invalid session" }));
+            let uid = match resolve_authenticated_user(srv, device_id, req) {
+                Ok(uid) => uid,
+                Err(resp) => return resp,
             };
             let seq = srv.alloc_seq();
             let ticket = format!("sim-ws-tkt-{seq}");
@@ -256,4 +265,64 @@ fn handle_auth(srv: &mut SimServer, req: &HttpRequest, path: &str) -> HttpRespon
         }
         _ => json_response(404, &json!({ "error": "unknown auth route" })),
     }
+}
+
+fn handle_auth_verify(srv: &mut SimServer, body: &Value) -> HttpResponse {
+    let fp = body
+        .get("fingerprint")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let sig = body.get("signature").and_then(Value::as_str).unwrap_or("");
+    let Some(challenge) = srv.pending_auth_challenges.remove(fp) else {
+        srv.audit.auth_signature_rejections = srv.audit.auth_signature_rejections.saturating_add(1);
+        return json_response(
+            401,
+            &json!({ "authenticated": false, "error": "Missing or expired auth challenge" }),
+        );
+    };
+    let (Some(real_uid), Some(public_key)) = (
+        srv.user_by_fingerprint.get(fp).cloned(),
+        srv.signing_public_keys.get(fp),
+    ) else {
+        srv.audit.auth_signature_rejections = srv.audit.auth_signature_rejections.saturating_add(1);
+        return json_response(
+            404,
+            &json!({ "authenticated": false, "error": "Unknown fingerprint" }),
+        );
+    };
+    if let Err(err_msg) =
+        verify_auth_challenge_signature(SIM_API_ORIGIN, &challenge, fp, sig, public_key)
+    {
+        srv.audit.auth_signature_rejections = srv.audit.auth_signature_rejections.saturating_add(1);
+        return json_response(401, &json!({ "authenticated": false, "error": err_msg }));
+    }
+
+    let uid = if let Some(spoof) = srv.faults.spoof_next_auth_user_id.take() {
+        srv.audit.adversarial_attacks_injected =
+            srv.audit.adversarial_attacks_injected.saturating_add(1);
+        spoof
+    } else {
+        real_uid
+    };
+    let seq = srv.alloc_seq();
+    let token = format!("sim-tok-{seq}");
+    let ticket = format!("sim-ws-tkt-{seq}");
+    srv.sessions.insert(token.clone(), uid.clone());
+    srv.ws_tickets.insert(ticket.clone(), uid.clone());
+    let (org_id, device_head) = srv.account_auth_metadata(&uid);
+    let mut payload = json!({
+        "authenticated": true,
+        "token": token,
+        "userId": uid,
+        "wsTicket": ticket,
+    });
+    if let Some(obj) = payload.as_object_mut() {
+        if let Some(org_id) = org_id {
+            obj.insert("organizationId".to_owned(), Value::String(org_id));
+        }
+        if let Some(head) = device_head {
+            obj.insert("userDeviceHead".to_owned(), head);
+        }
+    }
+    json_response(200, &payload)
 }

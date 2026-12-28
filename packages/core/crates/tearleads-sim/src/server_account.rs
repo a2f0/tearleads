@@ -17,6 +17,8 @@ use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
 
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_types::SimServer;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
 
 /// Device chain of one user.
 #[derive(Debug, Clone, Default)]
@@ -58,13 +60,18 @@ impl SimServer {
         signing_public_key: &[u8],
         recovery_public_key: &[u8],
     ) {
+        let signing_fp = if signing_public_key.len() == ML_DSA87_PUBLIC_KEY_BYTES {
+            self.register_signing_key(user_id, signing_public_key)
+        } else {
+            hex_lower(&sha256_bytes(signing_public_key))
+        };
         self.accounts.insert(
             user_id.to_owned(),
             SimAccount {
                 identity: json!({
                     "userId": user_id,
                     "signingPublicKey": encode_canonical_base64(signing_public_key),
-                    "signingKeyFingerprint": hex_lower(&sha256_bytes(signing_public_key)),
+                    "signingKeyFingerprint": signing_fp,
                     "encapsulationPublicKey": encode_canonical_base64(recovery_public_key),
                     "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(recovery_public_key)),
                 }),
@@ -77,6 +84,22 @@ impl SimServer {
                 })],
             },
         );
+    }
+
+    /// Returns the personal/first organization ID and current device-chain head
+    /// for `user_id`, for inclusion in `POST /auth/verify` responses.
+    pub(crate) fn account_auth_metadata(&self, user_id: &str) -> (Option<String>, Option<Value>) {
+        let Some(account) = self.accounts.get(user_id) else {
+            return (None, None);
+        };
+        let org_id = account
+            .memberships
+            .first()
+            .and_then(|m| m.get("organizationId"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let head = (!account.chain.head.is_null()).then(|| account.chain.head.clone());
+        (org_id, head)
     }
 
     /// Opens a session for `user_id`, standing in for the sign-in exchange.
@@ -282,7 +305,7 @@ fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) ->
     let (Some(account), Some(state)) = (srv.accounts.get_mut(user_id), link.get("state")) else {
         return not_found();
     };
-    let Ok(state_hash) = device_state_hash(state) else {
+    let Ok((parsed_state, state_hash)) = parse_device_state(state) else {
         return json_response(
             400,
             &json!({ "code": "invalid_device_state", "error": "unreadable device state" }),
@@ -299,19 +322,59 @@ fn commit_device_state(srv: &mut SimServer, user_id: &str, req: &HttpRequest) ->
         );
     }
     let head = json!({ "userId": user_id, "version": version, "stateHash": state_hash });
+    let root_fp = account
+        .identity
+        .get("signingKeyFingerprint")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let added_keys: Vec<Vec<u8>> = link
+        .get("addedDeviceKeys")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|entry| entry.get("signingPublicKey").and_then(Value::as_str))
+                .filter_map(decode_canonical_base64)
+                .filter(|pk| pk.len() == ML_DSA87_PUBLIC_KEY_BYTES)
+                .collect()
+        })
+        .unwrap_or_default();
+    let active_device_fps: std::collections::BTreeSet<String> = parsed_state
+        .devices
+        .iter()
+        .map(|d| d.signing_key_fingerprint.clone())
+        .collect();
     account.chain.links.push(link);
     account.chain.head = head.clone();
     account.chain.key_envelopes = field("keyEnvelopes");
     account.chain.sealed_user_keyring = field("sealedUserKeyring");
+
+    // Synchronize the server's active signing keys with the committed device state.
+    for pk in &added_keys {
+        let _ = srv.register_signing_key(user_id, pk);
+    }
+    let stale_fps: Vec<String> = srv
+        .user_by_fingerprint
+        .iter()
+        .filter(|&(fp, owner)| {
+            owner == user_id && fp != &root_fp && !active_device_fps.contains(fp)
+        })
+        .map(|(fp, _)| fp.clone())
+        .collect();
+    for fp in stale_fps {
+        srv.revoke_signing_key(&fp);
+    }
     json_response(200, &json!({ "head": head }))
 }
 
-fn device_state_hash(state: &Value) -> Result<String, SyncError> {
+fn parse_device_state(state: &Value) -> Result<(UserDeviceState, String), SyncError> {
     let artifact = artifact_from_json(state)?;
-    let hash = read_artifact(Some(&artifact), "userDeviceState", |value| {
-        UserDeviceState::normalize_signed(value).and_then(|(state, _)| state.hash())
+    let (parsed, hash) = read_artifact(Some(&artifact), "userDeviceState", |value| {
+        let (parsed, _) = UserDeviceState::normalize_signed(value)?;
+        let hash = parsed.hash()?;
+        Ok::<_, tearleads_core::keying::KeyingRefusal>((parsed, hash))
     })??;
-    Ok(hex_lower(&hash))
+    Ok((parsed, hex_lower(&hash)))
 }
 
 #[cfg(test)]

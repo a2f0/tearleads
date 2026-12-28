@@ -14,6 +14,8 @@ mod app_device_tests;
 #[cfg(test)]
 mod app_org_read_model_tests;
 #[cfg(test)]
+mod app_parity_tests;
+#[cfg(test)]
 mod app_recovery_tests;
 #[cfg(test)]
 mod app_refresh_tests;
@@ -33,6 +35,10 @@ mod convergence_tests;
 mod request_log_tests;
 #[cfg(test)]
 mod server_lane_tests;
+#[cfg(test)]
+mod server_lsn_hints_tests;
+#[cfg(test)]
+mod server_parity_tests;
 
 pub mod app_device;
 mod app_device_genesis;
@@ -65,9 +71,12 @@ pub mod server_http_docs;
 pub mod server_org_read_model;
 pub mod server_projections;
 pub mod server_types;
+mod server_verify;
 pub mod server_ws;
+mod server_ws_hints;
 
 pub use app_device::AppDevice;
+pub use app_network::HttpDeliveryMode;
 pub use app_slices::{SliceParams, SliceSnapshot};
 pub use app_world::AppWorld;
 pub use cluster::{SIM_CONTAINER_ID, SIM_DOC_ID, SIM_ORG_ID, SimAction, SimCluster};
@@ -83,4 +92,5 @@ pub use request_log::{
 pub use rng::{SimClock, SimRng, TempSimDir};
 pub use server_http::{SIM_API_ORIGIN, SIM_R2_ORIGIN, SimHttpPort};
 pub use server_types::{FaultSchedule, SimAuditLog, SimServer};
+pub use server_verify::parse_wal_lsn;
 pub use server_ws::SimWebSocketPort;

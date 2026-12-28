@@ -13,14 +13,28 @@ use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::engine::v1::host_effect::Effect;
 use tearleads_proto::engine::v1::send_web_socket_effect::Frame;
 
+use crate::app_device::AppDevice;
 use crate::error::SimError;
-use crate::rng::SimClock;
+use crate::rng::{SimClock, SimRng};
 use crate::server_http::SimHttpPort;
 use crate::server_types::SimServer;
 use crate::server_ws::SimWebSocketPort;
 
 /// Close code a browser reports for a socket that never opened or just died.
 const ABNORMAL_CLOSE: u32 = 1006;
+
+/// Order in which buffered HTTP arrivals are delivered to an [`AppDevice`].
+#[derive(Debug, Default)]
+pub enum HttpDeliveryMode {
+    /// Deliver responses in the order requests were sent (default).
+    #[default]
+    Fifo,
+    /// When multiple HTTP responses are buffered, deliver the newest first.
+    ReverseResponses,
+    /// When multiple HTTP responses are buffered, pick one deterministically
+    /// using the provided seeded PRNG.
+    SeededShuffle(SimRng),
+}
 
 /// Something the network has for the engine.
 pub(crate) enum Arrival {
@@ -38,6 +52,12 @@ pub(crate) struct AppNetwork {
     socket: SimWebSocketPort,
     clock: SimClock,
     arrivals: VecDeque<Arrival>,
+    /// Requests intercepted before hitting `SimServer`, for concurrent-race simulation.
+    held_requests: VecDeque<(u64, HttpRequest)>,
+    /// URL substrings whose matching outgoing HTTP requests are held before server execution.
+    hold_route_substrings: Vec<String>,
+    /// Ordering policy applied when multiple HTTP arrivals are buffered.
+    delivery_mode: HttpDeliveryMode,
     /// Due time by timer ID.
     timers: BTreeMap<u64, u64>,
 }
@@ -60,8 +80,49 @@ impl AppNetwork {
             socket: SimWebSocketPort::new(name.to_owned(), Arc::clone(server)),
             clock: clock.clone(),
             arrivals: VecDeque::new(),
+            held_requests: VecDeque::new(),
+            hold_route_substrings: Vec::new(),
+            delivery_mode: HttpDeliveryMode::Fifo,
             timers: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn set_delivery_mode(&mut self, mode: HttpDeliveryMode) {
+        self.delivery_mode = mode;
+    }
+
+    pub(crate) fn hold_requests_matching(&mut self, substring: &str) {
+        self.hold_route_substrings.push(substring.to_owned());
+    }
+
+    pub(crate) fn clear_request_holds(&mut self) {
+        self.hold_route_substrings.clear();
+    }
+
+    pub(crate) fn held_request_count(&self) -> usize {
+        self.held_requests.len()
+    }
+
+    /// Executes every held request against `SimServer` in FIFO (`reversed = false`)
+    /// or LIFO (`reversed = true`) order and queues the resulting arrivals.
+    pub(crate) fn release_held_requests(&mut self, reversed: bool) -> usize {
+        let mut count = 0_usize;
+        while let Some((request_id, request)) = if reversed {
+            self.held_requests.pop_back()
+        } else {
+            self.held_requests.pop_front()
+        } {
+            self.dispatch_to_server(request_id, &request);
+            count += 1;
+        }
+        count
+    }
+
+    fn dispatch_to_server(&mut self, request_id: u64, request: &HttpRequest) {
+        self.arrivals.push_back(match self.http.send(request) {
+            Ok(response) => Arrival::HttpResponse(request_id, response),
+            Err(err) => Arrival::HttpFailure(request_id, err.to_string()),
+        });
     }
 
     pub(crate) fn http(&mut self) -> &mut SimHttpPort {
@@ -107,8 +168,9 @@ impl AppNetwork {
         Ok(())
     }
 
-    /// The server handles a request when it is sent. Its answer waits for the
-    /// device's turn, so requests of one device can overlap.
+    /// The server handles a request when it is sent (unless a hold rule
+    /// intercepts it for concurrent-race testing). Its answer waits for the
+    /// device's turn, so requests of one device can overlap and arrive out of order.
     fn send_http(&mut self, mut send: pb::SendHttpEffect) -> Result<(), SimError> {
         let request = HttpRequest {
             method: http_method(send.method)?,
@@ -122,16 +184,57 @@ impl AppNetwork {
                 .collect(),
             body: send.body.take().unwrap_or_default(),
         };
-        self.arrivals.push_back(match self.http.send(&request) {
-            Ok(response) => Arrival::HttpResponse(send.request_id, response),
-            Err(err) => Arrival::HttpFailure(send.request_id, err.to_string()),
-        });
+        if self
+            .hold_route_substrings
+            .iter()
+            .any(|needle| request.url.contains(needle.as_str()))
+        {
+            self.held_requests.push_back((send.request_id, request));
+            return Ok(());
+        }
+        self.dispatch_to_server(send.request_id, &request);
         Ok(())
+    }
+
+    fn pop_next_buffered_arrival(&mut self) -> Option<Arrival> {
+        if self.arrivals.is_empty()
+            || matches!(self.delivery_mode, HttpDeliveryMode::Fifo)
+            || !matches!(
+                self.arrivals.front(),
+                Some(Arrival::HttpResponse(..) | Arrival::HttpFailure(..))
+            )
+        {
+            return self.arrivals.pop_front();
+        }
+        let http_indices: Vec<usize> = self
+            .arrivals
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, arrival)| {
+                matches!(
+                    arrival,
+                    Arrival::HttpResponse(..) | Arrival::HttpFailure(..)
+                )
+                .then_some(idx)
+            })
+            .collect();
+        if http_indices.len() <= 1 {
+            return self.arrivals.pop_front();
+        }
+        let chosen_idx = match &mut self.delivery_mode {
+            HttpDeliveryMode::Fifo => 0,
+            HttpDeliveryMode::ReverseResponses => http_indices.last().copied().unwrap_or(0),
+            HttpDeliveryMode::SeededShuffle(rng) => {
+                let pick = usize::try_from(rng.next_u64()).unwrap_or(0) % http_indices.len();
+                http_indices.get(pick).copied().unwrap_or(0)
+            }
+        };
+        self.arrivals.remove(chosen_idx)
     }
 
     /// Takes the next thing that has arrived, without advancing time.
     pub(crate) fn next_arrival(&mut self) -> Option<Arrival> {
-        if let Some(arrival) = self.arrivals.pop_front() {
+        if let Some(arrival) = self.pop_next_buffered_arrival() {
             return Some(arrival);
         }
         if self.socket.complete_handshake() {
@@ -165,11 +268,53 @@ impl AppNetwork {
     pub(crate) fn cut(&mut self) {
         self.socket.force_drop();
         self.arrivals.clear();
+        self.held_requests.clear();
     }
 
     /// Ends every connection and timer of a closed app.
     pub(crate) fn stop(&mut self) {
         self.cut();
         self.timers.clear();
+    }
+}
+
+impl AppDevice {
+    /// Configures how buffered HTTP responses are ordered when delivered to this device.
+    pub fn set_http_delivery_mode(&mut self, mode: HttpDeliveryMode) {
+        self.network.set_delivery_mode(mode);
+    }
+
+    /// Holds outgoing HTTP requests whose URL contains `route_substring` before
+    /// executing them on `SimServer`, enabling deterministic concurrent request races.
+    pub fn hold_http_matching(&mut self, route_substring: &str) {
+        self.network.hold_requests_matching(route_substring);
+    }
+
+    /// Stops holding future outgoing HTTP requests.
+    pub fn clear_http_holds(&mut self) {
+        self.network.clear_request_holds();
+    }
+
+    /// Number of outgoing HTTP requests currently held before server execution.
+    #[must_use]
+    pub fn held_http_count(&self) -> usize {
+        self.network.held_request_count()
+    }
+
+    /// Releases all held HTTP requests to `SimServer` in FIFO order, returning how many ran.
+    pub fn release_held_http(&mut self) -> usize {
+        self.network.release_held_requests(false)
+    }
+
+    /// Releases all held HTTP requests to `SimServer` in reverse (LIFO) order,
+    /// returning how many ran.
+    pub fn release_held_http_reversed(&mut self) -> usize {
+        self.network.release_held_requests(true)
+    }
+
+    /// Initial bearer token installed on this device at startup.
+    #[must_use]
+    pub fn initial_session_token(&self) -> &str {
+        &self.session.token
     }
 }

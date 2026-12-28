@@ -152,7 +152,7 @@ impl SimServer {
     /// Whether a device that declared `interest` is hinted about `container_id`.
     /// Like the real router, a declared folder covers everything below it that
     /// is not revoked.
-    fn is_covered(&self, container_id: &str, interest: &BTreeSet<String>) -> bool {
+    pub(crate) fn is_covered(&self, container_id: &str, interest: &BTreeSet<String>) -> bool {
         let mut folder = self.containers.get(container_id);
         let mut depth = 0;
         while let Some(current) =
@@ -168,49 +168,6 @@ impl SimServer {
                 .and_then(|parent| self.containers.get(parent));
         }
         false
-    }
-
-    /// Hints every other connected device whose interest covers a folder of the
-    /// document, naming only the folders it covers.
-    pub(crate) fn hint_document_update(
-        &mut self,
-        document_id: &str,
-        update_ids: &[String],
-        author_device_id: &str,
-    ) {
-        let Some(document) = self.documents.get(document_id) else {
-            return;
-        };
-        let mut hints = Vec::new();
-        for (device_id, session) in &self.ws_sessions {
-            if !session.connected
-                || device_id == author_device_id
-                || self.faults.lost_hint_devices.contains(device_id)
-            {
-                continue;
-            }
-            let container_ids: Vec<&String> = document
-                .linked_container_ids
-                .iter()
-                .filter(|id| self.is_covered(id, &session.declared_containers))
-                .collect();
-            if !container_ids.is_empty() {
-                let mut hint = json!({
-                    "type": "document_update_created",
-                    "containerIds": container_ids,
-                    "documentId": document_id,
-                });
-                if let Some(fields) = hint.as_object_mut().filter(|_| !update_ids.is_empty()) {
-                    fields.insert("updateIds".to_owned(), json!(update_ids));
-                }
-                hints.push((device_id.clone(), hint.to_string()));
-            }
-        }
-        for (device_id, hint) in hints {
-            if let Some(session) = self.ws_sessions.get_mut(&device_id) {
-                session.outbound_frames.push_back(hint);
-            }
-        }
     }
 
     /// Sends an `organization_read_model_changed` hint to every connected
