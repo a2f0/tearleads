@@ -118,6 +118,18 @@ impl From<SchemaError> for RepoError {
 }
 
 impl RepoError {
+    /// Returns `true` when this error stems from exhausted local disk space or
+    /// browser storage quota.
+    #[must_use]
+    pub const fn is_storage_full(&self) -> bool {
+        match self {
+            Self::Storage(err) => err.is_storage_full(),
+            Self::Schema(err) => err.is_storage_full(),
+            Self::SavepointRollbackFailed(err) => err.rollback.is_storage_full(),
+            _ => false,
+        }
+    }
+
     /// Constructs [`RepoError::InvalidInput`] out-of-line to avoid inlining
     /// `String::from` at every validation call site in release WASM builds.
     #[inline(never)]

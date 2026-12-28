@@ -52,6 +52,10 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "error": err.to_string(),
             "errorCode": "false_group_policy",
         },
+        other if other.is_storage_full() => json_obj! {
+            "error": other.to_string(),
+            "errorCode": "storage_full",
+        },
         SyncError::FolderKeyNotRenewed { .. } => json_obj! {
             "error": err.to_string(),
             "errorCode": "folder_key_not_renewed",

@@ -151,7 +151,10 @@ impl HydrateAttachmentsStep {
         warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<()>, SyncError> {
         let result = self.advance(deps, incoming, warmed_users);
-        if result.as_ref().is_err_and(|e| !e.is_transient_failure()) {
+        if result
+            .as_ref()
+            .is_err_and(|e| !e.is_transient_failure() && !e.is_storage_full())
+        {
             self.remember_lost_file(deps);
         }
         result

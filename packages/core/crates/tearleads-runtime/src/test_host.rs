@@ -19,6 +19,7 @@ pub(crate) struct NativeCallbackHost {
     now_ms: Cell<u64>,
     rng_counter: Cell<u64>,
     has_full_disk: Cell<bool>,
+    has_full_sql: Cell<bool>,
 }
 
 impl NativeCallbackHost {
@@ -30,6 +31,7 @@ impl NativeCallbackHost {
             now_ms: Cell::new(1_775_044_800_000),
             rng_counter: Cell::new(1),
             has_full_disk: Cell::new(false),
+            has_full_sql: Cell::new(false),
         })
     }
 
@@ -40,6 +42,16 @@ impl NativeCallbackHost {
     /// Refuses every file from now on.
     pub(crate) fn fill_disk(&self) {
         self.has_full_disk.set(true);
+    }
+
+    /// Toggles blob-write `StorageFull` fault injection.
+    pub(crate) fn set_disk_full(&self, full: bool) {
+        self.has_full_disk.set(full);
+    }
+
+    /// Toggles SQL `StorageFull` fault injection.
+    pub(crate) fn set_sql_full(&self, full: bool) {
+        self.has_full_sql.set(full);
     }
 
     /// Makes this host's random bytes differ from those of other hosts.
@@ -67,6 +79,11 @@ impl EngineHostCallbacks for NativeCallbackHost {
     }
 
     fn exec_sql_direct(&self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        if self.has_full_sql.get() {
+            return Err(PortError::StorageFull(
+                "SQLITE_FULL: database or disk is full".to_owned(),
+            ));
+        }
         self.db.borrow_mut().exec(query)
     }
 
@@ -76,7 +93,7 @@ impl EngineHostCallbacks for NativeCallbackHost {
 
     fn write_blob_direct(&self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
         if self.has_full_disk.get() {
-            return Err(BlobError::Io("no space left".to_owned()));
+            return Err(BlobError::StorageFull("no space left".to_owned()));
         }
         let _ = self
             .blobs

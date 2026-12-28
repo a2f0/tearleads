@@ -40,6 +40,10 @@ pub enum PortError {
     /// The storage backend reported a transient lock or busy condition.
     #[error("storage busy: {0}")]
     Busy(String),
+    /// The storage backend ran out of disk space or browser storage quota
+    /// (`SQLITE_FULL`, `ENOSPC`, `EDQUOT`, or `QuotaExceededError`).
+    #[error("storage full: {0}")]
+    StorageFull(String),
     /// The storage backend or host call failed permanently for this request.
     #[error("port I/O failed: {0}")]
     Io(String),
@@ -53,6 +57,15 @@ pub enum PortError {
     /// Cryptographic authentication or decryption failed.
     #[error("bulk crypto authentication failed: {0}")]
     CryptoFailed(String),
+}
+
+impl PortError {
+    /// Returns `true` when this error reports exhausted local disk space or
+    /// browser storage quota.
+    #[must_use]
+    pub const fn is_storage_full(&self) -> bool {
+        matches!(self, Self::StorageFull(_))
+    }
 }
 
 /// Typed SQL parameter or column value crossing [`StoragePort`].

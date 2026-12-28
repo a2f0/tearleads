@@ -48,3 +48,18 @@ pub enum VfsError {
     #[error("port error: {0}")]
     Port(#[from] PortError),
 }
+
+impl VfsError {
+    /// Returns `true` when this error stems from exhausted local disk space or
+    /// browser storage quota.
+    #[must_use]
+    pub fn is_storage_full(&self) -> bool {
+        match self {
+            Self::Repo(err) => err.is_storage_full(),
+            Self::Blob(err) => err.is_storage_full(),
+            Self::Sync(err) => err.is_storage_full(),
+            Self::Port(err) => err.is_storage_full(),
+            _ => false,
+        }
+    }
+}

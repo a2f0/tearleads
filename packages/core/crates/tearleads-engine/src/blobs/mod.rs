@@ -40,9 +40,65 @@ pub enum BlobError {
     /// Cryptographic primitive or CSPRNG failure.
     #[error("{0}")]
     Crypto(String),
+    /// Underlying blob storage ran out of disk space or browser storage quota.
+    #[error("storage full: {0}")]
+    StorageFull(String),
     /// Underlying blob backend storage I/O error.
     #[error("{0}")]
     Io(String),
+}
+
+fn is_io_storage_full(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::StorageFull {
+        return true;
+    }
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    if err.raw_os_error() == Some(69) {
+        return true;
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if err.raw_os_error() == Some(122) {
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(err.raw_os_error(), Some(39 | 112)) {
+        return true;
+    }
+    false
+}
+
+impl BlobError {
+    /// Returns `true` when this error reports exhausted local disk space or
+    /// browser storage quota.
+    #[must_use]
+    pub const fn is_storage_full(&self) -> bool {
+        matches!(self, Self::StorageFull(_))
+    }
+
+    /// Classifies a host [`std::io::Error`] into [`Self::StorageFull`] when
+    /// the OS reported `ENOSPC`, `EDQUOT`, or Windows disk-full errors, and
+    /// [`Self::Io`] otherwise.
+    #[must_use]
+    pub fn from_io(err: &std::io::Error) -> Self {
+        if is_io_storage_full(err) {
+            Self::StorageFull(err.to_string())
+        } else {
+            Self::Io(err.to_string())
+        }
+    }
+}
+
+impl From<std::io::Error> for BlobError {
+    fn from(err: std::io::Error) -> Self {
+        Self::from_io(&err)
+    }
 }
 
 /// Target-neutral random-access byte source for streaming encrypted blobs and

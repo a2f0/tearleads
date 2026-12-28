@@ -136,3 +136,59 @@ fn native_engine_proto_call_dispatches_stateful_engine_rpcs() {
 
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn native_sqlite_abi_classifies_sqlite_full_as_storage_full() {
+    use serde_json::{Value, json};
+
+    use crate::{
+        tearleads_native_sqlite_close, tearleads_native_sqlite_exec,
+        tearleads_native_sqlite_open_memory,
+    };
+
+    let mut handle = 0_u64;
+    let mut err_ptr = 0_u64;
+    let mut err_len = 0_u64;
+    assert_eq!(
+        unsafe {
+            tearleads_native_sqlite_open_memory(&raw mut handle, &raw mut err_ptr, &raw mut err_len)
+        },
+        0
+    );
+
+    let run = |sql: &str| -> (i32, Value) {
+        let req = serde_json::to_vec(&json!({ "sql": sql, "rowMode": "array" })).unwrap();
+        let mut out_ptr = 0_u64;
+        let mut out_len = 0_u64;
+        let rc = unsafe {
+            tearleads_native_sqlite_exec(
+                handle,
+                req.as_ptr(),
+                req.len() as u64,
+                &raw mut out_ptr,
+                &raw mut out_len,
+            )
+        };
+        let body: Value = serde_json::from_slice(&take_bytes(out_ptr, out_len)).unwrap();
+        (rc, body)
+    };
+
+    assert_eq!(
+        run("CREATE TABLE fill (id INTEGER PRIMARY KEY, payload BLOB NOT NULL)").0,
+        0
+    );
+    assert_eq!(run("PRAGMA max_page_count = 4").0, 0);
+    let (rc, body) = run("INSERT INTO fill (id, payload) VALUES (1, zeroblob(65536))");
+    assert_eq!(rc, 1);
+    assert_eq!(body["kind"], "storage_full", "{body}");
+    assert!(
+        body["sqliteMessage"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("SQLITE_FULL:"),
+        "{body}"
+    );
+
+    assert_eq!(unsafe { tearleads_native_sqlite_close(handle) }, 0);
+}

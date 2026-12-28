@@ -22,6 +22,7 @@ pub(crate) const SQLITE_BUSY: c_int = 5;
 pub(crate) const SQLITE_LOCKED: c_int = 6;
 pub(crate) const SQLITE_IOERR: c_int = 10;
 pub(crate) const SQLITE_CORRUPT: c_int = 11;
+pub(crate) const SQLITE_FULL: c_int = 13;
 pub(crate) const SQLITE_CANTOPEN: c_int = 14;
 pub(crate) const SQLITE_CONSTRAINT: c_int = 19;
 pub(crate) const SQLITE_MISMATCH: c_int = 20;

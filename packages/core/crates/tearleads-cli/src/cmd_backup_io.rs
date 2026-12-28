@@ -39,7 +39,7 @@ impl BackupByteSink for FileBackupSink {
     fn write_chunk(&mut self, bytes: &[u8]) -> Result<(), EngineBackupError> {
         self.writer
             .write_all(bytes)
-            .map_err(|e| EngineBackupError::Blob(BlobError::Io(e.to_string())))
+            .map_err(|e| EngineBackupError::Blob(BlobError::from(e)))
     }
 }
 

@@ -433,6 +433,9 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
 
 fn map_policy_journal_err(err: &tearleads_engine::sync::SyncError) -> EngineProtoError {
     use tearleads_engine::sync::SyncError;
+    if err.is_storage_full() {
+        return EngineProtoError::from_cmd_err(("storage_full", err.to_string()));
+    }
     let tag = match err {
         SyncError::Repo(_) | SyncError::Port(_) | SyncError::Blob(_) | SyncError::Crdt(_) => {
             "repo_error"

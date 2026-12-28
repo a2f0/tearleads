@@ -31,7 +31,8 @@ export type FrameSqlResponse =
 export type FrameBlobResponse =
   | { readonly reply: "ok" | "notFound" }
   | { readonly reply: "data"; readonly data: Uint8Array }
-  | { readonly reply: "error"; readonly message: string };
+  | { readonly reply: "error"; readonly message: string }
+  | { readonly reply: "storageFull"; readonly message: string };
 
 export function hexToBytes(hex: string): Uint8Array {
   return Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
@@ -96,7 +97,7 @@ export function decodeSqlResponseFrame(frame: Uint8Array): FrameSqlResponse {
   const reader = new FrameReader(frame);
   const status = reader.u8();
   if (status !== SQL_STATUS.ok) {
-    if (status > SQL_STATUS.cryptoFailed) {
+    if (status > SQL_STATUS.storageFull) {
       throw new Error("unknown SQL response status");
     }
     const message = reader.text();
@@ -153,6 +154,8 @@ export function decodeBlobResponseFrame(frame: Uint8Array): FrameBlobResponse {
     response = { data: reader.bytes().slice(), reply: "data" };
   } else if (status === BLOB_STATUS.error) {
     response = { message: reader.text(), reply: "error" };
+  } else if (status === BLOB_STATUS.storageFull) {
+    response = { message: reader.text(), reply: "storageFull" };
   } else {
     throw new Error("unknown blob response status");
   }

@@ -129,6 +129,20 @@ fn check_blob_roundtrip_and_zeroization(blob_key: &str, blob_data: &[u8]) {
     assert!(decode_blob_read_response(&fail_frame).is_err());
     assert!(decode_blob_ack_response(&fail_frame).is_err());
 
+    let full_frame = encode_blob_response(&FuzzHostBlobReply::StorageFull(blob_key.to_owned()));
+    assert_eq!(
+        decode_blob_read_response(&full_frame),
+        Err(tearleads_engine::blobs::BlobError::StorageFull(
+            blob_key.to_owned()
+        ))
+    );
+    assert_eq!(
+        decode_blob_ack_response(&full_frame),
+        Err(tearleads_engine::blobs::BlobError::StorageFull(
+            blob_key.to_owned()
+        ))
+    );
+
     let mut secret_out = Vec::with_capacity(blob_data.len() + 8);
     let fill_res = fill_frame(&mut secret_out, |buf| {
         buf.extend_from_slice(blob_data);
@@ -211,12 +225,13 @@ fn fuzz_host_sql_and_blob_request_roundtrip_and_zeroization() {
                     assert_trailing_byte_rejected(&ok_frame, decode_sql_response);
                 }
 
-                let port_err = match error_sel % 5 {
+                let port_err = match error_sel % 6 {
                     0 => PortError::Busy(blob_key.clone()),
                     1 => PortError::Io(blob_key.clone()),
                     2 => PortError::Unavailable(blob_key.clone()),
                     3 => PortError::InvalidInput(blob_key.clone()),
-                    _ => PortError::CryptoFailed(blob_key.clone()),
+                    4 => PortError::CryptoFailed(blob_key.clone()),
+                    _ => PortError::StorageFull(blob_key.clone()),
                 };
                 let err_frame = encode_sql_error_response(&port_err);
                 assert_eq!(decode_sql_response(&err_frame), Err(port_err));

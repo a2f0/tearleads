@@ -363,8 +363,7 @@ pub(crate) fn persist_saved_document<H: EngineHostCallbacks>(
                 icon: input.icon,
                 updated_at: input.now_iso,
             },
-        )
-        .map_err(|e| tearleads_client::repos::RepoError::InvalidInput(e.to_string()))?;
+        )?;
         append_history_updates(tx, std::slice::from_ref(input.history_update))?;
         tearleads_engine::editing::persist_attachment_projections_in_tx(
             tx,

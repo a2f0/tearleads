@@ -8,6 +8,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::intent_ops::{RecordIntentErrorCas, record_local_intent_error_cas};
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_engine::blobs::BlobError;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::classify_sync_error;
 
@@ -33,8 +34,12 @@ fn stops_everything(err: &SyncError) -> bool {
         | SyncError::SessionActorChanged(_)
         // An answer that is too large is `PortError::Io` and fails again in the same way.
         | SyncError::Port(
-            PortError::Network(_) | PortError::Unavailable(_) | PortError::Busy(_),
+            PortError::Network(_)
+                | PortError::Unavailable(_)
+                | PortError::Busy(_)
+                | PortError::StorageFull(_),
         )
+        | SyncError::Blob(BlobError::StorageFull(_))
         | SyncError::Repo(
             RepoError::Storage(_)
             | RepoError::Schema(_)

@@ -43,6 +43,14 @@ pub enum NativeSqliteError {
         /// Underlying SQLite error text.
         sqlite_message: String,
     },
+    /// Database or disk is full (`SQLITE_FULL`).
+    #[error("{sqlite_message}")]
+    StorageFull {
+        /// SQLite result code.
+        code: i32,
+        /// Underlying SQLite error text.
+        sqlite_message: String,
+    },
     /// Invalid caller input (embedded NUL byte, bad key length, unsupported bind).
     #[error("{0}")]
     InvalidInput(String),
@@ -66,6 +74,7 @@ impl NativeSqliteError {
             Self::TempFileRefused { .. } => "temp_file",
             Self::LockLost { .. } => "lock_lost",
             Self::Busy { .. } => "busy",
+            Self::StorageFull { .. } => "storage_full",
             Self::InvalidInput(_) => "invalid",
             Self::Sqlite { .. } => "sqlite",
         }
@@ -80,6 +89,7 @@ impl NativeSqliteError {
             | Self::TempFileRefused { sqlite_message }
             | Self::LockLost { sqlite_message }
             | Self::Busy { sqlite_message, .. }
+            | Self::StorageFull { sqlite_message, .. }
             | Self::Sqlite { sqlite_message, .. } => Some(sqlite_message.as_str()),
             Self::InvalidInput(_) => None,
         }
@@ -90,6 +100,9 @@ impl From<NativeSqliteError> for PortError {
     fn from(err: NativeSqliteError) -> Self {
         match err {
             NativeSqliteError::Busy { sqlite_message, .. } => Self::Busy(sqlite_message),
+            NativeSqliteError::StorageFull { sqlite_message, .. } => {
+                Self::StorageFull(sqlite_message)
+            }
             NativeSqliteError::InvalidInput(msg) => Self::InvalidInput(msg),
             other => Self::Io(other.to_string()),
         }
@@ -102,6 +115,7 @@ pub(crate) fn sqlite_code_name(code: c_int) -> &'static str {
         ffi::SQLITE_LOCKED => "SQLITE_LOCKED",
         ffi::SQLITE_IOERR => "SQLITE_IOERR",
         ffi::SQLITE_CORRUPT => "SQLITE_CORRUPT",
+        ffi::SQLITE_FULL => "SQLITE_FULL",
         ffi::SQLITE_CANTOPEN => "SQLITE_CANTOPEN",
         ffi::SQLITE_CONSTRAINT => "SQLITE_CONSTRAINT",
         ffi::SQLITE_MISMATCH => "SQLITE_MISMATCH",
@@ -161,6 +175,10 @@ pub(crate) fn classify_sqlite_error(db: *mut ffi::sqlite3, code: c_int) -> Nativ
         _ => match code & 0xff {
             ffi::SQLITE_NOTADB => NativeSqliteError::NotADatabase { sqlite_message },
             ffi::SQLITE_BUSY | ffi::SQLITE_LOCKED => NativeSqliteError::Busy {
+                code,
+                sqlite_message,
+            },
+            ffi::SQLITE_FULL => NativeSqliteError::StorageFull {
                 code,
                 sqlite_message,
             },

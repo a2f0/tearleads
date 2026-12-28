@@ -6,9 +6,10 @@ use tearleads_client::ports::{PortError, SqlQuery, SqlValue};
 
 use crate::host_frame::{
     BLOB_OP_DELETE, BLOB_OP_READ, BLOB_OP_WRITE, BLOB_STATUS_DATA, BLOB_STATUS_ERROR,
-    BLOB_STATUS_NOT_FOUND, BLOB_STATUS_OK, FrameError, FrameReader, HOST_FRAME_VERSION,
-    SQL_STATUS_BUSY, SQL_STATUS_CRYPTO_FAILED, SQL_STATUS_INVALID_INPUT, SQL_STATUS_IO,
-    SQL_STATUS_OK, SQL_STATUS_UNAVAILABLE, put_bytes, put_count, put_sql_value,
+    BLOB_STATUS_NOT_FOUND, BLOB_STATUS_OK, BLOB_STATUS_STORAGE_FULL, FrameError, FrameReader,
+    HOST_FRAME_VERSION, SQL_STATUS_BUSY, SQL_STATUS_CRYPTO_FAILED, SQL_STATUS_INVALID_INPUT,
+    SQL_STATUS_IO, SQL_STATUS_OK, SQL_STATUS_STORAGE_FULL, SQL_STATUS_UNAVAILABLE, put_bytes,
+    put_count, put_sql_value,
 };
 
 /// One decoded `host_blob_op` request.
@@ -26,6 +27,7 @@ pub(crate) enum HostBlobReply {
     Data(Vec<u8>),
     NotFound,
     Failed(String),
+    StorageFull(String),
 }
 
 pub(crate) fn decode_sql_request(bytes: &[u8]) -> Result<SqlQuery, FrameError> {
@@ -72,6 +74,7 @@ pub(crate) fn encode_sql_ok_response(
 pub(crate) fn encode_sql_error_response(error: &PortError) -> Vec<u8> {
     let (status, message) = match error {
         PortError::Busy(message) => (SQL_STATUS_BUSY, message),
+        PortError::StorageFull(message) => (SQL_STATUS_STORAGE_FULL, message),
         PortError::Unavailable(message) => (SQL_STATUS_UNAVAILABLE, message),
         PortError::InvalidInput(message) => (SQL_STATUS_INVALID_INPUT, message),
         PortError::CryptoFailed(message) => (SQL_STATUS_CRYPTO_FAILED, message),
@@ -107,6 +110,10 @@ pub(crate) fn encode_blob_response(reply: &HostBlobReply) -> Vec<u8> {
         }
         HostBlobReply::Failed(message) => {
             out.push(BLOB_STATUS_ERROR);
+            let _ = put_bytes(&mut out, message.as_bytes());
+        }
+        HostBlobReply::StorageFull(message) => {
+            out.push(BLOB_STATUS_STORAGE_FULL);
             let _ = put_bytes(&mut out, message.as_bytes());
         }
     }

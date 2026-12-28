@@ -10,7 +10,7 @@
 use tearleads_client::ports::SqlValue;
 
 /// Wire version shared by all four host frames.
-pub(crate) const HOST_FRAME_VERSION: u8 = 1;
+pub(crate) const HOST_FRAME_VERSION: u8 = 2;
 
 pub(crate) const TAG_NULL: u8 = 0;
 pub(crate) const TAG_INTEGER: u8 = 1;
@@ -24,6 +24,7 @@ pub(crate) const SQL_STATUS_IO: u8 = 2;
 pub(crate) const SQL_STATUS_UNAVAILABLE: u8 = 3;
 pub(crate) const SQL_STATUS_INVALID_INPUT: u8 = 4;
 pub(crate) const SQL_STATUS_CRYPTO_FAILED: u8 = 5;
+pub(crate) const SQL_STATUS_STORAGE_FULL: u8 = 6;
 
 pub(crate) const BLOB_OP_READ: u8 = 0;
 pub(crate) const BLOB_OP_WRITE: u8 = 1;
@@ -33,6 +34,7 @@ pub(crate) const BLOB_STATUS_OK: u8 = 0;
 pub(crate) const BLOB_STATUS_DATA: u8 = 1;
 pub(crate) const BLOB_STATUS_NOT_FOUND: u8 = 2;
 pub(crate) const BLOB_STATUS_ERROR: u8 = 3;
+pub(crate) const BLOB_STATUS_STORAGE_FULL: u8 = 4;
 
 /// Static reason a frame could not be encoded or decoded.
 pub(crate) type FrameError = &'static str;
