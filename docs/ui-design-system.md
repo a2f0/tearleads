@@ -319,17 +319,33 @@ as `columnWidths`, and give each resizable column a `resizeLabel`
 - [`e2e/table-column-resize.spec.ts`](../packages/app-web/e2e/table-column-resize.spec.ts)
   measures the drag in the routed pane and in a window.
 
+## Details
+
+What a list, a table, or a document opens to read (a policy, a calendar item, a
+blob, a row's fields) is a place, not a modal:
+
+- It opens in the pane its list was in, beside the sidebar on a tablet and in a
+  window, and never over the whole app.
+- It has a route that names it by a stable id, so a reload, a link, and Back all
+  work. Opening it adds a step to Back; switching a tab, or closing it, replaces
+  the step it is on.
+- Focus goes to its title when it was opened from its row, and back to the row
+  afterwards.
+
+[`chromeOwnsRouteBackedDetailBack`](../packages/app/src/navigation/routeBackedDetailBack.ts)
+says when a detail offers a Back of its own. A document's rows open through
+[`DocumentRowPlace`](../packages/app/src/document-types/shared/DocumentRowPlace.tsx),
+which keeps the document mounted behind its detail. A short task with unsaved
+input, and a confirmation, are [modals](#modals).
+
 ## Modals
 
 A modal takes over the region it blocks instead of floating a small card over
-it. Every confirmation, prompt, and detail view renders through the primitives
-in
+it. Every confirmation and prompt renders through the primitives in
 [`MiniAppModal.tsx`](../packages/app/src/components/mini-app/overlays/MiniAppModal.tsx):
 `MiniAppModalBackdrop`, `MiniAppModalPanel`, and `MiniAppModalForm`, with
-`MiniAppModalBusyOverlay` while an action runs, and `MiniAppDetailModal` in
-[`MiniAppDetailModal.tsx`](../packages/app/src/components/mini-app/overlays/MiniAppDetailModal.tsx)
-for a read-only drill-down. Do not hand-roll a backdrop or re-declare a panel's
-size in feature CSS.
+`MiniAppModalBusyOverlay` while an action runs. Do not hand-roll a backdrop or
+re-declare a panel's size in feature CSS.
 
 - The backdrop paints an opaque surface over its region, and the panel fills
   it. The panel keeps its content in one column at the form measure,

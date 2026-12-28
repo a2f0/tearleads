@@ -9,8 +9,8 @@ use super::policy_mutations::{OrganizationAuthorityDescriptor, PrincipalMemberEn
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
-    parse_and_verify_container_mutation_ack, persist_acknowledged_container_mutations_atomically,
-    recite_pinned_descendants_best_effort,
+    match_acknowledged_mutations_by_container_id,
+    persist_acknowledged_container_mutations_atomically, recite_pinned_descendants_best_effort,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -96,16 +96,11 @@ where
         .ok_or_else(|| {
             SyncError::protocol("personal org rotation commit omitted containerMutations acks")
         })?;
-    if ack_items.len() != heads.len() {
-        return Err(SyncError::protocol(
-            "personal org rotation commit returned mismatched containerMutations ack count",
-        ));
-    }
-    let acks: Vec<ContainerMutationAck> = heads
-        .iter()
-        .zip(ack_items.iter())
-        .map(|(h, a)| parse_and_verify_container_mutation_ack(h, a))
-        .collect::<Result<_, _>>()?;
+    let acks: Vec<ContainerMutationAck> = match_acknowledged_mutations_by_container_id(
+        heads,
+        ack_items,
+        "personal org rotation commit",
+    )?;
     let pairs: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
         heads.iter().zip(acks.iter()).collect();
     persist_acknowledged_container_mutations_atomically(storage, &pairs, now_iso)?;

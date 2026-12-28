@@ -31,14 +31,7 @@ export function discoveryGrantSubjects(userId: string): SQL {
 }
 
 /** Older writers could leave a revocation after a move restored inherited access. */
-export function containerHasDiscoveryAccess(
-  containerId: SQL,
-  options?: { readonly minimumAccessLevel?: "read" | "admin" },
-): SQL {
-  const accessLevelFilter =
-    options?.minimumAccessLevel === "admin"
-      ? sql`and g.access_level = 'admin'`
-      : sql``;
+export function containerHasDiscoveryAccess(containerId: SQL): SQL {
   return sql`exists (
     with recursive path as (
       select id, parent_id from ${containers} where id = ${containerId}
@@ -50,6 +43,5 @@ export function containerHasDiscoveryAccess(
     join ${accessManifestHeads} head on head.object_kind = 'container' and head.object_id = path.id
     join ${accessManifestContainerGrantProjection} g on g.manifest_hash = head.manifest_hash
     join grant_subjects subject on subject.principal_type = g.subject_type and subject.principal_id = g.subject_id
-    where true ${accessLevelFilter}
   )`;
 }

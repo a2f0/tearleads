@@ -3,7 +3,7 @@
 //! (`mutationAcknowledgement.ts` and `recitePlan.ts` parity).
 
 use serde_json::Value;
-use tearleads_core::canonical::{StringSet, compare_canonical_strings};
+use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
 
 use super::super::crypto_kek_wrap::{
     compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
@@ -130,6 +130,84 @@ pub fn parse_and_verify_container_rotation_ack(
         primary,
         carried_rekeys,
     })
+}
+
+/// Cryptographically correlates server mutation acknowledgements against planned
+/// `heads` by `containerId`, supporting interleaved parent-first execution order
+/// (`direct -> staged -> direct`) while enforcing an exact 1-to-1 bijection.
+///
+/// Returned acknowledgements align positionally with `heads`.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if counts differ, a planned or acknowledged
+/// `containerId` is duplicated or unknown, or any cryptographic ack check fails.
+pub fn match_acknowledged_mutations_by_container_id(
+    heads: &[ContainerMutationPlanHead],
+    ack_items: &[Value],
+    context: &str,
+) -> Result<Vec<ContainerMutationAck>, SyncError> {
+    if ack_items.len() != heads.len() {
+        return Err(SyncError::Protocol(format!(
+            "{context} returned mismatched containerMutations ack count ({} acks for {} planned mutations)",
+            ack_items.len(),
+            heads.len()
+        )));
+    }
+    if heads.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut index_by_id: StringMap<usize> = StringMap::new();
+    for (idx, head) in heads.iter().enumerate() {
+        if index_by_id.insert(head.container_id.clone(), idx).is_some() {
+            return Err(SyncError::Protocol(format!(
+                "{context} has duplicate planned containerId {}",
+                head.container_id
+            )));
+        }
+    }
+    let mut matched: Vec<Option<ContainerMutationAck>> = vec![None; heads.len()];
+    for ack_json in ack_items {
+        let ack_cid = ack_json
+            .get("containerId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                SyncError::Protocol(format!("{context} ack missing non-empty containerId"))
+            })?;
+        let Some(&idx) = index_by_id.get(ack_cid) else {
+            return Err(SyncError::Protocol(format!(
+                "{context} returned unexpected ack containerId {ack_cid}"
+            )));
+        };
+        let Some(slot) = matched.get_mut(idx) else {
+            return Err(SyncError::Protocol(format!(
+                "{context} matched out-of-range ack containerId {ack_cid}"
+            )));
+        };
+        if slot.is_some() {
+            return Err(SyncError::Protocol(format!(
+                "{context} returned duplicate ack containerId {ack_cid}"
+            )));
+        }
+        let Some(head) = heads.get(idx) else {
+            return Err(SyncError::Protocol(format!(
+                "{context} missing planned head for ack containerId {ack_cid}"
+            )));
+        };
+        *slot = Some(parse_and_verify_container_mutation_ack(head, ack_json)?);
+    }
+    matched
+        .into_iter()
+        .zip(heads.iter())
+        .map(|(slot, head)| {
+            slot.ok_or_else(|| {
+                SyncError::Protocol(format!(
+                    "{context} omitted ack for planned containerId {}",
+                    head.container_id
+                ))
+            })
+        })
+        .collect()
 }
 
 /// Correlates a `ContainerCreateWithMetadataDocumentResponse` against the signed

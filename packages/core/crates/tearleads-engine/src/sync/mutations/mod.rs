@@ -10,6 +10,11 @@ pub mod ack_verify;
 pub mod ancestor_repair;
 /// Access event ML-DSA-87 signing and canonical manifest derivation via `tearleads-core`.
 pub mod author;
+/// Carried descendant rekey staging wire helpers, bounded chunking, and ack matching.
+pub mod carried_rekey_stages;
+/// Shared `principal_policy` carried-rekey staging driver and partitioning helpers.
+pub mod carried_rekey_stages_policy;
+pub(crate) mod carried_rekey_stages_submit;
 /// Carried descendant rekey planning and `409` resubmission (`carriedDescendantRekeys.ts` parity).
 pub mod carried_rekeys;
 /// `container.create` local-intent replay with `#3950` adoption and `#3946` slot holds.
@@ -71,8 +76,9 @@ pub use self::ack_persist::{
     persist_acknowledged_container_recite_atomically,
 };
 pub use self::ack_verify::{
-    parse_and_verify_container_create_ack, parse_and_verify_container_mutation_ack,
-    parse_and_verify_container_recite_ack, parse_and_verify_container_rotation_ack,
+    match_acknowledged_mutations_by_container_id, parse_and_verify_container_create_ack,
+    parse_and_verify_container_mutation_ack, parse_and_verify_container_recite_ack,
+    parse_and_verify_container_rotation_ack,
 };
 pub use self::ancestor_repair::{
     carries_direct_grant, projection_with_current_ancestors, repair_document_ancestors_standalone,
@@ -83,6 +89,16 @@ pub use self::author::{
     SignedAccessEventResult, UserEncryptionTarget, build_container_key_epoch_json,
     derive_container_manifest_from_state, derive_document_link_set_manifest_from_state,
     sign_access_event,
+};
+pub use self::carried_rekey_stages::{
+    CARRIED_REKEY_STAGE_CHUNK_MAX_BYTES, CARRIED_REKEY_STAGE_INLINE_MAX_BYTES,
+    CarriedRekeyStageConflict, CarriedRekeyStageStatus, CarriedRekeyStageTarget,
+    MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS, abandon_carried_rekey_stage_best_effort,
+    build_create_carried_rekey_stage_body, chunk_staged_carried_rekeys,
+    chunk_staged_carried_rekeys_with_limits, open_carried_rekey_stage,
+    parse_carried_rekey_stage_conflict, parse_carried_rekey_stage_status,
+    should_stage_carried_rekeys, should_stage_carried_rekeys_with_limits,
+    upload_carried_rekey_stage_chunks,
 };
 pub use self::carried_rekeys::{
     SubmittedContainerRotation, ancestor_projection, check_unread_people_of_folders,
@@ -120,6 +136,7 @@ pub use self::plan_share::{
     ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
 };
 pub use self::purge_limits::purge_request_limit;
+pub(crate) use self::wire_types::is_stage_overtaken_conflict;
 pub(crate) use self::workflows_context::{
     fetch_single_container_projection, query_single_container_projection,
 };
@@ -133,6 +150,9 @@ pub use self::projection_verify::{
 };
 pub(crate) use self::wire_types::is_forbidden_error;
 pub use self::wire_types::{
+    CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_INCOMPLETE,
+    CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
+    CODE_CARRIED_REKEY_STAGE_STALE, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED,
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
     CODE_CONTAINER_MUTATION_STATE_STALE, CODE_CONTAINER_PATH_TOO_DEEP,
@@ -140,7 +160,9 @@ pub use self::wire_types::{
     ContainerMutationAck, ContainerMutationKekAck, ContainerMutationPlanHead, ContainerReciteAck,
     ContainerRotationAck, MAX_CONTAINER_PATH_LENGTH, MAX_CONTAINER_RECITATION_EPOCH,
     MAX_INLINE_CONTAINER_REKEYS, MAX_RECITES_PER_PASS, MAX_ROTATION_CONTAINER_REKEYS,
-    classify_container_mutation_http_error, parse_descendant_rekeys_required,
+    MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
+    classify_container_mutation_http_error, is_retryable_stage_conflict, is_retryable_stage_status,
+    parse_descendant_rekeys_required,
 };
 pub use self::workflows::{
     ContainerMutationContext, CreatedContainerResult, RotatedContainerResult, create_container,

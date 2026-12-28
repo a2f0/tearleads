@@ -7,7 +7,7 @@ import {
   containers,
 } from "@tearleads/api-shared/schema";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
-import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
+import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
 import {
   assertOrganizationCarriedRekeyCap,
@@ -235,7 +235,7 @@ test("countOrganizationCarriedRekeyNodes counts non-root grant ancestors and mul
   ).toBe(2);
 });
 
-test("assertOrganizationCarriedRekeyCap admits exactly MAX_ROTATION_CONTAINER_REKEYS and refuses one past it", async () => {
+test("assertOrganizationCarriedRekeyCap admits exactly MAX_STAGED_CARRIED_REKEYS and refuses one past it", async () => {
   const orgId = crypto.randomUUID();
   const root = await seedContainer({
     depth: 0,
@@ -243,13 +243,12 @@ test("assertOrganizationCarriedRekeyCap admits exactly MAX_ROTATION_CONTAINER_RE
     parentId: null,
   });
 
-  // Seed MAX_ROTATION_CONTAINER_REKEYS distinct depth-1 intermediates, each
-  // with a directly granted depth-2 child -> exact boundary (256).
-  const intermediates = Array.from(
-    { length: MAX_ROTATION_CONTAINER_REKEYS },
-    () => crypto.randomUUID(),
+  // Seed MAX_STAGED_CARRIED_REKEYS distinct depth-1 intermediates, each with
+  // a directly granted depth-2 child -> exact staged boundary (1,024).
+  const intermediates = Array.from({ length: MAX_STAGED_CARRIED_REKEYS }, () =>
+    crypto.randomUUID(),
   );
-  const leaves = Array.from({ length: MAX_ROTATION_CONTAINER_REKEYS }, () =>
+  const leaves = Array.from({ length: MAX_STAGED_CARRIED_REKEYS }, () =>
     crypto.randomUUID(),
   );
   await db.insert(containers).values([
@@ -288,13 +287,13 @@ test("assertOrganizationCarriedRekeyCap admits exactly MAX_ROTATION_CONTAINER_RE
 
   expect(
     await db.transaction((tx) => countOrganizationCarriedRekeyNodes(tx, orgId)),
-  ).toBe(MAX_ROTATION_CONTAINER_REKEYS);
+  ).toBe(MAX_STAGED_CARRIED_REKEYS);
   await expect(
     db.transaction((tx) => assertOrganizationCarriedRekeyCap(tx, orgId)),
   ).resolves.toBeUndefined();
 
   // Adding one more structural carry node (via a multi-linked document at
-  // depth 1) tips the org to 257 and triggers the coded 409 refusal.
+  // depth 1) tips the org to 1,025 and triggers the coded 409 refusal.
   const overflow = await seedContainer({
     depth: 1,
     organizationId: orgId,
@@ -306,7 +305,7 @@ test("assertOrganizationCarriedRekeyCap admits exactly MAX_ROTATION_CONTAINER_RE
   });
   expect(
     await db.transaction((tx) => countOrganizationCarriedRekeyNodes(tx, orgId)),
-  ).toBe(MAX_ROTATION_CONTAINER_REKEYS + 1);
+  ).toBe(MAX_STAGED_CARRIED_REKEYS + 1);
   await expect(
     db.transaction((tx) => assertOrganizationCarriedRekeyCap(tx, orgId)),
   ).rejects.toMatchObject({

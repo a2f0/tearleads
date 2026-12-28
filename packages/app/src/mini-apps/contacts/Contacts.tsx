@@ -54,6 +54,7 @@ function ContactsDetailRoute({
   return (
     <ContactsDetailPanel
       initialEditing={initialEditing}
+      addressNavigation={model.addressNavigation}
       addressActions={model.addressActions}
       resolveAddressWriter={resolveAddressWriter}
       getContactDocumentStore={model.getContactDocumentStore}
@@ -142,7 +143,13 @@ function ContactsContent() {
         {...model.contextMenuState}
         editContact={(id) => {
           setEditContactId(id);
-          if (model.selectedContactId !== id) model.selectContact(id);
+          // Selecting it also closes an address open in its place.
+          if (
+            model.selectedContactId !== id ||
+            model.addressNavigation.openRowId !== null
+          ) {
+            model.selectContact(id);
+          }
         }}
         openImportContactRoute={model.openImportContactRoute}
         openNewContactRoute={model.openNewContactRoute}

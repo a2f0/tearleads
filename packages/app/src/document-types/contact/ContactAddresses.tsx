@@ -1,10 +1,10 @@
-import { useState } from "react";
 import "./ContactAddresses.css";
 import {
   MiniAppButton,
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
+import { useDocumentRowPlace } from "../shared/DocumentRowPlace";
 import {
   ContactAddressesCard,
   ContactAddressesDetails,
@@ -20,6 +20,8 @@ import {
 } from "./useContactAddressEditor";
 
 interface ContactAddressesProps extends ContactAddressEditorInput {
+  /** Whose addresses they are, where nothing beside an open one says so. */
+  contactName?: string | undefined;
   currentAuthorId: string | null;
   resolveRowWriter?: RowWriterResolver | undefined;
 }
@@ -27,12 +29,12 @@ interface ContactAddressesProps extends ContactAddressEditorInput {
 export function ContactAddresses(props: ContactAddressesProps) {
   const editor = useContactAddressEditor(props);
   const { state, dispatch } = editor;
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const { openRow, openRowId } = useDocumentRowPlace();
   const addresses = props.rows?.filter(isContactAddressRow) ?? [];
   if (!props.isEditing && props.rows !== undefined && addresses.length === 0) {
     return null;
   }
-  const detail = addresses.find((row) => row.id === detailId);
+  const detail = addresses.find((row) => row.id === openRowId);
   const error =
     state.status === "editing" || state.status === "removeFailed"
       ? state.error
@@ -78,7 +80,7 @@ export function ContactAddresses(props: ContactAddressesProps) {
             })
           }
           onRemove={() => editor.remove(row.id)}
-          onDetails={() => setDetailId(row.id)}
+          onDetails={(opener) => openRow(row.id, opener)}
         />
       ))}
       {addresses.length > 0 && (
@@ -89,10 +91,10 @@ export function ContactAddresses(props: ContactAddressesProps) {
       )}
       {detail ? (
         <ContactAddressesDetails
+          contactName={props.contactName}
           row={detail}
           currentAuthorId={props.currentAuthorId}
           resolveRowWriter={props.resolveRowWriter}
-          onClose={() => setDetailId(null)}
         />
       ) : null}
     </section>

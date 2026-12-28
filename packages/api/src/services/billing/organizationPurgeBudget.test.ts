@@ -98,10 +98,10 @@ test("organization purge statements do not grow with its documents", async () =>
   });
   expect(three).toBe(one);
   // Budget: the highest count across PGlite and PostgreSQL, which counts the
-  // transaction's BEGIN and COMMIT. Locking document heads in UUID order before
-  // snapshotting pre-purge peer owners gave 70 / 72 before retiring the three
-  // rotation baseline stage tables; 67 / 69 after.
-  expect(one).toBeLessThanOrEqual(69);
+  // transaction's BEGIN and COMMIT. Adding `blob_deletion_document_provenance`
+  // cleanup in document purge and after org-purge blob locks brings it to
+  // 71 / 73 (from 69 / 71, and 67 / 69 before carried rekey stages).
+  expect(one).toBeLessThanOrEqual(73);
 });
 
 test("organization purge statements do not grow with its blobs", async () => {
@@ -114,9 +114,10 @@ test("organization purge statements do not grow with its blobs", async () => {
     extraDocuments: 0,
   });
   expect(three).toBe(one);
-  // Budget: PGlite / PostgreSQL. 72 / 74 before retiring the three rotation
-  // baseline stage tables; 69 / 71 after.
-  expect(one).toBeLessThanOrEqual(71);
+  // Budget: PGlite / PostgreSQL. Adding `blob_deletion_document_provenance`
+  // cleanup in document purge and after org-purge blob locks brings it to
+  // 73 / 75 (from 71 / 73, and 69 / 71 before carried rekey stages).
+  expect(one).toBeLessThanOrEqual(75);
 });
 
 test("organization blob reclaim statements do not grow with its blobs", async () => {
@@ -125,6 +126,7 @@ test("organization blob reclaim statements do not grow with its blobs", async ()
   expect({ five, one }).toEqual({ five: one, one });
   // Budget: PGlite / PostgreSQL, two candidate selects plus one transaction
   // per chunk of up to 500 blobs (PostgreSQL counts its BEGIN and COMMIT).
-  // One transaction per blob cost 11 / 13 for one blob and 47 / 57 for five.
-  expect(one).toBeLessThanOrEqual(13);
+  // Recording `blob_deletion_document_provenance` before pruning adds one
+  // statement per chunk: 12 / 14 (from 11 / 13).
+  expect(one).toBeLessThanOrEqual(14);
 });

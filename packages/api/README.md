@@ -38,13 +38,14 @@ Root operators can inspect the read-only blob deletion queue at
 `GET /root/blobs/pending-deletion`, optionally filtered by `organizationId`.
 Current signed-policy organization admins can inspect only their organization
 at `GET /organizations/:organizationId/blobs/pending-deletion`, and ordinary
-organization members can inspect a permission-scoped subset (grace-period and
-eligible blobs whose detached binding points to a live document they can
-currently read) at
+organization members can inspect a permission-scoped subset (grace-period,
+eligible, and provenance-backed `deletion-pending` blobs linked to a live
+document they can currently read) at
 `GET /organizations/:organizationId/blobs/pending-deletion/accessible` using
 caller- and organization-sealed continuation cursors. All return bounded cursor
-pages of lifecycle metadata without object keys or content; admin and root
-queues also include pending physical deletion after live-row pruning. Eligibility
+pages of lifecycle metadata without object keys or content, including pending
+physical deletion after live-row pruning (legacy pruned rows without recorded
+provenance fail closed for ordinary members). Eligibility
 uses the database clock and the garbage collector's shared grace duration; it is
 not a promise of when deletion will finish. Root reads are audited before
 querying.

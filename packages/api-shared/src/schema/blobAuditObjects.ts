@@ -5,6 +5,7 @@ import {
   check,
   index,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -69,6 +70,55 @@ export const blobAuditObjects = pgTable(
     check(
       "blob_audit_objects_byte_length_range",
       sql`${table.byteLength} >= 1 AND ${table.byteLength} <= 52429025563`,
+    ),
+  ],
+);
+
+/**
+ * Minimal verifiable authorization provenance for pruned blobs awaiting
+ * physical object deletion (`deletion-pending`).
+ *
+ * When live-state GC prunes a dereferenced blob, it deletes the blob's
+ * `attachment_bindings` rows. In the same transaction, before removing those
+ * bindings, GC records each distinct `(blobId, organizationId, documentId)`
+ * triple whose detached binding still points to a live document in the blob's
+ * organization. Member-scoped pending-deletion queries read these rows and
+ * cryptographically re-verify current read access to the referenced live
+ * documents, so authorized members continue seeing `deletion-pending` blobs
+ * without granting organization-wide visibility.
+ *
+ * Provenance is strictly transient:
+ * - Cleared atomically when physical object deletion completes
+ *   (`recordBlobObjectDeleted`).
+ * - Cleared for a document when that document is purged (`deleteDocumentRows`).
+ * - Cleared for an organization on organization purge
+ *   (`deleteOrganizationRemoteRows`).
+ * - Pruned rows without provenance (legacy pruned blobs or blobs orphaned by
+ *   `document.purge`) fail closed for non-admin members.
+ *
+ * Columns:
+ * - `blobId`: Pruned blob id in `blob_audit_objects`.
+ * - `organizationId`: Owning organization of the blob and document.
+ * - `documentId`: Live document that held a detached binding at prune time.
+ */
+export const blobDeletionDocumentProvenance = pgTable(
+  "blob_deletion_document_provenance",
+  {
+    blobId: uuid("blob_id").notNull(),
+    organizationId: uuid("organization_id").notNull(),
+    documentId: uuid("document_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "blob_deletion_document_provenance_pkey",
+      columns: [table.blobId, table.documentId],
+    }),
+    index("blob_deletion_document_provenance_org_blob_idx").on(
+      table.organizationId,
+      table.blobId,
+    ),
+    index("blob_deletion_document_provenance_document_idx").on(
+      table.documentId,
     ),
   ],
 );

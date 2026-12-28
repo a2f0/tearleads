@@ -1,10 +1,8 @@
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { classNames } from "../../components/shared/classNames";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import {
-  DocumentRowDetailOverlay,
-  type RowDetailField,
-} from "./DocumentRowDetail";
+import { DocumentRowDetail, type RowDetailField } from "./DocumentRowDetail";
+import { useDocumentRowPlace } from "./DocumentRowPlace";
 import { formatRowAttribution } from "./rowAttribution";
 import { TrackerReadActions } from "./TrackerReadActions";
 import { resolveTrackerRowWriter, type TrackerRow } from "./trackerRows";
@@ -48,7 +46,7 @@ export function TrackerReadCard<Row extends TrackerRow>(params: {
     row,
     showFieldValues,
   } = params;
-  const [detailOpen, setDetailOpen] = useState(false);
+  const { openRow, openRowId } = useDocumentRowPlace();
   const updatedBy = resolveTrackerRowWriter(
     row.updatedByPeer,
     row.updatedBy,
@@ -78,10 +76,9 @@ export function TrackerReadCard<Row extends TrackerRow>(params: {
         <TrackerReadActions
           actionsAriaLabel={actionsAriaLabel}
           detailLabel={detailLabel}
-          detailsOpen={detailOpen}
           directAriaLabel={directAriaLabel}
           onEnterEdit={onEnterEdit}
-          onOpenDetails={() => setDetailOpen(true)}
+          onOpenDetails={(opener) => openRow(row.id, opener)}
         />
         {trimmedNotes.length > 0 ? (
           <span className="tracker-read-notes" title={trimmedNotes}>
@@ -92,8 +89,8 @@ export function TrackerReadCard<Row extends TrackerRow>(params: {
           <span className="tracker-read-attribution">{attribution}</span>
         ) : null}
       </div>
-      {detailOpen ? (
-        <DocumentRowDetailOverlay
+      {openRowId === row.id ? (
+        <DocumentRowDetail
           createdAt={row.createdAt}
           createdBy={resolveTrackerRowWriter(
             row.createdByPeer,
@@ -102,7 +99,6 @@ export function TrackerReadCard<Row extends TrackerRow>(params: {
           )}
           currentAuthorId={currentAuthorId}
           fields={detailFields}
-          onClose={() => setDetailOpen(false)}
           title={detailTitle}
           updatedAt={row.updatedAt}
           updatedBy={updatedBy}

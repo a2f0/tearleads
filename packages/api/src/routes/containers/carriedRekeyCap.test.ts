@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
-import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
+import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
 import {
   containerStructureOf,
   expectCarriedRekeyLimitReached,
@@ -35,7 +35,7 @@ import {
 } from "../../../test/helpers/pureApiContainerOps";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
-test("share enforces the 256 carry-node cap atomically while depth-1 share, revoke, and rekey never refuse", async () => {
+test("share enforces the 1,024 carry-node cap atomically while depth-1 share, revoke, and rekey never refuse", async () => {
   const owner = createTestUser();
   const recipient = createTestUser();
   const secondRecipient = createTestUser();
@@ -84,14 +84,14 @@ test("share enforces the 256 carry-node cap atomically while depth-1 share, revo
     signer: owner,
   });
 
-  // Bring the org to 255 structural carry nodes.
+  // Bring the org to 1,023 structural carry nodes.
   await seedCarryNodes(
     organizationId,
     root.kekState.containerId,
-    MAX_ROTATION_CONTAINER_REKEYS - 1,
+    MAX_STAGED_CARRIED_REKEYS - 1,
   );
 
-  // 255 -> 256: first share of `leaf1` (adds `mid1`) succeeds.
+  // 1,023 -> 1,024: first share of `leaf1` (adds `mid1`) succeeds.
   const leaf1Bundle1 = accessManifestFromResponse(leaf1);
   const leaf1Kek1 = kekStateFromResponse(leaf1);
   const leaf1Shared1 = await expectMutationSuccess(
@@ -109,7 +109,7 @@ test("share enforces the 256 carry-node cap atomically while depth-1 share, revo
     }),
   );
 
-  // 256 -> 257: sharing `leaf2` (would add `mid2`) is refused atomically.
+  // 1,024 -> 1,025: sharing `leaf2` (would add `mid2`) is refused atomically.
   const leaf2Bundle = accessManifestFromResponse(leaf2);
   const leaf2HeadBefore = await manifestHeadHash(
     "container",
@@ -133,7 +133,7 @@ test("share enforces the 256 carry-node cap atomically while depth-1 share, revo
     leaf2HeadBefore,
   );
 
-  // At 256, adding a second grant to already-granted `leaf1` does not grow the
+  // At 1,024, adding a second grant to already-granted `leaf1` does not grow the
   // carry set and still succeeds.
   const leaf1Bundle2 = accessManifestFromResponse(leaf1Shared1);
   const leaf1Kek2 = kekStateFromResponse(leaf1Shared1);
@@ -153,7 +153,7 @@ test("share enforces the 256 carry-node cap atomically while depth-1 share, revo
     }),
   );
 
-  // At 256, sharing a depth-1 container directly under root adds 0 carry nodes
+  // At 1,024, sharing a depth-1 container directly under root adds 0 carry nodes
   // and still succeeds.
   const depth1Bundle1 = accessManifestFromResponse(depth1Target);
   await expectMutationSuccess(
@@ -171,7 +171,7 @@ test("share enforces the 256 carry-node cap atomically while depth-1 share, revo
     }),
   );
 
-  // At 256, rekey and revoke NEVER refuse for the carry cap.
+  // At 1,024, rekey and revoke NEVER refuse for the carry cap.
   const leaf1Bundle3 = accessManifestFromResponse(leaf1Shared2);
   const leaf1Kek3 = kekStateFromResponse(leaf1Shared2);
   const leaf1Rekeyed = await expectMutationSuccess(
@@ -205,7 +205,7 @@ test("share enforces the 256 carry-node cap atomically while depth-1 share, revo
   );
 }, 60_000);
 
-test("move enforces the 256 carry-node cap atomically while move-to-root shrinks and unblocks", async () => {
+test("move enforces the 1,024 carry-node cap atomically while move-to-root shrinks and unblocks", async () => {
   const owner = createTestUser();
   const recipient = createTestUser();
   for (const user of [owner, recipient]) {
@@ -240,15 +240,11 @@ test("move enforces the 256 carry-node cap atomically while move-to-root shrinks
     signer: owner,
   });
 
-  // `mid1` already contributes 1 carry node; seed 255 more to hit 256.
-  await seedCarryNodes(
-    organizationId,
-    rootId,
-    MAX_ROTATION_CONTAINER_REKEYS - 1,
-  );
+  // `mid1` already contributes 1 carry node; seed 1,023 more to hit 1,024.
+  await seedCarryNodes(organizationId, rootId, MAX_STAGED_CARRIED_REKEYS - 1);
 
   // Moving granted `depth1Target` under `holder` would turn `holder` into
-  // carry node #257 -> refused with 409 carried_rekey_limit_reached and
+  // carry node #1,025 -> refused with 409 carried_rekey_limit_reached and
   // rolled back atomically.
   const targetBefore = await containerStructureOf(depth1Target);
   const [targetProj, holderProj] = await Promise.all([
@@ -272,7 +268,7 @@ test("move enforces the 256 carry-node cap atomically while move-to-root shrinks
   );
   expect(await containerStructureOf(depth1Target)).toEqual(targetBefore);
 
-  // Moving `leaf1` directly under root shrinks carry nodes from 256 -> 255
+  // Moving `leaf1` directly under root shrinks carry nodes from 1,024 -> 1,023
   // (never refused).
   expect(
     await movePureApiContainer({
@@ -286,7 +282,7 @@ test("move enforces the 256 carry-node cap atomically while move-to-root shrinks
     parentId: rootId,
   });
 
-  // Now at 255, moving `depth1Target` under `holder` (255 -> 256) succeeds.
+  // Now at 1,023, moving `depth1Target` under `holder` (1,023 -> 1,024) succeeds.
   expect(
     await movePureApiContainer({
       containerId: depth1Target,
@@ -300,7 +296,7 @@ test("move enforces the 256 carry-node cap atomically while move-to-root shrinks
   });
 }, 60_000);
 
-test("container create with inline direct grant at depth 2 enforces the 256 carry-node cap atomically", async () => {
+test("container create with inline direct grant at depth 2 enforces the 1,024 carry-node cap atomically", async () => {
   const owner = createTestUser();
   const recipient = createTestUser();
   for (const user of [owner, recipient]) {
@@ -324,12 +320,12 @@ test("container create with inline direct grant at depth 2 enforces the 256 carr
   const midBundle = accessManifestFromResponse(mid);
   const midKek = kekStateFromResponse(mid);
 
-  // Fill the org to 256 structural carry nodes; creating a granted child under
-  // ungranted `mid` would turn `mid` into carry node #257 -> 409 + rollback.
+  // Fill the org to 1,024 structural carry nodes; creating a granted child under
+  // ungranted `mid` would turn `mid` into carry node #1,025 -> 409 + rollback.
   await seedCarryNodes(
     organizationId,
     root.kekState.containerId,
-    MAX_ROTATION_CONTAINER_REKEYS,
+    MAX_STAGED_CARRIED_REKEYS,
   );
 
   const containerId = crypto.randomUUID();

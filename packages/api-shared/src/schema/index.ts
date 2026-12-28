@@ -7,7 +7,10 @@ export {
   accessManifests,
   documentManifestObservations,
 } from "./accessManifests";
-export { blobAuditObjects } from "./blobAuditObjects";
+export {
+  blobAuditObjects,
+  blobDeletionDocumentProvenance,
+} from "./blobAuditObjects";
 export {
   type BlobWriteAuthorization,
   blobContentKeyEpochs,

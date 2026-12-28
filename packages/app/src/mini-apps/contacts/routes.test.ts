@@ -55,3 +55,18 @@ test("identity permalink tokens round-trip through contact routes", () => {
   expect(route.identityLinkToken).toBe(segments[1]);
   expect(formatContactsRouteSegments(route)).toEqual(segments);
 });
+
+test("a contact's open address is part of its route", () => {
+  const segments = ["contact", "ada", "addresses", "home"];
+  const route = parseContactsRouteSegments(segments);
+  expect(route).toEqual({
+    addressId: "home",
+    route: "selection",
+    selectedContactId: "ada",
+  });
+  expect(formatContactsRouteSegments(route)).toEqual(segments);
+  // A path that names no address is the contact's own.
+  expect(parseContactsRouteSegments(["contact", "ada", "addresses"])).toEqual(
+    parseContactsRouteSegments(["contact", "ada"]),
+  );
+});

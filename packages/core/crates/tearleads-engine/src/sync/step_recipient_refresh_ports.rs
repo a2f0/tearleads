@@ -3,14 +3,40 @@
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
 use super::SyncError;
+use super::executor::DefaultSyncLaneExecutor;
 use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_container_projections_batch,
 };
+use super::http::SyncHttpClient;
+use super::projections_wire::HeldProjectionCitations;
 use super::recipient_checkpoints::Recipient;
 use super::step_http::run_step_machine_blocking;
-use super::step_recipient_refresh::{
-    MutationPorts, OutdatedRecipients, RecipientReads, RecipientRefreshStep,
-};
+use super::step_recipient_refresh::{OutdatedRecipients, RecipientReads, RecipientRefreshStep};
+
+/// The ports that a blocking operation is planned and sent with.
+#[allow(missing_debug_implementations)]
+pub struct MutationPorts<
+    'p,
+    'c,
+    S: ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: ?Sized,
+    R: ?Sized,
+> {
+    /// Executor that holds the recipients.
+    pub exec: &'p mut DefaultSyncLaneExecutor,
+    /// Local database.
+    pub storage: &'p mut S,
+    /// API client.
+    pub client: &'p mut SyncHttpClient<'c, H, K>,
+    /// Bulk crypto.
+    pub crypto: &'p C,
+    /// Randomness.
+    pub rng: &'p mut R,
+    /// Bundles held for citation.
+    pub held: &'p mut HeldProjectionCitations,
+}
 
 impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
 where

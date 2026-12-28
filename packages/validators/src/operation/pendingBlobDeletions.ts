@@ -82,6 +82,6 @@ export const listAccessibleOrganizationPendingBlobDeletionsOperation =
     summary:
       "List pending blob deletions accessible to a current organization member",
     description:
-      "Requires current verified direct organization membership and verified read access to at least one live document holding a detached attachment binding for each returned blob. Covers grace-period and eligible blobs only; post-pruning physical-deletion work and blobs without verifiable binding provenance fail closed and are omitted. Active, rebound and physically deleted blobs are omitted. Eligibility is a snapshot, not a promised deletion time. Continuation cursors are sealed to the caller and organization and authority is rechecked on every page; pages default to 50 and are bounded to 100.",
+      "Requires current verified direct organization membership and verified read access to at least one live document with verifiable binding or post-pruning deletion provenance for each returned blob. Covers grace-period, eligible, and deletion-pending blobs with recorded provenance; legacy pruned rows and blobs without verifiable provenance fail closed and are omitted. Active, rebound and physically deleted blobs are omitted. Eligibility is a snapshot, not a promised deletion time. Continuation cursors are sealed to the caller and organization and authority is rechecked on every page; pages default to 50 and are bounded to 100.",
     path: "/organizations/{organizationId}/blobs/pending-deletion/accessible",
   });

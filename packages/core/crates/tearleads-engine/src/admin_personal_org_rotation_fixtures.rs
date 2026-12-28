@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
 
@@ -15,7 +17,7 @@ use crate::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync_container_query_helpers::encode_container_query_response;
-use crate::sync_container_test_helpers::UserActor;
+use crate::sync_container_test_helpers::{UserActor, ack_from_mutation_request};
 use crate::sync_folder_deletion_helpers::encode_deletions;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -51,7 +53,19 @@ pub(crate) struct StatefulPersonalOrgHttp {
     pub(crate) commit_failure: Option<u16>,
     /// The statuses that the next commits fail with; the ones after them succeed.
     pub(crate) refusals: Vec<u16>,
+    /// Coded `(status, code)` refusals returned on the next `POST .../carried-rekey-stages` calls.
+    pub(crate) stage_create_refusals: Vec<(u16, String)>,
+    /// Extra containers served by `/containers/writer-projections/query`.
+    pub(crate) extra_containers: BTreeMap<String, Value>,
+    /// Descendant IDs returned in `409 container_descendant_rekeys_required` when absent.
+    pub(crate) require_carried_ids: Vec<String>,
+    /// Coded `(status, code)` refusals returned on the next `PUT .../chunks` calls.
+    pub(crate) stage_chunk_refusals: Vec<(u16, String)>,
+    pub(crate) stage_creates: usize,
+    pub(crate) stage_chunk_puts: usize,
+    staged_mutations: Vec<Value>,
     pub(crate) commit_count: usize,
+    pub(crate) auth_fetches: usize,
     /// What the server answers when it is asked for a container. It says that the
     /// container was deleted if this is null.
     pub(crate) container: Value,
@@ -76,7 +90,15 @@ impl StatefulPersonalOrgHttp {
             members_entries: vec![stored_policy(members)],
             commit_failure: None,
             refusals: Vec::new(),
+            stage_create_refusals: Vec::new(),
+            extra_containers: BTreeMap::new(),
+            require_carried_ids: Vec::new(),
+            stage_chunk_refusals: Vec::new(),
+            stage_creates: 0,
+            stage_chunk_puts: 0,
+            staged_mutations: Vec::new(),
             commit_count: 0,
+            auth_fetches: 0,
             container: Value::Null,
             deletion: Value::Null,
             next_chain: None,
@@ -134,6 +156,127 @@ impl StatefulPersonalOrgHttp {
             "containerMutations": [],
         })
     }
+
+    fn handle_stage_request(&mut self, request: &HttpRequest, base: &str) -> Option<HttpResponse> {
+        if request.method == HttpMethod::Post && base == "/containers/carried-rekey-stages" {
+            self.stage_creates += 1;
+            self.staged_mutations.clear();
+            if !self.stage_create_refusals.is_empty() {
+                let (status, code) = self.stage_create_refusals.remove(0);
+                return Some(json_resp(
+                    status,
+                    &json!({ "code": code, "error": "stage create refusal" }),
+                ));
+            }
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let ids = body["expectedContainerIds"].clone();
+            return Some(json_resp(
+                201,
+                &json!({
+                    "stageId": "stage-pers-rot-1",
+                    "expectedContainerIds": ids,
+                    "stagedContainerIds": [],
+                    "missingContainerIds": ids,
+                    "staleContainerIds": [],
+                    "expiresAt": "2026-12-28T20:15:00.000Z"
+                }),
+            ));
+        }
+        if request.method == HttpMethod::Put
+            && base.starts_with("/containers/carried-rekey-stages/")
+            && base.ends_with("/chunks")
+        {
+            self.stage_chunk_puts += 1;
+            if !self.stage_chunk_refusals.is_empty() {
+                let (status, code) = self.stage_chunk_refusals.remove(0);
+                return Some(json_resp(
+                    status,
+                    &json!({ "code": code, "error": "stage chunk refusal" }),
+                ));
+            }
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            for entry in body["entries"].as_array().unwrap() {
+                self.staged_mutations.push(entry["request"].clone());
+            }
+            return Some(json_resp(
+                200,
+                &json!({
+                    "stageId": "stage-pers-rot-1",
+                    "expectedContainerIds": [],
+                    "stagedContainerIds": [],
+                    "missingContainerIds": [],
+                    "staleContainerIds": [],
+                    "expiresAt": "2026-12-28T20:15:00.000Z"
+                }),
+            ));
+        }
+        if request.method == HttpMethod::Delete
+            && base.starts_with("/containers/carried-rekey-stages/")
+        {
+            return Some(json_resp(204, &Value::Null));
+        }
+        None
+    }
+
+    fn handle_policy_commit(&mut self, request: &HttpRequest, base: &str) -> HttpResponse {
+        let refusal = (!self.refusals.is_empty()).then(|| self.refusals.remove(0));
+        if let Some(status) = refusal.filter(|&s| s != 200).or(self.commit_failure) {
+            return json_resp(status, &json!({ "error": "not committed" }));
+        }
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        if base.contains(ADMIN_GRP)
+            && !self.require_carried_ids.is_empty()
+            && body["groupPolicy"].get("carriedRekeyStageId").is_none()
+        {
+            return json_resp(
+                409,
+                &json!({
+                    "code": "container_descendant_rekeys_required",
+                    "error": "descendants required",
+                    "requiredContainerIds": self.require_carried_ids,
+                }),
+            );
+        }
+        self.commit_count += 1;
+        let mut gp_ack = if base.contains(ADMIN_GRP) {
+            Self::append_committed_policy(&mut self.admins_entries, &body["groupPolicy"])
+        } else {
+            Self::append_committed_policy(&mut self.members_entries, &body["groupPolicy"])
+        };
+        if body["groupPolicy"].get("carriedRekeyStageId").is_some() {
+            let inline = body["groupPolicy"]["containerMutations"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice);
+            let acks: Vec<Value> = inline
+                .iter()
+                .chain(self.staged_mutations.iter())
+                .map(|req| {
+                    let cid = req["event"]["objectId"].as_str().unwrap();
+                    let proj = if self.container["containerId"].as_str() == Some(cid) {
+                        &self.container
+                    } else {
+                        &self.extra_containers[cid]
+                    };
+                    let prev = &proj["path"].as_array().unwrap().last().unwrap()["state"];
+                    let parent_id = prev.get("parentContainerId").and_then(Value::as_str);
+                    ack_from_mutation_request(req, Some(prev), None, parent_id, None)
+                })
+                .collect();
+            gp_ack
+                .as_object_mut()
+                .unwrap()
+                .insert("containerMutations".to_owned(), Value::Array(acks));
+        }
+        let op_ack =
+            Self::append_committed_policy(&mut self.org_entries, &body["organizationPolicy"]);
+        json_resp(
+            200,
+            &json!({
+                "groupPolicy": gp_ack,
+                "organizationPolicy": op_ack,
+            }),
+        )
+    }
 }
 
 /// Merges one single-item writer-projection batch response into `target`.
@@ -154,6 +297,7 @@ impl HttpPort for StatefulPersonalOrgHttp {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
         let path = request.url.strip_prefix(ORIGIN).unwrap_or(&request.url);
         if path.starts_with("/auth/") {
+            self.auth_fetches += 1;
             return self.chain.send(request);
         }
         let base = path.split('?').next().unwrap_or(path);
@@ -188,48 +332,36 @@ impl HttpPort for StatefulPersonalOrgHttp {
                 "results": [],
             });
             for id in ids {
-                let one: Value =
-                    if !self.container.is_null() && self.container["containerId"] == *id {
-                        serde_json::from_slice(
-                            &encode_container_query_response(&[&self.container]).body,
-                        )
-                        .unwrap()
-                    } else if self.deletion["containerId"] == *id {
-                        serde_json::from_slice(&encode_deletions(&[&self.deletion]).body).unwrap()
-                    } else {
-                        let failure = json!({
-                            "status": 404, "code": "container_not_found", "error": "deleted",
-                        });
-                        json!({
-                            "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
-                            "results": [{ "containerId": id, "failure": failure }],
-                        })
-                    };
+                let id_str = id.as_str().unwrap_or_default();
+                let one: Value = if !self.container.is_null()
+                    && self.container["containerId"] == *id
+                {
+                    serde_json::from_slice(
+                        &encode_container_query_response(&[&self.container]).body,
+                    )
+                    .unwrap()
+                } else if let Some(extra) = self.extra_containers.get(id_str) {
+                    serde_json::from_slice(&encode_container_query_response(&[extra]).body).unwrap()
+                } else if self.deletion["containerId"] == *id {
+                    serde_json::from_slice(&encode_deletions(&[&self.deletion]).body).unwrap()
+                } else {
+                    let failure = json!({
+                        "status": 404, "code": "container_not_found", "error": "deleted",
+                    });
+                    json!({
+                        "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
+                        "results": [{ "containerId": id, "failure": failure }],
+                    })
+                };
                 merge_projection_batch_item(&mut answer, one);
             }
             return Ok(json_resp(200, &answer));
         }
+        if let Some(resp) = self.handle_stage_request(request, base) {
+            return Ok(resp);
+        }
         if request.method == HttpMethod::Put && base.ends_with("/policy-commit") {
-            let refusal = (!self.refusals.is_empty()).then(|| self.refusals.remove(0));
-            if let Some(status) = refusal.filter(|&s| s != 200).or(self.commit_failure) {
-                return Ok(json_resp(status, &json!({ "error": "not committed" })));
-            }
-            self.commit_count += 1;
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
-            let gp_ack = if base.contains(ADMIN_GRP) {
-                Self::append_committed_policy(&mut self.admins_entries, &body["groupPolicy"])
-            } else {
-                Self::append_committed_policy(&mut self.members_entries, &body["groupPolicy"])
-            };
-            let op_ack =
-                Self::append_committed_policy(&mut self.org_entries, &body["organizationPolicy"]);
-            return Ok(json_resp(
-                200,
-                &json!({
-                    "groupPolicy": gp_ack,
-                    "organizationPolicy": op_ack,
-                }),
-            ));
+            return Ok(self.handle_policy_commit(request, base));
         }
         Ok(json_resp(
             404,

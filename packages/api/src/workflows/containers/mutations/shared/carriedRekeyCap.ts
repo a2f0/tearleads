@@ -5,7 +5,7 @@ import {
   accessManifestHeads,
   containers,
 } from "@tearleads/api-shared/schema";
-import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
+import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { uuidValue } from "../../../../utils/postgresSql";
@@ -97,6 +97,9 @@ export async function countOrganizationCarriedRekeyNodes(
  * Called under the organization lock after persisting structural/grant/link
  * changes for `share`, `create` with direct grants, `move`, or multi-container
  * document `link` — never for `revoke`, `rekey`, `unlink`, or `purge`.
+ * Enforces the staged organization carry ceiling (`MAX_STAGED_CARRIED_REKEYS`,
+ * 1,024) so every reachable tree can be carried atomically inline (<= 256) or
+ * via carried-rekey stage promotion (<= 1,024).
  */
 export async function assertOrganizationCarriedRekeyCap(
   executor: DatabaseTransaction,
@@ -106,7 +109,7 @@ export async function assertOrganizationCarriedRekeyCap(
     executor,
     organizationId,
   );
-  if (count > MAX_ROTATION_CONTAINER_REKEYS) {
+  if (count > MAX_STAGED_CARRIED_REKEYS) {
     throw containerCarriedRekeyLimitReached();
   }
 }

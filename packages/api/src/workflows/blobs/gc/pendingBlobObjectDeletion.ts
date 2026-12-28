@@ -2,9 +2,21 @@ import type {
   ApiDatabase,
   DatabaseSession,
 } from "@tearleads/api-shared/postgres";
-import { blobAuditObjects } from "@tearleads/api-shared/schema";
-import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
-import { wallClockNowExpression } from "../../../utils/postgresSql";
+import {
+  blobAuditObjects,
+  blobDeletionDocumentProvenance,
+} from "@tearleads/api-shared/schema";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  type SQL,
+  sql,
+} from "drizzle-orm";
+import { uuidValue, wallClockNowExpression } from "../../../utils/postgresSql";
 import { selectFairBlobWorkCandidates } from "./fairBlobWorkSelection";
 
 const DEFAULT_LIMIT = 100;
@@ -145,28 +157,68 @@ export async function recordBlobObjectDeletionAttempt(
   return updated.length > 0;
 }
 
-/** Record physical deletion without erasing immutable blob audit metadata. */
+/**
+ * Delete transient post-pruning provenance rows in canonical `(blob_id,
+ * document_id)` order so concurrent physical-deletion acknowledgements,
+ * document purges, and organization purges never acquire overlapping row locks
+ * in opposite orders.
+ */
+export async function deleteBlobDeletionProvenanceInKeyOrder(
+  db: DatabaseSession,
+  whereClause: SQL,
+): Promise<void> {
+  await db.execute(sql`
+    with locked as (
+      select blob_id, document_id
+      from ${blobDeletionDocumentProvenance}
+      where ${whereClause}
+      order by blob_id asc, document_id asc
+      for update
+    )
+    delete from ${blobDeletionDocumentProvenance} prov
+    using locked
+    where prov.blob_id = locked.blob_id
+      and prov.document_id = locked.document_id
+  `);
+}
+
+/**
+ * Record physical deletion without erasing immutable blob audit metadata, and
+ * atomically clear transient post-pruning document provenance for the blob.
+ */
 export async function recordBlobObjectDeleted(
   db: DatabaseSession,
   input: PendingBlobObjectDeletion,
 ): Promise<void> {
-  const updated = await db
-    .update(blobAuditObjects)
-    .set({
-      liveStorageKey: null,
-      objectDeletedAt: wallClockNowExpression(),
-    })
-    .where(
-      and(
-        eq(blobAuditObjects.blobId, input.blobId),
-        eq(blobAuditObjects.organizationId, input.organizationId),
-        eq(blobAuditObjects.liveStorageKey, input.storageKey),
-        isNotNull(blobAuditObjects.prunedAt),
-        isNull(blobAuditObjects.objectDeletedAt),
-      ),
+  const result = await db.execute(sql`
+    with updated as (
+      update ${blobAuditObjects}
+      set
+        live_storage_key = null,
+        object_deleted_at = ${wallClockNowExpression()}
+      where blob_id = ${uuidValue(input.blobId)}
+        and organization_id = ${uuidValue(input.organizationId)}
+        and live_storage_key = ${input.storageKey}
+        and pruned_at is not null
+        and object_deleted_at is null
+      returning blob_id
+    ),
+    locked_provenance as (
+      select blob_id, document_id
+      from ${blobDeletionDocumentProvenance}
+      where blob_id in (select blob_id from updated)
+      order by blob_id asc, document_id asc
+      for update
+    ),
+    deleted_provenance as (
+      delete from ${blobDeletionDocumentProvenance} prov
+      using locked_provenance lp
+      where prov.blob_id = lp.blob_id
+        and prov.document_id = lp.document_id
     )
-    .returning({ blobId: blobAuditObjects.blobId });
-  if (updated.length > 0) {
+    select blob_id as "blobId" from updated
+  `);
+  if (result.rows.length > 0) {
     return;
   }
 
@@ -187,6 +239,10 @@ export async function recordBlobObjectDeleted(
     )
     .limit(1);
   if (current?.liveStorageKey === null && current.objectDeletedAt !== null) {
+    await deleteBlobDeletionProvenanceInKeyOrder(
+      db,
+      sql`blob_id = ${uuidValue(input.blobId)} and organization_id = ${uuidValue(input.organizationId)}`,
+    );
     return;
   }
   throw new Error(`Blob ${input.blobId} deletion acknowledgement was rejected`);

@@ -420,6 +420,9 @@ mod step_repair_post;
 mod step_repair_recite;
 #[cfg(test)]
 mod step_repair_recite_tests;
+mod step_repair_staged;
+#[cfg(test)]
+mod step_repair_staged_tests;
 #[cfg(test)]
 mod step_repair_stale_tests;
 mod step_repair_targets;

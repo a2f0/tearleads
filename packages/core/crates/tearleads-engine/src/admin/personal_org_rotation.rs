@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::auth::device_enrollment::decode_key_epoch_secrets;
 use crate::sync::SyncError;
+use crate::sync::mutations::{CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, is_stage_overtaken_conflict};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::http::AdminHttpClient;
@@ -22,7 +23,7 @@ use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_remat::is_rotation_pending;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
-    load_org_and_descriptor, trust_own_devices,
+    load_org_and_descriptor, refresh_own_devices, trust_own_devices,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal_settlement::resend_before_rotation;
@@ -224,11 +225,15 @@ where
                 });
             }
             Err(err)
-                if err.is_http_status(409)
+                if ((err.is_http_status(409)
+                    && !err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED))
+                    || is_stage_overtaken_conflict(&err))
                     && retries < MAX_CONFLICT_RETRIES
                     && !is_rotation_pending(storage, &api_origin, organization_id, actor)? =>
             {
                 retries += 1;
+                trust.member_targets.clear();
+                refresh_own_devices(storage, client, actor, &mut trust, now_iso)?;
                 (cur_org, cur_desc, cur_admins, members_summary) = load_initial_personal_groups(
                     storage,
                     client,

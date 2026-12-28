@@ -196,8 +196,10 @@ fn rotation_error_and_http_classifiers_fail_closed() {
         .chain([
             SyncError::preparation_exhausted(1, None, Some(100)),
             http(401, None),
+            http(404, Some("carried_rekey_stage_not_found")),
             http(408, None),
             http(409, Some("principal_policy_conflict")),
+            http(409, Some("carried_rekey_stage_limit_reached")),
             http(429, Some("rate_limited")),
             http(500, None),
             http(503, None),
@@ -210,6 +212,8 @@ fn rotation_error_and_http_classifiers_fail_closed() {
         http(402, None),
         http(403, None),
         http(404, None),
+        http(404, Some("container_not_found")),
+        http(409, Some("carried_rekey_stage_target_mismatch")),
         http(422, None),
         http(429, Some("two_factor_rate_limited")),
         SyncError::AccountSuspended("suspended".to_owned()),
@@ -228,18 +232,28 @@ fn rotation_error_and_http_classifiers_fail_closed() {
             body: body.as_bytes().to_vec(),
         })
     };
-    assert_eq!(
-        classify_rotation_http(&resp(409, r#"{"code":"conflict"}"#)),
-        Some(RenewalFailure::Temporary)
-    );
-    assert_eq!(
-        classify_rotation_http(&resp(503, r#"{"error":"down"}"#)),
-        Some(RenewalFailure::Temporary)
-    );
-    assert_eq!(
-        classify_rotation_http(&resp(403, r#"{"error":"denied"}"#)),
-        Some(RenewalFailure::Final)
-    );
+    for (status, body, expected) in [
+        (409, r#"{"code":"conflict"}"#, RenewalFailure::Temporary),
+        (
+            409,
+            r#"{"code":"carried_rekey_stage_target_mismatch"}"#,
+            RenewalFailure::Final,
+        ),
+        (
+            404,
+            r#"{"code":"carried_rekey_stage_not_found"}"#,
+            RenewalFailure::Temporary,
+        ),
+        (
+            404,
+            r#"{"code":"container_not_found"}"#,
+            RenewalFailure::Final,
+        ),
+        (503, r#"{"error":"down"}"#, RenewalFailure::Temporary),
+        (403, r#"{"error":"denied"}"#, RenewalFailure::Final),
+    ] {
+        assert_eq!(classify_rotation_http(&resp(status, body)), Some(expected));
+    }
     for retryable_err in [
         SyncError::preparation_exhausted(3, None, Some(250)),
         SyncError::RecipientBehind(
@@ -265,5 +279,74 @@ fn rotation_error_and_http_classifiers_fail_closed() {
     assert_eq!(
         classify_rotation_failure(None, &json!({ "ok": false, "error": "bad signature" })),
         RenewalFailure::Final
+    );
+}
+
+#[test]
+fn staged_conflict_after_delete_204_stays_temporary() {
+    let delete_204 = classify_rotation_http(&Ok(HttpResponse {
+        status: 204,
+        headers: Vec::new(),
+        body: Vec::new(),
+    }));
+    assert_eq!(delete_204, None);
+    for (status, code, expected) in [
+        (409, "carried_rekey_stage_stale", RenewalFailure::Temporary),
+        (
+            409,
+            "carried_rekey_stage_expired",
+            RenewalFailure::Temporary,
+        ),
+        (
+            409,
+            "carried_rekey_stage_incomplete",
+            RenewalFailure::Temporary,
+        ),
+        (
+            409,
+            "carried_rekey_stage_not_found",
+            RenewalFailure::Temporary,
+        ),
+        (
+            409,
+            "carried_rekey_stage_limit_reached",
+            RenewalFailure::Temporary,
+        ),
+        (
+            404,
+            "carried_rekey_stage_not_found",
+            RenewalFailure::Temporary,
+        ),
+        (409, "principal_policy_conflict", RenewalFailure::Temporary),
+        (401, "unauthorized", RenewalFailure::Temporary),
+        (408, "timeout", RenewalFailure::Temporary),
+        (429, "rate_limited", RenewalFailure::Temporary),
+        (503, "unavailable", RenewalFailure::Temporary),
+        (429, "two_factor_rate_limited", RenewalFailure::Final),
+        (
+            409,
+            "carried_rekey_stage_target_mismatch",
+            RenewalFailure::Final,
+        ),
+        (403, "carried_rekey_stage_stale", RenewalFailure::Final),
+    ] {
+        let err =
+            SyncError::http_status(status, Some(code.to_owned()), "err".to_owned(), None, None);
+        let encoded = encode_sync_error_payload(&err, false);
+        assert_eq!(
+            classify_rotation_failure(delete_204, &encoded),
+            expected,
+            "unexpected classification for {status} {code} ({encoded})"
+        );
+    }
+
+    let net_encoded = encode_sync_error_payload(
+        &SyncError::Port(PortError::Network("reset".to_owned())),
+        false,
+    );
+    assert_eq!(
+        classify_rotation_failure(delete_204, &net_encoded),
+        RenewalFailure::Temporary,
+        "network error followed by delete 204 must stay Temporary ({net_encoded})"
     );
 }

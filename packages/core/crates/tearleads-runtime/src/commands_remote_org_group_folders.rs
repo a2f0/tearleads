@@ -77,7 +77,7 @@ pub(super) fn submit_with_containers<H: EngineHostCallbacks>(
             containers,
             mutation,
         )? {
-            RewritePlan::Ready(rewrite) => rewrite,
+            RewritePlan::Ready(rewrite) => *rewrite,
             RewritePlan::SignAgain {
                 without_grant,
                 renewed,

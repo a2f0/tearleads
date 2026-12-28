@@ -6,8 +6,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { DocumentRowHost } from "../../../test/helpers/documentRowHost";
 import { rowWritersByPeer } from "../../../test/helpers/rowWriters";
-import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { BloodPressureFields } from "./BloodPressure";
 import type { BloodPressureQuickReading } from "./BloodPressureQuickAdd";
@@ -97,7 +97,7 @@ function renderBloodPressureFields(params?: {
   trackerName?: string;
 }) {
   return render(
-    <WithWindowToolbar>
+    <DocumentRowHost>
       <BloodPressureFields
         currentAuthorId={params?.currentAuthorId ?? null}
         editingReadingId={params?.editingReadingId}
@@ -116,7 +116,7 @@ function renderBloodPressureFields(params?: {
         trackerName={params?.trackerName ?? "Home log"}
         trackerNameInputId="blood-pressure-name"
       />
-    </WithWindowToolbar>,
+    </DocumentRowHost>,
   );
 }
 test("renders readings as editable measurement rows", () => {
@@ -213,25 +213,24 @@ test("read-only viewer opens attribution directly, without showing values", () =
     resolveRowWriter: attributedResolver,
   });
 
-  expect(view.queryByRole("dialog")).toBeNull();
+  expect(view.queryByRole("region", { name: "Reading 1" })).toBeNull();
   const kebab = view.getByRole("button", { name: "Reading 1 attribution" });
   expect(view.queryByRole("button", { name: "Add Reading" })).toBeNull();
   kebab.focus();
   fireEvent.click(kebab);
 
-  const dialog = view.getByRole("dialog", { name: "Reading 1" });
+  const detail = view.getByRole("region", { name: "Reading 1" });
   // Systolic resolves to the other writer; the remaining cells to the local one.
-  expect(within(dialog).getByText("set by user-bob")).toBeTruthy();
-  expect(within(dialog).getAllByText("set by you").length).toBeGreaterThan(0);
+  expect(within(detail).getByText("set by user-bob")).toBeTruthy();
+  expect(within(detail).getAllByText("set by you").length).toBeGreaterThan(0);
   // Attribution identifies field writers without exposing private values.
-  expect(within(dialog).queryByText("120")).toBeNull();
-  expect(within(dialog).queryByText("Before coffee")).toBeNull();
+  expect(within(detail).queryByText("120")).toBeNull();
+  expect(within(detail).queryByText("Before coffee")).toBeNull();
 
-  // Closing restores the dialog's focus to the kebab for keyboard continuity.
-  const close = view.getByRole("button", { name: "Close" });
-  expect(document.activeElement).toBe(close);
-  fireEvent.click(close);
-  expect(view.queryByRole("dialog")).toBeNull();
+  // Back gives the detail's focus to the kebab again for keyboard continuity.
+  expect(document.activeElement?.textContent).toBe("Reading 1");
+  fireEvent.click(view.getByRole("button", { name: "Back to Document" }));
+  expect(view.queryByRole("region", { name: "Reading 1" })).toBeNull();
   expect(document.activeElement).toBe(kebab);
 });
 
@@ -246,14 +245,14 @@ test("writer's kebab menu offers Edit and Attribution", () => {
   });
 
   // The kebab's Attribution item opens field-writer details without values.
-  expect(view.queryByRole("dialog")).toBeNull();
+  expect(view.queryByRole("region", { name: "Reading 1" })).toBeNull();
   fireEvent.click(view.getByRole("button", { name: "Reading 1 actions" }));
   fireEvent.click(view.getByRole("button", { name: "Attribution" }));
 
-  const dialog = view.getByRole("dialog", { name: "Reading 1" });
-  expect(within(dialog).getByText("set by user-bob")).toBeTruthy();
-  expect(within(dialog).queryByText("120")).toBeNull();
-  fireEvent.click(view.getByRole("button", { name: "Close" }));
+  const detail = view.getByRole("region", { name: "Reading 1" });
+  expect(within(detail).getByText("set by user-bob")).toBeTruthy();
+  expect(within(detail).queryByText("120")).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "Back to Document" }));
 
   // Edit switches the tracker into edit mode.
   fireEvent.click(view.getByRole("button", { name: "Reading 1 actions" }));

@@ -8,6 +8,7 @@ export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
     "formal/tla/blob-attachments/AttachmentRemovedSlotDetach.md": 1,
     "formal/tla/blob-attachments/BlobSourceAuthority.md": 1,
     "formal/tla/blob-attachments/PendingAttachmentDetach.md": 1,
+    "formal/tla/blob-attachments/PendingBlobDeletionVisibility.md": 1,
     "formal/tla/blob-attachments/StagePromotion.md": 1,
     "formal/tla/container-keying/ContainerDeletion.md": 1,
     "formal/tla/container-keying/ContainerDepth.md": 1,

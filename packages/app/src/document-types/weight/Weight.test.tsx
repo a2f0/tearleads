@@ -7,8 +7,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { DocumentRowHost } from "../../../test/helpers/documentRowHost";
 import { rowWritersByPeer } from "../../../test/helpers/rowWriters";
-import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { WeightFields } from "./Weight";
 import type { WeightQuickEntry } from "./WeightQuickAdd";
@@ -95,7 +95,7 @@ function renderWeightFields(params?: {
   unit?: WeightUnit;
 }) {
   return render(
-    <WithWindowToolbar>
+    <DocumentRowHost>
       <WeightFields
         currentAuthorId={params?.currentAuthorId ?? null}
         editingEntryId={params?.editingEntryId}
@@ -115,7 +115,7 @@ function renderWeightFields(params?: {
         unit={params?.unit ?? "lb"}
         unitInputId="weight-unit"
       />
-    </WithWindowToolbar>,
+    </DocumentRowHost>,
   );
 }
 
@@ -341,31 +341,30 @@ test("read-only viewer opens attribution directly, without showing values", () =
     currentAuthorId: "user-alice",
     isEditing: false,
     // No onEnterEdit → read-only viewer: the single-action kebab opens the
-    // attribution overlay directly rather than a one-item menu.
+    // attribution directly rather than a one-item menu.
     entries: [attributedEntry],
     resolveRowWriter: attributedResolver,
   });
 
-  expect(view.queryByRole("dialog")).toBeNull();
+  expect(view.queryByRole("region", { name: "Entry 1" })).toBeNull();
   const kebab = view.getByRole("button", { name: "Entry 1 attribution" });
   expect(view.queryByRole("button", { name: "Add Entry" })).toBeNull();
   kebab.focus();
   fireEvent.click(kebab);
 
-  const dialog = view.getByRole("dialog", { name: "Entry 1" });
+  const detail = view.getByRole("region", { name: "Entry 1" });
   // The weight resolves to the other writer; the remaining cells to the local one.
-  expect(within(dialog).getByText("set by user-bob")).toBeTruthy();
-  expect(within(dialog).getAllByText("set by you").length).toBeGreaterThan(0);
+  expect(within(detail).getByText("set by user-bob")).toBeTruthy();
+  expect(within(detail).getAllByText("set by you").length).toBeGreaterThan(0);
   // The attribution view lists who set each field, never the field values.
-  expect(within(dialog).queryByText("180.5 lb")).toBeNull();
-  expect(within(dialog).queryByText("Before breakfast")).toBeNull();
+  expect(within(detail).queryByText("180.5 lb")).toBeNull();
+  expect(within(detail).queryByText("Before breakfast")).toBeNull();
 
-  // Opening moves focus into the dialog; closing restores it to the kebab so a
-  // keyboard user never loses their place in the list.
-  const close = view.getByRole("button", { name: "Close" });
-  expect(document.activeElement).toBe(close);
-  fireEvent.click(close);
-  expect(view.queryByRole("dialog")).toBeNull();
+  // Opening moves focus to the detail's title; Back restores it to the kebab so
+  // a keyboard user never loses their place in the list.
+  expect(document.activeElement?.textContent).toBe("Entry 1");
+  fireEvent.click(view.getByRole("button", { name: "Back to Document" }));
+  expect(view.queryByRole("region", { name: "Entry 1" })).toBeNull();
   expect(document.activeElement).toBe(kebab);
 });
 
@@ -379,13 +378,13 @@ test("writer's kebab menu offers Edit and Attribution", () => {
     resolveRowWriter: attributedResolver,
   });
 
-  expect(view.queryByRole("dialog")).toBeNull();
+  expect(view.queryByRole("region", { name: "Entry 1" })).toBeNull();
   fireEvent.click(view.getByRole("button", { name: "Entry 1 actions" }));
   fireEvent.click(view.getByRole("button", { name: "Attribution" }));
 
-  const dialog = view.getByRole("dialog", { name: "Entry 1" });
-  expect(within(dialog).getByText("set by user-bob")).toBeTruthy();
-  fireEvent.click(view.getByRole("button", { name: "Close" }));
+  const detail = view.getByRole("region", { name: "Entry 1" });
+  expect(within(detail).getByText("set by user-bob")).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: "Back to Document" }));
 
   // Edit switches the tracker into edit mode.
   fireEvent.click(view.getByRole("button", { name: "Entry 1 actions" }));

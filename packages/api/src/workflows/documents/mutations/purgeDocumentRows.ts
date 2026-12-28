@@ -16,7 +16,7 @@ import {
   documentUpdateSpans,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { lockUnheldAccessManifestHeads } from "../../../access/read/accessManifestStore";
 import {
   forgetStoredDocumentHeads,
@@ -24,7 +24,8 @@ import {
 } from "../../../access/write/accessManifestStore";
 import { forgetLatestDocumentContentKeyEpochs } from "../../../access/write/documentContentKeyStore";
 import { uniqueSortedStrings } from "../../../utils/array";
-import { wallClockNowExpression } from "../../../utils/postgresSql";
+import { uuidValue, wallClockNowExpression } from "../../../utils/postgresSql";
+import { deleteBlobDeletionProvenanceInKeyOrder } from "../../blobs/gc/pendingBlobObjectDeletion";
 import { DocumentMutationError } from "./errors";
 
 // Content-key targets reference documentContentKeyEpochs(id); the loro update
@@ -77,6 +78,13 @@ async function deleteDocumentAttachmentRows(input: {
   await input.executor
     .delete(attachmentBindings)
     .where(inArray(attachmentBindings.documentId, [...input.documentIds]));
+  await deleteBlobDeletionProvenanceInKeyOrder(
+    input.executor,
+    sql`document_id in (${sql.join(
+      input.documentIds.map((id) => uuidValue(id)),
+      sql`, `,
+    )})`,
+  );
   if (input.orphanedBlobIds.length > 0) {
     // The caller already holds these rows' locks, taken in UUID order with the
     // rest of the document's blobs (`resolveOrphanedBlobIds`), so this update

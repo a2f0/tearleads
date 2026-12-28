@@ -30,6 +30,22 @@ const contactEntry: ContactEntry = {
   userId: "ada-user",
 };
 
+const homeAddress = {
+  id: "home-address",
+  fields: {
+    recordType: "postalAddress",
+    label: "Home",
+    street: "12 King Street",
+  },
+  createdAt: "",
+  createdBy: "",
+  createdByPeer: null,
+  updatedAt: "",
+  updatedBy: "",
+  updatedByPeer: null,
+  fieldEditors: {},
+};
+
 function createContactsDetailPanelProps(
   props: Partial<Parameters<typeof ContactsDetailPanel>[0]> & {
     route?: ContactsRoute | undefined;
@@ -288,10 +304,12 @@ test("contacts detail names an unnamed self contact You, like its sidebar row", 
   const selfId = getSelfContactLocalId("self-fingerprint");
   const view = renderContactsDetailPanel({
     currentSigningFingerprint: "self-fingerprint",
-    entries: [{ ...unnamed, id: selfId }],
+    entries: [{ ...unnamed, id: selfId, rows: [homeAddress] }],
     selectedContactId: selfId,
   });
   expect(view.getByRole("heading", { name: "You" })).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: "Details / attribution" }));
+  view.getByRole("region", { name: "You: Home — attribution" });
 
   view.rerender(
     <AppHostConfigProvider value={hostConfig}>
@@ -429,24 +447,7 @@ test("contacts detail opens the area context menu from selected panel whitespace
 });
 
 test("contacts detail displays postal addresses from the selected document rows", () => {
-  const rows = [
-    {
-      id: "home-address",
-      fields: {
-        recordType: "postalAddress",
-        label: "Home",
-        street: "12 King Street",
-      },
-      createdAt: "",
-      createdBy: "",
-      createdByPeer: null,
-      updatedAt: "",
-      updatedBy: "",
-      updatedByPeer: null,
-      fieldEditors: {},
-    },
-  ];
-  const selected = { ...contactEntry, rows };
+  const selected = { ...contactEntry, rows: [homeAddress] };
   const view = renderContactsDetailPanel({
     entries: [selected],
     selectedContactId: selected.id,

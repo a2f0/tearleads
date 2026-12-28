@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import { DocumentRowHost } from "../../../test/helpers/documentRowHost";
 import {
   provenWriter,
   rowWritersByPeer,
   UNKNOWN_WRITER,
   UNPROVEN_WRITER,
 } from "../../../test/helpers/rowWriters";
-import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { BloodPressureFields } from "../blood-pressure/BloodPressure";
 import type { BloodPressureReadingRow } from "../blood-pressure/bloodPressureReadings";
@@ -72,7 +72,7 @@ function renderReadTable(params?: {
   rows?: BloodPressureReadingRow[];
 }) {
   return render(
-    <WithWindowToolbar>
+    <DocumentRowHost>
       <BloodPressureFields
         currentAuthorId="user-alice"
         isEditing={false}
@@ -87,7 +87,7 @@ function renderReadTable(params?: {
         trackerName="Home log"
         trackerNameInputId="blood-pressure-name"
       />
-    </WithWindowToolbar>,
+    </DocumentRowHost>,
   );
 }
 

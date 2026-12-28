@@ -1,6 +1,8 @@
 export type ContactsRoute = "selection" | "new-contact" | "import-contact";
 
 export interface ContactsRouteSnapshot {
+  /** The selected contact's address whose detail stands in for the contact. */
+  addressId?: string | undefined;
   identityLinkToken?: string | undefined;
   route: ContactsRoute;
   selectedContactId: string | null;
@@ -24,7 +26,8 @@ export function createContactsSelectionRouteSnapshot(
 export function parseContactsRouteSegments(
   pathSegments: ReadonlyArray<string>,
 ): ContactsRouteSnapshot {
-  const [firstSegment, secondSegment] = pathSegments;
+  const [firstSegment, secondSegment, thirdSegment, fourthSegment] =
+    pathSegments;
   if (firstSegment === "new") {
     return { route: "new-contact", selectedContactId: null };
   }
@@ -38,13 +41,20 @@ export function parseContactsRouteSegments(
   }
 
   if (firstSegment === "contact" && secondSegment) {
-    return { route: "selection", selectedContactId: secondSegment };
+    return {
+      route: "selection",
+      selectedContactId: secondSegment,
+      ...(thirdSegment === "addresses" && fourthSegment
+        ? { addressId: fourthSegment }
+        : {}),
+    };
   }
 
   return DEFAULT_CONTACTS_ROUTE_SNAPSHOT;
 }
 
 export function formatContactsRouteSegments({
+  addressId,
   identityLinkToken,
   route,
   selectedContactId,
@@ -57,5 +67,11 @@ export function formatContactsRouteSegments({
     return identityLinkToken ? ["import", identityLinkToken] : ["import"];
   }
 
-  return selectedContactId ? ["contact", selectedContactId] : [];
+  if (!selectedContactId) {
+    return [];
+  }
+
+  return addressId
+    ? ["contact", selectedContactId, "addresses", addressId]
+    : ["contact", selectedContactId];
 }

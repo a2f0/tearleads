@@ -6,7 +6,7 @@ import {
   makeVerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
+import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
 import {
   currentDocumentContainerIds,
   expectCarriedRekeyLimitReached,
@@ -37,7 +37,7 @@ import {
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
-test("document link enforces the 256 carry-node cap atomically while unlink and purge never refuse", async () => {
+test("document link enforces the 1,024 carry-node cap atomically while unlink and purge never refuse", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -61,10 +61,10 @@ test("document link enforces the 256 carry-node cap atomically while unlink and 
   await seedCarryNodes(
     organizationId,
     root.kekState.containerId,
-    MAX_ROTATION_CONTAINER_REKEYS - 1,
+    MAX_STAGED_CARRIED_REKEYS - 1,
   );
 
-  // 255 -> 256: linking `doc` (in root) to `folderA` adds `folderA` (+1 -> 256).
+  // 1,023 -> 1,024: linking `doc` (in root) to `folderA` adds `folderA` (+1 -> 1,024).
   const linkARes = await routeApp.request(`/documents/${doc.id}/link`, {
     method: "POST",
     headers: {
@@ -94,7 +94,7 @@ test("document link enforces the 256 carry-node cap atomically while unlink and 
     [root.kekState.containerId, folderA.containerId].sort(),
   );
 
-  // 256 -> 257: linking `doc` to `folderB` too would add `folderB` -> 409!
+  // 1,024 -> 1,025: linking `doc` to `folderB` too would add `folderB` -> 409!
   const folderABundle = accessManifestFromResponse(folderA);
   const folderAKek = kekStateFromResponse(folderA);
   const docAfterA = {
@@ -156,7 +156,7 @@ test("document link enforces the 256 carry-node cap atomically while unlink and 
   expect(await currentDocumentContainerIds(doc.id)).toEqual(linksAfterA);
   expect(await manifestHeadHash("document", doc.id)).toBe(linkedA.manifestHash);
 
-  // At 256, `purge` and `unlink` NEVER refuse.
+  // At 1,024, `purge` and `unlink` NEVER refuse.
   const purgeRes = await postDocumentPurge({
     documentId: purgeableDoc.id,
     documentManifestHash: purgeableDoc.manifestHash,
@@ -190,7 +190,7 @@ test("document link enforces the 256 carry-node cap atomically while unlink and 
   ]);
 }, 60_000);
 
-test("group policy grant addition enforces the 256 carry-node cap and rolls back policy and container atomically", async () => {
+test("group policy grant addition enforces the 1,024 carry-node cap and rolls back policy and container atomically", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -220,12 +220,12 @@ test("group policy grant addition enforces the 256 carry-node cap and rolls back
     principalId: groupId,
   });
 
-  // Fill the org to 256 carry nodes before attempting a group grant on `target`
-  // (which would bring `mid` into the carry set as #257).
+  // Fill the org to 1,024 carry nodes before attempting a group grant on `target`
+  // (which would bring `mid` into the carry set as #1,025).
   await seedCarryNodes(
     organizationId,
     root.kekState.containerId,
-    MAX_ROTATION_CONTAINER_REKEYS,
+    MAX_STAGED_CARRIED_REKEYS,
   );
 
   const nextGrants = [

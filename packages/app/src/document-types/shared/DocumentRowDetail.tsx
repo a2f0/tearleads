@@ -1,12 +1,13 @@
-import {
-  MiniAppDetailModal,
-  MiniAppInfoSection,
-} from "../../components/mini-app/MiniAppLayout";
+import { useEffect, useId, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
+import { MiniAppInfoSection } from "../../components/mini-app/MiniAppLayout";
 import {
   MiniAppKeyValueList,
   MiniAppKeyValueRow,
 } from "../../components/mini-app/MiniAppTable";
+import { useMiniAppDetailBackAction } from "../../components/mini-app/useMiniAppDetailBackAction";
 import type { RowWriter } from "../../stores/documents/useDocumentRowWriters";
+import { useDocumentRowPlace } from "./DocumentRowPlace";
 import { formatRowByline, formatWriterLabel } from "./rowAttribution";
 import "./DocumentRowDetail.css";
 
@@ -48,15 +49,7 @@ function DocumentRowDetailFieldRow(params: {
   );
 }
 
-// A read-only, per-row drill-down modal — the document Get Info panel scoped to
-// one row. Lists each field's value with its verified last editor when known,
-// plus the row's created/updated history. Presentational: the caller resolves
-// writers (via the row-writer resolver) and passes labels/values in, so both
-// document types with different field sets reuse it.
-//
-// Pass `showFieldValues={false}` to render a pure attribution view — each field
-// shows only its last editor, not the value (e.g. a "who set what" drill-down).
-export function DocumentRowDetailOverlay(params: {
+interface DocumentRowDetailProps {
   title: string;
   fields: ReadonlyArray<RowDetailField>;
   createdAt: string;
@@ -65,32 +58,67 @@ export function DocumentRowDetailOverlay(params: {
   updatedBy: RowWriter;
   currentAuthorId: string | null;
   showFieldValues?: boolean;
-  onClose: () => void;
-}) {
-  const {
-    title,
-    fields,
-    createdAt,
-    createdBy,
-    updatedAt,
-    updatedBy,
-    currentAuthorId,
-    showFieldValues = true,
-    onClose,
-  } = params;
+}
+
+// Takes focus from the row's button, unless a link opened the row, and gives
+// it back when the document is on screen again.
+function useRowDetailFocus() {
+  const { openRowId, openerRef, setRowShown } = useDocumentRowPlace();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const opener =
+      openerRef.current?.rowId === openRowId ? openerRef.current.element : null;
+    setRowShown(true);
+    if (opener) {
+      titleRef.current?.focus();
+    }
+    return () => {
+      setRowShown(false);
+      opener?.focus();
+    };
+  }, [openRowId, openerRef, setRowShown]);
+  return titleRef;
+}
+
+function useRowDetailBackAction() {
+  const { backLabel, closeRow } = useDocumentRowPlace();
+  useMiniAppDetailBackAction(
+    useMemo(
+      () =>
+        backLabel
+          ? { label: backLabel, onBack: closeRow, priority: 200 }
+          : null,
+      [backLabel, closeRow],
+    ),
+  );
+}
+
+function DocumentRowDetailContent(params: DocumentRowDetailProps) {
+  const { currentAuthorId, fields, showFieldValues = true, title } = params;
+  const titleId = useId();
+  const titleRef = useRowDetailFocus();
+  useRowDetailBackAction();
   const created = formatRowByline({
-    at: createdAt,
-    by: createdBy,
+    at: params.createdAt,
+    by: params.createdBy,
     currentAuthorId,
   });
   const updated = formatRowByline({
-    at: updatedAt,
-    by: updatedBy,
+    at: params.updatedAt,
+    by: params.updatedBy,
     currentAuthorId,
   });
 
   return (
-    <MiniAppDetailModal onClose={onClose} title={title}>
+    <section aria-labelledby={titleId} className="document-row-detail">
+      <h2
+        className="document-row-detail-title"
+        id={titleId}
+        ref={titleRef}
+        tabIndex={-1}
+      >
+        {title}
+      </h2>
       <MiniAppInfoSection heading="Fields">
         <MiniAppKeyValueList>
           {fields.map((field) => (
@@ -115,6 +143,22 @@ export function DocumentRowDetailOverlay(params: {
           </MiniAppKeyValueList>
         </MiniAppInfoSection>
       ) : null}
-    </MiniAppDetailModal>
+    </section>
   );
+}
+
+// A read-only, per-row drill-down — the document Get Info panel scoped to one
+// row — in the document's place (see `DocumentRowPlace`). Lists each field's
+// value with its verified last editor when known, plus the row's
+// created/updated history. Presentational: the caller resolves writers (via
+// the row-writer resolver) and passes labels/values in, so both document types
+// with different field sets reuse it.
+//
+// Pass `showFieldValues={false}` to render a pure attribution view — each field
+// shows only its last editor, not the value (e.g. a "who set what" drill-down).
+export function DocumentRowDetail(params: DocumentRowDetailProps) {
+  const { slot } = useDocumentRowPlace();
+  return slot
+    ? createPortal(<DocumentRowDetailContent {...params} />, slot)
+    : null;
 }

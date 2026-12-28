@@ -9,7 +9,7 @@ import {
 export const DOCUMENT_MUTATION_ERROR_CODES = {
   // Shared with container mutations and group policy commits: adding this
   // multi-container link would push the organization's non-root structural
-  // carry-node count past `MAX_ROTATION_CONTAINER_REKEYS`.
+  // carry-node count past `MAX_STAGED_CARRIED_REKEYS`.
   carriedRekeyLimitReached: CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
   // Shared with container mutations: the cited container path element has no
   // live row. Registered once here because the container envelope unions this

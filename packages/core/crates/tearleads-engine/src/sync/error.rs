@@ -151,7 +151,7 @@ pub enum SyncError {
     /// Container path exceeds `MAX_CONTAINER_PATH_LENGTH` (`container_path_too_deep`).
     #[error("container path exceeds maximum depth")]
     ContainerPathTooDeep,
-    /// Rotation or structural change exceeds `MAX_ROTATION_CONTAINER_REKEYS` (`container_carried_rekey_limit_reached`).
+    /// Rotation or structural change exceeds `MAX_STAGED_CARRIED_REKEYS` (`container_carried_rekey_limit_reached`).
     #[error("container carried rekey limit reached")]
     ContainerCarriedRekeyLimit,
     /// The destination of a folder move is the folder itself or lies inside it.

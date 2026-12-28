@@ -30,6 +30,7 @@ import { NO_BRICK_NEGATIVE_CONTROLS } from "./protocolNoBrickNegativeControls";
 import { ORGANIZATION_DIRECTORY_KEY_NEGATIVE_CONTROLS } from "./protocolOrganizationDirectoryKeyNegativeControls";
 import { OUTGOING_QUEUE_MERGE_NEGATIVE_CONTROLS } from "./protocolOutgoingQueueMergeNegativeControls";
 import { PEER_OWNERSHIP_NEGATIVE_CONTROLS } from "./protocolPeerOwnershipNegativeControls";
+import { PENDING_BLOB_DELETION_VISIBILITY_NEGATIVE_CONTROLS } from "./protocolPendingBlobDeletionVisibilityNegativeControls";
 import { PURGE_SCOPE_NEGATIVE_CONTROLS } from "./protocolPurgeScopeNegativeControls";
 import { READ_MODEL_STAMP_NEGATIVE_CONTROLS } from "./protocolReadModelStampNegativeControls";
 import { RECOVERY_NEGATIVE_CONTROLS } from "./protocolRecoveryNegativeControls";
@@ -91,6 +92,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...CONTENT_KEY_COMMITMENT_NEGATIVE_CONTROLS,
   ...DOCUMENT_KEYRING_NEGATIVE_CONTROLS,
   ...PEER_OWNERSHIP_NEGATIVE_CONTROLS,
+  ...PENDING_BLOB_DELETION_VISIBILITY_NEGATIVE_CONTROLS,
   ...RECOVERY_NEGATIVE_CONTROLS,
   ...RESTART_PROBE_NEGATIVE_CONTROLS,
   ...ROOT_ACCESS_PROPAGATION_NEGATIVE_CONTROLS,

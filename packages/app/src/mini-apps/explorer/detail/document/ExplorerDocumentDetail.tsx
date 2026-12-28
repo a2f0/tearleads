@@ -34,6 +34,7 @@ import {
   DocumentAttentionBannerView,
   type ExplorerDocumentBannerControls,
 } from "../recovery/ExplorerDocumentAttentionBanner";
+import { ExplorerDocumentRowPlace } from "../row-detail/ExplorerDocumentRowPlace";
 import { formatHeldPlacePathFromNodes } from "../sync/writeQueueItems";
 import {
   ExplorerDocumentHeader,
@@ -307,17 +308,19 @@ function ExplorerDocumentBody(params: {
         target={params.findSlot}
       >
         <DocumentFindInitialQueryProvider value={params.initialFindQuery}>
-          <DocumentApp
-            initialEditing={params.initialEditing}
-            localId={document.id}
-            readOnly={params.readOnly}
-            {...(document.containerId === null
-              ? {}
-              : { containerId: document.containerId })}
-            {...(document.documentId === null
-              ? {}
-              : { documentId: document.documentId })}
-          />
+          <ExplorerDocumentRowPlace document={document}>
+            <DocumentApp
+              initialEditing={params.initialEditing}
+              localId={document.id}
+              readOnly={params.readOnly}
+              {...(document.containerId === null
+                ? {}
+                : { containerId: document.containerId })}
+              {...(document.documentId === null
+                ? {}
+                : { documentId: document.documentId })}
+            />
+          </ExplorerDocumentRowPlace>
         </DocumentFindInitialQueryProvider>
       </DocumentFindHeaderSlotProvider>
     </div>

@@ -4,7 +4,7 @@ import {
   MiniAppButton,
 } from "../../components/mini-app/MiniAppLayout";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import { DocumentRowDetailOverlay } from "../shared/DocumentRowDetail";
+import { DocumentRowDetail } from "../shared/DocumentRowDetail";
 import {
   resolveTrackerCellWriter,
   resolveTrackerRowWriter,
@@ -20,7 +20,7 @@ export function ContactAddressesCard(props: {
   disabled: boolean;
   onEdit: () => void;
   onRemove: () => void;
-  onDetails: () => void;
+  onDetails: (opener: HTMLElement) => void;
 }) {
   const values = readContactAddressFields(props.row.fields);
   const title = values.label || "Address";
@@ -52,7 +52,9 @@ export function ContactAddressesCard(props: {
             Remove address
           </MiniAppButton>
         ) : null}
-        <MiniAppButton onClick={props.onDetails}>
+        <MiniAppButton
+          onClick={(event) => props.onDetails(event.currentTarget)}
+        >
           Details / attribution
         </MiniAppButton>
       </MiniAppActions>
@@ -61,15 +63,16 @@ export function ContactAddressesCard(props: {
 }
 
 export function ContactAddressesDetails(props: {
+  contactName?: string | undefined;
   row: DocumentRow;
   currentAuthorId: string | null;
   resolveRowWriter?: RowWriterResolver | undefined;
-  onClose: () => void;
 }) {
-  const { row, resolveRowWriter } = props;
+  const { contactName, row, resolveRowWriter } = props;
+  const address = readContactAddressFields(row.fields).label || "Address";
   return (
-    <DocumentRowDetailOverlay
-      title={`${readContactAddressFields(row.fields).label || "Address"} — attribution`}
+    <DocumentRowDetail
+      title={`${contactName ? `${contactName}: ` : ""}${address} — attribution`}
       fields={CONTACT_ADDRESS_FIELD_DESCRIPTORS.map(({ key, label }) => ({
         label,
         value: row.fields[key] ?? "",
@@ -92,7 +95,6 @@ export function ContactAddressesDetails(props: {
       )}
       currentAuthorId={props.currentAuthorId}
       showFieldValues={false}
-      onClose={props.onClose}
     />
   );
 }

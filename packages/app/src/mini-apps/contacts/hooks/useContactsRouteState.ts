@@ -1,5 +1,11 @@
-import { useMiniAppRouteState } from "@tearleads/windowing";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useMiniAppRouteSegments,
+  useMiniAppRouteState,
+} from "@tearleads/windowing";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DocumentRowNavigation } from "../../../document-types/shared/DocumentRowPlace";
+import { chromeOwnsRouteBackedDetailBack } from "../../../navigation/routeBackedDetailBack";
+import { CONTACTS_LABELS } from "../labels";
 import {
   type ContactsRouteSnapshot,
   createContactsSelectionRouteSnapshot,
@@ -7,6 +13,32 @@ import {
   formatContactsRouteSegments,
   parseContactsRouteSegments,
 } from "../routes";
+
+/** The selected contact's open address, which the contact's route names. */
+function useContactAddressNavigation(
+  { addressId, selectedContactId }: ContactsRouteSnapshot,
+  setRouteSnapshot: (
+    snapshot: ContactsRouteSnapshot,
+    options?: { replace?: boolean | undefined },
+  ) => void,
+): DocumentRowNavigation {
+  const { canGoBack } = useMiniAppRouteSegments("contacts");
+  const backLabel = chromeOwnsRouteBackedDetailBack({
+    historyCanGoBack: canGoBack,
+  })
+    ? CONTACTS_LABELS.backToContactAction
+    : null;
+  return useMemo(() => {
+    const contact = { route: "selection", selectedContactId } as const;
+    return {
+      backLabel,
+      // Replaced, so that Back does not then lead into the address again.
+      closeRow: () => setRouteSnapshot(contact, { replace: true }),
+      openRow: (rowId) => setRouteSnapshot({ ...contact, addressId: rowId }),
+      openRowId: addressId ?? null,
+    };
+  }, [addressId, backLabel, selectedContactId, setRouteSnapshot]);
+}
 
 export function useContactsRouteState(compactRoutedMode: boolean) {
   const [localRoute, setLocalRoute] = useState<ContactsRouteSnapshot>(
@@ -31,6 +63,10 @@ export function useContactsRouteState(compactRoutedMode: boolean) {
       setMiniAppRoute(...args);
     },
     [setMiniAppRoute],
+  );
+  const addressNavigation = useContactAddressNavigation(
+    routeSnapshot,
+    setRouteSnapshot,
   );
   const hasRequestedRoute = useCallback(() => routeRequestedRef.current, []);
   const showSelectionRoute = useCallback(
@@ -92,6 +128,7 @@ export function useContactsRouteState(compactRoutedMode: boolean) {
   );
 
   return {
+    addressNavigation,
     hasRequestedRoute,
     identityLinkToken: routeSnapshot.identityLinkToken,
     openImportContactRoute,

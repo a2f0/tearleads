@@ -47,6 +47,8 @@ import {
 } from "../../access/write/accessManifestStore";
 import { forgetPrincipalTransactionMemo } from "../../access/write/principalStateStore";
 import { uniqueSortedStrings } from "../../utils/array";
+import { uuidValue } from "../../utils/postgresSql";
+import { deleteBlobDeletionProvenanceInKeyOrder } from "../blobs/gc/pendingBlobObjectDeletion";
 import {
   lockBlobMutationRows,
   planBlobMutationLockIds,
@@ -394,6 +396,10 @@ export async function deleteOrganizationRemoteRows(input: {
       .set({ dereferencedAt: input.now, reclaimAttemptedAt: null })
       .where(inArray(blobs.id, blobBatch));
   }
+  await deleteBlobDeletionProvenanceInKeyOrder(
+    input.executor,
+    sql`organization_id = ${uuidValue(input.organizationId)}`,
+  );
   await deleteContainerRows(input);
   await deleteAccessRows(input.executor, input.organizationId);
   await deleteOrganizationPrincipalRows(

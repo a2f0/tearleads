@@ -1,7 +1,7 @@
 //! Somebody has a newer key than the folder names, and this device knows that. The folder gets a
 //! new key before anything is written, and for that everybody has to be read who is named there.
-//! A change of the page may send 64 requests in all, so it leaves the key to a later one if that
-//! takes too many. An edit may send as many as it needs.
+//! A change of the page budgets 50 of its 128 requests for optional keys, so it leaves the key to
+//! a later one if that takes too many. An edit may send as many as it needs.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::rc::Rc;

@@ -93,14 +93,10 @@ pub(crate) fn is_retryable_rotation_error(err: &SyncError) -> bool {
         SyncError::Port(PortError::Network(_))
         | SyncError::PreparationExhausted(_)
         | SyncError::RecipientBehind { .. } => true,
-        SyncError::HttpStatus(http) => match http.status {
-            401 | 408 | 409 | 500..=599 => true,
-            429 => !http
-                .code
-                .as_deref()
-                .is_some_and(|c| c.starts_with("two_factor_")),
-            _ => false,
-        },
+        SyncError::HttpStatus(http) => crate::enrollment_retry::is_retryable_rotation_http_status(
+            http.status,
+            http.code.as_deref(),
+        ),
         _ => false,
     }
 }

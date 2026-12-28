@@ -1,9 +1,13 @@
 import { expect } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import { carriedRekeyStages } from "@tearleads/api-shared/schema";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import {
   type CarriedRekeyStageStatusResponse,
   isCarriedRekeyStageStatusResponse,
+  isContainerRotationResponse,
 } from "@tearleads/validators/response";
+import { eq } from "drizzle-orm";
 import { routeApp } from "../../src/routeApp";
 
 export function carriedRekeyStageHeaders(token: string) {
@@ -116,4 +120,41 @@ export async function expectCarriedRekeyStageStatus(
     throw new Error("Expected carried-rekey stage status response");
   }
   return body;
+}
+
+export async function promoteContainerRotationWithStage(input: {
+  readonly action: "move" | "rekey" | "revoke";
+  readonly containerId: string;
+  readonly expectedCarriedIds: readonly string[];
+  readonly request: ContainerMutationRequest;
+  readonly stageId: string;
+  readonly token: string;
+}): Promise<void> {
+  const promoted = await routeApp.request(
+    `/containers/${input.containerId}/${input.action}`,
+    {
+      body: JSON.stringify({
+        ...input.request,
+        carriedRekeyStageId: input.stageId,
+      }),
+      headers: carriedRekeyStageHeaders(input.token),
+      method: "POST",
+    },
+  );
+  expect(promoted.status, (await promoted.clone().text()).slice(0, 300)).toBe(
+    200,
+  );
+  const body: unknown = await promoted.json();
+  expect(isContainerRotationResponse(body)).toBe(true);
+  if (isContainerRotationResponse(body)) {
+    expect(body.containerRekeys?.map((item) => item.containerId)).toEqual([
+      ...input.expectedCarriedIds,
+    ]);
+  }
+  expect(
+    await db
+      .select({ id: carriedRekeyStages.id })
+      .from(carriedRekeyStages)
+      .where(eq(carriedRekeyStages.id, input.stageId)),
+  ).toEqual([]);
 }

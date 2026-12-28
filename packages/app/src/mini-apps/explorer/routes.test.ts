@@ -351,3 +351,26 @@ test("a page of tabs leaves out its first tab, and what it does not have", () =>
   const { route } = parseExplorerRouteSegments([...info, "sharing", "row"]);
   expect(formatExplorerRouteSegments(route)).toEqual([...info, "sharing"]);
 });
+
+test("a document's open row is part of its route", () => {
+  const document = ["containers", "container-1", "documents", "document-1"];
+  const route = {
+    containerId: "container-1",
+    localId: "document-1",
+    rowId: "row-1",
+    view: "document-selection",
+  } as const;
+  expect(formatExplorerRouteSegments(route)).toEqual([
+    ...document,
+    "rows",
+    "row-1",
+  ]);
+  expect(parseExplorerRouteSegments([...document, "rows", "row-1"])).toEqual({
+    route,
+    selectedId: "document-1",
+  });
+  // A path that names no row is the document's own.
+  expect(parseExplorerRouteSegments([...document, "rows"])).toEqual(
+    parseExplorerRouteSegments(document),
+  );
+});

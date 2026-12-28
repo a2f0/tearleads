@@ -14,9 +14,12 @@ use tearleads_client::repos::intents::{
 use super::super::SyncError;
 use super::super::document_write::DocumentCreateAck;
 
-/// Maximum carried descendant rekeys permitted in one rotation request
-/// (`MAX_ROTATION_CONTAINER_REKEYS` in `@tearleads/validators`).
-pub const MAX_ROTATION_CONTAINER_REKEYS: usize = 256;
+/// Maximum carried descendant rekeys permitted in one inline rotation request
+/// (`MAX_ROTATION_CONTAINER_REKEYS` in `@tearleads/validators`), chunk size,
+/// and staged ceiling (`MAX_STAGED_CARRIED_REKEYS`).
+pub use tearleads_core::keying::limits::{
+    MAX_ROTATION_CONTAINER_REKEYS, MAX_STAGED_CARRIED_REKEYS, MAX_STAGED_CARRIED_REKEYS_CHUNK,
+};
 /// Maximum inline container rekeys carried inside a document/blob write.
 pub const MAX_INLINE_CONTAINER_REKEYS: usize = 16;
 /// Maximum container path length (`MAX_CONTAINER_PATH_LENGTH`), re-exported from `tearleads-client`.
@@ -35,9 +38,21 @@ pub const CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED: &str =
 pub const CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED: &str = "container_ancestor_rekeys_required";
 /// Server `409` code: create/move would exceed `MAX_CONTAINER_PATH_LENGTH`.
 pub const CODE_CONTAINER_PATH_TOO_DEEP: &str = "container_path_too_deep";
-/// Server `409` code: structural change would exceed `MAX_ROTATION_CONTAINER_REKEYS`.
+/// Server `409` code: structural change would exceed `MAX_STAGED_CARRIED_REKEYS`.
 pub const CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED: &str =
     "container_carried_rekey_limit_reached";
+/// Server `409` code: carried-rekey stage expired before chunk upload or promotion.
+pub const CODE_CARRIED_REKEY_STAGE_EXPIRED: &str = "carried_rekey_stage_expired";
+/// Server `409` code: carried-rekey stage is missing expected descendant rekeys.
+pub const CODE_CARRIED_REKEY_STAGE_INCOMPLETE: &str = "carried_rekey_stage_incomplete";
+/// Server `409` code: per-user or per-organization active carried-rekey stage limit reached.
+pub const CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED: &str = "carried_rekey_stage_limit_reached";
+/// Server `404`/`409` code: carried-rekey stage does not exist or was already consumed.
+pub const CODE_CARRIED_REKEY_STAGE_NOT_FOUND: &str = "carried_rekey_stage_not_found";
+/// Server `409` code: staged carried descendant rekeys became stale before promotion.
+pub const CODE_CARRIED_REKEY_STAGE_STALE: &str = "carried_rekey_stage_stale";
+/// Server `409` code: carried-rekey stage target disagrees with committing mutation.
+pub const CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH: &str = "carried_rekey_stage_target_mismatch";
 /// Server `409` code: cited manifest or KEK head is stale.
 pub const CODE_CONTAINER_MUTATION_STATE_STALE: &str = "container_mutation_state_stale";
 /// Server `409` code: create manifest already committed (retried create).
@@ -174,12 +189,12 @@ pub struct ContainerMutationPlanHead {
 /// Parses a `409 container_descendant_rekeys_required` error, returning
 /// `Ok(Some(required_container_ids))` when present, `Ok(None)` for unrelated
 /// errors, or `Err(SyncError::ContainerCarriedRekeyLimit)` / `SyncError::Protocol`
-/// when `requiredContainerIds` exceeds `MAX_ROTATION_CONTAINER_REKEYS`, is
+/// when `requiredContainerIds` exceeds `MAX_STAGED_CARRIED_REKEYS`, is
 /// missing/empty, or contains invalid entries.
 ///
 /// # Errors
 /// Returns [`SyncError::ContainerCarriedRekeyLimit`] if `requiredContainerIds`
-/// exceeds `MAX_ROTATION_CONTAINER_REKEYS`, or [`SyncError::Protocol`] if missing,
+/// exceeds `MAX_STAGED_CARRIED_REKEYS`, or [`SyncError::Protocol`] if missing,
 /// empty, or malformed.
 pub fn parse_descendant_rekeys_required(err: &SyncError) -> Result<Option<Vec<String>>, SyncError> {
     let SyncError::HttpStatus(http) = err else {
@@ -201,7 +216,7 @@ pub fn parse_descendant_rekeys_required(err: &SyncError) -> Result<Option<Vec<St
                     .to_owned(),
             )
         })?;
-    if arr.len() > MAX_ROTATION_CONTAINER_REKEYS {
+    if arr.len() > MAX_STAGED_CARRIED_REKEYS {
         return Err(SyncError::ContainerCarriedRekeyLimit);
     }
     let mut ids = Vec::with_capacity(arr.len());
@@ -406,4 +421,52 @@ pub(super) fn keeps_one_item(err: &SyncError) -> bool {
     is_forbidden_error(err)
         || err.is_http_status(409)
         || matches!(err, SyncError::ContainerAuthorAccess(_))
+}
+
+/// Returns `true` when `(status, code)` represents a transient carried-rekey
+/// stage conflict (`limit_reached`, `expired`, `not_found`, `stale`, or
+/// `incomplete`, including `404 carried_rekey_stage_not_found` after expiry
+/// cleanup during chunk upload).
+#[must_use]
+pub fn is_retryable_stage_status(status: u16, code: Option<&str>) -> bool {
+    (status == 409
+        && matches!(
+            code,
+            Some(
+                CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED
+                    | CODE_CARRIED_REKEY_STAGE_EXPIRED
+                    | CODE_CARRIED_REKEY_STAGE_NOT_FOUND
+                    | CODE_CARRIED_REKEY_STAGE_STALE
+                    | CODE_CARRIED_REKEY_STAGE_INCOMPLETE
+            )
+        ))
+        || (status == 404 && code == Some(CODE_CARRIED_REKEY_STAGE_NOT_FOUND))
+}
+
+/// Returns `true` when `err` indicates a carried-rekey stage was invalidated
+/// or swept (`expired`, `not_found`, `stale`, or `incomplete`, including
+/// `404 carried_rekey_stage_not_found`), so immediately re-reading and
+/// re-planning can recover. Excludes `limit_reached` (quota exhaustion needs
+/// caller backoff rather than immediate re-plan).
+#[must_use]
+pub(crate) fn is_stage_overtaken_conflict(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus(http)
+            if is_retryable_stage_status(http.status, http.code.as_deref())
+                && http.code.as_deref() != Some(CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED)
+    )
+}
+
+/// Returns `true` when `err` is a transient carried-rekey stage conflict
+/// (`limit_reached`, `expired`, `not_found`, `stale`, or `incomplete`) that
+/// may succeed later (including `404 carried_rekey_stage_not_found` after
+/// expiry cleanup during chunk upload).
+#[must_use]
+pub fn is_retryable_stage_conflict(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus(http)
+            if is_retryable_stage_status(http.status, http.code.as_deref())
+    )
 }

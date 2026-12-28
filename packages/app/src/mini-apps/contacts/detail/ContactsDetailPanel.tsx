@@ -24,10 +24,15 @@ import type {
 } from "../../../document-types/contact/contactFieldDescriptors";
 import type { ContactAddressEditorInput } from "../../../document-types/contact/useContactAddressEditor";
 import {
+  type DocumentRowNavigation,
+  DocumentRowPlace,
+} from "../../../document-types/shared/DocumentRowPlace";
+import {
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
 } from "../../../document-types/shared/StructuredDocument";
 import { chromeOwnsRouteBackedDetailBack } from "../../../navigation/routeBackedDetailBack";
+import { getViewerRelativeContactLabel } from "../../../stores/contacts/contactLabels";
 import type { ContactsStore } from "../../../stores/contacts/contactStore";
 import type { RowWriterResolver } from "../../../stores/documents/useDocumentRowWriters";
 import { CONTACTS_LABELS } from "../labels";
@@ -162,6 +167,11 @@ function ContactsSelectionState({
           currentSigningFingerprint,
           selectedEntry.id,
         ])}
+        contactName={getViewerRelativeContactLabel(
+          selectedEntry,
+          currentSigningFingerprint,
+          currentUserId,
+        )}
         currentAuthorId={currentUserId ?? null}
         disabled={!canEditSelectedEntry}
         isEditing={isEditing && selectedEntry.canWrite !== false}
@@ -249,6 +259,7 @@ function ContactsNewContactPanel(params: {
 }
 
 export function ContactsDetailPanel(params: {
+  addressNavigation?: DocumentRowNavigation | undefined;
   getContactDocumentStore: ContactsStore["getContactDocumentStore"];
   canCreate: boolean;
   canImport: boolean;
@@ -351,19 +362,21 @@ export function ContactsDetailPanel(params: {
 
   return (
     <ContactsDetailContextTarget onAreaContextMenu={onAreaContextMenu}>
-      <ContactsSelectionState
-        key={params.selectedContactId}
-        initialEditing={params.initialEditing}
-        addressActions={params.addressActions}
-        resolveAddressWriter={params.resolveAddressWriter}
-        getContactDocumentStore={getContactDocumentStore}
-        currentSigningFingerprint={params.currentSigningFingerprint}
-        currentUserId={params.currentUserId}
-        entries={entries}
-        ready={params.ready}
-        selectedContactId={params.selectedContactId}
-        updateContact={updateContact}
-      />
+      <DocumentRowPlace navigation={params.addressNavigation}>
+        <ContactsSelectionState
+          key={params.selectedContactId}
+          initialEditing={params.initialEditing}
+          addressActions={params.addressActions}
+          resolveAddressWriter={params.resolveAddressWriter}
+          getContactDocumentStore={getContactDocumentStore}
+          currentSigningFingerprint={params.currentSigningFingerprint}
+          currentUserId={params.currentUserId}
+          entries={entries}
+          ready={params.ready}
+          selectedContactId={params.selectedContactId}
+          updateContact={updateContact}
+        />
+      </DocumentRowPlace>
     </ContactsDetailContextTarget>
   );
 }

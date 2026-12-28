@@ -60,6 +60,12 @@ pub const SEALED_CONTAINER_KEK_KEYRING_ENTRY_BYTES: usize = 64;
 pub const SEALED_CONTAINER_KEK_KEYRING_AEAD_OVERHEAD_BYTES: usize = 16;
 /// The most wraps one container key epoch may hold.
 pub const CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT: u32 = 16;
+/// The most carried descendant rekeys one inline rotation request may carry.
+pub const MAX_ROTATION_CONTAINER_REKEYS: usize = 256;
+/// The most staged carried descendant rekeys one chunk upload may carry.
+pub const MAX_STAGED_CARRIED_REKEYS_CHUNK: usize = 64;
+/// The most carried descendant rekeys one staged rotation or organization may carry.
+pub const MAX_STAGED_CARRIED_REKEYS: usize = 1024;
 
 /// The most manifests a request may declare it holds.
 pub const KNOWN_MANIFEST_HINT_LIMIT: u32 = 48;

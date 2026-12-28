@@ -13,6 +13,7 @@ import {
   within,
 } from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
+import { HostBack } from "../../../test/helpers/documentRowHost";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { writersInAttribution } from "../../../test/helpers/rowWriters";
 import {
@@ -57,6 +58,7 @@ async function openContacts() {
             <MiniAppBusProvider>
               <WindowSidebarProvider>
                 <WithWindowToolbar>
+                  <HostBack />
                   <Probe />
                   <Contacts />
                 </WithWindowToolbar>
@@ -92,19 +94,23 @@ async function openContacts() {
   return booted;
 }
 
-/** What the attribution of an address says after the times: created, updated. */
-async function shownWriters(address: string) {
+async function openAddress(address: string) {
   fireEvent.click(
     within(await screen.findByRole("group", { name: address })).getByRole(
       "button",
       { name: "Details / attribution" },
     ),
   );
-  const dialog = await screen.findByRole("dialog", {
-    name: `${address} — attribution`,
+  return screen.findByRole("region", {
+    name: `Katherine: ${address} — attribution`,
   });
-  const shown = writersInAttribution(dialog);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+}
+
+/** What the attribution of an address says after the times: created, updated. */
+async function shownWriters(address: string) {
+  const detail = await openAddress(address);
+  const shown = writersInAttribution(detail);
+  fireEvent.click(screen.getByRole("button", { name: "Back to Contact" }));
   return shown;
 }
 
@@ -150,6 +156,13 @@ test.each([
       fireEvent.click(await list.findByText(/Katherine/u));
       expect(await shownWriters("user-alice")).toEqual([own, own]);
       expect(await shownWriters("user-bob")).toEqual(["", ""]);
+
+      // Editing the contact from the list shows the contact again.
+      const open = await openAddress("user-bob");
+      fireEvent.contextMenu(list.getByText(/Katherine/u));
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      await screen.findByRole("textbox", { name: "Nickname" });
+      expect(open.isConnected).toBe(false);
     } finally {
       unmount();
     }

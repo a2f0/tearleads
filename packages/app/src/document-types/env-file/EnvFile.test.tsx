@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { ENV_FILE_VARIABLE_NAME_PATTERN } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { DocumentRowHost } from "../../../test/helpers/documentRowHost";
 import { rowWritersByPeer } from "../../../test/helpers/rowWriters";
-import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { EnvFileFields } from "./EnvFile";
 import type { EnvFileQuickVariable } from "./EnvFileQuickAdd";
@@ -82,7 +82,7 @@ function renderEnvFileFields(params?: {
   variables?: EnvVariableRow[];
 }) {
   return render(
-    <WithWindowToolbar>
+    <DocumentRowHost>
       <EnvFileFields
         currentAuthorId={params?.currentAuthorId ?? null}
         editingVariableId={params?.editingVariableId}
@@ -101,7 +101,7 @@ function renderEnvFileFields(params?: {
         resolveRowWriter={params?.resolveRowWriter}
         variables={params?.variables ?? variables}
       />
-    </WithWindowToolbar>,
+    </DocumentRowHost>,
   );
 }
 
@@ -233,24 +233,20 @@ test("read mode drills into a variable detail, keeping secrets masked", () => {
     resolveRowWriter: rowWritersByPeer({ "7": "user-alice", "9": "user-bob" }),
   });
 
-  expect(view.queryByRole("dialog")).toBeNull();
   const kebab = view.getByRole("button", { name: "Env variable 1 details" });
-  expect(kebab.getAttribute("aria-expanded")).toBe("false");
   kebab.focus();
   fireEvent.click(kebab);
 
-  expect(kebab.getAttribute("aria-expanded")).toBe("true");
-  expect(view.getByRole("dialog", { name: "DATABASE_PASSWORD" })).toBeTruthy();
+  expect(view.getByRole("region", { name: "DATABASE_PASSWORD" })).toBeTruthy();
   // The secret stays masked in the drill-down and never leaks in cleartext.
   expect(view.queryByText("super-secret")).toBeNull();
   expect(view.getByText("set by you")).toBeTruthy();
   expect(view.getByText("set by user-bob")).toBeTruthy();
 
-  // Opening moves focus into the dialog; closing restores it to the kebab.
-  const close = view.getByRole("button", { name: "Close" });
-  expect(document.activeElement).toBe(close);
-  fireEvent.click(close);
-  expect(view.queryByRole("dialog")).toBeNull();
+  // Opening moves focus to the detail's title; Back restores it to the kebab.
+  expect(document.activeElement?.textContent).toBe("DATABASE_PASSWORD");
+  fireEvent.click(view.getByRole("button", { name: "Back to Document" }));
+  expect(view.queryByRole("region", { name: "DATABASE_PASSWORD" })).toBeNull();
   expect(document.activeElement).toBe(kebab);
 });
 

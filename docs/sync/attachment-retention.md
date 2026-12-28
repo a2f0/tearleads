@@ -29,10 +29,12 @@ When a signed attachment mutation deactivates an
   `blobs.dereferencedAt`, starting the garbage-collection grace period
 - after the grace period, GC locks a batch of up to 500 candidate blobs in id
   order (the order every blob-row lock follows) and then rechecks active
-  reachability; a rebind revives a blob, otherwise GC prunes the blob row, blob
-  content-key epochs, blob content-key target rows,
-  [write headers](../glossary/content.md#signed-write-header), and detached
-  binding rows for the whole batch in one transaction
+  reachability; a rebind revives a blob, otherwise GC records minimal
+  verifiable document provenance in `blob_deletion_document_provenance` for any
+  detached bindings still pointing to live documents in the blob's organization
+  and then prunes the blob row, blob content-key epochs, blob content-key target
+  rows, [write headers](../glossary/content.md#signed-write-header), and
+  detached binding rows for the whole batch in one transaction
 - a blob whose registry metadata does not match its live row is left in place
   without blocking the rest of its batch; when a batch transaction fails, GC
   retries each of its candidates in its own transaction
@@ -45,7 +47,10 @@ When a signed attachment mutation deactivates an
 - pruning retains `blob_audit_objects.liveStorageKey` as durable
   physical-deletion work; maintenance records `objectDeleteAttemptedAt` before
   each try, reserves batch capacity for both new work and retries, and then
-  clears the storage key and records `objectDeletedAt` after deletion succeeds
+  clears the storage key, records `objectDeletedAt`, and atomically deletes the
+  blob's transient `blob_deletion_document_provenance` rows after deletion
+  succeeds (document purge and organization purge also clear affected
+  provenance rows)
 - object deletion or acknowledgement failures keep the durable row retryable
   and make the maintenance command fail after independent
   [stage](../glossary/content.md#blob-stage) cleanup finishes
@@ -107,9 +112,10 @@ organization:
   only a server-authorized subset. Visibility requires **both** current
   verified direct organization membership (`Members` or `Admins`) **and**
   current verified `read` access to at least one live document in the same
-  organization holding a detached `attachment_bindings` row for the blob.
-  Organization attribution alone never authorizes a member, and knowledge of a
-  blob ID grants no visibility.
+  organization holding either a detached `attachment_bindings` row (for
+  `grace-period` and `eligible` blobs) or a `blob_deletion_document_provenance`
+  row (for `deletion-pending` blobs). Organization attribution alone never
+  authorizes a member, and knowledge of a blob ID grants no visibility.
 
 Rules for the member-scoped view:
 
@@ -118,20 +124,24 @@ Rules for the member-scoped view:
   unrelated documents and containers are never disclosed.
 - **New grants, revocation, and departure:** Visibility tracks current signed
   container access and organization membership on every page. A newly granted
-  read path exposes existing grace-period or eligible detached blobs on that
-  document; revoking container access omits them on subsequent pages; leaving
-  or being removed from the organization refuses subsequent pages with `403`.
-- **Bound roster profiles:** Blobs whose only detached binding is on another
-  member's bound roster profile document are withheld unless the caller holds
-  container `admin` access on the organization's `Roster Profiles` container,
-  matching document listing privacy rules.
-- **Lifecycle phase coverage (fail closed on missing provenance):** The member
-  view covers `grace-period` and `eligible` blobs whose detached
-  `attachment_bindings` rows still exist on live documents. Once live-state GC
-  prunes a blob (`deletion-pending`) or a `document.purge` deletes the document
-  and its bindings, no binding provenance remains; the member endpoint fails
-  closed and omits those rows rather than treating organization ownership as
-  member authorization.
+  read path exposes existing grace-period, eligible, or provenance-backed
+  `deletion-pending` blobs on that document; revoking container access or
+  purging the document omits them on subsequent pages; leaving or being removed
+  from the organization refuses subsequent pages with `403`.
+- **Bound roster profiles:** Blobs whose only detached binding or provenance
+  document is another member's bound roster profile document are withheld
+  unless the caller holds container `admin` access on the organization's
+  `Roster Profiles` container, matching document listing privacy rules.
+- **Lifecycle phase coverage and fail-closed provenance:** The member view
+  covers `grace-period`, `eligible`, and `deletion-pending` blobs backed by
+  verifiable live-document provenance. Live-state GC copies distinct
+  `(blob_id, organization_id, document_id)` rows into
+  `blob_deletion_document_provenance` atomically before deleting detached
+  bindings, and clears them atomically when physical object deletion completes
+  (and on document or organization purge). Legacy pruned rows written before
+  provenance retention and blobs orphaned by `document.purge` have no live
+  provenance rows and fail closed for non-admin members rather than treating
+  organization ownership as member authorization.
 - **Sealed cursors:** Member continuation cursors are AES-256-GCM sealed with a
   server secret and bound to `(userId, organizationId)` as AAD, so plaintext
   blob IDs and internal scan positions are never exposed and forged,
@@ -140,10 +150,9 @@ Rules for the member-scoped view:
 
 The queue reports encrypted byte sizes and lifecycle metadata, not file
 contents, decryption keys, or object-store locations. It distinguishes the grace
-period, eligibility for collection, and (for admins and root operators)
-physical object deletion still pending after live-state pruning. Reclaim and
-object-deletion attempt timestamps help identify work that maintenance has
-retried.
+period, eligibility for collection, and physical object deletion still pending
+after live-state pruning. Reclaim and object-deletion attempt timestamps help
+identify work that maintenance has retried.
 
 The normal grace period is 24 hours from the last active reference being
 removed. **Eligible after** is not a deletion deadline: hourly maintenance,
@@ -178,11 +187,10 @@ and
 [`PendingBlobDeletionsPage`](../../packages/client-sdk/src/workflows/root/pendingBlobDeletions.ts).
 Pages contain `blobs` and `nextAfterId`; pass that opaque continuation as
 `cursor`, or stop when it is null. Snapshots are not cached. Status is
-`grace-period`, `eligible`, or `deletion-pending` (admin/root only until
-post-pruning provenance is retained); eligibility is not a guaranteed deletion
-time. This read-only surface exposes no content, storage keys, download URLs,
-restore, or immediate deletion operation. Blob IDs accept UUID versions 1–5,
-matching the existing blob route contract.
+`grace-period`, `eligible`, or `deletion-pending`; eligibility is not a
+guaranteed deletion time. This read-only surface exposes no content, storage
+keys, download URLs, restore, or immediate deletion operation. Blob IDs accept
+UUID versions 1–5, matching the existing blob route contract.
 
 ## Rationale
 

@@ -40,6 +40,7 @@ pub fn is_overtaken(err: &SyncError) -> bool {
     ]
     .iter()
     .any(|code| err.is_conflict_with_code(code))
+        || super::mutations::is_stage_overtaken_conflict(err)
 }
 
 /// The access that a user or a group has to the verified folder of `projection` by name. They

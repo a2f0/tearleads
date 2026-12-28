@@ -11,6 +11,7 @@ use super::SyncError;
 use super::mutations::ContainerRotationAck;
 use super::mutations::wire_types::classify_container_mutation_http_error;
 use super::mutations::workflows_move_recite::projection_path_intersects;
+use super::projections_citations::MAX_WRITER_PROJECTION_BATCH_ITEMS;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
@@ -18,7 +19,10 @@ use super::step_repair::{
     AfterRecite, CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase,
     TargetRepairState,
 };
-use super::step_repair_carried::{decode_descendant_batch_response, people_of_descendants};
+use super::step_repair_carried::{
+    build_descendant_batch_request, collect_carried_signer_reads, decode_descendant_batch_page,
+    people_of_descendants,
+};
 use super::step_repair_people::{Level, PeopleForAKey};
 use super::step_repair_targets::{RepairStepError, classify_rekey_error};
 
@@ -37,10 +41,22 @@ impl RepairDocumentAncestorsStep {
                     .handle_rekey_post(deps, ctx, raw)?
                     .map(SyncStepProgress::NeedHttp))
             }
-            RepairPhase::AwaitCarriedDescendantProjections { ctx, unique_ids } => {
+            RepairPhase::AwaitCarriedDescendantProjections {
+                ctx,
+                unique_ids,
+                fetched_count,
+                served_by_id,
+            } => {
                 let raw = require_incoming_response(incoming, "carried_descendant_projs")?;
                 Ok(self
-                    .handle_carried_descendants_batch(deps, ctx, unique_ids, raw)?
+                    .handle_carried_descendants_batch(
+                        deps,
+                        ctx,
+                        unique_ids,
+                        fetched_count,
+                        served_by_id,
+                        raw,
+                    )?
                     .map(SyncStepProgress::NeedHttp))
             }
             RepairPhase::RefreshCarriedRecipients {
@@ -61,10 +77,18 @@ impl RepairDocumentAncestorsStep {
             RepairPhase::RefreshCitedPolicies { ctx, refresh } => Ok(self
                 .step_refresh_cited_policies(deps, ctx, refresh, incoming)?
                 .map(SyncStepProgress::NeedHttp)),
-            RepairPhase::AwaitCarriedRekeyPost { ctx, carried_plans } => {
+            RepairPhase::CarriedStage(staged) => Ok(self
+                .step_carried_stage(deps, staged, incoming)?
+                .map(SyncStepProgress::NeedHttp)),
+            RepairPhase::AwaitCarriedRekeyPost {
+                ctx,
+                carried_plans,
+                stage,
+            } => {
                 let raw = require_incoming_response(incoming, "carried_rekey_post")?;
-                self.handle_carried_rekey_post(deps, ctx, &carried_plans, raw)?;
-                Ok(None)
+                Ok(self
+                    .handle_carried_rekey_post(deps, ctx, &carried_plans, stage, raw)?
+                    .map(SyncStepProgress::NeedHttp))
             }
             RepairPhase::RefreshTarget { target, sub } => Ok(self
                 .step_refresh_target(deps, target, sub, incoming, warmed_users)?
@@ -184,13 +208,29 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
+        fetched_count: usize,
+        mut served_by_id: BTreeMap<String, Value>,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
-        let (served_by_id, reads) = decode_descendant_batch_response(
+        let page_end = (fetched_count + MAX_WRITER_PROJECTION_BATCH_ITEMS).min(unique_ids.len());
+        let current_page = unique_ids.get(fetched_count..page_end).unwrap_or_default();
+        decode_descendant_batch_page(current_page, raw, &mut served_by_id)?;
+        if page_end < unique_ids.len() {
+            let next_end = (page_end + MAX_WRITER_PROJECTION_BATCH_ITEMS).min(unique_ids.len());
+            let next_page = unique_ids.get(page_end..next_end).unwrap_or_default();
+            let req = build_descendant_batch_request(deps, next_page)?;
+            self.phase = RepairPhase::AwaitCarriedDescendantProjections {
+                ctx,
+                unique_ids,
+                fetched_count: page_end,
+                served_by_id,
+            };
+            return Ok(Some(req));
+        }
+        let reads = collect_carried_signer_reads(
             deps,
             &ctx.primary_plan.head.organization_id,
-            &unique_ids,
-            raw,
+            &served_by_id,
         )?;
         self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, reads, None)
     }
