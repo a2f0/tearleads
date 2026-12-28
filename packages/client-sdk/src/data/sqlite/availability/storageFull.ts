@@ -9,6 +9,7 @@ function isStorageFullMessageText(message: string): boolean {
     lower.includes("[storage_full]") ||
     lower.startsWith("storage full:") ||
     lower.includes(": storage full:") ||
+    lower.includes("(storage full:") ||
     lower.includes("sqlite_full")
   );
 }

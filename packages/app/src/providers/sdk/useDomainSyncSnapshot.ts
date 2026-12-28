@@ -49,36 +49,48 @@ const EMPTY_ENGINE_SYNC_SNAPSHOT: DomainSyncSnapshot =
 interface EngineSyncSnapshotStore {
   getRetrying: () => boolean;
   getSnapshot: () => DomainSyncSnapshot;
-  getStorageFullLaneKey: () => string | null;
+  getStorageFullLaneKeys: () => ReadonlyArray<string>;
   subscribe: (listener: () => void) => () => void;
 }
 
+const NO_STORAGE_FULL_LANES: ReadonlyArray<string> = [];
+
+function stringArraysEqual(
+  left: ReadonlyArray<string>,
+  right: ReadonlyArray<string>,
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
 /**
- * Builds a deterministic primitive key for any active sync lane error (or
- * primary attention string) indicating local storage exhaustion, or `null`
- * when no sync lane is blocked on disk/quota capacity.
+ * Returns the sorted lane keys currently failing with a local storage-full
+ * error (from `status.lastLaneErrors` or `status.primaryAttention`).
  */
-export function selectStorageFullLaneKey(
+export function selectStorageFullLaneKeys(
   status: EngineWasmSyncStatus | null,
-): string | null {
-  if (status === null) return null;
-  const entries: string[] = [];
+): ReadonlyArray<string> {
+  if (status === null) return NO_STORAGE_FULL_LANES;
+  const keys: string[] = [];
   for (const [laneKey, errorText] of Object.entries(
     status.lastLaneErrors ?? {},
   )) {
     if (isStorageFullError(errorText)) {
-      entries.push(`${laneKey}=${errorText}`);
+      keys.push(laneKey);
     }
   }
   if (
     status.primaryAttention !== null &&
     isStorageFullError(status.primaryAttention)
   ) {
-    entries.push(`primaryAttention=${status.primaryAttention}`);
+    keys.push("primaryAttention");
   }
-  if (entries.length === 0) return null;
-  entries.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
-  return entries.join("\0");
+  if (keys.length === 0) return NO_STORAGE_FULL_LANES;
+  keys.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  return keys;
 }
 
 const syncSnapshotStoresByClient = new WeakMap<
@@ -94,7 +106,7 @@ function getOrCreateEngineSyncSnapshotStore(
 
   let snapshot = projectEngineSyncSnapshot(null, null);
   let retrying = false;
-  let storageFullLaneKey: string | null = null;
+  let storageFullLaneKeys: ReadonlyArray<string> = NO_STORAGE_FULL_LANES;
   let hydrated = false;
   let unsubscribeEngine: (() => void) | null = null;
   const listeners = new Set<() => void>();
@@ -103,7 +115,10 @@ function getOrCreateEngineSyncSnapshotStore(
     hydrated = true;
     retrying = status !== null && isEngineSyncRetrying(status);
     snapshot = projectEngineSyncSnapshot(status, snapshot);
-    storageFullLaneKey = selectStorageFullLaneKey(status);
+    const nextStorageFullLaneKeys = selectStorageFullLaneKeys(status);
+    if (!stringArraysEqual(storageFullLaneKeys, nextStorageFullLaneKeys)) {
+      storageFullLaneKeys = nextStorageFullLaneKeys;
+    }
     for (const listener of [...listeners]) {
       listener();
     }
@@ -131,7 +146,7 @@ function getOrCreateEngineSyncSnapshotStore(
   const store: EngineSyncSnapshotStore = {
     getRetrying: () => retrying,
     getSnapshot: () => snapshot,
-    getStorageFullLaneKey: () => storageFullLaneKey,
+    getStorageFullLaneKeys: () => storageFullLaneKeys,
     subscribe(listener) {
       listeners.add(listener);
       ensureSubscribed();
@@ -152,7 +167,7 @@ const NOOP_SUBSCRIBE = () => () => undefined;
 
 const GET_EMPTY_ENGINE_SYNC_SNAPSHOT = () => EMPTY_ENGINE_SYNC_SNAPSHOT;
 const GET_NOT_RETRYING = () => false;
-const GET_NO_STORAGE_FULL_LANE = () => null;
+const GET_NO_STORAGE_FULL_LANES = () => NO_STORAGE_FULL_LANES;
 
 function useEngineSyncStoreValue<T>(
   select: (store: EngineSyncSnapshotStore) => () => T,
@@ -191,15 +206,14 @@ export function useEngineSyncRetrying(): boolean {
 }
 
 /**
- * Deterministic key describing any active background sync lane currently
- * failing with a `storage_full` error, or `null` when no lane is blocked on
- * storage capacity. Compares by primitive identity so consumers only re-render
- * when storage-full lane status changes.
+ * Sorted lane keys currently failing with a `storage_full` error. Keeps a
+ * stable array reference while the set of failing lanes is unchanged so
+ * consumers only re-render when a lane enters or leaves the storage-full set.
  */
-export function useEngineStorageFullLaneKey(): string | null {
+export function useEngineStorageFullLaneKeys(): ReadonlyArray<string> {
   return useEngineSyncStoreValue(
-    (store) => store.getStorageFullLaneKey,
-    GET_NO_STORAGE_FULL_LANE,
+    (store) => store.getStorageFullLaneKeys,
+    GET_NO_STORAGE_FULL_LANES,
   );
 }
 

@@ -6,60 +6,65 @@ import {
 import { useAppNavigationActions } from "../../navigation/AppNavigationProvider";
 import { useStorageFullAlert } from "../../providers/logging/LogProvider";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
-import { useEngineStorageFullLaneKey } from "../../providers/sdk/useDomainSyncSnapshot";
+import { useEngineStorageFullLaneKeys } from "../../providers/sdk/useDomainSyncSnapshot";
 import {
   STORAGE_FULL_RECOVERY_DESCRIPTION,
   STORAGE_FULL_RECOVERY_TITLE,
 } from "../../utils/storageFullRecovery";
 import "./SecurityIncidentPaneBanner.css";
 
+const NOTHING_DISMISSED: ReadonlySet<string> = new Set();
+
 /**
  * Pure presentation + dismissal state for the pane-docked storage-full
- * recovery banner. Dismissing clears the current log alert and the current
- * background sync lane error signature for `userId`; any subsequent failure or
- * account switch surfaces it again.
+ * recovery banner. Dismissing clears the current log alert and every currently
+ * failing background sync lane for `userId`; recovered lanes are pruned from
+ * the dismissed set so a partial recovery never re-raises the banner, while
+ * any newly failing lane, re-occurrence after recovery, foreground write
+ * failure, or account switch surfaces it again.
  */
 export function StorageFullPaneBannerView({
   hidden = false,
   logVisible,
   onDismissLog,
   onOpenStorage,
-  syncStorageFullKey,
+  syncStorageFullLaneKeys,
   userId,
 }: {
   readonly hidden?: boolean;
   readonly logVisible: boolean;
   readonly onDismissLog: () => void;
   readonly onOpenStorage: () => void;
-  readonly syncStorageFullKey: string | null;
+  readonly syncStorageFullLaneKeys: ReadonlyArray<string>;
   readonly userId: string | null;
 }) {
-  const [dismissedSync, setDismissedSync] = useState<{
-    readonly key: string | null;
-    readonly userId: string | null;
-  }>({ key: null, userId });
+  const [last, setLast] = useState({
+    keys: NOTHING_DISMISSED,
+    userId,
+  });
 
-  if (dismissedSync.userId !== userId) {
-    setDismissedSync({ key: null, userId });
+  if (last.userId !== userId) {
+    setLast({ keys: NOTHING_DISMISSED, userId });
   }
-  const activeDismissedKey =
-    dismissedSync.userId === userId ? dismissedSync.key : null;
-  if (
-    dismissedSync.userId === userId &&
-    syncStorageFullKey === null &&
-    activeDismissedKey !== null
-  ) {
-    setDismissedSync({ key: null, userId });
+  const dismissed = last.userId === userId ? last.keys : NOTHING_DISMISSED;
+  const activeKeys = new Set(syncStorageFullLaneKeys);
+  const pruned = new Set([...dismissed].filter((key) => activeKeys.has(key)));
+  if (last.userId === userId && pruned.size !== dismissed.size) {
+    setLast({ keys: pruned, userId });
   }
 
-  const syncVisible =
-    syncStorageFullKey !== null && activeDismissedKey !== syncStorageFullKey;
-  if (!logVisible && !syncVisible) return null;
+  const undismissedSyncKeys = syncStorageFullLaneKeys.filter(
+    (key) => !pruned.has(key),
+  );
+  if (!logVisible && undismissedSyncKeys.length === 0) return null;
 
   const handleDismiss = () => {
     onDismissLog();
-    if (syncStorageFullKey !== null) {
-      setDismissedSync({ key: syncStorageFullKey, userId });
+    if (undismissedSyncKeys.length > 0) {
+      setLast({
+        keys: new Set([...pruned, ...undismissedSyncKeys]),
+        userId,
+      });
     }
   };
 
@@ -95,7 +100,7 @@ export function StorageFullPaneBanner({
   readonly hidden?: boolean;
 }) {
   const logAlert = useStorageFullAlert();
-  const syncStorageFullKey = useEngineStorageFullLaneKey();
+  const syncStorageFullLaneKeys = useEngineStorageFullLaneKeys();
   const { openMiniApp } = useAppNavigationActions();
   const { auth } = useTearleadsRuntime();
   const userId = auth.isAuthenticated ? (auth.userId ?? null) : null;
@@ -111,7 +116,7 @@ export function StorageFullPaneBanner({
           pathSegments: ["environment"],
         })
       }
-      syncStorageFullKey={syncStorageFullKey}
+      syncStorageFullLaneKeys={syncStorageFullLaneKeys}
       userId={userId}
     />
   );

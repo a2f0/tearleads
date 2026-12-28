@@ -30,23 +30,13 @@ interface LogActions extends LogContextValue {
   clear: () => void;
 }
 
-interface StorageFullAlertState {
-  readonly eventId: number;
+export interface StorageFullAlertValue {
+  readonly dismiss: () => void;
   readonly visible: boolean;
 }
 
-export interface StorageFullAlertValue extends StorageFullAlertState {
-  readonly dismiss: () => void;
-}
-
-const INITIAL_STORAGE_FULL_ALERT_STATE: StorageFullAlertState = {
-  eventId: 0,
-  visible: false,
-};
-
 const INACTIVE_STORAGE_FULL_ALERT: StorageFullAlertValue = {
   dismiss: () => undefined,
-  eventId: 0,
   visible: false,
 };
 
@@ -91,8 +81,7 @@ export function LogProvider({
   diagnostics?: AppDiagnostics | undefined;
 }>) {
   const [entries, setEntries] = useState<LogEntry[]>([]);
-  const [storageFullState, setStorageFullState] =
-    useState<StorageFullAlertState>(INITIAL_STORAGE_FULL_ALERT_STATE);
+  const [storageFullVisible, setStorageFullVisible] = useState(false);
 
   const appendEntry = useCallback((level: LogLevel, message: string) => {
     const entry: LogEntry = {
@@ -122,10 +111,7 @@ export function LogProvider({
       const detail = cause === undefined ? "" : `: ${formatLogCause(cause)}`;
       appendEntry("error", `${formattedMessage}${detail}`);
       if (isStorageFullError(cause) || isStorageFullError(message)) {
-        setStorageFullState((prev) => ({
-          eventId: prev.eventId + 1,
-          visible: true,
-        }));
+        setStorageFullVisible(true);
       }
       captureErrorDiagnostic(diagnostics, message, cause);
     },
@@ -133,18 +119,15 @@ export function LogProvider({
   );
 
   const dismissStorageFull = useCallback(() => {
-    setStorageFullState((prev) =>
-      prev.visible ? { eventId: prev.eventId, visible: false } : prev,
-    );
+    setStorageFullVisible(false);
   }, []);
 
   const storageFullAlert = useMemo<StorageFullAlertValue>(
     () => ({
       dismiss: dismissStorageFull,
-      eventId: storageFullState.eventId,
-      visible: storageFullState.visible,
+      visible: storageFullVisible,
     }),
-    [dismissStorageFull, storageFullState.eventId, storageFullState.visible],
+    [dismissStorageFull, storageFullVisible],
   );
 
   // Empties the local log only; remote diagnostics keep what they already got.

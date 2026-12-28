@@ -6,7 +6,7 @@ import {
   useLog,
   useStorageFullAlert,
 } from "../../providers/logging/LogProvider";
-import { selectStorageFullLaneKey } from "../../providers/sdk/useDomainSyncSnapshot";
+import { selectStorageFullLaneKeys } from "../../providers/sdk/useDomainSyncSnapshot";
 import {
   STORAGE_FULL_RECOVERY_DESCRIPTION,
   STORAGE_FULL_RECOVERY_TITLE,
@@ -48,11 +48,11 @@ function makeSyncStatus(
 
 function StorageFullHarness({
   onOpenStorage,
-  syncStorageFullKey = null,
+  syncStorageFullLaneKeys = [],
   userId = "user-1",
 }: {
   readonly onOpenStorage: () => void;
-  readonly syncStorageFullKey?: string | null;
+  readonly syncStorageFullLaneKeys?: ReadonlyArray<string>;
   readonly userId?: string | null;
 }) {
   const { logError } = useLog();
@@ -95,18 +95,18 @@ function StorageFullHarness({
         logVisible={alert.visible}
         onDismissLog={alert.dismiss}
         onOpenStorage={onOpenStorage}
-        syncStorageFullKey={syncStorageFullKey}
+        syncStorageFullLaneKeys={syncStorageFullLaneKeys}
         userId={userId}
       />
     </div>
   );
 }
 
-describe("selectStorageFullLaneKey", () => {
-  test("extracts deterministic key from background sync lastLaneErrors and ignores unrelated errors", () => {
-    expect(selectStorageFullLaneKey(null)).toBeNull();
+describe("selectStorageFullLaneKeys", () => {
+  test("extracts sorted lane keys from background sync lastLaneErrors and ignores unrelated errors", () => {
+    expect(selectStorageFullLaneKeys(null)).toEqual([]);
     expect(
-      selectStorageFullLaneKey(
+      selectStorageFullLaneKeys(
         makeSyncStatus({
           lastLaneErrors: {
             "doc:d1": "network timeout",
@@ -115,39 +115,30 @@ describe("selectStorageFullLaneKey", () => {
           primaryAttention: "folder_key_not_renewed",
         }),
       ),
-    ).toBeNull();
+    ).toEqual([]);
 
-    const single = selectStorageFullLaneKey(
-      makeSyncStatus({
-        lastLaneErrors: {
-          "doc:d1": "storage full: SQLITE_FULL: database or disk is full",
-          "doc:d2": "network timeout",
-        },
-      }),
-    );
-    expect(single).toBe(
-      "doc:d1=storage full: SQLITE_FULL: database or disk is full",
-    );
+    expect(
+      selectStorageFullLaneKeys(
+        makeSyncStatus({
+          lastLaneErrors: {
+            "doc:d1": "storage full: SQLITE_FULL: database or disk is full",
+            "doc:d2": "network timeout",
+          },
+        }),
+      ),
+    ).toEqual(["doc:d1"]);
 
-    const orderedA = selectStorageFullLaneKey(
-      makeSyncStatus({
-        lastLaneErrors: {
-          "blob:b1": "QuotaExceededError: quota exceeded",
-          "doc:d1": "storage full: SQLITE_FULL",
-        },
-      }),
-    );
-    const orderedB = selectStorageFullLaneKey(
-      makeSyncStatus({
-        lastLaneErrors: {
-          "doc:d1": "storage full: SQLITE_FULL",
-          "blob:b1": "QuotaExceededError: quota exceeded",
-        },
-      }),
-    );
-    expect(orderedA).toBe(orderedB);
-    expect(orderedA).toContain("blob:b1=");
-    expect(orderedA).toContain("doc:d1=");
+    expect(
+      selectStorageFullLaneKeys(
+        makeSyncStatus({
+          lastLaneErrors: {
+            "doc:d1": "storage full: SQLITE_FULL",
+            "blob:b1":
+              "savepoint rollback failed (storage full: SQLITE_IOERR) after error: write aborted",
+          },
+        }),
+      ),
+    ).toEqual(["blob:b1", "doc:d1"]);
   });
 });
 
@@ -194,11 +185,14 @@ describe("StorageFullPaneBanner", () => {
     expect(view.queryByRole("alert")).toBeNull();
   });
 
-  test("surfaces background sync lane storage-full errors, dismisses until cleared or new lane fails, and resets on account switch", () => {
+  test("stays dismissed across partial recovery, re-raises on re-failure after recovery or new lane, and resets on account switch", () => {
     const onOpenStorage = mock(() => undefined);
-    const key1 = selectStorageFullLaneKey(
+    const bothLanes = selectStorageFullLaneKeys(
       makeSyncStatus({
-        lastLaneErrors: { "doc:d1": "storage full: SQLITE_FULL" },
+        lastLaneErrors: {
+          "blob:b1": "QuotaExceededError: origin quota exceeded",
+          "doc:d1": "storage full: SQLITE_FULL",
+        },
       }),
     );
     const view = render(
@@ -206,7 +200,7 @@ describe("StorageFullPaneBanner", () => {
         logVisible={false}
         onDismissLog={() => undefined}
         onOpenStorage={onOpenStorage}
-        syncStorageFullKey={key1}
+        syncStorageFullLaneKeys={bothLanes}
         userId="user-1"
       />,
     );
@@ -220,34 +214,33 @@ describe("StorageFullPaneBanner", () => {
     });
     expect(view.queryByRole("alert")).toBeNull();
 
-    // Same failing lane stays dismissed on re-render.
+    // Partial recovery (blob:b1 recovered, doc:d1 still failing with a changed
+    // error string) must NOT re-raise the dismissed banner.
+    const docOnly = selectStorageFullLaneKeys(
+      makeSyncStatus({
+        lastLaneErrors: {
+          "doc:d1": "storage full: ENOSPC",
+        },
+      }),
+    );
     view.rerender(
       <StorageFullPaneBannerView
         logVisible={false}
         onDismissLog={() => undefined}
         onOpenStorage={onOpenStorage}
-        syncStorageFullKey={key1}
+        syncStorageFullLaneKeys={docOnly}
         userId="user-1"
       />,
     );
     expect(view.queryByRole("alert")).toBeNull();
 
-    // Clearing the lane failure and hitting storage-full again re-surfaces it.
+    // Once blob:b1 fails again after having recovered, the banner returns.
     view.rerender(
       <StorageFullPaneBannerView
         logVisible={false}
         onDismissLog={() => undefined}
         onOpenStorage={onOpenStorage}
-        syncStorageFullKey={null}
-        userId="user-1"
-      />,
-    );
-    view.rerender(
-      <StorageFullPaneBannerView
-        logVisible={false}
-        onDismissLog={() => undefined}
-        onOpenStorage={onOpenStorage}
-        syncStorageFullKey={key1}
+        syncStorageFullLaneKeys={bothLanes}
         userId="user-1"
       />,
     );
@@ -266,7 +259,7 @@ describe("StorageFullPaneBanner", () => {
         logVisible={false}
         onDismissLog={() => undefined}
         onOpenStorage={onOpenStorage}
-        syncStorageFullKey={key1}
+        syncStorageFullLaneKeys={bothLanes}
         userId="user-2"
       />,
     );
@@ -282,7 +275,7 @@ describe("StorageFullPaneBanner", () => {
         logVisible
         onDismissLog={() => undefined}
         onOpenStorage={() => undefined}
-        syncStorageFullKey={null}
+        syncStorageFullLaneKeys={[]}
         userId="user-1"
       />,
     );

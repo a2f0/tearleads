@@ -47,6 +47,11 @@ describe("isStorageFullError", () => {
     ).toBe(true);
     expect(isStorageFullError("ENOSPC: no space left on device")).toBe(true);
     expect(isStorageFullError("database or disk is full")).toBe(true);
+    expect(
+      isStorageFullError(
+        "savepoint rollback failed (storage full: SQLITE_IOERR) after error: write aborted",
+      ),
+    ).toBe(true);
     expect(isStorageFullError({ code: 1014, name: "DOMException" })).toBe(true);
   });
 
