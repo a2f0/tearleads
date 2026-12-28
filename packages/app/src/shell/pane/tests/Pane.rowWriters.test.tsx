@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { rotateRuntimePeerSeed } from "@tearleads/client-sdk";
 import {
   act,
   fireEvent,
@@ -32,6 +33,7 @@ import {
 } from "../../../../test/helpers/paneTestUtils";
 import { writersInAttribution } from "../../../../test/helpers/rowWriters";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
+import { peerSeedScopeForNamespace } from "../../../providers/engine/appRuntimeEngineEffects";
 
 const NOT_VERIFIED = ", writer not verified";
 const WAIT_OPTIONS = { timeout: DUAL_PANE_TEST_TIMEOUT_MS };
@@ -85,6 +87,12 @@ async function renderRestartedPane(): Promise<HTMLElement> {
   await waitForPersonalBootstrap();
   await waitForLifecycleSettled();
   await unmountLifecyclePane(first);
+  // A real new tab starts with a fresh peer seed. Rotate explicitly so GC
+  // timing on `first`'s WeakRef peerSeedOwner cannot make the restarted pane
+  // reuse the peer the server already knows.
+  rotateRuntimePeerSeed(
+    peerSeedScopeForNamespace(`${localIdentityNamespace}.left`),
+  );
   const { pane } = renderLifecyclePane(hostConfig);
   await waitForSinglePaneProvisioning(pane);
   await waitForPaneRuntimeToSettle();
