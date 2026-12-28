@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import {
   appFeatureFlagStorageKey,
   saveAppFeatureFlag,
 } from "../../../providers/feature-flags/appFeatureFlags";
+import { ORG_MANAGER_LABELS } from "../labels";
 import { GrantSections } from "./GrantSections";
 import type { NamedGrant } from "./namedGrants";
 
@@ -126,4 +127,19 @@ test("hides Admins metadata system grant using referenceGrants when Members gran
 
   expect(view.queryByText("Org Metadata")).toBeNull();
   expect(view.getAllByText("Org Root").length).toBeGreaterThan(0);
+});
+
+test("omits Open folder cleanly when rendered outside MiniAppBusProvider", () => {
+  const view = renderSections();
+
+  fireEvent.click(
+    view.getByRole("button", {
+      name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} Admins / Org Root`,
+    }),
+  );
+
+  expect(
+    view.queryByRole("button", { name: ORG_MANAGER_LABELS.openFolderAction }),
+  ).toBeNull();
+  expect(view.getByRole("button", { name: "Open" })).toBeTruthy();
 });

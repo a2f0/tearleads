@@ -8,6 +8,7 @@ import {
 import type { MouseEvent, ReactNode } from "react";
 import {
   EyeIcon,
+  FolderOpenIcon,
   PencilSimpleIcon,
   TrashIcon,
 } from "../../../components/icons/themedIcons";
@@ -28,6 +29,16 @@ interface GrantRowMenuActions<Grant> {
     | undefined;
   /** `position` is where the menu opened, for callers that place a window. */
   onOpen: (grant: Grant, position: MenuPosition) => void;
+  /**
+   * Omit on surfaces that are already looking at the folder (such as Explorer's
+   * Get Info sharing list).
+   */
+  openFolder?:
+    | {
+        label: string;
+        onOpen: (grant: Grant, position: MenuPosition) => void;
+      }
+    | undefined;
   /**
    * Omit on surfaces that cannot revoke; the menu then offers Open alone.
    * `canRevoke` false keeps the item visible but disabled. `label` comes from
@@ -53,7 +64,7 @@ function GrantRowMenu<Grant>({
   menu: ContextMenuState<Grant>;
 }) {
   const { id: grant, position } = menu;
-  const { changePermission, revoke } = actions;
+  const { changePermission, openFolder, revoke } = actions;
 
   return (
     <Menu direction="down" onClose={closeMenu} position={position}>
@@ -65,6 +76,16 @@ function GrantRowMenu<Grant>({
           actions.onOpen(grant, position);
         }}
       />
+      {openFolder ? (
+        <MenuItem
+          icon={FolderOpenIcon}
+          label={openFolder.label}
+          onClick={() => {
+            closeMenu();
+            openFolder.onOpen(grant, position);
+          }}
+        />
+      ) : null}
       {changePermission?.canChange(grant) ? (
         <MenuItem
           icon={PencilSimpleIcon}
@@ -91,11 +112,11 @@ function GrantRowMenu<Grant>({
 }
 
 /**
- * The grant row overflow menu (Open, plus Revoke where the surface can revoke)
- * shared by Org Manager's grant tables and Explorer's Get Info sharing list, so
- * a row kebab and a right-click / long-press open the same actions. Returns the
- * handler to wire into each row plus the menu node to render once beside the
- * list.
+ * The grant row overflow menu (Open, plus Open folder, Change Permission, and
+ * Revoke where the surface supports them) shared by Org Manager's grant tables
+ * and Explorer's Get Info sharing list, so a row kebab and a right-click /
+ * long-press open the same actions. Returns the handler to wire into each row
+ * plus the menu node to render once beside the list.
  */
 export function useGrantRowMenu<Grant>(actions: GrantRowMenuActions<Grant>): {
   grantRowMenu: ReactNode;
