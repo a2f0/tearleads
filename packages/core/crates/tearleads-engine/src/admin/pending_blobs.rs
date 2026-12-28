@@ -75,6 +75,25 @@ pub struct PendingBlobDeletionsQuery {
     pub limit: Option<u32>,
 }
 
+fn fetch_organization_pending_blob_deletions<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    client: &mut AdminHttpClient<'_, H, K>,
+    organization_id: &str,
+    suffix: &str,
+    query: &PendingBlobDeletionsQuery,
+) -> Result<PendingBlobDeletionsPage, SyncError> {
+    validate_path_segment(organization_id, "organizationId")?;
+    validate_pending_blob_deletions_query(query)?;
+    let mut path = format!("/organizations/{organization_id}/blobs/pending-deletion{suffix}");
+    if let Some(cursor) = query.cursor.as_deref() {
+        push_query_param(&mut path, "cursor", cursor);
+    }
+    if let Some(limit) = query.limit {
+        push_query_param(&mut path, "limit", &limit.to_string());
+    }
+    let resp = client.get_json(&path, true)?;
+    parse_pending_blob_deletions_page(&resp)
+}
+
 /// Lists pending blob deletions for an organization via
 /// `GET /organizations/{organization_id}/blobs/pending-deletion`.
 ///
@@ -86,17 +105,24 @@ pub fn list_organization_pending_blob_deletions<H: HttpPort + ?Sized, K: ClockPo
     organization_id: &str,
     query: &PendingBlobDeletionsQuery,
 ) -> Result<PendingBlobDeletionsPage, SyncError> {
-    validate_path_segment(organization_id, "organizationId")?;
-    validate_pending_blob_deletions_query(query)?;
-    let mut path = format!("/organizations/{organization_id}/blobs/pending-deletion");
-    if let Some(cursor) = query.cursor.as_deref() {
-        push_query_param(&mut path, "cursor", cursor);
-    }
-    if let Some(limit) = query.limit {
-        push_query_param(&mut path, "limit", &limit.to_string());
-    }
-    let resp = client.get_json(&path, true)?;
-    parse_pending_blob_deletions_page(&resp)
+    fetch_organization_pending_blob_deletions(client, organization_id, "", query)
+}
+
+/// Lists permission-scoped pending blob deletions accessible to the caller via
+/// `GET /organizations/{organization_id}/blobs/pending-deletion/accessible`.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid org ID, invalid query params, HTTP error,
+/// or malformed response.
+pub fn list_accessible_organization_pending_blob_deletions<
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    client: &mut AdminHttpClient<'_, H, K>,
+    organization_id: &str,
+    query: &PendingBlobDeletionsQuery,
+) -> Result<PendingBlobDeletionsPage, SyncError> {
+    fetch_organization_pending_blob_deletions(client, organization_id, "/accessible", query)
 }
 
 pub(crate) fn validate_pending_blob_deletions_query(
@@ -151,4 +177,54 @@ pub(crate) fn parse_pending_blob_deletions_page(
         blobs,
         next_after_id,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use crate::admin_org_read_model_tests::{ORG_ID, admin_client};
+    use crate::sync_transport_tests::{ScriptedHttp, json_resp};
+    use crate::test_support::FixedClock;
+
+    #[test]
+    fn accessible_pending_blob_deletions_hits_scoped_route() {
+        let clock = FixedClock(1_765_000_000_000);
+        let mut http = ScriptedHttp::new(vec![json_resp(
+            200,
+            &serde_json::json!({
+                "blobs": [{
+                    "blobId": "blob-2",
+                    "organizationId": ORG_ID,
+                    "byteLength": 128,
+                    "status": "grace-period",
+                    "dereferencedAt": "2026-11-12T10:00:00.000Z",
+                    "eligibleAfter": "2026-11-13T10:00:00.000Z",
+                    "reclaimAttemptedAt": null,
+                    "prunedAt": null,
+                    "objectDeleteAttemptedAt": null
+                }],
+                "nextAfterId": "m1/next"
+            }),
+        )]);
+        let mut client = admin_client(&mut http, &clock);
+        let page = list_accessible_organization_pending_blob_deletions(
+            &mut client,
+            ORG_ID,
+            &PendingBlobDeletionsQuery {
+                cursor: Some("m1/prev".to_owned()),
+                limit: Some(10),
+            },
+        )
+        .unwrap();
+        assert_eq!(page.blobs.len(), 1);
+        assert_eq!(page.blobs[0].status, PendingBlobDeletionStatus::GracePeriod);
+        assert_eq!(page.next_after_id.as_deref(), Some("m1/next"));
+        drop(client);
+        assert!(
+            http.seen[0]
+                .url
+                .contains("/blobs/pending-deletion/accessible?cursor=m1%2Fprev&limit=10")
+        );
+    }
 }

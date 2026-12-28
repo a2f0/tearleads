@@ -3,8 +3,9 @@ import type {
   DomainSyncSnapshot,
   SyncLaneSnapshot,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent } from "@testing-library/react";
 import { createElement } from "react";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import {
   createSnapshot,
   lane,
@@ -45,7 +46,7 @@ function renderSyncLanesPanel(input: {
   if (input.phone) {
     restorePhoneMatchMedia = stubPhoneMatchMedia();
   }
-  return render(
+  return renderInfoPage(
     createElement(ExplorerSyncLanesPanelView, {
       onOpenLaneDetail: input.onOpenLaneDetail ?? (() => undefined),
       selectedLaneKey: input.selectedLaneKey ?? null,

@@ -489,4 +489,10 @@ fn admins_commits_then_members_409_skips_re_rotating_admins_even_with_unconditio
     assert!(outcome.rotated_members);
     // Exactly 2 commits total: Admins was NOT rotated a second time on retry!
     assert_eq!(http.commit_count, 2);
+    // 409 conflict retry re-fetches own device chain via refresh_own_devices.
+    assert!(
+        http.auth_fetches >= 2,
+        "409 conflict retry must refresh own devices, saw {} auth fetches",
+        http.auth_fetches
+    );
 }

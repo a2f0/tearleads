@@ -183,7 +183,7 @@ fn an_unfinished_look_reads_again_what_may_have_changed() {
     }
 }
 
-/// One command may send 64 requests, and every member costs one.
+/// One command has a bounded remote-tape budget (128 steps), and every member costs one.
 #[test]
 fn a_large_organization_takes_several_runs() {
     let mut rng = TestRng(97);
@@ -260,7 +260,7 @@ fn a_rotation_whose_answer_was_lost_is_reported_by_the_next_run() {
 }
 
 /// If the final admission read reaches the per-run request limit (`stop_at = 24`),
-/// the run yields before starting `rotate_group` instead of risking the 64-step
+/// the run yields before starting `rotate_group` instead of risking the 128-step
 /// remote tape limit.
 #[test]
 fn a_run_that_hits_the_request_limit_on_the_last_member_yields_before_rotating() {

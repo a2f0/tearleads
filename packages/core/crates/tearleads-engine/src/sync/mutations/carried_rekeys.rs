@@ -16,12 +16,14 @@ use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProject
 use super::super::served_organization::hold_to_known_organization;
 use super::ack_verify::parse_and_verify_container_rotation_ack;
 use super::author::UserEncryptionTarget;
+use super::carried_rekey_stages::should_stage_carried_rekeys;
+use super::carried_rekey_stages_submit::submit_staged_rotation_carrying_descendants;
 use super::plan_helpers::read_projection_leaf;
 use super::plan_kek_rotate::refresh_user_device_heads;
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::projection_verify::is_missing_projection_signer;
 use super::wire_types::{
-    ContainerMutationPlanHead, ContainerRotationAck, MAX_ROTATION_CONTAINER_REKEYS,
+    ContainerMutationPlanHead, ContainerRotationAck, MAX_STAGED_CARRIED_REKEYS,
     classify_container_mutation_http_error, parse_descendant_rekeys_required,
 };
 use super::workflows::ContainerMutationContext;
@@ -125,11 +127,39 @@ pub fn outdated_folder_above(projection: &Value) -> Option<Value> {
         .flatten()
 }
 
+pub(super) fn fetch_served_descendant_projections<H, K>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    unique_ids: &[String],
+    held: &mut HeldProjectionCitations,
+) -> Result<BTreeMap<String, Value>, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let batch = query_container_writer_projections(client, unique_ids, held)?;
+    let mut served_by_id: BTreeMap<String, Value> = BTreeMap::new();
+    for item in batch.results {
+        match item {
+            DecodedContainerProjectionItem::Projection {
+                container_id,
+                projection,
+                ..
+            } => {
+                let _ = served_by_id.insert(container_id, projection);
+            }
+            DecodedContainerProjectionItem::Failure { failure, .. } => {
+                return Err(failure.into());
+            }
+        }
+    }
+    Ok(served_by_id)
+}
+
 /// Plans carried descendant rekeys in server-named parent-first order for a
 /// primary rotation (`planCarriedDescendantRekeys` in `carriedDescendantRekeys.ts`).
 ///
 /// Enforces:
-/// - deduplicated non-empty `required_container_ids` <= `MAX_ROTATION_CONTAINER_REKEYS`
+/// - deduplicated non-empty `required_container_ids` <= `MAX_STAGED_CARRIED_REKEYS`
 /// - every served projection matches its requested `containerId`
 /// - every served projection sits strictly below the primary rotation (or a
 ///   deeper already-planned carried descendant)
@@ -162,24 +192,7 @@ where
     if unique_ids.is_empty() {
         return Ok(Vec::new());
     }
-
-    let batch = query_container_writer_projections(client, &unique_ids, held)?;
-    let mut served_by_id: BTreeMap<String, Value> = BTreeMap::new();
-    for item in batch.results {
-        match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id,
-                projection,
-                ..
-            } => {
-                let _ = served_by_id.insert(container_id, projection);
-            }
-            DecodedContainerProjectionItem::Failure { failure, .. } => {
-                return Err(failure.into());
-            }
-        }
-    }
-
+    let served_by_id = fetch_served_descendant_projections(client, &unique_ids, held)?;
     plan_served_descendant_rekeys(
         storage,
         crypto,
@@ -208,7 +221,7 @@ pub(in crate::sync) fn validate_descendant_ids(
             unique.push(id.clone());
         }
     }
-    if unique.len() > MAX_ROTATION_CONTAINER_REKEYS {
+    if unique.len() > MAX_STAGED_CARRIED_REKEYS {
         return Err(SyncError::ContainerCarriedRekeyLimit);
     }
     Ok(unique)
@@ -434,20 +447,37 @@ where
             if required_ids.is_empty() {
                 return Err(classify_container_mutation_http_error(err));
             }
-            let carried_plans = plan_carried_descendant_rekeys(
+            let unique_ids = validate_descendant_ids(&required_ids)?;
+            let served_by_id = fetch_served_descendant_projections(client, &unique_ids, held)?;
+            let carried_plans = plan_served_descendant_rekeys(
                 storage,
-                client,
                 crypto,
                 rng,
-                held,
                 primary_plan,
-                &required_ids,
+                &unique_ids,
+                &served_by_id,
                 ctx,
                 known_keks,
             )?;
-            let mut body = primary_plan.request.clone();
             let carried_reqs: Vec<Value> =
                 carried_plans.iter().map(|p| p.request.clone()).collect();
+            if should_stage_carried_rekeys(&carried_reqs) {
+                return submit_staged_rotation_carrying_descendants(
+                    storage,
+                    client,
+                    crypto,
+                    rng,
+                    held,
+                    endpoint_path,
+                    primary_plan,
+                    &unique_ids,
+                    served_by_id,
+                    carried_plans,
+                    ctx,
+                    known_keks,
+                );
+            }
+            let mut body = primary_plan.request.clone();
             if let Some(obj) = body.as_object_mut() {
                 obj.insert("containerRekeys".to_owned(), Value::Array(carried_reqs));
             }

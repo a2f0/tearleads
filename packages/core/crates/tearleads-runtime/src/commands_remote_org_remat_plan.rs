@@ -14,7 +14,7 @@ use tearleads_engine::sync::device_chain::SyncedUserDeviceChain;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    MAX_ROTATION_CONTAINER_REKEYS, UserEncryptionTarget, build_container_rekey_plan,
+    MAX_STAGED_CARRIED_REKEYS, UserEncryptionTarget, build_container_rekey_plan,
     build_container_revoke_plan, build_container_share_plan, check_unread_people_of_folders,
     is_missing_projection_signer, place_served_descendant, rebase_on_deepest_ancestor,
     speculative_projection_from_rotation_plan,
@@ -51,6 +51,7 @@ pub(crate) struct GrantBatchTarget<'a> {
 pub(crate) struct PlannedGroupBatch {
     pub(crate) heads: Vec<ContainerMutationPlanHead>,
     pub(crate) requests: Vec<Value>,
+    pub(crate) carried_container_ids: StringSet,
 }
 
 /// What every container mutation of one commit is authored with.
@@ -261,15 +262,16 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
     let crypto = &PureRustBulkCrypto;
     let mut heads = Vec::with_capacity(targets.len());
     let mut requests = Vec::with_capacity(targets.len());
+    let mut carried_container_ids = StringSet::new();
     for (_, cid, op) in targets {
         let base_proj = state.projections_by_id.get(&cid).cloned().ok_or_else(|| {
             SyncError::Protocol(format!("missing projection for container '{cid}'"))
         })?;
         let proj =
             rebase_on_deepest_ancestor(&base_proj, &state.authored_paths).unwrap_or(base_proj);
+        let is_intermediate = matches!(op, GrantTargetOp::IntermediateRekey);
         let is_revoked = target.revoked_container_id == Some(cid.as_str());
-        let should_rotate =
-            matches!(op, GrantTargetOp::IntermediateRekey) || is_revoked || target.key_rotated;
+        let should_rotate = is_intermediate || is_revoked || target.key_rotated;
         if should_rotate {
             let rot_input = ContainerRotationPlanInput {
                 projection: &proj,
@@ -291,6 +293,9 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
                 .temp_keks
                 .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
             let _ = state.rotated_container_ids.insert(cid.clone());
+            if is_intermediate {
+                let _ = carried_container_ids.insert(cid.clone());
+            }
             let _ = state
                 .projections_by_id
                 .insert(cid, plan.writer_projection.clone());
@@ -320,7 +325,11 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
             heads.push(plan.head);
         }
     }
-    Ok(PlannedGroupBatch { heads, requests })
+    Ok(PlannedGroupBatch {
+        heads,
+        requests,
+        carried_container_ids,
+    })
 }
 
 #[inline(never)]
@@ -356,6 +365,26 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
     )
 }
 
+pub(crate) fn verify_projections_batch_for_stage<H: EngineHostCallbacks>(
+    ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
+    inputs: &RematMutationInputs<'_>,
+    ids: &[String],
+    raw: &BTreeMap<String, Value>,
+) -> Result<(), SyncError> {
+    verify_projections_batch(
+        ports.storage,
+        ports.client,
+        ids,
+        raw,
+        ports.signers,
+        ports.warmed_chains,
+        inputs.author,
+        inputs.group_policies,
+        inputs.signed_access_sink,
+        inputs.now_iso,
+    )
+}
+
 #[inline(never)]
 pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
     ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
@@ -378,7 +407,12 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
             to_fetch.push(id.clone());
         }
     }
-    if batch.heads.len() + to_fetch.len() > MAX_ROTATION_CONTAINER_REKEYS {
+    if batch
+        .carried_container_ids
+        .len()
+        .saturating_add(to_fetch.len())
+        > MAX_STAGED_CARRIED_REKEYS
+    {
         return Err(SyncError::ContainerCarriedRekeyLimit);
     }
     if to_fetch.is_empty() {
@@ -454,6 +488,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
         let _ = state
             .temp_keks
             .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
+        let _ = batch.carried_container_ids.insert(cid.clone());
         state.authored_paths.push(plan.writer_projection);
         batch.requests.push(plan.request);
         batch.heads.push(plan.head);

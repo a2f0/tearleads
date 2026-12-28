@@ -6,7 +6,7 @@ import {
   createBlobRowKeyResolver,
   getNextBlobInfoSort,
   reconcileBlobInfoListState,
-  useBlobBrowserData,
+  useBlobList,
 } from "./blobListState";
 
 afterEach(cleanup);
@@ -172,17 +172,14 @@ test("createBlobRowKeyResolver keeps pending-to-synced row keys stable when stor
   expect(collisionResolver(synced)).toBe("blob:blob-1");
 });
 
-test("useBlobBrowserData keeps an empty list settled across background refreshes without flashing loading", async () => {
+test("useBlobList keeps an empty list settled across background refreshes without flashing loading", async () => {
   const initialLoad = async (): Promise<BlobInfoList> => ({
     rows: [],
     totalCount: 0,
   });
   const view = renderHook(
     ({ loadBlobInfo }: { loadBlobInfo: () => Promise<BlobInfoList> }) =>
-      useBlobBrowserData({
-        loadBlobInfo,
-        route: { blobId: null, storageKey: null },
-      }),
+      useBlobList({ loadBlobInfo }),
     { initialProps: { loadBlobInfo: initialLoad } },
   );
 
@@ -218,38 +215,4 @@ test("useBlobBrowserData keeps an empty list settled across background refreshes
     await Promise.resolve();
   });
   expect(view.result.current.blobInfo.isLoading).toBe(false);
-});
-
-test("useBlobBrowserData follows a selected pending blob when sync assigns its blobId", async () => {
-  const pending = createBlob({
-    blobId: null,
-    key: "storage:storage-pending",
-    storageKey: "storage-pending",
-  });
-  const synced = createBlob({
-    blobId: "blob-uploaded",
-    key: "blob:blob-uploaded",
-    storageKey: "storage-pending",
-  });
-
-  const view = renderHook(
-    ({ rows }: { rows: BlobInfo[] }) =>
-      useBlobBrowserData({
-        loadBlobInfo: async () => ({ rows, totalCount: rows.length }),
-        route: { blobId: null, storageKey: null },
-      }),
-    { initialProps: { rows: [pending] } },
-  );
-
-  await waitFor(() => expect(view.result.current.rows).toHaveLength(1));
-  act(() => {
-    view.result.current.handleSelectBlob(pending);
-  });
-  expect(view.result.current.selectedBlob?.blobId).toBeNull();
-
-  view.rerender({ rows: [synced] });
-  await waitFor(() =>
-    expect(view.result.current.selectedBlob?.blobId).toBe("blob-uploaded"),
-  );
-  expect(view.result.current.selectedBlob?.key).toBe("blob:blob-uploaded");
 });

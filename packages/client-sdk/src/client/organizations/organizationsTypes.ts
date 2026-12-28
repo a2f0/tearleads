@@ -115,6 +115,10 @@ export interface Organizations {
     organizationId: string,
     query?: PendingBlobDeletionsQuery,
   ): Promise<RootRequestOutcome<PendingBlobDeletionsResponse>>;
+  listAccessiblePendingBlobDeletions(
+    organizationId: string,
+    query?: PendingBlobDeletionsQuery,
+  ): Promise<RootRequestOutcome<PendingBlobDeletionsResponse>>;
   discardUnreadablePolicyMutation: (
     input: DiscardUnreadableOrganizationPolicyMutationInput,
   ) => Promise<boolean>;

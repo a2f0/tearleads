@@ -83,6 +83,10 @@ pub(crate) enum OrgWorkflowSpec {
         organization_id: String,
         query: PendingBlobDeletionsQuery,
     },
+    ListAccessiblePendingBlobDeletions {
+        organization_id: String,
+        query: PendingBlobDeletionsQuery,
+    },
     PolicyJournalRecover(Box<PolicyJournalRecoverSpec>),
     ProvisionOrganization(Box<ProvisionOrganizationSpec>),
     FinalizeOrganizationReplacement {
@@ -186,13 +190,24 @@ pub(crate) fn parse_org_workflow_spec(
             organization_id: req_str(params, "organizationId")?.to_owned(),
             requester_user_id: req_str(params, "requesterUserId")?.to_owned(),
         }),
-        "listPendingBlobDeletions" => Ok(OrgWorkflowSpec::ListPendingBlobDeletions {
-            organization_id: req_str(params, "organizationId")?.to_owned(),
-            query: PendingBlobDeletionsQuery {
+        "listPendingBlobDeletions" | "listAccessiblePendingBlobDeletions" => {
+            let organization_id = req_str(params, "organizationId")?.to_owned();
+            let query = PendingBlobDeletionsQuery {
                 cursor: opt_str(params, "cursor")?.map(str::to_owned),
                 limit: opt_u32(params, "limit")?,
-            },
-        }),
+            };
+            Ok(if operation == "listAccessiblePendingBlobDeletions" {
+                OrgWorkflowSpec::ListAccessiblePendingBlobDeletions {
+                    organization_id,
+                    query,
+                }
+            } else {
+                OrgWorkflowSpec::ListPendingBlobDeletions {
+                    organization_id,
+                    query,
+                }
+            })
+        }
         "policyJournalRecover" => Ok(OrgWorkflowSpec::PolicyJournalRecover(Box::new(
             PolicyJournalRecoverSpec {
                 scope: parse_journal_scope(params)?,

@@ -13,10 +13,16 @@ import {
   within,
 } from "@testing-library/react";
 import type { ContextType, PropsWithChildren } from "react";
+import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { LogProvider } from "../../../providers/logging/LogProvider";
 import { OrgManagerContext } from "../../../stores/org-manager/OrgManagerProvider";
 import { DATA_USAGE_LABELS } from "../../shared/dataUsageLabels";
 import { OrgManagerUsageView } from "./OrgManagerUsageView";
+
+const RoutedUsageView = withOrgManagerRoute(OrgManagerUsageView, {
+  tab: "synced",
+  view: "usage",
+});
 
 afterEach(() => cleanup());
 
@@ -91,12 +97,13 @@ function renderUsageView(input: {
     );
   }
   const view = (organizationId: string) => (
-    <OrgManagerUsageView
+    <RoutedUsageView
       canSync={true}
       dataUsage={SYNCED_USAGE}
       isOrgAdmin={false}
       organizationId={organizationId}
       pending={false}
+      userId="user-a"
     />
   );
   const result = render(view(input.organizationId ?? "org-a"), {

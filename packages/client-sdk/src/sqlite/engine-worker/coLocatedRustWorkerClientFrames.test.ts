@@ -148,6 +148,17 @@ function isZeroed(bytes: Uint8Array): boolean {
 }
 
 const LIST = "tearleads.engine.v1.EngineDocumentService/ListDocuments";
+const VERIFY_SEED =
+  "tearleads.engine.v1.EngineRemoteWorkflowService/SeedVerifyLocal";
+const VERIFY_SEED_COMMAND = {
+  method: "seedVerifyLocal",
+  params: {
+    assets: {},
+    rootId: "root-1",
+    signingPrivateKeyBase64: Buffer.alloc(32, 7).toString("base64"),
+    writerUserId: "user-1",
+  },
+} as const;
 
 describe("CoLocatedRustWorkerClient frames", () => {
   test("hands each frame's buffer to the worker and keeps no plaintext of it", async () => {
@@ -182,6 +193,20 @@ describe("CoLocatedRustWorkerClient frames", () => {
       const frame = stub.frames.find(({ rpc }) => rpc === LIST);
       if (!frame) throw new Error("no ListDocuments frame was posted");
       expect(frame.zeroedWhileRunning).toBe(true);
+    } finally {
+      await client.stop(true);
+    }
+  });
+
+  test("waits longer for a command that seeds a whole dataset", async () => {
+    const stub = createStubWorker({
+      answerDelayMs: (rpc) => (rpc === VERIFY_SEED ? 40 : 0),
+    });
+    const client = await startClient(stub, 20);
+    try {
+      await expect(
+        client.runCommand(VERIFY_SEED_COMMAND),
+      ).resolves.toMatchObject({ kind: "localSeedVerified" });
     } finally {
       await client.stop(true);
     }

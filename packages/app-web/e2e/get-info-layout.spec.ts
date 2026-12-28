@@ -37,12 +37,17 @@ interface DrawnPanel {
 
 /** One rect per line fragment, so distinct tops count the drawn lines. */
 function drawnLines(node: Element): number {
+  // Text alone: an icon beside it is taller, so its box starts higher.
   const range = document.createRange();
-  range.selectNodeContents(node);
-  const tops = Array.from(range.getClientRects())
-    .filter((rect) => rect.width > 0)
-    .map((rect) => Math.round(rect.top));
-  return new Set(tops).size;
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  const tops = new Set<number>();
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    range.selectNodeContents(text);
+    for (const rect of range.getClientRects()) {
+      if (rect.width > 0) tops.add(Math.round(rect.top));
+    }
+  }
+  return tops.size;
 }
 
 /**

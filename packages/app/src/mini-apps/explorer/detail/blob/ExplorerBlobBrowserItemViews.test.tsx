@@ -9,9 +9,9 @@ import {
   createBlobRows,
   EMPTY_BLOB_STORE,
 } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
+import { RoutedBlobBrowser } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 import { FileTextIcon } from "../../../../components/icons/themedIcons";
 import { BLOB_LIST_LABELS } from "../../../shared/blob-pick/blob-list/blobListLabels";
-import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
 
 const STORAGE_KEY = "tearleads.blob-browser:item-view";
 
@@ -65,7 +65,7 @@ async function renderBlobBrowser(
   const requests: Array<{ limit: number; offset: number }> = [];
   const view = render(
     <WindowMenuProvider>
-      <ExplorerBlobBrowserPanel
+      <RoutedBlobBrowser
         blobStore={EMPTY_BLOB_STORE}
         loadBlobInfo={async (query: BlobInfoInput = {}) => {
           requests.push({ limit: query.limit ?? 0, offset: query.offset ?? 0 });

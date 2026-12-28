@@ -5,7 +5,7 @@ import type {
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
-import { type MouseEvent, useId, useMemo, useState } from "react";
+import { type MouseEvent, useId, useMemo } from "react";
 import {
   MiniAppHeader,
   MiniAppHeaderCopy,
@@ -20,30 +20,28 @@ import {
 import { compactFingerprint, EMPTY_PROFILE_DISPLAY_NAMES } from "../display";
 import { GrantSections } from "../grants/GrantSections";
 import type { NamedGrant, NamedGrants } from "../grants/namedGrants";
-import type { OpenPolicyHistoryRoute } from "../hooks/useOrgManagerRoute";
+import type {
+  OpenPolicyVersion,
+  SelectOrgManagerTab,
+} from "../hooks/useOrgManagerRoute";
 import {
   getOrgManagerEpochLabel,
   groupDisplayName,
   ORG_MANAGER_LABELS,
 } from "../labels";
 import { PolicyHistorySection } from "../policy-history/PolicyHistory";
-import { selectPolicyHistoryTab } from "../policy-history/selectPolicyHistoryTab";
-import type {
-  OrgManagerGrantRouteRef,
-  OrgManagerPolicyHistoryRoute,
-} from "../routes";
+import type { OrgManagerGrantRouteRef, OrgManagerGroupTab } from "../routes";
 import { GroupAddMemberToolbar } from "./GroupAddMemberToolbar";
 import { GroupMembers } from "./GroupMembers";
 import { useGroupMemberAction } from "./useGroupMemberAction";
 
-type GroupDetailTabId = "members" | "policy-history" | "grants";
-
-const GROUP_DETAIL_TABS: ReadonlyArray<MiniAppTabDescriptor<GroupDetailTabId>> =
-  [
-    { id: "members", label: ORG_MANAGER_LABELS.members },
-    { id: "policy-history", label: ORG_MANAGER_LABELS.policyHistory },
-    { id: "grants", label: ORG_MANAGER_LABELS.grants },
-  ];
+const GROUP_DETAIL_TABS: ReadonlyArray<
+  MiniAppTabDescriptor<OrgManagerGroupTab>
+> = [
+  { id: "members", label: ORG_MANAGER_LABELS.members },
+  { id: "policy-history", label: ORG_MANAGER_LABELS.policyHistory },
+  { id: "grants", label: ORG_MANAGER_LABELS.grants },
+];
 
 function GroupGrantsTab({
   canRevokeGrants,
@@ -153,29 +151,6 @@ function getProtectedUserId(
   return owner?.userId ?? null;
 }
 
-/** The policy history is on the route; the tabs beside it are not. */
-function useGroupDetailTab(
-  policyHistoryRoute: OrgManagerPolicyHistoryRoute | null,
-  openPolicyHistoryRoute: OpenPolicyHistoryRoute,
-) {
-  const [unroutedTab, setUnroutedTab] =
-    useState<Exclude<GroupDetailTabId, "policy-history">>("members");
-  const activeTab: GroupDetailTabId = policyHistoryRoute
-    ? "policy-history"
-    : unroutedTab;
-  const selectTab = (tab: GroupDetailTabId) => {
-    if (tab !== "policy-history") {
-      setUnroutedTab(tab);
-    }
-    selectPolicyHistoryTab({
-      openPolicyHistoryRoute,
-      policyHistoryRoute,
-      selected: tab === "policy-history",
-    });
-  };
-  return { activeTab, selectTab };
-}
-
 export function GroupDetailSection({
   addUser,
   addUserId,
@@ -194,14 +169,16 @@ export function GroupDetailSection({
   pending,
   openGrantRoute,
   openGroupContextMenu,
-  openPolicyHistoryRoute,
+  openPolicyVersion,
   openRosterUser,
-  policyHistoryRoute,
+  policyStateHash,
   profileDisplayNamesByUserId = EMPTY_PROFILE_DISPLAY_NAMES,
   removeMember,
   revokeGrant,
   selectedGroup,
+  selectTab,
   setAddUserId,
+  tab,
   userId,
 }: {
   addUser: () => void | Promise<void>;
@@ -224,21 +201,19 @@ export function GroupDetailSection({
     event: MouseEvent<HTMLElement>,
     groupId: string | null,
   ) => void;
-  openPolicyHistoryRoute: OpenPolicyHistoryRoute;
+  openPolicyVersion: OpenPolicyVersion;
   openRosterUser: (userId: string) => void;
-  policyHistoryRoute: OrgManagerPolicyHistoryRoute | null;
+  policyStateHash: string | null;
   profileDisplayNamesByUserId?: ReadonlyMap<string, string> | undefined;
   removeMember: (userId: string) => void | Promise<void>;
   revokeGrant: (grant: NamedGrant) => void;
   selectedGroup: OrganizationGroupSummary;
+  selectTab: SelectOrgManagerTab;
   setAddUserId: (userId: string) => void;
+  tab: OrgManagerGroupTab;
   userId: string | null;
 }) {
   const idPrefix = useId();
-  const { activeTab, selectTab } = useGroupDetailTab(
-    policyHistoryRoute,
-    openPolicyHistoryRoute,
-  );
   const memberAction = useGroupMemberAction(selectedGroup.groupId);
 
   return (
@@ -248,18 +223,18 @@ export function GroupDetailSection({
         selectedGroup={selectedGroup}
       />
       <MiniAppTabList
-        activeTab={activeTab}
+        activeTab={tab}
         idPrefix={idPrefix}
         label={ORG_MANAGER_LABELS.groupDetailTabsLabel}
         onSelect={selectTab}
         tabs={GROUP_DETAIL_TABS}
       />
       <MiniAppTabPanel
-        activeTab={activeTab}
+        activeTab={tab}
         className="org-manager-detail-tab-panel"
         idPrefix={idPrefix}
       >
-        {activeTab === "members" ? (
+        {tab === "members" ? (
           <>
             {canMutateSelectedGroup ? (
               <GroupAddMemberToolbar
@@ -300,18 +275,18 @@ export function GroupDetailSection({
             </MiniAppSection>
           </>
         ) : null}
-        {policyHistoryRoute ? (
+        {tab === "policy-history" ? (
           <PolicyHistorySection
             directory={directory}
             history={groupPolicyHistory}
             loadMore={loadMoreGroupHistory}
-            openRoute={openPolicyHistoryRoute}
+            openStateHash={policyStateHash}
+            openVersion={openPolicyVersion}
             pending={pending}
             profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-            route={policyHistoryRoute}
           />
         ) : null}
-        {activeTab === "grants" ? (
+        {tab === "grants" ? (
           <GroupGrantsTab
             canRevokeGrants={canRevokeGrants}
             grants={grants}

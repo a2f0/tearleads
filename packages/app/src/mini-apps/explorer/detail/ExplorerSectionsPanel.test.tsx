@@ -5,9 +5,10 @@ import type {
   DomainScope,
 } from "@tearleads/client-sdk";
 import { createDomainScope } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { EMPTY_BLOB_STORE } from "../../../../test/helpers/explorer/blobBrowserFixtures";
 import { idleUploadManager } from "../../../../test/helpers/explorer/containerDetailFixtures";
+import { renderInfoPage } from "../../../../test/helpers/explorer/infoPage";
 import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { EXPLORER_LABELS } from "../labels";
@@ -37,7 +38,7 @@ function renderSectionsPanel(
     listPendingWrites: async () => [],
     loadDocumentSummary: overrides.loadDocumentSummary ?? (async () => null),
   } as unknown as ContainerDocumentQueries;
-  return render(
+  return renderInfoPage(
     <ExplorerSectionsPanel
       billingBlockedOrganizationId={null}
       blobPickTarget={null}
@@ -74,7 +75,7 @@ function renderSectionsPanel(
   );
 }
 
-function selectedTabs(view: ReturnType<typeof render>) {
+function selectedTabs(view: ReturnType<typeof renderInfoPage>) {
   return view
     .getAllByRole("tab")
     .map(

@@ -11,7 +11,6 @@ import { useMiniAppBusActions } from "../../shared/bus/bus";
 import { useOrgManagerScopedDataUsage } from "../billing/useOrgManagerScopedDataUsage";
 import { useOrgManagerContextMenu } from "../context-menu/OrgManagerContextMenu";
 import { deriveOrgManagerState } from "../deriveOrgManagerState";
-import { useClearMissingOrgManagerUser } from "../directory/useClearMissingOrgManagerUser";
 import {
   getOrgManagerDataUsageScopeKey,
   getOrgManagerStateScopeKey,
@@ -37,7 +36,6 @@ import type { OrgManagerView } from "../routes";
 import { useOrgManagerDataState } from "./useOrgManagerDataState";
 import { useOrgManagerDialogs } from "./useOrgManagerDialogs";
 import { useOrgManagerRouteMessages } from "./useOrgManagerRouteMessages";
-import { useOrgManagerUserSelection } from "./useOrgManagerUserSelection";
 
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: The hook keeps related async refresh and mutation ordering in one place.
 export function useOrgManagerModel() {
@@ -72,36 +70,36 @@ export function useOrgManagerModel() {
     setMutating,
     setOrganizationPolicyHistory,
     setReadModelCursor,
+    setUserDetail,
+    userDetail,
   } = useOrgManagerDataState(organizationId, appData.auth.userId);
   const dataUsageScopeKey = getOrgManagerDataUsageScopeKey(appData);
   const orgManagerScopeKey = getOrgManagerStateScopeKey(appData);
   const {
+    closeDetail,
     closeOrganizationDetails,
+    hasOpenDetail,
     openGrantRoute,
-    openGroupRoute,
-    openPolicyHistoryRoute,
+    openPolicyVersion,
+    policyStateHash,
     route,
+    routeTabs,
+    selectGroup,
+    selectTab,
+    selectUser,
     selectedGrantRef,
     selectedGroupId,
     selectedGroupIdRef,
-    setSelectedGrantRef: selectGrantRef,
-    setSelectedGroupId: selectGroup,
+    selectedUserId,
+    selectedUserIdRef,
     setView,
-  } = useOrgManagerRoute({ groups: activeGroups });
+  } = useOrgManagerRoute({ directory: activeDirectory, groups: activeGroups });
   const compactRoutedMode = useCompactRoutedMode();
   const view: OrgManagerView =
     !compactRoutedMode && route.view === "menu" ? "directory" : route.view;
   const showCompactMenu = compactRoutedMode && route.view === "menu";
   const { dataUsage, dataUsageRef, setDataUsage } =
     useOrgManagerScopedDataUsage(dataUsageScopeKey);
-  const {
-    selectUser,
-    selectedUserId,
-    selectedUserIdRef,
-    setOrgManagerView,
-    setUserDetail,
-    userDetail,
-  } = useOrgManagerUserSelection({ selectGroup, setView });
   const [addUserId, setAddUserId] = useState("");
   const skippedGroupDetailsEffectRef = useRef<GroupDetailsEffectKey | null>(
     null,
@@ -168,6 +166,8 @@ export function useOrgManagerModel() {
     userDetail,
     userId: appData.auth.userId,
   });
+  // A link can name a user the roster has not loaded, or does not have.
+  const openUserId = selectedRosterUser?.userId ?? null;
   const selectedGroupStateHashRef = useRef<string | null>(null);
   selectedGroupStateHashRef.current =
     selectedGroup?.currentState?.stateHash ?? null;
@@ -181,7 +181,7 @@ export function useOrgManagerModel() {
       subscribeToContainers: orgManagerActions.subscribeToContainers,
       tearleads,
     });
-  useOrgManagerRouteMessages(openGroupRoute, openGrantRoute);
+  useOrgManagerRouteMessages(selectGroup, openGrantRoute);
   const loadMoreOrganizationHistory = useOrgManagerOrganizationHistoryRefresher(
     {
       beginRequest,
@@ -211,9 +211,7 @@ export function useOrgManagerModel() {
     canCreateGroup,
     canImportRosterUser,
     mutating,
-    selectGroup,
     setError,
-    setOrgManagerView,
     setView,
   });
   const contextMenuState = useOrgManagerContextMenu();
@@ -225,12 +223,7 @@ export function useOrgManagerModel() {
     openMiniApp,
     selectUser,
     selectedRosterUser,
-    setOrgManagerView,
   });
-  const resetSelectedRosterUser = useCallback(() => {
-    rosterActions.clearRosterProfileEditRequest();
-    selectUser(null);
-  }, [rosterActions.clearRosterProfileEditRequest, selectUser]);
   const {
     invalidateSelectedGroupDetails,
     organizationPolicyHistoryHydration,
@@ -247,11 +240,13 @@ export function useOrgManagerModel() {
     appData,
     beginRequest,
     canLoadAuthenticatedOrgData,
+    clearRosterProfileEditRequest: rosterActions.clearRosterProfileEditRequest,
+    closeOrganizationDetails,
     dataUsageRef,
     orgManagerActions,
-    resetSelectedRosterUser,
     scopeKey: orgManagerScopeKey,
     selectGroup,
+    selectUser,
     selectedGroupIdRef,
     selectedGroupStateHashRef,
     selectedUserIdRef,
@@ -320,11 +315,10 @@ export function useOrgManagerModel() {
     selectedGroupAvailable: selectedGroupId === null || selectedGroup !== null,
     selectedGroupId,
     selectedGroupStateHash: selectedGroup?.currentState?.stateHash ?? null,
-    selectedUserId,
+    selectedUserId: openUserId,
     skippedGroupDetailsEffectRef,
     view,
   });
-  useClearMissingOrgManagerUser(activeDirectory, selectedUserId, selectUser);
   useEnsureRosterProfileDocument({
     appData,
     canLoadAuthenticatedOrgData,
@@ -362,7 +356,6 @@ export function useOrgManagerModel() {
     invalidateSelectedGroupDetails,
     memberGroupId: activeMemberGroupId,
     members: activeMembers,
-    openGroupRoute,
     orgManagerActions,
     profileDisplayNamesByUserId,
     refreshDirectoryAndGroups,
@@ -382,7 +375,6 @@ export function useOrgManagerModel() {
     setGroupPolicyHistory,
     setMembers,
     setMutating,
-    setOrgManagerView,
     setUserDetail,
   });
   const orgSwitcher = useOrgSwitcher({
@@ -399,7 +391,7 @@ export function useOrgManagerModel() {
       appData.auth.organizationId && appData.auth.isAuthenticated,
     ),
     handleContextMenu: contextMenuState.handleSidebarContextMenu,
-    setView: setOrgManagerView,
+    setView,
     view,
   });
   return {
@@ -421,6 +413,7 @@ export function useOrgManagerModel() {
     canRevokeGrants,
     canUpdateSelectedRosterEntry: rosterActions.canUpdateSelectedRosterEntry,
     closeCreateGroupDialog,
+    closeDetail,
     closeImportUserDialog,
     contextMenuState,
     createGroup,
@@ -429,6 +422,7 @@ export function useOrgManagerModel() {
     defaultOrganizationId: appData.auth.defaultOrganizationId,
     disableRosterUser,
     directory: activeDirectory,
+    clearRosterProfileEditRequest: rosterActions.clearRosterProfileEditRequest,
     error,
     grants: activeGrants,
     groupNameDraft,
@@ -440,6 +434,7 @@ export function useOrgManagerModel() {
         refreshSelectedGroupDetails,
       ),
     groups: activeGroups,
+    hasOpenDetail,
     importRosterUserIntoContacts: rosterActions.importRosterUserIntoContacts,
     importRosterUser,
     importUserIdDraft,
@@ -461,30 +456,29 @@ export function useOrgManagerModel() {
     memberUserIds,
     mutating,
     openGrantRoute,
-    openGroupRoute,
-    openPolicyHistoryRoute,
+    openPolicyVersion,
     openCreateGroupDialog,
     openImportUserDialog,
-    openRosterUser: rosterActions.openRosterUser,
-    openSection: setOrgManagerView,
+    openSection: setView,
     openRosterUserForEditing: rosterActions.openRosterUserForEditing,
     orgSwitcher,
     organizationId,
     organizationPolicyHistory: activeOrganizationPolicyHistory,
-    policyHistoryRoute: route.policyHistory,
+    policyStateHash,
     profileDisplayNamesByUserId,
     refreshOrgManager,
     removeMember,
     revokeGrant,
     rosterProfileEditRequest: rosterActions.rosterProfileEditRequest,
+    routeTabs,
     selectedGrant,
     selectedGrantRef,
     selectedGroup,
     selectedGroupId,
-    selectedUserId,
-    selectGrantRef,
+    selectedUserId: openUserId,
     selectGroup,
-    selectUser: rosterActions.selectRosterUser,
+    selectTab,
+    selectUser,
     setAddUserId,
     showCompactMenu,
     setGroupNameDraft,

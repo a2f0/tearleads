@@ -12,7 +12,6 @@ import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvid
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
 import type { OrgManagerDialogsEvent } from "../model/orgManagerDialogsMachine";
 import type { useOrgManagerRefreshers } from "../refreshers/useOrgManagerRefreshers";
-import type { OrgManagerView } from "../routes";
 
 type Refreshers = ReturnType<typeof useOrgManagerRefreshers>;
 
@@ -30,7 +29,6 @@ export interface OrgManagerMutationsParams {
   keyCapabilities: UserKeyCapabilities;
   memberGroupId: string | null;
   members: OrganizationGroupMembers | null;
-  openGroupRoute: (groupId: string) => void;
   orgManagerActions: ReturnType<typeof useOrgManagerActions>;
   profileDisplayNamesByUserId: ReadonlyMap<string, string>;
   refreshDirectoryAndGroups: Refreshers["refreshDirectoryAndGroups"];
@@ -52,6 +50,5 @@ export interface OrgManagerMutationsParams {
   >;
   setMembers: Dispatch<SetStateAction<OrganizationGroupMembers | null>>;
   setMutating: Dispatch<SetStateAction<boolean>>;
-  setOrgManagerView: (nextView: OrgManagerView) => void;
   setUserDetail: Dispatch<SetStateAction<OrganizationUserDetail | null>>;
 }

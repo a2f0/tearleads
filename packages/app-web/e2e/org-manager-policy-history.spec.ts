@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { expectBesideSidebar } from "./routedSidebar";
 import { settleAnimations } from "./searchPage";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
 
@@ -120,12 +121,7 @@ test("a version on a tablet stays beside the sections, with full-size copy butto
   const detail = await openFoundingDetail(page, history);
   await settleAnimations(page);
 
-  const sidebarBox = await page.locator(".routed-pane-sidebar").boundingBox();
-  const detailBox = await detail.boundingBox();
-  if (!sidebarBox || !detailBox) {
-    throw new Error("Expected the sections beside the version.");
-  }
-  expect(detailBox.x).toBeGreaterThanOrEqual(sidebarBox.x + sidebarBox.width);
+  await expectBesideSidebar(page, detail);
 
   for (const name of ["Copy User ID", "Copy Signing key", "Copy State hash"]) {
     const copy = detail.getByRole("button", { exact: true, name });

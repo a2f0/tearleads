@@ -10,6 +10,7 @@ import {
   type CalendarRenderedOccurrence,
   formatCalendarDayLabel,
 } from "../model/calendarViewModel";
+import { CalendarEntryButton } from "./CalendarEntryButton";
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
@@ -88,19 +89,17 @@ function CalendarAllDayStrip(params: {
               data-date={dayIso}
             >
               {allDay.map((entry) => (
-                <button
+                <CalendarEntryButton
                   key={entry.occurrence.occurrenceKey}
                   className="calendar-event-chip"
-                  data-calendar-entry="true"
-                  onClick={() => onOpenEntry(entry)}
-                  style={{ backgroundColor: entry.colorCssVar }}
+                  entry={entry}
+                  onOpenEntry={onOpenEntry}
                   title={entry.occurrence.item.title}
-                  type="button"
                 >
                   <span className="calendar-event-chip-title">
                     {entry.occurrence.item.title}
                   </span>
-                </button>
+                </CalendarEntryButton>
               ))}
             </div>
           );
@@ -155,20 +154,18 @@ function CalendarDayTimeColumn(params: {
         const widthPercent = 100 / block.columnCount;
         const startPercent = block.columnIndex * widthPercent;
         return (
-          <button
+          <CalendarEntryButton
             key={block.entry.occurrence.occurrenceKey}
             className="calendar-timegrid-event"
-            data-calendar-entry="true"
-            onClick={() => onOpenEntry(block.entry)}
+            entry={block.entry}
+            onOpenEntry={onOpenEntry}
             style={{
-              backgroundColor: block.entry.colorCssVar,
               height: `${block.heightPercent}%`,
               insetInlineStart: `calc(${startPercent}% + var(--space-2xs))`,
               top: `${block.topPercent}%`,
               width: `calc(${widthPercent}% - var(--space-xs))`,
             }}
             title={block.entry.occurrence.item.title}
-            type="button"
           >
             <span className="calendar-timegrid-event-time">
               {block.entry.occurrence.startTime}
@@ -176,7 +173,7 @@ function CalendarDayTimeColumn(params: {
             <span className="calendar-timegrid-event-title">
               {block.entry.occurrence.item.title}
             </span>
-          </button>
+          </CalendarEntryButton>
         );
       })}
     </div>

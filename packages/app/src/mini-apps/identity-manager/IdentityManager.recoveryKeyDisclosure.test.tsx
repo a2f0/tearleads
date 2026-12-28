@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { act, fireEvent } from "@testing-library/react";
+import { useState } from "react";
 import { TestWebSocket } from "../../../test/helpers/identityManagerTestRuntime";
 import {
   ACKNOWLEDGEMENT_LABEL,
@@ -12,8 +13,25 @@ import {
 import "../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../components/identity/recovery-key/recoveryKeyDisclosure";
+import { IdentityManagerRecoveryKeySection } from "./panels/IdentityManagerRecoveryKeySection";
+import type { RecoveryKeyTab } from "./routes";
 
 afterEach(cleanupRecoveryKeyTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+/** Types the acknowledgement that shows the hidden key. */
+async function showRecoveryKey(
+  view: Awaited<ReturnType<typeof renderRecoveryKeyView>>["view"],
+  seedPhrase: string,
+) {
+  fireEvent.click(view.getByRole("button", { name: "View Recovery Key" }));
+  fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
+    target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
+  });
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Show Passphrase" }));
+  });
+  expect(view.getByDisplayValue(seedPhrase)).toBeTruthy();
+}
 
 test("copying the recovery key requires the acknowledgement phrase", async () => {
   const originalWebSocket = globalThis.WebSocket;
@@ -131,21 +149,45 @@ test("revealing the recovery key requires the acknowledgement phrase", async () 
     fireEvent.click(view.getByRole("button", { name: "Cancel" }));
     expect(view.queryByDisplayValue(seedPhrase)).toBeNull();
 
-    fireEvent.click(view.getByRole("button", { name: "View Recovery Key" }));
-    fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
-      target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-    });
-    await act(async () => {
-      fireEvent.click(view.getByRole("button", { name: "Show Passphrase" }));
-    });
-
-    expect(view.getByDisplayValue(seedPhrase)).toBeTruthy();
+    await showRecoveryKey(view, seedPhrase);
     expect(view.getByText("Recovery key revealed.")).toBeTruthy();
 
     fireEvent.click(view.getByRole("button", { name: "Hide Recovery Key" }));
     expect(view.queryByDisplayValue(seedPhrase)).toBeNull();
     // The status must not keep claiming a key that is back off screen.
     expect(view.queryByText("Recovery key revealed.")).toBeNull();
+  } finally {
+    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+  }
+});
+
+test("leaving the Backup tab by a link hides a shown recovery key", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+
+  try {
+    Reflect.set(globalThis, "WebSocket", TestWebSocket);
+    let openTab: (tab: RecoveryKeyTab) => void = () => {};
+    function LinkedRecoveryKey() {
+      const [tab, setTab] = useState<RecoveryKeyTab>("backup");
+      openTab = setTab;
+      return (
+        <IdentityManagerRecoveryKeySection activeTab={tab} selectTab={setTab} />
+      );
+    }
+    const { seedPhrase, view } = await renderRecoveryKeyView(
+      0x44,
+      undefined,
+      <LinkedRecoveryKey />,
+    );
+    await showRecoveryKey(view, seedPhrase);
+
+    act(() => openTab("recovery"));
+    expect(view.queryByText("Recovery key revealed.")).toBeNull();
+    act(() => openTab("backup"));
+    expect(
+      view.getByRole("button", { name: "View Recovery Key" }),
+    ).toBeTruthy();
+    expect(view.queryByDisplayValue(seedPhrase)).toBeNull();
   } finally {
     Reflect.set(globalThis, "WebSocket", originalWebSocket);
   }
@@ -158,14 +200,7 @@ test("switching identities revokes an existing reveal", async () => {
     Reflect.set(globalThis, "WebSocket", TestWebSocket);
     const { seedPhrase, tearleads, view } = await renderRecoveryKeyView(0x22);
 
-    fireEvent.click(view.getByRole("button", { name: "View Recovery Key" }));
-    fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
-      target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-    });
-    await act(async () => {
-      fireEvent.click(view.getByRole("button", { name: "Show Passphrase" }));
-    });
-    expect(view.getByDisplayValue(seedPhrase)).toBeTruthy();
+    await showRecoveryKey(view, seedPhrase);
 
     const nextSeedPhrase = createIdentitySeedPhraseFromEntropy(
       new Uint8Array(32).fill(0x33),
@@ -194,14 +229,7 @@ test("returning to a previously revealed identity stays hidden", async () => {
     Reflect.set(globalThis, "WebSocket", TestWebSocket);
     const { seedPhrase, tearleads, view } = await renderRecoveryKeyView(0x66);
 
-    fireEvent.click(view.getByRole("button", { name: "View Recovery Key" }));
-    fireEvent.change(view.getByLabelText(ACKNOWLEDGEMENT_LABEL), {
-      target: { value: RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE },
-    });
-    await act(async () => {
-      fireEvent.click(view.getByRole("button", { name: "Show Passphrase" }));
-    });
-    expect(view.getByDisplayValue(seedPhrase)).toBeTruthy();
+    await showRecoveryKey(view, seedPhrase);
 
     const otherSeedPhrase = createIdentitySeedPhraseFromEntropy(
       new Uint8Array(32).fill(0x77),

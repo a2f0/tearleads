@@ -1,9 +1,9 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import {
   useMiniAppRouteSegments,
   WindowStateProvider,
 } from "@tearleads/windowing";
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import {
@@ -12,8 +12,18 @@ import {
 } from "../../../../test/helpers/miniAppBusFixtures";
 import { useOrgManagerRoute } from "./useOrgManagerRoute";
 
-const groups = [{ groupId: "admins" }, { groupId: "members" }] as const;
+type RouteParams = Parameters<typeof useOrgManagerRoute>[0];
+
+const LOADED: RouteParams = {
+  directory: { users: [{ userId: "ada" }, { userId: "grace" }] },
+  groups: [{ groupId: "admins" }, { groupId: "members" }],
+};
 const TEST_MINI_APPS = createMiniApps(EmptyMiniApp);
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", "/");
+});
 
 function RoutedWrapper({ children }: { children: ReactNode }) {
   return (
@@ -28,82 +38,94 @@ function RoutedWrapper({ children }: { children: ReactNode }) {
   );
 }
 
-test("routed org manager opens on the section menu, not the roster", () => {
-  const view = renderHook(() => useOrgManagerRoute({ groups }), {
-    wrapper: RoutedWrapper,
-  });
+type Route = ReturnType<typeof useOrgManagerRoute>;
 
-  expect(view.result.current.route.view).toBe("menu");
+const closeGroup = (route: Route) => route.selectGroup(null);
+const closeUser = (route: Route) => route.selectUser(null);
 
-  act(() => {
-    view.result.current.setView("grants");
-  });
-
-  expect(view.result.current.route.view).toBe("grants");
-});
-
-test("org manager route view changes preserve selected group", () => {
-  const view = renderHook(() => useOrgManagerRoute({ groups }));
-
-  expect(view.result.current.route).toEqual({
-    policyHistory: null,
-    selectedGrantRef: null,
-    selectedGroupId: null,
-    view: "directory",
-  });
-
-  act(() => {
-    view.result.current.setSelectedGroupId("members");
-  });
-  act(() => {
-    view.result.current.setView("grants");
-  });
-
-  expect(view.result.current.route).toEqual({
-    policyHistory: null,
-    selectedGrantRef: null,
-    selectedGroupId: "members",
-    view: "grants",
-  });
-  expect(view.result.current.selectedGroupIdRef.current).toBe("members");
-});
-
-test("org manager group route activates groups view", () => {
-  const view = renderHook(() => useOrgManagerRoute({ groups }));
-
-  act(() => {
-    view.result.current.openGroupRoute("admins");
-  });
-
-  expect(view.result.current.route).toEqual({
-    policyHistory: null,
-    selectedGrantRef: null,
-    selectedGroupId: "admins",
-    view: "groups",
-  });
-});
-
-test("org manager grant route activates grants view", () => {
-  const view = renderHook(() => useOrgManagerRoute({ groups }));
-
-  act(() => {
-    view.result.current.openGrantRoute({
-      containerId: "container-1",
-      subjectId: "admins",
-      subjectType: "group",
-    });
-  });
-
-  expect(view.result.current.route).toEqual({
-    policyHistory: null,
-    selectedGrantRef: {
-      containerId: "container-1",
-      subjectId: "admins",
-      subjectType: "group",
+/** Org Manager's route in the routed shell, with its path and Back. */
+function renderRoute(initialProps: RouteParams = LOADED) {
+  const { rerender, result } = renderHook(
+    (params: RouteParams) => ({
+      path: useMiniAppRouteSegments("org-manager"),
+      route: useOrgManagerRoute(params),
+    }),
+    { initialProps, wrapper: RoutedWrapper },
+  );
+  return {
+    back: () => act(() => result.current.path.goBack()),
+    navigate: (go: (route: Route) => void): readonly string[] => {
+      act(() => go(result.current.route));
+      return result.current.path.pathSegments;
     },
-    selectedGroupId: null,
-    view: "grants",
+    path: () => result.current.path.pathSegments,
+    rerender,
+    route: () => result.current.route,
+  };
+}
+
+test("outside the routed shell, the roster shows and details still open", () => {
+  const { result } = renderHook(() => useOrgManagerRoute(LOADED));
+  expect(result.current.route).toEqual({ userId: null, view: "directory" });
+
+  act(() => result.current.selectUser("ada"));
+  expect(result.current.selectedUserId).toBe("ada");
+  expect(result.current.hasOpenDetail).toBe(true);
+
+  act(() => result.current.closeDetail());
+  expect(result.current.selectedUserId).toBeNull();
+  expect(result.current.hasOpenDetail).toBe(false);
+});
+
+test("a user, a group, and a grant each open at their own path", () => {
+  const view = renderRoute();
+  expect(view.navigate((route) => route.selectUser("ada"))).toEqual([
+    "directory",
+    "ada",
+  ]);
+  expect(view.navigate((route) => route.selectGroup("admins"))).toEqual([
+    "groups",
+    "admins",
+  ]);
+  expect(
+    view.navigate((route) =>
+      route.openGrantRoute({
+        containerId: "container-1",
+        subjectId: "admins",
+        subjectType: "group",
+      }),
+    ),
+  ).toEqual(["grants", "detail", "group", "admins", "container-1"]);
+
+  view.back();
+  expect(view.path()).toEqual(["groups", "admins"]);
+  view.back();
+  expect(view.path()).toEqual(["directory", "ada"]);
+});
+
+test("a load that finishes before the next render reads the new selection", () => {
+  const view = renderRoute();
+  act(() => {
+    view.route().selectUser("ada");
+    expect(view.route().selectedUserIdRef.current).toBe("ada");
+    view.route().selectGroup("admins");
+    expect(view.route().selectedUserIdRef.current).toBeNull();
+    expect(view.route().selectedGroupIdRef.current).toBe("admins");
   });
+});
+
+test("Back leaves a page instead of retracing its tabs", () => {
+  const view = renderRoute();
+  view.navigate((route) => route.setView("directory"));
+  view.navigate((route) => route.selectUser("ada"));
+  view.navigate((route) => route.selectTab("groups"));
+  expect(view.navigate((route) => route.selectTab("grants"))).toEqual([
+    "directory",
+    "ada",
+    "grants",
+  ]);
+  view.back();
+  expect(view.path()).toEqual(["directory"]);
 });
 
 test.each([
@@ -111,106 +133,105 @@ test.each([
   ["groups", "admins", ["groups", "admins"]],
 ] as const)(
   "a policy version of the %s page has its own path, and Back returns to the list",
-  (view, groupId, page) => {
-    const { result } = renderHook(
-      () => ({
-        orgManager: useOrgManagerRoute({ groups }),
-        path: useMiniAppRouteSegments("org-manager"),
-      }),
-      { wrapper: RoutedWrapper },
+  (section, groupId, page) => {
+    const view = renderRoute();
+    view.navigate((route) =>
+      groupId ? route.selectGroup(groupId) : route.setView(section),
     );
-    act(() => {
-      if (groupId) {
-        result.current.orgManager.openGroupRoute(groupId);
-      } else {
-        result.current.orgManager.setView(view);
-      }
-    });
-    act(() => {
-      result.current.orgManager.openPolicyHistoryRoute(
-        { stateHash: null },
-        { replace: true },
-      );
-    });
-    act(() => {
-      result.current.orgManager.openPolicyHistoryRoute({
-        stateHash: "state-1",
-      });
-    });
+    view.navigate((route) => route.selectTab("policy-history"));
+    expect(
+      view.navigate((route) => route.openPolicyVersion("state-1")),
+    ).toEqual([...page, "policy-history", "state-1"]);
+    expect(view.route().policyStateHash).toBe("state-1");
 
-    expect(result.current.path.pathSegments).toEqual([
-      ...page,
-      "policy-history",
-      "state-1",
+    // Leaving the version by a tab is a step Back returns from.
+    expect(view.navigate((route) => route.selectTab("policy-history"))).toEqual(
+      [...page, "policy-history"],
+    );
+    view.back();
+    expect(view.path()).toEqual([...page, "policy-history", "state-1"]);
+    view.back();
+    expect(view.path()).toEqual([...page, "policy-history"]);
+  },
+);
+
+test("a section opens with nothing left open in it", () => {
+  const view = renderRoute();
+  view.navigate((route) => route.selectUser("ada"));
+  expect(view.navigate((route) => route.setView("groups"))).toEqual(["groups"]);
+  expect(view.navigate((route) => route.setView("directory"))).toEqual([
+    "directory",
+  ]);
+});
+
+test.each([
+  ["user", ["directory", "missing", "grants"], ["directory"]],
+  ["group", ["groups", "missing", "policy-history"], ["groups"]],
+] as const)(
+  "a linked %s waits for the organization to load, then closes if it is gone",
+  (kind, linked, closed) => {
+    const view = renderRoute({ directory: null, groups: [] });
+    view.navigate((route) =>
+      kind === "user"
+        ? route.selectUser("missing")
+        : route.selectGroup("missing"),
+    );
+    view.navigate((route) =>
+      route.selectTab(kind === "user" ? "grants" : "policy-history"),
+    );
+    expect(view.path()).toEqual(linked);
+
+    view.rerender(LOADED);
+    expect(view.path()).toEqual(closed);
+  },
+);
+
+test.each([
+  [
+    "user",
+    (route: ReturnType<typeof useOrgManagerRoute>) => route.selectUser("ada"),
+    "directory",
+  ],
+  [
+    "group",
+    (route: ReturnType<typeof useOrgManagerRoute>) =>
+      route.selectGroup("admins"),
+    "groups",
+  ],
+] as const)(
+  "leaving an organization closes its %s, and Back does not reopen it",
+  (_kind, open, section) => {
+    const view = renderRoute();
+    view.navigate((route) => route.setView("usage"));
+    view.navigate(open);
+    expect(view.navigate((route) => route.closeOrganizationDetails())).toEqual([
+      section,
     ]);
-    expect(result.current.orgManager.route).toEqual({
-      policyHistory: { stateHash: "state-1" },
-      selectedGrantRef: null,
-      selectedGroupId: groupId,
-      view,
-    });
-    expect(result.current.path.canGoBack).toBe(true);
+    view.back();
+    expect(view.path()).toEqual(["usage"]);
   },
 );
 
-test("leaving a page closes its policy history", () => {
-  const { result } = renderHook(() => useOrgManagerRoute({ groups }));
-  const openVersion = () =>
-    act(() => {
-      result.current.openPolicyHistoryRoute({ stateHash: "state-1" });
-    });
-
-  act(() => result.current.setView("organization"));
-  openVersion();
-  act(() => result.current.setView("groups"));
-  expect(result.current.route.policyHistory).toBeNull();
-
-  act(() => result.current.openGroupRoute("admins"));
-  openVersion();
-  act(() => result.current.setSelectedGroupId("members"));
-  expect(result.current.route.policyHistory).toBeNull();
-});
-
-// The groups view can leave a group selected behind the organization's page. It
-// is cleared when a directory loads without it, which concerns only the group.
-test("clearing the selected group keeps the organization's policy history", () => {
-  const { result } = renderHook(() => useOrgManagerRoute({ groups }));
-  act(() => result.current.setView("organization"));
-  act(() => {
-    result.current.openPolicyHistoryRoute({ stateHash: "state-1" });
-  });
-  act(() => result.current.setSelectedGroupId(null));
-
-  expect(result.current.route.policyHistory).toEqual({ stateHash: "state-1" });
-});
-
-test.each(["organization", "groups"] as const)(
-  "leaving an organization closes its details on %s, keeping the section",
-  (view) => {
-    const { result } = renderHook(
-      () => ({
-        path: useMiniAppRouteSegments("org-manager"),
-        route: useOrgManagerRoute({ groups }),
-      }),
-      { wrapper: RoutedWrapper },
-    );
-    act(() =>
-      view === "groups"
-        ? result.current.route.openGroupRoute("admins")
-        : result.current.route.setView(view),
-    );
-    act(() =>
-      result.current.route.openPolicyHistoryRoute(
-        { stateHash: "state-1" },
-        { replace: true },
-      ),
-    );
-
-    act(() => result.current.route.closeOrganizationDetails());
-    expect(result.current.path.pathSegments).toEqual([view]);
-
-    // The version's entry was replaced: Back leaves for the section menu.
-    act(() => result.current.path.goBack());
-    expect(result.current.path.pathSegments).toEqual([]);
+test.each([
+  ["group", (route: Route) => route.selectGroup("admins"), closeGroup],
+  ["user", (route: Route) => route.selectUser("ada"), closeUser],
+])(
+  "Back does not lead to a %s that was closed as gone",
+  (_kind, open, close) => {
+    const view = renderRoute();
+    view.navigate((route) => route.setView("usage"));
+    view.navigate(open);
+    view.navigate(close);
+    view.back();
+    expect(view.path()).toEqual(["usage"]);
   },
 );
+
+test("closing a detail replaces it, so Back cannot lead into it again", () => {
+  const view = renderRoute();
+  view.navigate((route) => route.setView("usage"));
+  view.navigate((route) => route.selectUser("ada"));
+  expect(view.navigate((route) => route.closeDetail())).toEqual(["directory"]);
+  view.back();
+  expect(view.path()).toEqual(["usage"]);
+});

@@ -35,6 +35,7 @@ import {
   ExplorerItemViewProvider,
   useExplorerItemViewState,
 } from "./detail/item-views/explorerItemViewContext";
+import { ExplorerInfoNavigationProvider } from "./detail/row-detail/ExplorerInfoNavigation";
 import { useExplorerViewBreadcrumb } from "./diagnostics/useExplorerViewBreadcrumb";
 import { useExplorerRoutedChromeActions } from "./ExplorerRoutedChrome";
 import type { ExplorerAttributionProfileHydrationRequester } from "./hooks/explorerAttributionReadModel";
@@ -122,75 +123,77 @@ function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
   const dbReady = appData.infra.dbStatus === "ready";
 
   return (
-    <ExplorerDetailPanel
-      {...explorerDetailModelProps(model)}
-      onRecoveryChanged={model.onRecoveryChanged}
-      activateLinkedContainer={model.activateLinkedContainer}
-      attributionUserLabelResolver={params.resolveAttributionUserLabel}
-      blobPickTarget={blobPick.pickTarget}
-      blobStore={appData.infra.blobStore}
-      billingBlockedOrganizationId={params.billingBlockedOrganizationId}
-      billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
-      canActivateLinkedContainer={dbReady}
-      dbReady={dbReady}
-      canMutateDocumentLinks={model.canMutateDocumentLinks}
-      canShareWithPeer={model.canShareWithPeer}
-      contextTarget={model.contextMenuState.contextMenu?.id ?? null}
-      currentOrganizationId={appData.auth.organizationId}
-      currentSigningFingerprint={appData.crypto.signingFingerprint}
-      currentSelfContactLocalId={model.currentSelfContactLocalId}
-      currentUserId={appData.auth.userId}
-      documentListRevision={model.documentListRevision}
-      documentQueries={model.documentQueries}
-      documentSummaries={model.documentSummaries}
-      domainScope={appData.state.domainScope}
-      uploadManager={model.uploadManager}
-      initialEditingSelectedDocument={model.selectedDocumentStartsInEditMode}
-      isAuthenticated={appData.auth.isAuthenticated}
-      linkedContainerIdsByDocumentId={model.linkedContainerIdsByDocumentId}
-      loadBlobInfo={model.loadBlobInfo}
-      loadContainerInfo={model.loadContainerInfo}
-      loadDocumentAttributionRanges={model.loadDocumentAttributionRanges}
-      loadDocumentInfo={model.loadDocumentInfo}
-      loadDocumentSummary={model.loadDocumentSummary}
-      logError={appData.util.logError}
-      nodes={model.explorer.nodes}
-      online={appData.state.online}
-      organizationNamesById={model.organizationNamesById}
-      readModelProjection={params.readModelProjection}
-      readModelRevision={params.readModelRevision}
-      readModelScope={params.readModelScope}
-      requestAttributionProfileHydration={
-        params.requestAttributionProfileHydration
-      }
-      onCancelBlobPick={blobPick.cancelBlobPick}
-      onOpenGrant={params.onOpenGrant}
-      onPickBlob={blobPick.resolveBlobPick}
-      openInlineDocument={model.openInlineDocument}
-      onInitialEditingSelectedDocumentConsumed={
-        model.consumeInitialDocumentEditing
-      }
-      peerUserId={model.peerUserId}
-      folderState={model.folderState}
-      refreshError={model.refreshError}
-      selectDocumentProjection={model.selectDocumentProjection}
-      selectedNode={model.selection.selectedNode}
-      selectedDocument={model.selection.selectedDocument}
-      setContainerIcon={model.explorer.setContainerIcon}
-      setContainerPrimaryDocument={model.explorer.setContainerPrimaryDocument}
-      setDocumentIcon={model.setDocumentIcon}
-      trashSystemSlot={model.explorer.trashSystemSlot}
-      showDocumentEditRanges={isEnabled("document-edit-ranges")}
-      showHeaderSyncIndicator={isEnabled("explorer-header-sync-indicator")}
-      showLinkedDocumentActivationControls={isEnabled(
-        "linked-document-activation-controls",
-      )}
-      shareWithGroup={model.explorer.shareWithGroup}
-      shareWithUser={model.explorer.shareWithUser}
-      unlinkDocument={model.unlinkDocument}
-      versionCopy={model.documentVersionCopy}
-      visibleSystemSlots={model.explorer.visibleSystemSlots}
-    />
+    <ExplorerInfoNavigationProvider value={model.routeState.infoNavigation}>
+      <ExplorerDetailPanel
+        {...explorerDetailModelProps(model)}
+        onRecoveryChanged={model.onRecoveryChanged}
+        activateLinkedContainer={model.activateLinkedContainer}
+        attributionUserLabelResolver={params.resolveAttributionUserLabel}
+        blobPickTarget={blobPick.pickTarget}
+        blobStore={appData.infra.blobStore}
+        billingBlockedOrganizationId={params.billingBlockedOrganizationId}
+        billingBlockedOrganizationIds={params.billingBlockedOrganizationIds}
+        canActivateLinkedContainer={dbReady}
+        dbReady={dbReady}
+        canMutateDocumentLinks={model.canMutateDocumentLinks}
+        canShareWithPeer={model.canShareWithPeer}
+        contextTarget={model.contextMenuState.contextMenu?.id ?? null}
+        currentOrganizationId={appData.auth.organizationId}
+        currentSigningFingerprint={appData.crypto.signingFingerprint}
+        currentSelfContactLocalId={model.currentSelfContactLocalId}
+        currentUserId={appData.auth.userId}
+        documentListRevision={model.documentListRevision}
+        documentQueries={model.documentQueries}
+        documentSummaries={model.documentSummaries}
+        domainScope={appData.state.domainScope}
+        uploadManager={model.uploadManager}
+        initialEditingSelectedDocument={model.selectedDocumentStartsInEditMode}
+        isAuthenticated={appData.auth.isAuthenticated}
+        linkedContainerIdsByDocumentId={model.linkedContainerIdsByDocumentId}
+        loadBlobInfo={model.loadBlobInfo}
+        loadContainerInfo={model.loadContainerInfo}
+        loadDocumentAttributionRanges={model.loadDocumentAttributionRanges}
+        loadDocumentInfo={model.loadDocumentInfo}
+        loadDocumentSummary={model.loadDocumentSummary}
+        logError={appData.util.logError}
+        nodes={model.explorer.nodes}
+        online={appData.state.online}
+        organizationNamesById={model.organizationNamesById}
+        readModelProjection={params.readModelProjection}
+        readModelRevision={params.readModelRevision}
+        readModelScope={params.readModelScope}
+        requestAttributionProfileHydration={
+          params.requestAttributionProfileHydration
+        }
+        onCancelBlobPick={blobPick.cancelBlobPick}
+        onOpenGrant={params.onOpenGrant}
+        onPickBlob={blobPick.resolveBlobPick}
+        openInlineDocument={model.openInlineDocument}
+        onInitialEditingSelectedDocumentConsumed={
+          model.consumeInitialDocumentEditing
+        }
+        peerUserId={model.peerUserId}
+        folderState={model.folderState}
+        refreshError={model.refreshError}
+        selectDocumentProjection={model.selectDocumentProjection}
+        selectedNode={model.selection.selectedNode}
+        selectedDocument={model.selection.selectedDocument}
+        setContainerIcon={model.explorer.setContainerIcon}
+        setContainerPrimaryDocument={model.explorer.setContainerPrimaryDocument}
+        setDocumentIcon={model.setDocumentIcon}
+        trashSystemSlot={model.explorer.trashSystemSlot}
+        showDocumentEditRanges={isEnabled("document-edit-ranges")}
+        showHeaderSyncIndicator={isEnabled("explorer-header-sync-indicator")}
+        showLinkedDocumentActivationControls={isEnabled(
+          "linked-document-activation-controls",
+        )}
+        shareWithGroup={model.explorer.shareWithGroup}
+        shareWithUser={model.explorer.shareWithUser}
+        unlinkDocument={model.unlinkDocument}
+        versionCopy={model.documentVersionCopy}
+        visibleSystemSlots={model.explorer.visibleSystemSlots}
+      />
+    </ExplorerInfoNavigationProvider>
   );
 }
 

@@ -16,6 +16,7 @@ import {
   createDisabledRosterUserFixture,
   createUserDetailFixture,
 } from "../../../../test/helpers/org-manager/directoryFixtures";
+import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { installProfileEditorHost } from "../../../../test/helpers/org-manager/profileEditorHarness";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import type { NamedUserDetail } from "../grants/namedGrants";
@@ -39,6 +40,11 @@ afterEach(() => {
   closeSdkHost();
 });
 
+const RoutedUserDetailView = withOrgManagerRoute(UserDetailView, {
+  tab: "profile",
+  userId: "user-1",
+  view: "directory",
+});
 const rosterUser = createDisabledRosterUserFixture();
 const detail = createUserDetailFixture(rosterUser);
 
@@ -70,10 +76,10 @@ function TestProviders({ children }: PropsWithChildren) {
 }
 
 function userDetailElement(
-  props: Partial<Parameters<typeof UserDetailView>[0]> = {},
+  props: Partial<Parameters<typeof RoutedUserDetailView>[0]> = {},
 ) {
   return (
-    <UserDetailView
+    <RoutedUserDetailView
       memberGroupId={null}
       canEditRosterProfile={false}
       canRevokeGrants={false}
@@ -82,6 +88,7 @@ function userDetailElement(
       pending={false}
       mutating={false}
       onRosterProfileDisplayNameChange={() => undefined}
+      onRosterProfileEditStarted={() => undefined}
       openGrantRoute={() => undefined}
       openGroupRoute={() => undefined}
       organizationId={detail.organizationId}
@@ -95,7 +102,7 @@ function userDetailElement(
 }
 
 function renderUserDetailView(
-  props: Partial<Parameters<typeof UserDetailView>[0]> = {},
+  props: Partial<Parameters<typeof RoutedUserDetailView>[0]> = {},
 ) {
   return render(userDetailElement(props), { wrapper: TestProviders });
 }
@@ -230,35 +237,30 @@ test("roster detail tabs show only the selected section", async () => {
   );
 });
 
-test("a roster edit request opens the profile tab", async () => {
-  const view = renderUserDetailView({ canEditRosterProfile: true });
-  const tabs = view.getByRole("tablist", {
-    name: ORG_MANAGER_LABELS.rosterDetailTabsLabel,
-  });
-
-  fireEvent.click(
-    within(tabs).getByRole("tab", { name: ORG_MANAGER_LABELS.groups }),
-  );
-  view.rerender(
+test("an edit request starts one edit, and is then done with", async () => {
+  let startedCount = 0;
+  const element = (rosterProfileEditRequestKey: number | null) =>
     userDetailElement({
       canEditRosterProfile: true,
-      rosterProfileEditRequestKey: 1,
-    }),
-  );
+      onRosterProfileEditStarted: () => {
+        startedCount += 1;
+      },
+      rosterProfileEditRequestKey,
+    });
+  const view = render(element(1), { wrapper: TestProviders });
+  const toolbar = within(view.getByRole("toolbar", { name: "Toolbar" }));
 
-  await waitFor(() => {
-    expect(
-      within(tabs)
-        .getByRole("tab", { name: ORG_MANAGER_LABELS.profile })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
-    expect(
-      within(view.getByRole("toolbar", { name: "Toolbar" })).getByRole(
-        "button",
-        { name: ORG_MANAGER_LABELS.done },
-      ),
-    ).toBeTruthy();
+  const done = await toolbar.findByRole("button", {
+    name: ORG_MANAGER_LABELS.done,
   });
+  expect(startedCount).toBe(1);
+
+  view.rerender(element(null));
+  fireEvent.click(done);
+  expect(
+    toolbar.getByRole("button", { name: ORG_MANAGER_LABELS.edit }),
+  ).toBeTruthy();
+  expect(startedCount).toBe(1);
 });
 
 test("an administrator requires two-factor of an active member", () => {

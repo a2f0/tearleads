@@ -5,13 +5,8 @@ import {
   createDomainScope,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { renderInfoPage } from "../../../test/helpers/explorer/infoPage";
 import { ExplorerContainerInfoPanel } from "../../mini-apps/explorer/detail/container/ExplorerContainerInfoPanel";
 import { ContainerPrimaryDocumentField } from "./ContainerPrimaryDocumentField";
 
@@ -47,7 +42,7 @@ test("General owns the actual dropdown and preserves pending saves and failures 
       totalCount: 0,
     }),
   } as unknown as ContainerDocumentQueries;
-  const view = render(
+  const view = renderInfoPage(
     <ExplorerContainerInfoPanel
       canManageIcon={false}
       canShareContainer

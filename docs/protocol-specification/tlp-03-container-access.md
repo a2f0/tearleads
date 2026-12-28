@@ -3,6 +3,9 @@
 Part of the [protocol specification](../protocol-specification.md)
 (`draft-tearleads-protocol-00`). Normative keywords follow `TLP-01`
 ([tlp-01-foundations.md](./tlp-01-foundations.md#status-and-normative-conventions)).
+For the consolidated container grant (`read`, `write`, `admin`) and built-in
+grant matrix, see
+[permissions.md](../permissions.md#container-access-grants).
 
 ## Container Access And KEK Protocol
 

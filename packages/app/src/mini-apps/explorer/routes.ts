@@ -1,18 +1,33 @@
 import type { ContainerNode } from "@tearleads/client-sdk";
 import { isExplorerOrphanedDocumentsId } from "../../stores/explorer/orphanedDocuments";
+import {
+  type ExplorerInfoPlace,
+  FIRST_EXPLORER_INFO_PLACE,
+  formatExplorerInfoPlace,
+  parseExplorerInfoPlace,
+} from "./model/explorerInfoPlace";
+
+/** A page of tabs. Its place is left out where the page opens: its first tab. */
+interface ExplorerInfoPage {
+  place?: ExplorerInfoPlace | undefined;
+}
 
 export type ExplorerRoute =
   | { view: "selection" }
   | { view: "blob-browser"; blobId: string | null; storageKey: string | null }
   | { view: "sync-lanes" }
-  | { view: "sync-lane-detail"; laneKey: string }
+  | ({ view: "sync-lane-detail"; laneKey: string } & ExplorerInfoPage)
   | { view: "outgoing" }
   | { view: "write-queue-entry"; entryKey: string }
   | { view: "incoming" }
   | { view: "new-structured-document"; containerId: string }
-  | { view: "container-info"; containerId: string }
+  | ({ view: "container-info"; containerId: string } & ExplorerInfoPage)
   | { view: "document-selection"; containerId: string; localId: string }
-  | { view: "document-info"; containerId: string; localId: string }
+  | ({
+      view: "document-info";
+      containerId: string;
+      localId: string;
+    } & ExplorerInfoPage)
   | { view: "document-history"; containerId: string; localId: string };
 
 export const DEFAULT_EXPLORER_ROUTE: ExplorerRoute = { view: "selection" };
@@ -33,11 +48,43 @@ export interface ExplorerRouteNavigationOptions {
   replace?: boolean | undefined;
 }
 
+/** Opens the blob list, or in its place the blob an id or storage key names. */
+export type OpenExplorerBlobRoute = (
+  input?: {
+    blobId?: string | null | undefined;
+    storageKey?: string | null | undefined;
+  },
+  options?: ExplorerRouteNavigationOptions,
+) => void;
+
 export type ExplorerRouteSetter = (
   nextRoute: ExplorerRoute,
   selectedId?: string | null | undefined,
   options?: ExplorerRouteNavigationOptions,
 ) => void;
+
+/** Where a page of tabs is open; its first tab for any other route. */
+export function readExplorerInfoPlace(route: ExplorerRoute): ExplorerInfoPlace {
+  return ("place" in route && route.place) || FIRST_EXPLORER_INFO_PLACE;
+}
+
+/** The same page of tabs at another place. */
+export function moveExplorerInfoRoute(
+  route: ExplorerRoute,
+  { rowKey, tab }: ExplorerInfoPlace,
+): ExplorerRoute {
+  switch (route.view) {
+    case "container-info":
+    case "document-info":
+    case "sync-lane-detail":
+      return {
+        ...route,
+        place: parseExplorerInfoPlace(route.view, tab, rowKey),
+      };
+    default:
+      return route;
+  }
+}
 
 function parseExplorerBlobRoute(
   pathSegments: ReadonlyArray<string>,
@@ -67,14 +114,18 @@ function parseExplorerBlobRoute(
 function parseExplorerContainerRoute(
   pathSegments: ReadonlyArray<string>,
 ): ExplorerRouteSnapshot {
-  const [, containerId, third, fourth, fifth] = pathSegments;
+  const [, containerId, third, fourth, fifth, sixth, seventh] = pathSegments;
   if (!containerId) {
     return { route: DEFAULT_EXPLORER_ROUTE, selectedId: null };
   }
 
   if (third === "info") {
     return {
-      route: { containerId, view: "container-info" },
+      route: {
+        containerId,
+        place: parseExplorerInfoPlace("container-info", fourth, fifth),
+        view: "container-info",
+      },
       selectedId: containerId,
     };
   }
@@ -98,6 +149,7 @@ function parseExplorerContainerRoute(
           route: {
             containerId,
             localId: fourth,
+            place: parseExplorerInfoPlace("document-info", sixth, seventh),
             view: "document-info",
           },
         }
@@ -117,9 +169,15 @@ function parseExplorerContainerRoute(
 function parseExplorerSyncRoute(
   pathSegments: ReadonlyArray<string>,
 ): ExplorerRouteSnapshot {
-  const [, second, third] = pathSegments;
+  const [, second, third, fourth] = pathSegments;
   if (second === "lanes" && third) {
-    return { route: { laneKey: third, view: "sync-lane-detail" } };
+    return {
+      route: {
+        laneKey: third,
+        place: parseExplorerInfoPlace("sync-lane-detail", fourth, null),
+        view: "sync-lane-detail",
+      },
+    };
   }
 
   return { route: { view: "sync-lanes" } };
@@ -180,7 +238,12 @@ export function formatExplorerRouteSegments(
     case "sync-lanes":
       return ["sync"];
     case "sync-lane-detail":
-      return ["sync", "lanes", route.laneKey];
+      return [
+        "sync",
+        "lanes",
+        route.laneKey,
+        ...formatExplorerInfoPlace(route.place),
+      ];
     case "outgoing":
       return ["outgoing"];
     case "write-queue-entry":
@@ -188,7 +251,12 @@ export function formatExplorerRouteSegments(
     case "incoming":
       return ["incoming"];
     case "container-info":
-      return ["containers", route.containerId, "info"];
+      return [
+        "containers",
+        route.containerId,
+        "info",
+        ...formatExplorerInfoPlace(route.place),
+      ];
     case "new-structured-document":
       return ["containers", route.containerId, "new"];
     case "document-selection":
@@ -208,6 +276,7 @@ export function formatExplorerRouteSegments(
         "documents",
         route.localId,
         "info",
+        ...formatExplorerInfoPlace(route.place),
       ];
   }
 }

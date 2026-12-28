@@ -11,6 +11,7 @@ import {
   createBlobRows,
   EMPTY_BLOB_STORE,
 } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
+import { RoutedBlobBrowser } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 import {
   focusInNewElement,
   mockTouchFirstDevice,
@@ -21,8 +22,7 @@ import {
 } from "../../../../components/mini-app/layout/MiniAppTabs";
 import { BlobPickSurface } from "../../../shared/blob-pick/blob-list/BlobListScreen";
 import { BLOB_LIST_LABELS } from "../../../shared/blob-pick/blob-list/blobListLabels";
-import type { BlobBrowserRoute } from "../../../shared/blob-pick/blob-list/blobListState";
-import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
+import type { BlobBrowserRoute } from "./useBlobBrowserData";
 
 afterEach(cleanup);
 
@@ -34,7 +34,7 @@ const loadBlobInfo = async () => ({ rows: ROWS, totalCount: ROWS.length });
 
 function BlobBrowser(props: { route?: BlobBrowserRoute | undefined }) {
   return (
-    <ExplorerBlobBrowserPanel
+    <RoutedBlobBrowser
       blobStore={EMPTY_BLOB_STORE}
       loadBlobInfo={loadBlobInfo}
       nodes={[]}

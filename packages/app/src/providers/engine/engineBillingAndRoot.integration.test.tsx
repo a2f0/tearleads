@@ -6,6 +6,7 @@ import {
   claimEngineNativeSubscription,
   createEngineStripeCheckout,
   createEngineStripeCheckoutSession,
+  listEngineAccessiblePendingBlobDeletions,
   listEnginePendingBlobDeletions,
   listEngineUserOrganizations,
   loadEngineBilling,
@@ -95,7 +96,10 @@ test("billing and organization query workflows route through remoteBillingWorkfl
           ok: true,
         };
       }
-      if (operation === "listPendingBlobDeletions") {
+      if (
+        operation === "listPendingBlobDeletions" ||
+        operation === "listAccessiblePendingBlobDeletions"
+      ) {
         return { data: { blobs: [], nextAfterId: null }, ok: true };
       }
       if (operation === "billing") {
@@ -192,6 +196,10 @@ test("billing and organization query workflows route through remoteBillingWorkfl
     ).toBe("updated");
     expect(
       (await listEnginePendingBlobDeletions(harness.client, "org-1")).ok,
+    ).toBe(true);
+    expect(
+      (await listEngineAccessiblePendingBlobDeletions(harness.client, "org-1"))
+        .ok,
     ).toBe(true);
 
     expect(await loadEngineBilling(harness.client, "org-1")).toBeTruthy();

@@ -10,9 +10,12 @@ import {
   MiniAppTabPanel,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
+import type { ExplorerInfoTabOf } from "../../model/explorerInfoPlace";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { ExplorerIconTab } from "../ExplorerIconTab";
+import { useExplorerInfoTab } from "../row-detail/ExplorerInfoNavigation";
+import { ExplorerInfoUnlistedRow } from "../row-detail/ExplorerInfoRowDetail";
 import {
   ExplorerContainerInfoActions,
   ExplorerContainerInfoHeader,
@@ -29,11 +32,12 @@ import {
   ExplorerContainerInfoPrincipalGrantsSection,
 } from "./ExplorerContainerInfoSharingSections";
 import {
-  type ContainerInfoTabId,
   type ExplorerContainerInfoPanelProps,
   type ExplorerContainerInfoShareDraft,
   useExplorerContainerInfoPanelState,
 } from "./useExplorerContainerInfoPanelState";
+
+type ContainerInfoTabId = ExplorerInfoTabOf<"container-info">;
 
 const CONTAINER_INFO_TABS: ReadonlyArray<
   MiniAppTabDescriptor<ContainerInfoTabId>
@@ -44,22 +48,6 @@ const CONTAINER_INFO_TABS: ReadonlyArray<
   { id: "security", label: EXPLORER_LABELS.containerInfoSecurityTab },
   { id: "sync", label: EXPLORER_LABELS.containerInfoSyncTab },
 ];
-
-function ExplorerContainerInfoTabs(params: {
-  activeTab: ContainerInfoTabId;
-  idPrefix: string;
-  setActiveTab: (tab: ContainerInfoTabId) => void;
-}) {
-  return (
-    <MiniAppTabList
-      activeTab={params.activeTab}
-      idPrefix={params.idPrefix}
-      label={EXPLORER_LABELS.containerInfoTabsLabel}
-      onSelect={params.setActiveTab}
-      tabs={CONTAINER_INFO_TABS}
-    />
-  );
-}
 
 function ContainerInfoRemoteStatus(params: {
   containerInfo: ContainerInfo | null;
@@ -134,7 +122,8 @@ function ExplorerContainerInfoSharingSections(params: {
 }
 
 // Remote-only tabs say so once loading settles without an error and the
-// container still has no remote info, and while offline that it may be old.
+// container still has no remote info, and while offline that it may be old. A
+// row that a link names stays named: its table can still come with the network.
 function ExplorerContainerInfoRemoteNote(params: {
   activeTab: ContainerInfoTabId;
   containerInfoError: string | null;
@@ -154,7 +143,10 @@ function ExplorerContainerInfoRemoteNote(params: {
     return null;
   }
   return (
-    <MiniAppStatus>{EXPLORER_LABELS.containerInfoNoRemoteInfo}</MiniAppStatus>
+    <>
+      <MiniAppStatus>{EXPLORER_LABELS.containerInfoNoRemoteInfo}</MiniAppStatus>
+      <ExplorerInfoUnlistedRow />
+    </>
   );
 }
 
@@ -226,7 +218,10 @@ function ExplorerContainerInfoTabPanel(params: {
         activeTab={params.activeTab}
         containerInfoError={params.containerInfoError}
         hasRemoteInfo={remoteInfo !== null}
-        isLoadingContainerInfo={params.isLoadingContainerInfo}
+        // There is no info at all until the first load has started.
+        isLoadingContainerInfo={
+          params.isLoadingContainerInfo || params.containerInfo === null
+        }
         online={params.online}
       />
       {params.activeTab === "sharing" && remoteInfo ? (
@@ -258,19 +253,19 @@ function ExplorerContainerInfoTabPanel(params: {
 }
 
 function ExplorerContainerInfoFrame(params: {
+  activeTab: ContainerInfoTabId;
   panel: ExplorerContainerInfoPanelProps;
   state: ReturnType<typeof useExplorerContainerInfoPanelState>;
+  setActiveTab: (tab: ContainerInfoTabId) => void;
   tabIdPrefix: string;
 }) {
-  const { panel, state, tabIdPrefix } = params;
+  const { activeTab, panel, setActiveTab, state, tabIdPrefix } = params;
   const {
-    activeTab,
     containerInfo,
     containerInfoError,
     handleShareWithPeer,
     isLoadingContainerInfo,
     isSubmitting,
-    setActiveTab,
     setPanelError,
     shareDraft,
   } = state;
@@ -278,10 +273,12 @@ function ExplorerContainerInfoFrame(params: {
   return (
     <div className="explorer-info-frame" hidden={isSubmitting}>
       <div className="explorer-info">
-        <ExplorerContainerInfoTabs
+        <MiniAppTabList
           activeTab={activeTab}
           idPrefix={tabIdPrefix}
-          setActiveTab={setActiveTab}
+          label={EXPLORER_LABELS.containerInfoTabsLabel}
+          onSelect={setActiveTab}
+          tabs={CONTAINER_INFO_TABS}
         />
         <ContainerInfoRemoteStatus
           containerInfo={containerInfo}
@@ -316,17 +313,25 @@ function ExplorerContainerInfoFrame(params: {
   );
 }
 
+/** Starts over for another folder, whose rows are not among this one's. */
 export function ExplorerContainerInfoPanel(
   params: ExplorerContainerInfoPanelProps,
 ) {
+  return <ExplorerContainerInfoPage key={params.containerId} {...params} />;
+}
+
+function ExplorerContainerInfoPage(params: ExplorerContainerInfoPanelProps) {
   const state = useExplorerContainerInfoPanelState(params);
+  const [activeTab, setActiveTab] = useExplorerInfoTab(
+    CONTAINER_INFO_TABS,
+    "general",
+  );
   const tabIdPrefix = useId();
   const { isSubmitting, shareDraft, submitState } = state;
 
   return (
     <MiniAppFormPanel
       className="explorer-detail explorer-detail--container-info"
-      key={params.containerId}
       onSubmit={state.handleShare}
       scroll
     >
@@ -340,7 +345,9 @@ export function ExplorerContainerInfoPanel(
       ) : null}
       {/* Keep the General field's save owner mounted during sharing. */}
       <ExplorerContainerInfoFrame
+        activeTab={activeTab}
         panel={params}
+        setActiveTab={setActiveTab}
         state={state}
         tabIdPrefix={tabIdPrefix}
       />
@@ -360,7 +367,7 @@ export function ExplorerContainerInfoPanel(
         showShareButton={
           !isSubmitting &&
           params.canShareContainer &&
-          state.activeTab === "sharing" &&
+          activeTab === "sharing" &&
           Boolean(state.containerInfo?.remoteInfo)
         }
       />

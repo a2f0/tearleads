@@ -5,6 +5,7 @@ import type {
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
   OrganizationPolicyHistory,
+  OrganizationUserDetail,
 } from "@tearleads/client-sdk";
 import { useMemo, useState } from "react";
 import {
@@ -34,6 +35,9 @@ export function useOrgManagerDataState(
   const [organizationPolicyHistory, setOrganizationPolicyHistory] =
     useState<OrganizationPolicyHistory | null>(null);
   const [grants, setGrants] = useState<OrganizationContainerGrants | null>(
+    null,
+  );
+  const [userDetail, setUserDetail] = useState<OrganizationUserDetail | null>(
     null,
   );
   const [loading, setLoading] = useState(false);
@@ -74,5 +78,7 @@ export function useOrgManagerDataState(
     setMutating,
     setOrganizationPolicyHistory,
     setReadModelCursor,
+    setUserDetail,
+    userDetail,
   };
 }

@@ -8,7 +8,9 @@ The [access plane](./glossary/access.md#access-plane) is driven by signed
 indexes those manifests, but the authorization state itself is
 client-verifiable.
 
-For shared protocol terminology, see [glossary.md](./glossary.md).
+For shared protocol terminology, see [glossary.md](./glossary.md). For the
+consolidated permission matrix across container grants, organization roles,
+key custody, and root operators, see [permissions.md](./permissions.md).
 
 Protected objects are:
 

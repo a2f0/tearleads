@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { apiResponse } from "./signedInGetInfo";
 
 export async function switchToWindowedDesktop(page: Page): Promise<void> {
@@ -18,6 +18,14 @@ export async function switchToWindowedDesktop(page: Page): Promise<void> {
     await expect(pane).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await expect(pane.locator(".pane-footer")).toBeVisible();
+}
+
+/** The window of one app, by its title. */
+export function appWindow(page: Page, name: string): Locator {
+  return page
+    .locator(".pane:not(.pane-hidden)")
+    .first()
+    .getByRole("region", { exact: true, name });
 }
 
 export async function openWindowedDesktop(page: Page): Promise<void> {

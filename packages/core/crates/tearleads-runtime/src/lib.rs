@@ -73,6 +73,7 @@ mod commands_remote_org_parse;
 mod commands_remote_org_policy_persist;
 mod commands_remote_org_remat;
 mod commands_remote_org_remat_plan;
+mod commands_remote_org_remat_staged;
 mod commands_remote_org_remat_targets;
 mod commands_remote_org_stored_key;
 mod commands_remote_recover_attachments;
@@ -384,6 +385,8 @@ mod tests_remote_org_proto_groups;
 mod tests_remote_org_removed_device;
 #[cfg(all(test, feature = "billing"))]
 mod tests_remote_org_restore;
+#[cfg(test)]
+mod tests_remote_org_staged_rekey;
 #[cfg(test)]
 mod tests_remote_pairing_fixtures;
 #[cfg(test)]

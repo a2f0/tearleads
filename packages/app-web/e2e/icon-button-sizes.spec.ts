@@ -1,8 +1,12 @@
 import type { Locator, Page } from "@playwright/test";
 import { openWindowedApp, showExplorerSidebar } from "../screenshots/appShell";
 import { expect, test } from "./appTest";
+import { openHeaderGetInfo } from "./explorerGetInfo";
 import { settleAnimations } from "./searchPage";
-import { openWindowedDesktop } from "./windowedDesktop";
+import {
+  openWindowedDesktop,
+  switchToWindowedDesktop,
+} from "./windowedDesktop";
 
 /*
  * Every button that draws only an icon is one size: 28px around an 18px icon in
@@ -212,3 +216,30 @@ for (const [device, viewport] of [
     await expectIconButtons(page, TOUCH, [/^(Expand|Collapse) container$/u]);
   });
 }
+
+/** The icon after each id that copies itself, beside the id it copies. */
+async function expectCopyIcons(page: Page, side: number): Promise<void> {
+  const icons = page.locator(".mini-app-copy-value svg");
+  await expect(icons.first()).toBeVisible({ timeout: 30_000 });
+  await settleAnimations(page);
+  const sizes = await icons.evaluateAll((drawn) =>
+    drawn.map((icon) => {
+      const { height, width } = icon.getBoundingClientRect();
+      return { height, width };
+    }),
+  );
+  expect(sizes).toEqual(sizes.map(() => ({ height: side, width: side })));
+}
+
+test("an id's copy icon is the size of a button's icon", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("/app/explorer");
+  await page.getByRole("button", { name: "New Document" }).first().click();
+  await page.getByRole("button", { name: "Blood Pressure" }).click();
+  await openHeaderGetInfo(page, "document");
+  await expectCopyIcons(page, 24);
+
+  await switchToWindowedDesktop(page);
+  await expectCopyIcons(page, 18);
+});

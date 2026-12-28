@@ -19,8 +19,11 @@
   overflow-wrap: anywhere;
 }
 
+/* Drawn at an icon button's icon size, so every copy icon is one size. */
 .mini-app-copy-value svg {
   flex: 0 0 auto;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
   opacity: var(--opacity-muted);
 }
 
