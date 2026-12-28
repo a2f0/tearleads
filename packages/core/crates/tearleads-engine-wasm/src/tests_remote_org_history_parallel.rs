@@ -298,6 +298,21 @@ fn find_group<'a>(fixture: &'a SixGroupOrgFixture, url: &str) -> &'a SignedPrinc
         .unwrap()
 }
 
+fn deliver_group(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    fixture: &SixGroupOrgFixture,
+    slot: &(u64, String),
+) -> Value {
+    deliver_json(
+        host,
+        state,
+        slot.0,
+        200,
+        &single_version_history_json(find_group(fixture, &slot.1)),
+    )
+}
+
 fn read_local_org_page(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -402,14 +417,9 @@ fn parallel_org_history_cancels_all_sibling_slots_atomically_on_refusal_offline_
     assert_eq!(refused["activeHttpRequestIds"], json!([]));
     assert_eq!(refused["activeForegroundWorkflowIds"], json!([]));
     // Late response for dropped sibling slot is ignored cleanly.
-    let late = deliver_json(
-        &host,
-        &mut state,
-        inflight[1].0,
-        200,
-        &single_version_history_json(&fixture.groups[2]),
+    assert!(
+        deliver_group(&host, &mut state, &fixture, &inflight[1])["lastWorkflowResult"].is_null()
     );
-    assert!(late["lastWorkflowResult"].is_null());
 
     // 2 & 3. Offline suspension and logout each emit exactly ONE cancelled result for 4 slots.
     for (cmd, params) in [
@@ -444,26 +454,26 @@ fn parallel_org_history_cancels_all_sibling_slots_on_session_refusal_and_restore
     assert_eq!(refused["lastWorkflowResult"]["requestId"], wf_id);
     assert_eq!(refused["activeHttpRequestIds"], json!([]));
     assert_eq!(refused["activeForegroundWorkflowIds"], json!([]));
-    // Late sibling 200 produces no duplicate workflow result.
-    let late = deliver_json(
-        &host,
-        &mut state,
-        inflight[1].0,
-        200,
-        &single_version_history_json(find_group(&fixture, &inflight[1].1)),
+    assert!(
+        deliver_group(&host, &mut state, &fixture, &inflight[1])["lastWorkflowResult"].is_null()
     );
-    assert!(late["lastWorkflowResult"].is_null());
 
-    // 2. Backup restore while 4 parallel slots are in flight emits 1 replay_diverged and drops siblings.
+    // 2. Backup restore while 4 parallel slots are in flight + 1 queued: pump with a free slot
+    //    must not dispatch the queued group, and delivery emits 1 replay_diverged + drops siblings.
     let (h2, mut st2, fix2, wf_id2, inflight2) = start_six_group_parallel_fanout();
     st2.note_restore(&h2);
-    let restored = deliver_json(
-        &h2,
-        &mut st2,
-        inflight2[0].0,
-        200,
-        &single_version_history_json(find_group(&fix2, &inflight2[0].1)),
+    let mut pump_effects = Vec::new();
+    let sync = st2.sync.as_mut().unwrap();
+    let _ = sync.driver.take_matching_http(inflight2[3].0);
+    assert!(
+        sync.pump_parallel_policy_reads(&h2, &mut pump_effects)
+            .is_none()
     );
+    assert!(
+        pump_effects.is_empty(),
+        "pre-restore workflow must not dispatch queued groups: {pump_effects:?}"
+    );
+    let restored = deliver_group(&h2, &mut st2, &fix2, &inflight2[0]);
     assert_eq!(restored["lastWorkflowResult"]["ok"], false);
     assert_eq!(restored["lastWorkflowResult"]["requestId"], wf_id2);
     assert_eq!(
@@ -478,14 +488,5 @@ fn parallel_org_history_cancels_all_sibling_slots_on_session_refusal_and_restore
         );
     }
     assert_eq!(restored["activeForegroundWorkflowIds"], json!([]));
-    assert!(
-        deliver_json(
-            &h2,
-            &mut st2,
-            inflight2[1].0,
-            200,
-            &single_version_history_json(find_group(&fix2, &inflight2[1].1)),
-        )["lastWorkflowResult"]
-            .is_null()
-    );
+    assert!(deliver_group(&h2, &mut st2, &fix2, &inflight2[1])["lastWorkflowResult"].is_null());
 }

@@ -86,7 +86,7 @@ export function createEngineClientTransportPushHandlers(
   return {
     onEngineRestart: () => {
       // Views are read again: what the old engine announced last may be lost.
-      onInvalidation(allSlices);
+      onInvalidation([...allSlices, ORG_POLICY_HISTORY_PROGRESS_KEY]);
       emitTo(events.engineRestart, undefined);
     },
     onHttpMetric: (event) => emitTo(events.httpMetric, event),

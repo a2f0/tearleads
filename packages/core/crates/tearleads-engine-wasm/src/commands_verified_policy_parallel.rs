@@ -6,7 +6,7 @@
 //! lightweight [`PolicyHistorySlotOpState`] inside `driver.http_ops`. Extra
 //! parallel group slots are admitted only within
 //! `MAX_FOREGROUND_CONCURRENT_HTTP` (`4`) and never expand concurrency while an
-//! exclusive drain lease is held. Progressive `"org-manager"` slice
+//! exclusive drain lease is held. Progressive `"org-policy-history"`
 //! invalidations fire as verified directories and group histories persist.
 
 use std::fmt;
@@ -198,7 +198,10 @@ impl WasmSyncRuntime {
         let queued_ids: Vec<u64> = self
             .parallel_policy_reads
             .iter()
-            .filter_map(|(&wf_id, wf)| wf.step.has_queued_parallel_groups().then_some(wf_id))
+            .filter_map(|(&wf_id, wf)| {
+                (wf_id >= self.first_request_since_restore && wf.step.has_queued_parallel_groups())
+                    .then_some(wf_id)
+            })
             .collect();
         for wf_id in queued_ids {
             if self.available_parallel_foreground_slots(now_ms) == 0 {

@@ -300,8 +300,10 @@ updates (`EngineClient.onPolicyHistoryUpdated`) without invalidating unrelated
 offline-capable verified snapshot directly from SQLite
 ([`policy_history_page_local.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_local.rs)),
 setting `isComplete: true` once every directory and cited group on the page is
-held locally. This read endpoint is available to current organization members,
-including non-admin members.
+held locally; any group not held locally is reported as `"pending"` because
+server refusals for withheld deleted groups are not persisted. This read
+endpoint is available to current organization members, including non-admin
+members.
 
 `OrganizationPolicyHistoryEntry.groupChanges` describes group creation, deletion,
 membership, grants, and key rotation; `null` means the server gave no answer or

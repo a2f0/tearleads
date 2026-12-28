@@ -49,7 +49,11 @@ pub struct LocalPolicyHistorySnapshot {
 /// Performs zero HTTP. Returns `Ok(None)` if local SQLite does not yet hold the
 /// Merkle-verified principal history covering `pinned_state_hash` (or if
 /// `before_version` falls outside the verified history, or for a group when no
-/// verified local organization directory vouches for that group).
+/// verified local organization directory vouches for that group). For
+/// organization pages, any group whose needed states are not held locally is
+/// reported as `"pending"` (`"unavailable"` is determined only when the server
+/// withholds a deleted group's history during a remote read and is not
+/// persisted locally).
 ///
 /// # Errors
 /// Returns [`SyncError`] on storage error or fail-closed false group policy detection.

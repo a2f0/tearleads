@@ -204,7 +204,7 @@ impl WasmSyncRuntime {
             Err(err) => return finish_now(Err(err)),
         };
         let mut effects = Vec::new();
-        let workflow_id = match self.start_initial_admin_get(
+        if let Err(err) = self.start_initial_admin_get(
             now_ms,
             &path,
             |workflow_id| {
@@ -218,10 +218,8 @@ impl WasmSyncRuntime {
             },
             &mut effects,
         )? {
-            Ok(workflow_id) => workflow_id,
-            Err(err) => return finish_now(Err(err)),
-        };
-        let _ = workflow_id;
+            return finish_now(Err(err));
+        }
         Ok((effects, None))
     }
 

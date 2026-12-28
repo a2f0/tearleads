@@ -466,6 +466,11 @@ describe("createEngineClient with direct NativeEngineHost transport", () => {
       expect(sliceEvents).toEqual([]);
       expect(sliceFetches).toBe(initialFetches);
 
+      // Engine restart re-announces org-policy-history too so listeners never miss progress.
+      pushRef.current?.onEngineRestart?.();
+      await Promise.resolve();
+      expect(policyTicks).toBe(2);
+
       unsubPolicy?.();
       unsubInvalidated?.();
       unsubSlice();
