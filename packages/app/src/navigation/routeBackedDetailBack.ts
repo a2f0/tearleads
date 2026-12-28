@@ -33,9 +33,9 @@
  * branch on the mode here.
  *
  * Detail state that is NOT route-backed is the other case, and must register in
- * every mode, because no Back stack can restore it: the blob browser's drill-in
- * is internal component state, so it registers unconditionally (and outranks a
- * route-level action by priority).
+ * every mode, because no Back stack can restore it: picking a blob for a
+ * document is internal component state, so its cancel registers unconditionally
+ * (and outranks a route-level action by priority).
  */
 export function chromeOwnsRouteBackedDetailBack({
   historyCanGoBack,

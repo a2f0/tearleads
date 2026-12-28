@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { measureAttached } from "./domMeasure";
 import {
+  appWindow,
   openWindowedDesktop,
   switchToWindowedDesktop,
 } from "./windowedDesktop";
@@ -185,10 +186,7 @@ test("windowed tab strip spans the window (blob browser)", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/app/explorer/blobs");
   await switchToWindowedDesktop(page);
-  const explorer = page
-    .locator(".pane:not(.pane-hidden)")
-    .first()
-    .getByRole("region", { name: "Explorer", exact: true });
+  const explorer = appWindow(page, "Explorer");
   const strip = explorer.locator(".mini-app-tabs");
   await expect(strip).toBeVisible({ timeout: 30_000 });
 
@@ -201,10 +199,7 @@ test("windowed tab strip spans the window (container info)", async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/app/explorer");
   await switchToWindowedDesktop(page);
-  const explorer = page
-    .locator(".pane:not(.pane-hidden)")
-    .first()
-    .getByRole("region", { name: "Explorer", exact: true });
+  const explorer = appWindow(page, "Explorer");
   await openContainerInfo(explorer, page);
   const strip = explorer.locator(".mini-app-tabs");
   await expect(strip).toBeVisible({ timeout: 30_000 });
