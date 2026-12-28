@@ -58,7 +58,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) group_policies: StringMap<GroupPrincipalPolicyRef>,
     pub(super) known_container_keks: StringMap<Zeroizing<[u8; 32]>>,
     recovered_kek_log_epochs: StringMap<u32>,
-    removed_slot_states: StringMap<StringMap<RemovedSlotDetachState>>,
+    pub(super) removed_slot_states: StringMap<StringMap<RemovedSlotDetachState>>,
     rejected_served_bindings: StringSet,
     pub(super) repair_check_documents: StringSet,
     pub(super) repair_retry_documents: StringSet,
@@ -453,29 +453,14 @@ impl DefaultSyncLaneExecutor {
             .is_some_and(|m| !m.is_empty())
     }
 
-    pub(super) fn take_removed_slot_states(
-        &mut self,
-        document_id: &str,
-    ) -> Option<StringMap<RemovedSlotDetachState>> {
-        self.removed_slot_states.remove(document_id)
-    }
-
-    pub(super) fn restore_removed_slot_states(
-        &mut self,
-        document_id: &str,
-        states: StringMap<RemovedSlotDetachState>,
-    ) {
-        let _ = self
-            .removed_slot_states
-            .insert(document_id.to_owned(), states);
-    }
-
     pub(super) fn rejected_served_bindings_mut(&mut self) -> &mut StringSet {
         &mut self.rejected_served_bindings
     }
+
     pub(super) fn recovered_kek_log_epochs_mut(&mut self) -> &mut StringMap<u32> {
         &mut self.recovered_kek_log_epochs
     }
+
     pub(super) fn stats_mut(&mut self) -> &mut SyncExecutorStats {
         &mut self.stats
     }

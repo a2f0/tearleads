@@ -208,6 +208,7 @@ fn current_group_membership_governs_verified_folder_access() {
         "alice",
         &group_policy("grp-1", &["alice"]),
         None,
+        None,
         NOW,
     )
     .unwrap();
@@ -218,6 +219,7 @@ fn current_group_membership_governs_verified_folder_access() {
         "alice",
         &group_policy("grp-1", &[]),
         None,
+        None,
         NOW,
     )
     .unwrap();
@@ -225,7 +227,7 @@ fn current_group_membership_governs_verified_folder_access() {
 }
 
 #[test]
-fn unloaded_group_policy_is_not_persisted_as_verified_lower_access() {
+fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     let mut db = open_signed_db();
     let mut item = listed(None, NAME);
     "write".clone_into(&mut item.effective_access_level);
@@ -233,31 +235,45 @@ fn unloaded_group_policy_is_not_persisted_as_verified_lower_access() {
     assert_eq!(folder(&mut db).effective_access_level, "write");
 
     let root_bundle = signed_path_bundle("root", None, &[("alice", "read")], &[]);
-    let group_bundle = signed_path_bundle(
+    let mut group_bundle = signed_path_bundle(
         "folder",
         Some("root"),
         &[("alice", "read")],
         &[("grp-unread", "write")],
     );
+    group_bundle["state"]["referencedPrincipalHeads"][0]["version"] = json!(2);
+    group_bundle["state"]["referencedPrincipalHeads"][0]["stateHash"] = json!("g".repeat(64));
     let child_bundle = signed_path_bundle("child", Some("folder"), &[], &[]);
     let proj = json!({ "path": [root_bundle, group_bundle, child_bundle] });
 
     // Without grp-unread's policy loaded, folder and its descendants must not be saved as "read".
-    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &StringMap::new(), None, NOW)
-        .unwrap();
-    assert_eq!(find_signed_access(&mut db, "folder").unwrap(), None);
-    assert_eq!(folder(&mut db).effective_access_level, "write");
-
-    // Once grp-unread's policy IS loaded (and proves alice is not a member), "read" IS recorded.
     let _ = confirm_signed_projection_access(
         &mut db,
         &proj,
         "alice",
-        &group_policy("grp-unread", &[]),
+        &StringMap::new(),
+        None,
         None,
         NOW,
     )
     .unwrap();
+    assert_eq!(find_signed_access(&mut db, "folder").unwrap(), None);
+    assert_eq!(folder(&mut db).effective_access_level, "write");
+
+    // A stale cached policy (v1 when the folder cites v2) must also be skipped.
+    let stale = group_policy("grp-unread", &[]);
+    let _ =
+        confirm_signed_projection_access(&mut db, &proj, "alice", &stale, None, None, NOW).unwrap();
+    assert_eq!(find_signed_access(&mut db, "folder").unwrap(), None);
+    assert_eq!(folder(&mut db).effective_access_level, "write");
+
+    // Once a policy covering the cited head (v2) is loaded, "read" IS recorded.
+    let mut current = stale;
+    let pol = current.get_mut("grp-unread").unwrap();
+    pol.version = 2;
+    pol.state_hash = "g".repeat(64);
+    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &current, None, None, NOW)
+        .unwrap();
     assert_eq!(find_signed_access(&mut db, "folder").unwrap(), Some("read"));
     assert_eq!(folder(&mut db).effective_access_level, "read");
 }
@@ -377,4 +393,32 @@ fn ids_sweep_fallback_and_cold_start_correction_verify_listed_access() {
     assert!(!is_news("read"));
     assert!(is_news("write"));
     assert!(!is_news("write"));
+}
+
+#[test]
+fn unreferenced_authorizing_path_is_skipped_by_confirm_signed_projection_access() {
+    use crate::sync::mutations::projection_signers::Signatures;
+
+    let mut db = open_signed_db();
+    assert_eq!(folder(&mut db).effective_access_level, "admin");
+    let root = signed_path_bundle("root", None, &[("alice", "read")], &[]);
+    let child = signed_path_bundle("folder", Some("root"), &[("alice", "read")], &[]);
+    let doc_proj = json!({
+        "documentManifest": {},
+        "authorizingContainerPaths": [{ "path": [root, child] }],
+    });
+    let empty_sigs = Signatures::of_no_folder();
+    let effects = confirm_signed_projection_access(
+        &mut db,
+        &doc_proj,
+        "alice",
+        &StringMap::new(),
+        Some(&empty_sigs),
+        None,
+        NOW,
+    )
+    .unwrap();
+    assert!(effects.is_empty());
+    assert_eq!(find_signed_access(&mut db, "folder").unwrap(), None);
+    assert_eq!(folder(&mut db).effective_access_level, "admin");
 }

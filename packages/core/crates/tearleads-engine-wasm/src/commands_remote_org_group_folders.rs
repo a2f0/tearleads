@@ -51,89 +51,78 @@ pub(super) fn submit_with_containers<H: EngineHostCallbacks>(
     let mut signers = exec.signers_for_org(org_id).into_owned();
     let user_chain_histories = exec.chain_histories_for_org(org_id).into_owned();
     let mut warmed_chains = Vec::new();
-    let signed_access_sink = std::cell::RefCell::new(
-        tearleads_engine::sync::executor::SignedAccessSideEffects::default(),
-    );
-    let inputs = RematMutationInputs {
-        author: spec.author.loaded()?,
-        user_targets,
-        user_chain_histories: Some(&user_chain_histories),
-        caller_keys: &containers.caller_keys,
-        group_policies: &group_policies,
-        signed_access_sink: &signed_access_sink,
-        now_iso,
-    };
-    let mut ports = RematClientPorts {
-        storage,
-        client,
-        rng,
-        held,
-        signers: &mut signers,
-        warmed_chains: &mut warmed_chains,
-    };
-    let plan = plan_container_rewrite(&mut ports, &inputs, &spec.group_id, containers, mutation);
-    let plan = match plan {
-        Ok(plan) => plan,
-        Err(err) => {
-            exec.record_signed_access_side_effects(signed_access_sink.into_inner());
-            return Err(err);
-        }
-    };
-    let mut rewrite = match plan {
-        RewritePlan::Ready(rewrite) => rewrite,
-        RewritePlan::SignAgain {
-            without_grant,
-            renewed,
-        } => {
-            exec.evict_container_projections(&renewed);
-            exec.record_signed_access_side_effects(signed_access_sink.into_inner());
-            return Ok(Submission::SignAgain(without_grant));
-        }
-    };
-    let outcome = submit_with_carried_retries(
-        &mut ports,
-        &inputs,
-        &mut rewrite,
-        spec,
-        containers.member.is_none(),
-        mutation,
-    );
-    let outcome = match outcome {
-        Ok(outcome) => outcome,
-        Err(err) => {
-            exec.record_signed_access_side_effects(signed_access_sink.into_inner());
-            return Err(err);
-        }
-    };
-    let JournalSubmitOutcome::Committed { response } = &outcome else {
-        exec.record_signed_access_side_effects(signed_access_sink.into_inner());
-        return Ok(Submission::Sent(outcome));
-    };
-    let evicted = persist_container_rewrite(&mut ports, &inputs, &rewrite, response);
-    exec.record_signed_access_side_effects(signed_access_sink.into_inner());
-    let evicted = evicted?;
-    if let (Some(container_id), Some(head)) = (&containers.revoked_container_id, group_head) {
-        record_principal_grant_retirement(
-            storage,
-            &spec.scope.organization_id,
-            container_id,
-            &spec.group_id,
-            &head.state_hash,
-        )?;
-    }
-    for (scope_org, root_sig, synced) in &warmed_chains {
-        let _ = match scope_org.as_deref() {
-            Some(org) => exec.register_org_synced_user_chain(org, root_sig, synced),
-            None => exec.register_synced_user_chain(root_sig, synced),
+    let signed_access_sink = std::cell::RefCell::default();
+    let res = (|| -> Result<Submission, SyncError> {
+        let inputs = RematMutationInputs {
+            author: spec.author.loaded()?,
+            user_targets,
+            user_chain_histories: Some(&user_chain_histories),
+            caller_keys: &containers.caller_keys,
+            group_policies: &group_policies,
+            signed_access_sink: &signed_access_sink,
+            now_iso,
         };
-    }
-    for (epoch_id, kek) in &rewrite.state.temp_keks {
-        let _ = exec
-            .known_container_keks_mut()
-            .insert(epoch_id.clone(), kek.clone());
-    }
-    if !evicted.is_empty() {
-        exec.evict_container_projections(&evicted);
-    }
-    Ok(Submission::Sent(outcome))
+        let mut ports = RematClientPorts {
+            storage,
+            client,
+            rng,
+            held,
+            signers: &mut signers,
+            warmed_chains: &mut warmed_chains,
+        };
+        let mut rewrite = match plan_container_rewrite(
+            &mut ports,
+            &inputs,
+            &spec.group_id,
+            containers,
+            mutation,
+        )? {
+            RewritePlan::Ready(rewrite) => rewrite,
+            RewritePlan::SignAgain {
+                without_grant,
+                renewed,
+            } => {
+                exec.evict_container_projections(&renewed);
+                return Ok(Submission::SignAgain(without_grant));
+            }
+        };
+        let outcome = submit_with_carried_retries(
+            &mut ports,
+            &inputs,
+            &mut rewrite,
+            spec,
+            containers.member.is_none(),
+            mutation,
+        )?;
+        let JournalSubmitOutcome::Committed { response } = &outcome else {
+            return Ok(Submission::Sent(outcome));
+        };
+        let evicted = persist_container_rewrite(&mut ports, &inputs, &rewrite, response)?;
+        if let (Some(container_id), Some(head)) = (&containers.revoked_container_id, group_head) {
+            record_principal_grant_retirement(
+                storage,
+                &spec.scope.organization_id,
+                container_id,
+                &spec.group_id,
+                &head.state_hash,
+            )?;
+        }
+        for (scope_org, root_sig, synced) in &warmed_chains {
+            let _ = match scope_org.as_deref() {
+                Some(org) => exec.register_org_synced_user_chain(org, root_sig, synced),
+                None => exec.register_synced_user_chain(root_sig, synced),
+            };
+        }
+        for (epoch_id, kek) in &rewrite.state.temp_keks {
+            let _ = exec
+                .known_container_keks_mut()
+                .insert(epoch_id.clone(), kek.clone());
+        }
+        if !evicted.is_empty() {
+            exec.evict_container_projections(&evicted);
+        }
+        Ok(Submission::Sent(outcome))
+    })();
+    exec.record_signed_access_side_effects(signed_access_sink.into_inner());
+    res
 }

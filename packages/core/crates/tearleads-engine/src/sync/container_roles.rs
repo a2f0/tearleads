@@ -350,6 +350,30 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     Ok(((!is_outdated).then_some(projection), side_effects))
 }
 
+/// [`accept_held_name`] for a `DocumentSync` step, generating a fresh
+/// revalidation revision and recording any signed-access side effects on `deps.exec`.
+pub(in crate::sync) fn accept_held_name_for_step<P: super::super::step_http::StepPorts>(
+    deps: &mut super::super::step_http::StepRuntimeDeps<'_, P>,
+    held: Option<Value>,
+    container_id: &str,
+    document_id: &str,
+) -> Result<Option<Value>, SyncError> {
+    let rev = super::super::coordinator::SyncEngine::next_revalidation_revision(deps.rng)?;
+    let uid = deps.exec.author().signer_user_id.clone();
+    let (accepted, sa) = accept_held_name(
+        deps.storage,
+        held,
+        container_id,
+        document_id,
+        &uid,
+        deps.exec.group_policies(),
+        Some(&rev),
+        deps.env.now_iso,
+    )?;
+    deps.exec.record_signed_access_side_effects(sa);
+    Ok(accepted)
+}
+
 /// Takes a folder's place, role and name document from the state of a verified bundle.
 /// If that takes a role away, so is the unsent work that relied on it.
 pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(

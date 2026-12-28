@@ -332,3 +332,27 @@ fn listed_access_claim_and_v35_migration_preserve_existing_signed_places() {
     );
     assert_eq!(find_listed_access(&mut db, "legacy-f").unwrap(), None);
 }
+
+#[test]
+fn save_signed_place_clears_verified_access_when_parent_changes() {
+    let mut db = open_db();
+    seed_sample_hierarchy(&mut db);
+
+    save_signed_place(&mut db, "sub-g", Some("root-f"), "[]").unwrap();
+    record_signed_access_level(&mut db, "sub-g", "admin", SignedDirectAccess::Inherited).unwrap();
+    assert_eq!(
+        compare_listed_access(&mut db, "sub-g", "write").unwrap(),
+        Some("admin")
+    );
+    assert_eq!(find_listed_access(&mut db, "sub-g").unwrap(), Some("write"));
+
+    // Moving the folder under orphan-shared via save_signed_place must clear
+    // the old parent's verified effective_access_level and stale listed discrepancy.
+    save_signed_place(&mut db, "sub-g", Some("orphan-shared"), "[]").unwrap();
+    assert_eq!(find_signed_access(&mut db, "sub-g").unwrap(), None);
+    assert_eq!(find_listed_access(&mut db, "sub-g").unwrap(), None);
+    assert_eq!(
+        compare_listed_access(&mut db, "sub-g", "write").unwrap(),
+        None
+    );
+}

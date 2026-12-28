@@ -1,4 +1,5 @@
 //! Per-organization observed user trust for [`super::DefaultSyncLaneExecutor`].
+//! Global verified pins live directly on the executor and override `org_user_trust`.
 
 use std::borrow::Cow;
 
@@ -6,16 +7,13 @@ use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
-use zeroize::Zeroizing;
 
 use super::DefaultSyncLaneExecutor;
 use crate::sync::SyncError;
 use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::document_sync_types::WriterKeyIdentity;
 use crate::sync::executor_chains::{TrustedUserChainHistory, register_synced_chain_signers};
-use crate::sync::executor_types::SignedAccessSideEffects;
-use crate::sync::mutations::author::{ContainerMutationAuthor, UserEncryptionTarget};
-use crate::sync::mutations::workflows::ContainerMutationContext;
+use crate::sync::mutations::author::UserEncryptionTarget;
 use crate::sync::people_with_newer_keys::AskedPeopleEvent;
 use crate::sync::{WriterKeyMap, f64_to_u64, hex_lower};
 
@@ -146,8 +144,6 @@ fn evict_user_from_maps(
         | chains.remove(user_id).is_some()
         | targets.remove(user_id).is_some()
 }
-
-type KekCache = StringMap<Zeroizing<[u8; 32]>>;
 
 impl ScopedUserTrust {
     fn evict_user(&mut self, user_id: &str) -> bool {
@@ -420,50 +416,6 @@ impl DefaultSyncLaneExecutor {
         }
     }
 
-    #[inline(never)]
-    fn run_org_mutation_context(
-        &mut self,
-        author: &ContainerMutationAuthor,
-        now_iso: &str,
-        run: &mut dyn FnMut(&ContainerMutationContext<'_>, &mut KekCache),
-    ) {
-        let mut known_keks = std::mem::take(&mut self.known_container_keks);
-        let sink = std::cell::RefCell::new(SignedAccessSideEffects::default());
-        let scope = self.trust_scope_for_org(Some(&author.organization_id));
-        let ctx = ContainerMutationContext {
-            author,
-            caller_keys: &self.caller_keys,
-            user_targets: scope.user_targets.as_ref(),
-            user_chain_histories: Some(scope.trusted_chain_histories.as_ref()),
-            group_policies: &self.group_policies,
-            unread_groups: None,
-            signer_public_keys: scope.signer_public_keys.as_ref(),
-            signed_access_sink: Some(&sink),
-            now_iso,
-        };
-        run(&ctx, &mut known_keks);
-        drop(scope);
-        self.record_signed_access_side_effects(sink.into_inner());
-        self.known_container_keks = known_keks;
-    }
-
-    /// Runs `f` with an org-scoped [`ContainerMutationContext`] and mutable cached KEKs.
-    pub(in crate::sync) fn with_org_mutation_context<T>(
-        &mut self,
-        author: &ContainerMutationAuthor,
-        now_iso: &str,
-        f: impl FnOnce(&ContainerMutationContext<'_>, &mut KekCache) -> Result<T, SyncError>,
-    ) -> Result<T, SyncError> {
-        let mut f = Some(f);
-        let mut out = Err(SyncError::protocol("org mutation context did not run"));
-        self.run_org_mutation_context(author, now_iso, &mut |ctx, keks| {
-            if let Some(run) = f.take() {
-                out = run(ctx, keks);
-            }
-        });
-        out
-    }
-
     /// Drops kept key-look chains behind `reasons` or `organization_id`'s effective chains.
     #[inline(never)]
     pub fn evict_stale_key_look_chains_for_org(
@@ -478,6 +430,7 @@ impl DefaultSyncLaneExecutor {
         let chains = Self::merge_org_map(&self.trusted_user_chains, org);
         self.unfinished_key_look.drop_older_chains(reasons, &chains);
     }
+
     #[inline(never)]
     pub(in crate::sync) fn carry_over_org_user_trust_from(&mut self, prev: &Self) {
         for (org_id, prev_scope) in &prev.org_user_trust {

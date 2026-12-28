@@ -74,7 +74,7 @@ impl World {
             listed: Vec::new(),
             removed: Vec::new(),
             root_ids_items: Vec::new(),
-            share_prev_states: BTreeMap::new(),
+            revoke_prev_states: BTreeMap::new(),
             requests: Vec::new(),
         };
         let mut world = Self {

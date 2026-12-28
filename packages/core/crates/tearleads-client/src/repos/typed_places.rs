@@ -100,7 +100,7 @@ pub fn save_signed_place<S: StoragePort + ?Sized>(
     }
     let _ = exec_sql(
         storage,
-        "INSERT INTO container_signed_places(id,parent_id,readers) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,readers=excluded.readers WHERE parent_id IS NOT excluded.parent_id OR readers<>excluded.readers",
+        "INSERT INTO container_signed_places(id,parent_id,readers) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,readers=excluded.readers,effective_access_level=CASE WHEN parent_id IS NOT excluded.parent_id THEN NULL ELSE effective_access_level END,listed_access_level=CASE WHEN parent_id IS NOT excluded.parent_id THEN NULL ELSE listed_access_level END WHERE parent_id IS NOT excluded.parent_id OR readers<>excluded.readers",
         vec![
             SqlValue::Text(container_id.to_owned()),
             opt_text_bind(parent_id),

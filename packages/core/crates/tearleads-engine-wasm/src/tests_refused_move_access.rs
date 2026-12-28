@@ -187,7 +187,7 @@ impl ManagedWorld {
             listed: Vec::new(),
             removed: Vec::new(),
             root_ids_items: Vec::new(),
-            share_prev_states: BTreeMap::new(),
+            revoke_prev_states: BTreeMap::new(),
             requests: Vec::new(),
         };
         let mut world = World::from_parts(host, state, server, actor, root);
@@ -414,7 +414,7 @@ fn restoring_access_via_container_mutation_accept_wakes_refused_move() {
     managed
         .world
         .server
-        .share_prev_states
+        .revoke_prev_states
         .insert(OTHER.to_owned(), other_leaf_state);
     let actor_creds = managed.world.actor().credentials_json(RUNTIME_SEED);
     let start = managed.world.call(

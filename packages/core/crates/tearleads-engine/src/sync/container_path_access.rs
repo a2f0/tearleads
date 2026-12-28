@@ -9,7 +9,7 @@ use tearleads_client::repos::listed_places::SignedDirectAccess;
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_client::repos::watermarks::get_document_lane_revalidation;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::container::grants::{ContainerPath, container_path_access};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use tearleads_core::keying::principal::policy::PrincipalPolicyDirectory;
@@ -134,19 +134,73 @@ pub(super) struct SignedPathAccess {
     pub(super) direct: SignedDirectAccess,
 }
 
-fn node_has_unloaded_granted_group(bundle: &Value, known_groups: &StringSet) -> bool {
-    bundle
-        .pointer("/state/directGrants")
+fn policy_covers_cited_group_head(
+    policy: &GroupPrincipalPolicyRef,
+    cited_version: u64,
+    cited_state_hash: &str,
+) -> bool {
+    policy.version > cited_version
+        || (policy.version == cited_version && policy.state_hash == cited_state_hash)
+        || policy
+            .historical_heads
+            .iter()
+            .any(|head| head.version == cited_version && head.state_hash == cited_state_hash)
+}
+
+fn node_has_unloaded_granted_group(
+    bundle: &Value,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+) -> bool {
+    let Some(state) = bundle.get("state") else {
+        return false;
+    };
+    let cited_heads = state
+        .get("referencedPrincipalHeads")
+        .and_then(Value::as_array);
+    state
+        .get("directGrants")
         .and_then(Value::as_array)
         .is_some_and(|grants| {
             grants.iter().any(|grant| {
-                grant.get("subjectType").and_then(Value::as_str) == Some("group")
-                    && grant
-                        .get("subjectId")
-                        .and_then(Value::as_str)
-                        .is_some_and(|gid| !known_groups.contains(gid))
+                if grant.get("subjectType").and_then(Value::as_str) != Some("group") {
+                    return false;
+                }
+                let Some(gid) = grant.get("subjectId").and_then(Value::as_str) else {
+                    return false;
+                };
+                let Some(policy) = group_policies.get(gid) else {
+                    return true;
+                };
+                cited_heads.into_iter().flatten().any(|head| {
+                    head.get("principalType").and_then(Value::as_str) == Some("group")
+                        && head.get("principalId").and_then(Value::as_str) == Some(gid)
+                        && match (
+                            head.get("version").and_then(Value::as_u64),
+                            head.get("stateHash").and_then(Value::as_str),
+                        ) {
+                            (Some(version), Some(state_hash)) => {
+                                !policy_covers_cited_group_head(policy, version, state_hash)
+                            }
+                            _ => false,
+                        }
+                })
             })
         })
+}
+
+fn path_verified_by_signatures(
+    path: &[Value],
+    only_folders: Option<&super::mutations::projection_signers::Signatures>,
+) -> bool {
+    let Some(sigs) = only_folders else {
+        return true;
+    };
+    path.iter().all(|bundle| {
+        bundle
+            .get("manifestHash")
+            .and_then(Value::as_str)
+            .is_some_and(|mh| sigs.contains_folder(mh))
+    })
 }
 
 #[inline(never)]
@@ -158,13 +212,9 @@ pub(super) fn container_path_effective_levels(
     if path.is_empty() || user_id.is_empty() {
         return Ok(Vec::new());
     }
-    let known_groups: StringSet = group_policies
-        .values()
-        .map(|pol| pol.principal_id.clone())
-        .collect();
     if path
         .iter()
-        .any(|bundle| node_has_unloaded_granted_group(bundle, &known_groups))
+        .any(|bundle| node_has_unloaded_granted_group(bundle, group_policies))
     {
         return Ok(Vec::new());
     }
@@ -294,11 +344,13 @@ pub(in crate::sync) fn confirm_signed_container_path_access<S: StoragePort + ?Si
 
 /// Persists verified caller access levels for all readable signed container
 /// paths in a verified container or document writer projection.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
     caller_user_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    only_folders: Option<&super::mutations::projection_signers::Signatures>,
     revalidation_revision: Option<&str>,
     now_iso: &str,
 ) -> Result<SignedAccessSideEffects, SyncError> {
@@ -312,7 +364,9 @@ pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>
             .and_then(Value::as_array)
         {
             for entry in paths {
-                if let Some(path) = entry.get("path").and_then(Value::as_array) {
+                if let Some(path) = entry.get("path").and_then(Value::as_array)
+                    && path_verified_by_signatures(path, only_folders)
+                {
                     effects.merge(confirm_signed_container_path_access(
                         storage,
                         path,
@@ -324,7 +378,9 @@ pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>
                 }
             }
         }
-    } else if let Some(path) = projection.get("path").and_then(Value::as_array) {
+    } else if let Some(path) = projection.get("path").and_then(Value::as_array)
+        && path_verified_by_signatures(path, only_folders)
+    {
         effects.merge(confirm_signed_container_path_access(
             storage,
             path,

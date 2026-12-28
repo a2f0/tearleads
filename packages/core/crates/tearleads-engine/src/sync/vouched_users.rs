@@ -321,6 +321,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
             projection,
             caller_user_id,
             groups,
+            Some(&primary),
             revalidation_revision,
             env.now_iso,
         )?
@@ -343,6 +344,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
                 &extra,
                 caller_user_id,
                 groups,
+                Some(&signatures),
                 revalidation_revision,
                 env.now_iso,
             )?;

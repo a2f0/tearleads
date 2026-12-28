@@ -25,8 +25,8 @@ pub(crate) struct Server {
     pub(crate) removed: Vec<Value>,
     /// Compact `idsPage` items returned for `idsOnly: true` root-membership sweeps.
     pub(crate) root_ids_items: Vec<Value>,
-    /// Optional previous leaf state by container ID so `POST /containers/{id}/share` succeeds.
-    pub(crate) share_prev_states: BTreeMap<String, Value>,
+    /// Optional previous leaf state by container ID so `POST /containers/{id}/revoke` succeeds.
+    pub(crate) revoke_prev_states: BTreeMap<String, Value>,
     pub(crate) requests: Vec<String>,
 }
 
@@ -45,7 +45,7 @@ impl Server {
         }
         if let Some(rest) = path.strip_prefix("/containers/")
             && let Some(cid) = rest.strip_suffix("/revoke")
-            && let Some(prev) = self.share_prev_states.get(cid)
+            && let Some(prev) = self.revoke_prev_states.get(cid)
         {
             return (
                 200,

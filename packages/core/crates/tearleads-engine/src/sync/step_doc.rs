@@ -1,6 +1,9 @@
 //! Explicit resumable step-phase state machine for `DocumentSync`
 //! ([`DocumentSyncStepMachine`]) shared across blocking `DefaultSyncLaneExecutor`,
 //! `tearleads-engine-wasm`, and `tearleads-native`.
+//!
+//! Each HTTP boundary pauses cleanly with [`SyncStepProgress::NeedHttp`] without
+//! ever replaying SQLite savepoints or CSPRNG nonces.
 
 use std::fmt;
 use tearleads_core::canonical::StringSet;
@@ -370,20 +373,12 @@ impl DocumentSyncStepMachine {
             held = cached_head_for_sync(deps.exec, deps.storage, &self.document_id)?;
         }
         if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-            let rev = super::coordinator::SyncEngine::next_revalidation_revision(deps.rng)?;
-            let uid = &deps.exec.author().signer_user_id;
-            let (accepted, sa) = super::containers::container_roles::accept_held_name(
-                deps.storage,
+            held = super::containers::container_roles::accept_held_name_for_step(
+                deps,
                 held,
                 &self.local_id,
                 &self.document_id,
-                uid,
-                deps.exec.group_policies(),
-                Some(&rev),
-                deps.env.now_iso,
             )?;
-            held = accepted;
-            deps.exec.record_signed_access_side_effects(sa);
         }
         if let Some(ref proj) = held
             && self.should_drop_held_projection(deps, has_queued_local, from_prefetch, proj)?

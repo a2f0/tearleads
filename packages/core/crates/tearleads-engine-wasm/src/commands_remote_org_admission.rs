@@ -206,7 +206,7 @@ fn collect_rotation_signer<H: EngineHostCallbacks>(
     }
 }
 
-fn apply_rotation_effects<H: EngineHostCallbacks>(
+pub(crate) fn apply_rotation_effects<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     mut executor: Option<&mut DefaultSyncLaneExecutor>,
     organization_id: &str,
