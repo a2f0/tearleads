@@ -103,6 +103,7 @@ export type PrincipalMemberEnvelopeRequest = z.infer<
 >;
 
 export const PutPrincipalPolicyRequestSchema = loosePlainObject({
+  carriedRekeyStageId: uuidV4StringSchema.optional(),
   containerMutations: arraySchema(ContainerMutationRequestSchema).optional(),
   encryptedPayload: PrincipalStateEncryptedPayloadRequestSchema,
   grants: arraySchema(PrincipalContainerGrantRequestSchema),

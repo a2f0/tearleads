@@ -22,6 +22,7 @@ import {
   ContainerMutationResponseSchema,
   ContainerNotFoundErrorResponseSchema,
   ContainerReciteResponseSchema,
+  ContainerRotationFailureResponseSchema,
   ContainerRotationResponseSchema,
   ContainerShareResponseSchema,
   ContainerSummaryResponseSchema,
@@ -68,6 +69,8 @@ describeSchema(
   ContainerRotationRequestSchema,
   "A rekey, revoke, or move, which rotates the container KEK, plus the descendant rekeys that must commit with it.",
   {
+    carriedRekeyStageId:
+      "Uncommitted carried-rekey stage id to promote atomically instead of inline `containerRekeys`.",
     containerRekeys:
       "Descendant rekeys, parent first; they commit with the rotation or not at all.",
   },
@@ -258,6 +261,11 @@ describeSchema(
 describeSchema(
   ContainerMutationFailureResponseSchema,
   "A refused container mutation: a coded conflict, or a stale principal policy with the current heads.",
+);
+
+describeSchema(
+  ContainerRotationFailureResponseSchema,
+  "A refused container rotation: a coded conflict (including carried-rekey stage conflicts) or a stale principal policy with the current heads.",
 );
 
 describeSchema(

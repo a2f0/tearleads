@@ -34,6 +34,7 @@ import {
   loadExactReplayMutationResponses,
   storeMutationAcknowledgements,
 } from "./principalPolicyMutationAcknowledgements";
+import { applyStagedPrincipalRematerializations } from "./principalStagedRematerialization";
 import { PrincipalPolicyError } from "./shared";
 
 type RematerializationEventType =
@@ -217,6 +218,7 @@ function carriedRekeyInput(input: {
  * a rekey citing an epoch not yet minted fails on its own.
  */
 function rematerializationInputs(input: {
+  readonly allowInlineCarriedRekeys: boolean;
   readonly fingerprint: string;
   readonly nextHead: ContainerGrantPrincipalHead;
   readonly previousKeyEpoch: number | null;
@@ -237,6 +239,12 @@ function rematerializationInputs(input: {
     const event = requestEvent(request);
     const required = requiredByContainerId.get(event.objectId);
     if (!required) {
+      if (!input.allowInlineCarriedRekeys) {
+        throw new PrincipalPolicyError(
+          "Cannot combine inline carried container rekeys with carriedRekeyStageId",
+          400,
+        );
+      }
       return carriedRekeyInput({
         carriedContainerIds,
         event,
@@ -344,6 +352,7 @@ async function runPrincipalRematerializationBatch(input: {
 }
 
 export async function applyPrincipalContainerRematerializations(input: {
+  readonly carriedRekeyStageId?: string | undefined;
   readonly executor: DatabaseTransaction;
   readonly fingerprint: string;
   readonly isExactReplay: boolean;
@@ -364,6 +373,7 @@ export async function applyPrincipalContainerRematerializations(input: {
   });
   if (input.isExactReplay && required.length === 0) {
     return loadExactReplayMutationResponses({
+      carriedRekeyStageId: input.carriedRekeyStageId,
       executor: input.executor,
       nextHead: input.nextHead,
       requests: input.requests ?? [],
@@ -374,6 +384,7 @@ export async function applyPrincipalContainerRematerializations(input: {
     inputs: mutationInputs,
     rotatedContainerIds,
   } = rematerializationInputs({
+    allowInlineCarriedRekeys: input.carriedRekeyStageId === undefined,
     fingerprint: input.fingerprint,
     nextHead: input.nextHead,
     previousKeyEpoch: input.previousKeyEpoch,
@@ -381,6 +392,27 @@ export async function applyPrincipalContainerRematerializations(input: {
     required,
     userId: input.userId,
   });
+  if (input.carriedRekeyStageId !== undefined) {
+    return applyStagedPrincipalRematerializations({
+      carriedRekeyStageId: input.carriedRekeyStageId,
+      executor: input.executor,
+      fingerprint: input.fingerprint,
+      listUnresolved: () =>
+        listRequiredContainerRematerializations({
+          executor: input.executor,
+          nextGrants: input.nextGrants,
+          previousGrants: input.previousGrants,
+          organizationId: input.organizationId,
+          nextHead: input.nextHead,
+        }),
+      mutationInputs,
+      nextHead: input.nextHead,
+      organizationId: input.organizationId,
+      requiredContainerIds: new Set(required.map((entry) => entry.containerId)),
+      rotatedContainerIds,
+      userId: input.userId,
+    });
+  }
   if (mutationInputs.length === 0) {
     return [];
   }

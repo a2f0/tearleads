@@ -20,6 +20,11 @@ test("the storage job collects blob garbage before pruning old job runs", async 
         if (failing === "blobs") throw new Error("gc broke");
         return { failed: 0 };
       },
+      expiredCarriedRekeyStages: async () => {
+        ran.push("stages");
+        if (failing === "stages") throw new Error("stages broke");
+        return { deletedStages: 0 };
+      },
       jobRunRetention: async () => {
         ran.push("retention");
         if (failing === "retention") throw new Error("prune broke");
@@ -37,19 +42,21 @@ test("the storage job collects blob garbage before pruning old job runs", async 
   try {
     expect(steps().map((step) => [step.name, step.operation])).toEqual([
       ["blobGarbageCollection", "blob.maintenance"],
+      ["expiredCarriedRekeyStages", "container.stage-cleanup"],
       ["jobRunRetention", "jobs.retention"],
     ]);
     await run();
-    expect(ran).toEqual(["blobs", "retention"]);
+    expect(ran).toEqual(["blobs", "stages", "retention"]);
     for (const [failing, failed] of [
       ["blobs", "blobGarbageCollection"],
+      ["stages", "expiredCarriedRekeyStages"],
       ["retention", "jobRunRetention"],
     ]) {
       ran.length = 0;
       await expect(run(failing)).rejects.toMatchObject({
         failedSteps: [failed],
       });
-      expect(ran).toEqual(["blobs", "retention"]);
+      expect(ran).toEqual(["blobs", "stages", "retention"]);
     }
   } finally {
     log.mockRestore();

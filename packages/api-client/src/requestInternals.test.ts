@@ -14,7 +14,7 @@ import {
   CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
   SESSION_ERROR_CODES,
 } from "@tearleads/validators/response";
-import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
+import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
 import {
   describeErrorResponse,
   isRefreshableSessionError,
@@ -302,9 +302,9 @@ test.each([
   });
 });
 
-test("describeErrorResponse accepts up to MAX_ROTATION_CONTAINER_REKEYS (256) descendant ids and rejects overflow", async () => {
+test("describeErrorResponse accepts up to MAX_STAGED_CARRIED_REKEYS (1024) descendant ids on rotations and rejects overflow", async () => {
   const atCap = Array.from(
-    { length: MAX_ROTATION_CONTAINER_REKEYS },
+    { length: MAX_STAGED_CARRIED_REKEYS },
     (_, index) => `container-${index}`,
   );
   const accepted = await describeJsonError(
@@ -330,6 +330,39 @@ test("describeErrorResponse accepts up to MAX_ROTATION_CONTAINER_REKEYS (256) de
   );
   expect(rejected.code).toBeNull();
   expect(rejected).not.toHaveProperty("requiredContainerIds");
+});
+
+test("describeErrorResponse preserves carried-rekey stage missing and stale container hints", async () => {
+  const missingId = "11111111-1111-4111-8111-111111111111";
+  const staleId = "22222222-2222-4222-8222-222222222222";
+  expect(
+    await describeJsonError(
+      {
+        code: "carried_rekey_stage_incomplete",
+        error: "Stage incomplete",
+        missingContainerIds: [missingId],
+      },
+      409,
+      rekeyContainerOperation,
+    ),
+  ).toMatchObject({
+    code: "carried_rekey_stage_incomplete",
+    missingContainerIds: [missingId],
+  });
+  expect(
+    await describeJsonError(
+      {
+        code: "carried_rekey_stage_stale",
+        error: "Stage stale",
+        staleContainerIds: [staleId],
+      },
+      409,
+      commitOrganizationGroupPolicyOperation,
+    ),
+  ).toMatchObject({
+    code: "carried_rekey_stage_stale",
+    staleContainerIds: [staleId],
+  });
 });
 
 test.each([

@@ -1,0 +1,13 @@
+# Issue #3602: container rotations and group policy commits can promote a
+# carried-rekey stage (adding the `CarriedRekeyStageConflictErrorResponse` 409
+# branch) and report up to `MAX_STAGED_CARRIED_REKEYS` (1,024) required
+# descendant container ids on 409 `container_descendant_rekeys_required`.
+# Remove these exact diagnostics as soon as main contains the new contract.
+POST /containers/{containerId}/move added `#/components/schemas/CarriedRekeyStageConflictErrorResponse` to the response body `anyOf` list for the response status `409`
+POST /containers/{containerId}/move the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `256` to `1024` for the response status `409`
+POST /containers/{containerId}/rekey added `#/components/schemas/CarriedRekeyStageConflictErrorResponse` to the response body `anyOf` list for the response status `409`
+POST /containers/{containerId}/rekey the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `256` to `1024` for the response status `409`
+POST /containers/{containerId}/revoke added `#/components/schemas/CarriedRekeyStageConflictErrorResponse` to the response body `anyOf` list for the response status `409`
+POST /containers/{containerId}/revoke the `anyOf[subschema #1]/requiredContainerIds` response property's maxItems was increased from `256` to `1024` for the response status `409`
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added `#/components/schemas/CarriedRekeyStageConflictErrorResponse` to the response body `anyOf` list for the response status `409`
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit the `anyOf[subschema #2]/requiredContainerIds` response property's maxItems was increased from `256` to `1024` for the response status `409`

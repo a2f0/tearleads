@@ -1,7 +1,11 @@
 import type { HttpOperation } from "@tearleads/validators/operation";
 import {
   ACCOUNT_DELETE_ERROR_CODES,
+  CARRIED_REKEY_STAGE_ERROR_CODES,
+  CarriedRekeyStageConflictErrorResponseSchema,
+  CommitOrganizationGroupPolicyConflictResponseSchema,
   ContainerMutationFailureResponseSchema,
+  ContainerRotationFailureResponseSchema,
   DeleteAccountErrorResponseSchema,
   DocumentSyncErrorResponseSchema,
   isDeleteAccountErrorResponse,
@@ -10,6 +14,7 @@ import {
   isDocumentSyncStateStaleErrorResponse,
   isPrincipalPolicyStaleErrorResponse,
 } from "@tearleads/validators/response";
+import { MAX_STAGED_CARRIED_REKEYS } from "@tearleads/validators/util";
 import type { RequestFailureHints } from "./types";
 
 export type { RequestFailureHints };
@@ -24,7 +29,8 @@ export function stalePrincipalHeadsField(
   value: object,
   schema?: FailureResponseSchema,
 ) {
-  return schema === ContainerMutationFailureResponseSchema &&
+  return (schema === ContainerMutationFailureResponseSchema ||
+    schema === ContainerRotationFailureResponseSchema) &&
     isPrincipalPolicyStaleErrorResponse(value)
     ? { stalePrincipalHeads: value.principalHeads }
     : schema === DocumentSyncErrorResponseSchema &&
@@ -74,6 +80,60 @@ export function blockingOrganizationIdsField(
     : {};
 }
 
+function validStageContainerIdList(
+  value: unknown,
+): readonly string[] | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_STAGED_CARRIED_REKEYS ||
+    !value.every(
+      (containerId: unknown): containerId is string =>
+        typeof containerId === "string" && containerId.length > 0,
+    )
+  ) {
+    return undefined;
+  }
+  return value;
+}
+
+function supportsCarriedRekeyStageConflict(
+  schema?: FailureResponseSchema,
+): boolean {
+  return (
+    schema === CarriedRekeyStageConflictErrorResponseSchema ||
+    schema === ContainerRotationFailureResponseSchema ||
+    schema === CommitOrganizationGroupPolicyConflictResponseSchema
+  );
+}
+
+/**
+ * Extracts `missingContainerIds` and `staleContainerIds` from coded
+ * carried-rekey stage 409 conflicts on stage and committing routes.
+ */
+export function carriedRekeyStageHintsField(
+  value: object,
+  schema: FailureResponseSchema | undefined,
+  code: string | null,
+) {
+  if (!supportsCarriedRekeyStageConflict(schema)) {
+    return {};
+  }
+  const missingContainerIds =
+    code === CARRIED_REKEY_STAGE_ERROR_CODES.incomplete &&
+    "missingContainerIds" in value
+      ? validStageContainerIdList(value.missingContainerIds)
+      : undefined;
+  const staleContainerIds =
+    code === CARRIED_REKEY_STAGE_ERROR_CODES.stale &&
+    "staleContainerIds" in value
+      ? validStageContainerIdList(value.staleContainerIds)
+      : undefined;
+  return {
+    ...(missingContainerIds ? { missingContainerIds } : {}),
+    ...(staleContainerIds ? { staleContainerIds } : {}),
+  };
+}
+
 /** A failure's recovery hints, each set only when its body carried it. */
 export function requestFailureHints(
   input: RequestFailureHints,
@@ -81,6 +141,12 @@ export function requestFailureHints(
   return {
     ...(input.blockingOrganizationIds
       ? { blockingOrganizationIds: input.blockingOrganizationIds }
+      : {}),
+    ...(input.missingContainerIds
+      ? { missingContainerIds: input.missingContainerIds }
+      : {}),
+    ...(input.staleContainerIds
+      ? { staleContainerIds: input.staleContainerIds }
       : {}),
     ...(input.stalePrincipalHeads
       ? { stalePrincipalHeads: input.stalePrincipalHeads }

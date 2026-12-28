@@ -5,9 +5,16 @@ import type {
   ContainerRotationResponse,
   OrganizationReadModelDeltaResponse,
 } from "@tearleads/validators/response";
+import { isUuidV4String } from "@tearleads/validators/util";
 import { readProjectionAccessEvent } from "../../../keyingProjectionRecords";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
 import { loadCommittedReadModelDeltaInTransaction } from "../../organizations/readModelMutationDelta";
+import {
+  CarriedRekeyStageError,
+  loadStagedCarriedRekeyPrelockScope,
+  promoteStagedCarriedRekeysForRotationInTransaction,
+  toContainerMutationErrorFromStageError,
+} from "../carriedRekeyStages";
 import { createContainerWriterProjectionContext } from "../writerProjection";
 import {
   ContainerMutationError,
@@ -126,45 +133,138 @@ const ROTATING_EVENT_TYPES: ReadonlySet<AccessEventType> =
     "container.revoke",
   ]);
 
-/**
- * One rotation and the descendant rekeys it carries, in one transaction. The
- * carried rekeys apply after the rotation, parent-first, so each pins the epoch
- * its parent was just given; then nothing above a directly granted container
- * may be left stale, or the whole rotation rolls back.
- */
-async function mutateContainerRotationInTransaction(
-  tx: MutateContainerWithExecutorInput["executor"],
-  input: MutateContainerRotationInput,
-): Promise<ContainerRotationOutcome> {
-  const { containerRekeys = [], ...request } = input.request;
-  const rotates = ROTATING_EVENT_TYPES.has(input.expectedEventType);
-  // Create and share validate with the loose mutation schema, which keeps
-  // unknown keys, so this one can arrive as anything at all.
-  if (!Array.isArray(containerRekeys)) {
-    throw mutationShapeError("Container rekeys must be a list");
-  }
-  if (containerRekeys.length > 0 && !rotates) {
-    throw mutationShapeError("Only a rotation may carry container rekeys");
-  }
-  const target: MutateContainerInput = { ...input, request };
-  if (containerRekeys.length === 0) {
-    const outcome = await mutateContainerWithExecutorOutcome({
+async function runCarriedRotationBatchInTransaction(input: {
+  readonly applyCarried: (args: {
+    readonly context: ContainerMutationContext;
+    readonly response: ContainerMutationResponse;
+  }) => Promise<{
+    readonly carriedAncestorIdsByContainerId: Readonly<
+      Record<string, readonly string[]>
+    >;
+    readonly carriedResponses: ContainerMutationResponse[];
+  }>;
+  readonly expectedEventType: AccessEventType;
+  readonly prelock: (context: ContainerMutationContext) => Promise<void>;
+  readonly target: MutateContainerInput;
+  readonly tx: MutateContainerWithExecutorInput["executor"];
+  readonly userId: string;
+}): Promise<ContainerRotationOutcome> {
+  const { target, tx } = input;
+  const context: ContainerMutationContext = {
+    executor: tx,
+    manifestHeadByContainerId: new Map(),
+    verifiedManifestByHash: new Map(),
+    writerProjectionContext: createContainerWriterProjectionContext(tx),
+  };
+  await input.prelock(context);
+  const { ancestorIds, previousAncestorIds, previousParentId, response } =
+    await mutateContainerWithExecutorOutcome({
       ...target,
+      context,
       executor: tx,
     });
-    if (rotates) {
-      await assertGrantedPathsCurrentBelowRotations({
-        executor: tx,
-        revokerUserId:
-          input.expectedEventType === "container.revoke"
-            ? input.userId
-            : undefined,
-        rotated: [outcome.response],
-      });
-    }
-    return outcome;
-  }
+  const { carriedAncestorIdsByContainerId, carriedResponses } =
+    await input.applyCarried({ context, response });
+  await assertGrantedPathsCurrentBelowRotations({
+    executor: tx,
+    revokerUserId:
+      input.expectedEventType === "container.revoke" ? input.userId : undefined,
+    rotated: [response, ...carriedResponses],
+  });
+  return {
+    ancestorIds,
+    carriedAncestorIdsByContainerId,
+    ...(previousAncestorIds === undefined ? {} : { previousAncestorIds }),
+    previousParentId,
+    response: { ...response, containerRekeys: carriedResponses },
+  };
+}
 
+async function mutateContainerRotationWithStageInTransaction(input: {
+  readonly carriedRekeyStageId: string;
+  readonly expectedEventType: AccessEventType;
+  readonly fingerprint: string;
+  readonly target: MutateContainerInput;
+  readonly tx: MutateContainerWithExecutorInput["executor"];
+  readonly userId: string;
+}): Promise<ContainerRotationOutcome> {
+  const { carriedRekeyStageId, target, tx } = input;
+  const targetContainerId = target.expectedContainerId;
+  if (!targetContainerId) {
+    throw mutationShapeError(
+      "Container rotation stage requires a target container id",
+    );
+  }
+  // Plain unlocked read before prelock so group -> organization locks are
+  // acquired in canonical order before locking `carried_rekey_stages`.
+  const stageScope = await loadStagedCarriedRekeyPrelockScope(tx, {
+    expectedTarget: {
+      targetContainerId,
+      targetKind: "container_rotation",
+    },
+    ownerUserId: input.userId,
+    stageId: carriedRekeyStageId,
+  });
+  return runCarriedRotationBatchInTransaction({
+    applyCarried: ({ context, response }) =>
+      promoteStagedCarriedRekeysForRotationInTransaction({
+        context,
+        executor: tx,
+        fingerprint: input.fingerprint,
+        rotatedResponse: response,
+        stageId: carriedRekeyStageId,
+        userId: input.userId,
+      }),
+    expectedEventType: input.expectedEventType,
+    prelock: (context) =>
+      prelockContainerMutationBatch(
+        context,
+        [target],
+        [stageScope.organizationId],
+        stageScope.groupIds,
+      ),
+    target,
+    tx,
+    userId: input.userId,
+  });
+}
+
+function parseRotationCarriedRekeyStageId(input: {
+  readonly carriedRekeyStageId: unknown;
+  readonly containerRekeysLength: number;
+  readonly rotates: boolean;
+}): string | undefined {
+  if (input.carriedRekeyStageId === undefined) {
+    return undefined;
+  }
+  if (!input.rotates) {
+    throw mutationShapeError(
+      "Only a rotation may promote a carried rekey stage",
+    );
+  }
+  if (
+    typeof input.carriedRekeyStageId !== "string" ||
+    !isUuidV4String(input.carriedRekeyStageId)
+  ) {
+    throw mutationShapeError("Invalid carriedRekeyStageId");
+  }
+  if (input.containerRekeysLength > 0) {
+    throw mutationShapeError(
+      "Cannot combine inline containerRekeys with carriedRekeyStageId",
+    );
+  }
+  return input.carriedRekeyStageId;
+}
+
+async function mutateContainerRotationInlineInTransaction(input: {
+  readonly containerRekeys: readonly ContainerMutationRequest[];
+  readonly expectedEventType: AccessEventType;
+  readonly fingerprint: string;
+  readonly target: MutateContainerInput;
+  readonly tx: MutateContainerWithExecutorInput["executor"];
+  readonly userId: string;
+}): Promise<ContainerRotationOutcome> {
+  const { containerRekeys, target, tx } = input;
   const carried = containerRekeys.map(
     (carriedRequest): MutateContainerInput => ({
       expectedEventType: "container.rekey",
@@ -189,45 +289,93 @@ async function mutateContainerRotationInTransaction(
       409,
     );
   }
-  // One prelock over the whole batch keeps the group -> organization lock
-  // order deterministic, exactly as inline document rekeys do.
-  const context: ContainerMutationContext = {
-    executor: tx,
-    manifestHeadByContainerId: new Map(),
-    verifiedManifestByHash: new Map(),
-    writerProjectionContext: createContainerWriterProjectionContext(tx),
-  };
-  await prelockContainerMutationBatch(context, [target, ...carried]);
-  const { ancestorIds, previousAncestorIds, previousParentId, response } =
-    await mutateContainerWithExecutorOutcome({
+  return runCarriedRotationBatchInTransaction({
+    applyCarried: async ({ context, response }) => {
+      // Each carried rekey must sit below the rotated container. Checked once
+      // the rotation itself is authorized, so an unrelated caller cannot use
+      // the refusal to learn the tree, and before any carried entry is written.
+      await assertCarriedRekeysBelowRotations({
+        carriedContainerIds,
+        executor: tx,
+        rotatedContainerIds: [response.containerId],
+      });
+      return applyCarriedContainerRekeys({ carried, context, executor: tx });
+    },
+    expectedEventType: input.expectedEventType,
+    prelock: (context) =>
+      prelockContainerMutationBatch(context, [target, ...carried]),
+    target,
+    tx,
+    userId: input.userId,
+  });
+}
+
+/**
+ * One rotation and the descendant rekeys it carries, in one transaction. The
+ * carried rekeys apply after the rotation, parent-first, so each pins the epoch
+ * its parent was just given; then nothing above a directly granted container
+ * may be left stale, or the whole rotation rolls back.
+ */
+async function mutateContainerRotationInTransaction(
+  tx: MutateContainerWithExecutorInput["executor"],
+  input: MutateContainerRotationInput,
+): Promise<ContainerRotationOutcome> {
+  const {
+    carriedRekeyStageId: rawStageId,
+    containerRekeys = [],
+    ...request
+  } = input.request;
+  const rotates = ROTATING_EVENT_TYPES.has(input.expectedEventType);
+  // Create and share validate with the loose mutation schema, which keeps
+  // unknown keys, so this one can arrive as anything at all.
+  if (!Array.isArray(containerRekeys)) {
+    throw mutationShapeError("Container rekeys must be a list");
+  }
+  if (containerRekeys.length > 0 && !rotates) {
+    throw mutationShapeError("Only a rotation may carry container rekeys");
+  }
+  const target: MutateContainerInput = { ...input, request };
+  const carriedRekeyStageId = parseRotationCarriedRekeyStageId({
+    carriedRekeyStageId: rawStageId,
+    containerRekeysLength: containerRekeys.length,
+    rotates,
+  });
+  if (carriedRekeyStageId !== undefined) {
+    return mutateContainerRotationWithStageInTransaction({
+      carriedRekeyStageId,
+      expectedEventType: input.expectedEventType,
+      fingerprint: input.fingerprint,
+      target,
+      tx,
+      userId: input.userId,
+    });
+  }
+  if (containerRekeys.length === 0) {
+    const outcome = await mutateContainerWithExecutorOutcome({
       ...target,
-      context,
       executor: tx,
     });
-  // Each carried rekey must sit below the rotated container. Checked once the
-  // rotation itself is authorized, so an unrelated caller cannot use the
-  // refusal to learn the tree, and before any carried entry is written, since
-  // the batch rolls back anyway.
-  await assertCarriedRekeysBelowRotations({
-    carriedContainerIds,
-    executor: tx,
-    rotatedContainerIds: [response.containerId],
+    if (rotates) {
+      await assertGrantedPathsCurrentBelowRotations({
+        executor: tx,
+        revokerUserId:
+          input.expectedEventType === "container.revoke"
+            ? input.userId
+            : undefined,
+        rotated: [outcome.response],
+      });
+    }
+    return outcome;
+  }
+
+  return mutateContainerRotationInlineInTransaction({
+    containerRekeys,
+    expectedEventType: input.expectedEventType,
+    fingerprint: input.fingerprint,
+    target,
+    tx,
+    userId: input.userId,
   });
-  const { carriedAncestorIdsByContainerId, carriedResponses } =
-    await applyCarriedContainerRekeys({ carried, context, executor: tx });
-  await assertGrantedPathsCurrentBelowRotations({
-    executor: tx,
-    revokerUserId:
-      input.expectedEventType === "container.revoke" ? input.userId : undefined,
-    rotated: [response, ...carriedResponses],
-  });
-  return {
-    ancestorIds,
-    carriedAncestorIdsByContainerId,
-    ...(previousAncestorIds === undefined ? {} : { previousAncestorIds }),
-    previousParentId,
-    response: { ...response, containerRekeys: carriedResponses },
-  };
 }
 
 async function applyCarriedContainerRekeys(input: {
@@ -275,6 +423,9 @@ export async function runContainerMutationWorkflow(
       return readModel ? { ...outcome, readModel } : outcome;
     });
   } catch (error) {
+    if (error instanceof CarriedRekeyStageError) {
+      throw toContainerMutationErrorFromStageError(error);
+    }
     const mutationError = toMutationError(error);
     if (mutationError) {
       throw mutationError;

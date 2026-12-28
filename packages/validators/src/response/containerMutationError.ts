@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { arraySchema, nonEmptyStringSchema } from "../schema";
-import { MAX_ROTATION_CONTAINER_REKEYS } from "../util";
+import {
+  MAX_ROTATION_CONTAINER_REKEYS,
+  MAX_STAGED_CARRIED_REKEYS,
+} from "../util";
+import { CarriedRekeyStageConflictErrorResponseSchema } from "./carriedRekeyStage";
 import { CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE } from "./containerCarriedRekeyLimitError";
 import { CONTAINER_MUTATION_STATE_STALE_ERROR_CODE } from "./containerMutationStateStaleError";
 import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "./containerUnavailableError";
@@ -55,24 +59,47 @@ export type ContainerMutationErrorCode = z.infer<
   typeof ContainerMutationErrorCodeSchema
 >;
 
+const containerMutationFailureObjectShape = {
+  code: ContainerMutationErrorCodeSchema.optional(),
+  error: z.string().min(1),
+  /** Parent-first; owed levels, or the inaccessible subset on a refused revoke. */
+  requiredContainerIds: arraySchema(
+    nonEmptyStringSchema,
+    MAX_ROTATION_CONTAINER_REKEYS,
+  ).optional(),
+  /**
+   * Uncoded and final: the organization already holds a container in the
+   * create's system slot. The client folds its copy into the listed one.
+   */
+  systemSlotTaken: z.literal(true).optional(),
+};
+
 export const ContainerMutationFailureResponseSchema = z.union([
-  z.looseObject({
-    code: ContainerMutationErrorCodeSchema.optional(),
-    error: z.string().min(1),
-    /** Parent-first; owed levels, or the inaccessible subset on a refused revoke. */
-    requiredContainerIds: arraySchema(
-      nonEmptyStringSchema,
-      MAX_ROTATION_CONTAINER_REKEYS,
-    ).optional(),
-    /**
-     * Uncoded and final: the organization already holds a container in the
-     * create's system slot. The client folds its copy into the listed one.
-     */
-    systemSlotTaken: z.literal(true).optional(),
-  }),
+  z.looseObject(containerMutationFailureObjectShape),
   PrincipalPolicyStaleErrorResponseSchema,
 ]);
 
 export type ContainerMutationFailureResponse = z.infer<
   typeof ContainerMutationFailureResponseSchema
+>;
+
+/**
+ * A refused rotation (`rekey`, `revoke`, or `move`): any container mutation
+ * failure (with `requiredContainerIds` bounded by the staged carry ceiling),
+ * a stale principal policy, or a carried-rekey stage conflict.
+ */
+export const ContainerRotationFailureResponseSchema = z.union([
+  z.looseObject({
+    ...containerMutationFailureObjectShape,
+    requiredContainerIds: arraySchema(
+      nonEmptyStringSchema,
+      MAX_STAGED_CARRIED_REKEYS,
+    ).optional(),
+  }),
+  PrincipalPolicyStaleErrorResponseSchema,
+  CarriedRekeyStageConflictErrorResponseSchema,
+]);
+
+export type ContainerRotationFailureResponse = z.infer<
+  typeof ContainerRotationFailureResponseSchema
 >;

@@ -35,6 +35,7 @@ test("the storage job's steps are the ones the catalog lists, in order", () => {
   expect(
     storageMaintenanceSteps({
       blobGarbageCollection: idle,
+      expiredCarriedRekeyStages: idle,
       jobRunRetention: idle,
     }).map((step) => step.name),
   ).toEqual(

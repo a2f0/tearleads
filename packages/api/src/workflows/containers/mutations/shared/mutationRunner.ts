@@ -6,7 +6,6 @@ import type {
 import type { ContainerMutationResponse } from "@tearleads/validators/response";
 import { assertOrganizationCanSync } from "../../../billing/organizationSyncEligibility";
 import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../../organizations/readModelChanges";
-import { lockAndFindMissingGroupReferencesInTransaction } from "../../../principals/groupReferenceLock";
 import { createContainerWriterProjectionContext } from "../../writerProjection";
 import { loadKekCreationCitations } from "../../writerProjection/kekCreationCitations";
 import { ContainerMutationError } from "../errors";
@@ -32,7 +31,17 @@ import {
   verifyContainerManifestFromRequest,
 } from "./manifests";
 import { deriveContainerMutationAncestors } from "./mutationAncestors";
-import { planContainerMutationBatchLocks } from "./mutationBatchLocks";
+import {
+  assertMutationWithinPrelockedScope,
+  containerGroupReferenceIds,
+  getPrelockedBatchScope,
+  hasPrelockedBatchScope,
+  lockVerifiedBatchScope,
+  type PrelockedContainerMutationBatchScope,
+  prelockKnownContainerMutationBatchScope,
+  prelockProvisionedOrganizationScope,
+  setPrelockedBatchScope,
+} from "./mutationBatchLocks";
 import { persistVerifiedMutation } from "./persistence";
 import { assertPrincipalPoliciesCurrent } from "./principalPolicies";
 import {
@@ -125,23 +134,10 @@ interface VerifiedMutationArtifacts {
   readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
 }
 
-interface PrelockedContainerMutationBatchScope {
-  readonly groupIds: Set<string>;
-  readonly organizationIds: Set<string>;
-}
-
-const prelockedBatchScopeByContext = new WeakMap<
-  ContainerMutationContext,
-  PrelockedContainerMutationBatchScope
->();
-
-function containerGroupReferenceIds(
-  manifest: VerifiedContainerAccessManifest,
-): string[] {
-  return manifest.state.directGrants.flatMap((grant) =>
-    grant.subjectType === "group" ? [grant.subjectId] : [],
-  );
-}
+export {
+  prelockKnownContainerMutationBatchScope,
+  prelockProvisionedOrganizationScope,
+};
 
 async function verifyMutationArtifacts(
   context: ContainerMutationContext,
@@ -263,34 +259,6 @@ async function deriveVerifiedBatchScope(
   return { groupIds, organizationIds };
 }
 
-async function lockVerifiedBatchScope(
-  context: ContainerMutationContext,
-  scope: PrelockedContainerMutationBatchScope,
-): Promise<void> {
-  const lockPlan = planContainerMutationBatchLocks(scope);
-  const missingGroupIds = await lockAndFindMissingGroupReferencesInTransaction(
-    context.executor,
-    lockPlan.groupIds,
-  );
-  if (missingGroupIds.length > 0) {
-    throw new ContainerMutationError(
-      "Container manifest references a missing group",
-      409,
-    );
-  }
-
-  for (const organizationId of lockPlan.organizationIds) {
-    const headLocked =
-      await lockOrganizationReadModelHeadForUpdateInTransaction(
-        context.executor,
-        organizationId,
-      );
-    if (!headLocked) {
-      throw new Error("Organization read-model cursor head is missing");
-    }
-  }
-}
-
 /**
  * Verify a mutation batch without writes, then lock every group and
  * organization in deterministic group -> organization order. Per-item writes
@@ -300,11 +268,16 @@ export async function prelockContainerMutationBatch(
   context: ContainerMutationContext,
   inputs: readonly MutateContainerInput[],
   additionalOrganizationIds: readonly string[] = [],
+  additionalGroupIds: readonly string[] = [],
 ): Promise<void> {
-  if (inputs.length === 0 && additionalOrganizationIds.length === 0) {
+  if (
+    inputs.length === 0 &&
+    additionalOrganizationIds.length === 0 &&
+    additionalGroupIds.length === 0
+  ) {
     return;
   }
-  if (prelockedBatchScopeByContext.has(context)) {
+  if (hasPrelockedBatchScope(context)) {
     throw new Error("Container mutation context already has a prelocked batch");
   }
 
@@ -312,44 +285,11 @@ export async function prelockContainerMutationBatch(
   for (const organizationId of additionalOrganizationIds) {
     scope.organizationIds.add(organizationId);
   }
+  for (const groupId of additionalGroupIds) {
+    scope.groupIds.add(groupId);
+  }
   await lockVerifiedBatchScope(context, scope);
-  prelockedBatchScopeByContext.set(context, scope);
-}
-
-/** Locks a newly provisioned org and reserved groups once (#3396). */
-export async function prelockProvisionedOrganizationScope(
-  context: ContainerMutationContext,
-  scope: {
-    readonly groupIds: readonly string[];
-    readonly organizationId: string;
-  },
-): Promise<void> {
-  if (prelockedBatchScopeByContext.has(context)) {
-    throw new Error("Container mutation context already has a prelocked batch");
-  }
-  const batchScope: PrelockedContainerMutationBatchScope = {
-    groupIds: new Set(scope.groupIds),
-    organizationIds: new Set([scope.organizationId]),
-  };
-  await lockVerifiedBatchScope(context, batchScope);
-  prelockedBatchScopeByContext.set(context, batchScope);
-}
-
-function assertMutationWithinPrelockedScope(
-  scope: PrelockedContainerMutationBatchScope,
-  manifest: VerifiedContainerAccessManifest,
-): void {
-  if (
-    !scope.organizationIds.has(manifest.state.organizationId) ||
-    containerGroupReferenceIds(manifest).some(
-      (groupId) => !scope.groupIds.has(groupId),
-    )
-  ) {
-    throw new ContainerMutationError(
-      "Container mutation escaped its prelocked batch scope",
-      409,
-    );
-  }
+  setPrelockedBatchScope(context, scope);
 }
 
 /** Committed mutation, verified ancestor paths, and move previous parent. */
@@ -418,7 +358,7 @@ export async function mutateContainerWithExecutorOutcome(
       input.executor,
     ),
   };
-  const prelockedBatchScope = prelockedBatchScopeByContext.get(context);
+  const prelockedBatchScope = getPrelockedBatchScope(context);
   let organizationId: string | null = null;
 
   if (!prelockedBatchScope) {
