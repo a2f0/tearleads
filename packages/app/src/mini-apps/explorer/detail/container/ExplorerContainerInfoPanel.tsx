@@ -218,7 +218,10 @@ function ExplorerContainerInfoTabPanel(params: {
         activeTab={params.activeTab}
         containerInfoError={params.containerInfoError}
         hasRemoteInfo={remoteInfo !== null}
-        isLoadingContainerInfo={params.isLoadingContainerInfo}
+        // There is no info at all until the first load has started.
+        isLoadingContainerInfo={
+          params.isLoadingContainerInfo || params.containerInfo === null
+        }
         online={params.online}
       />
       {params.activeTab === "sharing" && remoteInfo ? (

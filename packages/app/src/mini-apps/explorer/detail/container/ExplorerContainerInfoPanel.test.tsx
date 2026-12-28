@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { type ComponentProps, createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   createContainerInfoPanel,
   createContainerInfoPanelElement,
@@ -104,6 +105,16 @@ test("a linked row says so on a tab whose table did not come", async () => {
     await view.findByText(EXPLORER_LABELS.containerInfoNoRemoteInfo),
   ).toBeTruthy();
   expect(view.getByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeTruthy();
+});
+
+test("nothing is said to be missing before the info starts to load", () => {
+  const firstPaint = renderToStaticMarkup(
+    createContainerInfoPanelElement({
+      initialPlace: { rowKey: "container-1", tab: "security" },
+    }),
+  );
+  expect(firstPaint).toContain(EXPLORER_LABELS.containerInfoTabsLabel);
+  expect(firstPaint).not.toContain(EXPLORER_LABELS.containerInfoNoRemoteInfo);
 });
 
 test("a linked row of another folder waits for that folder's info", async () => {
