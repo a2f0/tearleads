@@ -28,6 +28,7 @@ use crate::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, push_invalidation_effect,
     run_in_commit_savepoint,
 };
+use crate::sync_effects::PendingHttpOp;
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// Non-slice invalidation signal emitted whenever verified local policy history
@@ -86,7 +87,7 @@ impl WasmSyncRuntime {
             })
         };
         let (dispatch, progressed) = match progress {
-            Ok(PolicyHistoryParallelProgress::Done(page)) => {
+            Ok(PolicyHistoryParallelProgress::Done { page, .. }) => {
                 return finish_now(Ok((page, Vec::new())));
             }
             Ok(PolicyHistoryParallelProgress::Waiting {
@@ -282,8 +283,8 @@ impl WasmSyncRuntime {
                 let _ = self.parallel_policy_reads.insert(workflow_id, wf);
                 None
             }
-            Ok(PolicyHistoryParallelProgress::Done(page)) => {
-                if answered {
+            Ok(PolicyHistoryParallelProgress::Done { page, progressed }) => {
+                if progressed {
                     push_invalidation_effect(effects, &[ORG_POLICY_HISTORY_PROGRESS_KEY]);
                 }
                 let _ = self
@@ -319,6 +320,30 @@ impl WasmSyncRuntime {
             .driver
             .drop_remote_workflow_removing_effects(workflow_id, effects);
         self.parallel_policy_reads.remove(&workflow_id).is_some()
+    }
+
+    /// Returns `true` when `op` should emit a cancelled workflow result.
+    ///
+    /// Non-`PolicyHistorySlot` ops always return `true`. A `PolicyHistorySlot`
+    /// claims its `workflow_id` at most once (optionally dropping all sibling
+    /// slots and unsent `SendHttp` effects when `drop_siblings` is `Some`),
+    /// returning `false` for subsequent sibling slots so callers never emit
+    /// duplicate workflow results.
+    pub(crate) fn claim_cancelled_policy_history_slot(
+        &mut self,
+        op: &PendingHttpOp,
+        drop_siblings: Option<&mut Vec<HostEffect>>,
+    ) -> bool {
+        let PendingHttpOp::RemoteWorkflow(wf) = op else {
+            return true;
+        };
+        let RemoteWorkflowOpState::PolicyHistorySlot(st) = wf.as_ref() else {
+            return true;
+        };
+        match drop_siblings {
+            Some(effects) => self.cancel_parallel_policy_read(st.workflow_id, effects),
+            None => self.parallel_policy_reads.remove(&st.workflow_id).is_some(),
+        }
     }
 }
 

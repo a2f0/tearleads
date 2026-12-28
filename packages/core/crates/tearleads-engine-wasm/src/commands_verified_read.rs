@@ -54,14 +54,15 @@ pub(crate) enum PreparedRead {
         pin: Box<TrustedUserIdentityPin>,
         fetch: UserIdentityReadStep,
     },
-    /// By asking the server.
+    /// By asking the server through the parallel policy-history driver.
+    PolicyHistoryPage(Box<PolicyHistoryPageReadStep>),
+    /// By asking the server through the single-slot verified-read driver.
     Remote(VerifiedRead),
 }
 
 /// One read and its position in it.
 pub(crate) enum VerifiedRead {
     UserIdentity(UserIdentityReadStep),
-    PolicyHistoryPage(Box<PolicyHistoryPageReadStep>),
     DeviceList(Box<DeviceListReadStep<'static, PureRustBulkCrypto>>),
 }
 
@@ -186,7 +187,7 @@ impl WasmSyncRuntime {
                 }
                 VerifiedRead::UserIdentity(fetch)
             }
-            Ok(PreparedRead::Remote(VerifiedRead::PolicyHistoryPage(step))) => {
+            Ok(PreparedRead::PolicyHistoryPage(step)) => {
                 return self.start_parallel_policy_history_read(host, names, now_iso, *step);
             }
             Ok(PreparedRead::Remote(read)) => read,
@@ -372,7 +373,7 @@ impl WasmSyncRuntime {
             Err(err) => {
                 let false_history = match &st.read {
                     VerifiedRead::DeviceList(read) => read.false_history(&err),
-                    _ => None,
+                    VerifiedRead::UserIdentity(_) => None,
                 };
                 let refusal = false_history.as_ref().unwrap_or(&err);
                 record_read_incident(&mut storage, &api_origin, st, refusal);
@@ -406,14 +407,10 @@ fn record_read_incident<H: EngineHostCallbacks>(
     st: &VerifiedReadWorkflow,
     err: &SyncError,
 ) {
-    let operation = match st.read {
-        VerifiedRead::PolicyHistoryPage(_) => "principal.policy.recover",
-        _ => st.names.operation,
-    };
     tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
         storage,
         Some(api_origin),
-        operation,
+        st.names.operation,
         "principal",
         None,
         None,
@@ -425,8 +422,6 @@ fn record_read_incident<H: EngineHostCallbacks>(
 /// Verified result of a finished read.
 enum VerifiedReadResult {
     UserIdentity(Box<TrustedUserIdentityPin>),
-    /// Only for display, and already encoded.
-    PolicyHistoryPage(Value),
     DeviceList(Vec<tearleads_engine::auth::device_management::UserDeviceSummary>),
 }
 
@@ -434,8 +429,6 @@ impl VerifiedReadResult {
     fn encode(self) -> Result<ReadOutput, SyncError> {
         Ok(match self {
             Self::UserIdentity(pin) => encode_imported_user(&pin)?,
-            // Invalidating the view that asked would make it ask again.
-            Self::PolicyHistoryPage(page) => (page, Vec::new()),
             Self::DeviceList(devices) => (encode_device_list(devices), Vec::new()),
         })
     }
@@ -464,10 +457,6 @@ impl VerifiedRead {
                     VerifiedReadResult::UserIdentity(Box::new(pin))
                 })
             }
-            Self::PolicyHistoryPage(step) => done(
-                step.step(storage, api_origin, now_iso, body)?,
-                VerifiedReadResult::PolicyHistoryPage,
-            ),
             Self::DeviceList(step) => done(
                 step.step(storage, api_origin, now_iso, body)?,
                 VerifiedReadResult::DeviceList,

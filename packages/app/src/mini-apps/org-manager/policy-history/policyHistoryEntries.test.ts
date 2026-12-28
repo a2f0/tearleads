@@ -13,6 +13,7 @@ import {
   getPolicyMembershipChanges,
   type PolicyHistoryEntry,
 } from "./policyHistoryEntries";
+import { transitionPolicyHistoryHydration } from "./policyHistoryHydrationState";
 import { POLICY_HISTORY_LABELS } from "./policyHistoryLabels";
 
 function describeEntry(
@@ -196,4 +197,103 @@ test("a version knows the epoch before it only from its direct predecessor", () 
   ]);
 
   expect(rows.map((row) => row.previousKeyEpoch)).toEqual([2, null, null]);
+});
+
+test("hydration status distinguishes loading, settled unavailable, and offline details", () => {
+  const loadingDirectories = describePolicyChanges(
+    {
+      entry: organizationEntry(3, {
+        changes: [ALICE_ADDED],
+        groupChanges: null,
+      }),
+      hydrationStatus: "loading",
+      previousKeyEpoch: null,
+    },
+    NAMES,
+  );
+  expect(loadingDirectories).toEqual({
+    changes: ["Alice added"],
+    notice: POLICY_HISTORY_LABELS.groupDetailsLoadingNotice,
+    title: `Alice added\n${POLICY_HISTORY_LABELS.groupDetailsLoadingBody}`,
+  });
+
+  const loadingUnnamed = describePolicyChanges(
+    {
+      entry: organizationEntry(3, { changes: [], groupChanges: null }),
+      hydrationStatus: "loading",
+      previousKeyEpoch: null,
+    },
+    NAMES,
+  );
+  expect(loadingUnnamed).toEqual({
+    changes: [POLICY_HISTORY_LABELS.groupDetailsLoadingBody],
+    notice: null,
+    title: POLICY_HISTORY_LABELS.groupDetailsLoadingBody,
+  });
+
+  const pendingEntry = organizationEntry(3, {
+    groupChanges: [
+      groupChange({
+        changes: null,
+        grantChanges: null,
+        groupDetailsStatus: "pending",
+      }),
+    ],
+  });
+  for (const [hydrationStatus, notice, detail] of [
+    [
+      "loading",
+      POLICY_HISTORY_LABELS.groupDetailsLoadingNotice,
+      POLICY_HISTORY_LABELS.groupDetailsLoadingBody,
+    ],
+    [
+      "unavailable",
+      POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+      POLICY_HISTORY_LABELS.groupDetailsUnavailable,
+    ],
+    [
+      "offline",
+      POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+      POLICY_HISTORY_LABELS.groupDetailsOffline,
+    ],
+  ] as const) {
+    expect(
+      describePolicyChanges(
+        { entry: pendingEntry, hydrationStatus, previousKeyEpoch: null },
+        NAMES,
+      ),
+    ).toEqual({
+      changes: ["Group updated: Support"],
+      notice,
+      title: `Group updated: Support\n${detail}`,
+    });
+  }
+
+  // Pure hydration state machine transitions.
+  expect(
+    transitionPolicyHistoryHydration("unavailable", {
+      online: true,
+      type: "refresh_started",
+    }),
+  ).toBe("loading");
+  expect(
+    transitionPolicyHistoryHydration("loading", {
+      complete: false,
+      online: true,
+      type: "refresh_settled",
+    }),
+  ).toBe("unavailable");
+  expect(
+    transitionPolicyHistoryHydration("unavailable", {
+      complete: true,
+      online: true,
+      type: "page_updated",
+    }),
+  ).toBe("ready");
+  expect(
+    transitionPolicyHistoryHydration("loading", {
+      online: false,
+      type: "connectivity_changed",
+    }),
+  ).toBe("offline");
 });

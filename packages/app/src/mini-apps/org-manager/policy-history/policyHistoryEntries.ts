@@ -11,6 +11,7 @@ import {
   getRosterUserLabel,
 } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
+import type { PolicyHistoryHydrationStatus } from "./policyHistoryHydrationState";
 import {
   getPolicyFolderAccessLabel,
   getPolicyGroupChangeLabel,
@@ -33,6 +34,8 @@ type PolicyGrantChange = NonNullable<
 /** One signed version, as both the list and its detail read it. */
 export interface PolicyHistoryRow {
   readonly entry: PolicyHistoryEntry;
+  /** Closed hydration state for missing or pending group details. */
+  readonly hydrationStatus?: PolicyHistoryHydrationStatus | undefined;
   /** Null for the first version, or while the version before is not loaded. */
   readonly previousKeyEpoch: number | null;
 }
@@ -48,11 +51,13 @@ export interface PolicyHistoryNames {
 
 export function getPolicyHistoryRows(
   entries: ReadonlyArray<PolicyHistoryEntry>,
+  hydrationStatus: PolicyHistoryHydrationStatus = "ready",
 ): PolicyHistoryRow[] {
   return entries.map((entry, index) => {
     const older = entries[index + 1];
     return {
       entry,
+      ...(hydrationStatus === "ready" ? {} : { hydrationStatus }),
       previousKeyEpoch:
         older?.version === entry.version - 1 ? older.keyEpoch : null,
     };
@@ -196,14 +201,29 @@ function describeGroupChange(
     : parts.map((part) => `${groupName}: ${part}`);
 }
 
+export function getMissingPolicyDirectoriesLabel(
+  hydrationStatus: PolicyHistoryHydrationStatus = "ready",
+): string {
+  switch (hydrationStatus) {
+    case "loading":
+      return POLICY_HISTORY_LABELS.groupDetailsLoadingBody;
+    case "offline":
+      return POLICY_HISTORY_LABELS.groupDetailsOffline;
+    case "ready":
+    case "unavailable":
+      return POLICY_HISTORY_LABELS.groupDetailsUnavailable;
+  }
+}
+
 /** What a version with no change to name says instead. */
 export function describeUnnamedChange({
   entry,
+  hydrationStatus,
   previousKeyEpoch,
 }: PolicyHistoryRow): string {
   const groupChanges = getPolicyGroupChanges(entry);
   if (groupChanges?.changes === null) {
-    return POLICY_HISTORY_LABELS.groupDetailsUnavailable;
+    return getMissingPolicyDirectoriesLabel(hydrationStatus);
   }
   if (isPolicyKeyRotated({ keyEpoch: entry.keyEpoch, previousKeyEpoch })) {
     return POLICY_HISTORY_LABELS.keyRotated;
@@ -235,10 +255,10 @@ export function describePolicyChanges(
   row: PolicyHistoryRow,
   names: PolicyHistoryNames,
 ): PolicyHistoryChangeSummary {
+  const groupChanges = getPolicyGroupChanges(row.entry);
+  const groups = groupChanges?.changes ?? [];
   const phrases = [
-    ...(getPolicyGroupChanges(row.entry)?.changes ?? []).flatMap((change) =>
-      describeGroupChange(change, names),
-    ),
+    ...groups.flatMap((change) => describeGroupChange(change, names)),
     ...getPolicyMembershipChanges(row.entry).map((change) =>
       describeMemberChange(change, names),
     ),
@@ -247,15 +267,26 @@ export function describePolicyChanges(
     const fallback = describeUnnamedChange(row);
     return { changes: [fallback], notice: null, title: fallback };
   }
-  const missingGroupDetails =
-    getPolicyGroupChanges(row.entry)?.changes === null;
+  const missingDirectories = groupChanges?.changes === null;
+  const pendingGroups = groups.some(
+    (change) => change.groupDetailsStatus === "pending",
+  );
+  if (missingDirectories || pendingGroups) {
+    const hydrationStatus = row.hydrationStatus ?? "ready";
+    const notice =
+      hydrationStatus === "loading"
+        ? POLICY_HISTORY_LABELS.groupDetailsLoadingNotice
+        : POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice;
+    const detail = getMissingPolicyDirectoriesLabel(hydrationStatus);
+    return {
+      changes: phrases,
+      notice,
+      title: [...phrases, detail].join("\n"),
+    };
+  }
   return {
     changes: phrases,
-    notice: missingGroupDetails
-      ? POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice
-      : null,
-    title: missingGroupDetails
-      ? [...phrases, POLICY_HISTORY_LABELS.groupDetailsUnavailable].join("\n")
-      : phrases.join("\n"),
+    notice: null,
+    title: phrases.join("\n"),
   };
 }

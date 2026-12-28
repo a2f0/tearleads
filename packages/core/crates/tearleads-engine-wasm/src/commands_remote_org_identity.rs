@@ -59,9 +59,7 @@ pub(crate) fn prepare_load_policy_history_page(
 ) -> PreparedRead {
     read.history.signers = trusted_signers(executor, Some(&read.history.organization_id));
     read.history.now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
-    PreparedRead::Remote(VerifiedRead::PolicyHistoryPage(Box::new(
-        PolicyHistoryPageReadStep::new(read),
-    )))
+    PreparedRead::PolicyHistoryPage(Box::new(PolicyHistoryPageReadStep::new(read)))
 }
 
 fn verify_cached_user_identity_pin(

@@ -18,7 +18,17 @@ export type OrgManagerRequestKind =
   | OrgManagerResource
   | "groupHistoryPage"
   | "organizationHistoryPage"
+  | "organizationPolicyHistoryLive"
+  | "organizationPolicyHistoryLocal"
   | "refresh";
+
+export interface PolicyHistoryRefreshOptions extends RefreshBehaviorOptions {
+  /**
+   * True for quiet live catch-ups (cursor advance, reconnect) that merge the
+   * newest page without cancelling an in-flight older-page pagination read.
+   */
+  readonly preservePagination?: boolean;
+}
 
 export type DirectoryRefreshOptions = {
   afterMutation?: boolean;

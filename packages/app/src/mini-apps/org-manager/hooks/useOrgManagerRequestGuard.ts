@@ -40,13 +40,17 @@ export function createOrgManagerRequestGuard(
         (scopeState.requestIds.get("organizationHistoryPage") ?? 0) + 1,
       );
     }
-    const requestId = (scopeState.requestIds.get(kind) ?? 0) + 1;
-    scopeState.requestIds.set(kind, requestId);
+    const effectiveKind =
+      kind === "organizationPolicyHistoryLive"
+        ? "organizationPolicyHistory"
+        : kind;
+    const requestId = (scopeState.requestIds.get(effectiveKind) ?? 0) + 1;
+    scopeState.requestIds.set(effectiveKind, requestId);
 
     return () =>
       scopeState.active &&
       scopeStateRef.current === scopeState &&
-      scopeState.requestIds.get(kind) === requestId;
+      scopeState.requestIds.get(effectiveKind) === requestId;
   };
 
   return Object.assign(begin, {

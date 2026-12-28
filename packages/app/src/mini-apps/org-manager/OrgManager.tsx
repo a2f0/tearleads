@@ -134,6 +134,7 @@ function OrgManagerContent({
         memberGroupId={model.memberGroupId}
         organizationId={organizationId}
         pending={model.dataPending}
+        policyHistoryHydration={model.organizationPolicyHistoryHydration}
         policyHistoryPending={model.organizationPolicyHistoryPending}
         policyHistory={model.organizationPolicyHistory}
         loadMoreHistory={model.loadMoreOrganizationHistory}

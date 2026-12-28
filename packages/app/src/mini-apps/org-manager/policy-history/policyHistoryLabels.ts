@@ -8,6 +8,10 @@ export const POLICY_HISTORY_LABELS = {
   folderAccess: "Folder access",
   folderId: "folder ID",
   groupDetailsGone: "Details are no longer available.",
+  groupDetailsLoading: "Loading details...",
+  groupDetailsLoadingBody: "Loading group change details...",
+  groupDetailsLoadingNotice: "Loading group details...",
+  groupDetailsOffline: "Details are unavailable while offline.",
   groupDetailsUnavailable:
     "Group change details are unavailable. Try Refresh when online.",
   groupDetailsUnavailableNotice: "Group details unavailable",

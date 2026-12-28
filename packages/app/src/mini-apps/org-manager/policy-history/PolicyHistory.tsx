@@ -19,6 +19,7 @@ import {
   getPolicyHistoryRows,
   type PolicyHistoryNames,
 } from "./policyHistoryEntries";
+import type { PolicyHistoryHydrationStatus } from "./policyHistoryHydrationState";
 
 type PolicyHistoryPages =
   OrganizationGroupPolicyHistory | OrganizationPolicyHistory;
@@ -30,15 +31,17 @@ type PolicyHistoryPages =
  */
 function PolicyHistoryVersions({
   history,
+  hydrationStatus,
   names,
 }: {
   history: PolicyHistoryPages;
+  hydrationStatus: PolicyHistoryHydrationStatus;
   names: PolicyHistoryNames;
 }) {
   const [openStateHash, setOpenStateHash] = useState<string | null>(null);
   const rows = useMemo(
-    () => getPolicyHistoryRows(history.entries),
-    [history.entries],
+    () => getPolicyHistoryRows(history.entries, hydrationStatus),
+    [history.entries, hydrationStatus],
   );
   const openRow =
     openStateHash === null
@@ -70,6 +73,7 @@ export function PolicyHistorySection({
   directory,
   groups,
   history,
+  hydrationStatus = "ready",
   loadMore,
   memberGroupId = null,
   pending = false,
@@ -78,6 +82,7 @@ export function PolicyHistorySection({
   directory: OrganizationDirectory | null;
   groups?: readonly OrganizationGroupSummary[] | undefined;
   history: PolicyHistoryPages | null;
+  hydrationStatus?: PolicyHistoryHydrationStatus | undefined;
   loadMore?: (() => Promise<void>) | undefined;
   // Only an organization's history names groups.
   memberGroupId?: string | null | undefined;
@@ -112,6 +117,7 @@ export function PolicyHistorySection({
       ) : (
         <PolicyHistoryVersions
           history={history}
+          hydrationStatus={hydrationStatus}
           names={{
             directory,
             groups,

@@ -42,7 +42,10 @@ pub(crate) struct SixGroupOrgFixture {
     pub(crate) groups: Vec<SignedPrincipalPolicyOutput>,
 }
 
-fn build_six_group_org(host: &NativeCallbackHost, alice: &TestKeys) -> SixGroupOrgFixture {
+pub(crate) fn build_six_group_org(
+    host: &NativeCallbackHost,
+    alice: &TestKeys,
+) -> SixGroupOrgFixture {
     alice.verify_as(host, USER_ID);
     let mut storage = HostStoragePort::new(host);
     let checkpoints = RecipientCheckpoints::load_with_identities(&mut storage).unwrap();
@@ -144,7 +147,7 @@ pub(crate) fn send_http_effects(status: &Value) -> Vec<(u64, String)> {
         .collect()
 }
 
-fn invalidated_slices(status: &Value) -> Vec<String> {
+pub(crate) fn invalidated_slices(status: &Value) -> Vec<String> {
     status["effects"]
         .as_array()
         .into_iter()

@@ -14,6 +14,7 @@ import { compactFingerprint } from "../display";
 import { getOrgManagerPolicyRoleLabel, ORG_MANAGER_LABELS } from "../labels";
 import {
   describeUnnamedChange,
+  getMissingPolicyDirectoriesLabel,
   getPolicyGrantTransition,
   getPolicyGroupChanges,
   getPolicyGroupName,
@@ -24,6 +25,7 @@ import {
   type PolicyHistoryRow,
   type PolicyMemberChange,
 } from "./policyHistoryEntries";
+import type { PolicyHistoryHydrationStatus } from "./policyHistoryHydrationState";
 import {
   getPolicyGroupChangeLabel,
   getPolicyTransitionLabel,
@@ -65,16 +67,40 @@ function MemberChangeRow({
   );
 }
 
+function getMissingGroupDetailsLabel(
+  status: OrganizationPolicyGroupChange["groupDetailsStatus"],
+  hydrationStatus: PolicyHistoryHydrationStatus,
+): string {
+  if (status !== "pending") {
+    return POLICY_HISTORY_LABELS.groupDetailsGone;
+  }
+  switch (hydrationStatus) {
+    case "loading":
+      return POLICY_HISTORY_LABELS.groupDetailsLoading;
+    case "offline":
+      return POLICY_HISTORY_LABELS.groupDetailsOffline;
+    case "ready":
+    case "unavailable":
+      return POLICY_HISTORY_LABELS.groupDetailsUnavailable;
+  }
+}
+
 function GroupChangeSection({
   change,
+  hydrationStatus,
   names,
 }: {
   change: OrganizationPolicyGroupChange;
+  hydrationStatus: PolicyHistoryHydrationStatus;
   names: PolicyHistoryNames;
 }) {
   const members = change.changes ?? [];
   const grants = change.grantChanges ?? [];
   const rotated = isPolicyKeyRotated(change);
+  const missingDetailsLabel = getMissingGroupDetailsLabel(
+    change.groupDetailsStatus,
+    hydrationStatus,
+  );
 
   return (
     <MiniAppInfoSection
@@ -85,7 +111,7 @@ function GroupChangeSection({
       title={change.groupId}
     >
       {change.changes === null ? (
-        <MiniAppStatus>{POLICY_HISTORY_LABELS.groupDetailsGone}</MiniAppStatus>
+        <MiniAppStatus>{missingDetailsLabel}</MiniAppStatus>
       ) : null}
       {members.length > 0 || grants.length > 0 || rotated ? (
         <MiniAppKeyValueList>
@@ -138,11 +164,14 @@ function PolicyChangeSections({
     return <MiniAppStatus>{describeUnnamedChange(row)}</MiniAppStatus>;
   }
 
+  const hydrationStatus = row.hydrationStatus ?? "ready";
+
   return (
     <>
       {groups.map((change) => (
         <GroupChangeSection
           change={change}
+          hydrationStatus={hydrationStatus}
           key={change.groupId}
           names={names}
         />
@@ -162,7 +191,7 @@ function PolicyChangeSections({
       ) : null}
       {groupChanges?.changes === null ? (
         <MiniAppStatus>
-          {POLICY_HISTORY_LABELS.groupDetailsUnavailable}
+          {getMissingPolicyDirectoriesLabel(hydrationStatus)}
         </MiniAppStatus>
       ) : null}
     </>

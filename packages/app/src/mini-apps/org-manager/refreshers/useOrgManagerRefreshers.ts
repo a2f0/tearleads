@@ -35,6 +35,7 @@ import {
 } from "../routes";
 import { useOrgManagerDataUsageRefresher } from "./useOrgManagerDataUsageRefresher";
 import { useOrgManagerGroupDetailsRefresher } from "./useOrgManagerGroupDetailsRefresher";
+import { useOrgManagerPolicyHistoryRefresher } from "./useOrgManagerPolicyHistoryRefresher";
 import { useOrgManagerUserDetailRefresher } from "./useOrgManagerUserDetailRefresher";
 import { useOrgManagerVisibleRefresher } from "./useOrgManagerVisibleRefresher";
 
@@ -101,6 +102,7 @@ interface OrgManagerRefreshersParams {
   dataUsageRef: { current: OrganizationDataUsage | null };
   orgManagerActions: ReturnType<typeof useOrgManagerActions>;
   resetSelectedRosterUser: () => void;
+  scopeKey?: string | undefined;
   selectGroup: (groupId: string | null) => void;
   selectedGroupIdRef: { current: string | null };
   selectedGroupStateHashRef: { current: string | null };
@@ -148,6 +150,7 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     dataUsageRef,
     orgManagerActions,
     resetSelectedRosterUser,
+    scopeKey,
     selectGroup,
     selectedGroupIdRef,
     selectedGroupStateHashRef,
@@ -410,35 +413,21 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     ],
   );
 
-  const refreshOrganizationPolicyHistory = useCallback(
-    (options: RefreshBehaviorOptions = {}) =>
-      runScopedRefresher({
-        apply: setOrganizationPolicyHistory,
-        beginRequest,
-        load: canLoadAuthenticatedOrgData
-          ? orgManagerActions.loadPolicyHistory
-          : null,
-        onError: (nextError) => {
-          setOrganizationPolicyHistory(null);
-          setUnknownError(setError, nextError);
-        },
-        onSettled: markOrganizationPolicyHistorySettled,
-        onUnavailable: () => setOrganizationPolicyHistory(null),
-        options,
-        requestKind: "organizationPolicyHistory",
-        setError,
-        setLoading,
-      }),
-    [
-      canLoadAuthenticatedOrgData,
-      beginRequest,
-      markOrganizationPolicyHistorySettled,
-      orgManagerActions,
-      setError,
-      setLoading,
-      setOrganizationPolicyHistory,
-    ],
-  );
+  const {
+    hydrationStatus: organizationPolicyHistoryHydration,
+    paintLocalOrganizationPolicyHistory,
+    refreshOrganizationPolicyHistory,
+  } = useOrgManagerPolicyHistoryRefresher({
+    appData,
+    beginRequest,
+    canLoadAuthenticatedOrgData,
+    markOrganizationPolicyHistorySettled,
+    orgManagerActions,
+    scopeKey,
+    setError,
+    setLoading,
+    setOrganizationPolicyHistory,
+  });
 
   const refreshSelectedUserDetail = useOrgManagerUserDetailRefresher({
     beginRequest,
@@ -466,6 +455,8 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
 
   return {
     invalidateSelectedGroupDetails,
+    organizationPolicyHistoryHydration,
+    paintLocalOrganizationPolicyHistory,
     refreshDataUsage,
     refreshDirectoryAndGroups,
     refreshGrants,
