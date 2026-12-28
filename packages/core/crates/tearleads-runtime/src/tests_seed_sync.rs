@@ -23,6 +23,8 @@ mod cases;
 pub(crate) mod mock_server;
 #[path = "tests_seed_sync_409.rs"]
 mod reconcile_409;
+#[path = "tests_seed_sync_409_additions.rs"]
+mod reconcile_409_additions;
 #[path = "tests_seed_sync_409_attachments.rs"]
 mod reconcile_409_attachments;
 #[path = "tests_seed_sync_409_extra.rs"]

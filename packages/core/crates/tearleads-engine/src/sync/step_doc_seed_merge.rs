@@ -9,7 +9,7 @@
 
 use std::ops::ControlFlow;
 
-use loro::{ContainerID, ContainerType, Frontiers, LoroDoc, LoroValue, ValueOrContainer};
+use loro::{ContainerID, ContainerType, Frontiers, ID, LoroDoc, LoroValue, ValueOrContainer};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState,
 };
@@ -17,10 +17,10 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use crate::crdt::document_shape::{
-    DOCUMENT_FIELDS_MAP_KEY, DocumentRowAttribution, RawFieldValue, add_document_attachments,
-    delete_document_row, list_document_attachments, list_document_rows, read_document_text,
-    read_raw_structured_fields, remove_document_attachments, replace_document_row,
-    set_document_text, upsert_document_row, write_structured_fields,
+    DOCUMENT_FIELDS_MAP_KEY, DOCUMENT_TEXT_KEY, DocumentRowAttribution, RawFieldValue,
+    add_document_attachments, delete_document_row, list_document_attachments, list_document_rows,
+    read_document_text, read_raw_structured_fields, remove_document_attachments,
+    replace_document_row, set_document_text, upsert_document_row, write_structured_fields,
 };
 use crate::crdt::{
     EngineCrdtError, carry_edits, create_document_with_peer_id, decode_base64,
@@ -77,9 +77,58 @@ fn historical_row_ids(doc: &LoroDoc) -> StringSet {
     ids
 }
 
+const MAX_HISTORICAL_TEXT_CHECKOUTS: usize = 512;
+
+/// Returns `true` when `addition` is present in `doc`'s current text OR
+/// appeared in any historical text state of `doc`, so an untouched `seed-add:`
+/// on another device never resurrects a remotely edited or deleted note line.
+fn historical_text_contained(doc: &LoroDoc, addition: &str) -> Result<bool, SyncError> {
+    if append_note_addition(&read_document_text(doc), addition).is_none() {
+        return Ok(true);
+    }
+    let text_cid = ContainerID::new_root(DOCUMENT_TEXT_KEY, ContainerType::Text);
+    let frontiers: Vec<_> = doc.oplog_frontiers().iter().collect();
+    let mut text_ends = Vec::new();
+    let _ = doc.travel_change_ancestors(&frontiers, &mut |meta| {
+        if meta.len > 0
+            && doc
+                .get_changed_containers_in(meta.id, meta.len)
+                .contains(&text_cid)
+        {
+            let offset = i32::try_from(meta.len.saturating_sub(1)).unwrap_or(i32::MAX);
+            text_ends.push(ID::new(
+                meta.id.peer,
+                meta.id.counter.saturating_add(offset),
+            ));
+        }
+        ControlFlow::Continue(())
+    });
+    if text_ends.is_empty() {
+        return Ok(false);
+    }
+    text_ends.reverse();
+    let scratch = clone_doc_with_peer(doc, 1)?;
+    let sampled: Vec<ID> = if text_ends.len() <= MAX_HISTORICAL_TEXT_CHECKOUTS {
+        text_ends
+    } else {
+        let half = MAX_HISTORICAL_TEXT_CHECKOUTS / 2;
+        let mut s = text_ends.get(..half).unwrap_or(&[]).to_vec();
+        s.extend_from_slice(text_ends.get(text_ends.len() - half..).unwrap_or(&[]));
+        s
+    };
+    for end_id in sampled {
+        if scratch.checkout(&Frontiers::from_id(end_id)).is_ok()
+            && append_note_addition(&read_document_text(&scratch), addition).is_none()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Applies ONLY genuinely missing deterministic seed additions (`base_doc` ->
 /// `full_doc`) onto `target`, never overwriting remote edits or resurrecting
-/// remote deletions of addition fields or rows.
+/// remote deletions of note text, addition fields, or rows.
 fn reapply_seed_addition_diff(
     target: &LoroDoc,
     base_doc: &LoroDoc,
@@ -91,6 +140,7 @@ fn reapply_seed_addition_diff(
             .strip_prefix(&base_text)
             .map(|s| s.trim_start_matches('\n'))
             .filter(|s| !s.is_empty())
+        && !historical_text_contained(target, addition)?
         && let Some(next) = append_note_addition(&read_document_text(target), addition)
     {
         set_document_text(target, &next)?;

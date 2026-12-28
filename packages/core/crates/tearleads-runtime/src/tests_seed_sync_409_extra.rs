@@ -1,4 +1,4 @@
-//! Round-5 edge-case regression tests for adopted seed reconciliation:
+//! Edge-case regression tests for adopted seed reconciliation:
 //! 1. Ambiguous single-device push (server commits then returns 503) retries
 //!    without replaying/duplicating own post-seed edits.
 //! 2. Both devices edit multi-line text AND delete/edit different rows before
