@@ -7,12 +7,17 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import {
   CARRIED_REKEY_STAGE_ERROR_CODES,
-  isCarriedRekeyStageStatusResponse,
   isCommitOrganizationGroupPolicyResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
+import {
+  carriedRekeyStageHeaders,
+  expectCarriedRekeyStageStatus,
+  openCarriedRekeyStage,
+  uploadCarriedRekeyStageChunkRequest,
+} from "../../../test/helpers/carriedRekeyStages";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
@@ -29,13 +34,6 @@ import {
 import { registerUser } from "../../../test/helpers/registerUser";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
 import { routeApp } from "../../routeApp";
-
-function authHeaders(token: string) {
-  return {
-    Authorization: `Bearer ${token}`,
-    "Content-Type": "application/json",
-  };
-}
 
 test("principal policy commit promotes a carried-rekey stage, deletes it, and replays exact acknowledgements", async () => {
   const grantee = createTestUser();
@@ -74,7 +72,7 @@ test("principal policy commit promotes a carried-rekey stage, deletes it, and re
               signer: owner,
             }),
           ),
-          headers: authHeaders(owner.token),
+          headers: carriedRekeyStageHeaders(owner.token),
           method: "POST",
         },
       );
@@ -103,35 +101,22 @@ test("principal policy commit promotes a carried-rekey stage, deletes it, and re
   });
 
   // Open stage bound to `principal_policy` and upload `upper`.
-  const created = await routeApp.request("/containers/carried-rekey-stages", {
-    body: JSON.stringify({
+  const stage = await expectCarriedRekeyStageStatus(
+    await openCarriedRekeyStage(prepared.owner.token, {
       expectedContainerIds: [upper],
       organizationId,
       targetKind: "principal_policy",
       targetPrincipalId: groupId,
     }),
-    headers: authHeaders(prepared.owner.token),
-    method: "POST",
-  });
-  expect(created.status).toBe(201);
-  const stage: unknown = await created.json();
-  invariant(isCarriedRekeyStageStatusResponse(stage), "expected stage status");
-
-  const uploaded = await routeApp.request(
-    `/containers/carried-rekey-stages/${stage.stageId}/chunks`,
-    {
-      body: JSON.stringify({
-        entries: [{ containerId: upper, request: carriedUpper }],
-      }),
-      headers: authHeaders(prepared.owner.token),
-      method: "PUT",
-    },
+    201,
   );
-  expect(uploaded.status).toBe(200);
-  const uploadedBody: unknown = await uploaded.json();
-  invariant(
-    isCarriedRekeyStageStatusResponse(uploadedBody),
-    "expected uploaded status",
+  const uploadedBody = await expectCarriedRekeyStageStatus(
+    await uploadCarriedRekeyStageChunkRequest(
+      prepared.owner.token,
+      stage.stageId,
+      [{ containerId: upper, request: carriedUpper }],
+    ),
+    200,
   );
   // Pre-commit inspection recognizes the speculative next version of the target
   // group policy and does not falsely mark `upper` stale.
@@ -152,24 +137,14 @@ test("principal policy commit promotes a carried-rekey stage, deletes it, and re
   expect(mixed.status).toBe(400);
 
   // Target mismatch: committing with a stage targeting a container rotation returns 409.
-  const wrongTargetStageRes = await routeApp.request(
-    "/containers/carried-rekey-stages",
-    {
-      body: JSON.stringify({
-        expectedContainerIds: [upper],
-        organizationId,
-        targetContainerId: prepared.root.kekState.containerId,
-        targetKind: "container_rotation",
-      }),
-      headers: authHeaders(prepared.owner.token),
-      method: "POST",
-    },
-  );
-  expect(wrongTargetStageRes.status).toBe(201);
-  const wrongTargetStage: unknown = await wrongTargetStageRes.json();
-  invariant(
-    isCarriedRekeyStageStatusResponse(wrongTargetStage),
-    "expected wrong target stage",
+  const wrongTargetStage = await expectCarriedRekeyStageStatus(
+    await openCarriedRekeyStage(prepared.owner.token, {
+      expectedContainerIds: [upper],
+      organizationId,
+      targetContainerId: prepared.root.kekState.containerId,
+      targetKind: "container_rotation",
+    }),
+    201,
   );
   const mismatched = await submitOrganizationGroupPolicyCommit({
     actor: prepared.owner,

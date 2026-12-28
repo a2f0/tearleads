@@ -2,14 +2,18 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { carriedRekeyStages } from "@tearleads/api-shared/schema";
 import type { createTestUser } from "@tearleads/test-utils";
-import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import {
   CARRIED_REKEY_STAGE_ERROR_CODES,
-  type CarriedRekeyStageStatusResponse,
-  isCarriedRekeyStageStatusResponse,
   isContainerRotationResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import {
+  carriedRekeyStageHeaders,
+  expectCarriedRekeyStageStatus,
+  getCarriedRekeyStageRequest,
+  openCarriedRekeyStage,
+  uploadCarriedRekeyStageChunkRequest,
+} from "../../../test/helpers/carriedRekeyStages";
 import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
 import {
   createOwnedTree,
@@ -23,48 +27,11 @@ import {
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
 import { routeApp } from "../../routeApp";
 
-function authHeaders(token: string) {
-  return {
-    Authorization: `Bearer ${token}`,
-    "Content-Type": "application/json",
-  };
-}
-
-async function openStage(
-  token: string,
-  body: Record<string, unknown>,
-): Promise<Response> {
-  return routeApp.request("/containers/carried-rekey-stages", {
-    body: JSON.stringify(body),
-    headers: authHeaders(token),
-    method: "POST",
-  });
-}
-
-async function getStage(token: string, stageId: string): Promise<Response> {
-  return routeApp.request(`/containers/carried-rekey-stages/${stageId}`, {
-    headers: { Authorization: `Bearer ${token}` },
-    method: "GET",
-  });
-}
-
-async function uploadChunk(
-  token: string,
-  stageId: string,
-  entries: ReadonlyArray<{
-    readonly containerId: string;
-    readonly request: ContainerMutationRequest;
-  }>,
-): Promise<Response> {
-  return routeApp.request(
-    `/containers/carried-rekey-stages/${stageId}/chunks`,
-    {
-      body: JSON.stringify({ entries }),
-      headers: authHeaders(token),
-      method: "PUT",
-    },
-  );
-}
+const authHeaders = carriedRekeyStageHeaders;
+const openStage = openCarriedRekeyStage;
+const getStage = getCarriedRekeyStageRequest;
+const uploadChunk = uploadCarriedRekeyStageChunkRequest;
+const expectStageStatus = expectCarriedRekeyStageStatus;
 
 async function signTwoLevelChain(input: {
   readonly middle: string;
@@ -98,20 +65,6 @@ async function signTwoLevelChain(input: {
     signer: input.owner,
   });
   return { middleReq, rootRekey, upperReq, upperRotated };
-}
-
-async function expectStageStatus(
-  response: Response,
-  expectedStatus: 200 | 201,
-): Promise<CarriedRekeyStageStatusResponse> {
-  expect(response.status, (await response.clone().text()).slice(0, 300)).toBe(
-    expectedStatus,
-  );
-  const body: unknown = await response.json();
-  if (!isCarriedRekeyStageStatusResponse(body)) {
-    throw new Error("Expected carried-rekey stage status response");
-  }
-  return body;
 }
 
 test("container rotation stages chunks, enforces completeness and mutual exclusion, promotes atomically, and deletes stage", async () => {

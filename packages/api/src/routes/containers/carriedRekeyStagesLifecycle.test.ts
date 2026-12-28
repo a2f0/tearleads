@@ -5,49 +5,26 @@ import {
   carriedRekeyStages,
   organizationBilling,
 } from "@tearleads/api-shared/schema";
-import {
-  CARRIED_REKEY_STAGE_ERROR_CODES,
-  type CarriedRekeyStageStatusResponse,
-  isCarriedRekeyStageStatusResponse,
-} from "@tearleads/validators/response";
+import { CARRIED_REKEY_STAGE_ERROR_CODES } from "@tearleads/validators/response";
 import {
   MAX_ACTIVE_CARRIED_REKEY_STAGES_PER_ORG,
   MAX_STAGED_CARRIED_REKEYS,
 } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
 import { submitDeleteAccount } from "../../../test/helpers/auth/accountDeletionFixtures";
+import {
+  expectCarriedRekeyStageStatus,
+  openCarriedRekeyStage,
+} from "../../../test/helpers/carriedRekeyStages";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { routeApp } from "../../routeApp";
 import { runOrganizationPurgeMaintenance } from "../../services/billing/organizationPurge";
 import { cleanupExpiredCarriedRekeyStagesWorkflow } from "../../workflows/containers/carriedRekeyStages";
 
-async function openStage(
-  token: string,
-  body: Record<string, unknown>,
-): Promise<Response> {
-  return routeApp.request("/containers/carried-rekey-stages", {
-    body: JSON.stringify(body),
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
-  });
-}
-
-async function expectCreatedStage(
-  response: Response,
-): Promise<CarriedRekeyStageStatusResponse> {
-  expect(response.status, (await response.clone().text()).slice(0, 300)).toBe(
-    201,
-  );
-  const body: unknown = await response.json();
-  if (!isCarriedRekeyStageStatusResponse(body)) {
-    throw new Error("Expected carried-rekey stage status response");
-  }
-  return body;
-}
+const openStage = openCarriedRekeyStage;
+const expectCreatedStage = (response: Response) =>
+  expectCarriedRekeyStageStatus(response, 201);
 
 test("active-stage cap, abandon, expiry sweep, org purge, account deletion, and DB bound parity hold", async () => {
   const tree = await createOwnedTree(0);

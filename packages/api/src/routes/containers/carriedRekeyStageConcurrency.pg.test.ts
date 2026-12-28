@@ -5,10 +5,15 @@ import {
   CARRIED_REKEY_STAGE_ERROR_CODES,
   type CarriedRekeyStageStatusResponse,
   CONTAINER_MUTATION_ERROR_CODES,
-  isCarriedRekeyStageStatusResponse,
   isContainerRotationResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import {
+  carriedRekeyStageHeaders,
+  expectCarriedRekeyStageStatus,
+  openCarriedRekeyStage,
+  uploadCarriedRekeyStageChunkRequest,
+} from "../../../test/helpers/carriedRekeyStages";
 import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
 import {
@@ -42,38 +47,21 @@ async function prepareStagedRootRotation() {
     signer: tree.owner,
   });
 
-  const created = await routeApp.request("/containers/carried-rekey-stages", {
-    body: JSON.stringify({
+  const stage = await expectCarriedRekeyStageStatus(
+    await openCarriedRekeyStage(tree.owner.token, {
       expectedContainerIds: [upper],
       organizationId: tree.organizationId,
       targetContainerId: tree.rootId,
       targetKind: "container_rotation",
     }),
-    headers: {
-      Authorization: `Bearer ${tree.owner.token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
-  });
-  expect(created.status).toBe(201);
-  const stage: unknown = await created.json();
-  if (!isCarriedRekeyStageStatusResponse(stage)) {
-    throw new Error("Expected carried-rekey stage status");
-  }
-  const uploaded = await routeApp.request(
-    `/containers/carried-rekey-stages/${stage.stageId}/chunks`,
-    {
-      body: JSON.stringify({
-        entries: [{ containerId: upper, request: carriedUpper }],
-      }),
-      headers: {
-        Authorization: `Bearer ${tree.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "PUT",
-    },
+    201,
   );
-  expect(uploaded.status).toBe(200);
+  await expectCarriedRekeyStageStatus(
+    await uploadCarriedRekeyStageChunkRequest(tree.owner.token, stage.stageId, [
+      { containerId: upper, request: carriedUpper },
+    ]),
+    200,
+  );
   return { rootRekey, stage, tree, upper };
 }
 
@@ -88,10 +76,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
             ...rootRekey.request,
             carriedRekeyStageId: stage.stageId,
           }),
-          headers: {
-            Authorization: `Bearer ${tree.owner.token}`,
-            "Content-Type": "application/json",
-          },
+          headers: carriedRekeyStageHeaders(tree.owner.token),
           method: "POST",
         }),
       );
