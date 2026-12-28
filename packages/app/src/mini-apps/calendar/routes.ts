@@ -1,4 +1,8 @@
-import type { CalendarItemRow } from "@tearleads/client-sdk";
+import {
+  type CalendarItemRow,
+  isValidIsoCalendarDate,
+} from "@tearleads/client-sdk";
+import { MIN_CALENDAR_ISO_DATE } from "./model/calendarRange";
 
 /** One occurrence of one item: the day it starts names it among its repeats. */
 export interface CalendarItemPlace {
@@ -17,15 +21,6 @@ export type CalendarRoute =
 
 export const DEFAULT_CALENDAR_ROUTE: CalendarRoute = { view: "calendar" };
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
-
-function isCalendarDate(text: string): boolean {
-  const time = ISO_DATE.test(text) ? Date.parse(`${text}T00:00:00Z`) : NaN;
-  return (
-    !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === text
-  );
-}
-
 export function getCalendarItemPlace(
   item: Pick<CalendarItemRow, "itemKey" | "localId">,
   occurrenceDate: string,
@@ -38,11 +33,13 @@ export function parseCalendarRouteSegments(
   segments: ReadonlyArray<string>,
 ): CalendarRoute {
   const [section, localId, itemKey, occurrenceDate] = segments;
-  return section === "items" &&
+  return segments.length === 4 &&
+    section === "items" &&
     localId &&
     itemKey &&
     occurrenceDate &&
-    isCalendarDate(occurrenceDate)
+    isValidIsoCalendarDate(occurrenceDate) &&
+    occurrenceDate >= MIN_CALENDAR_ISO_DATE
     ? { place: { itemKey, localId, occurrenceDate }, view: "item" }
     : DEFAULT_CALENDAR_ROUTE;
 }

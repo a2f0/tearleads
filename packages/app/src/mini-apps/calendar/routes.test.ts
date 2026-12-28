@@ -27,6 +27,8 @@ test.each<[string, ReadonlyArray<string>]>([
   ["a day that is no date", ["items", "cal-1", "event:r1", "today"]],
   ["a day no month has", ["items", "cal-1", "event:r1", "2026-02-30"]],
   ["a month no year has", ["items", "cal-1", "event:r1", "2026-13-01"]],
+  ["a day before the first", ["items", "cal-1", "event:r1", "0000-06-10"]],
+  ["more after the day", ["items", "cal-1", "event:r1", "2026-06-10", "x"]],
 ])("a path with %s shows the calendar", (_name, path) => {
   expect(parseCalendarRouteSegments(path)).toEqual(DEFAULT_CALENDAR_ROUTE);
 });
