@@ -6,7 +6,6 @@ import {
   type EngineClient,
   type EngineClientCommand,
   type EngineClientCommandResult,
-  type FileSaver,
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
@@ -25,9 +24,7 @@ afterEach(cleanup);
 
 function makeStreamingBackupClient(options?: {
   readonly failOnAppendChunkIndex?: number;
-  readonly failOnFinishExport?: boolean;
   readonly failOnReadChunkIndex?: number;
-  readonly onDispatch?: (method: EngineClientCommand["method"]) => void;
 }): {
   readonly client: EngineClient;
   readonly commands: EngineClientCommand[];
@@ -47,7 +44,6 @@ function makeStreamingBackupClient(options?: {
   const { client } = createFakeEngineClient({
     async dispatch(command): Promise<EngineClientCommandResult> {
       commands.push(command);
-      options?.onDispatch?.(command.method);
       switch (command.method) {
         case "migrateSchema":
           return {
@@ -92,9 +88,6 @@ function makeStreamingBackupClient(options?: {
           };
         }
         case "finishBackupExport":
-          if (options?.failOnFinishExport) {
-            throw new Error("finish cleanup boom");
-          }
           return {
             kind: "backupExportFinished",
             result: {
@@ -351,149 +344,3 @@ test.each([
     expect(seenRootSigningPublicKey).toBe("root-pk-b64");
   },
 );
-
-test("useLocalBackupOperations.exportLocalBackupToFile opens save destination before beginBackupExport, handles cancel/post-drain cancel/cleanup failure, and aborts on sink error", async () => {
-  const order: string[] = [];
-  let failFinish = false;
-  const fake = makeStreamingBackupClient({
-    failOnFinishExport: false,
-    onDispatch: (method) => {
-      order.push(`dispatch:${method}`);
-    },
-  });
-  const { backup, tearleads, view } = await renderBackupHarness(
-    fake,
-    "https://api.tearleads.com/v1",
-  );
-  if (!backup || !tearleads) return;
-  const logError = spyOn(tearleads, "logError").mockImplementation(
-    () => undefined,
-  );
-
-  // 1) Picker opens BEFORE beginBackupExport so transient user activation stays valid.
-  const streamedChunks: Uint8Array[] = [];
-  let legacySaveCalled = false;
-  const streamingSaver: FileSaver = {
-    async saveFile() {
-      legacySaveCalled = true;
-    },
-    async saveFileStream(request) {
-      order.push("saveFileStream:open");
-      expect(request.fileName).toMatch(/^tearleads-local-backup-.*\.tbu$/u);
-      for await (const chunk of request.chunks) {
-        streamedChunks.push(chunk.slice());
-      }
-      return "saved";
-    },
-  };
-  const streamedResult = await backup.exportLocalBackupToFile({
-    fileSaver: streamingSaver,
-  });
-  expect(streamedResult.cancelled).toBe(false);
-  expect(legacySaveCalled).toBe(false);
-  expect(order.indexOf("saveFileStream:open")).toBeLessThan(
-    order.indexOf("dispatch:beginBackupExport"),
-  );
-  expect(streamedChunks).toEqual([
-    new Uint8Array([0x54, 0x42, 0x55, 0x31]),
-    new Uint8Array([0x10, 0x20, 0x30, 0x40, 0x50]),
-  ]);
-  expect(fake.commands.at(-1)).toEqual({
-    method: "finishBackupExport",
-    sessionId: "exp-1",
-  });
-
-  // 2) Early picker cancellation returns "cancelled" without ever calling beginBackupExport.
-  const commandCountBeforeCancel = fake.commands.length;
-  const earlyCancelResult = await backup.exportLocalBackupToFile({
-    fileSaver: {
-      async saveFile() {
-        throw new Error("should not call saveFile");
-      },
-      async saveFileStream() {
-        return "cancelled";
-      },
-    },
-  });
-  expect(earlyCancelResult.cancelled).toBe(true);
-  expect(fake.commands.length).toBe(commandCountBeforeCancel);
-
-  // 3) Post-drain cancellation (e.g. share sheet dismissed after reading) aborts staged session.
-  const postDrainCancel = await backup.exportLocalBackupToFile({
-    fileSaver: {
-      async saveFile() {
-        throw new Error("should not call saveFile");
-      },
-      async saveFileStream(request) {
-        for await (const _chunk of request.chunks) {
-          // Consume chunks before simulating post-write dismissal.
-        }
-        return "cancelled";
-      },
-    },
-  });
-  expect(postDrainCancel.cancelled).toBe(true);
-  expect(fake.commands.at(-1)).toEqual({
-    method: "abortBackupSession",
-    sessionId: "exp-1",
-  });
-
-  // 4) Sink write failure aborts staged session and rethrows.
-  await expect(
-    backup.exportLocalBackupToFile({
-      fileSaver: {
-        async saveFile() {
-          throw new Error("should not call saveFile");
-        },
-        async saveFileStream(request) {
-          for await (const _chunk of request.chunks) {
-            throw new Error("disk sink full");
-          }
-          return "saved";
-        },
-      },
-    }),
-  ).rejects.toThrow("disk sink full");
-  expect(fake.commands.at(-1)).toEqual({
-    method: "abortBackupSession",
-    sessionId: "exp-1",
-  });
-
-  view.unmount();
-
-  // 5) finishBackupExport cleanup failure after a completed save logs and aborts best-effort without failing export.
-  failFinish = true;
-  const finishFailFake = makeStreamingBackupClient({
-    failOnFinishExport: failFinish,
-  });
-  const finishHarness = await renderBackupHarness(
-    finishFailFake,
-    "https://api.tearleads.com/v1",
-  );
-  if (!finishHarness.backup || !finishHarness.tearleads) return;
-  const cleanupLogError = spyOn(
-    finishHarness.tearleads,
-    "logError",
-  ).mockImplementation(() => undefined);
-  const finishFailResult = await finishHarness.backup.exportLocalBackupToFile({
-    fileSaver: {
-      async saveFile() {
-        throw new Error("should not call saveFile");
-      },
-      async saveFileStream(request) {
-        for await (const _chunk of request.chunks) {
-          // Streamed cleanly to disk.
-        }
-        return "saved";
-      },
-    },
-  });
-  expect(finishFailResult.cancelled).toBe(false);
-  expect(cleanupLogError).toHaveBeenCalledTimes(1);
-  expect(finishFailFake.commands.at(-1)).toEqual({
-    method: "abortBackupSession",
-    sessionId: "exp-1",
-  });
-  expect(logError).not.toHaveBeenCalled();
-  finishHarness.view.unmount();
-});

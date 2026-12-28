@@ -103,9 +103,10 @@ test("createBrowserFileSaver.saveFileStream treats AbortError from showSaveFileP
   expect(chunksRead).toBe(0);
 });
 
-test("createBrowserFileSaver.saveFileStream aborts the writable stream and rethrows when writing fails", async () => {
+test("createBrowserFileSaver.saveFileStream aborts the writable stream, removes empty placeholder files, and rethrows when writing fails", async () => {
   let abortReason: unknown = null;
   let closed = false;
+  let removed = false;
 
   Reflect.set(globalThis, "showSaveFilePicker", async () => ({
     async createWritable() {
@@ -123,6 +124,12 @@ test("createBrowserFileSaver.saveFileStream aborts the writable stream and rethr
         },
       };
     },
+    async getFile() {
+      return { size: 0 };
+    },
+    async remove() {
+      removed = true;
+    },
   }));
 
   const saver = createBrowserFileSaver();
@@ -135,6 +142,39 @@ test("createBrowserFileSaver.saveFileStream aborts the writable stream and rethr
 
   expect(closed).toBe(false);
   expect(abortReason).toBeInstanceOf(Error);
+  expect(removed).toBe(true);
+});
+
+test("createBrowserFileSaver.saveFileStream preserves non-empty pre-existing files when a write fails", async () => {
+  let removed = false;
+
+  Reflect.set(globalThis, "showSaveFilePicker", async () => ({
+    async createWritable() {
+      return {
+        async write() {
+          throw new Error("disk full");
+        },
+        async close() {},
+        async abort() {},
+      };
+    },
+    async getFile() {
+      return { size: 1024 };
+    },
+    async remove() {
+      removed = true;
+    },
+  }));
+
+  const saver = createBrowserFileSaver();
+  await expect(
+    saver.saveFileStream?.({
+      chunks: chunksOf([new Uint8Array([1])]),
+      fileName: "existing.tbu",
+    }),
+  ).rejects.toThrow("disk full");
+
+  expect(removed).toBe(false);
 });
 
 test("createBrowserFileSaver.saveFileStream falls back to chunked Blob download on SecurityError", async () => {

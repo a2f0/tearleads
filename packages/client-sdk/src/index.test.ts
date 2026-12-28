@@ -210,6 +210,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "reportedThumbnailSourceType",
   "resolveOrganizationBillingView",
   "rotateRuntimePeerSeed",
+  "saveFileStreamToSaver",
   "serializeLocalKeyringManifest",
   "syncedContainerDocumentObjectSyncState",
   "wrapEncryptedBlobStore",

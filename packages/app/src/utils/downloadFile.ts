@@ -14,6 +14,8 @@ interface BrowserFileSystemWritableStream {
 
 interface BrowserFileSystemFileHandle {
   createWritable(): Promise<BrowserFileSystemWritableStream>;
+  getFile?(): Promise<{ readonly size: number }>;
+  remove?(): Promise<void>;
 }
 
 type ShowSaveFilePickerFn = (options?: {
@@ -64,6 +66,24 @@ function triggerBrowserBlobDownload(blob: Blob, fileName: string): void {
   }
 }
 
+async function removeEmptyPlaceholderFileBestEffort(
+  handle: BrowserFileSystemFileHandle,
+): Promise<void> {
+  // Picking a brand-new path can create a 0-byte placeholder before staging
+  // or writing fails; remove it only when empty so an overwritten pre-existing
+  // file (kept intact by writable.abort) is never deleted.
+  if (
+    typeof handle.getFile !== "function" ||
+    typeof handle.remove !== "function"
+  ) {
+    return;
+  }
+  const file = await handle.getFile().catch(() => null);
+  if (file !== null && file.size === 0) {
+    await handle.remove().catch(() => undefined);
+  }
+}
+
 async function saveStreamViaFilePicker(
   picker: ShowSaveFilePickerFn,
   request: SaveFileStreamRequest,
@@ -92,6 +112,7 @@ async function saveStreamViaFilePicker(
     return "saved";
   } catch (writeError: unknown) {
     await writable.abort(writeError).catch(() => undefined);
+    await removeEmptyPlaceholderFileBestEffort(handle);
     throw writeError;
   }
 }

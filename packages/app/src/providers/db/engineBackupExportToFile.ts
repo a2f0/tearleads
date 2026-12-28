@@ -10,6 +10,7 @@ import {
   abortBackupSessionBestEffort,
   beginBackupExportSession,
   type EngineStreamingExportInput,
+  exportLocalBackupViaEngineClient,
   iterateBackupExportChunks,
 } from "./engineBackupStreaming";
 
@@ -67,21 +68,38 @@ function createSuggestedBackupFileName(signingFingerprint: string): string {
  * implemented. Acquires the platform destination before running
  * `beginBackupExport` so user-gesture-gated pickers (`showSaveFilePicker`)
  * keep transient user activation and cancellation skips staging altogether.
+ *
+ * When `input.fileSaver` does not implement `saveFileStream`, delegates to
+ * {@link exportLocalBackupViaEngineClient} so legacy savers allocate only one
+ * pre-sized `Uint8Array(totalBytes)` rather than holding chunks plus a copy.
  */
 export async function exportLocalBackupToFileSaver(
   client: EngineClient,
   input: EngineStreamingExportToFileInput,
 ): Promise<EngineStreamingExportToFileResult> {
+  const mimeType = input.mimeType ?? BACKUP_MIME_TYPE;
+  if (typeof input.fileSaver.saveFileStream !== "function") {
+    const exported = await exportLocalBackupViaEngineClient(client, input);
+    await input.fileSaver.saveFile({
+      data: exported.bytes,
+      fileName: exported.fileName,
+      mimeType,
+    });
+    return {
+      cancelled: false,
+      fileName: exported.fileName,
+      summary: exported.summary,
+    };
+  }
+
   const suggestedFileName = createSuggestedBackupFileName(
     input.signingFingerprint,
   );
   const state: {
-    fileName: string;
     sessionId: string | null;
     streamCompleted: boolean;
     summary: BackupSummary | null;
   } = {
-    fileName: suggestedFileName,
     sessionId: null,
     streamCompleted: false,
     summary: null,
@@ -93,7 +111,6 @@ export async function exportLocalBackupToFileSaver(
       input,
     );
     state.sessionId = begin.sessionId;
-    state.fileName = begin.fileName;
     state.summary = summary;
     for await (const chunk of iterateBackupExportChunks({
       chunkCount: begin.chunkCount,
@@ -113,7 +130,7 @@ export async function exportLocalBackupToFileSaver(
     outcome = await saveFileStreamToSaver(input.fileSaver, {
       chunks,
       fileName: suggestedFileName,
-      mimeType: input.mimeType ?? BACKUP_MIME_TYPE,
+      mimeType,
     });
   } catch (error: unknown) {
     if (state.sessionId !== null) {
@@ -122,8 +139,14 @@ export async function exportLocalBackupToFileSaver(
     throw error;
   }
 
+  if (outcome === "cancelled") {
+    if (state.sessionId !== null) {
+      await abortBackupSessionBestEffort(client, state.sessionId);
+    }
+    return { cancelled: true, fileName: suggestedFileName };
+  }
+
   if (
-    outcome === "cancelled" ||
     !state.streamCompleted ||
     state.summary === null ||
     state.sessionId === null
@@ -131,7 +154,9 @@ export async function exportLocalBackupToFileSaver(
     if (state.sessionId !== null) {
       await abortBackupSessionBestEffort(client, state.sessionId);
     }
-    return { cancelled: true, fileName: state.fileName };
+    throw new Error(
+      "Backup export stream ended before all bytes were written.",
+    );
   }
 
   // Archive bytes are already saved to disk; finishBackupExport only cleans up
@@ -143,7 +168,7 @@ export async function exportLocalBackupToFileSaver(
   );
   return {
     cancelled: false,
-    fileName: state.fileName,
+    fileName: suggestedFileName,
     summary: state.summary,
   };
 }
