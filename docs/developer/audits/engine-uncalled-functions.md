@@ -205,7 +205,7 @@ app has its own in `engineDocumentIndexes.ts`.
 | `fetch_organization_policy_history_page`, `verify_organization_directory_payload` | The step versions in [`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs), since [#4125](https://github.com/a2f0/tearleads/pull/4125) |
 | `fetch_principal_member_envelopes` | [`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs) and [`roster_vouching.rs`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs) |
 | `reclaim_principal_history_nodes` | `reclaim_nodes_in_tx` ([`principal_history_retention.rs:163`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_retention.rs)), called wherever a saved stage or prefix changes |
-| `delete_principal_policy_caches_by_ids`, `delete_principal_policy_caches_for_principals`, `clear_org_principal_history_and_archive`, `delete_manifest_bundles_for_organization` | The recovery of a purged organization, in `remote_reset_clear.rs` |
+| `delete_principal_policy_caches_by_ids`, `delete_principal_policy_caches_for_principals`, `clear_org_principal_history_and_archive`, `delete_manifest_bundles_for_organization`, **gone** since | The recovery of a purged organization, in `remote_reset_clear.rs`, and Rebuild Sync State in `clear_principal_policy_caches` |
 | `clear_org_presentation_denial` | The read model's own writes, in `org_read_model_apply.rs` |
 | `build_initial_organization_policy` | Registration, in `register_policies.rs` |
 
@@ -289,33 +289,44 @@ engine's way instead. All of this is read.
 An engine that closes between the check and the call would still lead to `login`
 or `createOrganization`. The user then sees an error and can try again.
 
-## Not settled
+## Settled and removed
 
-- **Older group keys.** The old client archived a member's earlier group keys
-  (`upsert_principal_key_envelope_archive`,
+All three groups below were verified against live engine paths and their
+uncalled repository functions and types were removed (while keeping the SQLite
+tables intact for database compatibility and cache clearing via
+`clear_principal_policy_caches` and `remote_reset_clear.rs`):
+
+- **Older group keys (removed):** `upsert_principal_key_envelope_archive`,
+  `find_newest_archived_envelopes_by_fingerprint`,
   `select_key_envelope_candidates_for_fingerprint`,
-  `retain_principal_policy_bundle`, `find_indexed_bundle_heads`) to open a
-  folder key that was still sealed to one. A group change in the engine opens the
-  current group key only
-  ([`policy_snapshot.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_snapshot.rs)).
-  Sync keeps no archive either, but asks the server for the envelopes of an older
-  state that a projection cites
-  ([`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs)).
-  A rotation seals every folder of the group again, so nothing should need an
-  older key. That was not proven, nor that sync opens every folder that a
-  rotation misses.
-- **A damaged saved policy history.** The old client threw away a saved prefix
-  or stage that did not verify (`discard_principal_history_prefix`,
-  `discard_principal_history_stage`) and started over. The engine needs neither:
-  it [reads a damaged policy
-  again](../principals/principal-history-recovery.md#what-protects-it) unless the
-  damage is in its earlier states, writes the prefix anew with each history that
-  it reads unless a newer one is saved, and saves no stages.
-- **Reusing saved folder evidence after a restart**
-  (`list_org_kek_level_headers`, `list_recent_org_manifest_bundles`,
-  `drop_held_manifest_bundles_matching_digest`,
-  `drop_manifest_bundles_by_hashes`). If it is not reused, the device downloads
-  more than it has to. Nothing else depends on it.
+  `retain_principal_policy_bundle`, and `find_indexed_bundle_heads` (plus
+  `PrincipalKeyEnvelopeArchiveRow` and `KeyEnvelopeCandidate`). Sync
+  ([`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs))
+  and roster vouching
+  ([`roster_vouching.rs`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs))
+  fetch, verify, and unwrap historical group member envelopes on demand from
+  the server whenever a projection cites an older group state, while
+  [`policy_snapshot.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_snapshot.rs)
+  opens the current key for group mutations.
+- **A damaged saved policy history (removed):**
+  `discard_principal_history_prefix` and `discard_principal_history_stage`. The
+  engine [reads a damaged policy
+  again](../principals/principal-history-recovery.md#what-protects-it),
+  overwrites the rejected prefix via `save_principal_history_prefix`, and
+  clears all derived policy/history cache tables on Rebuild Sync State via
+  `clear_principal_policy_caches`
+  ([`admin_damaged_policy_tests.rs`](../../../packages/core/crates/tearleads-engine/src/admin_damaged_policy_tests.rs)).
+- **Reusing saved folder evidence after a restart (removed):**
+  `list_org_kek_level_headers`, `list_recent_org_manifest_bundles`,
+  `drop_held_manifest_bundles_matching_digest`, and
+  `drop_manifest_bundles_by_hashes` (plus `VerifiedKekLevelHeader` and
+  `verified_manifests_queries.rs`). The engine already reuses persisted
+  `verified_access_manifest_bundles` on demand per object through
+  `list_object_manifest_bundles`
+  ([`session_root_proof.rs`](../../../packages/core/crates/tearleads-engine/src/sync/session_root_proof.rs),
+  [`workflows_recite_pinned.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs),
+  covered by
+  [`tests_restored_backup_proofs.rs`](../../../packages/core/crates/tearleads-runtime/src/tests_restored_backup_proofs.rs)).
 
 ## Documents that name these functions
 

@@ -1,6 +1,6 @@
 //! Repositories for `principal_history_entries`, `principal_history_nodes`,
-//! `principal_history_prefixes`, `principal_history_stages`, and
-//! `principal_key_envelope_archive`.
+//! `principal_history_prefixes`, `principal_history_stages`, and derived
+//! principal cache clearing.
 
 use tearleads_core::canonical::{StringMap, StringSet};
 
@@ -17,20 +17,14 @@ use super::principal_history_retention::{
     load_nodes_by_hashes, reclaim_nodes_in_tx, upsert_node_row,
 };
 pub use super::principal_history_stages::{
-    discard_principal_history_prefix, discard_principal_history_stage,
     get_principal_history_prefix, get_principal_history_stage, save_principal_history_prefix,
     save_principal_history_stage,
 };
 pub use super::principal_history_types::{
-    KeyEnvelopeCandidate, PrincipalHistoryEntry, PrincipalHistoryNode, PrincipalHistoryPrefix,
-    PrincipalHistoryProofNode, PrincipalHistoryRootDelta, PrincipalHistoryStage,
-    PrincipalKeyEnvelopeArchiveRow,
+    PrincipalHistoryEntry, PrincipalHistoryNode, PrincipalHistoryPrefix, PrincipalHistoryProofNode,
+    PrincipalHistoryRootDelta, PrincipalHistoryStage,
 };
-pub use super::principal_key_archive::{
-    clear_org_principal_history_and_archive, clear_principal_policy_caches,
-    find_newest_archived_envelopes_by_fingerprint, select_key_envelope_candidates_for_fingerprint,
-    upsert_principal_key_envelope_archive,
-};
+pub use super::principal_key_archive::clear_principal_policy_caches;
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint,
 };

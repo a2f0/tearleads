@@ -493,7 +493,7 @@ These were checked and are covered.
 ## Not settled
 
 - **Three groups of unused functions** (older group keys, a damaged saved policy
-  history, and saved folder evidence). See
-  [the list](engine-uncalled-functions.md#not-settled).
+  history, and saved folder evidence): **settled and removed**; see
+  [the list](engine-uncalled-functions.md#settled-and-removed).
 - **Harness files not read line by line:** `forgeOutgoingUpdate.ts`,
   `forgeOutgoingUpdateCrypto.ts`, `versionVectors.ts` and `accessModel.ts`.

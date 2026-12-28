@@ -5,12 +5,10 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 pub use super::principal_policy_journal::{
     PrincipalMutationJournalRow, PrincipalPolicyBundleReference, claim_principal_mutation_journal,
-    clear_principal_mutation_journal, find_indexed_bundle_heads, get_principal_mutation_journal,
-    get_signed_member_identity, index_principal_policy_bundle_references,
+    clear_principal_mutation_journal, get_principal_mutation_journal, get_signed_member_identity,
+    index_principal_policy_bundle_references,
 };
-use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, run_in_savepoint,
-};
+use super::{RepoError, exec_sql, opt_i64, run_in_savepoint};
 
 /// Persisted verified bundle row in `principal_policy_bundles`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,33 +307,6 @@ pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
     })
 }
 
-/// Retains a historical (`is_current = 0`) bundle without altering the current
-/// head, rejecting content equivocation at an existing `state_hash`, and indexes
-/// `references`.
-///
-/// # Errors
-/// Returns [`RepoError::EquivocationDetected`] or [`RepoError::Storage`].
-pub fn retain_principal_policy_bundle<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    bundle: &PrincipalPolicyBundle,
-    references: &[PrincipalPolicyBundleReference],
-) -> Result<(), RepoError> {
-    run_in_savepoint(storage, "retain_policy_bundle", |tx| {
-        let (kind, id) = (&bundle.principal_type, &bundle.principal_id);
-        if let Some(stored) = get_policy_bundle_by_hash(tx, kind, id, &bundle.state_hash)? {
-            if !bundles_content_equal(&stored, bundle) {
-                return Err(RepoError::equivocation_detected(
-                    format!("{}:{}", bundle.principal_type, bundle.principal_id),
-                    "retained bundle content conflicts with stored row".to_owned(),
-                ));
-            }
-        } else {
-            upsert_bundle_row(tx, bundle, false)?;
-        }
-        index_principal_policy_bundle_references(tx, references)
-    })
-}
-
 /// Deletes the one stored bundle with `state_hash`. The checkpoint stays.
 ///
 /// # Errors
@@ -390,89 +361,4 @@ pub fn prune_superseded_principal_policy_bundles<S: StoragePort + ?Sized>(
         ],
     )?;
     Ok(())
-}
-
-/// Deletes `principal_policy_bundles` and `principal_policy_bundle_references`
-/// for the listed `(principal_type, principal_id)` pairs (checkpoints survive
-/// remote reset).
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn delete_principal_policy_caches_for_principals<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    principals: &[(String, String)],
-) -> Result<(), RepoError> {
-    if principals.is_empty() {
-        return Ok(());
-    }
-    let mut unique: Vec<(&str, &str)> = Vec::with_capacity(principals.len());
-    for (t, id) in principals {
-        let pair = (t.as_str(), id.as_str());
-        if !unique.contains(&pair) {
-            unique.push(pair);
-        }
-    }
-    run_in_savepoint(storage, "delete_policy_caches", |tx| {
-        for (p_type, p_id) in unique {
-            let bindings = vec![
-                SqlValue::Text(p_type.to_owned()),
-                SqlValue::Text(p_id.to_owned()),
-            ];
-            let _ = exec_sql(
-                tx,
-                r#"DELETE FROM "principal_policy_bundles"
-                   WHERE principal_type = ?1 AND principal_id = ?2"#,
-                bindings.clone(),
-            )?;
-            let _ = exec_sql(
-                tx,
-                r#"DELETE FROM "principal_policy_bundle_references"
-                   WHERE principal_type = ?1 AND principal_id = ?2"#,
-                bindings,
-            )?;
-        }
-        Ok(())
-    })
-}
-
-/// Deletes `principal_policy_bundles` and `principal_policy_bundle_references`
-/// matching `principal_ids` of `principal_type`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn delete_principal_policy_caches_by_ids<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    principal_type: &str,
-    principal_ids: &[String],
-) -> Result<(), RepoError> {
-    if principal_ids.is_empty() {
-        return Ok(());
-    }
-    run_in_savepoint(storage, "delete_policy_caches_by_ids", |tx| {
-        for chunk in principal_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-            let ph = in_placeholders(2, chunk.len());
-            let mut bindings = Vec::with_capacity(1 + chunk.len());
-            bindings.push(SqlValue::Text(principal_type.to_owned()));
-            for id in chunk {
-                bindings.push(SqlValue::Text(id.clone()));
-            }
-            let _ = exec_sql(
-                tx,
-                &format!(
-                    r#"DELETE FROM "principal_policy_bundles"
-                       WHERE principal_type = ?1 AND principal_id IN ({ph})"#
-                ),
-                bindings.clone(),
-            )?;
-            let _ = exec_sql(
-                tx,
-                &format!(
-                    r#"DELETE FROM "principal_policy_bundle_references"
-                       WHERE principal_type = ?1 AND principal_id IN ({ph})"#
-                ),
-                bindings,
-            )?;
-        }
-        Ok(())
-    })
 }

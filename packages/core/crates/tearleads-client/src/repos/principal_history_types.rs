@@ -1,5 +1,5 @@
 //! Data structures for principal history evidence, ref-counted Merkle nodes,
-//! prefixes, staging rows, and key-envelope archives.
+//! prefixes, and staging rows.
 
 /// Verified leaf entry row in `principal_history_entries`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,30 +99,4 @@ pub struct PrincipalHistoryStage {
     pub progress: String,
     /// Optional Merkle index root hash owned by this stage.
     pub root_hash: Option<String>,
-}
-
-/// Persisted archived envelopes row in `principal_key_envelope_archive`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PrincipalKeyEnvelopeArchiveRow {
-    /// Owning organization id.
-    pub organization_id: String,
-    /// Principal type (`"organization"` | `"group"` | `"container"`).
-    pub principal_type: String,
-    /// Principal id.
-    pub principal_id: String,
-    /// Key fingerprint.
-    pub key_fingerprint: String,
-    /// Highest policy version observed for this key fingerprint.
-    pub version: i64,
-    /// Serialized member key envelopes JSON.
-    pub envelopes_json: String,
-}
-
-/// Candidate envelope payload sourced across archive, policy bundles, prefixes, and stages.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyEnvelopeCandidate {
-    /// Source table (`"archive"` | `"policy_bundle"` | `"history_prefix"` | `"history_stage"`).
-    pub source: &'static str,
-    /// Candidate JSON payload containing member key envelopes.
-    pub payload_json: String,
 }

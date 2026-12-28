@@ -6,23 +6,18 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::principal_history::{
     COMPLETED_STAGE_LIMIT, PrincipalHistoryEntry, PrincipalHistoryPrefix,
     PrincipalHistoryProofNode, PrincipalHistoryRootDelta, PrincipalHistoryStage,
-    PrincipalKeyEnvelopeArchiveRow, clear_org_principal_history_and_archive,
-    discard_principal_history_prefix, discard_principal_history_stage,
-    find_newest_archived_envelopes_by_fingerprint, get_principal_history_prefix,
-    get_principal_history_stage, read_principal_history_entries,
+    get_principal_history_prefix, get_principal_history_stage, read_principal_history_entries,
     read_principal_history_proof_nodes, reclaim_principal_history_nodes,
-    save_principal_history_prefix, save_principal_history_stage,
-    select_key_envelope_candidates_for_fingerprint, upsert_principal_key_envelope_archive,
-    write_principal_history_entries, write_principal_history_nodes,
+    save_principal_history_prefix, save_principal_history_stage, write_principal_history_entries,
+    write_principal_history_nodes,
 };
 use tearleads_client::repos::principal_policy::{
     PrincipalMutationJournalRow, PrincipalPolicyBundle, PrincipalPolicyBundleReference,
     claim_principal_mutation_journal, clear_principal_mutation_journal,
-    delete_principal_policy_caches_by_ids, delete_principal_policy_caches_for_principals,
-    find_indexed_bundle_heads, get_current_principal_policy_bundle, get_principal_mutation_journal,
+    get_current_principal_policy_bundle, get_principal_mutation_journal,
     get_signed_member_identity, list_all_principal_policy_bundles,
     load_current_and_retained_bundles, prune_superseded_principal_policy_bundles,
-    retain_principal_policy_bundle, save_current_principal_policy_bundle,
+    save_current_principal_policy_bundle,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -108,19 +103,10 @@ fn principal_policy_bundles_references_and_mutation_journal() {
             .len(),
         2
     );
-    assert_eq!(
-        find_indexed_bundle_heads(&mut db, "group", "grp-1", 1, "sh-1", 1, "fp-1").unwrap(),
-        vec![("sh-2".to_owned(), 2), ("sh-1".to_owned(), 1)]
-    );
 
-    // Retaining conflicting content at existing state_hash triggers EquivocationDetected.
-    let mut bad_retained = b1.clone();
+    // Saving a tampered head matching an existing retained (is_current=0) state_hash is rejected.
+    let mut bad_retained = b1;
     bad_retained.current_payload_json = r#"{"tampered":true}"#.to_owned();
-    assert!(matches!(
-        retain_principal_policy_bundle(&mut db, &bad_retained, &[]),
-        Err(RepoError::EquivocationDetected(_))
-    ));
-    // Saving a tampered head matching an existing retained (is_current=0) state_hash is also rejected.
     assert!(matches!(
         save_current_principal_policy_bundle(&mut db, &bad_retained, 3, Some(2), None, &[]),
         Err(RepoError::EquivocationDetected(_))
@@ -133,22 +119,6 @@ fn principal_policy_bundles_references_and_mutation_journal() {
     ));
     assert_eq!(list_all_principal_policy_bundles(&mut db).unwrap().len(), 2);
     assert_prune_preserves_bundle_state_hash(&mut db, &b3, &ref1);
-
-    delete_principal_policy_caches_by_ids(&mut db, "group", &["grp-1".to_owned()]).unwrap();
-    assert_eq!(
-        list_all_principal_policy_bundles(&mut db).unwrap(),
-        Vec::new()
-    );
-    assert!(save_current_principal_policy_bundle(&mut db, &b2, 2, None, None, &[]).unwrap());
-    delete_principal_policy_caches_for_principals(
-        &mut db,
-        &[("group".to_owned(), "grp-1".to_owned())],
-    )
-    .unwrap();
-    assert_eq!(
-        list_all_principal_policy_bundles(&mut db).unwrap(),
-        Vec::new()
-    );
 }
 
 fn assert_prune_preserves_bundle_state_hash(
@@ -164,17 +134,20 @@ fn assert_prune_preserves_bundle_state_hash(
     };
     assert!(save_current_principal_policy_bundle(db, b3, 3, Some(2), None, &[ref_b3]).unwrap());
     let b4 = sample_policy_bundle("sh-4", "fp-4");
+    let b4_unreferenced = sample_policy_bundle("sh-4-unreferenced", "fp-4u");
     let b5 = sample_policy_bundle("sh-5", "fp-5");
     assert!(save_current_principal_policy_bundle(db, &b4, 4, Some(3), None, &[]).unwrap());
-    assert!(save_current_principal_policy_bundle(db, &b5, 5, Some(4), None, &[]).unwrap());
-    retain_principal_policy_bundle(db, &sample_policy_bundle("sh-0", "fp-0"), &[]).unwrap();
+    assert!(
+        save_current_principal_policy_bundle(db, &b4_unreferenced, 5, Some(4), None, &[]).unwrap()
+    );
+    assert!(save_current_principal_policy_bundle(db, &b5, 6, Some(5), None, &[]).unwrap());
     prune_superseded_principal_policy_bundles(db, "group", "grp-1", Some("sh-4")).unwrap();
     let kept: BTreeSet<String> = list_all_principal_policy_bundles(db)
         .unwrap()
         .into_iter()
         .map(|row| row.state_hash)
         .collect();
-    assert!(!kept.contains("sh-0"));
+    assert!(!kept.contains("sh-4-unreferenced"));
     assert!(kept.contains("sh-3"));
     assert!(kept.contains("sh-4"));
     assert!(kept.contains("sh-5"));
@@ -379,11 +352,10 @@ fn principal_history_merkle_refcounts_and_org_move_reclaim() {
         .unwrap()
         .is_empty()
     );
-    assert!(discard_principal_history_prefix(&mut db, scope, "p-v2").unwrap());
 }
 
 #[test]
-fn principal_history_stages_retention_and_expression_index_archive() {
+fn principal_history_stages_retention_and_cas() {
     let mut db = open_db();
     let scope = "org:org-1";
     let org = "org-1";
@@ -427,52 +399,4 @@ fn principal_history_stages_retention_and_expression_index_archive() {
         save_principal_history_stage(&mut db, &latest, Some("wrong-progress")),
         Err(RepoError::Conflict(_))
     ));
-
-    upsert_principal_key_envelope_archive(
-        &mut db,
-        &[PrincipalKeyEnvelopeArchiveRow {
-            organization_id: org.to_owned(),
-            principal_type: "organization".to_owned(),
-            principal_id: org.to_owned(),
-            key_fingerprint: "fp-shared".to_owned(),
-            version: 3,
-            envelopes_json: r#"["env-v3"]"#.to_owned(),
-        }],
-    )
-    .unwrap();
-    upsert_principal_key_envelope_archive(
-        &mut db,
-        &[PrincipalKeyEnvelopeArchiveRow {
-            organization_id: org.to_owned(),
-            principal_type: "organization".to_owned(),
-            principal_id: org.to_owned(),
-            key_fingerprint: "fp-shared".to_owned(),
-            version: 1,
-            envelopes_json: r#"["stale"]"#.to_owned(),
-        }],
-    )
-    .unwrap();
-    assert_eq!(
-        find_newest_archived_envelopes_by_fingerprint(&mut db, "fp-shared")
-            .unwrap()
-            .unwrap()
-            .version,
-        3
-    );
-    let bundle = sample_policy_bundle("sh-shared", "fp-shared");
-    assert!(save_current_principal_policy_bundle(&mut db, &bundle, 1, None, None, &[]).unwrap());
-    let candidates = select_key_envelope_candidates_for_fingerprint(&mut db, "fp-shared").unwrap();
-    let sources: BTreeSet<&str> = candidates.iter().map(|c| c.source).collect();
-    assert!(sources.contains("archive"));
-    assert!(sources.contains("policy_bundle"));
-    assert!(sources.contains("history_prefix"));
-    assert!(sources.contains("history_stage"));
-
-    assert!(discard_principal_history_stage(&mut db, &latest_id, &latest.progress).unwrap());
-    clear_org_principal_history_and_archive(&mut db, org).unwrap();
-    assert!(
-        find_newest_archived_envelopes_by_fingerprint(&mut db, "fp-shared")
-            .unwrap()
-            .is_none()
-    );
 }
