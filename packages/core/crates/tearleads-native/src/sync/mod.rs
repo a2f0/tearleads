@@ -15,6 +15,8 @@ mod worker;
 mod ws_state;
 
 #[cfg(test)]
+mod concurrency_tests;
+#[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
 mod regression_tests;
