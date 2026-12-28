@@ -2,19 +2,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{PortError, SqlValue, StoragePort};
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
+use tearleads_engine::blobs::BlobError;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::commands::{dispatch_engine_command, dispatch_engine_command_with_state};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
-use crate::sql_codec_host::{
-    HostBlobReply, HostBlobRequest, decode_blob_request, decode_sql_request, encode_blob_response,
-    encode_sql_error_response, encode_sql_ok_response,
-};
 
 pub(crate) struct NativeCallbackHost {
     pub(crate) db: RefCell<NativeSqliteConnection>,
@@ -52,61 +49,6 @@ impl NativeCallbackHost {
 }
 
 impl EngineHostCallbacks for NativeCallbackHost {
-    fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
-        let query = match decode_sql_request(request) {
-            Ok(query) => query,
-            Err(reason) => {
-                return encode_sql_error_response(&PortError::InvalidInput(reason.to_owned()));
-            }
-        };
-        match self.db.borrow_mut().exec(&query) {
-            Ok(out) => {
-                let columns: Vec<String> = out
-                    .rows
-                    .first()
-                    .map(|r| r.columns.keys().cloned().collect())
-                    .unwrap_or_default();
-                let rows: Vec<Vec<SqlValue>> = out
-                    .rows
-                    .iter()
-                    .map(|r| {
-                        columns
-                            .iter()
-                            .map(|c| r.columns.get(c).cloned().unwrap_or(SqlValue::Null))
-                            .collect()
-                    })
-                    .collect();
-                encode_sql_ok_response(&columns, &rows, out.rows_affected).unwrap_or_else(
-                    |reason| encode_sql_error_response(&PortError::Io(reason.to_owned())),
-                )
-            }
-            Err(err) => encode_sql_error_response(&err),
-        }
-    }
-
-    fn blob_op(&self, request: &[u8]) -> Vec<u8> {
-        let reply = match decode_blob_request(request) {
-            Ok(HostBlobRequest::Read(key)) => self
-                .blobs
-                .borrow()
-                .get(&key)
-                .map_or(HostBlobReply::NotFound, |b| HostBlobReply::Data(b.clone())),
-            Ok(HostBlobRequest::Write(..)) if self.has_full_disk.get() => {
-                HostBlobReply::Failed("no space left".to_owned())
-            }
-            Ok(HostBlobRequest::Write(key, bytes)) => {
-                let _ = self.blobs.borrow_mut().insert(key, bytes);
-                HostBlobReply::Done
-            }
-            Ok(HostBlobRequest::Delete(key)) => {
-                let _ = self.blobs.borrow_mut().remove(&key);
-                HostBlobReply::Done
-            }
-            Err(reason) => HostBlobReply::Failed(reason.to_owned()),
-        };
-        encode_blob_response(&reply)
-    }
-
     fn now_ms(&self) -> u64 {
         self.now_ms.get()
     }
@@ -121,6 +63,30 @@ impl EngineHostCallbacks for NativeCallbackHost {
             self.rng_counter.set(next);
             *slot = u8::try_from((next >> 33) & 0xFF).unwrap_or(0);
         }
+        Ok(())
+    }
+
+    fn exec_sql_direct(&self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        self.db.borrow_mut().exec(query)
+    }
+
+    fn read_blob_direct(&self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
+        Ok(self.blobs.borrow().get(storage_key).cloned())
+    }
+
+    fn write_blob_direct(&self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
+        if self.has_full_disk.get() {
+            return Err(BlobError::Io("no space left".to_owned()));
+        }
+        let _ = self
+            .blobs
+            .borrow_mut()
+            .insert(storage_key.to_owned(), bytes.to_vec());
+        Ok(())
+    }
+
+    fn delete_blob_direct(&self, storage_key: &str) -> Result<(), BlobError> {
+        let _ = self.blobs.borrow_mut().remove(storage_key);
         Ok(())
     }
 }
@@ -205,33 +171,8 @@ impl FaultySqlHost {
 }
 
 impl EngineHostCallbacks for FaultySqlHost {
-    fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
-        if let Ok(query) = decode_sql_request(request) {
-            let fault = self.fail_matching.get().and_then(|spec| {
-                let (busy, needle) = spec
-                    .strip_prefix("busy:")
-                    .map_or((false, spec), |n| (true, n));
-                query.sql.contains(needle).then_some(busy)
-            });
-            self.statements.borrow_mut().push(query.sql);
-            if let Some(busy) = fault {
-                let err = if busy {
-                    PortError::Busy("database is locked".to_owned())
-                } else {
-                    PortError::Io("injected sql fault".to_owned())
-                };
-                return encode_sql_error_response(&err);
-            }
-        }
-        self.inner.sql_exec(request)
-    }
-
     fn locks_per_statement(&self) -> bool {
         self.locks_per_statement.get()
-    }
-
-    fn blob_op(&self, request: &[u8]) -> Vec<u8> {
-        self.inner.blob_op(request)
     }
 
     fn now_ms(&self) -> u64 {
@@ -240,6 +181,36 @@ impl EngineHostCallbacks for FaultySqlHost {
 
     fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
         self.inner.fill_random(dst)
+    }
+
+    fn exec_sql_direct(&self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        let fault = self.fail_matching.get().and_then(|spec| {
+            let (busy, needle) = spec
+                .strip_prefix("busy:")
+                .map_or((false, spec), |n| (true, n));
+            query.sql.contains(needle).then_some(busy)
+        });
+        self.statements.borrow_mut().push(query.sql.clone());
+        if let Some(busy) = fault {
+            return Err(if busy {
+                PortError::Busy("database is locked".to_owned())
+            } else {
+                PortError::Io("injected sql fault".to_owned())
+            });
+        }
+        self.inner.exec_sql_direct(query)
+    }
+
+    fn read_blob_direct(&self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
+        self.inner.read_blob_direct(storage_key)
+    }
+
+    fn write_blob_direct(&self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
+        self.inner.write_blob_direct(storage_key, bytes)
+    }
+
+    fn delete_blob_direct(&self, storage_key: &str) -> Result<(), BlobError> {
+        self.inner.delete_blob_direct(storage_key)
     }
 }
 

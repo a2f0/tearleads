@@ -37,12 +37,6 @@ struct FailingSqlHost {
 }
 
 impl EngineHostCallbacks for FailingSqlHost {
-    fn sql_exec(&self, req: &[u8]) -> Vec<u8> {
-        self.inner.sql_exec(req)
-    }
-    fn blob_op(&self, req: &[u8]) -> Vec<u8> {
-        self.inner.blob_op(req)
-    }
     fn now_ms(&self) -> u64 {
         self.inner.now_ms()
     }
@@ -54,6 +48,25 @@ impl EngineHostCallbacks for FailingSqlHost {
             return Err(PortError::Io("injected storage failure".to_owned()));
         }
         self.inner.exec_sql_direct(query)
+    }
+    fn read_blob_direct(
+        &self,
+        storage_key: &str,
+    ) -> Result<Option<Vec<u8>>, tearleads_engine::blobs::BlobError> {
+        self.inner.read_blob_direct(storage_key)
+    }
+    fn write_blob_direct(
+        &self,
+        storage_key: &str,
+        bytes: &[u8],
+    ) -> Result<(), tearleads_engine::blobs::BlobError> {
+        self.inner.write_blob_direct(storage_key, bytes)
+    }
+    fn delete_blob_direct(
+        &self,
+        storage_key: &str,
+    ) -> Result<(), tearleads_engine::blobs::BlobError> {
+        self.inner.delete_blob_direct(storage_key)
     }
 }
 

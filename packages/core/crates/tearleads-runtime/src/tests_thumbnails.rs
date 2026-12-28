@@ -159,17 +159,23 @@ fn delete_document_purge_blobs_removes_unreferenced_thumbnails_only() {
 fn clear_blob_thumbnails_keeps_non_ready_row_when_blob_delete_fails() {
     struct FailingDeleteHost(NativeCallbackHost);
     impl EngineHostCallbacks for FailingDeleteHost {
-        fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
-            self.0.sql_exec(request)
-        }
-        fn blob_op(&self, request: &[u8]) -> Vec<u8> {
-            self.0.blob_op(request)
-        }
         fn now_ms(&self) -> u64 {
             self.0.now_ms()
         }
         fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
             self.0.fill_random(dst)
+        }
+        fn exec_sql_direct(
+            &self,
+            query: &tearleads_client::ports::SqlQuery,
+        ) -> Result<tearleads_client::ports::SqlQueryResult, PortError> {
+            self.0.exec_sql_direct(query)
+        }
+        fn read_blob_direct(&self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
+            self.0.read_blob_direct(storage_key)
+        }
+        fn write_blob_direct(&self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
+            self.0.write_blob_direct(storage_key, bytes)
         }
         fn delete_blob_direct(&self, _storage_key: &str) -> Result<(), BlobError> {
             Err(BlobError::Io("disk busy".to_owned()))

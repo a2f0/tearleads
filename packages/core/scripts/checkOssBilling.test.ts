@@ -130,7 +130,7 @@ describe("the parts that CI runs side by side", () => {
     const engineSync = run(["engine-sync-tests"]);
     const engineOther = run(["engine-other-tests"]);
     const engine = run(["engine-tests"]);
-    const engineWasm = run(["engine-wasm-tests"]);
+    const runtime = run(["runtime-tests"]);
     const cliTests = run(["cli-tests"]);
     const others = run(["other-tests"]);
     const wasm = run(["wasm-artifacts"]);
@@ -143,7 +143,7 @@ describe("the parts that CI runs side by side", () => {
       engineSync,
       engineOther,
       engine,
-      engineWasm,
+      runtime,
       cliTests,
       others,
       wasm,
@@ -161,17 +161,17 @@ describe("the parts that CI runs side by side", () => {
       "test --locked --no-default-features -p tearleads-engine -- --skip sync::",
     ]);
     expect(engine.calls).toEqual([...engineSync.calls, ...engineOther.calls]);
-    expect(engineWasm.calls).toEqual([
-      "test --locked --no-default-features -p tearleads-engine-wasm --features dev-services",
+    expect(runtime.calls).toEqual([
+      "test --locked --no-default-features -p tearleads-runtime --features dev-services",
     ]);
     expect(cliTests.calls).toEqual([
       "test --locked --no-default-features -p tearleads-cli",
     ]);
     expect(others.calls).toHaveLength(1);
-    expect(others.calls[0]?.match(/-p \S+/g)).toHaveLength(7);
+    expect(others.calls[0]?.match(/-p \S+/g)).toHaveLength(8);
     expect(others.calls[0]).not.toMatch(/-p tearleads-cli( |$)/);
     expect(others.calls[0]).not.toMatch(/-p tearleads-engine( |$)/);
-    expect(others.calls[0]).not.toMatch(/-p tearleads-engine-wasm( |$)/);
+    expect(others.calls[0]).not.toMatch(/-p tearleads-runtime( |$)/);
     expect(wasm.calls).toEqual([
       "build --locked --release --no-default-features --target wasm32-unknown-unknown -p tearleads-wasm",
       "build --locked --release --no-default-features --target wasm32-wasip1 -p tearleads-engine-wasm",
@@ -190,7 +190,7 @@ describe("the parts that CI runs side by side", () => {
     expect(all.calls).toEqual([
       ...engineSync.calls,
       ...engineOther.calls,
-      ...engineWasm.calls,
+      ...runtime.calls,
       ...cliTests.calls,
       ...others.calls,
       ...wasm.calls,

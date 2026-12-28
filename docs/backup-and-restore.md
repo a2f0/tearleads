@@ -77,7 +77,7 @@ archives
 [`backup/pipeline.rs`](../packages/core/crates/tearleads-engine/src/backup/pipeline.rs))
 across the standalone native Rust `tearleads-cli`, native desktop/mobile hosts,
 and `tearleads-engine-wasm`
-([`commands_backup.rs`](../packages/core/crates/tearleads-engine-wasm/src/commands_backup.rs)),
+([`commands_backup.rs`](../packages/core/crates/tearleads-runtime/src/commands_backup.rs)),
 sharing the header and chunk IV/AAD framing in
 [`backup/header.rs`](../packages/core/crates/tearleads-client/src/backup/header.rs).
 

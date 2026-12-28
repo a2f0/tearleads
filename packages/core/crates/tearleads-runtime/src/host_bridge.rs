@@ -6,37 +6,23 @@ use tearleads_client::ports::{
     ClockPort, PortError, RngPort, SqlQuery, SqlQueryResult, StoragePort,
 };
 use tearleads_engine::blobs::{BlobError, BlobStorePort};
-use zeroize::{Zeroize as _, Zeroizing};
-
-use crate::sql_codec::{
-    BlobRequest, decode_blob_ack_response, decode_blob_read_response, decode_sql_response,
-    encode_blob_request, encode_sql_request,
-};
+use zeroize::Zeroizing;
 
 /// Synchronous host callbacks provided by either the `wasm32` Dedicated Worker
-/// JS glue (`wasm_abi.rs`) or native Rust hosts (`tearleads-native` / tests).
+/// framed host (`tearleads-engine-wasm`) or native Rust hosts (`tearleads-native`,
+/// `tearleads-sim`, tests).
 ///
 /// Uses `&self` so `HostStoragePort`, `HostBlobStore`, and `HostRng` can be
 /// borrowed simultaneously by pipelines such as `export_local_backup` and
 /// `restore_local_backup` without borrow-checker conflicts.
-///
-/// Native hosts may override [`Self::exec_sql_direct`] and the
-/// `*_blob_direct` methods to execute directly against `NativeSqliteConnection`
-/// and native blob storage without framing each SQL statement.
 pub trait EngineHostCallbacks {
-    /// Executes one `host_sql_exec` request frame and returns the response frame.
-    fn sql_exec(&self, request: &[u8]) -> Vec<u8>;
-
-    /// Executes one `host_blob_op` request frame and returns the response frame.
-    fn blob_op(&self, request: &[u8]) -> Vec<u8>;
-
     /// Returns current UTC Unix epoch time in milliseconds.
     fn now_ms(&self) -> u64;
 
     /// Fills `dst` with cryptographically strong random bytes.
     ///
     /// # Errors
-    /// Returns [`PortError::Crypto`] if the host CSPRNG fails.
+    /// Returns [`PortError::CryptoFailed`] if the host CSPRNG fails.
     fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError>;
 
     /// Whether this host's SQLite takes and drops its file lock around every
@@ -49,57 +35,29 @@ pub trait EngineHostCallbacks {
         false
     }
 
-    /// Executes a typed [`SqlQuery`]. Defaults to framing through [`Self::sql_exec`].
+    /// Executes a typed [`SqlQuery`].
     ///
     /// # Errors
     /// Returns [`PortError`] on serialization or SQLite execution failure.
-    fn exec_sql_direct(&self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
-        let mut req = encode_sql_request(query)?;
-        let mut resp = self.sql_exec(&req);
-        req.zeroize();
-        let decoded = decode_sql_response(&resp);
-        resp.zeroize();
-        decoded
-    }
+    fn exec_sql_direct(&self, query: &SqlQuery) -> Result<SqlQueryResult, PortError>;
 
-    /// Reads raw bytes for `storage_key`. Defaults to framing through [`Self::blob_op`].
+    /// Reads raw bytes for `storage_key`.
     ///
     /// # Errors
     /// Returns [`BlobError`] on serialization or I/O failure.
-    fn read_blob_direct(&self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
-        let mut req = encode_blob_request(BlobRequest::Read, storage_key)?;
-        let mut resp = self.blob_op(&req);
-        req.zeroize();
-        let decoded = decode_blob_read_response(&resp);
-        resp.zeroize();
-        decoded
-    }
+    fn read_blob_direct(&self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError>;
 
-    /// Writes raw `bytes` for `storage_key`. Defaults to framing through [`Self::blob_op`].
+    /// Writes raw `bytes` for `storage_key`.
     ///
     /// # Errors
     /// Returns [`BlobError`] on serialization or I/O failure.
-    fn write_blob_direct(&self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
-        let mut req = encode_blob_request(BlobRequest::Write(bytes), storage_key)?;
-        let mut resp = self.blob_op(&req);
-        req.zeroize();
-        let decoded = decode_blob_ack_response(&resp);
-        resp.zeroize();
-        decoded
-    }
+    fn write_blob_direct(&self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError>;
 
-    /// Deletes `storage_key`. Defaults to framing through [`Self::blob_op`].
+    /// Deletes `storage_key`.
     ///
     /// # Errors
     /// Returns [`BlobError`] on serialization or I/O failure.
-    fn delete_blob_direct(&self, storage_key: &str) -> Result<(), BlobError> {
-        let mut req = encode_blob_request(BlobRequest::Delete, storage_key)?;
-        let mut resp = self.blob_op(&req);
-        req.zeroize();
-        let decoded = decode_blob_ack_response(&resp);
-        resp.zeroize();
-        decoded
-    }
+    fn delete_blob_direct(&self, storage_key: &str) -> Result<(), BlobError>;
 }
 
 /// [`StoragePort`] backed by synchronous [`EngineHostCallbacks::exec_sql_direct`].

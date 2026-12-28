@@ -1,30 +1,98 @@
-//! Minimal `wasm32` C ABI exports (6 symbols) and synchronous Dedicated Worker
-//! host imports (5 `tearleads_host` symbols), mirroring `tearleads-wasm` with
-//! zero `wasm-bindgen` glue. Pure-Rust buffer helpers are compiled under
+//! Minimal `wasm32` C ABI exports (6 symbols), synchronous Dedicated Worker
+//! host imports (5 `tearleads_host` symbols), and the binary-framed
+//! [`EngineHostCallbacks`] adapter over `sql_codec`, mirroring `tearleads-wasm`
+//! with zero `wasm-bindgen` glue. Pure-Rust buffer helpers are compiled under
 //! `#[cfg(test)]` as well so host tests and Miri verify raw-pointer ownership,
 //! aliasing, and strict-provenance invariants across allocation and free paths.
 
 #[cfg(target_arch = "wasm32")]
 use core::cell::RefCell;
+#[cfg(any(target_arch = "wasm32", test))]
 use core::ptr;
+#[cfg(any(target_arch = "wasm32", test))]
 use core::sync::atomic::{AtomicUsize, Ordering};
 
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult};
+use tearleads_engine::blobs::BlobError;
+use tearleads_runtime::EngineHostCallbacks;
 #[cfg(target_arch = "wasm32")]
-use tearleads_client::ports::PortError;
+use tearleads_runtime::{WasmEngineState, dispatch_engine_proto_with_static_host};
 use zeroize::Zeroize as _;
 
-#[cfg(target_arch = "wasm32")]
-use crate::host_bridge::EngineHostCallbacks;
-#[cfg(target_arch = "wasm32")]
-use crate::proto_dispatch::dispatch_engine_proto_with_state;
-#[cfg(target_arch = "wasm32")]
-use crate::session_state::WasmEngineState;
+use crate::sql_codec::{
+    BlobRequest, decode_blob_ack_response, decode_blob_read_response, decode_sql_response,
+    encode_blob_request, encode_sql_request,
+};
 
+#[cfg(any(target_arch = "wasm32", test))]
 static LAST_RESULT_LEN: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
     static ENGINE_STATE: RefCell<WasmEngineState> = RefCell::new(WasmEngineState::new());
+}
+
+/// Low-level synchronous byte-framed host transport bridged into
+/// [`EngineHostCallbacks`] via [`FramedEngineHost`].
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub(crate) trait FramedHostTransport {
+    fn sql_exec(&self, request: &[u8]) -> Vec<u8>;
+    fn blob_op(&self, request: &[u8]) -> Vec<u8>;
+    fn now_ms(&self) -> u64;
+    fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError>;
+}
+
+/// Adapts a byte-framed [`FramedHostTransport`] into `tearleads-runtime`'s
+/// typed [`EngineHostCallbacks`], zeroizing every request and response frame
+/// immediately after use.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FramedEngineHost<T>(pub(crate) T);
+
+impl<T: FramedHostTransport> EngineHostCallbacks for FramedEngineHost<T> {
+    fn now_ms(&self) -> u64 {
+        self.0.now_ms()
+    }
+
+    fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
+        self.0.fill_random(dst)
+    }
+
+    fn exec_sql_direct(&self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        let mut req = encode_sql_request(query)?;
+        let mut resp = self.0.sql_exec(&req);
+        req.zeroize();
+        let decoded = decode_sql_response(&resp);
+        resp.zeroize();
+        decoded
+    }
+
+    fn read_blob_direct(&self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
+        let mut req = encode_blob_request(BlobRequest::Read, storage_key)?;
+        let mut resp = self.0.blob_op(&req);
+        req.zeroize();
+        let decoded = decode_blob_read_response(&resp);
+        resp.zeroize();
+        decoded
+    }
+
+    fn write_blob_direct(&self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
+        let mut req = encode_blob_request(BlobRequest::Write(bytes), storage_key)?;
+        let mut resp = self.0.blob_op(&req);
+        req.zeroize();
+        let decoded = decode_blob_ack_response(&resp);
+        resp.zeroize();
+        decoded
+    }
+
+    fn delete_blob_direct(&self, storage_key: &str) -> Result<(), BlobError> {
+        let mut req = encode_blob_request(BlobRequest::Delete, storage_key)?;
+        let mut resp = self.0.blob_op(&req);
+        req.zeroize();
+        let decoded = decode_blob_ack_response(&resp);
+        resp.zeroize();
+        decoded
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -61,6 +129,7 @@ unsafe extern "C" {
 /// When `ptr` is non-null and `len > 0`, `(ptr, len)` must be an exact buffer
 /// allocated by [`tearleads_engine_alloc`] that has not yet been freed or
 /// consumed.
+#[cfg(any(target_arch = "wasm32", test))]
 #[allow(unsafe_code)]
 unsafe fn take_owned_abi_buffer(ptr: *mut u8, len: usize) -> Vec<u8> {
     if ptr.is_null() || len == 0 {
@@ -74,6 +143,7 @@ unsafe fn take_owned_abi_buffer(ptr: *mut u8, len: usize) -> Vec<u8> {
 
 /// Converts `response` into an owned ABI output buffer, recording its byte
 /// length in `LAST_RESULT_LEN` and zeroizing any oversized backing buffer.
+#[cfg(any(target_arch = "wasm32", test))]
 fn publish_abi_response(response: Vec<u8>) -> *mut u8 {
     if response.is_empty() {
         LAST_RESULT_LEN.store(0, Ordering::Relaxed);
@@ -87,10 +157,10 @@ fn publish_abi_response(response: Vec<u8>) -> *mut u8 {
 
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Copy)]
-struct WasmWorkerHost;
+struct WasmWorkerTransport;
 
 #[cfg(target_arch = "wasm32")]
-impl EngineHostCallbacks for WasmWorkerHost {
+impl FramedHostTransport for WasmWorkerTransport {
     #[allow(unsafe_code)]
     fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
         // SAFETY: `request` is valid for `request.len()` bytes for the call duration.
@@ -140,6 +210,7 @@ impl EngineHostCallbacks for WasmWorkerHost {
     }
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 fn into_exact_boxed_slice(mut bytes: Vec<u8>) -> Box<[u8]> {
     if bytes.capacity() == bytes.len() {
         bytes.into_boxed_slice()
@@ -152,6 +223,7 @@ fn into_exact_boxed_slice(mut bytes: Vec<u8>) -> Box<[u8]> {
 
 /// Allocates a zero-initialized, exact-sized `len`-byte buffer, returning null
 /// when `len == 0`.
+#[cfg(any(target_arch = "wasm32", test))]
 fn alloc_abi_buffer(len: usize) -> *mut u8 {
     if len == 0 {
         return ptr::null_mut();
@@ -165,6 +237,7 @@ fn alloc_abi_buffer(len: usize) -> *mut u8 {
 /// # Safety
 /// `(ptr, len)` must be `(null, _)` / `(_, 0)` or an exact buffer allocated by
 /// this module that has not yet been freed or transferred.
+#[cfg(any(target_arch = "wasm32", test))]
 #[allow(unsafe_code)]
 unsafe fn free_abi_buffer(ptr: *mut u8, len: usize) {
     if ptr.is_null() || len == 0 {
@@ -200,6 +273,10 @@ pub unsafe extern "C" fn tearleads_engine_free(ptr: *mut u8, len: usize) {
     unsafe { free_abi_buffer(ptr, len) };
 }
 
+#[cfg(target_arch = "wasm32")]
+static WASM_WORKER_HOST: FramedEngineHost<WasmWorkerTransport> =
+    FramedEngineHost(WasmWorkerTransport);
+
 /// Executes one binary Protobuf `tearleads.core.v1.RpcRequest` targeting
 /// stateful `tearleads.engine.*` services on `wasm32`, wiping the request
 /// buffer before returning an owned `RpcResponse` pointer whose length is read
@@ -217,7 +294,7 @@ pub unsafe extern "C" fn tearleads_engine_proto_call(req_ptr: *mut u8, req_len: 
 
     let response = ENGINE_STATE.with(|cell| {
         let mut state = cell.borrow_mut();
-        dispatch_engine_proto_with_state(&WasmWorkerHost, &mut state, &request_bytes)
+        dispatch_engine_proto_with_static_host(&WASM_WORKER_HOST, &mut state, &request_bytes)
     });
     request_bytes.zeroize();
     publish_abi_response(response)

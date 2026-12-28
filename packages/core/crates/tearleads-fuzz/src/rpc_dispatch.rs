@@ -1,6 +1,6 @@
 //! Fuzz harnesses for the Protobuf RPC dispatch boundaries across
 //! `tearleads-core`, `tearleads-client`, `tearleads-viewmodels`,
-//! `tearleads-ffi`, and `tearleads-engine-wasm`.
+//! `tearleads-ffi`, and `tearleads-runtime`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,27 +8,16 @@ use std::sync::LazyLock;
 
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult};
 use tearleads_engine::blobs::BlobError;
-use tearleads_engine_wasm::{
+use tearleads_proto::Message as _;
+use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+use tearleads_runtime::{
     ENGINE_METHOD_PREFIX, EngineHostCallbacks, WasmEngineState,
     dispatch_engine_proto_owned_with_state, dispatch_engine_proto_with_state,
 };
-use tearleads_proto::Message as _;
-use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
 
 pub(crate) struct NoopFuzzEngineHost;
 
 impl EngineHostCallbacks for NoopFuzzEngineHost {
-    // Unreachable: this host overrides every `*_direct` method, so no
-    // `host_sql_exec` or `host_blob_op` frame is ever built. An empty
-    // response is a malformed frame, which decodes to an I/O error.
-    fn sql_exec(&self, _request: &[u8]) -> Vec<u8> {
-        Vec::new()
-    }
-
-    fn blob_op(&self, _request: &[u8]) -> Vec<u8> {
-        Vec::new()
-    }
-
     fn now_ms(&self) -> u64 {
         1_775_044_800_000
     }

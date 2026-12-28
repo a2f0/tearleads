@@ -119,7 +119,7 @@ Three implementations produce the same bytes:
    — natively in Electrobun desktop, Capacitor iOS and Android, and standalone
    Rust `tearleads-cli`, and compiled to WebAssembly in the co-located browser
    engine worker
-   ([`tearleads-engine-wasm`](../packages/core/crates/tearleads-engine-wasm/src/session_state.rs)).
+   ([`tearleads-engine-wasm`](../packages/core/crates/tearleads-runtime/src/session_state.rs)).
    Inside the smaller `tearleads-wasm` core, portable WASM `aes-gcm` runs only
    inside [ML-KEM key wraps](#ml-kem-1024-key-encapsulation), where the 32-byte
    key is already inside the core for the same call.

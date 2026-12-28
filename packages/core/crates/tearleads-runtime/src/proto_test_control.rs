@@ -146,17 +146,39 @@ mod tests {
     struct DummyHost;
 
     impl EngineHostCallbacks for DummyHost {
-        fn sql_exec(&self, _request: &[u8]) -> Vec<u8> {
-            Vec::new()
-        }
-        fn blob_op(&self, _request: &[u8]) -> Vec<u8> {
-            Vec::new()
-        }
         fn now_ms(&self) -> u64 {
             1_000
         }
         fn fill_random(&self, dst: &mut [u8]) -> Result<(), tearleads_client::ports::PortError> {
             dst.fill(0);
+            Ok(())
+        }
+        fn exec_sql_direct(
+            &self,
+            _query: &tearleads_client::ports::SqlQuery,
+        ) -> Result<tearleads_client::ports::SqlQueryResult, tearleads_client::ports::PortError>
+        {
+            Err(tearleads_client::ports::PortError::Io(
+                "dummy host has no sql".to_owned(),
+            ))
+        }
+        fn read_blob_direct(
+            &self,
+            _storage_key: &str,
+        ) -> Result<Option<Vec<u8>>, tearleads_engine::blobs::BlobError> {
+            Ok(None)
+        }
+        fn write_blob_direct(
+            &self,
+            _storage_key: &str,
+            _bytes: &[u8],
+        ) -> Result<(), tearleads_engine::blobs::BlobError> {
+            Ok(())
+        }
+        fn delete_blob_direct(
+            &self,
+            _storage_key: &str,
+        ) -> Result<(), tearleads_engine::blobs::BlobError> {
             Ok(())
         }
     }

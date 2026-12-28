@@ -1,5 +1,5 @@
 //! Unified C ABI Rust engine handles (`tearleads_native_engine_*`) executing
-//! `tearleads-engine-wasm`'s coarse command bus directly over
+//! `tearleads-runtime`'s stateful command bus directly over
 //! [`NativeSqliteConnection`] and [`NativeBlobBackend`] with zero per-statement
 //! JSON round-tripping.
 
@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort as _};
 use tearleads_engine::blobs::BlobError;
-use tearleads_engine_wasm::{EngineHostCallbacks, WasmEngineState};
+use tearleads_runtime::{EngineHostCallbacks, WasmEngineState};
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -30,17 +30,6 @@ pub(crate) struct NativeEngineHost {
 }
 
 impl EngineHostCallbacks for NativeEngineHost {
-    // Unreachable: this host overrides every `*_direct` method, so no
-    // `host_sql_exec` or `host_blob_op` frame is ever built. An empty
-    // response is a malformed frame, which decodes to an I/O error.
-    fn sql_exec(&self, _request: &[u8]) -> Vec<u8> {
-        Vec::new()
-    }
-
-    fn blob_op(&self, _request: &[u8]) -> Vec<u8> {
-        Vec::new()
-    }
-
     fn now_ms(&self) -> u64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

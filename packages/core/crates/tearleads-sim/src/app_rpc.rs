@@ -1,9 +1,9 @@
 //! The RPC envelope the app speaks to its engine, and the names of the RPCs
 //! the harness calls.
 
-use tearleads_engine_wasm::{WasmEngineState, dispatch_engine_proto_with_state};
 use tearleads_proto::Message;
 use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
+use tearleads_runtime::{WasmEngineState, dispatch_engine_proto_with_state};
 
 use crate::app_host::AppHost;
 use crate::error::SimError;
