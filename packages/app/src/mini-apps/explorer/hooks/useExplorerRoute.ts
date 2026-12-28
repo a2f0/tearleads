@@ -5,6 +5,7 @@ import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documen
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import type { ExplorerRouteDocumentSummaryResult } from "../../../stores/explorer/useExplorerDocumentSummaryState";
 import type { MiniAppId } from "../../types";
+import { useExplorerInfoRoute } from "../detail/row-detail/useExplorerInfoRoute";
 import type { ExplorerInfoNavigation } from "../model/explorerInfoPlace";
 import {
   DEFAULT_EXPLORER_ROUTE,
@@ -16,7 +17,6 @@ import {
   isExplorerRouteAvailable,
   parseExplorerRouteSegments,
 } from "../routes";
-import { useExplorerInfoRoute } from "./useExplorerInfoRoute";
 
 export interface ExplorerRouteState {
   route: ExplorerRoute;

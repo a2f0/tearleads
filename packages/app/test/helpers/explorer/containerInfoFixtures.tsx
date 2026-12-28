@@ -127,6 +127,7 @@ export type ContainerInfoPanelTestInput = {
   canManageIcon?: boolean;
   containerIcon?: string | null;
   containerSyncStatus?: string | null;
+  initialPlace?: ComponentProps<typeof LocalInfoPage>["initialPlace"];
   loadContainerInfo?: (containerId: string) => Promise<ContainerInfo>;
   onOpenGrant?: ComponentProps<
     typeof ExplorerContainerInfoPanel
@@ -164,7 +165,11 @@ export function createContainerInfoPanelElement(
     shareScope: TEST_CONTAINER_SHARE_SCOPE,
     shareWithUser: async () => true,
   });
-  return createElement(LocalInfoPage, null, panel);
+  return createElement(
+    LocalInfoPage,
+    { initialPlace: input.initialPlace },
+    panel,
+  );
 }
 
 export function renderContainerInfoPanel(

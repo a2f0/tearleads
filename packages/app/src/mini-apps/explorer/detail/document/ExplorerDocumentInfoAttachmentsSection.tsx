@@ -204,7 +204,7 @@ export function ExplorerDocumentInfoAttachmentsSection(params: {
   documentInfo: DocumentInfo;
   openBlobBrowserRoute: OpenBlobBrowserRoute;
 }) {
-  const { attachments, remoteInfo } = params.documentInfo;
+  const { attachments, local, remoteInfo } = params.documentInfo;
   const remoteBindings = remoteInfo?.activeAttachmentBindings ?? [];
   const { localRows, remoteRows } = getExplorerDocumentInfoAttachmentRows({
     attachments,
@@ -220,8 +220,9 @@ export function ExplorerDocumentInfoAttachmentsSection(params: {
   ];
   const { getRowDetailOpeners, openRow, openRowStatus } =
     useExplorerInfoRowDetail({
-      // Offline, what only the server has is not among the rows.
-      allRowsLoaded: remoteInfo != null,
+      // Offline, what only the server has is not among the rows. It has nothing
+      // of a document that was never uploaded.
+      allRowsLoaded: remoteInfo != null || local.documentId === null,
       getDetail: getAttachmentDetail,
       getKey: getAttachmentDetailKey,
       rows,

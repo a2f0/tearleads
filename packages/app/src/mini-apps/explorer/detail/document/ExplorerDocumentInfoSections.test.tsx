@@ -11,6 +11,7 @@ import { readKeyValueRows } from "../../../../../test/helpers/keyValueRows";
 import { formatByteLength } from "../../../../utils/formatByteLength";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
+import type { ExplorerInfoPlace } from "../../model/explorerInfoPlace";
 import { ExplorerDocumentInfoAttachmentsSection } from "./ExplorerDocumentInfoAttachmentsSection";
 import { ExplorerDocumentInfoGeneralSection } from "./ExplorerDocumentInfoGeneralSections";
 import {
@@ -43,14 +44,45 @@ function renderAttachments(
   openBlobBrowserRoute: Parameters<
     typeof ExplorerDocumentInfoAttachmentsSection
   >[0]["openBlobBrowserRoute"] = () => undefined,
+  initialPlace?: ExplorerInfoPlace,
+  onMove?: (place: ExplorerInfoPlace) => void,
 ) {
   return renderInfoPage(
     createElement(ExplorerDocumentInfoAttachmentsSection, {
       documentInfo,
       openBlobBrowserRoute,
     }),
+    initialPlace,
+    onMove,
   );
 }
+
+test("a linked attachment that a document never uploaded lacks shows the list", () => {
+  const places: ExplorerInfoPlace[] = [];
+  const info = createDocumentInfo({
+    attachments: [createLocalAttachment()],
+    remoteInfo: null,
+  });
+  const open = (documentInfo: DocumentInfo) =>
+    renderAttachments(
+      documentInfo,
+      undefined,
+      { rowKey: "gone", tab: "blobs" },
+      (place) => places.push(place),
+    );
+
+  // Uploaded, it may hold attachments this device has not heard of.
+  const uploaded = open(info);
+  expect(
+    uploaded.getByText(EXPLORER_LABELS.infoRowDetailNotLoaded),
+  ).toBeTruthy();
+  expect(places).toEqual([]);
+  uploaded.unmount();
+
+  const local = open({ ...info, local: { ...info.local, documentId: null } });
+  expect(places).toEqual([{ rowKey: null, tab: "blobs" }]);
+  expect(local.queryByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeNull();
+});
 
 test("document info attachment rows merge matching local and remote bindings", () => {
   const view = renderAttachments(

@@ -1,11 +1,11 @@
 import { useMemo } from "react";
-import type { ExplorerInfoNavigation } from "../model/explorerInfoPlace";
+import type { ExplorerInfoNavigation } from "../../model/explorerInfoPlace";
 import {
   type ExplorerRoute,
   type ExplorerRouteSetter,
   moveExplorerInfoRoute,
   readExplorerInfoPlace,
-} from "../routes";
+} from "../../routes";
 
 /** Moves about the open page of tabs: Get Info, or a sync lane. */
 export function useExplorerInfoRoute(

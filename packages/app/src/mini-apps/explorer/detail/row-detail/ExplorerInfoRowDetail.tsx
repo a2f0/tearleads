@@ -119,6 +119,14 @@ function useVisitedRowKey(openKey: string | null) {
   return [visitedKey, setVisitedKey] as const;
 }
 
+/** Says that no list here holds the row the route names, or none does yet. */
+export function ExplorerInfoUnlistedRow() {
+  const { place } = useExplorerInfoNavigation();
+  return place.rowKey === null ? null : (
+    <MiniAppStatus>{EXPLORER_LABELS.infoRowDetailNotLoaded}</MiniAppStatus>
+  );
+}
+
 /**
  * The open row of a Get Info table, which the route names: a folded phone row
  * truncates or drops values the wide columns show, and both leave full ids in
@@ -179,10 +187,7 @@ export function useExplorerInfoRowDetail<TRow>(params: {
           key={rowKey}
         />
       ),
-    openRowStatus:
-      missing && !gone ? (
-        <MiniAppStatus>{EXPLORER_LABELS.infoRowDetailNotLoaded}</MiniAppStatus>
-      ) : null,
+    openRowStatus: missing && !gone ? <ExplorerInfoUnlistedRow /> : null,
   };
 }
 

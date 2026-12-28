@@ -20,7 +20,10 @@ import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/e
 import { EXPLORER_LABELS } from "../../labels";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { useExplorerInfoNavigation } from "../row-detail/ExplorerInfoNavigation";
-import { useExplorerInfoRowDetail } from "../row-detail/ExplorerInfoRowDetail";
+import {
+  ExplorerInfoUnlistedRow,
+  useExplorerInfoRowDetail,
+} from "../row-detail/ExplorerInfoRowDetail";
 import {
   EditRangesTable,
   getEditRangeDetail,
@@ -253,7 +256,7 @@ function ExpandedEditRanges(params: {
   const { loadMore, retry, state } = params.model;
   return (
     <>
-      {params.model.openRowStatus}
+      {state.error === null ? params.model.openRowStatus : null}
       {state.items.length > 0 ? (
         <EditRangesTable
           attributionUserLabelResolver={params.attributionUserLabelResolver}
@@ -372,6 +375,8 @@ export function ExplorerDocumentInfoAttributionSections(
           attributionUserLabelResolver={attributionUserLabelResolver}
           model={model}
         />
+      ) : documentInfo ? (
+        <ExplorerInfoUnlistedRow />
       ) : null}
       <ExplorerDocumentInfoCharacterBlameSection
         attributionUserLabelResolver={attributionUserLabelResolver}

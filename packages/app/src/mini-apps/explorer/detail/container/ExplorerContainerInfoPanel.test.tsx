@@ -15,6 +15,7 @@ import {
   createTestContainerInfo,
   renderContainerInfoPanel,
 } from "../../../../../test/helpers/explorer/containerInfoFixtures";
+import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerContainerInfoPanel } from "./ExplorerContainerInfoPanel";
 
@@ -86,6 +87,20 @@ test("container info tabs split general, icon, sharing, security, and sync detai
   fireEvent.click(view.getByRole("tab", { name: "Sync" }));
   expect(view.getByText("Sync Cursors")).toBeTruthy();
   expect(view.getByText("Container contents")).toBeTruthy();
+});
+
+test("a linked row says so on a tab whose table did not come", async () => {
+  const view = renderContainerInfoPanel({
+    initialPlace: { rowKey: "container-1", tab: "security" },
+    loadContainerInfo: async () => ({
+      ...createTestContainerInfo(),
+      remoteInfo: null,
+    }),
+  });
+  expect(
+    await view.findByText(EXPLORER_LABELS.containerInfoNoRemoteInfo),
+  ).toBeTruthy();
+  expect(view.getByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeTruthy();
 });
 
 // The SDK binds the submitted label to the signed group name, so the label

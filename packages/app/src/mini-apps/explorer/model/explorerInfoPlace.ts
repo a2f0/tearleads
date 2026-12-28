@@ -67,7 +67,7 @@ export function parseExplorerInfoPlace(
 export function formatExplorerInfoPlace(
   place: ExplorerInfoPlace | undefined,
 ): ReadonlyArray<string> {
-  if (!place) {
+  if (!place || place.tab === FIRST_EXPLORER_INFO_PLACE.tab) {
     return [];
   }
   return place.rowKey === null ? [place.tab] : [place.tab, place.rowKey];

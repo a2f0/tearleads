@@ -437,32 +437,32 @@ test("an edit range opens in place of the tab, its ids whole", async () => {
   });
 });
 
-test("a link to an edit range loads the list and opens it", async () => {
-  const view = renderEditRanges(
-    {
-      documentInfo: createDocumentInfo(),
-      loadDocumentAttributionRanges: async () =>
-        createAttributionRangesPage([EDIT_RANGE]),
-    },
-    EDIT_RANGE_KEY,
+function renderLinkedRange(
+  loadDocumentAttributionRanges: EditRangesProps["loadDocumentAttributionRanges"],
+  { documentInfo = createDocumentInfo(), rowKey = EDIT_RANGE_KEY } = {},
+) {
+  return renderEditRanges(
+    { documentInfo, loadDocumentAttributionRanges },
+    rowKey,
   );
+}
+
+const loadEditRange = async () => createAttributionRangesPage([EDIT_RANGE]);
+
+test("a link to an edit range loads the list and opens it", async () => {
+  const view = renderLinkedRange(loadEditRange);
   expect(view.queryByRole("button", { name: "Show edit ranges" })).toBeNull();
   await waitFor(() => expect(editRangeDetail(view)).toBeTruthy());
 });
 
 test("a linked edit range on a later page opens once that page loads", async () => {
-  const view = renderEditRanges(
-    {
-      documentInfo: createDocumentInfo(),
-      loadDocumentAttributionRanges: async ({ cursor }) =>
-        cursor === "next-page"
-          ? createAttributionRangesPage([EDIT_RANGE])
-          : createAttributionRangesPage(
-              [{ ...compactAttributionSegment, updateId: "update-first" }],
-              { hasMore: true, nextCursor: "next-page" },
-            ),
-    },
-    EDIT_RANGE_KEY,
+  const view = renderLinkedRange(async ({ cursor }) =>
+    cursor === "next-page"
+      ? loadEditRange()
+      : createAttributionRangesPage(
+          [{ ...compactAttributionSegment, updateId: "update-first" }],
+          { hasMore: true, nextCursor: "next-page" },
+        ),
   );
   expect(
     await view.findByText(EXPLORER_LABELS.infoRowDetailNotLoaded),
@@ -471,15 +471,21 @@ test("a linked edit range on a later page opens once that page loads", async () 
   await waitFor(() => expect(editRangeDetail(view)).toBeTruthy());
 });
 
+test("a linked edit range says so where no ranges are kept", () => {
+  const view = renderLinkedRange(loadEditRange, {
+    documentInfo: createDocumentInfo({ localOnly: true }),
+  });
+  expect(view.getByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeTruthy();
+});
+
+test("a linked edit range whose list fails to load shows only the failure", async () => {
+  const view = renderLinkedRange(() => Promise.reject(new Error("no luck")));
+  expect(await view.findByText("no luck")).toBeTruthy();
+  expect(view.queryByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeNull();
+});
+
 test("a link to an edit range the document does not have shows the list", async () => {
-  const view = renderEditRanges(
-    {
-      documentInfo: createDocumentInfo(),
-      loadDocumentAttributionRanges: async () =>
-        createAttributionRangesPage([EDIT_RANGE]),
-    },
-    "gone",
-  );
+  const view = renderLinkedRange(loadEditRange, { rowKey: "gone" });
   await waitFor(() =>
     expect(view.container.querySelectorAll("tbody tr")).toHaveLength(1),
   );

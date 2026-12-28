@@ -15,6 +15,7 @@ import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { ExplorerIconTab } from "../ExplorerIconTab";
 import { useExplorerInfoTab } from "../row-detail/ExplorerInfoNavigation";
+import { ExplorerInfoUnlistedRow } from "../row-detail/ExplorerInfoRowDetail";
 import {
   ExplorerContainerInfoActions,
   ExplorerContainerInfoHeader,
@@ -121,7 +122,8 @@ function ExplorerContainerInfoSharingSections(params: {
 }
 
 // Remote-only tabs say so once loading settles without an error and the
-// container still has no remote info, and while offline that it may be old.
+// container still has no remote info, and while offline that it may be old. A
+// row that a link names stays named: its table can still come with the network.
 function ExplorerContainerInfoRemoteNote(params: {
   activeTab: ContainerInfoTabId;
   containerInfoError: string | null;
@@ -137,11 +139,18 @@ function ExplorerContainerInfoRemoteNote(params: {
       <MiniAppStatus>{EXPLORER_LABELS.containerInfoOffline}</MiniAppStatus>
     );
   }
-  if (params.isLoadingContainerInfo || params.containerInfoError) {
+  if (params.isLoadingContainerInfo) {
     return null;
   }
   return (
-    <MiniAppStatus>{EXPLORER_LABELS.containerInfoNoRemoteInfo}</MiniAppStatus>
+    <>
+      {params.containerInfoError ? null : (
+        <MiniAppStatus>
+          {EXPLORER_LABELS.containerInfoNoRemoteInfo}
+        </MiniAppStatus>
+      )}
+      <ExplorerInfoUnlistedRow />
+    </>
   );
 }
 
