@@ -19,7 +19,17 @@ import {
   type ElectrobunNativeSyncBridge,
   setupElectrobunNativeSync,
 } from "./electrobunNativeSync";
+import {
+  type ElectrobunNativeEngineClientEvent,
+  type ElectrobunNativeEngineClientState,
+  INITIAL_ELECTROBUN_NATIVE_ENGINE_CLIENT_STATE,
+  transitionElectrobunNativeEngineClientState,
+} from "./electrobunNativeSyncState";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
+
+const UNEXPECTED_CLOSE_RELOAD_STORAGE_KEY =
+  "tearleads:electrobun:native-sync-reload-at";
+const UNEXPECTED_CLOSE_RELOAD_COOLDOWN_MS = 30_000;
 
 function parseRpcEnvelope(raw: unknown): {
   readonly message?: string;
@@ -100,10 +110,47 @@ export function createElectrobunNativeEngineIdentityKeys(
   });
 }
 
+function canTriggerAutomaticReload(nowMs = Date.now()): boolean {
+  try {
+    const storage = globalThis.sessionStorage;
+    if (!storage) {
+      return true;
+    }
+    const raw = storage.getItem(UNEXPECTED_CLOSE_RELOAD_STORAGE_KEY);
+    const lastMs = raw === null ? Number.NaN : Number(raw);
+    if (
+      Number.isFinite(lastMs) &&
+      nowMs - lastMs >= 0 &&
+      nowMs - lastMs < UNEXPECTED_CLOSE_RELOAD_COOLDOWN_MS
+    ) {
+      return false;
+    }
+    storage.setItem(UNEXPECTED_CLOSE_RELOAD_STORAGE_KEY, String(nowMs));
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 function reloadRendererOnUnexpectedClose(): void {
   const reload = globalThis.location?.reload;
-  if (typeof reload === "function") {
+  if (typeof reload === "function" && canTriggerAutomaticReload()) {
     reload.call(globalThis.location);
+  }
+}
+
+function startupAbortMessage(
+  status: ElectrobunNativeEngineClientState["status"],
+): string | null {
+  switch (status) {
+    case "hidden":
+      return "Electrobun native engine setup aborted by pagehide.";
+    case "server-closed":
+      return "Electrobun native engine closed unexpectedly during setup.";
+    case "closing":
+      return "Electrobun native engine setup cancelled.";
+    default:
+      return null;
   }
 }
 
@@ -133,7 +180,7 @@ function registerPageHideTeardown(onHide: () => void): () => void {
 async function openAndEnableNativeSync(input: {
   readonly bridge: ElectrobunNativeBridgeClient;
   readonly connectionId: string;
-  readonly isClosedOrHidden: () => boolean;
+  readonly getStatus: () => ElectrobunNativeEngineClientState["status"];
   readonly onUnexpectedClose: () => void;
   readonly options: CreateEngineClientOptions;
 }): Promise<ElectrobunNativeSyncBridge> {
@@ -142,12 +189,13 @@ async function openAndEnableNativeSync(input: {
     input.connectionId,
     input.options,
   );
-  if (input.isClosedOrHidden()) {
+  const afterOpenAbort = startupAbortMessage(input.getStatus());
+  if (afterOpenAbort !== null) {
     await closeElectrobunNativeConnection(
       input.bridge,
       input.connectionId,
     ).catch(() => undefined);
-    throw new Error("Electrobun native engine setup aborted by pagehide.");
+    throw new Error(afterOpenAbort);
   }
   let nativeSync: ElectrobunNativeSyncBridge;
   try {
@@ -163,13 +211,14 @@ async function openAndEnableNativeSync(input: {
     ).catch(() => undefined);
     throw error;
   }
-  if (input.isClosedOrHidden()) {
+  const afterSyncAbort = startupAbortMessage(input.getStatus());
+  if (afterSyncAbort !== null) {
     await nativeSync.close().catch(() => undefined);
     await closeElectrobunNativeConnection(
       input.bridge,
       input.connectionId,
     ).catch(() => undefined);
-    throw new Error("Electrobun native engine setup aborted by pagehide.");
+    throw new Error(afterSyncAbort);
   }
   return nativeSync;
 }
@@ -184,35 +233,53 @@ export async function createElectrobunNativeEngineClient(
   options: CreateEngineClientOptions,
 ): Promise<EngineClient> {
   const connectionId = crypto.randomUUID();
-  let closedByClient = false;
-  let pageHidden = false;
+  let clientState: ElectrobunNativeEngineClientState =
+    INITIAL_ELECTROBUN_NATIVE_ENGINE_CLIENT_STATE;
   let nativeSync: ElectrobunNativeSyncBridge | null = null;
+
+  const dispatchClientEvent = (event: ElectrobunNativeEngineClientEvent) => {
+    const transition = transitionElectrobunNativeEngineClientState(
+      clientState,
+      event,
+    );
+    clientState = transition.state;
+    if (transition.shouldRemovePageHide) {
+      cleanupPageHide();
+    }
+    return transition;
+  };
 
   // Register before `open` so a reload during startup still tears down the
   // main-process decrypted SQLite handle and NativeSyncDriver immediately.
   const cleanupPageHide = registerPageHideTeardown(() => {
-    pageHidden = true;
-    void nativeSync?.close();
-    void closeElectrobunNativeConnection(bridge, connectionId).catch(
-      () => undefined,
-    );
+    const transition = dispatchClientEvent({ type: "pagehide" });
+    if (transition.shouldCloseHandle) {
+      void nativeSync?.close();
+      void closeElectrobunNativeConnection(bridge, connectionId).catch(
+        () => undefined,
+      );
+    }
   });
 
   try {
     nativeSync = await openAndEnableNativeSync({
       bridge,
       connectionId,
-      isClosedOrHidden: () => closedByClient || pageHidden,
+      getStatus: () => clientState.status,
       onUnexpectedClose: () => {
-        if (closedByClient || pageHidden) {
-          return;
+        const transition = dispatchClientEvent({ type: "server-closed" });
+        if (transition.shouldCloseHandle) {
+          void closeElectrobunNativeConnection(bridge, connectionId).catch(
+            () => undefined,
+          );
         }
-        closedByClient = true;
-        cleanupPageHide();
-        reloadRendererOnUnexpectedClose();
+        if (transition.shouldReload) {
+          reloadRendererOnUnexpectedClose();
+        }
       },
       options,
     });
+    dispatchClientEvent({ type: "opened" });
   } catch (error) {
     cleanupPageHide();
     throw error;
@@ -224,12 +291,13 @@ export async function createElectrobunNativeEngineClient(
       callRawProto: (requestBytes) =>
         callElectrobunNativeEngine(bridge, connectionId, requestBytes),
       async close() {
-        closedByClient = true;
-        cleanupPageHide();
+        const transition = dispatchClientEvent({ type: "close" });
         try {
           await activeSync.close();
         } finally {
-          await closeElectrobunNativeConnection(bridge, connectionId);
+          if (transition.shouldCloseHandle) {
+            await closeElectrobunNativeConnection(bridge, connectionId);
+          }
         }
       },
     },

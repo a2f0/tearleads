@@ -170,9 +170,10 @@ describe("NativeEngineEventPump", () => {
     pump.close();
   });
 
-  test("disables pump without arming lease when closure is first seen at long-poll timeout", async () => {
+  test("disables pump without arming lease and fires onEpochClosed when closure is first seen at long-poll timeout", async () => {
     let pollCount = 0;
     let leaseExpired = 0;
+    let epochClosed = 0;
     const pump = new NativeEngineEventPump(
       (epoch) => {
         pollCount += 1;
@@ -183,6 +184,9 @@ describe("NativeEngineEventPump", () => {
       },
       {
         leaseGraceMs: 30,
+        onEpochClosed: () => {
+          epochClosed += 1;
+        },
         onLeaseExpired: () => {
           leaseExpired += 1;
         },
@@ -201,6 +205,7 @@ describe("NativeEngineEventPump", () => {
       epoch: 1,
       events: [],
     });
+    expect(epochClosed).toBe(1);
     await Bun.sleep(60);
     expect(leaseExpired).toBe(0);
     pump.close();

@@ -192,11 +192,16 @@ describe("Electrobun native sync lifecycle and recovery", () => {
     );
   });
 
-  test("reloads live renderer on unexpected stream closure but never on intentional close", async () => {
+  test("sends keepalive close and rate-limits reload on unexpected stream closure, never reloading on intentional close", async () => {
     let reloadCount = 0;
+    const storageMap = new Map<string, string>();
     const originalLocation = Object.getOwnPropertyDescriptor(
       globalThis,
       "location",
+    );
+    const originalSessionStorage = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "sessionStorage",
     );
     Object.defineProperty(globalThis, "location", {
       configurable: true,
@@ -207,36 +212,72 @@ describe("Electrobun native sync lifecycle and recovery", () => {
       },
       writable: true,
     });
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => storageMap.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          storageMap.set(key, value);
+        },
+      },
+      writable: true,
+    });
     try {
-      const { promise: allowClosedPoll, resolve: triggerUnexpectedClose } =
-        Promise.withResolvers<void>();
-      const bridge = makeSyncStubBridge(async (path, payload) => {
-        if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
-          await allowClosedPoll;
-          return { closed: true, epoch: 1, events: [] };
-        }
-        const method =
-          typeof payload === "object" && payload !== null
-            ? Reflect.get(payload, "method")
-            : null;
-        if (method === "enableNativeSync") {
-          return { epoch: 1, ok: true };
-        }
-        return { ok: true };
-      });
+      const runUnexpectedClose = async () => {
+        const closeCalls: Array<{
+          readonly connectionId: unknown;
+          readonly keepalive: boolean | undefined;
+        }> = [];
+        let openedConnectionId: unknown = null;
+        const { promise: allowClosedPoll, resolve: triggerUnexpectedClose } =
+          Promise.withResolvers<void>();
+        const bridge = makeSyncStubBridge(async (path, payload, options) => {
+          if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
+            await allowClosedPoll;
+            return { closed: true, epoch: 1, events: [] };
+          }
+          const method =
+            typeof payload === "object" && payload !== null
+              ? Reflect.get(payload, "method")
+              : null;
+          const connectionId =
+            typeof payload === "object" && payload !== null
+              ? Reflect.get(payload, "connectionId")
+              : null;
+          if (method === "open") {
+            openedConnectionId = connectionId;
+          } else if (method === "enableNativeSync") {
+            return { epoch: 1, ok: true };
+          } else if (method === "close") {
+            closeCalls.push({ connectionId, keepalive: options?.keepalive });
+          }
+          return { ok: true };
+        });
 
-      const client = await createElectrobunNativeEngineClient(bridge, {
-        dbName: "reload-on-close-db",
-        key: "k",
-        persistence: "memory",
-        scopeKey: "scope-reload-on-close",
-      });
-      expect(reloadCount).toBe(0);
-      triggerUnexpectedClose();
-      await Bun.sleep(20);
+        const client = await createElectrobunNativeEngineClient(bridge, {
+          dbName: "reload-on-close-db",
+          key: "k",
+          persistence: "memory",
+          scopeKey: "scope-reload-on-close",
+        });
+        triggerUnexpectedClose();
+        await Bun.sleep(20);
+        expect(closeCalls).toEqual([
+          { connectionId: openedConnectionId, keepalive: true },
+        ]);
+        await client.close();
+      };
+
+      // First unexpected close sends keepalive close and triggers reload.
+      await runUnexpectedClose();
       expect(reloadCount).toBe(1);
-      await client.close();
 
+      // Immediate repeat within cooldown still closes the handle but does not reload-loop.
+      await runUnexpectedClose();
+      expect(reloadCount).toBe(1);
+
+      // Intentional client.close() before server close must not trigger reload.
+      storageMap.clear();
       reloadCount = 0;
       const bridge2 = makeSyncStubBridge(async (path, payload, options) => {
         if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
@@ -270,6 +311,15 @@ describe("Electrobun native sync lifecycle and recovery", () => {
         Object.defineProperty(globalThis, "location", originalLocation);
       } else {
         Reflect.deleteProperty(globalThis, "location");
+      }
+      if (originalSessionStorage) {
+        Object.defineProperty(
+          globalThis,
+          "sessionStorage",
+          originalSessionStorage,
+        );
+      } else {
+        Reflect.deleteProperty(globalThis, "sessionStorage");
       }
     }
   });

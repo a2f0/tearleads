@@ -127,6 +127,8 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
     let pollIndex = 0;
     const { promise: allowFirstPoll, resolve: releaseFirstPoll } =
       Promise.withResolvers<void>();
+    const { promise: allowSecondPoll, resolve: releaseSecondPoll } =
+      Promise.withResolvers<void>();
     const bridge = makeStubBridge(
       async (path, payload, options) => {
         if (path === ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH) {
@@ -145,6 +147,7 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
               ],
             };
           }
+          await allowSecondPoll;
           return { closed: true, epoch: 3, events: [] };
         }
         if (typeof payload !== "object" || payload === null) {
@@ -211,6 +214,9 @@ describe("createElectrobunNativeEngineClient (stub bridge)", () => {
       result: { found: false, workflowId: 1 },
     });
     expect(pushedSlices).toEqual([["explorer"]]);
+    expect(pushedErrors).toEqual(["native-sync-err"]);
+    releaseSecondPoll();
+    await Bun.sleep(10);
     expect(pushedErrors).toEqual([
       "native-sync-err",
       "Electrobun native Rust sync event stream closed unexpectedly.",

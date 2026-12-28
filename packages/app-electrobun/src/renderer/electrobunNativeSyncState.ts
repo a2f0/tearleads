@@ -55,3 +55,77 @@ export function transitionElectrobunNativeSyncState(
       };
   }
 }
+
+export type ElectrobunNativeEngineClientStatus =
+  "active" | "closing" | "hidden" | "opening" | "server-closed";
+
+export interface ElectrobunNativeEngineClientState {
+  readonly status: ElectrobunNativeEngineClientStatus;
+}
+
+export interface ElectrobunNativeEngineClientEvent {
+  readonly type: "close" | "opened" | "pagehide" | "server-closed";
+}
+
+export interface ElectrobunNativeEngineClientTransition {
+  readonly shouldCloseHandle: boolean;
+  readonly shouldReload: boolean;
+  readonly shouldRemovePageHide: boolean;
+  readonly state: ElectrobunNativeEngineClientState;
+}
+
+export const INITIAL_ELECTROBUN_NATIVE_ENGINE_CLIENT_STATE: ElectrobunNativeEngineClientState =
+  { status: "opening" };
+
+const NO_OP_CLIENT_EFFECTS = {
+  shouldCloseHandle: false,
+  shouldReload: false,
+  shouldRemovePageHide: false,
+} as const;
+
+/**
+ * Explicit lifecycle state machine for one renderer
+ * `createElectrobunNativeEngineClient` session, guaranteeing every teardown
+ * path (explicit close, `pagehide`, or unexpected server closure) releases the
+ * main-process engine handle once and never reloads on intentional close.
+ */
+export function transitionElectrobunNativeEngineClientState(
+  state: ElectrobunNativeEngineClientState,
+  event: ElectrobunNativeEngineClientEvent,
+): ElectrobunNativeEngineClientTransition {
+  if (
+    state.status === "closing" ||
+    state.status === "hidden" ||
+    state.status === "server-closed"
+  ) {
+    return { ...NO_OP_CLIENT_EFFECTS, state };
+  }
+  switch (event.type) {
+    case "opened":
+      return {
+        ...NO_OP_CLIENT_EFFECTS,
+        state: { status: "active" },
+      };
+    case "close":
+      return {
+        shouldCloseHandle: true,
+        shouldReload: false,
+        shouldRemovePageHide: true,
+        state: { status: "closing" },
+      };
+    case "pagehide":
+      return {
+        shouldCloseHandle: true,
+        shouldReload: false,
+        shouldRemovePageHide: true,
+        state: { status: "hidden" },
+      };
+    case "server-closed":
+      return {
+        shouldCloseHandle: true,
+        shouldReload: true,
+        shouldRemovePageHide: true,
+        state: { status: "server-closed" },
+      };
+  }
+}

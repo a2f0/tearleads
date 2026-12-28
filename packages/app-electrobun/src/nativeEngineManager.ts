@@ -337,21 +337,21 @@ export class NativeEngineManager {
     target: PersistentEngineTarget | null,
   ): void {
     let active!: ActiveEngineConnection;
+    const scheduleClose = (shouldClose: () => boolean) => {
+      void this.enqueue(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (this.connections.get(connectionId) === active && shouldClose()) {
+          this.closeConnection(connectionId);
+        }
+      });
+    };
     const events = new NativeEngineEventPump(
       (epoch, timeoutMs) => engine.pollEventsJson(epoch, timeoutMs),
       {
         leaseGraceMs: this.syncLeaseGraceMs,
-        onLeaseExpired: (generation) => {
-          void this.enqueue(async () => {
-            await new Promise<void>((resolve) => setTimeout(resolve, 0));
-            if (
-              this.connections.get(connectionId) === active &&
-              active.events.isLeaseExpired(generation)
-            ) {
-              this.closeConnection(connectionId);
-            }
-          });
-        },
+        onEpochClosed: () => scheduleClose(() => true),
+        onLeaseExpired: (generation) =>
+          scheduleClose(() => active.events.isLeaseExpired(generation)),
       },
     );
     active = { engine, events, target };

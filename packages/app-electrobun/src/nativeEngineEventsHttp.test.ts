@@ -67,6 +67,25 @@ describe("handleEngineEventsRequest HTTP validation and Bun.serve idle timeout",
     });
   }
 
+  async function openAndEnableSync(
+    manager: NativeEngineManager,
+    connectionId: string,
+    dbName: string,
+  ): Promise<void> {
+    await manager.handleRequest({
+      connectionId,
+      method: "open",
+      params: { cipher: "chacha20", dbName, key: "", persistence: "memory" },
+    });
+    expect(
+      await manager.handleRequest({
+        connectionId,
+        method: "enableNativeSync",
+        params: { enabled: true },
+      }),
+    ).toEqual({ epoch: 1, ok: true });
+  }
+
   test("enforces method, availability, connection header, params, and payload bounds", async () => {
     const token = createNativeBridgeToken();
     const authPolicy = {
@@ -301,23 +320,7 @@ describe("handleEngineEventsRequest HTTP validation and Bun.serve idle timeout",
     const originalError = console.error;
     console.error = () => {};
     try {
-      await manager.handleRequest({
-        connectionId: "orphan-1",
-        method: "open",
-        params: {
-          cipher: "chacha20",
-          dbName: "orphan-db",
-          key: "",
-          persistence: "memory",
-        },
-      });
-      expect(
-        await manager.handleRequest({
-          connectionId: "orphan-1",
-          method: "enableNativeSync",
-          params: { enabled: true },
-        }),
-      ).toEqual({ epoch: 1, ok: true });
+      await openAndEnableSync(manager, "orphan-1", "orphan-db");
 
       const errRes = await handler(
         createTestBridgeRequest(ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH, {
@@ -365,23 +368,7 @@ describe("handleEngineEventsRequest HTTP validation and Bun.serve idle timeout",
       syncLeaseGraceMs: 55,
     });
     try {
-      await manager.handleRequest({
-        connectionId: "live-1",
-        method: "open",
-        params: {
-          cipher: "chacha20",
-          dbName: "live-db",
-          key: "",
-          persistence: "memory",
-        },
-      });
-      expect(
-        await manager.handleRequest({
-          connectionId: "live-1",
-          method: "enableNativeSync",
-          params: { enabled: true },
-        }),
-      ).toEqual({ epoch: 1, ok: true });
+      await openAndEnableSync(manager, "live-1", "live-db");
 
       // Proto RPC activity keeps the lease alive across >2x syncLeaseGraceMs.
       for (let i = 0; i < 4; i += 1) {
@@ -427,6 +414,8 @@ describe("handleEngineEventsRequest HTTP validation and Bun.serve idle timeout",
               epoch: enabled ? 1 : 0,
               ok: true as const,
             }),
+            pollEventsJson: (epoch) =>
+              JSON.stringify({ closed: false, epoch, events: [] }),
           };
         },
         openPersistent: () => {
@@ -473,6 +462,32 @@ describe("handleEngineEventsRequest HTTP validation and Bun.serve idle timeout",
       await poll;
     } finally {
       blocker.closeAll();
+    }
+  });
+
+  test("closes engine handle automatically when Rust driver poll returns closed: true", async () => {
+    let closedHandles = 0;
+    const manager = await createStubSyncManager({
+      onClose: () => {
+        closedHandles += 1;
+      },
+      pollEventsJson: (epoch) =>
+        JSON.stringify({ closed: true, epoch, events: [] }),
+    });
+    try {
+      await openAndEnableSync(manager, "driver-exit-1", "driver-exit-db");
+      const pollRes = await manager.waitForEvents("driver-exit-1", 1, 200);
+      expect(pollRes.ok).toBe(true);
+      const deadline = Date.now() + 500;
+      while (Date.now() < deadline && closedHandles === 0) {
+        await Bun.sleep(5);
+      }
+      expect(closedHandles).toBe(1);
+      expect(
+        await manager.handleProtoCall("driver-exit-1", new Uint8Array([1])),
+      ).toMatchObject({ ok: false, status: 400 });
+    } finally {
+      manager.closeAll();
     }
   });
 });

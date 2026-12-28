@@ -20,6 +20,7 @@ interface EventWaiter {
 
 export interface NativeEngineEventPumpOptions {
   readonly leaseGraceMs?: number | undefined;
+  readonly onEpochClosed?: (() => void) | undefined;
   readonly onLeaseExpired?: ((generation: number) => void) | undefined;
 }
 
@@ -71,6 +72,7 @@ export class NativeEngineEventPump {
     timeoutMs: number,
   ) => string;
   private readonly leaseGraceMs: number;
+  private readonly onEpochClosed: (() => void) | undefined;
   private readonly onLeaseExpired: ((generation: number) => void) | undefined;
   private readonly waiters = new Set<EventWaiter>();
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -89,6 +91,7 @@ export class NativeEngineEventPump {
       typeof grace === "number" && Number.isFinite(grace) && grace > 0
         ? grace
         : DEFAULT_NATIVE_SYNC_LEASE_GRACE_MS;
+    this.onEpochClosed = options?.onEpochClosed;
     this.onLeaseExpired = options?.onLeaseExpired;
   }
 
@@ -270,6 +273,7 @@ export class NativeEngineEventPump {
         this.finishWaiter(other, closedEventsResult(targetEpoch));
       }
     }
+    this.onEpochClosed?.();
   }
 
   private isMatchingEpoch(expectedEpoch: number): boolean {
