@@ -54,7 +54,7 @@ test("createBrowserFileSaver.saveFileStream writes chunks directly via showSaveF
 
   try {
     const saver = createBrowserFileSaver();
-    await saver.saveFileStream?.({
+    const outcome = await saver.saveFileStream?.({
       chunks: chunksOf([
         new Uint8Array([0x54, 0x42]),
         new Uint8Array(0),
@@ -64,6 +64,8 @@ test("createBrowserFileSaver.saveFileStream writes chunks directly via showSaveF
       mimeType: "application/octet-stream",
       totalBytes: 4,
     });
+
+    expect(outcome).toBe("saved");
 
     expect(suggestedName).toBe("vault-backup.tbu");
     expect(written).toEqual([
@@ -92,11 +94,12 @@ test("createBrowserFileSaver.saveFileStream treats AbortError from showSaveFileP
   });
 
   const saver = createBrowserFileSaver();
-  await saver.saveFileStream?.({
+  const outcome = await saver.saveFileStream?.({
     chunks: trackedChunks(),
     fileName: "cancelled.tbu",
   });
 
+  expect(outcome).toBe("cancelled");
   expect(chunksRead).toBe(0);
 });
 
@@ -134,7 +137,7 @@ test("createBrowserFileSaver.saveFileStream aborts the writable stream and rethr
   expect(abortReason).toBeInstanceOf(Error);
 });
 
-test("createBrowserFileSaver.saveFileStream falls back to chunked Blob download on SecurityError or missing picker", async () => {
+test("createBrowserFileSaver.saveFileStream falls back to chunked Blob download on SecurityError", async () => {
   const capturedBlobs: Blob[] = [];
   const createObjectUrl = spyOn(URL, "createObjectURL").mockImplementation(
     (obj) => {
@@ -158,7 +161,7 @@ test("createBrowserFileSaver.saveFileStream falls back to chunked Blob download 
 
   try {
     const saver = createBrowserFileSaver();
-    await saver.saveFileStream?.({
+    const outcome = await saver.saveFileStream?.({
       chunks: chunksOf([
         new Uint8Array([10, 20, 30]),
         new Uint8Array([40, 50]),
@@ -168,12 +171,54 @@ test("createBrowserFileSaver.saveFileStream falls back to chunked Blob download 
       totalBytes: 5,
     });
 
+    expect(outcome).toBe("saved");
     expect(capturedBlobs).toHaveLength(1);
     const blob = capturedBlobs[0];
     expect(blob?.type).toBe("application/octet-stream");
     expect([
       ...new Uint8Array(await (blob?.arrayBuffer() ?? new ArrayBuffer(0))),
     ]).toEqual([10, 20, 30, 40, 50]);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    createObjectUrl.mockRestore();
+    revokeObjectUrl.mockRestore();
+    clickSpy.mockRestore();
+  }
+});
+
+test("createBrowserFileSaver.saveFileStream uses chunked Blob download when showSaveFilePicker is absent", async () => {
+  const capturedBlobs: Blob[] = [];
+  const createObjectUrl = spyOn(URL, "createObjectURL").mockImplementation(
+    (obj) => {
+      if (obj instanceof Blob) capturedBlobs.push(obj);
+      return "blob:mock-url";
+    },
+  );
+  const revokeObjectUrl = spyOn(URL, "revokeObjectURL").mockImplementation(
+    () => undefined,
+  );
+  const clickSpy = spyOn(
+    HTMLAnchorElement.prototype,
+    "click",
+  ).mockImplementation(() => undefined);
+
+  Reflect.deleteProperty(globalThis, "showSaveFilePicker");
+
+  try {
+    const saver = createBrowserFileSaver();
+    const outcome = await saver.saveFileStream?.({
+      chunks: chunksOf([new Uint8Array([1, 2]), new Uint8Array([3, 4, 5])]),
+      fileName: "no-picker.tbu",
+      mimeType: "application/octet-stream",
+    });
+
+    expect(outcome).toBe("saved");
+    expect(capturedBlobs).toHaveLength(1);
+    expect([
+      ...new Uint8Array(
+        await (capturedBlobs[0]?.arrayBuffer() ?? new ArrayBuffer(0)),
+      ),
+    ]).toEqual([1, 2, 3, 4, 5]);
     expect(clickSpy).toHaveBeenCalledTimes(1);
   } finally {
     createObjectUrl.mockRestore();

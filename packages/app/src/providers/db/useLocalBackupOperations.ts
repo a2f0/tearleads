@@ -21,8 +21,10 @@ import { useTearleads } from "../sdk/TearleadsProvider";
 import { type DatabaseContextValue, useDatabase } from "./DatabaseProvider";
 import {
   type EngineStreamingExportToFileResult,
-  type EngineStreamingRestoreResult,
   exportLocalBackupToFileSaver,
+} from "./engineBackupExportToFile";
+import {
+  type EngineStreamingRestoreResult,
   exportLocalBackupViaEngineClient,
   hidesRestoredFolders,
   restoreLocalBackupViaEngineClient,
@@ -143,12 +145,18 @@ export function useLocalBackupOperations() {
         databaseId: runtime.databaseId,
         fileSaver,
         mimeType,
+        onCleanupError: (cleanupError) => {
+          tearleads.logError(
+            "Failed to clean up staged backup export session",
+            cleanupError,
+          );
+        },
         onProgress,
         password,
         signingFingerprint: runtime.signingFingerprint,
       });
     },
-    [resolveRuntime],
+    [resolveRuntime, tearleads],
   );
 
   const restoreLocalBackup = useCallback(

@@ -61,6 +61,12 @@ export interface SaveFileStreamRequest {
   readonly chunks: AsyncIterable<Uint8Array<ArrayBuffer>>;
 }
 
+/**
+ * Outcome of a streaming save call: `"saved"` once the platform took ownership
+ * of the bytes, or `"cancelled"` when the user dismissed a save/share sheet.
+ */
+export type SaveFileStreamOutcome = "saved" | "cancelled";
+
 export interface FileSaver {
   /**
    * Saves the file. Resolves once the platform has taken ownership of the bytes
@@ -72,12 +78,15 @@ export interface FileSaver {
   saveFile(request: SaveFileRequest): Promise<void>;
   /**
    * Optional streaming save path for large files such as `.tbu` local backups.
-   * Platforms implementing it consume `request.chunks` incrementally instead
-   * of requiring a single contiguous `Uint8Array`. Carries the same
-   * cancellation contract as {@link saveFile}: user dismissal resolves as a
-   * normal no-op; genuine failures reject.
+   * Platforms implementing it should acquire any user-gesture-gated destination
+   * (for example `showSaveFilePicker`) before reading the first chunk from
+   * `request.chunks`, so slow producers do not lose transient user activation
+   * and cancelling the dialog avoids unnecessary staging. Returns `"saved"` or
+   * `"cancelled"`; rejects only on a genuine failure.
    */
-  saveFileStream?(request: SaveFileStreamRequest): Promise<void>;
+  saveFileStream?(
+    request: SaveFileStreamRequest,
+  ): Promise<SaveFileStreamOutcome>;
 }
 
 /**
@@ -88,10 +97,9 @@ export interface FileSaver {
 export async function saveFileStreamToSaver(
   fileSaver: FileSaver,
   request: SaveFileStreamRequest,
-): Promise<void> {
+): Promise<SaveFileStreamOutcome> {
   if (typeof fileSaver.saveFileStream === "function") {
-    await fileSaver.saveFileStream(request);
-    return;
+    return fileSaver.saveFileStream(request);
   }
 
   const parts: Uint8Array<ArrayBuffer>[] = [];
@@ -114,4 +122,5 @@ export async function saveFileStreamToSaver(
     fileName: request.fileName,
     mimeType: request.mimeType,
   });
+  return "saved";
 }

@@ -132,6 +132,7 @@ export type {
 export {
   type FileSaver,
   type SaveFileRequest,
+  type SaveFileStreamOutcome,
   type SaveFileStreamRequest,
   saveFileStreamToSaver,
 } from "./host/fileSaver";

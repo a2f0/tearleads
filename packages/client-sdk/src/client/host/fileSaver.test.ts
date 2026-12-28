@@ -27,23 +27,42 @@ test("saveFileStreamToSaver delegates directly to saveFileStream when implemente
       for await (const chunk of request.chunks) {
         streamedChunks.push(chunk);
       }
+      return "saved";
     },
   };
 
   const c1 = new Uint8Array([1, 2, 3]);
   const c2 = new Uint8Array([4, 5]);
-  await saveFileStreamToSaver(saver, {
+  const outcome = await saveFileStreamToSaver(saver, {
     chunks: chunksOf([c1, c2]),
     fileName: "backup.tbu",
     mimeType: "application/octet-stream",
     totalBytes: 5,
   });
 
+  expect(outcome).toBe("saved");
   expect(legacySaveCalled).toBe(false);
   expect(capturedRequests).toHaveLength(1);
   expect(capturedRequests[0]?.fileName).toBe("backup.tbu");
   expect(capturedRequests[0]?.totalBytes).toBe(5);
   expect(streamedChunks).toEqual([c1, c2]);
+});
+
+test("saveFileStreamToSaver forwards explicit cancelled outcome from saveFileStream", async () => {
+  const saver: FileSaver = {
+    async saveFile() {
+      throw new Error("should not reach saveFile");
+    },
+    async saveFileStream() {
+      return "cancelled";
+    },
+  };
+
+  const outcome = await saveFileStreamToSaver(saver, {
+    chunks: chunksOf([new Uint8Array([1, 2, 3])]),
+    fileName: "dismissed.tbu",
+  });
+  expect(outcome).toBe("cancelled");
 });
 
 test("saveFileStreamToSaver falls back to concatenating chunks into saveFile when saveFileStream is absent", async () => {
@@ -54,7 +73,7 @@ test("saveFileStreamToSaver falls back to concatenating chunks into saveFile whe
     },
   };
 
-  await saveFileStreamToSaver(saver, {
+  const outcome = await saveFileStreamToSaver(saver, {
     chunks: chunksOf([
       new Uint8Array([0x54, 0x42]),
       new Uint8Array(0),
@@ -64,6 +83,8 @@ test("saveFileStreamToSaver falls back to concatenating chunks into saveFile whe
     mimeType: "application/octet-stream",
     totalBytes: 4,
   });
+
+  expect(outcome).toBe("saved");
 
   expect(saved).toHaveLength(1);
   expect(saved[0]?.fileName).toBe("fallback.tbu");

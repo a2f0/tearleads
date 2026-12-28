@@ -31,11 +31,12 @@ test("BackupRestoreApp streams backup export via saveFileStream and handles save
       },
       async saveFileStream(request) {
         if (cancelNextSave) {
-          return;
+          return "cancelled";
         }
         for await (const chunk of request.chunks) {
           receivedChunks.push(chunk.slice());
         }
+        return "saved";
       },
     }),
   });
@@ -85,6 +86,7 @@ test("BackupRestoreApp surfaces storage-full guidance when saveFileStream reject
           err.name = "QuotaExceededError";
           throw err;
         }
+        return "saved";
       },
     }),
   });

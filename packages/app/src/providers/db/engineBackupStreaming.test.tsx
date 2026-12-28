@@ -25,7 +25,9 @@ afterEach(cleanup);
 
 function makeStreamingBackupClient(options?: {
   readonly failOnAppendChunkIndex?: number;
+  readonly failOnFinishExport?: boolean;
   readonly failOnReadChunkIndex?: number;
+  readonly onDispatch?: (method: EngineClientCommand["method"]) => void;
 }): {
   readonly client: EngineClient;
   readonly commands: EngineClientCommand[];
@@ -45,6 +47,7 @@ function makeStreamingBackupClient(options?: {
   const { client } = createFakeEngineClient({
     async dispatch(command): Promise<EngineClientCommandResult> {
       commands.push(command);
+      options?.onDispatch?.(command.method);
       switch (command.method) {
         case "migrateSchema":
           return {
@@ -89,6 +92,9 @@ function makeStreamingBackupClient(options?: {
           };
         }
         case "finishBackupExport":
+          if (options?.failOnFinishExport) {
+            throw new Error("finish cleanup boom");
+          }
           return {
             kind: "backupExportFinished",
             result: {
@@ -346,15 +352,25 @@ test.each([
   },
 );
 
-test("useLocalBackupOperations.exportLocalBackupToFile streams chunks directly into saveFileStream, aborts on cancel, and aborts on sink error", async () => {
-  const fake = makeStreamingBackupClient();
-  const { backup, view } = await renderBackupHarness(
+test("useLocalBackupOperations.exportLocalBackupToFile opens save destination before beginBackupExport, handles cancel/post-drain cancel/cleanup failure, and aborts on sink error", async () => {
+  const order: string[] = [];
+  let failFinish = false;
+  const fake = makeStreamingBackupClient({
+    failOnFinishExport: false,
+    onDispatch: (method) => {
+      order.push(`dispatch:${method}`);
+    },
+  });
+  const { backup, tearleads, view } = await renderBackupHarness(
     fake,
     "https://api.tearleads.com/v1",
   );
-  if (!backup) return;
+  if (!backup || !tearleads) return;
+  const logError = spyOn(tearleads, "logError").mockImplementation(
+    () => undefined,
+  );
 
-  // 1) Happy-path streaming into FileSaver.saveFileStream without hitting saveFile.
+  // 1) Picker opens BEFORE beginBackupExport so transient user activation stays valid.
   const streamedChunks: Uint8Array[] = [];
   let legacySaveCalled = false;
   const streamingSaver: FileSaver = {
@@ -362,11 +378,12 @@ test("useLocalBackupOperations.exportLocalBackupToFile streams chunks directly i
       legacySaveCalled = true;
     },
     async saveFileStream(request) {
-      expect(request.fileName).toBe("tearleads-backup.tbu");
-      expect(request.totalBytes).toBe(9);
+      order.push("saveFileStream:open");
+      expect(request.fileName).toMatch(/^tearleads-local-backup-.*\.tbu$/u);
       for await (const chunk of request.chunks) {
         streamedChunks.push(chunk.slice());
       }
+      return "saved";
     },
   };
   const streamedResult = await backup.exportLocalBackupToFile({
@@ -374,6 +391,9 @@ test("useLocalBackupOperations.exportLocalBackupToFile streams chunks directly i
   });
   expect(streamedResult.cancelled).toBe(false);
   expect(legacySaveCalled).toBe(false);
+  expect(order.indexOf("saveFileStream:open")).toBeLessThan(
+    order.indexOf("dispatch:beginBackupExport"),
+  );
   expect(streamedChunks).toEqual([
     new Uint8Array([0x54, 0x42, 0x55, 0x31]),
     new Uint8Array([0x10, 0x20, 0x30, 0x40, 0x50]),
@@ -383,37 +403,56 @@ test("useLocalBackupOperations.exportLocalBackupToFile streams chunks directly i
     sessionId: "exp-1",
   });
 
-  // 2) Early cancellation (saveFileStream returns without consuming chunks) aborts staged session.
-  const cancellingSaver: FileSaver = {
-    async saveFile() {
-      throw new Error("should not call saveFile");
+  // 2) Early picker cancellation returns "cancelled" without ever calling beginBackupExport.
+  const commandCountBeforeCancel = fake.commands.length;
+  const earlyCancelResult = await backup.exportLocalBackupToFile({
+    fileSaver: {
+      async saveFile() {
+        throw new Error("should not call saveFile");
+      },
+      async saveFileStream() {
+        return "cancelled";
+      },
     },
-    async saveFileStream() {
-      // Simulate user dismissing showSaveFilePicker before reading any chunks.
-    },
-  };
-  const cancelledResult = await backup.exportLocalBackupToFile({
-    fileSaver: cancellingSaver,
   });
-  expect(cancelledResult.cancelled).toBe(true);
+  expect(earlyCancelResult.cancelled).toBe(true);
+  expect(fake.commands.length).toBe(commandCountBeforeCancel);
+
+  // 3) Post-drain cancellation (e.g. share sheet dismissed after reading) aborts staged session.
+  const postDrainCancel = await backup.exportLocalBackupToFile({
+    fileSaver: {
+      async saveFile() {
+        throw new Error("should not call saveFile");
+      },
+      async saveFileStream(request) {
+        for await (const _chunk of request.chunks) {
+          // Consume chunks before simulating post-write dismissal.
+        }
+        return "cancelled";
+      },
+    },
+  });
+  expect(postDrainCancel.cancelled).toBe(true);
   expect(fake.commands.at(-1)).toEqual({
     method: "abortBackupSession",
     sessionId: "exp-1",
   });
 
-  // 3) Sink write failure aborts staged session and rethrows the error.
-  const failingSaver: FileSaver = {
-    async saveFile() {
-      throw new Error("should not call saveFile");
-    },
-    async saveFileStream(request) {
-      for await (const _chunk of request.chunks) {
-        throw new Error("disk sink full");
-      }
-    },
-  };
+  // 4) Sink write failure aborts staged session and rethrows.
   await expect(
-    backup.exportLocalBackupToFile({ fileSaver: failingSaver }),
+    backup.exportLocalBackupToFile({
+      fileSaver: {
+        async saveFile() {
+          throw new Error("should not call saveFile");
+        },
+        async saveFileStream(request) {
+          for await (const _chunk of request.chunks) {
+            throw new Error("disk sink full");
+          }
+          return "saved";
+        },
+      },
+    }),
   ).rejects.toThrow("disk sink full");
   expect(fake.commands.at(-1)).toEqual({
     method: "abortBackupSession",
@@ -421,4 +460,40 @@ test("useLocalBackupOperations.exportLocalBackupToFile streams chunks directly i
   });
 
   view.unmount();
+
+  // 5) finishBackupExport cleanup failure after a completed save logs and aborts best-effort without failing export.
+  failFinish = true;
+  const finishFailFake = makeStreamingBackupClient({
+    failOnFinishExport: failFinish,
+  });
+  const finishHarness = await renderBackupHarness(
+    finishFailFake,
+    "https://api.tearleads.com/v1",
+  );
+  if (!finishHarness.backup || !finishHarness.tearleads) return;
+  const cleanupLogError = spyOn(
+    finishHarness.tearleads,
+    "logError",
+  ).mockImplementation(() => undefined);
+  const finishFailResult = await finishHarness.backup.exportLocalBackupToFile({
+    fileSaver: {
+      async saveFile() {
+        throw new Error("should not call saveFile");
+      },
+      async saveFileStream(request) {
+        for await (const _chunk of request.chunks) {
+          // Streamed cleanly to disk.
+        }
+        return "saved";
+      },
+    },
+  });
+  expect(finishFailResult.cancelled).toBe(false);
+  expect(cleanupLogError).toHaveBeenCalledTimes(1);
+  expect(finishFailFake.commands.at(-1)).toEqual({
+    method: "abortBackupSession",
+    sessionId: "exp-1",
+  });
+  expect(logError).not.toHaveBeenCalled();
+  finishHarness.view.unmount();
 });

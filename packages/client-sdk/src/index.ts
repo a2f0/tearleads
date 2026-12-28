@@ -218,6 +218,7 @@ export {
   type RevenueCatPackage,
   type RootPublicIdentity,
   type SaveFileRequest,
+  type SaveFileStreamOutcome,
   type SaveFileStreamRequest,
   type SearchCalendarItemsResult,
   type SecurityIncident,

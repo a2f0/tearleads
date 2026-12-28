@@ -2,6 +2,7 @@ import type {
   BlobBytes,
   FileSaver,
   SaveFileRequest,
+  SaveFileStreamOutcome,
   SaveFileStreamRequest,
 } from "@tearleads/client-sdk";
 
@@ -120,12 +121,14 @@ export function createBrowserFileSaver(): FileSaver {
       triggerBrowserBlobDownload(blob, request.fileName);
       return Promise.resolve();
     },
-    async saveFileStream(request: SaveFileStreamRequest): Promise<void> {
+    async saveFileStream(
+      request: SaveFileStreamRequest,
+    ): Promise<SaveFileStreamOutcome> {
       const picker = getShowSaveFilePicker();
       if (picker !== null) {
         const outcome = await saveStreamViaFilePicker(picker, request);
         if (outcome !== "fallback") {
-          return;
+          return outcome;
         }
       }
 
@@ -139,6 +142,7 @@ export function createBrowserFileSaver(): FileSaver {
         type: request.mimeType ?? "application/octet-stream",
       });
       triggerBrowserBlobDownload(blob, request.fileName);
+      return "saved";
     },
   };
 }

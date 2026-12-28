@@ -1,12 +1,9 @@
-import {
-  BACKUP_MIME_TYPE,
-  type BackupByteSource,
-  type BackupProgress,
-  type BackupSummary,
-  type BlobBytes,
-  type EngineClient,
-  type FileSaver,
-  saveFileStreamToSaver,
+import type {
+  BackupByteSource,
+  BackupProgress,
+  BackupSummary,
+  BlobBytes,
+  EngineClient,
 } from "@tearleads/client-sdk";
 
 export const ENGINE_BACKUP_STREAM_CHUNK_BYTES = 256 * 1024;
@@ -21,18 +18,6 @@ export interface EngineStreamingExportInput {
 
 export interface EngineStreamingExportResult {
   readonly bytes: BlobBytes;
-  readonly fileName: string;
-  readonly summary: BackupSummary;
-}
-
-export interface EngineStreamingExportToFileInput
-  extends EngineStreamingExportInput {
-  readonly fileSaver: FileSaver;
-  readonly mimeType?: string | null | undefined;
-}
-
-export interface EngineStreamingExportToFileResult {
-  readonly cancelled: boolean;
   readonly fileName: string;
   readonly summary: BackupSummary;
 }
@@ -58,7 +43,7 @@ function normalizePassword(password: string | undefined): string | undefined {
   return password && password.length > 0 ? password : undefined;
 }
 
-async function abortBackupSessionBestEffort(
+export async function abortBackupSessionBestEffort(
   client: EngineClient,
   sessionId: string,
 ): Promise<void> {
@@ -82,7 +67,7 @@ function toArrayBufferBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return copy;
 }
 
-async function* iterateBackupExportChunks(input: {
+export async function* iterateBackupExportChunks(input: {
   readonly chunkCount: number;
   readonly client: EngineClient;
   readonly encrypted: boolean;
@@ -131,7 +116,7 @@ async function* iterateBackupExportChunks(input: {
   }
 }
 
-async function beginBackupExportSession(
+export async function beginBackupExportSession(
   client: EngineClient,
   input: EngineStreamingExportInput,
 ) {
@@ -170,78 +155,6 @@ async function beginBackupExportSession(
       tableCount: begin.tableCount,
     } satisfies BackupSummary,
   };
-}
-
-/**
- * Streams a `.tbu` v19 local backup from `EngineClient` straight into
- * `input.fileSaver` chunk by chunk (`beginBackupExport` ->
- * `readBackupExportChunk` async iterable -> `finishBackupExport`) without
- * allocating a single contiguous `Uint8Array(totalBytes)` in JS memory when
- * `fileSaver.saveFileStream` is implemented. Aborts the staged session on any
- * error or if the platform save dialog is dismissed before consuming the stream.
- */
-export async function exportLocalBackupToFileSaver(
-  client: EngineClient,
-  input: EngineStreamingExportToFileInput,
-): Promise<EngineStreamingExportToFileResult> {
-  let sessionId: string | null = null;
-  let completed = false;
-  try {
-    const { begin, encrypted, summary } = await beginBackupExportSession(
-      client,
-      input,
-    );
-    sessionId = begin.sessionId;
-    const activeSessionId = sessionId;
-
-    let streamCompleted = false;
-    const chunks = (async function* (): AsyncGenerator<
-      Uint8Array<ArrayBuffer>
-    > {
-      for await (const chunk of iterateBackupExportChunks({
-        chunkCount: begin.chunkCount,
-        client,
-        encrypted,
-        onProgress: input.onProgress,
-        sessionId: activeSessionId,
-        totalBytes: begin.totalBytes,
-      })) {
-        yield chunk;
-      }
-      streamCompleted = true;
-    })();
-
-    await saveFileStreamToSaver(input.fileSaver, {
-      chunks,
-      fileName: begin.fileName,
-      mimeType: input.mimeType ?? BACKUP_MIME_TYPE,
-      totalBytes: begin.totalBytes,
-    });
-
-    if (!streamCompleted) {
-      await abortBackupSessionBestEffort(client, activeSessionId);
-      completed = true;
-      return { cancelled: true, fileName: begin.fileName, summary };
-    }
-
-    const finishPayload = await client.dispatch({
-      method: "finishBackupExport",
-      sessionId: activeSessionId,
-    });
-    if (finishPayload.kind !== "backupExportFinished") {
-      throw new Error(
-        `Unexpected Rust engine finishBackupExport response kind: ${finishPayload.kind}`,
-      );
-    }
-    completed = true;
-
-    return { cancelled: false, fileName: begin.fileName, summary };
-  } catch (error: unknown) {
-    if (sessionId !== null && !completed) {
-      await abortBackupSessionBestEffort(client, sessionId);
-    }
-    throw error;
-  }
 }
 
 async function appendAllBackupRestoreChunks(input: {
