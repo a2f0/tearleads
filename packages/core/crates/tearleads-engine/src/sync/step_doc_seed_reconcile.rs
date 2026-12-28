@@ -58,6 +58,16 @@ impl AdoptedSeedMode {
     }
 }
 
+enum ResolvedAdoptedSeed {
+    PureSeed {
+        cp: DocumentHistoryCheckpoint,
+    },
+    OwnerMerge {
+        expected_prev_rev: Option<String>,
+        plan: seed_merge::OwnerMergeReplayPlan,
+    },
+}
+
 struct AdoptedSeedState {
     row: DocumentRecord,
     mode: AdoptedSeedMode,
@@ -359,21 +369,23 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         };
         let signed_vv = encode_encoded_version_vector(&signed_ops);
-        let owner_stages = match &state.mode {
-            AdoptedSeedMode::PureSeed(_) => None,
+        let resolved = match state.mode {
+            AdoptedSeedMode::PureSeed(cp) => ResolvedAdoptedSeed::PureSeed { cp },
             AdoptedSeedMode::OwnerMerge(cp) => {
-                let Some(stages) = seed_merge::build_owner_merge_stages(cp.as_ref(), &state.tail)?
+                let Some(plan) = seed_merge::build_owner_merge_plan(cp.as_ref(), &state.tail)?
                 else {
                     self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                     return Ok(None);
                 };
-                Some(stages)
+                ResolvedAdoptedSeed::OwnerMerge {
+                    expected_prev_rev: cp.map(|c| c.revision),
+                    plan,
+                }
             }
         };
-        let lineage_vv = match (&state.mode, owner_stages.as_ref()) {
-            (AdoptedSeedMode::PureSeed(cp), _) => cp.end_version_vector.as_str(),
-            (AdoptedSeedMode::OwnerMerge(_), Some(stages)) => stages.lineage_vv.as_str(),
-            (AdoptedSeedMode::OwnerMerge(_), None) => "",
+        let lineage_vv = match &resolved {
+            ResolvedAdoptedSeed::PureSeed { cp } => cp.end_version_vector.as_str(),
+            ResolvedAdoptedSeed::OwnerMerge { plan, .. } => plan.lineage_vv.as_str(),
         };
         if server_holds_own_seed_lineage(&signed_ops, &signed_vv, lineage_vv)? {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
@@ -384,19 +396,22 @@ impl DocumentSyncStepMachine {
             &verify.signed,
             &signed_ops,
             &signed_vv,
-            state,
-            owner_stages.as_ref(),
+            &state.row,
+            state.tail,
+            &resolved,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_adopted_seed_reconcile<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         signed: &LoroDoc,
         signed_ops: &VersionVector,
         signed_vv: &str,
-        state: AdoptedSeedState,
-        owner_stages: Option<&seed_merge::OwnerMergeStages>,
+        row: &DocumentRecord,
+        tail: Vec<DocumentHistoryUpdate>,
+        resolved: &ResolvedAdoptedSeed,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let local_recon =
             reconstruct_document_from_storage(deps.storage, &self.app_kind, &self.local_id, 1)?;
@@ -413,19 +428,15 @@ impl DocumentSyncStepMachine {
             (Some(salt), peer)
         };
         let mut working = seed_merge::clone_doc_with_peer(signed, write_peer)?;
-        match (&state.mode, owner_stages) {
-            (AdoptedSeedMode::PureSeed(cp), _) => {
+        match resolved {
+            ResolvedAdoptedSeed::PureSeed { cp } => {
                 if cp.revision.ends_with("+add") {
-                    reapply_missing_seed_additions(&working, &state.tail)?;
+                    reapply_missing_seed_additions(&working, &tail)?;
                 }
                 seed_merge::replay_post_seed_edits(&mut working, cp, &local_recon.doc, write_peer)?;
             }
-            (AdoptedSeedMode::OwnerMerge(_), Some(stages)) => {
-                seed_merge::replay_owner_merge_edits(&working, stages)?;
-            }
-            (AdoptedSeedMode::OwnerMerge(_), None) => {
-                self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
-                return Ok(None);
+            ResolvedAdoptedSeed::OwnerMerge { plan, .. } => {
+                seed_merge::replay_owner_merge_plan(&working, plan)?;
             }
         }
 
@@ -436,13 +447,18 @@ impl DocumentSyncStepMachine {
         };
         let snapshot = Zeroizing::new(export_full_history_snapshot(&working)?);
         let end_vv = encode_version_vector(&working);
-        let consumed_row_ids: Vec<String> = state.tail.into_iter().map(|u| u.id).collect();
+        let consumed_row_ids: Vec<String> = tail.into_iter().map(|u| u.id).collect();
         let (new_rev, outbox_uid) = (random_uuid_v4(deps.rng)?, random_uuid_v4(deps.rng)?);
-        let expected_prev_rev = state.mode.checkpoint_revision();
+        let expected_prev_rev = match resolved {
+            ResolvedAdoptedSeed::PureSeed { cp } => Some(cp.revision.as_str()),
+            ResolvedAdoptedSeed::OwnerMerge {
+                expected_prev_rev, ..
+            } => expected_prev_rev.as_deref(),
+        };
         let replaced = commit_adopted_seed_replacement_cas(
             deps.storage,
             &self.document_id,
-            &state.row.snapshot_end_version,
+            &row.snapshot_end_version,
             &working,
             &PeerRecoveryCommit {
                 app_kind: &self.app_kind,

@@ -179,12 +179,9 @@ where
     B: BlobStorePort + ?Sized,
 {
     let rt_seed = effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
-    let mut rng = SeedDeterministicRng::new(
-        signing_private_key,
-        "owner-self-merge",
-        local_id,
-        timestamp_iso,
-    );
+    let rng_salt = format!("{timestamp_iso}:{seed_tag}:{rt_seed}");
+    let mut rng =
+        SeedDeterministicRng::new(signing_private_key, "owner-self-merge", local_id, &rng_salt);
     let writer = resolve_record_writer(
         storage,
         &mut rng,
