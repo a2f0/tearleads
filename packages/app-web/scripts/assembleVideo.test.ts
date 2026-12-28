@@ -24,6 +24,9 @@ describe("assembleVideo", () => {
       "/repo/.videos",
     );
     expect(
+      resolveVideosRoot("/repo", { VIDEO_OUTPUT_DIR: ".custom-videos" }),
+    ).toBe("/repo/.custom-videos");
+    expect(
       resolveVideosRoot("/repo", { VIDEO_OUTPUT_DIR: "/shared/videos" }),
     ).toBe(path.resolve("/shared/videos"));
   });

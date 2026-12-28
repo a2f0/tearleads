@@ -15,7 +15,7 @@
     "dev": "sh ../../scripts/lib/withBuildInfoEnv.sh bun --hot src/servers/devServer.ts",
     "prescreenshots": "bun screenshots/sharedStore.ts && bun run --cwd ../.. build:runtime && sh ../../scripts/dev/runRustCli.sh --version >/dev/null",
     "screenshots": "env -u NO_COLOR -u FORCE_COLOR playwright test --config=playwright.screenshots.config.ts",
-    "prevideos": "bun videos/sharedStore.ts && bun run --cwd ../.. build:runtime && sh ../../scripts/dev/runRustCli.sh --version >/dev/null",
+    "prevideos": "bun videos/sharedStore.ts && command -v ffmpeg >/dev/null && bun run --cwd ../.. build:runtime && sh ../../scripts/dev/runRustCli.sh --version >/dev/null",
     "videos": "env -u NO_COLOR -u FORCE_COLOR playwright test --config=playwright.videos.config.ts",
     "videos:assemble": "bun scripts/assembleVideo.ts",
     "prebuild": "bun run build:client-sdk && bun run build:icons",

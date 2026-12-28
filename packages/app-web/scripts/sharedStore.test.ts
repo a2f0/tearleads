@@ -33,16 +33,49 @@ interface Clone {
   project: string;
 }
 
-// A clone whose .screenshots links to `<artifacts>/tearleads/screenshots`.
-function linkedClone(): Clone {
+interface StoreFixtureSpec {
+  readonly subdir: "screenshots" | "videos";
+  readonly link: ".screenshots" | ".videos";
+  readonly lock: ".capture.lock" | ".videos.capture.lock";
+  readonly configFile:
+    | "playwright.screenshots.config.ts"
+    | "playwright.videos.config.ts";
+  readonly copyFiles: readonly string[];
+  readonly refusalText: string;
+}
+
+const SCREENSHOT_SPEC: StoreFixtureSpec = {
+  subdir: "screenshots",
+  link: ".screenshots",
+  lock: ".capture.lock",
+  configFile: "playwright.screenshots.config.ts",
+  copyFiles: ["playwright.screenshots.config.ts", "screenshots/sharedStore.ts"],
+  refusalText: "capture through `agent-tool screenshots capture --apply`",
+};
+
+const VIDEO_SPEC: StoreFixtureSpec = {
+  subdir: "videos",
+  link: ".videos",
+  lock: ".videos.capture.lock",
+  configFile: "playwright.videos.config.ts",
+  copyFiles: [
+    "playwright.videos.config.ts",
+    "screenshots/sharedStore.ts",
+    "videos/sharedStore.ts",
+  ],
+  refusalText: "capture through `agent-tool videos capture --apply`",
+};
+
+// A clone whose link points to `<artifacts>/tearleads/<subdir>`.
+function linkedClone(spec: StoreFixtureSpec = SCREENSHOT_SPEC): Clone {
   const root = mkdtempSync(join(tmpdir(), "shared-store-"));
   roots.push(root);
   const repo = join(root, "repo");
   const project = join(root, "artifacts", "tearleads");
-  const store = join(project, "screenshots");
+  const store = join(project, spec.subdir);
   mkdirSync(repo);
   mkdirSync(store, { recursive: true });
-  symlinkSync(store, join(repo, ".screenshots"));
+  symlinkSync(store, join(repo, spec.link));
   return { repo, store, project };
 }
 
@@ -53,12 +86,13 @@ function writeCapture(
     lock?: Record<string, unknown> | null;
     record?: Record<string, unknown>;
   } = {},
+  spec: StoreFixtureSpec = SCREENSHOT_SPEC,
 ): void {
   const owner = { host: hostname(), checkout: repo, startedAt: STARTED_AT };
-  rmSync(join(project, ".capture.lock"), { force: true });
+  rmSync(join(project, spec.lock), { force: true });
   if (overrides.lock !== null) {
     writeFileSync(
-      join(project, ".capture.lock"),
+      join(project, spec.lock),
       JSON.stringify({ pid: HOLDER, ...owner, ...overrides.lock }),
     );
   }
@@ -72,41 +106,36 @@ function writeCapture(
   );
 }
 
-function screenshotConfigClone() {
-  const clone = linkedClone();
+function playwrightConfigClone(spec: StoreFixtureSpec) {
+  const clone = linkedClone(spec);
   const appWeb = join(clone.repo, "packages/app-web");
-  mkdirSync(join(appWeb, "screenshots"), { recursive: true });
-  mkdirSync(join(appWeb, "probe"));
+  mkdirSync(join(appWeb, "probe"), { recursive: true });
   writeFileSync(join(appWeb, "package.json"), '{"type":"module"}');
   symlinkSync(
     fileURLToPath(new URL("../node_modules", import.meta.url)),
     join(appWeb, "node_modules"),
   );
-  for (const file of [
-    "playwright.screenshots.config.ts",
-    "screenshots/sharedStore.ts",
-  ]) {
+  for (const file of spec.copyFiles) {
+    mkdirSync(join(appWeb, file, ".."), { recursive: true });
     copyFileSync(new URL(`../${file}`, import.meta.url), join(appWeb, file));
   }
   return { ...clone, appWeb };
 }
 
-test("linked screenshot configuration can be inspected without starting a capture", () => {
-  const clone = screenshotConfigClone();
-  const result = spawnSync(
+function assertPlaywrightGuard(spec: StoreFixtureSpec): void {
+  const clone = playwrightConfigClone(spec);
+  const inspect = spawnSync(
     process.execPath,
-    ["-e", 'await import("./playwright.screenshots.config.ts")'],
+    ["-e", `await import("./${spec.configFile}")`],
     { cwd: clone.appWeb, encoding: "utf8" },
   );
-  expect(result.stderr).toBe("");
-  expect(result.status).toBe(0);
-});
+  expect(inspect.stderr).toBe("");
+  expect(inspect.status).toBe(0);
 
-test("Playwright checks the capture lock before executing any capture test", () => {
-  const clone = screenshotConfigClone();
+  const configImport = `./${spec.configFile.replace(/\.ts$/u, "")}`;
   writeFileSync(
     join(clone.appWeb, "probe.config.ts"),
-    `import config from "./playwright.screenshots.config";
+    `import config from "${configImport}";
 export default { ...config, testDir: "./probe", projects: undefined, webServer: undefined };`,
   );
   writeFileSync(
@@ -129,16 +158,24 @@ test("capture", () => writeFileSync("capture-ran", "yes"));`,
     );
   const refused = run();
   expect(refused.status).not.toBe(0);
-  expect(refused.stdout + refused.stderr).toContain(refusal);
+  expect(refused.stdout + refused.stderr).toContain(spec.refusalText);
   expect(existsSync(join(clone.appWeb, "capture-ran"))).toBe(false);
-  writeCapture(clone, { lock: { pid: process.pid } });
+  writeCapture(clone, { lock: { pid: process.pid } }, spec);
   const admitted = run();
-  expect(admitted.stdout + admitted.stderr).not.toContain(refusal);
+  expect(admitted.stdout + admitted.stderr).not.toContain(spec.refusalText);
   expect(admitted.status, admitted.stdout + admitted.stderr).toBe(0);
   expect(existsSync(join(clone.appWeb, "capture-ran"))).toBe(true);
+}
+
+test("Playwright checks the screenshot capture lock before executing any capture test", () => {
+  assertPlaywrightGuard(SCREENSHOT_SPEC);
 }, 30_000);
 
-const refusal = "capture through `agent-tool screenshots capture --apply`";
+test("Playwright checks the video capture lock before executing any capture test", () => {
+  assertPlaywrightGuard(VIDEO_SPEC);
+}, 30_000);
+
+const refusal = SCREENSHOT_SPEC.refusalText;
 
 test("an unlinked clone captures directly", () => {
   const root = mkdtempSync(join(tmpdir(), "shared-store-"));

@@ -8,7 +8,7 @@ const VIDEO_APP_BASE_URL = "http://127.0.0.1:32103";
  * Kept separate from e2e (3100) and screenshots (32001/32100) so video capture
  * never contends with tests or the shared screenshot store.
  *
- * Run: bun run --cwd packages/app-web videos
+ * Run: bun run agent-tool videos capture --apply
  */
 export default defineConfig({
   // Check capture ownership before tests, not when static tools import config.

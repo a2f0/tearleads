@@ -26,7 +26,9 @@ export function resolveVideosRoot(
 ): string {
   const { VIDEO_OUTPUT_DIR } = env;
   const configured = VIDEO_OUTPUT_DIR?.trim();
-  return configured ? path.resolve(configured) : path.join(repoRoot, ".videos");
+  return configured
+    ? path.resolve(repoRoot, configured)
+    : path.join(repoRoot, ".videos");
 }
 
 function targetsLinkedSharedStore(
@@ -303,7 +305,7 @@ export function assembleCut(
   const manifestPath = path.join(cutDir, "timeline.json");
   if (!existsSync(manifestPath)) {
     throw new Error(
-      `Missing timeline manifest at ${manifestPath}. Run \`bun run --cwd packages/app-web videos\` first.`,
+      `Missing timeline manifest at ${manifestPath}. Run \`bun run agent-tool videos capture --apply\` first.`,
     );
   }
   const manifest = parseTimelineManifest(
