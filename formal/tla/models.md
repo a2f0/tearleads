@@ -152,7 +152,9 @@ given that key, so a rotation re-keys that intermediate in its own transaction.
 Only the blocked writer's step is fair, as in `NoBrickedDevice`; a rotation that
 commits alone parks the writer for good. Two further controls reproduce a write
 a revoked member can open and a writer holding a key outside its grant. See the
-[mapping and boundary](./container-keying/InaccessibleIntermediateRepair.md).
+[mapping and boundary](./container-keying/InaccessibleIntermediateRepair.md);
+[`StagedCarriedRekeys.tla`](./container-keying/StagedCarriedRekeys.tla) extends
+it to staged chunking, re-signing, and atomic promotion ([mapping](./container-keying/StagedCarriedRekeys.md)).
 
 [`container-keying/NoBrickedDevice.tla`](./container-keying/NoBrickedDevice.tla)
 models the invariant that no device may ever be unable to read or write

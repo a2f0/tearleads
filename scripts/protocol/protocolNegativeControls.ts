@@ -37,6 +37,7 @@ import { RESTART_PROBE_NEGATIVE_CONTROLS } from "./protocolRestartProbeNegativeC
 import { ROOT_ACCESS_PROPAGATION_NEGATIVE_CONTROLS } from "./protocolRootAccessPropagationNegativeControls";
 import { SESSION_RETRY_NEGATIVE_CONTROLS } from "./protocolSessionRetryNegativeControls";
 import { SIGNED_CONTAINER_DELETION_NEGATIVE_CONTROLS } from "./protocolSignedContainerDeletionNegativeControls";
+import { STAGED_CARRIED_REKEYS_NEGATIVE_CONTROLS } from "./protocolStagedCarriedRekeysNegativeControls";
 import { STAGE_PROMOTION_NEGATIVE_CONTROLS } from "./protocolStagePromotionNegativeControls";
 import { SYNC_HTTP_SLOT_NEGATIVE_CONTROLS } from "./protocolSyncHttpSlotNegativeControls";
 import { SYNC_LANE_NEGATIVE_CONTROLS } from "./protocolSyncLaneNegativeControls";
@@ -64,6 +65,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...DIRECT_GRANT_KEY_CURRENCY_NEGATIVE_CONTROLS,
   ...SIGNED_CONTAINER_DELETION_NEGATIVE_CONTROLS,
   ...STAGE_PROMOTION_NEGATIVE_CONTROLS,
+  ...STAGED_CARRIED_REKEYS_NEGATIVE_CONTROLS,
   ...SYNC_HTTP_SLOT_NEGATIVE_CONTROLS,
   ...SYNC_LANE_NEGATIVE_CONTROLS,
   ...HISTORY_NEGATIVE_CONTROLS,

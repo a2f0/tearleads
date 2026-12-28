@@ -75,9 +75,11 @@ test.skipIf(!serverUrl)(
         expect(migration.exitCode).toBe(0);
       }
       const tables = await tableNames(databaseUrl.href);
-      expect(tables).toHaveLength(58);
+      expect(tables).toHaveLength(60);
       expect(tables).toEqual(
         expect.arrayContaining([
+          "carried_rekey_stage_entries",
+          "carried_rekey_stages",
           "principal_directory_bindings",
           "principal_policy_commits",
         ]),
