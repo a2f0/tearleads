@@ -1,12 +1,22 @@
-import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
+import type {
+  EngineWasmSyncStatus,
+  EngineWasmWorkerSyncMethods,
+} from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineCommand as EngineClientCommand } from "./coLocatedRustCommandTypes";
-import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "./coLocatedRustEngineProtocol";
-import {
-  dropSignedOutWork,
-  needsActiveSyncSessionUpdate,
-  normalizeActiveSyncConfig,
-} from "./coLocatedRustSyncDispatch";
-import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
+import type {
+  ActiveRustSyncConfigKey,
+  CoLocatedRustSyncEffectRunner,
+} from "./coLocatedRustSyncRunner";
+
+export type SyncOrAsyncMethods<T> = {
+  [K in keyof T]: T[K] extends (...args: infer A) => infer R
+    ? (...args: A) => R | Promise<R>
+    : T[K];
+};
+
+/** Sync control host satisfied by both synchronous and async engine hosts. */
+export type DispatchEngineSyncHost =
+  SyncOrAsyncMethods<EngineWasmWorkerSyncMethods>;
 
 export type SyncRemoteCommand = Extract<
   EngineClientCommand,
@@ -29,11 +39,53 @@ type SyncStartCommand = Extract<
 
 type SetOnline = (online: boolean) => Promise<unknown>;
 
+function normalizeActiveSyncConfig(config: {
+  readonly apiOrigin: string;
+  readonly appKind?: string | undefined;
+  readonly deviceId: string;
+  readonly userId: string;
+}): ActiveRustSyncConfigKey {
+  return {
+    apiOrigin: config.apiOrigin,
+    appKind: config.appKind ?? "documents",
+    deviceId: config.deviceId,
+    userId: config.userId,
+  };
+}
+
+function needsActiveSyncSessionUpdate(
+  existing: EngineWasmSyncStatus,
+  syncRunner: CoLocatedRustSyncEffectRunner,
+  session: {
+    readonly token: string;
+    readonly loginWsTicket?: unknown;
+  },
+): boolean {
+  return (
+    !existing.authenticated ||
+    !syncRunner.matchesActiveSessionToken(session.token) ||
+    session.loginWsTicket !== undefined
+  );
+}
+
+/**
+ * Forgets the session a sign-out ends and aborts every request sent under it,
+ * so that none holds a connection the sign-out's own request needs. Call it
+ * before applying the status that starts that request.
+ */
+export function dropSignedOutWork(
+  syncRunner: CoLocatedRustSyncEffectRunner | undefined,
+): void {
+  syncRunner?.clearActiveSyncConfig();
+  syncRunner?.abortInFlightFetches();
+}
+
 async function tryReuseActiveAsyncSync(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineSyncHost,
   command: SyncStartCommand,
   syncRunner: CoLocatedRustSyncEffectRunner,
   setOnline: SetOnline,
+  isClosed?: () => boolean,
 ): Promise<boolean> {
   try {
     const cur = await engine.syncStatus();
@@ -45,7 +97,9 @@ async function tryReuseActiveAsyncSync(
     if (command.session !== undefined) {
       if (needsActiveSyncSessionUpdate(cur, syncRunner, command.session)) {
         await engine.syncSetSession(command.session);
-        syncRunner.setActiveSessionToken(command.session.token);
+        if (!isClosed?.()) {
+          syncRunner.setActiveSessionToken(command.session.token);
+        }
       }
       if (command.initialCrawl !== false) {
         await engine.syncRequestCrawl();
@@ -59,19 +113,28 @@ async function tryReuseActiveAsyncSync(
 }
 
 async function handleAsyncSyncStart(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineSyncHost,
   command: SyncStartCommand,
   setOnline: SetOnline,
   syncRunner?: CoLocatedRustSyncEffectRunner,
-): Promise<Awaited<ReturnType<AsyncEngineHost["syncStep"]>>> {
+  isClosed?: () => boolean,
+): Promise<EngineWasmSyncStatus> {
   const cfg = normalizeActiveSyncConfig(command.config);
   const reused = syncRunner?.matchesActiveSyncConfig(cfg)
-    ? await tryReuseActiveAsyncSync(engine, command, syncRunner, setOnline)
+    ? await tryReuseActiveAsyncSync(
+        engine,
+        command,
+        syncRunner,
+        setOnline,
+        isClosed,
+      )
     : false;
   if (!reused) {
     syncRunner?.stop();
     await engine.syncInit(command.config);
-    syncRunner?.setActiveSyncConfig(cfg, command.session?.token ?? null);
+    if (!isClosed?.()) {
+      syncRunner?.setActiveSyncConfig(cfg, command.session?.token ?? null);
+    }
     // Before the session is there, so that nothing is sent for it.
     if (command.online === false) await engine.syncSetOnline(false);
     if (command.session !== undefined) {
@@ -85,14 +148,15 @@ async function handleAsyncSyncStart(
 }
 
 export async function dispatchAsyncSyncCommand(
-  engine: AsyncEngineHost,
+  engine: DispatchEngineSyncHost,
   command: SyncRemoteCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
   isClosed?: () => boolean,
-): Promise<EngineClientCommandResult> {
-  const applyIfOpen = (
-    status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
-  ) => {
+): Promise<{
+  readonly kind: "syncStatus";
+  readonly status: EngineWasmSyncStatus;
+}> {
+  const applyIfOpen = (status: EngineWasmSyncStatus) => {
     if (!isClosed?.()) {
       syncRunner?.applyStatus(status);
     }
@@ -112,13 +176,16 @@ export async function dispatchAsyncSyncCommand(
         command,
         setOnline,
         syncRunner,
+        isClosed,
       );
       applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
     case "syncSetSession": {
       await engine.syncSetSession(command.session);
-      syncRunner?.setActiveSessionToken(command.session.token);
+      if (!isClosed?.()) {
+        syncRunner?.setActiveSessionToken(command.session.token);
+      }
       const status = await engine.syncStep();
       applyIfOpen(status);
       return { kind: "syncStatus", status };

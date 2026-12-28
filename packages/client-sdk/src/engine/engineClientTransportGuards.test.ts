@@ -1,21 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import type {
   AsyncEngineHost,
-  EngineWasmSyncMethods,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
+import { EngineWasmTrappedError } from "@tearleads/core/engine-wasm";
 import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
+import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
+import { dispatchAsyncSyncCommand } from "../sqlite/engine-worker/coLocatedRustAsyncSyncDispatch";
 import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
-import { kickActiveSyncAfterWrite } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
 import {
   MAX_SYNC_HTTP_BLOB_BODY_BYTES,
   MAX_SYNC_HTTP_BODY_BYTES,
   maxSyncHttpBodyBytesForRequest,
 } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import type { DirectEngineHost } from "./engineClientTypes";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -77,10 +79,14 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
       syncStep() {
         throw new Error("syncStep transient failure");
       },
-    } as unknown as EngineWasmSyncMethods;
-    expect(() =>
-      kickActiveSyncAfterWrite(failingSyncEngine, runner),
-    ).not.toThrow();
+    } as unknown as DirectEngineHost;
+    await expect(
+      createRunnerDispatchSync(
+        failingSyncEngine,
+        runner,
+        () => false,
+      ).kickAfterWrite(),
+    ).resolves.toBeUndefined();
 
     const failingAsyncEngine = {
       async syncStep() {
@@ -118,11 +124,54 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     };
     const bufferedSyncEngine = {
       syncStep: () => bufferedStatus,
-    } as unknown as EngineWasmSyncMethods;
-    kickActiveSyncAfterWrite(bufferedSyncEngine, statusRunner);
+    } as unknown as DirectEngineHost;
+    await createRunnerDispatchSync(
+      bufferedSyncEngine,
+      statusRunner,
+    ).kickAfterWrite();
     expect(observedStatuses.at(-1)?.pendingDocumentSyncs).toEqual([
       { documentId: "doc-1", localId: "loc-1" },
     ]);
+  });
+
+  test("async dispatch preserves direct-host receiver binding, billing protoTransport errors, and WASM traps", async () => {
+    class ClassDirectHost {
+      readonly #prefix = "bound";
+      version() {
+        return {
+          registeredKinds: [this.#prefix],
+          schemaVersion: 1,
+          tableCount: 1,
+          version: "1",
+        };
+      }
+      syncStatus(): never {
+        throw new EngineWasmTrappedError("wasm trap");
+      }
+    }
+    const instance = new ClassDirectHost() as unknown as DirectEngineHost;
+    expect(
+      await dispatchAsyncRustEngineCommand(instance, { method: "version" }),
+    ).toEqual({
+      kind: "version",
+      version: {
+        registeredKinds: ["bound"],
+        schemaVersion: 1,
+        tableCount: 1,
+        version: "1",
+      },
+    });
+    await expect(
+      dispatchAsyncRustEngineCommand(instance, {
+        input: { action: "getStatus", organizationId: "org-1" },
+        method: "remoteBillingWorkflow",
+      }),
+    ).rejects.toThrow(
+      "DirectEngineHost must provide protoTransport() to execute 'remoteBillingWorkflow'",
+    );
+    await expect(
+      dispatchAsyncSyncCommand(instance, { method: "syncStatus" }),
+    ).rejects.toBeInstanceOf(EngineWasmTrappedError);
   });
 
   test("EngineClient.deleteDatabase coalesces concurrent calls so purge callback runs once", async () => {
@@ -277,6 +326,50 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     await expect(inflight).rejects.toThrow(/closed/);
     await Promise.all([closePromise, deletePromise]);
     expect(order).toEqual(["hostClose", "purge"]);
+  });
+
+  test("directEngineTransport suppresses post-close status, invalidation, and token retention when closed mid-command", async () => {
+    const events: string[] = [];
+    let closePromise: Promise<void> | undefined;
+    const status = activeSyncStatus();
+    const fakeHost = {
+      close: () => events.push("hostClose"),
+      listSliceRevisions: () => {
+        events.push("listSliceRevisions");
+        return [{ revision: 1, slice: "explorer" }];
+      },
+      syncSetSession: () => {
+        events.push("syncSetSession");
+        closePromise = transport.close?.() ?? Promise.resolve();
+        return status;
+      },
+      syncStep: () => {
+        events.push("syncStep");
+        return status;
+      },
+    } as unknown as DirectEngineHost;
+    const transport = createDirectEngineTransport(fakeHost, {
+      closeHostOnClose: true,
+      syncNetwork: { onSyncStatus: () => events.push("onSyncStatus") },
+    });
+    transport.subscribePushEvents?.({
+      onInvalidateSlices: () => events.push("onInvalidateSlices"),
+      onSyncStatus: () => events.push("pushSyncStatus"),
+    });
+
+    const session = { issuedAtMs: 1, token: "tok-mid-close", userId: "u-1" };
+    const result = await transport.execute({
+      method: "syncSetSession",
+      session,
+    });
+    await closePromise;
+    expect(result).toEqual({ kind: "syncStatus", status });
+    expect(events).toEqual([
+      "listSliceRevisions",
+      "syncSetSession",
+      "syncStep",
+      "hostClose",
+    ]);
   });
 
   test("remoteEngineTransport.deleteDatabase aborts purge when drain times out and closes EngineClient", async () => {

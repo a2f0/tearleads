@@ -162,13 +162,6 @@ export type CoLocatedRustEngineExtraRequest =
   | CoLocatedRustEngineQueryRequest
   | CoLocatedRustEngineWorkflowRequest;
 
-type OmitRequestId<T> = T extends { readonly id: number }
-  ? Omit<T, "id">
-  : never;
-
-export type CoLocatedRustEngineExtraCommand =
-  OmitRequestId<CoLocatedRustEngineExtraRequest>;
-
 export type CoLocatedRustEngineExtraResultPayload =
   | {
       readonly kind: "container";

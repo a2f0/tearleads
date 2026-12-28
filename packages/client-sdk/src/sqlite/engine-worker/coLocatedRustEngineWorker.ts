@@ -2,6 +2,7 @@ import {
   EngineWasmTrappedError,
   type EngineWasmWorkerHost,
 } from "@tearleads/core/engine-wasm";
+import { dispatchAsyncSyncCommand } from "./coLocatedRustAsyncSyncDispatch";
 import { answerWithoutDatabase } from "./coLocatedRustDatabaseFreeCalls";
 import {
   buildDeletedTransition,
@@ -22,7 +23,6 @@ import {
   INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
   transitionCoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineWorkerMachine";
-import { dispatchRustSyncCommand } from "./coLocatedRustSyncDispatch";
 import { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 import {
   admitRawProtoFrame,
@@ -239,15 +239,9 @@ class CoLocatedRustEngineWorkerHostImpl
         this.resolveWasmModule(),
         this.options.backend.open(openOptions),
       ]);
-      if (dbResult.status === "fulfilled") {
-        db = dbResult.value;
-      }
-      if (wasmResult.status === "rejected") {
-        throw wasmResult.reason;
-      }
-      if (dbResult.status === "rejected") {
-        throw dbResult.reason;
-      }
+      if (dbResult.status === "fulfilled") db = dbResult.value;
+      if (wasmResult.status === "rejected") throw wasmResult.reason;
+      if (dbResult.status === "rejected") throw dbResult.reason;
       const wasmModule = wasmResult.value;
       const openedDb = dbResult.value;
       this.assertNotStale(generation);
@@ -384,32 +378,33 @@ class CoLocatedRustEngineWorkerHostImpl
       case "rawProto":
         return this.runRawProto(request);
       case "syncKick":
-        return this.withTrapHandling(this.requireOpen(), (openState) => {
+        return this.withOpenTrapHandling((openState) => {
           kickWorkerSync(openState.engine, this.syncRunner);
           return { kind: "syncKicked" };
         });
       default:
-        return this.withTrapHandling(this.requireOpen(), (openState) =>
-          dispatchRustSyncCommand(openState.engine, request, this.syncRunner),
+        return this.withOpenTrapHandling((openState) =>
+          dispatchAsyncSyncCommand(
+            openState.engine,
+            request,
+            this.syncRunner,
+            () => this.workerState.status !== "open",
+          ),
         );
     }
   }
 
-  private requireOpen(): OpenWorkerState {
+  private async withOpenTrapHandling<T>(
+    run: (openState: OpenWorkerState) => Promise<T> | T,
+  ): Promise<T> {
     if (this.workerState.status !== "open") {
       throw new Error(
         `Co-located Rust engine worker is not open (status: ${this.workerState.status}).`,
       );
     }
-    return this.workerState;
-  }
-
-  private async withTrapHandling<T>(
-    openState: OpenWorkerState,
-    run: (openState: OpenWorkerState) => T,
-  ): Promise<T> {
+    const openState = this.workerState;
     try {
-      return run(openState);
+      return await run(openState);
     } catch (error: unknown) {
       if (error instanceof EngineWasmTrappedError) {
         await this.handleEngineTrap(error, openState);
@@ -420,7 +415,7 @@ class CoLocatedRustEngineWorkerHostImpl
 
   private async handleEngineTrap(
     error: unknown,
-    openState: Extract<CoLocatedRustEngineWorkerState, { status: "open" }>,
+    openState: OpenWorkerState,
   ): Promise<void> {
     this.openGeneration += 1;
     this.syncRunner.stop();
@@ -452,7 +447,7 @@ class CoLocatedRustEngineWorkerHostImpl
       this.assertNotStale(generation);
       return answerWithoutDatabase(wasm, this.options, request.bytes);
     }
-    const bytes = await this.withTrapHandling(this.requireOpen(), (state) =>
+    const bytes = await this.withOpenTrapHandling((state) =>
       state.engine.callRawProto(request.bytes),
     );
     applyRawProtoAnswer(rule, request, bytes, this.syncRunner);

@@ -95,9 +95,11 @@ its device.
 supports pairing in both directions without moving the recovery phrase:
 
 - **Pair another device:** available whenever an unlocked, authenticated
-  identity is active (including seedless paired installs). Scans or pastes a
-  new device's pairing code, displays the 8-character SAS and device descriptor
-  for confirmation, and calls `inspectPairing` + `approvePairing`.
+  identity is active (including seedless paired installs). Opens with the QR
+  camera scanner active by default (requesting camera permission and falling
+  back to the manual scan trigger if the camera is unavailable or denied), or
+  accepts a pasted pairing code, displays the 8-character SAS and device
+  descriptor for confirmation, and calls `inspectPairing` + `approvePairing`.
 - **Pair this device:** shows a QR code and pairing code so another signed-in
   device can approve and sign this install in — whether the install is keyless,
   signed out, marked `removed`, or switching from another local identity (with

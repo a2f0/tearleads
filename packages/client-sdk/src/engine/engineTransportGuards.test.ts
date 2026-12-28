@@ -5,10 +5,10 @@ import type {
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
 import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
+import { dispatchAsyncSyncCommand } from "../sqlite/engine-worker/coLocatedRustAsyncSyncDispatch";
 import { dispatchEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngine.testUtils";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
-import { dispatchRustSyncCommand } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
 import { registerCoLocatedRustEngineWorker } from "../sqlite/engine-worker/engineWorkerEntrypoint";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import type { DirectEngineHost } from "./engineClientTypes";
@@ -345,65 +345,42 @@ describe("non-native transport seeding gate, sync-status extraction, and restore
   });
 
   test("syncStart without session initializes sync without installing a session or crawling", async () => {
-    const syncCalls: string[] = [];
-    const syncEngine = {
-      syncInit: () => {
-        syncCalls.push("syncInit");
-        return SAMPLE_SYNC_STATUS;
-      },
-      syncRequestCrawl: () => {
-        syncCalls.push("syncRequestCrawl");
-        return SAMPLE_SYNC_STATUS;
-      },
-      syncSetSession: () => {
-        syncCalls.push("syncSetSession");
-        return SAMPLE_SYNC_STATUS;
-      },
-      syncStep: () => {
-        syncCalls.push("syncStep");
-        return SAMPLE_SYNC_STATUS;
-      },
-    } as unknown as EngineWasmSyncMethods;
-
-    const syncRes = dispatchRustSyncCommand(syncEngine, {
+    const startCommand = {
       config: {
         apiOrigin: "https://api.example.test",
         deviceId: "dev-1",
         userId: "seed-1",
       },
       method: "syncStart",
-    });
+    } as const;
+    const makeRecorder = (calls: string[], asyncMode: boolean) => {
+      const step = (name: string) => () => {
+        calls.push(name);
+        return asyncMode
+          ? Promise.resolve(SAMPLE_SYNC_STATUS)
+          : SAMPLE_SYNC_STATUS;
+      };
+      return {
+        syncInit: step("syncInit"),
+        syncRequestCrawl: step("syncRequestCrawl"),
+        syncSetSession: step("syncSetSession"),
+        syncStep: step("syncStep"),
+      };
+    };
+
+    const syncCalls: string[] = [];
+    const syncRes = await dispatchAsyncSyncCommand(
+      makeRecorder(syncCalls, false) as unknown as EngineWasmSyncMethods,
+      startCommand,
+    );
     expect(syncRes.kind).toBe("syncStatus");
     expect(syncCalls).toEqual(["syncInit", "syncStep"]);
 
     const remoteCalls: string[] = [];
-    const asyncEngine = {
-      syncInit: async () => {
-        remoteCalls.push("syncInit");
-        return SAMPLE_SYNC_STATUS;
-      },
-      syncRequestCrawl: async () => {
-        remoteCalls.push("syncRequestCrawl");
-        return SAMPLE_SYNC_STATUS;
-      },
-      syncSetSession: async () => {
-        remoteCalls.push("syncSetSession");
-        return SAMPLE_SYNC_STATUS;
-      },
-      syncStep: async () => {
-        remoteCalls.push("syncStep");
-        return SAMPLE_SYNC_STATUS;
-      },
-    } as unknown as AsyncEngineHost;
-
-    const remoteRes = await dispatchAsyncRustEngineCommand(asyncEngine, {
-      config: {
-        apiOrigin: "https://api.example.test",
-        deviceId: "dev-1",
-        userId: "seed-1",
-      },
-      method: "syncStart",
-    });
+    const remoteRes = await dispatchAsyncRustEngineCommand(
+      makeRecorder(remoteCalls, true) as unknown as AsyncEngineHost,
+      startCommand,
+    );
     expect(remoteRes.kind).toBe("syncStatus");
     expect(remoteCalls).toEqual(["syncInit", "syncStep"]);
   });

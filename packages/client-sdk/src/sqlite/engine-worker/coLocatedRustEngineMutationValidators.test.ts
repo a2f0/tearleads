@@ -1,15 +1,11 @@
 import { expect, test } from "bun:test";
 import type {
   AsyncEngineHost,
-  EngineDomainMethods,
   EnginePurgeDocumentOptions,
   EnginePurgeDocumentResult,
-  EngineWasmSyncMethods,
 } from "@tearleads/core/engine-wasm";
-import {
-  dispatchAsyncMutationEngineShared,
-  dispatchMutationEngineCommand,
-} from "./coLocatedRustEngineMutationDispatch";
+import type { DirectEngineHost } from "../../engine/engineClientTypes";
+import { dispatchAsyncMutationEngineShared } from "./coLocatedRustEngineMutationDispatch";
 import { hasValidMutationMethodPayload } from "./coLocatedRustEngineMutationValidators";
 
 test("the next run of a deletion carries its continuation as text", () => {
@@ -49,7 +45,7 @@ test("purgeDocument validates optional expectedContainerId and expectedTrashId",
   }
 });
 
-test("purgeDocument dispatch forwards expectedContainerId and expectedTrashId to sync and async engines", async () => {
+test("purgeDocument dispatch forwards expectedContainerId and expectedTrashId to direct and async engines", async () => {
   const localResult: EnginePurgeDocumentResult = {
     deleted: true,
     documentId: "doc-1",
@@ -63,7 +59,7 @@ test("purgeDocument dispatch forwards expectedContainerId and expectedTrashId to
   const asyncCalls: Array<
     [string, string | undefined, EnginePurgeDocumentOptions | undefined]
   > = [];
-  const syncEngine = {
+  const directEngine = {
     purgeDocument(
       localId: string,
       documentId?: string,
@@ -72,7 +68,7 @@ test("purgeDocument dispatch forwards expectedContainerId and expectedTrashId to
       syncCalls.push([localId, documentId, options]);
       return localResult;
     },
-  } as unknown as EngineDomainMethods & EngineWasmSyncMethods;
+  } as unknown as DirectEngineHost;
   const asyncEngine = {
     async purgeDocument(
       localId: string,
@@ -93,8 +89,18 @@ test("purgeDocument dispatch forwards expectedContainerId and expectedTrashId to
     method: "purgeDocument",
   } as const;
 
-  dispatchMutationEngineCommand(syncEngine, unbound);
-  dispatchMutationEngineCommand(syncEngine, bound);
+  await dispatchAsyncMutationEngineShared(
+    directEngine,
+    unbound,
+    async () => undefined,
+    () => undefined,
+  );
+  await dispatchAsyncMutationEngineShared(
+    directEngine,
+    bound,
+    async () => undefined,
+    () => undefined,
+  );
   await dispatchAsyncMutationEngineShared(
     asyncEngine,
     unbound,
