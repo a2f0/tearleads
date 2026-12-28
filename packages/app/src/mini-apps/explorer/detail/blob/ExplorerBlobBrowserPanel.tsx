@@ -100,6 +100,7 @@ function BlobBrowserBrowseScreen(params: {
             blobStore={params.blobStore}
             containerNamesById={containerNamesById}
             downloadMessage={downloadMessage}
+            key={openBlob.storageKey}
             onDownload={downloadBlob}
             openDocumentInfoRoute={params.openDocumentInfoRoute}
             previewRefreshTrigger={params.loadBlobInfo}

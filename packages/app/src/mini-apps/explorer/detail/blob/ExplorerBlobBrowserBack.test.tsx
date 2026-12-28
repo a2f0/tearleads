@@ -14,9 +14,11 @@ import {
 } from "@testing-library/react";
 import { EMPTY_BLOB_STORE } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
 import {
+  createTestBlobReference,
   createTestBlobRow,
   RoutedBlobBrowser,
 } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
+import type { ExplorerBlobInfoLoader } from "../../../../stores/explorer/blobInfo";
 import { BLOB_LIST_LABELS } from "../../../shared/blob-pick/blob-list/blobListLabels";
 import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
 import type { BlobBrowserRoute } from "./useBlobBrowserData";
@@ -53,22 +55,26 @@ function renderBlobBrowser(initial: {
 }) {
   const moves: Array<BlobBrowserRoute & { replace: boolean }> = [];
   const searches: string[] = [];
-  let { route, rows } = initial;
+  // As in the app, the loader changes only when there is something new to read.
+  const createLoader =
+    (rows: ReadonlyArray<BlobInfo>): ExplorerBlobInfoLoader =>
+    async ({ query = "" } = {}) => {
+      searches.push(query);
+      const found = rows.filter((blob) =>
+        [blob.name, blob.blobId, blob.storageKey].some((text) =>
+          text?.includes(query),
+        ),
+      );
+      return { rows: found, totalCount: found.length };
+    };
+  let { route } = initial;
+  let loadBlobInfo = createLoader(initial.rows);
   const createElement = () => {
-    const loaded = rows;
     return (
       <WindowMenuProvider>
         <ExplorerBlobBrowserPanel
           blobStore={EMPTY_BLOB_STORE}
-          loadBlobInfo={async ({ query = "" } = {}) => {
-            searches.push(query);
-            const found = loaded.filter((blob) =>
-              [blob.name, blob.blobId, blob.storageKey].some((text) =>
-                text?.includes(query),
-              ),
-            );
-            return { rows: found, totalCount: found.length };
-          }}
+          loadBlobInfo={loadBlobInfo}
           nodes={[]}
           onCancelBlobPick={() => undefined}
           online
@@ -101,7 +107,7 @@ function renderBlobBrowser(initial: {
       await update();
     },
     setRows: (nextRows: ReadonlyArray<BlobInfo>) => {
-      rows = nextRows;
+      loadBlobInfo = createLoader(nextRows);
       return update();
     },
     update,
@@ -220,5 +226,26 @@ test("a row's menu closes when Back or Forward opens a blob", async () => {
   expect(view.getByText("Download")).toBeTruthy();
   await follow({ blobId: "blob-1", storageKey: null });
   expect(view.getByText("Blob Metadata")).toBeTruthy();
+  expect(document.querySelector(".menu")).toBeNull();
+});
+
+test("a document's menu closes when Back leads to another blob", async () => {
+  const references = [createTestBlobReference()];
+  const { follow, open, view } = renderBlobBrowser({
+    rows: [
+      { ...FRONT, references },
+      { ...BACK, references },
+    ],
+    route: LIST,
+  });
+  await open("blob-1");
+  await follow({ blobId: "blob-2", storageKey: null });
+  fireEvent.contextMenu(
+    await view.findByRole("button", { name: "Linked Note" }),
+  );
+  await waitFor(() => expect(document.querySelector(".menu")).toBeTruthy());
+  // The blob opened from the list is at hand, so it shows without a new read.
+  await follow({ blobId: "blob-1", storageKey: null });
+  expect(view.getByRole("button", { name: "Linked Note" })).toBeTruthy();
   expect(document.querySelector(".menu")).toBeNull();
 });
