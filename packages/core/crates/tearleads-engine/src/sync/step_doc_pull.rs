@@ -158,6 +158,13 @@ impl DrainPullPagesStep {
         step
     }
 
+    #[must_use]
+    pub(super) fn with_verify_scratch(mut self, mut verify: Box<VerifyScratchState>) -> Self {
+        verify.is_incomplete = false;
+        self.verify = Some(verify);
+        self
+    }
+
     pub(super) fn take_verify_scratch(&mut self) -> Option<Box<VerifyScratchState>> {
         self.verify.take()
     }
@@ -353,11 +360,12 @@ impl DrainPullPagesStep {
             &self.doc_projection,
         )?;
         let (mut frontier, mut sent_cursor) = if let Some(verify) = self.verify.as_mut() {
-            verify.restart();
-            (
-                build_raw_pull_frontier(&self.document_id, &self.doc_projection)?,
-                None,
-            )
+            if stale_attempt > 0 {
+                verify.restart();
+            }
+            let mut raw = build_raw_pull_frontier(&self.document_id, &self.doc_projection)?;
+            raw.pull_cursor.clone_from(&verify.page_cursor);
+            (raw, None)
         } else {
             let _ = claim_foreign_loro_windows_for_exec(
                 deps.exec,

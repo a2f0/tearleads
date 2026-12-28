@@ -4,7 +4,7 @@
 //! while faithfully carrying forward any local `seed-add:` additions or offline
 //! user edits made after seeding.
 
-use loro::LoroDoc;
+use loro::{LoroDoc, VersionVector};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::documents::{DocumentRecord, get_document, get_document_projection};
 use tearleads_client::repos::history::{
@@ -16,18 +16,15 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use crate::crdt::document_shape::{
-    DocumentRowAttribution, RawFieldValue, add_document_attachments, delete_document_row,
-    list_document_attachments, list_document_rows, read_document_text, read_raw_structured_fields,
-    read_seed_tag, remove_document_attachments, set_document_text, upsert_document_row,
+    DocumentRowAttribution, RawFieldValue, list_document_rows, read_document_text,
+    read_raw_structured_fields, read_seed_tag, set_document_text, upsert_document_row,
     write_structured_fields,
 };
 use crate::crdt::{
-    EngineCrdtError, carry_edits, create_document_with_peer_id, decode_base64,
-    decode_version_vector, encode_encoded_version_vector, encode_version_vector,
-    export_full_history_snapshot, export_updates_since, import_snapshot, import_updates,
-    satisfies_version_vector,
+    decode_base64, decode_version_vector, encode_encoded_version_vector, encode_version_vector,
+    export_full_history_snapshot, export_updates_since, import_updates, satisfies_version_vector,
 };
-use crate::editing::{DOCUMENTS_APP_KIND, read_stored_document_icon, write_stored_document_icon};
+use crate::editing::{DOCUMENTS_APP_KIND, read_stored_document_icon};
 use crate::materializer::{DocumentMaterializationInput, materialize_pulled_document_projections};
 use crate::seed::documents::append_note_addition;
 
@@ -41,6 +38,11 @@ use super::super::step_doc_pull::DrainPullPagesStep;
 use super::super::step_doc_push::AdoptedSeedCheckState;
 use super::super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::super::tail_settlement::reconstruct_document_from_storage;
+
+#[path = "step_doc_seed_merge.rs"]
+mod seed_merge;
+
+const MAX_SEED_VERIFY_CONTINUATIONS: u32 = 4;
 
 struct AdoptedSeedState {
     row: DocumentRecord,
@@ -82,11 +84,22 @@ fn load_adopted_seed_state<S: StoragePort + ?Sized>(
     Ok(Some(AdoptedSeedState { row, cp, tail }))
 }
 
-fn clone_doc_with_peer(src: &LoroDoc, peer_id: u64) -> Result<LoroDoc, SyncError> {
-    let snap = Zeroizing::new(export_full_history_snapshot(src)?);
-    let cloned = create_document_with_peer_id(peer_id)?;
-    import_snapshot(&cloned, &snap)?;
-    Ok(cloned)
+/// Returns `true` when `signed_ops` already contains this device's own local
+/// seed lineage (e.g., an earlier `/sync` push committed on the server before
+/// its HTTP response was lost). In that case normal idempotent Loro sync
+/// converges with zero duplication, and replaying local edits would duplicate.
+fn server_holds_own_seed_lineage(
+    signed_ops: &VersionVector,
+    signed_vv: &str,
+    cp_end_vv: &str,
+) -> Result<bool, SyncError> {
+    if satisfies_version_vector(Some(signed_vv), cp_end_vv)? {
+        return Ok(true);
+    }
+    let seed_vv = decode_version_vector(Some(cp_end_vv))?;
+    Ok(seed_vv
+        .iter()
+        .any(|(peer, ctr)| *ctr > 0 && signed_ops.get(peer).copied().unwrap_or(0) > 0))
 }
 
 /// Re-applies any `seed-add:` additions (note text suffix, structured field
@@ -157,127 +170,6 @@ fn reapply_missing_seed_additions(
             };
             upsert_document_row(target, &row.id, &row.fields, &attr)?;
         }
-    }
-    Ok(())
-}
-
-/// Semantic fallback when an offline post-seed edit mutated a nested container
-/// created by the discarded local seed peer (e.g., editing an existing seeded
-/// row or attachment map whose Loro `ContainerID` differs from `signed`).
-fn replay_post_seed_semantic(
-    target: &LoroDoc,
-    cp: &DocumentHistoryCheckpoint,
-    local_doc: &LoroDoc,
-) -> Result<(), SyncError> {
-    let seed_doc = LoroDoc::new();
-    if !cp.snapshot.is_empty() {
-        import_snapshot(&seed_doc, &Zeroizing::new(decode_base64(&cp.snapshot)?))?;
-    }
-    let (seed_text, local_text) = (read_document_text(&seed_doc), read_document_text(local_doc));
-    if local_text != seed_text {
-        set_document_text(target, &local_text)?;
-    }
-    let (seed_icon, local_icon) = (
-        read_stored_document_icon(&seed_doc),
-        read_stored_document_icon(local_doc),
-    );
-    if local_icon != seed_icon {
-        let _ = write_stored_document_icon(target, local_icon.as_deref())?;
-    }
-    let seed_fields = read_raw_structured_fields(&seed_doc);
-    let local_fields = read_raw_structured_fields(local_doc);
-    let mut patch = StringMap::new();
-    for (k, v) in &local_fields {
-        if seed_fields.get(k.as_str()) != Some(v)
-            && let RawFieldValue::String(s) = v
-        {
-            let _ = patch.insert(k.clone(), Some(s.clone()));
-        }
-    }
-    for (k, _) in &seed_fields {
-        if !local_fields.contains_key(k.as_str()) {
-            let _ = patch.insert(k.clone(), None);
-        }
-    }
-    if !patch.is_empty() {
-        write_structured_fields(target, &patch)?;
-    }
-    let seed_rows: StringMap<_> = StringMap::from_pairs(
-        list_document_rows(&seed_doc)
-            .into_iter()
-            .map(|r| (r.id.clone(), r)),
-    );
-    let local_rows = list_document_rows(local_doc);
-    let local_row_ids: StringSet = local_rows.iter().map(|r| r.id.clone()).collect();
-    for (id, _) in &seed_rows {
-        if !local_row_ids.contains(id.as_str()) {
-            let _ = delete_document_row(target, id)?;
-        }
-    }
-    for row in local_rows {
-        let changed = seed_rows
-            .get(row.id.as_str())
-            .is_none_or(|prev| prev.fields != row.fields);
-        if changed {
-            let attr = DocumentRowAttribution {
-                user_id: row.updated_by,
-                at: row.updated_at,
-            };
-            upsert_document_row(target, &row.id, &row.fields, &attr)?;
-        }
-    }
-    let seed_atts: StringMap<_> = StringMap::from_pairs(
-        list_document_attachments(&seed_doc)
-            .into_iter()
-            .map(|a| (a.slot_id.clone(), a)),
-    );
-    let local_atts = list_document_attachments(local_doc);
-    let local_slots: StringSet = local_atts.iter().map(|a| a.slot_id.clone()).collect();
-    let removed_slots: Vec<&str> = seed_atts
-        .iter()
-        .filter(|(slot, _)| !local_slots.contains(slot.as_str()))
-        .map(|(slot, _)| slot.as_str())
-        .collect();
-    if !removed_slots.is_empty() {
-        remove_document_attachments(target, &removed_slots)?;
-    }
-    let changed_atts: Vec<_> = local_atts
-        .into_iter()
-        .filter(|a| seed_atts.get(a.slot_id.as_str()) != Some(a))
-        .collect();
-    if !changed_atts.is_empty() {
-        add_document_attachments(target, &changed_atts)?;
-    }
-    target.commit();
-    Ok(())
-}
-
-/// Replays ONLY the edits made after `cp.end_version_vector` onto `working`,
-/// leaving out all discarded local `seed-init:` operations. Tries exact CRDT
-/// `carry_edits` on a scratch copy first and falls back to semantic diffing if
-/// an edit mutated a nested container born under the discarded local seed peer.
-fn replay_post_seed_edits(
-    working: &mut LoroDoc,
-    cp: &DocumentHistoryCheckpoint,
-    local_doc: &LoroDoc,
-    write_peer: u64,
-) -> Result<(), SyncError> {
-    local_doc.commit();
-    let local_end_vv = encode_version_vector(local_doc);
-    if satisfies_version_vector(Some(&cp.end_version_vector), &local_end_vv)? {
-        return Ok(());
-    }
-    let seed_vv = decode_version_vector(Some(&cp.end_version_vector))?;
-    let from = local_doc.vv_to_frontiers(&seed_vv);
-    let diff = local_doc
-        .diff(&from, &local_doc.oplog_frontiers())
-        .map_err(EngineCrdtError::from)?;
-    let candidate = clone_doc_with_peer(working, write_peer)?;
-    if carry_edits(&candidate, &diff).is_ok() {
-        candidate.commit();
-        *working = candidate;
-    } else {
-        replay_post_seed_semantic(working, cp, local_doc)?;
     }
     Ok(())
 }
@@ -376,11 +268,12 @@ impl DocumentSyncStepMachine {
         Ok(true)
     }
 
-    /// Completes the read-only remote `seedTag` check. Refuses to push duplicate
-    /// local seed ops if verification was incomplete. When the server already
-    /// holds the matching Continuity `seedTag`, atomically CAS-installs the
-    /// verified signed history while carrying forward ONLY missing `seed-add:`
-    /// additions and post-seed local user edits onto it.
+    /// Completes the read-only remote `seedTag` check. Continues reading across
+    /// pages if the 64-page cap was hit with a forward cursor, refuses to push
+    /// duplicate local seed ops if verification remains incomplete, skips
+    /// rewriting if the server already holds this device's own seed lineage,
+    /// and otherwise atomically CAS-installs the verified signed history while
+    /// merging ONLY missing `seed-add:` additions and post-seed local edits.
     pub(in crate::sync) fn finish_adopted_seed_reconcile<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -392,6 +285,27 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         };
         if verify.is_incomplete {
+            if verify.page_cursor.is_some()
+                && self.budget.seed_verify_continuations < MAX_SEED_VERIFY_CONTINUATIONS
+            {
+                self.budget.seed_verify_continuations =
+                    self.budget.seed_verify_continuations.saturating_add(1);
+                let proj = self.current_projection()?.clone();
+                let next_sub = DrainPullPagesStep::pull_all(
+                    self.app_kind.clone(),
+                    self.local_id.clone(),
+                    self.document_id.clone(),
+                    proj,
+                )
+                .with_verify_scratch(verify);
+                self.phase = DocSyncPhase::DrainPull {
+                    sub: Box::new(next_sub),
+                    after: PullFinishAction::ReconcileAdoptedSeed {
+                        expected_seed_tag: expected_seed_tag.to_owned(),
+                    },
+                };
+                return Ok(None);
+            }
             return Err(SyncError::Protocol(format!(
                 "adopted seed verification for {} hit page limit before confirming remote seedTag",
                 self.document_id
@@ -414,6 +328,22 @@ impl DocumentSyncStepMachine {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         };
+        let signed_vv = encode_encoded_version_vector(&signed_ops);
+        if server_holds_own_seed_lineage(&signed_ops, &signed_vv, &state.cp.end_version_vector)? {
+            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
+            return Ok(None);
+        }
+        self.apply_adopted_seed_reconcile(deps, &verify.signed, &signed_ops, &signed_vv, state)
+    }
+
+    fn apply_adopted_seed_reconcile<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        signed: &LoroDoc,
+        signed_ops: &VersionVector,
+        signed_vv: &str,
+        state: AdoptedSeedState,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let local_recon =
             reconstruct_document_from_storage(deps.storage, &self.app_kind, &self.local_id, 1)?;
         let old_peer =
@@ -425,20 +355,19 @@ impl DocumentSyncStepMachine {
             (None, old_peer)
         } else {
             let (salt, peer) =
-                sample_fresh_peer_salt_for_step(deps, &verify.signed, old_peer, &self.local_id)?;
+                sample_fresh_peer_salt_for_step(deps, signed, old_peer, &self.local_id)?;
             (Some(salt), peer)
         };
-        let mut working = clone_doc_with_peer(&verify.signed, write_peer)?;
+        let mut working = seed_merge::clone_doc_with_peer(signed, write_peer)?;
         if state.cp.revision.ends_with("+add") {
             reapply_missing_seed_additions(&working, &state.tail)?;
         }
-        replay_post_seed_edits(&mut working, &state.cp, &local_recon.doc, write_peer)?;
+        seed_merge::replay_post_seed_edits(&mut working, &state.cp, &local_recon.doc, write_peer)?;
 
-        let signed_vv = encode_encoded_version_vector(&signed_ops);
-        let unsent = if working.oplog_vv() == signed_ops {
+        let unsent = if working.oplog_vv() == *signed_ops {
             Zeroizing::new(Vec::new())
         } else {
-            Zeroizing::new(export_updates_since(&working, Some(&signed_vv))?)
+            Zeroizing::new(export_updates_since(&working, Some(signed_vv))?)
         };
         let snapshot = Zeroizing::new(export_full_history_snapshot(&working)?);
         let end_vv = encode_version_vector(&working);
@@ -458,7 +387,7 @@ impl DocumentSyncStepMachine {
                 end_vv: &end_vv,
                 outbox_uid: &outbox_uid,
                 update_bytes: &unsent,
-                committed_version: &signed_vv,
+                committed_version: signed_vv,
                 new_salt: new_salt.as_deref(),
                 consumed_row_ids: &consumed_row_ids,
                 now_iso: deps.env.now_iso,

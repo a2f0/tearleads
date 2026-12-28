@@ -399,3 +399,50 @@ fn member_additions_preserve_prior_uncompacted_local_edits() {
         expected
     );
 }
+
+#[test]
+fn moving_unsynced_two_link_seeded_doc_between_folders_updates_placement_without_refusal() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    install_blob_key(&host, &mut state, true);
+    upsert_root(&host, &mut state);
+
+    let signing_sk = &actor.author.signer_secret_key;
+    let target_id = seed_folder_id(signing_sk, ROOT_ID, "Target").unwrap();
+    let other_id = seed_folder_id(signing_sk, ROOT_ID, "Other").unwrap();
+    let mut server = setup_seed_server_with_children(
+        &host,
+        &mut state,
+        &actor,
+        &[(&target_id, "Target", None), (&other_id, "Other", None)],
+    );
+
+    let (note_local, note_doc_id) = seed_linked_note(&host, &mut state, signing_sk);
+    let moved = call_ok(
+        &host,
+        &mut state,
+        "relinkDocument",
+        &json!({
+            "localId": note_local,
+            "sourceContainerId": target_id,
+            "targetContainerId": other_id,
+        }),
+    );
+    assert_eq!(moved["changed"], true);
+
+    pump_until_idle(&host, &mut state, &mut server);
+    assert!(server.created_docs.contains(&note_doc_id));
+    assert!(
+        server.docs[&note_doc_id]
+            .linked_containers
+            .contains(&other_id),
+        "moved link must target Other: {:?}",
+        server.docs[&note_doc_id].linked_containers
+    );
+    assert!(
+        !server.docs[&note_doc_id]
+            .linked_containers
+            .contains(&target_id),
+        "old Target link must not replay: {:?}",
+        server.docs[&note_doc_id].linked_containers
+    );
+}

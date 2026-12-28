@@ -96,6 +96,12 @@ fn collect_merge_groups(queued: &[DocumentHistoryUpdate]) -> Vec<MergeGroup<'_>>
     let mut run: Option<MergeRun<'_>> = None;
 
     for row in queued.iter().take(MAX_ROWS_PER_PASS) {
+        // Keep seeded initial/addition rows distinct from each other and from
+        // user edits until adopted-seed reconciliation finishes or pushes.
+        if row.id.starts_with("seed-init:") || row.id.starts_with("seed-add:") {
+            close_run(&mut run, &mut groups);
+            continue;
+        }
         let HistoryUpdateState::QueuedLocal {
             partial: Some(partial),
             ..

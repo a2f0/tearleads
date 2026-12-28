@@ -45,7 +45,7 @@ pub(super) struct VerifyScratchState {
     /// How many bytes the rebuilds of one page may take. `None` is the usual limit.
     pub(super) rebuild_budget_bytes: Option<usize>,
     /// The cursor that the page was asked for with.
-    page_cursor: Option<String>,
+    pub(super) page_cursor: Option<String>,
     /// The updates that are judged, of pages of which others were put off.
     judged_ids: StringSet,
     /// Vouched newcomers carried across pages of this read-only verification pass.
@@ -210,8 +210,14 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
 
     if judged.deferred_ids.is_empty() {
         let Some(next_cursor) = page.response.pull_page.next_cursor else {
+            state.page_cursor = None;
             return Ok(None);
         };
+        if state.page_cursor.as_deref() == Some(next_cursor.as_str()) {
+            state.is_incomplete = true;
+            state.page_cursor = None;
+            return Ok(None);
+        }
         state.page_cursor = Some(next_cursor);
     } else {
         // Known final voids can be recorded after a deferred update, so exclude

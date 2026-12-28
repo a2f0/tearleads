@@ -54,7 +54,9 @@ pub(crate) struct SeedSyncServer {
     pub(crate) events_order: Vec<String>,
     pub(crate) purge_probes: Vec<String>,
     pub(crate) fail_next_doc_sync_push: BTreeMap<String, u16>,
+    pub(crate) commit_then_fail_next_doc_sync_push: BTreeMap<String, u16>,
     pub(crate) force_incomplete_pull_doc: Option<String>,
+    pub(crate) extra_empty_pull_pages: BTreeMap<String, usize>,
     pub(crate) next_stage_id: u64,
 }
 
@@ -164,17 +166,7 @@ impl SeedSyncServer {
                 .unwrap()
                 .strip_suffix("/sync")
                 .unwrap();
-            let has_outgoing = body["outgoingUpdates"]
-                .as_array()
-                .is_some_and(|a| !a.is_empty());
-            if has_outgoing && let Some(status) = self.fail_next_doc_sync_push.remove(doc_id) {
-                return (
-                    status,
-                    vec![],
-                    json!({ "error": "injected_transient_push_failure" }),
-                );
-            }
-            return (200, vec![], self.handle_doc_sync(doc_id, body));
+            return self.dispatch_doc_sync(doc_id, body);
         }
         if method == "POST" && path.starts_with("/documents/") && path.ends_with("/link") {
             let doc_id = path

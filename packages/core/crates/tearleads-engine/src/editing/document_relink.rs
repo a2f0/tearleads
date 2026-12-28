@@ -342,6 +342,7 @@ fn is_pure_cancel_relink(input: &RelinkDocumentInput<'_>) -> bool {
 
 fn validate_next_links(
     is_synced: bool,
+    current_link_count: usize,
     next_links: &StringSet,
     to_link: &StringSet,
 ) -> Result<(), EditingError> {
@@ -350,7 +351,7 @@ fn validate_next_links(
             "document must remain linked to at least one container".to_owned(),
         ));
     }
-    if !is_synced && next_links.len() > 1 && !to_link.is_empty() {
+    if !is_synced && next_links.len() > current_link_count.max(1) && !to_link.is_empty() {
         return Err(EditingError::InvalidInput(
             "cannot link an unsynced local-only document to multiple containers; sync the document first"
                 .to_owned(),
@@ -389,9 +390,10 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     ensure_writable_relink_doc(storage, doc_row)?;
     let existing_primary = placed.primary();
 
+    let is_synced = doc_row.document_id.is_some();
     let (next_links, to_link, to_unlink) =
         resolve_target_sets(&placed.shown, &placed.hidden, input);
-    validate_next_links(doc_row.document_id.is_some(), &next_links, &to_link)?;
+    validate_next_links(is_synced, placed.shown.len(), &next_links, &to_link)?;
 
     let (expected_org, target_records) = validate_relink_targets(
         storage,
@@ -399,7 +401,7 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         &next_links,
         &to_link,
         placed.organization_id().map(str::to_owned),
-        doc_row.document_id.is_some(),
+        is_synced,
     )?;
     let primary_container_id =
         resolve_relink_primary(input.target_container_id, existing_primary, &next_links)?;
@@ -407,12 +409,9 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     let links_changed = !to_link.is_empty() || !to_unlink.is_empty();
     let primary_changed = existing_primary != Some(primary_container_id.as_str());
     if !links_changed && !primary_changed && !input.replace_linked_containers {
-        let cleared_parked = match doc_row.document_id.as_deref() {
-            Some(server_doc_id) => {
-                clear_parked_document_placement_intent(storage, &doc_row.local_id, server_doc_id)?
-            }
-            None => false,
-        };
+        let cleared_parked = doc_row.document_id.as_deref().map_or(Ok(false), |sid| {
+            clear_parked_document_placement_intent(storage, &doc_row.local_id, sid)
+        })?;
         return Ok(RelinkDocumentResult {
             local_id: placed.row.local_id,
             document_id: placed.row.document_id,

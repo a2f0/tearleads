@@ -35,17 +35,17 @@ use super::cases::{additions_seed_assets, setup_seed_server_with_children};
 use super::mock_server::SeedSyncServer;
 use super::pump_until_idle;
 
-const RUNTIME_SEED_B: &str = "runtime-peer-seed-device-b";
+pub(super) const RUNTIME_SEED_B: &str = "runtime-peer-seed-device-b";
 
-struct TwoSeededDevices {
-    host_a: NativeCallbackHost,
-    state_a: WasmEngineState,
-    host_b: NativeCallbackHost,
-    state_b: WasmEngineState,
-    server: SeedSyncServer,
-    signing_sk: Vec<u8>,
-    assets: Value,
-    dataset_sha: String,
+pub(super) struct TwoSeededDevices {
+    pub(super) host_a: NativeCallbackHost,
+    pub(super) state_a: WasmEngineState,
+    pub(super) host_b: NativeCallbackHost,
+    pub(super) state_b: WasmEngineState,
+    pub(super) server: SeedSyncServer,
+    pub(super) signing_sk: Vec<u8>,
+    pub(super) assets: Value,
+    pub(super) dataset_sha: String,
 }
 
 pub(super) fn load_doc(host: &NativeCallbackHost, local_id: &str) -> loro::LoroDoc {
@@ -55,7 +55,11 @@ pub(super) fn load_doc(host: &NativeCallbackHost, local_id: &str) -> loro::LoroD
 }
 
 impl TwoSeededDevices {
-    fn new(add_a: bool, add_b: bool, rng_b: u64) -> Self {
+    pub(super) fn new(add_a: bool, add_b: bool, rng_b: u64) -> Self {
+        Self::new_with_assets(additions_seed_assets(), add_a, add_b, rng_b)
+    }
+
+    pub(super) fn new_with_assets(assets: Value, add_a: bool, add_b: bool, rng_b: u64) -> Self {
         let (host_a, mut state_a, actor) = setup_authed_engine(true);
         install_blob_key(&host_a, &mut state_a, true);
         upsert_root(&host_a, &mut state_a);
@@ -69,7 +73,6 @@ impl TwoSeededDevices {
 
         let server = setup_seed_server_with_children(&host_a, &mut state_a, &actor, &[]);
         let signing_sk = actor.author.signer_secret_key.to_vec();
-        let assets = additions_seed_assets();
         let build_req = |ref_date: &str, add: bool, rt_seed: &str| {
             json!({
                 "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
@@ -103,14 +106,14 @@ impl TwoSeededDevices {
         }
     }
 
-    fn doc_ids(&self, doc_key: &str) -> (String, String) {
+    pub(super) fn doc_ids(&self, doc_key: &str) -> (String, String) {
         let local_id =
             seed_local_id(&self.signing_sk, ROOT_ID, &self.dataset_sha, doc_key).unwrap();
         let doc_id = derive_stable_document_id(&local_id);
         (local_id, doc_id)
     }
 
-    fn pull_on_a(&mut self, docs: &[(&str, &str)]) {
+    pub(super) fn pull_on_a(&mut self, docs: &[(&str, &str)]) {
         for (local_id, doc_id) in docs {
             let _ = call_ok(
                 &self.host_a,
@@ -122,7 +125,7 @@ impl TwoSeededDevices {
         pump_until_idle(&self.host_a, &mut self.state_a, &mut self.server);
     }
 
-    fn verify_both(&mut self, expect_member_additions: bool) {
+    pub(super) fn verify_both(&mut self, expect_member_additions: bool) {
         let params = json!({
             "rootId": ROOT_ID, "writerUserId": USER_ID,
             "signingPrivateKeyBase64": encode_canonical_base64(&self.signing_sk),
@@ -138,14 +141,14 @@ impl TwoSeededDevices {
         );
     }
 
-    fn read_both_texts(&self, local_id: &str) -> (String, String) {
+    pub(super) fn read_both_texts(&self, local_id: &str) -> (String, String) {
         (
             read_document_text(&load_doc(&self.host_a, local_id)),
             read_document_text(&load_doc(&self.host_b, local_id)),
         )
     }
 
-    fn assert_no_voids(&self) {
+    pub(super) fn assert_no_voids(&self) {
         for (label, host) in [("dev_a", &self.host_a), ("dev_b", &self.host_b)] {
             let voids = HostStoragePort::new(host)
                 .exec(&SqlQuery {

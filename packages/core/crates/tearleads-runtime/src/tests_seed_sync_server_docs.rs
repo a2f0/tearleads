@@ -254,6 +254,34 @@ impl SeedSyncServer {
         })
     }
 
+    pub(super) fn dispatch_doc_sync(
+        &mut self,
+        doc_id: &str,
+        body: &Value,
+    ) -> (u16, Vec<(&'static str, &'static str)>, Value) {
+        let has_outgoing = body["outgoingUpdates"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty());
+        if has_outgoing && let Some(status) = self.fail_next_doc_sync_push.remove(doc_id) {
+            return (
+                status,
+                vec![],
+                json!({ "error": "injected_transient_push_failure" }),
+            );
+        }
+        if has_outgoing
+            && let Some(status) = self.commit_then_fail_next_doc_sync_push.remove(doc_id)
+        {
+            let _ = self.handle_doc_sync(doc_id, body);
+            return (
+                status,
+                vec![],
+                json!({ "error": "response_lost_after_commit" }),
+            );
+        }
+        (200, vec![], self.handle_doc_sync(doc_id, body))
+    }
+
     pub(super) fn handle_doc_pulls_batch(&mut self, body: &Value) -> Value {
         let results: Vec<Value> = body["items"]
             .as_array()
@@ -321,6 +349,23 @@ impl SeedSyncServer {
         if outgoing.is_empty() && self.force_incomplete_pull_doc.as_deref() == Some(doc_id) {
             resp["pullPage"]["hasMore"] = json!(true);
             resp["pullPage"]["nextCursor"] = json!("forced-next-page");
+        } else if outgoing.is_empty()
+            && let Some(rem) = self.extra_empty_pull_pages.get_mut(doc_id)
+            && *rem > 0
+        {
+            let page_idx = *rem;
+            *rem -= 1;
+            resp["pullPage"]["hasMore"] = json!(true);
+            resp["pullPage"]["nextCursor"] = json!(format!("extra-page-{page_idx}"));
+            if body["pullCursor"].is_string() {
+                resp["updates"] = Value::Array(Vec::new());
+            }
+        } else if outgoing.is_empty()
+            && body["pullCursor"]
+                .as_str()
+                .is_some_and(|c| c.starts_with("extra-page-"))
+        {
+            resp["updates"] = Value::Array(Vec::new());
         }
         resp
     }

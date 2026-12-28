@@ -89,6 +89,7 @@ pub(super) struct PushLoopBudget {
     pub(super) write_access_checked: bool,
     pub(super) pushed_edit: bool,
     pub(super) seed_pull_check: AdoptedSeedCheckState,
+    pub(super) seed_verify_continuations: u32,
     pub(super) name_reads: u32,
 }
 
