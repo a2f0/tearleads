@@ -181,10 +181,10 @@ where
                 .unwrap_or_else(|| served.clone());
             // A folder in between without a grant gets its new key first.
             let Some(above) = outdated_folder_above(&proj) else {
-                plan_rekey(crypto, rng, ctx, &checkpoints, &proj, plan_state)?;
+                plan_rekey(crypto, rng, ctx, &checkpoints, &proj, false, plan_state)?;
                 break;
             };
-            plan_rekey(crypto, rng, ctx, &checkpoints, &above, plan_state)?;
+            plan_rekey(crypto, rng, ctx, &checkpoints, &above, true, plan_state)?;
         }
     }
     Ok(())
@@ -196,6 +196,7 @@ fn plan_rekey<R, C>(
     ctx: &ContainerMutationContext<'_>,
     checkpoints: &RecipientCheckpoints,
     projection: &Value,
+    is_carried: bool,
     plan_state: &mut RekeyPlanState,
 ) -> Result<(), SyncError>
 where
@@ -232,7 +233,10 @@ where
         .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
     let _ = plan_state
         .projections_by_id
-        .insert(container_id, plan.writer_projection.clone());
+        .insert(container_id.clone(), plan.writer_projection.clone());
+    if is_carried {
+        let _ = plan_state.carried_container_ids.insert(container_id);
+    }
     plan_state.authored_paths.push(plan.writer_projection);
     plan_state.requests.push(plan.request);
     plan_state.heads.push(plan.head);

@@ -343,7 +343,7 @@ fn a_share_asks_once_whom_it_is_for_however_often_he_was_asked() {
     }
 }
 
-/// A change that the page or the queue makes may take 64 requests in all, and one that fails
+/// A change that the page or the queue makes may take 128 requests in all, and one that fails
 /// forgets whom it has asked. So it must not use them up for its questions.
 #[test]
 fn a_new_note_goes_out_however_many_people_are_in_the_folder() {

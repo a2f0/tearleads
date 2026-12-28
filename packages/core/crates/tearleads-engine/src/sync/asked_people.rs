@@ -23,13 +23,19 @@ const ASK_FOR_MS: u64 = 2_000;
 const MAX_QUESTIONS: usize = 16;
 
 /// Hard upper bound on HTTP round-trips for a single tape-driven workflow.
-pub const MAX_WORKFLOW_HTTP_STEPS: usize = 64;
+/// Sized to accommodate up to `MAX_STAGED_CARRIED_REKEYS` (1,024) staged
+/// carried rekeys (32 projection query pages + 16 chunk uploads + stage open/
+/// promote + policy/signer reads and stale re-sign headroom).
+pub const MAX_WORKFLOW_HTTP_STEPS: usize = 128;
 
-/// How many requests a change of the page may send for keys that can wait. It may send 64 in
+/// How many requests a change of the page may send for keys that can wait. It may send 128 in
 /// all. A move needs six of the others, and as many again if the server has it start over.
 const MAX_REQUESTS_FOR_KEYS: usize = 50;
 
-/// Steps reserved for the caller's main mutation (and a retry) after pre-mutation repair.
+/// Steps reserved after optional pre-mutation repair for the caller's main
+/// mutation (which may itself stage up to `MAX_STAGED_CARRIED_REKEYS` carried
+/// descendant rekeys). Kept equal to `MAX_WORKFLOW_HTTP_STEPS - MAX_REQUESTS_FOR_KEYS`
+/// so `folder_key_repair` aligns `step.spent` with the remaining tape budget.
 pub(in crate::sync) const RESERVED_WORKFLOW_STEPS_AFTER_REPAIR: usize =
     MAX_WORKFLOW_HTTP_STEPS - MAX_REQUESTS_FOR_KEYS;
 
@@ -299,9 +305,14 @@ impl SpentOnKeys {
 
     /// How many best-effort descendant recitations a repair may still send
     /// within [`MAX_REQUESTS_FOR_KEYS`], preserving headroom for the caller's
-    /// main mutation inside the 64-step workflow cap.
+    /// main mutation inside [`MAX_WORKFLOW_HTTP_STEPS`].
     pub(in crate::sync) const fn left_for_recites(self) -> usize {
         MAX_REQUESTS_FOR_KEYS.saturating_sub(self.requests)
+    }
+
+    /// Total HTTP requests spent by this repair pass so far.
+    pub(in crate::sync) const fn requests_sent(self) -> usize {
+        self.requests
     }
 
     /// Ensures the tracked request count is at least `requests` (e.g. when a

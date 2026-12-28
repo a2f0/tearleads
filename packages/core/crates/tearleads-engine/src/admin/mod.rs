@@ -64,6 +64,7 @@ mod personal_org_rotation_rekey;
 #[cfg(test)]
 mod personal_org_rotation_rekey_tests;
 mod personal_org_rotation_remat;
+mod personal_org_rotation_staged;
 mod personal_org_rotation_trust;
 /// Paged principal & projection policy history verification and Merkle index persistence.
 pub mod policy_history;
