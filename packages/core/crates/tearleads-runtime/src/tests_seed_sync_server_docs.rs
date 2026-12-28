@@ -318,6 +318,10 @@ impl SeedSyncServer {
             Some(id) => Value::String(id),
             None => Value::Null,
         };
+        if outgoing.is_empty() && self.force_incomplete_pull_doc.as_deref() == Some(doc_id) {
+            resp["pullPage"]["hasMore"] = json!(true);
+            resp["pullPage"]["nextCursor"] = json!("forced-next-page");
+        }
         resp
     }
 

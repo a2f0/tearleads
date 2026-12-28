@@ -13,11 +13,12 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::document_shape::DocumentRowAttribution;
 use crate::crdt::{
-    create_document, decode_base64, encode_base64, encode_version_vector, export_updates_since,
-    get_import_blob_metadata, import_snapshot,
+    derive_peer_id, encode_base64, encode_version_vector, export_updates_since,
+    get_import_blob_metadata, version_vectors_equal,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::document_write::random_uuid_v4;
+use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
 use super::document_builder::{
@@ -27,6 +28,30 @@ use super::documents::resolve_file_addition_for_account;
 use super::runner::LocalSeedSyncMode;
 use super::runner_local_v9::SeedDeterministicRng;
 use super::spec::{SeedFileAddition, SeedNoteAddition};
+
+fn load_doc_for_local_addition<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    peer_prefix: &str,
+    runtime_peer_seed: Option<&str>,
+) -> Result<Option<(DocumentHistoryCheckpoint, LoroDoc, String)>, SeedError> {
+    let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
+        return Ok(None);
+    };
+    let peer_seed = match runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
+        Some(rt) => format!("{peer_prefix}:{rt}:{local_id}"),
+        None => format!("{peer_prefix}:{local_id}"),
+    };
+    let doc = reconstruct_document_from_storage(
+        storage,
+        "documents",
+        local_id,
+        derive_peer_id(peer_seed.as_bytes()),
+    )?
+    .doc;
+    let before_vv = encode_version_vector(&doc);
+    Ok(Some((cp, doc, before_vv)))
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
@@ -40,16 +65,11 @@ pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
     sync_mode: LocalSeedSyncMode,
     timestamp_iso: &str,
 ) -> Result<usize, SeedError> {
-    let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
+    let Some((cp, doc, before_vv)) =
+        load_doc_for_local_addition(storage, local_id, "local-note-addition", runtime_peer_seed)?
+    else {
         return Ok(0);
     };
-    let peer_seed = match runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
-        Some(rt) => format!("local-note-addition:{rt}:{local_id}"),
-        None => format!("local-note-addition:{local_id}"),
-    };
-    let doc = create_document(peer_seed.as_bytes())?;
-    import_snapshot(&doc, &decode_base64(&cp.snapshot)?)?;
-    let before_vv = encode_version_vector(&doc);
     let mut applied = 0_usize;
     for add in additions {
         if apply_note_addition_to_doc(&doc, &add.text)? {
@@ -65,7 +85,7 @@ pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
             organization_id,
             &doc,
             &before_vv,
-            &cp.revision,
+            &cp,
             signing_private_key,
             runtime_peer_seed,
             sync_mode,
@@ -93,16 +113,11 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
     sync_mode: LocalSeedSyncMode,
     timestamp_iso: &str,
 ) -> Result<usize, SeedError> {
-    let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
+    let Some((cp, doc, before_vv)) =
+        load_doc_for_local_addition(storage, local_id, "local-file-addition", runtime_peer_seed)?
+    else {
         return Ok(0);
     };
-    let peer_seed = match runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
-        Some(rt) => format!("local-file-addition:{rt}:{local_id}"),
-        None => format!("local-file-addition:{local_id}"),
-    };
-    let doc = create_document(peer_seed.as_bytes())?;
-    import_snapshot(&doc, &decode_base64(&cp.snapshot)?)?;
-    let before_vv = encode_version_vector(&doc);
     let mut resolved = Vec::with_capacity(additions.len());
     for add in additions {
         resolved.push(resolve_file_addition_for_account(
@@ -145,7 +160,7 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
             organization_id,
             &doc,
             &before_vv,
-            &cp.revision,
+            &cp,
             signing_private_key,
             runtime_peer_seed,
             sync_mode,
@@ -163,7 +178,7 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
     organization_id: &str,
     doc: &LoroDoc,
     before_vv: &str,
-    prev_revision: &str,
+    cp: &DocumentHistoryCheckpoint,
     signing_private_key: &[u8],
     runtime_peer_seed: Option<&str>,
     sync_mode: LocalSeedSyncMode,
@@ -173,6 +188,8 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
     let vv = encode_version_vector(doc);
     let existing_row = get_document(storage, "documents", local_id)?;
     let document_id = existing_row.as_ref().and_then(|d| d.document_id.clone());
+    let has_uncompacted_tail =
+        !version_vectors_equal(Some(before_vv), Some(&cp.end_version_vector))?;
     let queued_delta = if sync_mode == LocalSeedSyncMode::DeviceFirstSync && before_vv != vv {
         let delta = export_updates_since(doc, Some(before_vv))?;
         if delta.is_empty() {
@@ -209,23 +226,35 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
     } else {
         None
     };
+    // When device-first sync queues the delta and uncompacted local edits exist,
+    // keep the founding checkpoint intact so `cp.end_version_vector` still
+    // cleanly separates seed ops from post-seed tail edits.
+    let rewrite_checkpoint =
+        !(sync_mode == LocalSeedSyncMode::DeviceFirstSync && has_uncompacted_tail);
+    let next_revision = if has_uncompacted_tail {
+        format!("local-add-{}", cp.revision)
+    } else {
+        format!("{}+add", cp.revision)
+    };
     run_in_savepoint(storage, "seed_update_local_doc", |tx| {
-        let saved = save_history_checkpoint_cas(
-            tx,
-            &DocumentHistoryCheckpoint {
-                app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                snapshot: encode_base64(&snapshot),
-                end_version_vector: vv.clone(),
-                revision: format!("{prev_revision}+add"),
-                updated_at: timestamp_iso.to_owned(),
-            },
-            Some(prev_revision),
-        )?;
-        if !saved {
-            return Err(RepoError::Conflict(format!(
-                "history checkpoint CAS conflict updating seeded document {local_id}"
-            )));
+        if rewrite_checkpoint {
+            let saved = save_history_checkpoint_cas(
+                tx,
+                &DocumentHistoryCheckpoint {
+                    app_kind: "documents".to_owned(),
+                    local_id: local_id.to_owned(),
+                    snapshot: encode_base64(&snapshot),
+                    end_version_vector: vv.clone(),
+                    revision: next_revision.clone(),
+                    updated_at: timestamp_iso.to_owned(),
+                },
+                Some(&cp.revision),
+            )?;
+            if !saved {
+                return Err(RepoError::Conflict(format!(
+                    "history checkpoint CAS conflict updating seeded document {local_id}"
+                )));
+            }
         }
         if let Some(ref row) = queued_delta {
             append_history_updates(tx, std::slice::from_ref(row))?;

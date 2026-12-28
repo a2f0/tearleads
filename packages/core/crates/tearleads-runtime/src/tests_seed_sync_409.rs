@@ -1,11 +1,11 @@
 //! Two-device `409` adoption & `seedTag` reconciliation regression tests for
 //! `seedLocalContinuity` covering:
-//! 1. Symmetric two-device seeding convergence without content/row duplication.
-//! 2. Offline user edit coalesced with `seed-init:` surviving a failed push + retry.
-//! 3. Open interactive editor session surviving atomic `seedTag` reconcile and
-//!    syncing follow-up edits cleanly without stale dependencies or stolen peers.
-//! 4. Asymmetric `applyMemberAdditions` preserving Device B's additions without
-//!    duplicating founding content.
+//! 1. Symmetric two-device seeding convergence (with pending seed attachments).
+//! 2. Offline note & nested `todo_list` row edits surviving `409` + `503` push
+//!    retry with exact text and zero duplicated rows.
+//! 3. Open interactive editor session surviving atomic `seedTag` reconcile.
+//! 4. Asymmetric `applyMemberAdditions` preserving Device B's additions.
+//! 5. Incomplete verification read refusing to push duplicate local seed ops.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -46,6 +46,12 @@ struct TwoSeededDevices {
     signing_sk: Vec<u8>,
     assets: Value,
     dataset_sha: String,
+}
+
+pub(super) fn load_doc(host: &NativeCallbackHost, local_id: &str) -> loro::LoroDoc {
+    reconstruct_document_from_storage(&mut HostStoragePort::new(host), "documents", local_id, 1)
+        .unwrap()
+        .doc
 }
 
 impl TwoSeededDevices {
@@ -104,6 +110,18 @@ impl TwoSeededDevices {
         (local_id, doc_id)
     }
 
+    fn pull_on_a(&mut self, docs: &[(&str, &str)]) {
+        for (local_id, doc_id) in docs {
+            let _ = call_ok(
+                &self.host_a,
+                &mut self.state_a,
+                "syncRequestDocumentSync",
+                &json!({ "localId": local_id, "documentId": doc_id }),
+            );
+        }
+        pump_until_idle(&self.host_a, &mut self.state_a, &mut self.server);
+    }
+
     fn verify_both(&mut self, expect_member_additions: bool) {
         let params = json!({
             "rootId": ROOT_ID, "writerUserId": USER_ID,
@@ -121,18 +139,10 @@ impl TwoSeededDevices {
     }
 
     fn read_both_texts(&self, local_id: &str) -> (String, String) {
-        let read = |host: &NativeCallbackHost| {
-            let doc = reconstruct_document_from_storage(
-                &mut HostStoragePort::new(host),
-                "documents",
-                local_id,
-                1,
-            )
-            .unwrap()
-            .doc;
-            read_document_text(&doc)
-        };
-        (read(&self.host_a), read(&self.host_b))
+        (
+            read_document_text(&load_doc(&self.host_a, local_id)),
+            read_document_text(&load_doc(&self.host_b, local_id)),
+        )
     }
 
     fn assert_no_voids(&self) {
@@ -144,6 +154,19 @@ impl TwoSeededDevices {
                 })
                 .unwrap();
             assert!(voids.rows.is_empty(), "{label} recorded void updates");
+        }
+    }
+
+    fn assert_no_pending_attachments(&self) {
+        for (label, host) in [("dev_a", &self.host_a), ("dev_b", &self.host_b)] {
+            let rows = HostStoragePort::new(host)
+                .exec(&SqlQuery {
+                    sql: r#"SELECT local_id, slot_id FROM "document_pending_attachments""#
+                        .to_owned(),
+                    bindings: vec![],
+                })
+                .unwrap();
+            assert!(rows.rows.is_empty(), "{label} pending attachments remain");
         }
     }
 
@@ -159,28 +182,15 @@ impl TwoSeededDevices {
             ("contact/0", None, 1),
         ] {
             let (local_id, _) = self.doc_ids(doc_key);
-            let doc_a = reconstruct_document_from_storage(
-                &mut HostStoragePort::new(&self.host_a),
-                "documents",
-                &local_id,
-                1,
-            )
-            .unwrap()
-            .doc;
-            let doc_b = reconstruct_document_from_storage(
-                &mut HostStoragePort::new(&self.host_b),
-                "documents",
-                &local_id,
-                2,
-            )
-            .unwrap()
-            .doc;
+            let (doc_a, doc_b) = (
+                load_doc(&self.host_a, &local_id),
+                load_doc(&self.host_b, &local_id),
+            );
             if let Some(text) = expected_text {
                 assert_eq!(read_document_text(&doc_a), text, "dev_a {doc_key}");
                 assert_eq!(read_document_text(&doc_b), text, "dev_b {doc_key}");
             }
-            let rows_a = list_document_rows(&doc_a);
-            let rows_b = list_document_rows(&doc_b);
+            let (rows_a, rows_b) = (list_document_rows(&doc_a), list_document_rows(&doc_b));
             assert_eq!(rows_a.len(), expected_rows, "dev_a rows {doc_key}");
             assert_eq!(rows_b.len(), expected_rows, "dev_b rows {doc_key}");
             let ids_a: BTreeSet<_> = rows_a.iter().map(|r| r.id.as_str()).collect();
@@ -189,6 +199,7 @@ impl TwoSeededDevices {
             assert_eq!(ids_a, ids_b, "row id mismatch {doc_key}");
         }
         self.assert_no_voids();
+        self.assert_no_pending_attachments();
     }
 }
 
@@ -202,8 +213,7 @@ fn assert_queued_delta_depends_on_server_and_avoids_peers(
         list_queued_history_updates(&mut HostStoragePort::new(host_b), "documents", note_local)
             .unwrap();
     assert_eq!(queued.len(), 1);
-    let blob = decode_base64(&queued[0].update_data).unwrap();
-    let meta = get_import_blob_metadata(&blob).unwrap();
+    let meta = get_import_blob_metadata(&decode_base64(&queued[0].update_data).unwrap()).unwrap();
     assert!(
         satisfies_version_vector(Some(server_vv), &meta.dependency_version_vector).unwrap(),
         "open-session edit must not depend on discarded local seed ops: dep={} server={server_vv}",
@@ -225,12 +235,28 @@ fn assert_queued_delta_depends_on_server_and_avoids_peers(
     }
 }
 
+fn assert_exact_todo_rows(host: &NativeCallbackHost, todo_local: &str, label: &str) {
+    let rows = list_document_rows(&load_doc(host, todo_local));
+    let ids: BTreeSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    let texts: BTreeSet<&str> = rows
+        .iter()
+        .filter_map(|r| r.fields.get("text").map(String::as_str))
+        .collect();
+    assert_eq!(rows.len(), 2, "{label} duplicated todo rows: {rows:?}");
+    assert_eq!(ids.len(), 2, "{label} duplicate row IDs: {rows:?}");
+    assert_eq!(
+        texts,
+        BTreeSet::from(["Buy oat milk", "Walk dog"]),
+        "{label} todo row texts mismatch"
+    );
+}
+
 #[test]
 fn two_devices_seeding_same_workspace_with_different_clocks_converge_via_409_without_duplication() {
     let mut env = TwoSeededDevices::new(true, true, 99);
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
-    assert!(env.server.doc_create_conflicts.len() >= 4);
+    assert!(env.server.doc_create_conflicts.len() >= 5);
     assert_eq!(env.server.purge_probes.len(), 0);
     assert!(
         call_ok(&env.host_a, &mut env.state_a, "syncStatus", &json!({}))["primaryAttention"]
@@ -245,11 +271,11 @@ fn two_devices_seeding_same_workspace_with_different_clocks_converge_via_409_wit
 }
 
 #[test]
-fn coalesced_offline_edit_on_seeded_doc_survives_409_and_push_retry() {
+fn offline_note_and_row_edits_on_seeded_docs_survive_409_and_push_retry_without_duplication() {
     let mut env = TwoSeededDevices::new(false, false, 131);
     let (note_local, note_doc_id) = env.doc_ids("note/0");
+    let (todo_local, todo_doc_id) = env.doc_ids("folder/0/file/0");
 
-    // Edit note/0 offline on Device B BEFORE sync so queued = [seed-init, local].
     let _ = call_ok(
         &env.host_b,
         &mut env.state_b,
@@ -261,15 +287,42 @@ fn coalesced_offline_edit_on_seeded_doc_survives_409_and_push_retry() {
             "runtimePeerSeed": RUNTIME_SEED_B,
         }),
     );
-    assert_eq!(
-        list_queued_history_updates(
-            &mut HostStoragePort::new(&env.host_b),
-            "documents",
-            &note_local
-        )
-        .unwrap()
-        .len(),
-        2
+
+    // Edit an existing seeded todo row (nested ContainerID) AND add a new row offline.
+    let existing_row = list_document_rows(&load_doc(&env.host_b, &todo_local)).remove(0);
+    let _ = call_ok(
+        &env.host_b,
+        &mut env.state_b,
+        "openDocumentSession",
+        &json!({
+            "appKind": "documents", "localId": todo_local, "runtimePeerSeed": RUNTIME_SEED_B,
+        }),
+    );
+    let _ = call_ok(
+        &env.host_b,
+        &mut env.state_b,
+        "applyDocumentSessionEdit",
+        &json!({
+            "localId": todo_local,
+            "commitMode": "immediate",
+            "edit": {
+                "kind": "batch",
+                "edits": [
+                    {
+                        "kind": "upsertRow",
+                        "rowId": existing_row.id,
+                        "fields": { "text": "Buy oat milk" },
+                        "replaceAllFields": false,
+                    },
+                    {
+                        "kind": "upsertRow",
+                        "rowId": "user-row-walk-dog",
+                        "fields": { "text": "Walk dog", "priority": "low", "order": "9" },
+                        "replaceAllFields": true,
+                    },
+                ],
+            },
+        }),
     );
 
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
@@ -285,11 +338,7 @@ fn coalesced_offline_edit_on_seeded_doc_survives_409_and_push_retry() {
     )
     .unwrap();
     assert_eq!(queued_after_fail.len(), 1);
-    assert!(
-        queued_after_fail[0].id.starts_with("local:"),
-        "coalesced row must not retain a seed-init: id prefix, got {}",
-        queued_after_fail[0].id
-    );
+    assert!(!queued_after_fail[0].id.starts_with("seed-"));
 
     let _ = call_ok(
         &env.host_b,
@@ -298,19 +347,14 @@ fn coalesced_offline_edit_on_seeded_doc_survives_409_and_push_retry() {
         &json!({ "resetBackoff": true }),
     );
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
-    let _ = call_ok(
-        &env.host_a,
-        &mut env.state_a,
-        "syncRequestDocumentSync",
-        &json!({ "localId": note_local, "documentId": note_doc_id }),
-    );
-    pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
+    env.pull_on_a(&[(&note_local, &note_doc_id), (&todo_local, &todo_doc_id)]);
 
     let (text_a, text_b) = env.read_both_texts(&note_local);
-    assert!(
-        text_a.contains("User offline edit") && text_b.contains("User offline edit"),
-        "offline edit lost across 409 + coalesced push retry: a={text_a:?} b={text_b:?}"
-    );
+    let expected_text = "Standalone note\nKeep synced.\nUser offline edit";
+    assert_eq!(text_a, expected_text, "dev_a note text must not duplicate");
+    assert_eq!(text_b, expected_text, "dev_b note text must not duplicate");
+    assert_exact_todo_rows(&env.host_a, &todo_local, "dev_a");
+    assert_exact_todo_rows(&env.host_b, &todo_local, "dev_b");
     env.assert_no_voids();
 }
 
@@ -330,20 +374,14 @@ fn open_editor_session_survives_409_seed_reconcile_and_syncs_follow_up_edit() {
     assert!(env.state_b.editing_sessions.is_open(&note_local));
 
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
-    let doc_a_before = reconstruct_document_from_storage(
-        &mut HostStoragePort::new(&env.host_a),
-        "documents",
-        &note_local,
-        1,
-    )
-    .unwrap()
-    .doc;
+    let doc_a_before = load_doc(&env.host_a, &note_local);
     let server_vv = encode_version_vector(&doc_a_before);
     let dev_a_peers: BTreeSet<u64> = doc_a_before.oplog_vv().keys().copied().collect();
 
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
     assert!(env.state_b.editing_sessions.is_open(&note_local));
 
+    let expected = "Standalone note\nKeep synced.\nEdited in open session";
     let edited = call_ok(
         &env.host_b,
         &mut env.state_b,
@@ -351,13 +389,10 @@ fn open_editor_session_survives_409_seed_reconcile_and_syncs_follow_up_edit() {
         &json!({
             "localId": note_local,
             "commitMode": "immediate",
-            "edit": { "kind": "setText", "text": "Standalone note\nKeep synced.\nEdited in open session" },
+            "edit": { "kind": "setText", "text": expected },
         }),
     );
-    assert_eq!(
-        edited["text"],
-        "Standalone note\nKeep synced.\nEdited in open session"
-    );
+    assert_eq!(edited["text"], expected);
     assert_queued_delta_depends_on_server_and_avoids_peers(
         &env.host_b,
         &note_local,
@@ -366,16 +401,9 @@ fn open_editor_session_survives_409_seed_reconcile_and_syncs_follow_up_edit() {
     );
 
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
-    let _ = call_ok(
-        &env.host_a,
-        &mut env.state_a,
-        "syncRequestDocumentSync",
-        &json!({ "localId": note_local, "documentId": note_doc_id }),
-    );
-    pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
+    env.pull_on_a(&[(&note_local, &note_doc_id)]);
 
     let (text_a, text_b) = env.read_both_texts(&note_local);
-    let expected = "Standalone note\nKeep synced.\nEdited in open session";
     assert_eq!(text_a, expected, "dev_a text mismatch");
     assert_eq!(text_b, expected, "dev_b text mismatch");
     env.assert_no_voids();
@@ -386,20 +414,41 @@ fn asymmetric_member_additions_preserves_device_b_additions_without_duplicating_
     let mut env = TwoSeededDevices::new(false, true, 211);
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
-    assert!(env.server.doc_create_conflicts.len() >= 4);
+    assert!(env.server.doc_create_conflicts.len() >= 5);
     assert_eq!(env.server.purge_probes.len(), 0);
 
-    for doc_key in ["folder/0/note/0", "folder/0/file/0"] {
-        let (local_id, doc_id) = env.doc_ids(doc_key);
-        let _ = call_ok(
-            &env.host_a,
-            &mut env.state_a,
-            "syncRequestDocumentSync",
-            &json!({ "localId": local_id, "documentId": doc_id }),
-        );
-    }
-    pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
+    let (note_local, note_remote) = env.doc_ids("folder/0/note/0");
+    let (file_local, file_remote) = env.doc_ids("folder/0/file/0");
+    env.pull_on_a(&[(&note_local, &note_remote), (&file_local, &file_remote)]);
 
     env.assert_converged_with_additions();
     env.verify_both(true);
+}
+
+#[test]
+fn incomplete_seed_verification_read_refuses_to_push_duplicate_local_seed() {
+    let mut env = TwoSeededDevices::new(false, false, 251);
+    let (note_local, note_doc_id) = env.doc_ids("note/0");
+    pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
+    let server_updates_before = env.server.docs[&note_doc_id].updates.len();
+
+    env.server.force_incomplete_pull_doc = Some(note_doc_id.clone());
+    pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
+
+    assert_eq!(
+        env.server.docs[&note_doc_id].updates.len(),
+        server_updates_before,
+        "incomplete verify_raw must never push duplicate local seed updates"
+    );
+    let queued = list_queued_history_updates(
+        &mut HostStoragePort::new(&env.host_b),
+        "documents",
+        &note_local,
+    )
+    .unwrap();
+    assert_ne!(
+        queued.len(),
+        0,
+        "local seed update must remain safely queued until a complete verify read succeeds"
+    );
 }

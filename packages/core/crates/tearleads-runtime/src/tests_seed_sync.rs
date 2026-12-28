@@ -92,28 +92,16 @@ fn showcase_seed_assets_with_owner() -> Value {
         ]
     })
     .to_string();
-    let expectations = r#"{"schemaVersion":10}"#.to_owned();
-    let maya = vec![0x89, b'P', b'N', b'G', 1, 2, 3, 4];
-    let extra = vec![0xFF, 0xD8, 0xFF, 0xE0, 5, 6, 7, 8];
-    let pdf = b"%PDF-1.7-VEHICLE-TITLE".to_vec();
-    let manifest = json!({
-        "files": [
-            { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": sha256_hex(seed_json.as_bytes()) },
-            { "path": "tearleads/expectations.json", "bytes": expectations.len(), "sha256": sha256_hex(expectations.as_bytes()) },
-            { "path": "tearleads/maya.png", "bytes": maya.len(), "sha256": sha256_hex(&maya) },
-            { "path": "tearleads/maya-extra.jpg", "bytes": extra.len(), "sha256": sha256_hex(&extra) },
-            { "path": "tearleads/title.pdf", "bytes": pdf.len(), "sha256": sha256_hex(&pdf) }
-        ]
-    })
-    .to_string();
-    json!({
-        "manifest.json": encode_canonical_base64(manifest.as_bytes()),
-        "tearleads/seed.json": encode_canonical_base64(seed_json.as_bytes()),
-        "tearleads/expectations.json": encode_canonical_base64(expectations.as_bytes()),
-        "tearleads/maya.png": encode_canonical_base64(&maya),
-        "tearleads/maya-extra.jpg": encode_canonical_base64(&extra),
-        "tearleads/title.pdf": encode_canonical_base64(&pdf),
-    })
+    let maya = [0x89, b'P', b'N', b'G', 1, 2, 3, 4];
+    let extra = [0xFF, 0xD8, 0xFF, 0xE0, 5, 6, 7, 8];
+    cases::pack_seed_assets_with_files(
+        &seed_json,
+        &[
+            ("tearleads/maya.png", &maya),
+            ("tearleads/maya-extra.jpg", &extra),
+            ("tearleads/title.pdf", b"%PDF-1.7-VEHICLE-TITLE"),
+        ],
+    )
 }
 
 pub(super) fn collect_http_effects(step: &Value) -> Vec<(u64, String, String, Value)> {

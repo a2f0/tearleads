@@ -54,6 +54,7 @@ pub(crate) struct SeedSyncServer {
     pub(crate) events_order: Vec<String>,
     pub(crate) purge_probes: Vec<String>,
     pub(crate) fail_next_doc_sync_push: BTreeMap<String, u16>,
+    pub(crate) force_incomplete_pull_doc: Option<String>,
     pub(crate) next_stage_id: u64,
 }
 

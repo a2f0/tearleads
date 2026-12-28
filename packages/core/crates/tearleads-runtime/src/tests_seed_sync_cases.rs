@@ -5,12 +5,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::documents::list_document_container_links;
+use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::auth::derive_system_container_id;
+use tearleads_engine::crdt::document_shape::read_document_text;
 use tearleads_engine::seed::deterministic::{
     derive_organization_trash_system_slot, derive_stable_document_id, seed_folder_id, seed_local_id,
 };
@@ -29,20 +30,32 @@ use crate::tests_seed_local::install_blob_key;
 use super::mock_server::SeedSyncServer;
 use super::{pump_until_idle, sha256_hex};
 
-fn pack_seed_assets(seed_json: &str) -> Value {
-    let expectations = r#"{"schemaVersion":10}"#.to_owned();
-    let manifest = json!({
-        "files": [
-            { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": sha256_hex(seed_json.as_bytes()) },
-            { "path": "tearleads/expectations.json", "bytes": expectations.len(), "sha256": sha256_hex(expectations.as_bytes()) }
-        ]
-    })
-    .to_string();
-    json!({
-        "manifest.json": encode_canonical_base64(manifest.as_bytes()),
-        "tearleads/seed.json": encode_canonical_base64(seed_json.as_bytes()),
-        "tearleads/expectations.json": encode_canonical_base64(expectations.as_bytes()),
-    })
+pub(super) fn pack_seed_assets_with_files(seed_json: &str, extras: &[(&str, &[u8])]) -> Value {
+    let expectations = r#"{"schemaVersion":10}"#;
+    let mut manifest_files = vec![
+        json!({ "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": sha256_hex(seed_json.as_bytes()) }),
+        json!({ "path": "tearleads/expectations.json", "bytes": expectations.len(), "sha256": sha256_hex(expectations.as_bytes()) }),
+    ];
+    let mut bundle = serde_json::Map::new();
+    bundle.insert(
+        "tearleads/seed.json".to_owned(),
+        json!(encode_canonical_base64(seed_json.as_bytes())),
+    );
+    bundle.insert(
+        "tearleads/expectations.json".to_owned(),
+        json!(encode_canonical_base64(expectations.as_bytes())),
+    );
+    for (path, bytes) in extras {
+        manifest_files
+            .push(json!({ "path": path, "bytes": bytes.len(), "sha256": sha256_hex(bytes) }));
+        bundle.insert((*path).to_owned(), json!(encode_canonical_base64(bytes)));
+    }
+    let manifest = json!({ "files": manifest_files }).to_string();
+    bundle.insert(
+        "manifest.json".to_owned(),
+        json!(encode_canonical_base64(manifest.as_bytes())),
+    );
+    Value::Object(bundle)
 }
 
 fn linked_note_seed_assets() -> Value {
@@ -53,7 +66,7 @@ fn linked_note_seed_assets() -> Value {
         "folders": [{ "name": "Target", "linkedDocuments": ["shared-note"], "notes": [], "files": [] }]
     })
     .to_string();
-    pack_seed_assets(&seed_json)
+    pack_seed_assets_with_files(&seed_json, &[])
 }
 
 pub(super) fn additions_seed_assets() -> Value {
@@ -66,6 +79,12 @@ pub(super) fn additions_seed_assets() -> Value {
             "rows": [{ "recordType": "email", "label": "Home", "value": "rosa@example.test" }]
         }],
         "notes": [{ "text": "Standalone note\nKeep synced." }],
+        "files": [{
+            "id": "car-title",
+            "kind": "vehicle",
+            "fields": { "make": "Honda", "model": "CR-V", "year": "2024" },
+            "attachments": [{ "file": "title.pdf", "mimeType": "application/pdf", "slot": "title" }]
+        }],
         "groups": [{ "name": "Editors", "members": ["rosa"] }],
         "folders": [{
             "name": "Shared",
@@ -87,7 +106,10 @@ pub(super) fn additions_seed_assets() -> Value {
         }]
     })
     .to_string();
-    pack_seed_assets(&seed_json)
+    pack_seed_assets_with_files(
+        &seed_json,
+        &[("tearleads/title.pdf", b"%PDF-1.7-VEHICLE-TITLE")],
+    )
 }
 
 pub(super) fn setup_seed_server_with_children(
@@ -244,6 +266,26 @@ fn moving_seeded_linked_doc_to_trash_before_sync_cancels_queued_folder_link() {
     );
 }
 
+fn run_local_seed(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    signing_sk: &[u8],
+    assets: &Value,
+    apply_member_additions: bool,
+) -> Value {
+    call_ok(
+        host,
+        state,
+        "seedLocalContinuity",
+        &json!({
+            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
+            "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
+            "applyMemberAdditions": apply_member_additions,
+            "assets": assets,
+        }),
+    )
+}
+
 #[test]
 fn apply_member_additions_queues_initial_and_addition_deltas_and_drains_both_on_sync() {
     let (host, mut state, actor) = setup_authed_engine(true);
@@ -253,17 +295,7 @@ fn apply_member_additions_queues_initial_and_addition_deltas_and_drains_both_on_
 
     let signing_sk = &actor.author.signer_secret_key;
     let assets = additions_seed_assets();
-    let seeded = call_ok(
-        &host,
-        &mut state,
-        "seedLocalContinuity",
-        &json!({
-            "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": encode_canonical_base64(signing_sk),
-            "applyMemberAdditions": true,
-            "assets": assets,
-        }),
-    );
+    let seeded = run_local_seed(&host, &mut state, signing_sk, &assets, true);
     assert_eq!(seeded["noteAdditionsApplied"], 1);
     assert_eq!(seeded["fileAdditionsApplied"], 1);
     let dataset_sha = seeded["datasetSha256"].as_str().unwrap();
@@ -315,4 +347,55 @@ fn apply_member_additions_queues_initial_and_addition_deltas_and_drains_both_on_
         }),
     );
     assert_eq!(verified["verified"], true);
+}
+
+#[test]
+fn member_additions_preserve_prior_uncompacted_local_edits() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    install_blob_key(&host, &mut state, true);
+    upsert_root(&host, &mut state);
+    let mut server = setup_seed_server_with_children(&host, &mut state, &actor, &[]);
+
+    let signing_sk = &actor.author.signer_secret_key;
+    let assets = additions_seed_assets();
+    let seeded = run_local_seed(&host, &mut state, signing_sk, &assets, false);
+    let dataset_sha = seeded["datasetSha256"].as_str().unwrap();
+    let note_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "folder/0/note/0").unwrap();
+
+    // Edit note locally (uncompacted tail update) BEFORE applying member additions.
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "localId": note_local,
+            "documentKind": "note",
+            "text": "Plan\n- Pack bag\n- User local edit",
+            "runtimePeerSeed": crate::tests_live_sync::RUNTIME_SEED,
+        }),
+    );
+    let reseeded = run_local_seed(&host, &mut state, signing_sk, &assets, true);
+    assert_eq!(reseeded["noteAdditionsApplied"], 1);
+
+    let expected = "Plan\n- Pack bag\n- User local edit\n- Bring charger";
+    assert_eq!(
+        read_document_text(&super::reconcile_409::load_doc(&host, &note_local)),
+        expected
+    );
+    let proj = get_document_projection(&mut HostStoragePort::new(&host), &note_local)
+        .unwrap()
+        .expect("projection");
+    assert_eq!(proj.title, "Plan");
+
+    pump_until_idle(&host, &mut state, &mut server);
+    assert_eq!(
+        list_queued_history_updates(&mut HostStoragePort::new(&host), "documents", &note_local)
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        read_document_text(&super::reconcile_409::load_doc(&host, &note_local)),
+        expected
+    );
 }
