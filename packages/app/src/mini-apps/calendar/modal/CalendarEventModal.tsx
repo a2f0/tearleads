@@ -32,7 +32,6 @@ import {
   CalendarTargetSelect,
   useSelectedCalendarWriter,
 } from "./CalendarEventTargetSelect";
-import { CalendarItemDetailModal } from "./CalendarItemDetailModal";
 
 function buildCreateInitialDraft(
   dateIso: string,
@@ -196,10 +195,6 @@ export function CalendarEventModalHost(params: {
     onRevealCalendar,
     writableCalendars,
   } = params;
-  const handleClose = useCallback(
-    () => dispatchModal({ type: "close" }),
-    [dispatchModal],
-  );
   if (modal.status === "creating-event") {
     return (
       <CalendarCreateEventModal
@@ -223,17 +218,6 @@ export function CalendarEventModalHost(params: {
         occurrenceDate={modal.occurrenceDate}
         onOpenInExplorer={onOpenInExplorer}
         phase={modal.phase}
-        source={modal.source}
-      />
-    );
-  }
-  if (modal.status === "viewing-item") {
-    return (
-      <CalendarItemDetailModal
-        item={modal.item}
-        occurrenceDate={modal.occurrenceDate}
-        onClose={handleClose}
-        onOpenInExplorer={onOpenInExplorer}
         source={modal.source}
       />
     );

@@ -148,19 +148,26 @@ test(
       ).not.toContain("Soccer Finals"),
     );
 
-    // Click the Passport expiration in Agenda to open the detail modal and
-    // verify "Open in Explorer" hands off to the Passport document.
-    fireEvent.click(cal.getByRole("button", { name: /expires/iu }));
-    const detailDialog = within(
-      await within(view.baseElement).findByRole("dialog"),
-    );
-    expect(detailDialog.getByText("Expiration")).toBeTruthy();
+    // The Passport expiration opens in the Agenda's place, and Back returns
+    // to its row.
+    const expiration = { name: /expires/iu };
+    fireEvent.click(cal.getByRole("button", expiration));
+    const detail = within(await cal.findByRole("region", expiration));
+    expect(within(view.baseElement).queryByRole("dialog")).toBeNull();
+    expect(cal.queryByRole("region", { name: "Agenda" })).toBeNull();
+    expect(detail.getByText("Expiration")).toBeTruthy();
+    expect(document.activeElement?.textContent).toMatch(/expires/iu);
+    fireEvent.click(cal.getByRole("button", { name: "Back" }));
+    const row = await cal.findByRole("button", expiration);
+    expect(document.activeElement).toBe(row);
+
+    // "Open in Explorer" hands off to the Passport document.
+    fireEvent.click(row);
     fireEvent.click(
-      detailDialog.getByRole("button", { name: "Open in Explorer" }),
+      await cal.findByRole("button", { name: "Open in Explorer" }),
     );
     await waitFor(
       () => {
-        expect(within(view.baseElement).queryByRole("dialog")).toBeNull();
         const windows = Array.from(
           view.container.querySelectorAll<HTMLElement>(".window"),
         );

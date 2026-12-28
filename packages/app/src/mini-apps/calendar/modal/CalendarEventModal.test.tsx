@@ -19,7 +19,6 @@ import type {
   CalendarModalState,
 } from "../model/calendarModalMachine";
 import { CalendarEventModalHost } from "./CalendarEventModal";
-import * as CalendarItemDetailModalModule from "./CalendarItemDetailModal";
 import { CalendarManageModalHost } from "./CalendarManageModal";
 
 const restorers: Array<() => void> = [];
@@ -200,54 +199,11 @@ describe("CalendarEventModal hardening", () => {
     expect(revealed).toEqual(["cal-a"]);
   });
 
-  test("CalendarEventModalHost passes a memoized onClose callback to CalendarItemDetailModal", () => {
-    const capturedOnClose: Array<() => void> = [];
-    const detailSpy = spyOn(
-      CalendarItemDetailModalModule,
-      "CalendarItemDetailModal",
-    ).mockImplementation((props) => {
-      capturedOnClose.push(props.onClose);
-      return <div />;
-    });
-    restorers.push(() => detailSpy.mockRestore());
-
-    const dispatchModal = () => undefined;
-    const modal: CalendarModalState = {
-      item: SAMPLE_ITEM,
-      occurrenceDate: "2026-06-10",
-      source: makeSource("cal-1", "Personal", false),
-      status: "viewing-item",
-    };
-
-    const view = render(
-      <CalendarEventModalHost
-        dispatchModal={dispatchModal}
-        hiddenCalendarSet={new Set()}
-        modal={modal}
-        nextModalOpId={() => 1}
-        onOpenInExplorer={() => undefined}
-        onRevealCalendar={() => undefined}
-        writableCalendars={[]}
-      />,
-    );
-    view.rerender(
-      <CalendarEventModalHost
-        dispatchModal={dispatchModal}
-        hiddenCalendarSet={new Set(["cal-1"])}
-        modal={modal}
-        nextModalOpId={() => 1}
-        onOpenInExplorer={() => undefined}
-        onRevealCalendar={() => undefined}
-        writableCalendars={[]}
-      />,
-    );
-
-    expect(capturedOnClose).toHaveLength(2);
-    expect(capturedOnClose[0]).toBe(capturedOnClose[1]);
-  });
-
   test("useCalendarModalState keeps an open edit modal alive across loading resets with empty sources", () => {
     const source = makeSource("cal-1", "Personal", true);
+    const viewed: string[] = [];
+    const viewItem = (item: CalendarItemRow, occurrenceDate: string) =>
+      viewed.push(`${item.title} on ${occurrenceDate}`);
     const observed: {
       dispatch: ((event: CalendarModalEvent) => void) | null;
       state: CalendarModalState;
@@ -263,6 +219,7 @@ describe("CalendarEventModal hardening", () => {
       const { dispatchModal, modal } = useCalendarModalState(
         props.sourcesByLocalId,
         props.sourcesReady,
+        viewItem,
       );
       useEffect(() => {
         observed.state = modal;
@@ -281,7 +238,7 @@ describe("CalendarEventModal hardening", () => {
         item: SAMPLE_ITEM,
         occurrenceDate: "2026-06-10",
         source,
-        type: "open-item",
+        type: "open-edit-event",
       });
     });
     expect(observed.state.status).toBe("editing-event");
@@ -322,6 +279,30 @@ describe("CalendarEventModal hardening", () => {
     // Once a ready query confirms the source is gone, the modal closes.
     view.rerender(<Probe sourcesByLocalId={new Map()} sourcesReady={true} />);
     expect(observed.state.status).toBe("closed");
+    expect(viewed).toEqual([]);
+
+    // A calendar that became read-only shows the event instead of its form.
+    view.rerender(
+      <Probe sourcesByLocalId={readySources} sourcesReady={true} />,
+    );
+    act(() => {
+      observed.dispatch?.({
+        item: SAMPLE_ITEM,
+        occurrenceDate: "2026-06-10",
+        source,
+        type: "open-edit-event",
+      });
+    });
+    view.rerender(
+      <Probe
+        sourcesByLocalId={
+          new Map([[source.localId, { ...source, canWrite: false }]])
+        }
+        sourcesReady={true}
+      />,
+    );
+    expect(observed.state.status).toBe("closed");
+    expect(viewed).toEqual([`${SAMPLE_ITEM.title} on 2026-06-10`]);
   });
 
   test("CalendarCreateModal keeps stable per-folder localIds across switches and does not silently fall back on folder loss", async () => {
