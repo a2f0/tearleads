@@ -8,14 +8,19 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { type ComponentProps, createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
+  createContainerInfoPanel,
   createContainerInfoPanelElement,
   createTestContainerGroup,
   createTestContainerInfo,
+  createTestContainerSecurity,
   renderContainerInfoPanel,
 } from "../../../../../test/helpers/explorer/containerInfoFixtures";
+import { EXPLORER_LABELS } from "../../labels";
 import type { MiniAppWindowPosition } from "../../types";
+import { ExplorerInfoNavigationProvider } from "../row-detail/ExplorerInfoNavigation";
 import type { ExplorerContainerInfoPanel } from "./ExplorerContainerInfoPanel";
 
 const ICON_RESULT_NODE: ContainerNode = {
@@ -86,6 +91,76 @@ test("container info tabs split general, icon, sharing, security, and sync detai
   fireEvent.click(view.getByRole("tab", { name: "Sync" }));
   expect(view.getByText("Sync Cursors")).toBeTruthy();
   expect(view.getByText("Container contents")).toBeTruthy();
+});
+
+test("a linked row says so on a tab whose table did not come", async () => {
+  const view = renderContainerInfoPanel({
+    initialPlace: { rowKey: "container-1", tab: "security" },
+    loadContainerInfo: async () => ({
+      ...createTestContainerInfo(),
+      remoteInfo: null,
+    }),
+  });
+  expect(
+    await view.findByText(EXPLORER_LABELS.containerInfoNoRemoteInfo),
+  ).toBeTruthy();
+  expect(view.getByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeTruthy();
+});
+
+test("nothing is said to be missing before the info starts to load", () => {
+  const firstPaint = renderToStaticMarkup(
+    createContainerInfoPanelElement({
+      initialPlace: { rowKey: "container-1", tab: "security" },
+    }),
+  );
+  expect(firstPaint).toContain(EXPLORER_LABELS.containerInfoTabsLabel);
+  expect(firstPaint).not.toContain(EXPLORER_LABELS.containerInfoNoRemoteInfo);
+});
+
+test("a linked row of another folder waits for that folder's info", async () => {
+  const closed: string[] = [];
+  const loadContainerInfo = async (containerId: string) => {
+    const info = createTestContainerInfo();
+    const security = createTestContainerSecurity();
+    const path = security.path.map((entry) => ({ ...entry, containerId }));
+    return {
+      ...info,
+      remoteInfo: info.remoteInfo && {
+        ...info.remoteInfo,
+        security: { ...security, path },
+      },
+    };
+  };
+  const openFolder = (containerId: string, rowKey: string | null) =>
+    createElement(
+      ExplorerInfoNavigationProvider,
+      {
+        value: {
+          closeInfoRow: () => closed.push(containerId),
+          openInfoRow: () => undefined,
+          place: { rowKey, tab: "security" },
+          selectInfoTab: () => undefined,
+        },
+      },
+      createContainerInfoPanel({ containerId, loadContainerInfo }),
+    );
+  const view = render(openFolder("container-1", null));
+  expect(await view.findByRole("table")).toBeTruthy();
+
+  view.rerender(openFolder("container-2", "container-2"));
+  expect(await view.findByRole("region")).toBeTruthy();
+  expect(closed).toEqual([]);
+});
+
+test("a linked row leaves a failed load to its own error", async () => {
+  const view = renderContainerInfoPanel({
+    initialPlace: { rowKey: "container-1", tab: "security" },
+    loadContainerInfo: async () => {
+      throw new Error("info unavailable");
+    },
+  });
+  expect(await view.findByText(/info unavailable/u)).toBeTruthy();
+  expect(view.queryByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeNull();
 });
 
 // The SDK binds the submitted label to the signed group name, so the label

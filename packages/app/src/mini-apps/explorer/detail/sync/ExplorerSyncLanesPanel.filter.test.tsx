@@ -4,8 +4,9 @@ import type {
   SyncLaneSnapshot,
   SyncLaneStatus,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent } from "@testing-library/react";
 import { createElement } from "react";
+import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import {
   createSnapshot,
   updatedAt,
@@ -69,7 +70,7 @@ function createPanelElement(input: {
 }
 
 function renderSyncLanesPanel(snapshot: DomainSyncSnapshot) {
-  return render(createPanelElement({ snapshot }));
+  return renderInfoPage(createPanelElement({ snapshot }));
 }
 
 function getLaneRowCount(container: HTMLElement): number {
@@ -89,7 +90,7 @@ function getLaneRowStatuses(container: HTMLElement): string[] {
 // repeat these words in the list below are plain spans, so the role narrows the
 // match to the tile even where the label is not unique on the page.
 function getMetricTile(
-  view: ReturnType<typeof render>,
+  view: ReturnType<typeof renderInfoPage>,
   label: RegExp,
 ): HTMLElement {
   return view.getByRole("button", { name: label });
@@ -175,7 +176,7 @@ test("ExplorerSyncLaneOverview distinguishes a filtered-empty list from no lanes
 
 test("ExplorerSyncLaneOverview keeps the filter across a lane detail round trip", () => {
   const snapshot = createSnapshot(MIXED_LANES);
-  const view = render(createPanelElement({ snapshot }));
+  const view = renderInfoPage(createPanelElement({ snapshot }));
 
   fireEvent.click(getMetricTile(view, /Queued/u));
   expect(getLaneRowCount(view.container)).toBe(2);

@@ -5,7 +5,7 @@ import {
   type DocumentInfo,
   type DocumentSummary,
 } from "@tearleads/client-sdk";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo } from "react";
 import type { ThemedIcon } from "../../../../components/icons/iconGlyph";
 import {
   MiniAppPanel,
@@ -19,6 +19,7 @@ import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSet
 import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { EXPLORER_LABELS } from "../../labels";
 import { canWriteDocumentSummary } from "../../model/containerRules";
+import type { ExplorerInfoTabOf } from "../../model/explorerInfoPlace";
 import { getDocumentLinkedContainerIds } from "../../model/targetOptions";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { compactId } from "../compactId";
@@ -27,19 +28,14 @@ import {
   ExplorerIconTab,
 } from "../ExplorerIconTab";
 import { ExplorerInfoHeader } from "../ExplorerInfoHeader";
+import { useExplorerInfoTab } from "../row-detail/ExplorerInfoNavigation";
 import { ExplorerDocumentInfoAttachmentsSection } from "./ExplorerDocumentInfoAttachmentsSection";
+import { ExplorerDocumentInfoAttributionSections } from "./ExplorerDocumentInfoAttributionSections";
 import {
   ExplorerDocumentInfoAuthorizingContainersSection,
   ExplorerDocumentInfoLinksStatus,
 } from "./ExplorerDocumentInfoContainersSection";
-import { ExplorerDocumentInfoEditRangesSection } from "./ExplorerDocumentInfoEditRangesSection";
-import {
-  ExplorerDocumentInfoBlameSection,
-  ExplorerDocumentInfoCharacterBlameSection,
-  ExplorerDocumentInfoContributorsSection,
-  ExplorerDocumentInfoFieldBlameSection,
-  ExplorerDocumentInfoGeneralSection,
-} from "./ExplorerDocumentInfoGeneralSections";
+import { ExplorerDocumentInfoGeneralSection } from "./ExplorerDocumentInfoGeneralSections";
 import { ExplorerDocumentInfoSecurityTab } from "./ExplorerDocumentInfoSecuritySections";
 import { ExplorerLinkedContainerSection } from "./ExplorerLinkedContainers";
 import type { OpenBlobBrowserRoute } from "./explorerDocumentInfoAttachmentRows";
@@ -47,8 +43,7 @@ import { useExplorerDocumentInfo } from "./useExplorerDocumentInfo";
 import { useExplorerDocumentInfoIcon } from "./useExplorerDocumentInfoIcon";
 import { useExplorerDocumentSummary } from "./useExplorerDocumentSummary";
 
-type DocumentInfoTabId =
-  "general" | "icon" | "attribution" | "links" | "blobs" | "security";
+type DocumentInfoTabId = ExplorerInfoTabOf<"document-info">;
 
 const DOCUMENT_INFO_TABS: ReadonlyArray<
   MiniAppTabDescriptor<DocumentInfoTabId>
@@ -123,64 +118,6 @@ function getDocumentInfoLinkedContainerIds(input: {
   return linkedContainerIds && linkedContainerIds.length > 0
     ? linkedContainerIds
     : defaultContainerIds;
-}
-
-function ExplorerDocumentInfoTabs(params: {
-  activeTab: DocumentInfoTabId;
-  idPrefix: string;
-  setActiveTab: (tab: DocumentInfoTabId) => void;
-}) {
-  return (
-    <MiniAppTabList
-      activeTab={params.activeTab}
-      idPrefix={params.idPrefix}
-      label={EXPLORER_LABELS.documentInfoTabsLabel}
-      onSelect={params.setActiveTab}
-      tabs={DOCUMENT_INFO_TABS}
-    />
-  );
-}
-
-/** Who wrote what: the Attribution tab, split out of General. */
-function ExplorerDocumentInfoAttributionSections(params: {
-  attributionUserLabelResolver?:
-    | ExplorerAttributionUserLabelResolver
-    | undefined;
-  documentInfo: DocumentInfo | null;
-  loadDocumentAttributionRanges: ExplorerDocumentAttributionRangesLoader;
-  requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester;
-  showDocumentEditRanges: boolean;
-}) {
-  return (
-    <>
-      <ExplorerDocumentInfoContributorsSection
-        attributionUserLabelResolver={params.attributionUserLabelResolver}
-        documentInfo={params.documentInfo}
-      />
-      {params.showDocumentEditRanges ? (
-        <ExplorerDocumentInfoEditRangesSection
-          attributionUserLabelResolver={params.attributionUserLabelResolver}
-          documentInfo={params.documentInfo}
-          loadDocumentAttributionRanges={params.loadDocumentAttributionRanges}
-          requestAttributionProfileHydration={
-            params.requestAttributionProfileHydration
-          }
-        />
-      ) : null}
-      <ExplorerDocumentInfoCharacterBlameSection
-        attributionUserLabelResolver={params.attributionUserLabelResolver}
-        documentInfo={params.documentInfo}
-      />
-      <ExplorerDocumentInfoBlameSection
-        attributionUserLabelResolver={params.attributionUserLabelResolver}
-        documentInfo={params.documentInfo}
-      />
-      <ExplorerDocumentInfoFieldBlameSection
-        attributionUserLabelResolver={params.attributionUserLabelResolver}
-        documentInfo={params.documentInfo}
-      />
-    </>
-  );
 }
 
 function ExplorerDocumentInfoTabPanel(params: {
@@ -327,7 +264,10 @@ function useDocumentAttributionProfileHydration(
 
 function useExplorerDocumentInfoPanelState(params: Props) {
   const tabIdPrefix = useId();
-  const [activeTab, setActiveTab] = useState<DocumentInfoTabId>("general");
+  const [activeTab, setActiveTab] = useExplorerInfoTab(
+    DOCUMENT_INFO_TABS,
+    "general",
+  );
   const { documentInfo, documentInfoError, isLoadingDocumentInfo } =
     useExplorerDocumentInfo({
       load: params.loadDocumentInfo,
@@ -382,9 +322,6 @@ function useExplorerDocumentInfoPanelState(params: Props) {
     setDocumentIcon: params.setDocumentIcon,
   });
 
-  useEffect(() => {
-    setActiveTab("general");
-  }, [params.localId]);
   useDocumentAttributionProfileHydration(
     documentInfo,
     params.requestAttributionProfileHydration,
@@ -439,10 +376,12 @@ export function ExplorerDocumentInfoPanel(params: Props) {
         title={EXPLORER_LABELS.documentInfoTitle}
       />
       <div className="explorer-info">
-        <ExplorerDocumentInfoTabs
+        <MiniAppTabList
           activeTab={model.activeTab}
           idPrefix={model.tabIdPrefix}
-          setActiveTab={model.setActiveTab}
+          label={EXPLORER_LABELS.documentInfoTabsLabel}
+          onSelect={model.setActiveTab}
+          tabs={DOCUMENT_INFO_TABS}
         />
         {model.isLoadingDocumentInfo && !model.documentInfo ? (
           <MiniAppStatus>{EXPLORER_LABELS.documentInfoLoading}</MiniAppStatus>

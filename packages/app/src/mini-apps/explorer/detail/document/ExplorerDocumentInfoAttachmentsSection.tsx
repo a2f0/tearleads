@@ -1,5 +1,4 @@
 import type { DocumentInfo } from "@tearleads/client-sdk";
-import { useMemo } from "react";
 import {
   MiniAppInfoSection,
   MiniAppStatus,
@@ -8,23 +7,19 @@ import {
   MiniAppCompactTableCell,
   type MiniAppCompactTableField,
   MiniAppCompactTableHeader,
-  MiniAppTable,
   MiniAppTableActionButton,
   MiniAppTableCell,
   type MiniAppTableColumn,
-  MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
-  useMiniAppCompactTableFrame,
 } from "../../../../components/mini-app/MiniAppTable";
-import { getMiniAppVirtualFrameStyle } from "../../../../components/mini-app/virtual/MiniAppVirtual";
-import { classNames } from "../../../../components/shared/classNames";
 import { EXPLORER_LABELS } from "../../labels";
 import {
   ExplorerInfoRowDetailButton,
   type ExplorerInfoRowDetailOpeners,
   useExplorerInfoRowDetail,
 } from "../row-detail/ExplorerInfoRowDetail";
+import { ExplorerInfoTable } from "../row-detail/ExplorerInfoTable";
 import {
   type AttachmentDisplayRow,
   getAttachmentDetail,
@@ -88,8 +83,8 @@ function getAttachmentColumns(
   ];
 }
 
-function getAttachmentRowKey(row: AttachmentDisplayRow): string {
-  return row.key;
+function getAttachmentDetailKey(row: AttachmentDisplayRow): string {
+  return row.detailKey;
 }
 
 function AttachmentBlobButton(params: { row: AttachmentDisplayRow }) {
@@ -107,7 +102,7 @@ function AttachmentNameButton(params: {
 }) {
   return (
     <ExplorerInfoRowDetailButton
-      onOpen={params.openers.openFromControl}
+      openers={params.openers}
       text={params.row.name.text}
       title={params.row.name.title}
     />
@@ -182,50 +177,42 @@ function AttachmentRow(params: {
 }
 
 function AttachmentsTable(params: {
+  getRowDetailOpeners: (
+    row: AttachmentDisplayRow,
+  ) => ExplorerInfoRowDetailOpeners;
   rows: ReadonlyArray<AttachmentDisplayRow>;
 }) {
-  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
-  const columns = useMemo(() => getAttachmentColumns(compact), [compact]);
-  const { detailOverlay, getRowDetailOpeners } = useExplorerInfoRowDetail({
-    getDetail: getAttachmentDetail,
-    getKey: getAttachmentRowKey,
-    rows: params.rows,
-  });
-
   return (
-    <>
-      <MiniAppTableFrame
-        className={classNames(
-          compact &&
-            "mini-app-table-frame--compact mini-app-table-frame--two-line",
-        )}
-        ref={frameRef}
-        style={getMiniAppVirtualFrameStyle(rowHeight)}
-      >
-        <MiniAppTable
-          aria-label={EXPLORER_LABELS.documentInfoAttachmentsHeading}
-          columns={columns}
-        >
-          {params.rows.map((row) => (
-            <AttachmentRow
-              compact={compact}
-              key={row.key}
-              openers={getRowDetailOpeners(row)}
-              row={row}
-            />
-          ))}
-        </MiniAppTable>
-      </MiniAppTableFrame>
-      {detailOverlay}
-    </>
+    <ExplorerInfoTable
+      ariaLabel={EXPLORER_LABELS.documentInfoAttachmentsHeading}
+      getColumns={getAttachmentColumns}
+      getRowDetailOpeners={params.getRowDetailOpeners}
+      renderRow={(row, compact, openers) => (
+        <AttachmentRow
+          compact={compact}
+          key={row.key}
+          openers={openers}
+          row={row}
+        />
+      )}
+      rows={params.rows}
+    />
   );
+}
+
+/**
+ * Whether the server has nothing of the document. Until this device's own
+ * record of it is read, its info has no document id either, nor any date.
+ */
+function isNeverUploaded(local: DocumentInfo["local"]): boolean {
+  return local.updatedAt !== null && local.documentId === null;
 }
 
 export function ExplorerDocumentInfoAttachmentsSection(params: {
   documentInfo: DocumentInfo;
   openBlobBrowserRoute: OpenBlobBrowserRoute;
 }) {
-  const { attachments, remoteInfo } = params.documentInfo;
+  const { attachments, local, remoteInfo } = params.documentInfo;
   const remoteBindings = remoteInfo?.activeAttachmentBindings ?? [];
   const { localRows, remoteRows } = getExplorerDocumentInfoAttachmentRows({
     attachments,
@@ -239,17 +226,32 @@ export function ExplorerDocumentInfoAttachmentsSection(params: {
       getRemoteAttachmentDisplayRow(row, params.openBlobBrowserRoute),
     ),
   ];
+  const { getRowDetailOpeners, openRow, openRowStatus } =
+    useExplorerInfoRowDetail({
+      // Offline, what only the server has is not among the rows.
+      allRowsLoaded: remoteInfo != null || isNeverUploaded(local),
+      getDetail: getAttachmentDetail,
+      getKey: getAttachmentDetailKey,
+      rows,
+    });
+  if (openRow) {
+    return openRow;
+  }
 
   return (
     <MiniAppInfoSection
       heading={EXPLORER_LABELS.documentInfoAttachmentsHeading}
     >
+      {openRowStatus}
       {rows.length === 0 ? (
         <MiniAppStatus>
           {EXPLORER_LABELS.documentInfoNoAttachments}
         </MiniAppStatus>
       ) : (
-        <AttachmentsTable rows={rows} />
+        <AttachmentsTable
+          getRowDetailOpeners={getRowDetailOpeners}
+          rows={rows}
+        />
       )}
     </MiniAppInfoSection>
   );

@@ -6,15 +6,16 @@ import type {
   DocumentSummary,
 } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
-import { type RenderResult, render } from "@testing-library/react";
+import type { RenderResult } from "@testing-library/react";
 import { createElement } from "react";
-import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
-import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
-import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
+import { ExplorerDocumentInfoPanel } from "../../../src/mini-apps/explorer/detail/document/ExplorerDocumentInfoPanel";
 import {
   createDocumentInfo,
   createRemoteInfoWith,
-} from "./ExplorerDocumentInfoSections.testFixtures";
+} from "../../../src/mini-apps/explorer/detail/document/ExplorerDocumentInfoSections.testFixtures";
+import type { ExplorerAttributionProfileHydrationRequester } from "../../../src/mini-apps/explorer/hooks/explorerAttributionReadModel";
+import type { SetExplorerDocumentIcon } from "../../../src/stores/explorer/useSetExplorerDocumentIcon";
+import { renderInfoPage } from "./infoPage";
 
 const nodes = [
   {
@@ -105,7 +106,9 @@ export interface DocumentInfoPanelTestInput {
 export function renderDocumentInfoPanel(
   input: DocumentInfoPanelTestInput,
 ): RenderResult {
-  return render(createElement(ExplorerDocumentInfoPanel, panelProps(input)));
+  return renderInfoPage(
+    createElement(ExplorerDocumentInfoPanel, panelProps(input)),
+  );
 }
 
 export function panelProps(input: DocumentInfoPanelTestInput) {

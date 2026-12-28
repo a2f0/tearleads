@@ -15,8 +15,9 @@ export type SecurityPathEntry = NonNullable<
 >["path"][number];
 export type SyncCursor = ContainerRemoteInfo["syncCursors"][number];
 
+/** The folder alone: its manifest changes while the entry stays the same. */
 export function getSecurityPathKey(entry: SecurityPathEntry): string {
-  return `${entry.containerId}:${entry.manifestHash}`;
+  return entry.containerId;
 }
 
 export function getSecurityPathRecipientSummary(
