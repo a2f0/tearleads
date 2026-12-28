@@ -223,10 +223,7 @@ function testDemoContinuitySeeding(site: () => ProductionSite): void {
       await waitForServiceWorker(page);
 
       await leftPane.getByRole("button", { exact: true, name: "Menu" }).click();
-      await page
-        .locator(".menu")
-        .getByRole("button", { name: "System Monitor" })
-        .click();
+      await leftPane.getByRole("link", { name: "System Monitor" }).click();
       const seedTab = leftPane.getByRole("tab", { name: "Seed" });
       await expect(seedTab).toBeVisible({ timeout: 30_000 });
       await seedTab.click();
