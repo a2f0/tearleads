@@ -25,6 +25,7 @@ import {
   DocumentContext,
   useDocumentReadOnly,
 } from "../../stores/documents/DocumentsProvider";
+import { useDocumentRowPlace } from "./DocumentRowPlace";
 import { DocumentFind } from "./find/DocumentFind";
 import { useDomDocumentFind } from "./find/useDomDocumentFind";
 import "./StructuredDocument.css";
@@ -104,10 +105,11 @@ export function StructuredDocument(params: StructuredDocumentProps) {
   const { attachments, fields, findEnabled = true, leading } = params;
   const rootRef = useRef<HTMLDivElement>(null);
   const activeDocument = useContext(DocumentContext);
+  const { isRowShown } = useDocumentRowPlace();
   const find = useDomDocumentFind({
     containerRef: rootRef,
     documentKey: activeDocument,
-    enabled: findEnabled,
+    enabled: findEnabled && !isRowShown,
     toolbarActionId: "structured-document-find",
   });
 
@@ -138,7 +140,8 @@ const STRUCTURED_DOCUMENT_DONE_ACTION = "Done";
  * A host-forced read-only document (e.g. one opened from the Trash) drops the
  * affordance entirely rather than showing it disabled: the whole document is
  * read-only, not merely un-editable right now. `hidden` does the same for a
- * host that supplies its own edit control.
+ * host that supplies its own edit control, and so does the detail of a row
+ * while it stands in for the document.
  */
 export function useStructuredDocumentEditAction(params: {
   disabled: boolean;
@@ -157,6 +160,7 @@ export function useStructuredDocumentEditAction(params: {
     onToggleEditing,
   } = params;
   const readOnly = useDocumentReadOnly();
+  const { isRowShown } = useDocumentRowPlace();
   const editAction = useMemo(
     () => ({
       disabled,
@@ -173,7 +177,7 @@ export function useStructuredDocumentEditAction(params: {
     [disabled, editingLabel, id, isEditing, onToggleEditing],
   );
 
-  useWindowTitleBarAction(readOnly || hidden ? null : editAction);
+  useWindowTitleBarAction(readOnly || hidden || isRowShown ? null : editAction);
 }
 
 function StructuredDocumentReadField(

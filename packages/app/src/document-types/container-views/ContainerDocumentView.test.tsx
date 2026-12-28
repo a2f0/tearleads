@@ -13,9 +13,13 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { HostBack } from "../../../test/helpers/documentRowHost";
+import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import * as Contact from "../contact/ContactDocumentApp";
 import * as Notes from "../note/NoteDocumentApp";
 import { getDocumentTypeDefinition } from "../registry";
+import { DocumentRowDetail } from "../shared/DocumentRowDetail";
+import { useDocumentRowPlace } from "../shared/DocumentRowPlace";
 import { ContainerDocumentView } from "./ContainerDocumentView";
 
 afterEach(cleanup);
@@ -179,6 +183,54 @@ test("registered primary renders with its exact identity and can return to Conte
     expect(view.queryByText("Contact local-contact in folder") !== null).toBe(
       true,
     );
+  } finally {
+    renderer.mockRestore();
+  }
+});
+
+test("a row opened in a folder's view stands in for the view, under its title", async () => {
+  function RowOpener() {
+    const { openRow, openRowId } = useDocumentRowPlace();
+    return (
+      <>
+        <button onClick={() => openRow("row", null)} type="button">
+          Open row
+        </button>
+        {openRowId ? (
+          <DocumentRowDetail
+            createdAt=""
+            createdBy={{ status: "unknown" }}
+            currentAuthorId={null}
+            fields={[]}
+            title="Home"
+            updatedAt=""
+            updatedBy={{ status: "unknown" }}
+          />
+        ) : null}
+      </>
+    );
+  }
+  const definition = getDocumentTypeDefinition("contact");
+  const renderer = spyOn(definition, "ContainerView").mockImplementation(
+    RowOpener,
+  );
+  try {
+    const view = render(
+      <WithWindowToolbar>
+        <HostBack />
+        <ContainerDocumentView {...props()}>
+          <div>Normal listing</div>
+        </ContainerDocumentView>
+      </WithWindowToolbar>,
+    );
+    const opener = await view.findByRole("button", { name: "Open row" });
+    fireEvent.click(opener);
+    const place = view.getByRole("region", { name: "Home" }).parentElement
+      ?.parentElement;
+    expect(place?.contains(opener)).toBe(true);
+    expect(place?.contains(view.getByText("Ada"))).toBe(false);
+    fireEvent.click(view.getByRole("button", { name: "Back to Document" }));
+    expect(view.queryByRole("region", { name: "Home" })).toBeNull();
   } finally {
     renderer.mockRestore();
   }

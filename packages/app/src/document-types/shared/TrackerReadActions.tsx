@@ -8,16 +8,15 @@ export function TrackerReadActions(params: {
   actionsAriaLabel: string;
   className?: string | undefined;
   detailLabel: string;
-  detailsOpen: boolean;
   directAriaLabel: string;
   onEnterEdit?: (() => void) | undefined;
-  onOpenDetails: () => void;
+  /** Given the row's button, which focus comes back to. */
+  onOpenDetails: (opener: HTMLElement | null) => void;
 }) {
   const {
     actionsAriaLabel,
     className,
     detailLabel,
-    detailsOpen,
     directAriaLabel,
     onEnterEdit,
     onOpenDetails,
@@ -36,11 +35,9 @@ export function TrackerReadActions(params: {
     // making keyboard and pointer users traverse a one-item menu.
     return (
       <MiniAppRowActionsButton
-        aria-expanded={detailsOpen}
-        aria-haspopup="dialog"
         aria-label={directAriaLabel}
         className={classNames("tracker-read-actions", className)}
-        onClick={onOpenDetails}
+        onClick={(event) => onOpenDetails(event.currentTarget)}
       />
     );
   }
@@ -84,11 +81,8 @@ export function TrackerReadActions(params: {
             icon={InfoIcon}
             label={detailLabel}
             onClick={() => {
-              // Restore focus to the trigger before the overlay mounts so its
-              // own close-time focus restore has a stable destination.
-              actionsButtonRef.current?.focus();
               closeMenu();
-              onOpenDetails();
+              onOpenDetails(actionsButtonRef.current);
             }}
           />
         </Menu>

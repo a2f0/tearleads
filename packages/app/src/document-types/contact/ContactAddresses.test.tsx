@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { DocumentRowPlace } from "../shared/DocumentRowPlace";
 import { ContactAddresses } from "./ContactAddresses";
 import type { ContactAddressFields } from "./contactAddressModel";
 
@@ -258,6 +259,7 @@ test("address cards retain postal strings and omit unknown row kinds", () => {
         }),
       ])}
     />,
+    { wrapper: DocumentRowPlace },
   );
   const card = within(view.getByRole("group", { name: "Home" }));
   expect(card.getByText("Street address")).toBeTruthy();
@@ -266,6 +268,6 @@ test("address cards retain postal strings and omit unknown row kinds", () => {
   expect(view.queryByText("Hidden future content")).toBeNull();
   expect(view.queryByRole("button", { name: "Add address" })).toBeNull();
   fireEvent.click(card.getByRole("button", { name: "Details / attribution" }));
-  expect(view.getByRole("dialog", { name: "Home — attribution" })).toBeTruthy();
+  expect(view.getByRole("region", { name: "Home — attribution" })).toBeTruthy();
   expect(view.queryByText(/self-attested-impostor/)).toBeNull();
 });

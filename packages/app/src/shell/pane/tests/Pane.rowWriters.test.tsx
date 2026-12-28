@@ -143,10 +143,7 @@ async function addHome(contacts: HTMLElement) {
 
 /** Changes the street of the address, and leaves its attribution open. */
 async function moveHome(contacts: HTMLElement, street: string) {
-  await click(
-    screen.getByRole("dialog", { name: "Home — attribution" }),
-    "Close",
-  );
+  await click(contacts, "Back");
   const home = within(contacts).getByRole("group", { name: "Home" });
   await click(home, "Edit address");
   await fillInAddress(contacts, { "Street address": street });
@@ -165,7 +162,7 @@ const attributionReads = () =>
 
 const shownWriters = () =>
   writersInAttribution(
-    screen.getByRole("dialog", { name: "Home — attribution" }),
+    screen.getByRole("region", { name: "You: Home — attribution" }),
   );
 
 test(

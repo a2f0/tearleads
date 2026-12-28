@@ -7,6 +7,7 @@ import {
   UNPROVEN_WRITER,
 } from "../../../test/helpers/rowWriters";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
+import { DocumentRowPlace } from "./DocumentRowPlace";
 import { TrackerReadCard } from "./TrackerReadCard";
 
 afterEach(cleanup);
@@ -37,6 +38,7 @@ function shownWriters(resolveRowWriter?: RowWriterResolver) {
       resolveRowWriter={resolveRowWriter}
       row={ENTRY}
     />,
+    { wrapper: DocumentRowPlace },
   );
   fireEvent.click(screen.getByRole("button", { name: "Entry 1 attribution" }));
   return screen.getAllByText(/2026-07-16/u).map((line) => line.textContent);

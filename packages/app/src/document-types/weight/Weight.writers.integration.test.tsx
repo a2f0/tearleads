@@ -6,9 +6,9 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { DocumentRowHost } from "../../../test/helpers/documentRowHost";
 import { writersInAttribution } from "../../../test/helpers/rowWriters";
 import { bootRealEngineAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
-import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import {
   type AppDocumentContextValue,
   DocumentsProvider,
@@ -38,10 +38,10 @@ async function openWeightLog(documentId: string | null) {
         initialDocumentKind="weight"
         localId={LOCAL_ID}
       >
-        <WithWindowToolbar>
+        <DocumentRowHost>
           <Probe />
           <Weight />
-        </WithWindowToolbar>
+        </DocumentRowHost>
       </DocumentsProvider>
     ),
     rootContainerId: ROOT_ID,
@@ -94,9 +94,9 @@ async function shownWriters(entry: string) {
   );
   fireEvent.click(screen.getByRole("button", { name: "Attribution" }));
   const shown = writersInAttribution(
-    screen.getByRole("dialog", { name: entry }),
+    screen.getByRole("region", { name: entry }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Document" }));
   return shown;
 }
 

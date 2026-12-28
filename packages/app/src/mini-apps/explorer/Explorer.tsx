@@ -35,7 +35,7 @@ import {
   ExplorerItemViewProvider,
   useExplorerItemViewState,
 } from "./detail/item-views/explorerItemViewContext";
-import { ExplorerInfoNavigationProvider } from "./detail/row-detail/ExplorerInfoNavigation";
+import { ExplorerNavigationProviders } from "./detail/row-detail/ExplorerNavigationProviders";
 import { useExplorerViewBreadcrumb } from "./diagnostics/useExplorerViewBreadcrumb";
 import { useExplorerRoutedChromeActions } from "./ExplorerRoutedChrome";
 import type { ExplorerAttributionProfileHydrationRequester } from "./hooks/explorerAttributionReadModel";
@@ -123,7 +123,7 @@ function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
   const dbReady = appData.infra.dbStatus === "ready";
 
   return (
-    <ExplorerInfoNavigationProvider value={model.routeState.infoNavigation}>
+    <ExplorerNavigationProviders routeState={model.routeState}>
       <ExplorerDetailPanel
         {...explorerDetailModelProps(model)}
         onRecoveryChanged={model.onRecoveryChanged}
@@ -193,7 +193,7 @@ function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
         versionCopy={model.documentVersionCopy}
         visibleSystemSlots={model.explorer.visibleSystemSlots}
       />
-    </ExplorerInfoNavigationProvider>
+    </ExplorerNavigationProviders>
   );
 }
 

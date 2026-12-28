@@ -1,9 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import {
-  DocumentRowDetailOverlay,
-  type RowDetailField,
-} from "./DocumentRowDetail";
+import { DocumentRowDetail, type RowDetailField } from "./DocumentRowDetail";
+import { useDocumentRowPlace } from "./DocumentRowPlace";
 import { TrackerReadActions } from "./TrackerReadActions";
 import { type TrackerReadColumn, TrackerReadTable } from "./TrackerReadTable";
 import type { TrackerIndexRow } from "./trackerIndexColumns";
@@ -56,13 +54,13 @@ export function TrackerIndexTable<
     showFieldValues,
     sortMenuLabel,
   } = params;
-  const [detailRowId, setDetailRowId] = useState<string | null>(null);
+  const { openRow, openRowId } = useDocumentRowPlace();
   const rows = useMemo(() => buildRows(entries), [buildRows, entries]);
   const columns = useMemo(
     () => getColumns({ currentAuthorId, resolveRowWriter }),
     [currentAuthorId, getColumns, resolveRowWriter],
   );
-  const detailRow = rows.find((row) => row.entry.id === detailRowId) ?? null;
+  const detailRow = rows.find((row) => row.entry.id === openRowId) ?? null;
 
   return (
     <>
@@ -78,12 +76,11 @@ export function TrackerIndexTable<
           <TrackerReadActions
             actionsAriaLabel={actionsAriaLabel(row)}
             detailLabel={detailLabel}
-            detailsOpen={detailRowId === row.entry.id}
             directAriaLabel={directAriaLabel(row)}
             onEnterEdit={
               onEnterEdit ? () => onEnterEdit(row.entry.id) : undefined
             }
-            onOpenDetails={() => setDetailRowId(row.entry.id)}
+            onOpenDetails={(opener) => openRow(row.entry.id, opener)}
           />
         )}
         rowKey={(row) => row.entry.id}
@@ -91,7 +88,7 @@ export function TrackerIndexTable<
         sortMenuLabel={sortMenuLabel}
       />
       {detailRow ? (
-        <DocumentRowDetailOverlay
+        <DocumentRowDetail
           createdAt={detailRow.entry.createdAt}
           createdBy={resolveTrackerRowWriter(
             detailRow.entry.createdByPeer,
@@ -100,7 +97,6 @@ export function TrackerIndexTable<
           )}
           currentAuthorId={currentAuthorId}
           fields={[...detailFields(detailRow.entry, resolveRowWriter)]}
-          onClose={() => setDetailRowId(null)}
           title={detailTitle(detailRow)}
           updatedAt={detailRow.entry.updatedAt}
           updatedBy={resolveTrackerRowWriter(
