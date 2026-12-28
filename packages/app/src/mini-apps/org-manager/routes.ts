@@ -158,7 +158,7 @@ export function parseOrgManagerRouteSegments(
       }
       const tab = parseTab(TABS.groups, second);
       return tab === "policy-history"
-        ? { groupId: first, stateHash: third ?? null, tab, view }
+        ? { groupId: first, stateHash: third || null, tab, view }
         : { groupId: first, tab, view };
     }
     case "grants":
@@ -166,7 +166,7 @@ export function parseOrgManagerRouteSegments(
     case "organization": {
       const tab = parseTab(TABS.organization, first);
       return tab === "policy-history"
-        ? { stateHash: second ?? null, tab, view }
+        ? { stateHash: second || null, tab, view }
         : { tab, view };
     }
     case "usage":

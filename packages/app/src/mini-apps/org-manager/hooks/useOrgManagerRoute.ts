@@ -2,7 +2,14 @@ import {
   type MiniAppRouteSetOptions,
   useMiniAppRouteState,
 } from "@tearleads/windowing";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   areOrgManagerRoutesEqual,
   DEFAULT_ORG_MANAGER_ROUTE,
@@ -75,21 +82,20 @@ function useOrgManagerRouteActions(
       openGrantRoute: (grantRef: OrgManagerGrantRouteRef) =>
         setRoute({ grantRef, view: "grants" }),
       openPolicyVersion,
-      /** Opens a group, or the list of groups with null. */
+      /**
+       * Opens a group. Null closes one that is gone, which Back must not lead
+       * to again.
+       */
       selectGroup: (groupId: string | null) =>
-        setRoute(
-          groupId === null
-            ? orgManagerSectionRoute("groups")
-            : orgManagerGroupRoute(groupId),
-        ),
+        groupId === null
+          ? replaceRoute(orgManagerSectionRoute("groups"))
+          : setRoute(orgManagerGroupRoute(groupId)),
       selectTab,
-      /** Opens a user, or the roster with null. */
+      /** Opens a user. Null closes one that is gone, as for a group. */
       selectUser: (userId: string | null) =>
-        setRoute(
-          userId === null
-            ? orgManagerSectionRoute("directory")
-            : orgManagerUserRoute(userId),
-        ),
+        userId === null
+          ? replaceRoute(orgManagerSectionRoute("directory"))
+          : setRoute(orgManagerUserRoute(userId)),
       setView: (view: OrgManagerView) => setRoute(orgManagerSectionRoute(view)),
     };
   }, [routeRef, setRoute]);
@@ -131,7 +137,7 @@ export function useOrgManagerRoute(params: {
     [setBaseRoute],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     routeRef.current = route;
     selectedGroupIdRef.current = selectedGroupId;
     selectedUserIdRef.current = selectedUserId;

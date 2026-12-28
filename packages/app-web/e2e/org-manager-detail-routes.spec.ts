@@ -65,6 +65,15 @@ test("a user opens beside the sections on a tablet, and reopens from a link to a
   await expect(rosterRow(page).first()).toBeVisible();
 });
 
+test("a link to a user the roster does not have shows the roster", async ({
+  page,
+}) => {
+  await page.goto("/app/org-manager/directory/nobody/groups");
+  await expect(rosterRow(page).first()).toBeVisible({ timeout: 60_000 });
+  await expect(page).toHaveURL(/\/org-manager\/directory$/u);
+  await expect(page.getByText("Failed to load user detail")).toHaveCount(0);
+});
+
 test("a group's grants and the device's usage reopen from their links", async ({
   page,
 }) => {

@@ -38,6 +38,11 @@ function RoutedWrapper({ children }: { children: ReactNode }) {
   );
 }
 
+type Route = ReturnType<typeof useOrgManagerRoute>;
+
+const closeGroup = (route: Route) => route.selectGroup(null);
+const closeUser = (route: Route) => route.selectUser(null);
+
 /** Org Manager's route in the routed shell, with its path and Back. */
 function renderRoute(initialProps: RouteParams = LOADED) {
   const { rerender, result } = renderHook(
@@ -49,9 +54,7 @@ function renderRoute(initialProps: RouteParams = LOADED) {
   );
   return {
     back: () => act(() => result.current.path.goBack()),
-    navigate: (
-      go: (route: ReturnType<typeof useOrgManagerRoute>) => void,
-    ): readonly string[] => {
+    navigate: (go: (route: Route) => void): readonly string[] => {
       act(() => go(result.current.route));
       return result.current.path.pathSegments;
     },
@@ -204,6 +207,21 @@ test.each([
     expect(view.navigate((route) => route.closeOrganizationDetails())).toEqual([
       section,
     ]);
+    view.back();
+    expect(view.path()).toEqual(["usage"]);
+  },
+);
+
+test.each([
+  ["group", (route: Route) => route.selectGroup("admins"), closeGroup],
+  ["user", (route: Route) => route.selectUser("ada"), closeUser],
+])(
+  "Back does not lead to a %s that was closed as gone",
+  (_kind, open, close) => {
+    const view = renderRoute();
+    view.navigate((route) => route.setView("usage"));
+    view.navigate(open);
+    view.navigate(close);
     view.back();
     expect(view.path()).toEqual(["usage"]);
   },

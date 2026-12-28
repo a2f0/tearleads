@@ -166,6 +166,8 @@ export function useOrgManagerModel() {
     userDetail,
     userId: appData.auth.userId,
   });
+  // A link can name a user the roster has not loaded, or does not have.
+  const openUserId = selectedRosterUser?.userId ?? null;
   const selectedGroupStateHashRef = useRef<string | null>(null);
   selectedGroupStateHashRef.current =
     selectedGroup?.currentState?.stateHash ?? null;
@@ -312,8 +314,7 @@ export function useOrgManagerModel() {
     selectedGroupAvailable: selectedGroupId === null || selectedGroup !== null,
     selectedGroupId,
     selectedGroupStateHash: selectedGroup?.currentState?.stateHash ?? null,
-    // A linked user can be selected before there is a directory to find it in.
-    selectedUserId: activeDirectory ? selectedUserId : null,
+    selectedUserId: openUserId,
     skippedGroupDetailsEffectRef,
     view,
   });
@@ -473,7 +474,7 @@ export function useOrgManagerModel() {
     selectedGrantRef,
     selectedGroup,
     selectedGroupId,
-    selectedUserId,
+    selectedUserId: openUserId,
     selectGroup,
     selectTab,
     selectUser,
