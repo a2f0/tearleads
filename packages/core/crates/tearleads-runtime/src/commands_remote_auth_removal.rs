@@ -86,7 +86,9 @@ pub(crate) enum RemovalRotationOutcome {
 /// automatically while the session lasts. Fails closed on security, integrity,
 /// and non-conflict 4xx client refusals.
 pub(crate) fn is_retryable_rotation_error(err: &SyncError) -> bool {
-    if crate::cmd_errors::is_deferrable_sync_err(err) {
+    if crate::cmd_errors::is_deferrable_sync_err(err)
+        || tearleads_engine::sync::mutations::is_retryable_stage_conflict(err)
+    {
         return true;
     }
     match err {

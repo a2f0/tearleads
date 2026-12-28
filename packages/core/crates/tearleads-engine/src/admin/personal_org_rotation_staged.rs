@@ -213,42 +213,21 @@ where
         stage_id: &str,
         inline_requests: &[Value],
     ) -> Result<StagedPolicySubmitOutcome<JournalSubmitOutcome>, SyncError> {
-        if let Some(gp_obj) = self.group_policy_req.as_object_mut() {
-            let _ = gp_obj.insert(
-                "containerMutations".to_owned(),
-                Value::Array(inline_requests.to_vec()),
-            );
-            let _ = gp_obj.insert(
-                "carriedRekeyStageId".to_owned(),
-                Value::String(stage_id.to_owned()),
-            );
-        }
-        let compound = crate::json_obj! {
-            "groupPolicy": &*self.group_policy_req,
-            "organizationPolicy": self.org_policy_req,
-        };
-        let outcome = submit_journaled_principal_mutation(
+        let outcome = submit_personal_policy_compound(
             self.storage,
             self.client,
             self.rng,
+            self.actor,
             self.scope,
-            &AuthoredPrincipalMutation::Compound {
-                group_id: self.group_id.to_owned(),
-                request: compound.clone(),
-            },
-            JournalSigningKeypair {
-                public_key: self.actor.signer_signing_public_key,
-                secret_key: self.actor.signer_signing_secret_key,
-            },
-            None,
+            self.group_id,
+            self.group_policy_req,
+            self.org_policy_req,
+            Some(stage_id),
+            inline_requests,
+            self.effects,
         )?;
         Ok(match outcome {
-            JournalSubmitOutcome::Committed { ref response } => {
-                self.effects
-                    .committed_requests
-                    .push((compound, response.clone()));
-                StagedPolicySubmitOutcome::Committed(outcome)
-            }
+            JournalSubmitOutcome::Committed { .. } => StagedPolicySubmitOutcome::Committed(outcome),
             JournalSubmitOutcome::OutcomeUnknown { .. } => {
                 StagedPolicySubmitOutcome::OutcomeUnknown(outcome)
             }
@@ -266,7 +245,7 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn submit_inline_personal_policy_commit<S, H, K, R>(
+fn submit_personal_policy_compound<S, H, K, R>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     rng: &mut R,
@@ -275,6 +254,7 @@ fn submit_inline_personal_policy_commit<S, H, K, R>(
     group_id: &str,
     group_policy_req: &mut Value,
     org_policy_req: &Value,
+    stage_id: Option<&str>,
     requests: &[Value],
     effects: &mut PersonalOrgRotationEffects,
 ) -> Result<JournalSubmitOutcome, SyncError>
@@ -285,7 +265,17 @@ where
     R: RngPort + ?Sized,
 {
     if let Some(gp_obj) = group_policy_req.as_object_mut() {
-        let _ = gp_obj.remove("carriedRekeyStageId");
+        match stage_id {
+            Some(sid) => {
+                let _ = gp_obj.insert(
+                    "carriedRekeyStageId".to_owned(),
+                    Value::String(sid.to_owned()),
+                );
+            }
+            None => {
+                let _ = gp_obj.remove("carriedRekeyStageId");
+            }
+        }
         let _ = gp_obj.insert(
             "containerMutations".to_owned(),
             Value::Array(requests.to_vec()),
@@ -374,7 +364,7 @@ where
                 &carried_entries,
             )?
         } else {
-            submit_inline_personal_policy_commit(
+            submit_personal_policy_compound(
                 storage,
                 client,
                 rng,
@@ -383,6 +373,7 @@ where
                 group_id,
                 &mut group_policy_req,
                 org_policy_req,
+                None,
                 &plan_state.requests,
                 effects,
             )?

@@ -20,7 +20,7 @@ use super::step_recipient_refresh::{
 };
 use super::step_repair_people::{Level, NeededBy, PeopleForAKey};
 use super::step_repair_recite::ReciteDescendantsStep;
-use super::step_repair_staged::StagedRepairPhase;
+use super::step_repair_staged::{StagedRepairPhase, StagedRepairUpload};
 use super::step_repair_targets::{RepairStepError, has_outdated_folders, read_target};
 use super::verified_read::RollbackCheck;
 
@@ -148,7 +148,7 @@ pub(super) enum RepairPhase {
     AwaitCarriedRekeyPost {
         ctx: Box<RekeyContext>,
         carried_plans: Vec<ContainerRotationPlan>,
-        stage: Option<(String, usize)>,
+        stage: Option<StagedRepairUpload>,
     },
     RefreshTarget {
         target: Box<TargetRepairState>,

@@ -46,7 +46,7 @@ type TwoDevices = (
     StatefulPersonalOrgHttp,
 );
 
-fn setup_two_devices_removed_to_epoch2(rng: &mut TestRng) -> TwoDevices {
+pub(crate) fn setup_two_devices_removed_to_epoch2(rng: &mut TestRng) -> TwoDevices {
     setup_with_admin_grants(rng, &[])
 }
 

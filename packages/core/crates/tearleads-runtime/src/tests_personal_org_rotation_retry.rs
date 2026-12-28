@@ -196,8 +196,10 @@ fn rotation_error_and_http_classifiers_fail_closed() {
         .chain([
             SyncError::preparation_exhausted(1, None, Some(100)),
             http(401, None),
+            http(404, Some("carried_rekey_stage_not_found")),
             http(408, None),
             http(409, Some("principal_policy_conflict")),
+            http(409, Some("carried_rekey_stage_limit_reached")),
             http(429, Some("rate_limited")),
             http(500, None),
             http(503, None),
@@ -210,6 +212,7 @@ fn rotation_error_and_http_classifiers_fail_closed() {
         http(402, None),
         http(403, None),
         http(404, None),
+        http(404, Some("container_not_found")),
         http(422, None),
         http(429, Some("two_factor_rate_limited")),
         SyncError::AccountSuspended("suspended".to_owned()),
@@ -228,18 +231,23 @@ fn rotation_error_and_http_classifiers_fail_closed() {
             body: body.as_bytes().to_vec(),
         })
     };
-    assert_eq!(
-        classify_rotation_http(&resp(409, r#"{"code":"conflict"}"#)),
-        Some(RenewalFailure::Temporary)
-    );
-    assert_eq!(
-        classify_rotation_http(&resp(503, r#"{"error":"down"}"#)),
-        Some(RenewalFailure::Temporary)
-    );
-    assert_eq!(
-        classify_rotation_http(&resp(403, r#"{"error":"denied"}"#)),
-        Some(RenewalFailure::Final)
-    );
+    for (status, body, expected) in [
+        (409, r#"{"code":"conflict"}"#, RenewalFailure::Temporary),
+        (
+            404,
+            r#"{"code":"carried_rekey_stage_not_found"}"#,
+            RenewalFailure::Temporary,
+        ),
+        (
+            404,
+            r#"{"code":"container_not_found"}"#,
+            RenewalFailure::Final,
+        ),
+        (503, r#"{"error":"down"}"#, RenewalFailure::Temporary),
+        (403, r#"{"error":"denied"}"#, RenewalFailure::Final),
+    ] {
+        assert_eq!(classify_rotation_http(&resp(status, body)), Some(expected));
+    }
     for retryable_err in [
         SyncError::preparation_exhausted(3, None, Some(250)),
         SyncError::RecipientBehind(

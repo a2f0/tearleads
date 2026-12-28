@@ -8,6 +8,7 @@ use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
 use tearleads_engine::auth::device_enrollment::USER_DEVICE_STATE_CONFLICT_CODE;
+use tearleads_engine::sync::mutations::CODE_CARRIED_REKEY_STAGE_NOT_FOUND;
 
 use crate::commands_remote_auth_enroll::{OpenEnrollment, SignInEnrollment};
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
@@ -212,6 +213,11 @@ pub(crate) fn classify_retry_http(
         }
         408 | 429 | 500..=599 => Some(RenewalFailure::Temporary),
         401 if retry_401_and_any_409 => Some(RenewalFailure::Temporary),
+        404 if retry_401_and_any_409
+            && code.as_deref() == Some(CODE_CARRIED_REKEY_STAGE_NOT_FOUND) =>
+        {
+            Some(RenewalFailure::Temporary)
+        }
         409 if retry_401_and_any_409
             || code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE) =>
         {

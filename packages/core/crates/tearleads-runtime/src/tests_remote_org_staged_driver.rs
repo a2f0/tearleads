@@ -64,7 +64,7 @@ fn json_http_resp(status: u16, body: &Value) -> HttpResponse {
 const STAGE_ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const STAGE_GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
 const STAGE_MEMBER_GROUP_ID: &str = "44444444-4444-4444-8444-444444444444";
-const STAGE_USER_ID: &str = "33333333-3333-4333-8333-333333333333";
+pub(super) const STAGE_USER_ID: &str = "33333333-3333-4333-8333-333333333333";
 
 fn answer_group_stage_req(req: &HttpRequest, case: GroupDriverCase) -> HttpResponse {
     let body: Value = if req.body.is_empty() {

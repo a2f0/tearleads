@@ -423,12 +423,13 @@ pub(super) fn keeps_one_item(err: &SyncError) -> bool {
         || matches!(err, SyncError::ContainerAuthorAccess(_))
 }
 
-/// Returns `true` when `err` is a transient carried-rekey stage conflict
-/// (`limit_reached`, `expired`, `not_found`, `stale`, or `incomplete`) that
-/// may succeed later (including `404 carried_rekey_stage_not_found` after
-/// expiry cleanup during chunk upload).
+/// Returns `true` when `err` indicates a carried-rekey stage was invalidated
+/// or swept (`expired`, `not_found`, `stale`, or `incomplete`, including
+/// `404 carried_rekey_stage_not_found`), so immediately re-reading and
+/// re-planning can recover. Excludes `limit_reached` (quota exhaustion needs
+/// caller backoff rather than immediate re-plan).
 #[must_use]
-pub(crate) fn is_retryable_stage_conflict(err: &SyncError) -> bool {
+pub fn is_stage_overtaken_conflict(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::HttpStatus(http)
@@ -436,8 +437,7 @@ pub(crate) fn is_retryable_stage_conflict(err: &SyncError) -> bool {
                 && matches!(
                     http.code.as_deref(),
                     Some(
-                        CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED
-                            | CODE_CARRIED_REKEY_STAGE_EXPIRED
+                        CODE_CARRIED_REKEY_STAGE_EXPIRED
                             | CODE_CARRIED_REKEY_STAGE_NOT_FOUND
                             | CODE_CARRIED_REKEY_STAGE_STALE
                             | CODE_CARRIED_REKEY_STAGE_INCOMPLETE
@@ -446,4 +446,14 @@ pub(crate) fn is_retryable_stage_conflict(err: &SyncError) -> bool {
                 || (http.status == 404
                     && http.code.as_deref() == Some(CODE_CARRIED_REKEY_STAGE_NOT_FOUND))
     )
+}
+
+/// Returns `true` when `err` is a transient carried-rekey stage conflict
+/// (`limit_reached`, `expired`, `not_found`, `stale`, or `incomplete`) that
+/// may succeed later (including `404 carried_rekey_stage_not_found` after
+/// expiry cleanup during chunk upload).
+#[must_use]
+pub fn is_retryable_stage_conflict(err: &SyncError) -> bool {
+    is_stage_overtaken_conflict(err)
+        || err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED)
 }

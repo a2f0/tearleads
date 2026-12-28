@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::auth::device_enrollment::decode_key_epoch_secrets;
 use crate::sync::SyncError;
+use crate::sync::mutations::{CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, is_stage_overtaken_conflict};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::http::AdminHttpClient;
@@ -224,7 +225,9 @@ where
                 });
             }
             Err(err)
-                if err.is_http_status(409)
+                if ((err.is_http_status(409)
+                    && !err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED))
+                    || is_stage_overtaken_conflict(&err))
                     && retries < MAX_CONFLICT_RETRIES
                     && !is_rotation_pending(storage, &api_origin, organization_id, actor)? =>
             {

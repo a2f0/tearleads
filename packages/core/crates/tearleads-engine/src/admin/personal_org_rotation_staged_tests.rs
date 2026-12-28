@@ -84,6 +84,7 @@ enum CommitBehavior {
     Refuse409,
     Unknown500,
     Chunk500,
+    Chunk404StageNotFound,
 }
 
 #[derive(Default)]
@@ -92,6 +93,38 @@ struct DriverTrace {
     deleted_stages: Vec<String>,
     seen_stage_id: Option<String>,
     seen_inline_count: Option<usize>,
+}
+
+fn handle_stage_chunk_put(
+    behavior: CommitBehavior,
+    body: &Value,
+    trace: &Mutex<DriverTrace>,
+) -> tearleads_client::ports::HttpResponse {
+    let len = body["entries"].as_array().unwrap().len();
+    trace.lock().unwrap().chunk_sizes.push(len);
+    if matches!(behavior, CommitBehavior::Chunk500) {
+        return status_resp(500, &json!({ "error": "chunk failed" }));
+    }
+    if matches!(behavior, CommitBehavior::Chunk404StageNotFound) {
+        return status_resp(
+            404,
+            &json!({
+                "code": crate::sync::mutations::CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
+                "error": "stage swept"
+            }),
+        );
+    }
+    json_resp(
+        200,
+        &json!({
+            "stageId": "stage-pers-1",
+            "expectedContainerIds": [],
+            "stagedContainerIds": [],
+            "missingContainerIds": [],
+            "staleContainerIds": [],
+            "expiresAt": "2026-12-28T20:15:00.000Z"
+        }),
+    )
 }
 
 fn make_personal_stage_http(
@@ -121,22 +154,7 @@ fn make_personal_stage_http(
             );
         }
         if req.method == HttpMethod::Put && req.url.ends_with("/stage-pers-1/chunks") {
-            let len = body["entries"].as_array().unwrap().len();
-            trace.lock().unwrap().chunk_sizes.push(len);
-            if matches!(behavior, CommitBehavior::Chunk500) {
-                return status_resp(500, &json!({ "error": "chunk failed" }));
-            }
-            return json_resp(
-                200,
-                &json!({
-                    "stageId": "stage-pers-1",
-                    "expectedContainerIds": [],
-                    "stagedContainerIds": [],
-                    "missingContainerIds": [],
-                    "staleContainerIds": [],
-                    "expiresAt": "2026-12-28T20:15:00.000Z"
-                }),
-            );
+            return handle_stage_chunk_put(behavior, &body, &trace);
         }
         if req.method == HttpMethod::Delete && req.url.ends_with("/stage-pers-1") {
             trace
@@ -188,7 +206,9 @@ fn make_personal_stage_http(
                 409,
                 &json!({ "code": "principal_policy_conflict", "error": "conflict" }),
             ),
-            CommitBehavior::Unknown500 | CommitBehavior::Chunk500 => {
+            CommitBehavior::Unknown500
+            | CommitBehavior::Chunk500
+            | CommitBehavior::Chunk404StageNotFound => {
                 status_resp(500, &json!({ "error": "server error" }))
             }
         }
@@ -341,6 +361,11 @@ fn personal_policy_stage_driver_commits_abandons_on_refusal_and_preserves_on_out
         vec!["stage-pers-1"],
         "chunk 500 failure must still abandon stage-pers-1"
     );
+
+    let (chunk_404, _trace) = run_personal_driver_case(CommitBehavior::Chunk404StageNotFound);
+    let err = chunk_404.unwrap_err();
+    assert!(crate::sync::mutations::is_stage_overtaken_conflict(&err));
+    assert!(crate::sync::mutations::is_retryable_stage_conflict(&err));
 }
 
 #[path = "personal_org_rotation_staged_resign_tests.rs"]
