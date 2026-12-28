@@ -20,6 +20,7 @@ use crate::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 
 use super::mutations::{
+    CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED,
     CODE_CARRIED_REKEY_STAGE_STALE, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
     MAX_ROTATION_CONTAINER_REKEYS, rebase_container_writer_projection,
 };
@@ -39,10 +40,12 @@ struct StagedRepairTree {
     parent_id: String,
 }
 
-fn build_staged_repair_tree(seed: u64, count: usize) -> StagedRepairTree {
-    let world = World::up_to_date();
-    let mut rng = SplitMixRng(seed);
-    let stale = world.behind_its_parent(&world.child_current);
+fn build_staged_repair_tree_from(
+    world: World,
+    mut rng: SplitMixRng,
+    stale: Value,
+    count: usize,
+) -> StagedRepairTree {
     let path = stale["path"].as_array().unwrap();
     let parent_id = path[path.len() - 2]["state"]["containerId"]
         .as_str()
@@ -78,6 +81,12 @@ fn build_staged_repair_tree(seed: u64, count: usize) -> StagedRepairTree {
     }
 }
 
+fn build_staged_repair_tree(seed: u64, count: usize) -> StagedRepairTree {
+    let world = World::up_to_date();
+    let stale = world.behind_its_parent(&world.child_current);
+    build_staged_repair_tree_from(world, SplitMixRng(seed), stale, count)
+}
+
 fn stage_json(stage_id: &str, expected: &[String], staged: &[String], stale: &[String]) -> Value {
     let missing: Vec<&String> = expected.iter().filter(|id| !staged.contains(id)).collect();
     json!({
@@ -105,6 +114,9 @@ enum Mode {
     StaleOnFirstStageChunk1,
     PromoteStaleUserKeyOnce,
     PromoteStageStaleOnce,
+    StageLimitOnCreate,
+    StageExpiredOnChunk1,
+    UnauthorizedOnChunk2,
 }
 
 fn build_staged_promote_ack(
@@ -146,8 +158,17 @@ fn handle_stage_chunk_put(
     *calls += 1;
     let entries = body["entries"].as_array().unwrap();
     trace.lock().unwrap().chunk_sizes.push(entries.len());
+    if matches!(mode, Mode::StageExpiredOnChunk1) && *calls == 1 {
+        return status_resp(
+            409,
+            &json!({ "code": CODE_CARRIED_REKEY_STAGE_EXPIRED, "error": "stage expired" }),
+        );
+    }
     if matches!(mode, Mode::FailChunk2With500) && *calls == 2 {
         return status_resp(500, &json!({ "error": "chunk boom" }));
+    }
+    if matches!(mode, Mode::UnauthorizedOnChunk2) && *calls == 2 {
+        return status_resp(401, &json!({ "error": "session expired" }));
     }
     let mut store = staged_reqs.lock().unwrap();
     for entry in entries {
@@ -269,6 +290,15 @@ fn make_repair_http(
             return handle_query_post(&body, &current_child, &child_projs, &trace);
         }
         if req.method == HttpMethod::Post && req.url.ends_with("/containers/carried-rekey-stages") {
+            if matches!(mode, Mode::StageLimitOnCreate) {
+                return status_resp(
+                    409,
+                    &json!({
+                        "code": CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED,
+                        "error": "active stage quota reached"
+                    }),
+                );
+            }
             let mut seq = stage_seq.lock().unwrap();
             *seq += 1;
             let sid = format!("stage-{seq}");
@@ -296,6 +326,11 @@ fn make_repair_http(
             req.url
         );
         if body.get("carriedRekeyStageId").is_none() {
+            trace
+                .lock()
+                .unwrap()
+                .events
+                .push("rekey:409-descendants".to_owned());
             return status_resp(
                 409,
                 &json!({
@@ -309,6 +344,7 @@ fn make_repair_http(
         if let Some(resp) = handle_promote_conflict_injection(mode, &child_ids, &injected, &trace) {
             return resp;
         }
+        trace.lock().unwrap().events.push("promote:ok".to_owned());
         let ack = build_staged_promote_ack(
             &body,
             &current_child,
