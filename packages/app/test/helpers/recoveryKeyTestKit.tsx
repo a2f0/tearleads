@@ -8,6 +8,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../src/components/identity/recovery-key/recoveryKeyDisclosure";
 import { IdentityManager } from "../../src/mini-apps/identity-manager/IdentityManager";
 import {
@@ -96,6 +97,7 @@ export function installDeferredClipboardWriteMock(): {
 export async function renderRecoveryKeyView(
   entropyByte: number,
   hostConfig = TEST_HOST_CONFIG,
+  content: ReactNode = <IdentityManager />,
 ): Promise<{
   readonly seedPhrase: string;
   readonly tearleads: Tearleads;
@@ -109,11 +111,15 @@ export async function renderRecoveryKeyView(
         tearleadsRef.current = sdk;
       }}
     >
-      <IdentityManager />
+      {content}
     </IdentityManagerTestRuntime>,
   );
 
-  fireEvent.click(view.getByRole("button", { name: "Recovery Key" }));
+  // A caller's own content can already be on the section.
+  const section = view.queryByRole("button", { name: "Recovery Key" });
+  if (section) {
+    fireEvent.click(section);
+  }
 
   await waitFor(() => {
     expect(tearleadsRef.current).toBeTruthy();

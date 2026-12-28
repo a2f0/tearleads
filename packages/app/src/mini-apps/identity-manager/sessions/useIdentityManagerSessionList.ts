@@ -106,3 +106,53 @@ export function useIdentityManagerSessionList({
     setSessions,
   };
 }
+
+/** The session the route names, once the list it is found in has loaded. */
+export type OpenSession =
+  | { readonly status: "closed" }
+  | { readonly status: "loading" }
+  | { readonly session: UserSession; readonly status: "open" };
+
+const CLOSED: OpenSession = { status: "closed" };
+const LOADING: OpenSession = { status: "loading" };
+
+function resolveOpenSession(input: {
+  readonly canManageSessions: boolean;
+  readonly sessionError: string | null;
+  readonly sessionId: string | null;
+  readonly sessions: ReadonlyArray<UserSession>;
+}): OpenSession {
+  const { canManageSessions, sessionError, sessionId, sessions } = input;
+  if (sessionId === null || !canManageSessions) {
+    return CLOSED;
+  }
+  const session = sessions.find((candidate) => candidate.id === sessionId);
+  if (session) {
+    return { session, status: "open" };
+  }
+  // A loaded list has at least the session that asked for it. One that failed
+  // to load says so where the list would be.
+  return sessions.length === 0 && sessionError === null ? LOADING : CLOSED;
+}
+
+/** Resolves the session the route names, and leaves one that has ended. */
+export function useOpenSession(
+  input: Parameters<typeof resolveOpenSession>[0] & {
+    readonly closeSession: () => void;
+  },
+): OpenSession {
+  const { canManageSessions, closeSession, sessionId, sessions } = input;
+  const openSession = resolveOpenSession(input);
+  const endedSessionId =
+    canManageSessions && sessions.length > 0 && openSession.status === "closed"
+      ? sessionId
+      : null;
+
+  useEffect(() => {
+    if (endedSessionId !== null) {
+      closeSession();
+    }
+  }, [closeSession, endedSessionId]);
+
+  return openSession;
+}
