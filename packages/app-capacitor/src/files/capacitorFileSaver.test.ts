@@ -7,6 +7,11 @@ interface WriteFileCall {
   path: string;
   recursive?: boolean;
 }
+interface AppendFileCall {
+  data: string;
+  directory: string;
+  path: string;
+}
 interface ShareCall {
   dialogTitle?: string;
   title?: string;
@@ -20,12 +25,16 @@ interface DeleteCall {
 // Mutable fixture the mocked native plugins record into, plus the behaviors a
 // test arms before saving (a share rejection, a returned uri).
 const fixture: {
+  appendCalls: AppendFileCall[];
+  appendFailOnCall: number | null;
   writeCalls: WriteFileCall[];
   shareCalls: ShareCall[];
   deleteCalls: DeleteCall[];
   writeUri: string;
   shareRejection: Error | null;
 } = {
+  appendCalls: [],
+  appendFailOnCall: null,
   writeCalls: [],
   shareCalls: [],
   deleteCalls: [],
@@ -36,6 +45,16 @@ const fixture: {
 mock.module("@capacitor/filesystem", () => ({
   Directory: { Cache: "CACHE" },
   Filesystem: {
+    appendFile: (options: AppendFileCall) => {
+      fixture.appendCalls.push(options);
+      if (
+        fixture.appendFailOnCall !== null &&
+        fixture.appendCalls.length === fixture.appendFailOnCall
+      ) {
+        return Promise.reject(new Error("ENOSPC: no space left on device"));
+      }
+      return Promise.resolve();
+    },
     writeFile: (options: WriteFileCall) => {
       fixture.writeCalls.push(options);
       return Promise.resolve({ uri: fixture.writeUri });
@@ -65,6 +84,8 @@ mock.module("@capacitor/share", () => ({
 const { createCapacitorFileSaver } = await import("./capacitorFileSaver");
 
 afterEach(() => {
+  fixture.appendCalls = [];
+  fixture.appendFailOnCall = null;
   fixture.writeCalls = [];
   fixture.shareCalls = [];
   fixture.deleteCalls = [];
@@ -164,4 +185,82 @@ test("re-throws a genuine share failure", async () => {
       fileName: "a.bin",
     }),
   ).rejects.toThrow("share target unavailable");
+});
+
+async function* chunksOf(
+  parts: ReadonlyArray<Uint8Array<ArrayBuffer>>,
+): AsyncGenerator<Uint8Array<ArrayBuffer>> {
+  for (const part of parts) {
+    yield part;
+  }
+}
+
+test("saveFileStream stages multi-chunk streams with writeFile + appendFile, shares, and cleans up", async () => {
+  const saver = createCapacitorFileSaver();
+  const c1 = new Uint8Array([0x54, 0x42, 0x55, 0x31]);
+  const c2 = new Uint8Array([0x10, 0x20, 0x30]);
+  const c3 = new Uint8Array([0x40, 0x50]);
+
+  const outcome = await saver.saveFileStream?.({
+    chunks: chunksOf([c1, new Uint8Array(0), c2, c3]),
+    fileName: "backups/vault.tbu",
+    mimeType: "application/octet-stream",
+  });
+  await flushAsync();
+
+  expect(outcome).toBe("saved");
+  expect(fixture.writeCalls).toHaveLength(1);
+  expect(fixture.writeCalls[0]?.path).toBe("backups_vault.tbu");
+  expect([...base64ToBytes(fixture.writeCalls[0]?.data ?? "")]).toEqual([
+    ...c1,
+  ]);
+  expect(fixture.appendCalls).toHaveLength(2);
+  expect(fixture.appendCalls.map((call) => call.path)).toEqual([
+    "backups_vault.tbu",
+    "backups_vault.tbu",
+  ]);
+  expect([
+    ...base64ToBytes(fixture.appendCalls[0]?.data ?? ""),
+    ...base64ToBytes(fixture.appendCalls[1]?.data ?? ""),
+  ]).toEqual([...c2, ...c3]);
+  expect(fixture.shareCalls).toHaveLength(1);
+  expect(fixture.deleteCalls).toEqual([
+    { directory: "CACHE", path: "backups_vault.tbu" },
+  ]);
+});
+
+test("saveFileStream handles an empty stream and returns cancelled when share is dismissed", async () => {
+  fixture.shareRejection = new Error("Share canceled");
+  const saver = createCapacitorFileSaver();
+
+  const outcome = await saver.saveFileStream?.({
+    chunks: chunksOf([]),
+    fileName: "empty.tbu",
+  });
+  await flushAsync();
+
+  expect(outcome).toBe("cancelled");
+  expect(fixture.writeCalls).toHaveLength(1);
+  expect(fixture.writeCalls[0]?.data).toBe("");
+  expect(fixture.appendCalls).toHaveLength(0);
+  expect(fixture.deleteCalls).toEqual([
+    { directory: "CACHE", path: "empty.tbu" },
+  ]);
+});
+
+test("saveFileStream deletes the partial cache file when appendFile fails mid-stream", async () => {
+  fixture.appendFailOnCall = 1;
+  const saver = createCapacitorFileSaver();
+
+  await expect(
+    saver.saveFileStream?.({
+      chunks: chunksOf([new Uint8Array([1, 2]), new Uint8Array([3, 4])]),
+      fileName: "partial.tbu",
+    }),
+  ).rejects.toThrow("ENOSPC");
+
+  expect(fixture.shareCalls).toHaveLength(0);
+  expect(fixture.deleteCalls).toEqual([
+    { directory: "CACHE", path: "partial.tbu" },
+  ]);
 });

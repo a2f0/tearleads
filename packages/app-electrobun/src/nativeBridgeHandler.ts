@@ -36,6 +36,11 @@ import {
   isNativeManifestPath,
 } from "./nativeManifestBridge";
 import type { NativeManifestManager } from "./nativeManifestManager";
+import {
+  handleNativeSaveFileStreamRequest,
+  isNativeSaveFileStreamPath,
+} from "./saveFileStreamBridge";
+import type { SaveFileStreamManager } from "./saveFileStreamManager";
 
 // Upper bound for the Electrobun Bun HTTP server's `maxRequestBodySize`,
 // giving headroom above MAX_ENGINE_PROTO_REQUEST_BYTES (360 MiB) for binary
@@ -66,6 +71,7 @@ export interface NativeBridgeHandlerDependencies {
   readonly keystoreManager?: NativeKeystoreManager | null | undefined;
   readonly manifestManager?: NativeManifestManager | null | undefined;
   readonly onStorageWipe?: (() => Promise<void>) | undefined;
+  readonly saveFileStreamManager?: SaveFileStreamManager | null | undefined;
 }
 
 function parseEngineRequest(body: object): NativeEngineRpcRequest | null {
@@ -298,6 +304,13 @@ function dispatchNativeBridgeRoute(
       pathname,
       req,
       deps.manifestManager ?? null,
+    );
+  }
+  if (isNativeSaveFileStreamPath(pathname)) {
+    return handleNativeSaveFileStreamRequest(
+      pathname,
+      req,
+      deps.saveFileStreamManager ?? null,
     );
   }
   if (pathname === ELECTROBUN_NATIVE_STORAGE_WIPE_PATH) {
