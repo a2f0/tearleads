@@ -235,10 +235,6 @@ function typecheckOssCoreSource(
     mkdirSync(dirname(targetPath), { recursive: true });
     copyFileSync(join(ossGeneratedDir, relPath), targetPath);
   }
-  const avatarSlotsRel = "crates/tearleads-client/avatar-gallery-slots.json";
-  const avatarSlotsTarget = join(virtualPkg, avatarSlotsRel);
-  mkdirSync(dirname(avatarSlotsTarget), { recursive: true });
-  copyFileSync(join(pkgRoot, avatarSlotsRel), avatarSlotsTarget);
 
   const tsconfigPath = join(virtualPkg, "tsconfig.oss.json");
   writeFileSync(
@@ -250,7 +246,7 @@ function typecheckOssCoreSource(
           noEmit: true,
         },
         extends: join(repoRoot, "tsconfig.base.json"),
-        include: ["src", avatarSlotsRel],
+        include: ["src"],
       },
       null,
       2,

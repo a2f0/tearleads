@@ -445,3 +445,24 @@ pub fn continuity_documents(spec: &SeedSpec) -> Result<Vec<SeedDocument>, SeedEr
     }
     Ok(docs)
 }
+
+#[cfg(test)]
+mod tests {
+    use tearleads_client::projectors::avatar_gallery_slot;
+
+    use super::{CONTACT_PHOTOS_SLOT_ID, CONTACT_PORTRAIT_SLOT_ID, EQUIPMENT_SLOTS, VEHICLE_SLOTS};
+
+    #[test]
+    fn seed_gallery_slot_ids_match_avatar_gallery_registry() {
+        assert_eq!(avatar_gallery_slot("contact"), Some(CONTACT_PHOTOS_SLOT_ID));
+        assert_eq!(
+            CONTACT_PORTRAIT_SLOT_ID,
+            format!("{CONTACT_PHOTOS_SLOT_ID}:portrait")
+        );
+        let equipment_gallery = EQUIPMENT_SLOTS.first().map(|slot| slot.slot_id);
+        assert_eq!(avatar_gallery_slot("appliance"), equipment_gallery);
+        assert_eq!(avatar_gallery_slot("tool"), equipment_gallery);
+        let vehicle_gallery = VEHICLE_SLOTS.first().map(|slot| slot.slot_id);
+        assert_eq!(avatar_gallery_slot("vehicle"), vehicle_gallery);
+    }
+}

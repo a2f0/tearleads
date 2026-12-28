@@ -3,9 +3,5 @@
   "compilerOptions": {
     "composite": true
   },
-  "include": [
-    "src",
-    "scripts",
-    "crates/tearleads-client/avatar-gallery-slots.json"
-  ]
+  "include": ["src", "scripts"]
 }
