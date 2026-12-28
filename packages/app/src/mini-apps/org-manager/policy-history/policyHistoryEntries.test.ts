@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { mergeOrganizationPolicyHistoryPage } from "./organizationPolicyHistoryPages";
 import {
   ADA_REMOVED,
   ALICE_ADDED,
@@ -6,6 +7,7 @@ import {
   groupEntry,
   NAMES,
   organizationEntry,
+  organizationHistory,
 } from "./policyHistory.testFixtures";
 import {
   describePolicyChanges,
@@ -196,4 +198,94 @@ test("a version knows the epoch before it only from its direct predecessor", () 
   ]);
 
   expect(rows.map((row) => row.previousKeyEpoch)).toEqual([2, null, null]);
+});
+
+test("incomplete snapshots distinguish loading group details from unavailable details", () => {
+  const loadingDirectories = describePolicyChanges(
+    {
+      entry: organizationEntry(3, {
+        changes: [ALICE_ADDED],
+        groupChanges: null,
+      }),
+      isComplete: false,
+      previousKeyEpoch: null,
+    },
+    NAMES,
+  );
+  expect(loadingDirectories).toEqual({
+    changes: ["Alice added"],
+    notice: POLICY_HISTORY_LABELS.groupDetailsLoadingNotice,
+    title: `Alice added\n${POLICY_HISTORY_LABELS.groupDetailsLoadingBody}`,
+  });
+
+  const loadingUnnamed = describePolicyChanges(
+    {
+      entry: organizationEntry(3, { changes: [], groupChanges: null }),
+      isComplete: false,
+      previousKeyEpoch: null,
+    },
+    NAMES,
+  );
+  expect(loadingUnnamed).toEqual({
+    changes: [POLICY_HISTORY_LABELS.groupDetailsLoadingBody],
+    notice: null,
+    title: POLICY_HISTORY_LABELS.groupDetailsLoadingBody,
+  });
+
+  const pendingGroup = describePolicyChanges(
+    {
+      entry: organizationEntry(3, {
+        groupChanges: [
+          groupChange({
+            changes: null,
+            grantChanges: null,
+            groupDetailsStatus: "pending",
+          }),
+        ],
+      }),
+      isComplete: false,
+      previousKeyEpoch: null,
+    },
+    NAMES,
+  );
+  expect(pendingGroup).toEqual({
+    changes: ["Group updated: Support"],
+    notice: POLICY_HISTORY_LABELS.groupDetailsLoadingNotice,
+    title: `Group updated: Support\n${POLICY_HISTORY_LABELS.groupDetailsLoadingBody}`,
+  });
+});
+
+test("mergeOrganizationPolicyHistoryPage preserves older pages and avoids regressing settled snapshots", () => {
+  const older = organizationEntry(1);
+  const v2 = organizationEntry(2);
+  const v3 = organizationEntry(3);
+  const previous = {
+    ...organizationHistory(v2, older),
+    isComplete: true,
+    nextBeforeVersion: null,
+  };
+  // Local incomplete snapshot for the exact same head must not regress a
+  // settled remote page (e.g. one holding an "unavailable" deleted group).
+  const regressiveLocal = {
+    ...organizationHistory(v2),
+    isComplete: false,
+    nextBeforeVersion: 2,
+  };
+  expect(
+    mergeOrganizationPolicyHistoryPage(previous, regressiveLocal, "local"),
+  ).toBe(previous);
+
+  // A newer incoming newest page preserves contiguous older paginated entries.
+  const incomingNewer = {
+    ...organizationHistory(v3, v2),
+    isComplete: true,
+    nextBeforeVersion: 2,
+  };
+  expect(
+    mergeOrganizationPolicyHistoryPage(previous, incomingNewer, "remote"),
+  ).toEqual({
+    ...incomingNewer,
+    entries: [v3, v2, older],
+    nextBeforeVersion: null,
+  });
 });

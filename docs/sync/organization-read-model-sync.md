@@ -321,7 +321,7 @@ organization declares the new active organization.
 After the active organization's read model settles, a low-priority warmer
 ([`sync_org_policy_warm.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_org_policy_warm.rs))
 runs once realtime is acknowledged and foreground/rotation work is quiet.
-[`is_org_policy_window_warm`](../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_held.rs)
+[`is_org_policy_window_warm`](../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_cache.rs)
 verifies local SQLite warmth with zero HTTP (organization history, bound
 directories for the latest 32-version window, and cited group heads) and warms
 only missing entries plus unread custom group names; foreign organizations and

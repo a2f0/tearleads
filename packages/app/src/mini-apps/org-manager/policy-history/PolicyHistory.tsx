@@ -36,9 +36,11 @@ function PolicyHistoryVersions({
   names: PolicyHistoryNames;
 }) {
   const [openStateHash, setOpenStateHash] = useState<string | null>(null);
+  const isComplete =
+    "isComplete" in history ? (history.isComplete ?? true) : true;
   const rows = useMemo(
-    () => getPolicyHistoryRows(history.entries),
-    [history.entries],
+    () => getPolicyHistoryRows(history.entries, isComplete),
+    [history.entries, isComplete],
   );
   const openRow =
     openStateHash === null

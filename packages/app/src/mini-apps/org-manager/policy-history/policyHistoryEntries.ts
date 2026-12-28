@@ -33,6 +33,8 @@ type PolicyGrantChange = NonNullable<
 /** One signed version, as both the list and its detail read it. */
 export interface PolicyHistoryRow {
   readonly entry: PolicyHistoryEntry;
+  /** False while an incomplete local snapshot is still hydrating group details. */
+  readonly isComplete?: boolean | undefined;
   /** Null for the first version, or while the version before is not loaded. */
   readonly previousKeyEpoch: number | null;
 }
@@ -48,11 +50,13 @@ export interface PolicyHistoryNames {
 
 export function getPolicyHistoryRows(
   entries: ReadonlyArray<PolicyHistoryEntry>,
+  isComplete = true,
 ): PolicyHistoryRow[] {
   return entries.map((entry, index) => {
     const older = entries[index + 1];
     return {
       entry,
+      ...(isComplete ? {} : { isComplete: false }),
       previousKeyEpoch:
         older?.version === entry.version - 1 ? older.keyEpoch : null,
     };
@@ -199,11 +203,14 @@ function describeGroupChange(
 /** What a version with no change to name says instead. */
 export function describeUnnamedChange({
   entry,
+  isComplete,
   previousKeyEpoch,
 }: PolicyHistoryRow): string {
   const groupChanges = getPolicyGroupChanges(entry);
   if (groupChanges?.changes === null) {
-    return POLICY_HISTORY_LABELS.groupDetailsUnavailable;
+    return isComplete === false
+      ? POLICY_HISTORY_LABELS.groupDetailsLoadingBody
+      : POLICY_HISTORY_LABELS.groupDetailsUnavailable;
   }
   if (isPolicyKeyRotated({ keyEpoch: entry.keyEpoch, previousKeyEpoch })) {
     return POLICY_HISTORY_LABELS.keyRotated;
@@ -235,10 +242,10 @@ export function describePolicyChanges(
   row: PolicyHistoryRow,
   names: PolicyHistoryNames,
 ): PolicyHistoryChangeSummary {
+  const groupChanges = getPolicyGroupChanges(row.entry);
+  const groups = groupChanges?.changes ?? [];
   const phrases = [
-    ...(getPolicyGroupChanges(row.entry)?.changes ?? []).flatMap((change) =>
-      describeGroupChange(change, names),
-    ),
+    ...groups.flatMap((change) => describeGroupChange(change, names)),
     ...getPolicyMembershipChanges(row.entry).map((change) =>
       describeMemberChange(change, names),
     ),
@@ -247,15 +254,37 @@ export function describePolicyChanges(
     const fallback = describeUnnamedChange(row);
     return { changes: [fallback], notice: null, title: fallback };
   }
-  const missingGroupDetails =
-    getPolicyGroupChanges(row.entry)?.changes === null;
+  const missingDirectories = groupChanges?.changes === null;
+  const pendingGroups = groups.some(
+    (change) => change.groupDetailsStatus === "pending",
+  );
+  if (missingDirectories) {
+    const loading = row.isComplete === false;
+    return {
+      changes: phrases,
+      notice: loading
+        ? POLICY_HISTORY_LABELS.groupDetailsLoadingNotice
+        : POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+      title: [
+        ...phrases,
+        loading
+          ? POLICY_HISTORY_LABELS.groupDetailsLoadingBody
+          : POLICY_HISTORY_LABELS.groupDetailsUnavailable,
+      ].join("\n"),
+    };
+  }
+  if (pendingGroups) {
+    return {
+      changes: phrases,
+      notice: POLICY_HISTORY_LABELS.groupDetailsLoadingNotice,
+      title: [...phrases, POLICY_HISTORY_LABELS.groupDetailsLoadingBody].join(
+        "\n",
+      ),
+    };
+  }
   return {
     changes: phrases,
-    notice: missingGroupDetails
-      ? POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice
-      : null,
-    title: missingGroupDetails
-      ? [...phrases, POLICY_HISTORY_LABELS.groupDetailsUnavailable].join("\n")
-      : phrases.join("\n"),
+    notice: null,
+    title: phrases.join("\n"),
   };
 }

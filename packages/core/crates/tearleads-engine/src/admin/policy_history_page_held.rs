@@ -36,8 +36,6 @@ use crate::sync::{SyncError, hex_lower};
 pub(super) struct CachedDirectoryPrefix {
     /// Bound directory payloads in strictly ascending version order.
     pub(super) bound: Vec<VerifiedOrganizationDirectoryPayload>,
-    /// Highest contiguous version verified from cache, or `None` if empty.
-    pub(super) max_version: Option<u64>,
     /// `true` iff every version in the page window (including predecessor) is cached & bound.
     pub(super) is_complete: bool,
 }
@@ -182,7 +180,6 @@ pub(super) fn load_cached_directory_prefix<S: StoragePort + ?Sized>(
 ) -> Result<CachedDirectoryPrefix, SyncError> {
     let empty = CachedDirectoryPrefix {
         bound: Vec::new(),
-        max_version: None,
         is_complete: false,
     };
     let (min_ver, max_ver) = window.directory_version_range();
@@ -230,13 +227,8 @@ pub(super) fn load_cached_directory_prefix<S: StoragePort + ?Sized>(
             None => stopped = true,
         }
     }
-    let max_version = bound.last().map(|item| item.reference.version);
     let is_complete = expected_count > 0 && bound.len() == expected_count;
-    Ok(CachedDirectoryPrefix {
-        bound,
-        max_version,
-        is_complete,
-    })
+    Ok(CachedDirectoryPrefix { bound, is_complete })
 }
 
 /// Loads the locally held `Admins` bundle and fails closed if it is a false
@@ -294,16 +286,29 @@ pub(super) fn resolve_held_group_entries<S: StoragePort + ?Sized>(
     Ok(held_index_entries(storage, needed))
 }
 
-/// Checks whether every group head referenced by `cached_prefix` diffs is
-/// already held locally (and fails closed if any held group bundle is false).
-pub(super) fn cached_prefix_group_heads_all_held<S: StoragePort + ?Sized>(
+/// Trims `bound` to the longest prefix whose versions are strictly below
+/// `window.before_version - 1` and whose cited group heads are all held
+/// locally (failing closed if any held group bundle is false).
+///
+/// Works both when `bound` is partial and when every directory in `window` is
+/// already cached (so a replay-from-start warmer keeps its `afterVersion`
+/// delta path while fetching a newly changed group).
+pub(super) fn longest_held_cached_directory_prefix<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     window: &PageWindow,
-    cached_prefix: &[VerifiedOrganizationDirectoryPayload],
-) -> Result<bool, SyncError> {
-    let Some(last) = cached_prefix.last() else {
-        return Ok(false);
+    bound: &[VerifiedOrganizationDirectoryPayload],
+) -> Result<(Vec<VerifiedOrganizationDirectoryPayload>, Option<u64>), SyncError> {
+    let max_after = window.before_version.saturating_sub(2);
+    if max_after < 1 {
+        return Ok((Vec::new(), None));
+    }
+    let candidates: Vec<&VerifiedOrganizationDirectoryPayload> = bound
+        .iter()
+        .take_while(|item| item.reference.version <= max_after)
+        .collect();
+    let Some(last) = candidates.last() else {
+        return Ok((Vec::new(), None));
     };
     let admin_group_id = last.descriptor.admin_group_id.as_str();
     let founder = founder_of(storage, organization_id)?;
@@ -317,23 +322,41 @@ pub(super) fn cached_prefix_group_heads_all_held<S: StoragePort + ?Sized>(
     } else {
         held_history(storage, admin_group_id)?
     };
-    let diffs = window.prefix_group_head_diffs(cached_prefix);
-    for (group_id, needed) in needed_group_heads_for_diffs(&diffs) {
-        if resolve_held_group_entries(
-            storage,
-            organization_id,
-            &group_id,
-            admin_group_id,
-            founder.as_deref(),
-            held_admins.as_ref(),
-            &needed,
-        )?
-        .is_none()
-        {
-            return Ok(false);
+    let prefix_owned: Vec<VerifiedOrganizationDirectoryPayload> =
+        candidates.into_iter().cloned().collect();
+    let diffs = window.prefix_group_head_diffs(&prefix_owned);
+    let offset = prefix_owned.len().saturating_sub(diffs.len());
+    let mut kept = offset;
+    for (idx, diff) in diffs.iter().enumerate() {
+        let mut all_held = true;
+        for (group_id, needed) in needed_group_heads_for_diffs(std::slice::from_ref(diff)) {
+            if resolve_held_group_entries(
+                storage,
+                organization_id,
+                &group_id,
+                admin_group_id,
+                founder.as_deref(),
+                held_admins.as_ref(),
+                &needed,
+            )?
+            .is_none()
+            {
+                all_held = false;
+                break;
+            }
         }
+        if !all_held {
+            break;
+        }
+        kept = offset + idx + 1;
     }
-    Ok(true)
+    if kept == 0 {
+        return Ok((Vec::new(), None));
+    }
+    let mut trimmed = prefix_owned;
+    trimmed.truncate(kept);
+    let after_version = trimmed.last().map(|item| item.reference.version);
+    Ok((trimmed, after_version))
 }
 
 /// Parses & binds an organization directory response (merging any bound

@@ -101,10 +101,7 @@ impl WasmSyncRuntime {
             first_id,
             effects,
         )?;
-        if let PendingHttpOp::RemoteWorkflow(ref wf) = op
-            && let RemoteWorkflowOpState::PolicyHistorySlot(st) = wf.as_ref()
-            && !self.cancel_parallel_policy_read(st.workflow_id, effects)
-        {
+        if !self.claim_cancelled_policy_history_slot(&op, Some(effects)) {
             return None;
         }
         self.requeue_interrupted_op(host, op, effects)

@@ -256,7 +256,7 @@ fn parallel_step_restarts_and_resets_siblings_when_overtaken_by_sync() {
                 }
                 restarted_queue.extend(dispatch);
             }
-            PolicyHistoryParallelProgress::Done(page) => break page,
+            PolicyHistoryParallelProgress::Done { page, .. } => break page,
         }
     };
     assert!(
@@ -264,4 +264,36 @@ fn parallel_step_restarts_and_resets_siblings_when_overtaken_by_sync() {
         "overtaken parallel group must trigger reset_siblings=true"
     );
     assert_eq!(versions(&page), [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+}
+
+#[test]
+fn unanswered_directory_done_reports_progressed_false() {
+    let mut world = World::with_team();
+    let mut server = world.server();
+    let dir = TempTestDir::new("history-page-unanswered-no-progress");
+    let mut device = new_device(&dir);
+    let mut step = PolicyHistoryPageReadStep::new(world.read(None));
+    let mut advance = |incoming| {
+        step.step_parallel(&mut device, ORIGIN, SIGNED_AT, incoming, 1)
+            .unwrap()
+    };
+    let PolicyHistoryParallelProgress::Waiting { dispatch: d1, .. } = advance(None) else {
+        panic!("expected org history GET");
+    };
+    let PolicyHistoryParallelProgress::Waiting { dispatch: d2, .. } =
+        advance(Some((d1[0].0, server.answer(&d1[0].1))))
+    else {
+        panic!("expected directory GET");
+    };
+    let offline = SyncError::http_status(503, None, "offline".to_owned(), None, None);
+    let PolicyHistoryParallelProgress::Done { page, progressed } =
+        advance(Some((d2[0].0, Err(offline))))
+    else {
+        panic!("expected unanswered directory Done");
+    };
+    assert!(
+        !progressed,
+        "unanswered fallback must not report progressed"
+    );
+    assert!(page["entries"][0]["groupChanges"].is_null());
 }

@@ -353,11 +353,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         for op in self.driver.take_all_http() {
-            if let PendingHttpOp::RemoteWorkflow(ref wf) = op
-                && let crate::remote_tape::RemoteWorkflowOpState::PolicyHistorySlot(st) =
-                    wf.as_ref()
-                && self.parallel_policy_reads.remove(&st.workflow_id).is_none()
-            {
+            if !self.claim_cancelled_policy_history_slot(&op, None) {
                 continue;
             }
             let result = self
@@ -391,11 +387,7 @@ impl WasmSyncRuntime {
         let mut effects = Vec::new();
         let cancelled = self.driver.take_all_http();
         for op in cancelled {
-            if let PendingHttpOp::RemoteWorkflow(ref wf) = op
-                && let crate::remote_tape::RemoteWorkflowOpState::PolicyHistorySlot(st) =
-                    wf.as_ref()
-                && self.parallel_policy_reads.remove(&st.workflow_id).is_none()
-            {
+            if !self.claim_cancelled_policy_history_slot(&op, None) {
                 continue;
             }
             if let Some(res) = cancel_workflow(host, op, CancelReason::Stopped, &mut effects) {

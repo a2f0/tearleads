@@ -194,29 +194,76 @@ fn a_page_whose_signature_does_not_verify_is_refused() {
 
 #[test]
 fn pump_parallel_policy_reads_tops_up_queued_group_and_guards_restore_and_user_switch() {
-    // 1. Positive dispatch: another foreground read holds slot 4 (so 3 parallel group slots run
-    //    and 2 remain queued). Freeing slot 4 lets pump_parallel_policy_reads dispatch 1 queued
-    //    group without exceeding MAX_FOREGROUND_CONCURRENT_HTTP = 4.
+    // 1. Positive dispatch via real `deliver_json`: another foreground read
+    //    (`importVerifiedUser`) holds slot 4 (so 3 parallel group slots run and
+    //    2 remain queued). Completing `importVerifiedUser` via `deliver_json`
+    //    returns `workflow_result = Some(...)` AND still tops up 1 queued group
+    //    into the newly freed slot (keeping active HTTP at 4).
     let (host, mut state, _fixture, _wf_id, _inflight, other_req) =
         parallel::start_six_group_parallel_fanout(true);
-    let sync = state.sync.as_mut().unwrap();
-    let _ = sync.driver.take_matching_http(other_req.unwrap());
-    let mut pump_effects = Vec::new();
-    assert!(
-        sync.pump_parallel_policy_reads(&host, &mut pump_effects)
-            .is_none()
+    let other_id = other_req.unwrap();
+    let topped = deliver_json(
+        &host,
+        &mut state,
+        other_id,
+        404,
+        &json!({ "error": "Not found", "code": "not_found" }),
     );
-    let sent_count = pump_effects
-        .iter()
-        .filter(|e| matches!(e, tearleads_client::execution::HostEffect::SendHttp { .. }))
-        .count();
     assert_eq!(
-        sent_count, 1,
-        "expected exactly 1 queued group dispatched: {pump_effects:?}"
+        topped["lastWorkflowResult"]["operation"],
+        "importVerifiedUser"
     );
-    assert_eq!(sync.driver.active_http_request_ids().len(), 4);
+    let sent = parallel::send_http_effects(&topped);
+    assert_eq!(
+        sent.len(),
+        1,
+        "deliver_http must top up 1 queued group even when sibling read returned a result: {sent:?}"
+    );
+    assert_eq!(topped["activeHttpRequestIds"].as_array().unwrap().len(), 4);
 
-    // 2. Pre-restore guard: with 3 slots in flight + 2 queued, note_restore prevents pumping.
+    // 2. Unanswered directory 503 fallback completes without emitting "org-policy-history".
+    let (h_un, mut st_un, fix_un) = {
+        let (h, mut st) = setup_sync(true);
+        let alice = crate::tests_remote_org_mutations::gen_keys(0x73);
+        parallel::install_alice_signer(&h, &mut st, &alice);
+        let fix = parallel::build_six_group_org(&h, &alice);
+        (h, st, fix)
+    };
+    let start_un = call_ok(
+        &h_un,
+        &mut st_un,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "loadPolicyHistoryPage",
+            "organizationId": ORG_ID,
+            "principalType": "organization",
+            "principalId": ORG_ID,
+            "pinnedStateHash": fix_un.org.head.state_hash,
+        }),
+    );
+    let org_req = first_http(&start_un).0;
+    let after_org = deliver_json(
+        &h_un,
+        &mut st_un,
+        org_req,
+        200,
+        &parallel::single_version_history_json(&fix_un.org),
+    );
+    let dir_req = first_http(&after_org).0;
+    let unanswered = deliver_json(
+        &h_un,
+        &mut st_un,
+        dir_req,
+        503,
+        &json!({ "error": "Service unavailable" }),
+    );
+    assert_eq!(unanswered["lastWorkflowResult"]["ok"], true);
+    assert!(
+        parallel::invalidated_slices(&unanswered).is_empty(),
+        "unanswered 503 fallback must not emit org-policy-history invalidation: {unanswered}"
+    );
+
+    // 3. Pre-restore guard: with 3 slots in flight + 2 queued, note_restore prevents pumping.
     let (h_r, mut st_r, _fix_r, _wf_r, _inf_r, other_r) =
         parallel::start_six_group_parallel_fanout(true);
     st_r.note_restore(&h_r);
@@ -233,7 +280,7 @@ fn pump_parallel_policy_reads_tops_up_queued_group_and_guards_restore_and_user_s
         "pre-restore workflow must not dispatch queued groups: {restore_effects:?}"
     );
 
-    // 3. Mismatched session user guard: with 3 slots in flight + 2 queued, another user is skipped.
+    // 4. Mismatched session user guard: with 3 slots in flight + 2 queued, another user is skipped.
     let (h2, mut st2, _fix2, wf_id2, _inf2, other2) =
         parallel::start_six_group_parallel_fanout(true);
     let sync2 = st2.sync.as_mut().unwrap();

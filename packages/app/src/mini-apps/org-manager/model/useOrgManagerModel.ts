@@ -231,6 +231,7 @@ export function useOrgManagerModel() {
   }, [rosterActions.clearRosterProfileEditRequest, selectUser]);
   const {
     invalidateSelectedGroupDetails,
+    paintLocalOrganizationPolicyHistory,
     refreshDataUsage,
     refreshDirectoryAndGroups,
     refreshGrants,
@@ -286,6 +287,8 @@ export function useOrgManagerModel() {
   });
   useOrgManagerViewRefreshEffects({
     enabled: canLoadAuthenticatedOrgData,
+    online: appData.state.online,
+    paintLocalOrganizationPolicyHistory,
     readModelCursor,
     refreshDataUsage,
     refreshGrants,

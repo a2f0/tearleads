@@ -24,6 +24,11 @@ import {
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import {
+  inspectPolicyVersionDialog,
+  listPolicyVersions,
+  openOrganizationPolicyHistoryTab,
+} from "../../../../test/helpers/org-manager/policyHistoryTable";
 import { organizationSwitcherOptions } from "../../../../test/helpers/organizationSwitcherOptions";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
@@ -120,6 +125,13 @@ test(
       },
     });
 
+    const releaseHeld = () => {
+      blockLeftAuthToken = null;
+      for (const resolve of heldResolvers.splice(0)) {
+        resolve();
+      }
+    };
+
     try {
       const view = renderDualPane();
       const leftPane = getPaneRoot(view, "left");
@@ -185,26 +197,43 @@ test(
         timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
       });
 
+      const tap = (el: HTMLElement) => interact(() => fireEvent.click(el));
+      const waitForLeftText = (text: string, timeout: number) =>
+        waitFor(() => expect(within(leftPane).getByText(text)).toBeTruthy(), {
+          timeout,
+        });
       // Hold every subsequent HTTP request from left so no server reply can land
-      // while opening Org Manager: the background-synced group must render from SQLite.
+      // while opening Org Manager: both the background-synced group and the
+      // background-warmed Policy history must render immediately from SQLite.
       blockLeftAuthToken = leftSession.authorization;
       await openOrgManager(leftPane);
-      await interact(() => {
-        fireEvent.click(
-          within(leftPane).getByRole("button", { name: "Groups" }),
-        );
-      });
+      await tap(within(leftPane).getByRole("button", { name: "Groups" }));
       await waitFor(
-        () => {
-          expect(leftPane.textContent).toContain("Background Seed Group");
-        },
+        () => expect(leftPane.textContent).toContain("Background Seed Group"),
         { timeout: 10_000 },
       );
+
+      await openOrganizationPolicyHistoryTab(leftPane);
+      await waitForLeftText("Group created: Background Seed Group", 10_000);
+      const newestVersion = listPolicyVersions(leftPane)[0];
+      invariant(newestVersion !== undefined, "Expected newest policy version.");
+      await inspectPolicyVersionDialog(leftPane, newestVersion, (detail) => {
+        expect(
+          within(detail).getByText("Group created: Background Seed Group"),
+        ).toBeTruthy();
+      });
+
+      // Release HTTP while leaving Policy history OPEN on left. When right
+      // creates another group, left's open Policy history table must update
+      // live without clicking Refresh.
+      releaseHeld();
+      await createOrganizationGroup(rightPane, "Live Delta Group");
+      await waitForLeftText(
+        "Group created: Live Delta Group",
+        POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
+      );
     } finally {
-      blockLeftAuthToken = null;
-      for (const resolve of heldResolvers.splice(0)) {
-        resolve();
-      }
+      releaseHeld();
     }
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,

@@ -205,3 +205,22 @@ test("missing group details stay visible and unclipped alongside membership chan
   await expectUnclippedMissingGroupDetailsRow(desktopRow);
   expect(await readOverflow(history)).toEqual(FITS);
 });
+
+test("warm policy history renders without calling the policy-history endpoint", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  let policyHistoryRequests = 0;
+  await page.route("**/organizations/*/policy-history*", (route) => {
+    policyHistoryRequests += 1;
+    return route.continue();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const history = await openPolicyHistory(page);
+  const row = foundingRow(history);
+  await expect(row.getByText(FOUNDING_CHANGE)).toBeVisible();
+  await expect(row.getByText("+1 more")).toBeVisible();
+  await expectFoundingDetail(page, history);
+  expect(policyHistoryRequests).toBe(0);
+});

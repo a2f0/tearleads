@@ -38,9 +38,14 @@ impl WasmSyncRuntime {
             .finish_http_op(host, sync_deps, op, response, &mut effects)
             .or_else(|| self.stop_refused_follow_up(host, first_id, &mut effects));
         if workflow_result.is_none() {
-            workflow_result = self
-                .finish_released_reads(host, sync_deps, &mut effects)
-                .or_else(|| self.pump_parallel_policy_reads(host, &mut effects));
+            workflow_result = self.finish_released_reads(host, sync_deps, &mut effects);
+        }
+        if let Some(pumped) = self.pump_parallel_policy_reads(host, &mut effects) {
+            if workflow_result.is_none() {
+                workflow_result = Some(pumped);
+            } else {
+                self.cancelled_workflow_results.push(pumped);
+            }
         }
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {
             self.pump_effects(host, sync_deps, &mut effects);
@@ -81,11 +86,7 @@ impl WasmSyncRuntime {
         let renews_session = matches!(&op, PendingHttpOp::RemoteWorkflow(wf)
             if self.session_renewal.in_flight_workflow_id() == Some(wf.workflow_id()));
         if !renews_session && self.is_outdated_by_restore(&op) {
-            if let PendingHttpOp::RemoteWorkflow(ref wf) = op
-                && let crate::remote_tape::RemoteWorkflowOpState::PolicyHistorySlot(st) =
-                    wf.as_ref()
-                && !self.cancel_parallel_policy_read(st.workflow_id, effects)
-            {
+            if !self.claim_cancelled_policy_history_slot(&op, Some(effects)) {
                 return None;
             }
             let op = self.requeue_interrupted_op(host, op, effects)?;

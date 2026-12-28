@@ -85,7 +85,11 @@ function GroupChangeSection({
       title={change.groupId}
     >
       {change.changes === null ? (
-        <MiniAppStatus>{POLICY_HISTORY_LABELS.groupDetailsGone}</MiniAppStatus>
+        <MiniAppStatus>
+          {change.groupDetailsStatus === "pending"
+            ? POLICY_HISTORY_LABELS.groupDetailsLoading
+            : POLICY_HISTORY_LABELS.groupDetailsGone}
+        </MiniAppStatus>
       ) : null}
       {members.length > 0 || grants.length > 0 || rotated ? (
         <MiniAppKeyValueList>
@@ -162,7 +166,9 @@ function PolicyChangeSections({
       ) : null}
       {groupChanges?.changes === null ? (
         <MiniAppStatus>
-          {POLICY_HISTORY_LABELS.groupDetailsUnavailable}
+          {row.isComplete === false
+            ? POLICY_HISTORY_LABELS.groupDetailsLoadingBody
+            : POLICY_HISTORY_LABELS.groupDetailsUnavailable}
         </MiniAppStatus>
       ) : null}
     </>
