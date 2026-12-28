@@ -17,16 +17,16 @@ function DocumentRevealButton(params: {
     <MiniAppButton
       aria-label={action}
       aria-pressed={params.isRevealed}
-      className="mini-app-icon-button"
+      className="icon-button"
       disabled={params.disabled ?? false}
       onClick={params.onToggle}
       title={action}
       variant="ghost"
     >
       {params.isRevealed ? (
-        <EyeSlashIcon aria-hidden size={16} />
+        <EyeSlashIcon aria-hidden size={18} />
       ) : (
-        <EyeIcon aria-hidden size={16} />
+        <EyeIcon aria-hidden size={18} />
       )}
     </MiniAppButton>
   );

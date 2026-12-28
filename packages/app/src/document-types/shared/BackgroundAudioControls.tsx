@@ -134,7 +134,7 @@ function AudioTransportBar(params: {
     <div className="media-preview-audio-controls">
       <button
         aria-label={playLabel}
-        className="media-preview-audio-button media-preview-audio-button--primary"
+        className="icon-button media-preview-audio-button media-preview-audio-button--primary"
         disabled={metrics.isLoading}
         onClick={onTogglePlay}
         type="button"
@@ -143,12 +143,12 @@ function AudioTransportBar(params: {
       </button>
       <button
         aria-label={`Skip back ${SKIP_DELTA_SECONDS} seconds`}
-        className="media-preview-audio-button"
+        className="icon-button media-preview-audio-button"
         disabled={!metrics.canSeek}
         onClick={() => onSkip(-SKIP_DELTA_SECONDS)}
         type="button"
       >
-        <SkipBackIcon size={16} />
+        <SkipBackIcon size={18} />
       </button>
       <input
         aria-label={`Seek ${label}`}
@@ -172,12 +172,12 @@ function AudioTransportBar(params: {
       />
       <button
         aria-label={`Skip forward ${SKIP_DELTA_SECONDS} seconds`}
-        className="media-preview-audio-button"
+        className="icon-button media-preview-audio-button"
         disabled={!metrics.canSeek}
         onClick={() => onSkip(SKIP_DELTA_SECONDS)}
         type="button"
       >
-        <SkipForwardIcon size={16} />
+        <SkipForwardIcon size={18} />
       </button>
       <span className="media-preview-audio-time">
         {formatAudioPlaybackTime(metrics.clampedPosition)}

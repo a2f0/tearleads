@@ -74,7 +74,7 @@ for (const surface of ["explorer", "notes"] as const) {
     const viewport = await pages.boundingBox();
     expect(viewport?.height).toBeGreaterThan(200);
     expect(viewport?.width).toBeGreaterThan(200);
-    await dialog.getByRole("button", { name: "+", exact: true }).click();
+    await dialog.getByRole("button", { name: "Zoom in", exact: true }).click();
     await dialog.getByRole("button", { name: "Fit width" }).click();
     await pages.evaluate((element) => {
       element.scrollTop = element.scrollHeight;

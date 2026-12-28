@@ -8,7 +8,7 @@ import { ThemeInvertIcon } from "../../components/icons/themedIcons";
 export function ThemeTrayApp() {
   return (
     <ThemeSwitch
-      className="tearleads-action-button tearleads-action-button--icon"
+      className="tearleads-action-button icon-button"
       icon={ThemeInvertIcon}
     />
   );

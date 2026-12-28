@@ -142,7 +142,7 @@ function useSystemMonitorChromeActions() {
     () =>
       canPin && !isRoutedShell
         ? {
-            icon: <PushPinIcon aria-hidden size={14} />,
+            icon: <PushPinIcon aria-hidden size={18} />,
             id: "system-monitor-pin",
             label: PIN_TO_DESKTOP_LABEL,
             onClick: pinToDesktop,

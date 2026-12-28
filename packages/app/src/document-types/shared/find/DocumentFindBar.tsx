@@ -135,6 +135,7 @@ function DocumentFindBarActions(params: {
           aria-label={DOCUMENT_FIND_LABELS.matchCaseAction}
           aria-pressed={matchCase}
           className={classNames(
+            "icon-button",
             "document-find-button",
             "document-find-button--case",
             matchCase && "document-find-button--pressed",
@@ -148,32 +149,32 @@ function DocumentFindBarActions(params: {
       ) : null}
       <button
         aria-label={DOCUMENT_FIND_LABELS.previousAction}
-        className="document-find-button"
+        className="icon-button document-find-button"
         disabled={!hasMatches}
         onClick={onPrevious}
         title={DOCUMENT_FIND_LABELS.previousAction}
         type="button"
       >
-        <ArrowUpIcon aria-hidden size={14} />
+        <ArrowUpIcon aria-hidden size={18} />
       </button>
       <button
         aria-label={DOCUMENT_FIND_LABELS.nextAction}
-        className="document-find-button"
+        className="icon-button document-find-button"
         disabled={!hasMatches}
         onClick={onNext}
         title={DOCUMENT_FIND_LABELS.nextAction}
         type="button"
       >
-        <ArrowDownIcon aria-hidden size={14} />
+        <ArrowDownIcon aria-hidden size={18} />
       </button>
       <button
         aria-label={DOCUMENT_FIND_LABELS.closeAction}
-        className="document-find-button"
+        className="icon-button document-find-button"
         onClick={() => onClose("bar-close")}
         title={DOCUMENT_FIND_LABELS.closeAction}
         type="button"
       >
-        <XIcon aria-hidden size={14} />
+        <XIcon aria-hidden size={18} />
       </button>
     </div>
   );

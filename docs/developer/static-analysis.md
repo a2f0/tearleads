@@ -33,9 +33,10 @@ adds. It then runs the steps that the `pushGate` section of
 first failure: the quick static checks from `check:fast` (Biome formatting and
 lint, the TypeScript check of [`scripts/`](../../scripts/) and root configs
 (`typecheck:tools`), Knip, file names, skill placeholders, Python usage,
-package assertions, canonical ordering, OpenAPI generation and compatibility,
-API migration history, formal maps, infrastructure parity, Ruby, ShellCheck,
-Markdown, and document links), a source-shape check of each pushed range
+package assertions, canonical ordering, icon-only buttons, OpenAPI generation
+and compatibility, API migration history, formal maps, infrastructure parity,
+Ruby, ShellCheck, Markdown, and document links), a source-shape check of each
+pushed range
 ([`lintPushedSourceShape.ts`](../../scripts/checks/lintPushedSourceShape.ts),
 which reads the push data agent-tool gives each step), and the
 [duplication ratchet](#duplication-ratchet). A step finishes in

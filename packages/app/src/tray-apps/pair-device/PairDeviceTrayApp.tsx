@@ -127,7 +127,7 @@ function PairDeviceTrayControl({
       <button
         aria-haspopup="dialog"
         aria-label="Pair Device"
-        className="tearleads-action-button tearleads-action-button--icon"
+        className="tearleads-action-button icon-button"
         onClick={open}
         onContextMenu={close}
         title="Pair Device"

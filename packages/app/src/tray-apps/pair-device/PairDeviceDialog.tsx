@@ -311,7 +311,7 @@ export function PairDeviceDialog({
             </h2>
             <MiniAppButton
               aria-label="Close Pair Device"
-              className="pair-device-dialog-close"
+              className="icon-button"
               disabled={busy}
               onClick={onClose}
               ref={closeButtonRef}

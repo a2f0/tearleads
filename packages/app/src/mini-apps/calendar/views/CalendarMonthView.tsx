@@ -1,5 +1,6 @@
 import { useLongPress } from "@tearleads/windowing";
 import { useMemo } from "react";
+import { PlusIcon } from "../../../components/icons/themedIcons";
 import {
   type CalendarDateContextMenuHandler,
   handleDelegatedCalendarDateContextMenu,
@@ -66,12 +67,12 @@ function CalendarMonthDayCell(params: {
         {canCreateEvent ? (
           <button
             aria-label={`Add event on ${cell.dateIso}`}
-            className="calendar-month-add-btn"
+            className="icon-button calendar-month-add-btn"
             onClick={() => onCreateAtDate(cell.dateIso)}
             onContextMenu={(event) => onDateContextMenu(event, cell.dateIso)}
             type="button"
           >
-            +
+            <PlusIcon aria-hidden size={18} />
           </button>
         ) : null}
       </div>

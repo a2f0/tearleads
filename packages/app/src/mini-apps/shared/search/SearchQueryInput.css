@@ -17,18 +17,12 @@
 .search-query-input {
   width: 100%;
   padding-left: calc(var(--space-sm) + 1.25rem);
-  padding-right: 2rem;
+  padding-right: var(--control-height);
 }
 
 .search-query-clear {
   position: absolute;
-  right: var(--space-2xs);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  padding: 0;
+  right: 0;
   border: none;
   background: transparent;
   color: inherit;

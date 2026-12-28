@@ -44,12 +44,6 @@
 }
 
 .document-find-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.75rem;
-  height: 1.75rem;
-  padding: 0 var(--space-xs);
   border: var(--border);
   border-color: var(--app-control-border);
   border-radius: var(--app-radius-control);
@@ -82,16 +76,6 @@
   ):hover {
     background: color-mix(in srgb, currentColor 10%, var(--color-light));
   }
-}
-
-:root[data-navigation-mode="routed"] .document-find-button {
-  min-width: var(--control-height);
-  height: var(--control-height);
-}
-
-:root[data-navigation-mode="routed"] .document-find-button svg {
-  width: var(--control-icon-size);
-  height: var(--control-icon-size);
 }
 
 /*
@@ -131,14 +115,6 @@
 
 .document-find-bar--header .document-find-count {
   min-width: 0;
-}
-
-/*
- * Compact mobile Find trigger seated beside the document menu in the header.
- * Keeps the header on one row until Find is opened.
- */
-.document-find-header-toggle {
-  height: var(--control-height);
 }
 
 /*

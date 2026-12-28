@@ -230,7 +230,7 @@ test("the header copies the full organization ID behind the shortened value", as
     const copy = view.getByRole("button", {
       name: ORG_MANAGER_LABELS.copyOrganizationIdAction,
     });
-    expect(copy.classList.contains("mini-app-icon-button")).toBe(true);
+    expect(copy.classList.contains("icon-button")).toBe(true);
     fireEvent.click(copy);
 
     expect(clipboard.writes).toEqual([organizationId]);

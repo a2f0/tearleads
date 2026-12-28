@@ -262,6 +262,22 @@ and check shared screenshots with the `take-screenshots` skill. Draw
 documentation SVGs by the [diagram conventions](docs/diagrams/README.md):
 `bun run generate:diagrams` writes their styles from the website theme.
 
+## App UI
+
+Read the [UI design system](docs/ui-design-system.md) before changing how the app
+looks. Two rules cover the mistakes seen most:
+
+- **Icon-only buttons are one size**: 28px around an 18px icon in a window, 44px
+  around 24px on touch. Give the button the `icon-button` class from
+  `packages/ui`, with no `width`, `height`, or `padding` of its own, and draw an
+  icon, never a character such as `+` or `×`. `bun run lint:icon-buttons`, in
+  `check:fast` and the push gate, enforces it; see
+  [icon-only buttons](docs/ui-design-system.md#icon-only-buttons).
+- **`1rem` is about 13px in a window** and 16px on touch. Size controls from
+  `--control-height` and `--control-icon-size`, not from `rem` or `px` literals,
+  and prove a size by measuring the drawn box in both layouts in an `app-web`
+  e2e spec.
+
 ## State machines
 
 Make implicit state machines explicit when you write or change code: one closed

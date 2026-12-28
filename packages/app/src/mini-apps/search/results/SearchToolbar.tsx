@@ -250,11 +250,11 @@ export function SearchToolbar(props: SearchToolbarProps) {
             aria-controls={showFilters ? filtersId : undefined}
             aria-expanded={filtersExpanded}
             aria-label={SEARCH_LABELS.filtersButtonLabel}
-            className="mini-app-icon-button search-filters-button"
+            className="icon-button search-filters-button"
             onClick={() => setFiltersExpanded((expanded) => !expanded)}
             title={SEARCH_LABELS.filtersButtonLabel}
           >
-            <SlidersHorizontalIcon aria-hidden focusable="false" size={16} />
+            <SlidersHorizontalIcon aria-hidden focusable="false" size={18} />
           </MiniAppButton>
         ) : null}
       </div>

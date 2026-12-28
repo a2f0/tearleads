@@ -16,13 +16,6 @@
   font-size: var(--font-size-md);
 }
 
-.pair-device-dialog-close {
-  flex: 0 0 auto;
-  min-width: var(--control-height);
-  min-height: var(--control-height);
-  padding: 0;
-}
-
 .pair-device-direction-tabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

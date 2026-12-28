@@ -1,8 +1,8 @@
 import { readdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import * as ts from "typescript/ast";
-import { parseSourceFile, type TypeScriptApi } from "../lib/typescriptApi";
+import type { TypeScriptApi } from "../lib/typescriptApi";
+import { type SourceLocation, scanSources } from "./sourceScan";
 
 /**
  * Hash-adjacent source roots. Everything sorted under these paths feeds a
@@ -16,10 +16,7 @@ export const canonicalOrderingRoots = [
   "packages/client-sdk/src/data",
 ] as const;
 
-export interface CanonicalOrderingViolation {
-  readonly column: number;
-  readonly filePath: string;
-  readonly line: number;
+export interface CanonicalOrderingViolation extends SourceLocation {
   readonly text: string;
 }
 
@@ -66,31 +63,6 @@ function isIntlCollator(node: ts.Node): node is ts.PropertyAccessExpression {
   );
 }
 
-export async function collectCanonicalOrderingViolations(
-  api: TypeScriptApi,
-  filePath: string,
-  sourceText: string,
-): Promise<CanonicalOrderingViolation[]> {
-  const sourceFile = await parseSourceFile(api, filePath, sourceText);
-  const violations: CanonicalOrderingViolation[] = [];
-  const visit = (node: ts.Node): void => {
-    if (isLocaleCompareWithoutLocale(node) || isIntlCollator(node)) {
-      const { character, line } = sourceFile.getLineAndCharacterOfPosition(
-        node.getStart(sourceFile),
-      );
-      violations.push({
-        column: character + 1,
-        filePath,
-        line: line + 1,
-        text: node.getText(sourceFile),
-      });
-    }
-    node.forEachChild(visit);
-  };
-  visit(sourceFile);
-  return violations;
-}
-
 export async function scanCanonicalOrdering(
   api: TypeScriptApi,
   cwd: string,
@@ -99,14 +71,9 @@ export async function scanCanonicalOrdering(
   const filePaths = roots.flatMap((root) =>
     listCanonicalOrderingSources(join(cwd, root)),
   );
-  const violations = await Promise.all(
-    filePaths.map(async (filePath) =>
-      collectCanonicalOrderingViolations(
-        api,
-        relative(cwd, filePath).replace(/\\/g, "/"),
-        await readFile(filePath, "utf8"),
-      ),
-    ),
+  return scanSources(api, cwd, filePaths, (node, sourceFile) =>
+    isLocaleCompareWithoutLocale(node) || isIntlCollator(node)
+      ? { text: node.getText(sourceFile) }
+      : null,
   );
-  return violations.flat();
 }

@@ -75,7 +75,7 @@ function CompactAttachmentIconActions({
     <div className="note-document-attachments-actions">
       <MiniAppButton
         aria-label={NOTE_DOCUMENT_LABELS.uploadAttachment}
-        className="mini-app-icon-button attachment-action-button"
+        className="icon-button attachment-action-button"
         onClick={onUploadAttachment}
         title={NOTE_DOCUMENT_LABELS.uploadAttachment}
       >
@@ -84,7 +84,7 @@ function CompactAttachmentIconActions({
       {onSelectBlob ? (
         <MiniAppButton
           aria-label={NOTE_DOCUMENT_LABELS.selectBlob}
-          className="mini-app-icon-button attachment-action-button"
+          className="icon-button attachment-action-button"
           onClick={onSelectBlob}
           title={NOTE_DOCUMENT_LABELS.selectBlob}
         >
@@ -323,17 +323,17 @@ function NoteAttachmentTile({
       <div className="note-document-attachment-tools">
         <button
           type="button"
-          className="note-document-attachment-tool"
+          className="icon-button note-document-attachment-tool"
           aria-label={downloadLabel}
           title={downloadLabel}
           onClick={() => onDownloadAttachment(attachment.slotId)}
         >
-          <DownloadIcon aria-hidden size={14} />
+          <DownloadIcon aria-hidden size={18} />
         </button>
         {canRemove ? (
           <button
             type="button"
-            className="note-document-attachment-tool note-document-attachment-tool--remove"
+            className="icon-button note-document-attachment-tool note-document-attachment-tool--remove"
             aria-label={removeLabel}
             title={removeLabel}
             onClick={(event) => {
@@ -345,7 +345,7 @@ function NoteAttachmentTile({
               event.preventDefault();
             }}
           >
-            <TrashIcon aria-hidden size={14} />
+            <TrashIcon aria-hidden size={18} />
           </button>
         ) : null}
       </div>

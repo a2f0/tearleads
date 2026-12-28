@@ -42,16 +42,16 @@ export function EnvFileVariableReadValue(params: {
         <MiniAppButton
           aria-label={revealAction}
           aria-pressed={isValueRevealed}
-          className="mini-app-icon-button"
+          className="icon-button"
           disabled={!hasValue}
           onClick={() => setIsValueRevealed((revealed) => !revealed)}
           title={revealAction}
           variant="ghost"
         >
           {isValueRevealed ? (
-            <EyeSlashIcon aria-hidden size={16} />
+            <EyeSlashIcon aria-hidden size={18} />
           ) : (
-            <EyeIcon aria-hidden size={16} />
+            <EyeIcon aria-hidden size={18} />
           )}
         </MiniAppButton>
         <MiniAppClipboardButton

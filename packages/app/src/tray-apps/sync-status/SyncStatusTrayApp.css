@@ -1,15 +1,8 @@
 /* Sync Status tray app. The status itself is painted by the shared
    `SyncGlyph` (which owns the hues); this is only the button around it. */
 .sync-status-indicator {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: var(--control-height);
-  height: var(--control-height);
   /* A borderless button whose glyph carries the status; the shared tray hover
      chip (below) is the only added chrome. */
-  padding: 0;
   border: 0;
   border-radius: var(--app-radius-control);
   background: none;
@@ -48,11 +41,6 @@
     --sync-glyph-error-color: #ec7a74;
     --sync-glyph-muted-color: var(--emphasis-text);
   }
-}
-
-:root[data-navigation-mode="routed"] .sync-status-indicator svg {
-  width: var(--control-icon-size);
-  height: var(--control-icon-size);
 }
 
 /* Click-popover body. A fixed width keeps live download and sync-task updates

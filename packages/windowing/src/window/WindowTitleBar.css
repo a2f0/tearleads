@@ -55,8 +55,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
+  min-width: var(--window-control-size);
+  min-height: var(--window-control-size);
   padding: 0 var(--space-xs);
   border: none;
   background: none;
