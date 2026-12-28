@@ -4,7 +4,6 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -293,7 +292,7 @@ impl WasmSyncRuntime {
                 self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
                 return;
             }
-            Err(RepoError::Storage(PortError::Busy(_) | PortError::StorageFull(_))) => {
+            Err(err) if crate::cmd_errors::is_deferrable_repo_err(&err) => {
                 self.enrollment_retry.apply(EnrollmentRetryEvent::Failed {
                     failure: RenewalFailure::Temporary,
                     now_ms,

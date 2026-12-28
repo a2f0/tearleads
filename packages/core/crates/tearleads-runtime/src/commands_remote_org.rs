@@ -51,7 +51,7 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         let reconciler =
             OrgReadModelReconciler::start(&mut storage, organization_id, requester_user_id)
-                .map_err(|e| ("org_error", e.to_string()))?;
+                .map_err(|e| crate::cmd_errors::tagged_err("org_error", e))?;
         let path_and_query = reconciler.next_request_path();
         let request = self
             .capture_admin_get(now_ms, &path_and_query)

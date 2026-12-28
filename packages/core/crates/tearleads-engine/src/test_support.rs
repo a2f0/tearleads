@@ -414,3 +414,51 @@ pub(crate) fn assert_own_root<S: StoragePort + ?Sized>(
         Some(user.as_str())
     );
 }
+
+/// Test blob store that fails writes with [`crate::blobs::BlobError::StorageFull`]
+/// once `remaining_writes` reaches zero.
+pub(crate) struct StorageFullBlobStore {
+    pub(crate) inner: crate::blobs::MemoryBlobStore,
+    pub(crate) remaining_writes: usize,
+}
+
+impl StorageFullBlobStore {
+    fn consume_write_budget(&mut self) -> Result<(), crate::blobs::BlobError> {
+        let Some(next) = self.remaining_writes.checked_sub(1) else {
+            return Err(crate::blobs::BlobError::StorageFull("ENOSPC".to_owned()));
+        };
+        self.remaining_writes = next;
+        Ok(())
+    }
+}
+
+impl crate::blobs::BlobStorePort for StorageFullBlobStore {
+    fn read_blob(&mut self, key: &str) -> Result<Option<Vec<u8>>, crate::blobs::BlobError> {
+        self.inner.read_blob(key)
+    }
+
+    fn open_byte_source(
+        &mut self,
+        key: &str,
+    ) -> Result<Option<Box<dyn crate::blobs::BlobByteSource>>, crate::blobs::BlobError> {
+        self.inner.open_byte_source(key)
+    }
+
+    fn write_blob(&mut self, key: &str, bytes: &[u8]) -> Result<(), crate::blobs::BlobError> {
+        self.consume_write_budget()?;
+        self.inner.write_blob(key, bytes)
+    }
+
+    fn write_byte_source(
+        &mut self,
+        key: &str,
+        source: &dyn crate::blobs::BlobByteSource,
+    ) -> Result<(), crate::blobs::BlobError> {
+        self.consume_write_budget()?;
+        self.inner.write_byte_source(key, source)
+    }
+
+    fn delete_blob(&mut self, key: &str) -> Result<(), crate::blobs::BlobError> {
+        self.inner.delete_blob(key)
+    }
+}

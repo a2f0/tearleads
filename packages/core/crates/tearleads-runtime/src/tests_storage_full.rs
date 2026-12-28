@@ -210,8 +210,9 @@ fn remote_savepoint_release_storage_full_emits_storage_full_error_code() {
 #[test]
 fn real_sqlite_max_page_count_surfaces_storage_full_through_proto_save_document() {
     let mut h = ProtoHarness::open_migrated().unwrap();
-    // Clamping max_page_count to the current page count forces the next page-growing write
-    // to fail inside real SQLite with SQLITE_FULL.
+    // Setting max_page_count = 1 tells SQLite to raise the limit to the current
+    // database page count, forcing the next page-growing write to fail inside
+    // real SQLite with SQLITE_FULL.
     let _ = h
         .host
         .db
@@ -227,6 +228,20 @@ fn real_sqlite_max_page_count_surfaces_storage_full_through_proto_save_document(
         "tearleads.engine.v1.EngineDocumentService/SaveDocument",
         &save_note_req("doc-real-full", "A".repeat(128 * 1024), "seed-real-full"),
     );
+}
+
+/// Transport and local SQLite errors that retryable enrollment and rotation
+/// classifiers must treat as temporary rather than permanent refusals.
+pub(crate) fn retryable_local_sync_errors() -> [SyncError; 5] {
+    [
+        SyncError::Port(PortError::Network("offline".to_owned())),
+        SyncError::Port(PortError::Busy("locked".to_owned())),
+        SyncError::Port(PortError::StorageFull("SQLITE_FULL".to_owned())),
+        SyncError::Repo(RepoError::Storage(PortError::Busy("locked".to_owned()))),
+        SyncError::Repo(RepoError::Storage(PortError::StorageFull(
+            "SQLITE_FULL".to_owned(),
+        ))),
+    ]
 }
 
 #[test]

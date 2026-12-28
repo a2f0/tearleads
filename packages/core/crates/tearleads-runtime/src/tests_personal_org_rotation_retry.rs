@@ -2,7 +2,6 @@
 
 use serde_json::json;
 use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
-use tearleads_client::repos::RepoError;
 use tearleads_engine::sync::SyncError;
 
 use super::*;
@@ -192,18 +191,18 @@ fn rotation_error_and_http_classifiers_fail_closed() {
             None,
         )
     };
-    for yes in [
-        SyncError::Port(PortError::Network("offline".to_owned())),
-        SyncError::Port(PortError::Busy("locked".to_owned())),
-        SyncError::Repo(RepoError::Storage(PortError::Busy("locked".to_owned()))),
-        SyncError::preparation_exhausted(1, None, Some(100)),
-        http(401, None),
-        http(408, None),
-        http(409, Some("principal_policy_conflict")),
-        http(429, Some("rate_limited")),
-        http(500, None),
-        http(503, None),
-    ] {
+    for yes in crate::tests_storage_full::retryable_local_sync_errors()
+        .into_iter()
+        .chain([
+            SyncError::preparation_exhausted(1, None, Some(100)),
+            http(401, None),
+            http(408, None),
+            http(409, Some("principal_policy_conflict")),
+            http(429, Some("rate_limited")),
+            http(500, None),
+            http(503, None),
+        ])
+    {
         assert!(is_retryable_rotation_error(&yes), "{yes}");
     }
     for no in [
@@ -247,6 +246,7 @@ fn rotation_error_and_http_classifiers_fail_closed() {
             tearleads_engine::sync::recipient_checkpoints::Recipient::User("u-1".to_owned()),
         ),
         SyncError::Port(PortError::Busy("locked".to_owned())),
+        SyncError::Port(PortError::StorageFull("disk full".to_owned())),
     ] {
         let encoded = encode_sync_error_payload(&retryable_err, false);
         assert_eq!(

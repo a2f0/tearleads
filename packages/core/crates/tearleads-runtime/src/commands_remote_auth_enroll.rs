@@ -3,7 +3,6 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::PortError;
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -57,11 +56,11 @@ pub(crate) enum SignInEnrollment {
 /// Whether a failed enrollment during sign-in may be retried while the session lasts.
 /// Fails closed on security, integrity, auth, and non-conflict client refusals.
 pub(crate) fn is_retryable_enrollment_error(err: &SyncError) -> bool {
+    if crate::cmd_errors::is_deferrable_sync_err(err) {
+        return true;
+    }
     match err {
-        SyncError::Port(PortError::Network(_) | PortError::Busy(_) | PortError::StorageFull(_))
-        | SyncError::Repo(RepoError::Storage(PortError::Busy(_) | PortError::StorageFull(_))) => {
-            true
-        }
+        SyncError::Port(PortError::Network(_)) => true,
         SyncError::HttpStatus(http) => match http.status {
             408 | 500..=599 => true,
             429 => !http

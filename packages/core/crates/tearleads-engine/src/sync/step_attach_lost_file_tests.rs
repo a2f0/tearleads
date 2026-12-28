@@ -8,7 +8,8 @@ use tearleads_client::ports::HttpResponse;
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_core::canonical::StringSet;
 
-use crate::blobs::{BlobByteSource, BlobError, BlobStorePort, MemoryBlobStore};
+use crate::blobs::{BlobStorePort, MemoryBlobStore};
+use crate::test_support::StorageFullBlobStore;
 
 use super::{
     HeldProjectionCitations, HydrateAttachmentsStep, NEWER, NEWER_BLOB, SEC_ENV, SHARED,
@@ -206,40 +207,16 @@ fn a_lost_file_is_asked_for_again_after_a_server_failure() {
 
 #[test]
 fn a_lost_file_is_asked_for_again_after_storage_full() {
-    struct FullDiskBlobStore(MemoryBlobStore);
-
-    impl BlobStorePort for FullDiskBlobStore {
-        fn read_blob(&mut self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
-            self.0.read_blob(storage_key)
-        }
-        fn write_blob(&mut self, _storage_key: &str, _bytes: &[u8]) -> Result<(), BlobError> {
-            Err(BlobError::StorageFull("ENOSPC".to_owned()))
-        }
-        fn delete_blob(&mut self, storage_key: &str) -> Result<(), BlobError> {
-            self.0.delete_blob(storage_key)
-        }
-        fn open_byte_source(
-            &mut self,
-            storage_key: &str,
-        ) -> Result<Option<Box<dyn BlobByteSource>>, BlobError> {
-            self.0.open_byte_source(storage_key)
-        }
-        fn write_byte_source(
-            &mut self,
-            _storage_key: &str,
-            _source: &dyn BlobByteSource,
-        ) -> Result<(), BlobError> {
-            Err(BlobError::StorageFull("ENOSPC".to_owned()))
-        }
-    }
-
     let mut world = World::new(0x38);
     world.note("a", SHARED);
     world.row("a", SHARED, Some(SHARED_BLOB), &local_key(SHARED));
     let served = world.served("a", SHARED_BLOB, SHARED);
 
     // Fail blob persistence with StorageFull after the bytes finish downloading.
-    let mut full_blobs = FullDiskBlobStore(MemoryBlobStore::new());
+    let mut full_blobs = StorageFullBlobStore {
+        inner: MemoryBlobStore::new(),
+        remaining_writes: 0,
+    };
     let (asked, result) = world.try_download_pass_with("a", &served, Some(&mut full_blobs));
     assert_eq!(asked.len(), 3);
     let err = result.unwrap_err();

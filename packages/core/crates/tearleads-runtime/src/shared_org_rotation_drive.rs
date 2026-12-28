@@ -3,7 +3,6 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -198,7 +197,9 @@ impl WasmSyncRuntime {
         let mut storage = HostStoragePort::new(host);
         match get_user_device_enrollment(&mut storage, &api_origin, user_id) {
             Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Enrolled => {}
-            Err(RepoError::Storage(PortError::Busy(_))) => return SharedSignerLookup::Defer,
+            Err(err) if crate::cmd_errors::is_deferrable_repo_err(&err) => {
+                return SharedSignerLookup::Defer;
+            }
             Ok(_) if !matches!(self.enrollment_retry, EnrollmentRetry::Idle) => {
                 return SharedSignerLookup::Defer;
             }
@@ -209,10 +210,9 @@ impl WasmSyncRuntime {
                 root_signing_public_key,
                 root_recovery_public_key,
             },
-            Err(
-                SyncError::Repo(RepoError::Storage(PortError::Busy(_)))
-                | SyncError::Port(PortError::Busy(_)),
-            ) => SharedSignerLookup::Defer,
+            Err(err) if crate::cmd_errors::is_deferrable_sync_err(&err) => {
+                SharedSignerLookup::Defer
+            }
             Err(_) => SharedSignerLookup::Unavailable,
         }
     }

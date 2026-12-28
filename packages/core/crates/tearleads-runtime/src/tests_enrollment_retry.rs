@@ -1,7 +1,7 @@
 #![allow(clippy::panic)]
 
 use serde_json::json;
-use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
+use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, save_user_device_enrollment,
@@ -136,20 +136,16 @@ fn retryable_enrollment_error_predicate_fails_closed() {
             None,
         )
     };
-    for yes in [
-        SyncError::Port(PortError::Network("offline".to_owned())),
-        SyncError::Port(PortError::Busy("locked".to_owned())),
-        SyncError::Port(PortError::StorageFull("SQLITE_FULL".to_owned())),
-        SyncError::Repo(RepoError::Storage(PortError::Busy("locked".to_owned()))),
-        SyncError::Repo(RepoError::Storage(PortError::StorageFull(
-            "SQLITE_FULL".to_owned(),
-        ))),
-        http(408, None),
-        http(429, Some("rate_limited")),
-        http(500, None),
-        http(503, None),
-        http(409, Some(USER_DEVICE_STATE_CONFLICT_CODE)),
-    ] {
+    for yes in crate::tests_storage_full::retryable_local_sync_errors()
+        .into_iter()
+        .chain([
+            http(408, None),
+            http(429, Some("rate_limited")),
+            http(500, None),
+            http(503, None),
+            http(409, Some(USER_DEVICE_STATE_CONFLICT_CODE)),
+        ])
+    {
         assert!(is_retryable_enrollment_error(&yes), "{yes}");
     }
     for no in [

@@ -14,6 +14,7 @@ use tearleads_core::CoreError;
 use tearleads_engine::backup::EngineBackupError;
 use tearleads_engine::blobs::BlobError;
 use tearleads_engine::editing::EditingError;
+use tearleads_engine::seed::SeedError;
 use tearleads_engine::sync::SyncError;
 
 /// Classifies whether a domain or port error stems from exhausted local disk
@@ -42,6 +43,7 @@ impl_storage_full!(
     SyncError,
     EngineBackupError,
     EditingError,
+    SeedError,
 );
 
 impl StorageFullError for BackupError {
@@ -131,6 +133,27 @@ pub(crate) fn rng_err<E: Display>(err: E) -> (&'static str, String) {
 )]
 pub(crate) fn backup_err<E: StorageFullError>(err: E) -> (&'static str, String) {
     fmt_storage_err("backup_error", err.is_storage_full(), &err)
+}
+
+/// Returns `true` when a local SQLite error is transient (busy or storage full)
+/// and background lookups/retries should defer instead of treating the lookup as
+/// absent or permanently refused.
+pub(crate) const fn is_deferrable_port_err(err: &PortError) -> bool {
+    matches!(err, PortError::Busy(_) | PortError::StorageFull(_))
+}
+
+/// Returns `true` when a repository error is a transient busy or storage-full failure.
+pub(crate) const fn is_deferrable_repo_err(err: &RepoError) -> bool {
+    matches!(err, RepoError::Storage(inner) if is_deferrable_port_err(inner))
+}
+
+/// Returns `true` when a sync error is a transient local busy or storage-full failure.
+pub(crate) const fn is_deferrable_sync_err(err: &SyncError) -> bool {
+    match err {
+        SyncError::Port(inner) => is_deferrable_port_err(inner),
+        SyncError::Repo(inner) => is_deferrable_repo_err(inner),
+        _ => false,
+    }
 }
 
 /// Types a request the host could not complete. A response the host received but
