@@ -9,7 +9,9 @@ use crate::ports::{SqlValue, StoragePort};
 use super::container_access::{RootAccessReconcileOutcome, propagate_access_change_in_tx};
 use super::containers::{ContainerRecord, get_container};
 use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
-use super::listed_places::{SignedAccessInfo, SignedDirectAccess, record_signed_access_level};
+use super::listed_places::{
+    SignedAccessInfo, SignedDirectAccess, find_signed_access, record_signed_access_level,
+};
 use super::watermarks::{
     ContainerSyncLane, DocumentLaneRevalidation, delete_container_sync_watermark,
     request_document_lane_revalidations,
@@ -437,9 +439,11 @@ pub fn confirm_container_signed_access<S: StoragePort + ?Sized>(
         return Ok(RootAccessReconcileOutcome::default());
     }
     run_in_savepoint(storage, "confirm_container_signed_access", |tx| {
-        let mut changed: Vec<(&str, &'static str)> = Vec::new();
+        let mut seeds: Vec<(&str, &'static str)> = Vec::new();
+        let mut updated_roots: Vec<String> = Vec::new();
         for &(container_id, raw_level, direct_access) in entries {
             let level = normalize_effective_access_level(raw_level);
+            let prev_signed = find_signed_access(tx, container_id)?;
             record_signed_access_level(tx, container_id, level, direct_access)?;
             let Some(existing) = get_container(tx, container_id)? else {
                 continue;
@@ -450,37 +454,38 @@ pub fn confirm_container_signed_access<S: StoragePort + ?Sized>(
                 continue;
             }
             let prev = normalize_effective_access_level(&existing.effective_access_level);
-            if prev == level {
-                continue;
+            if prev != level {
+                let _ = exec_sql(
+                    tx,
+                    r#"UPDATE "containers"
+                       SET effective_access_level = ?1, local_updated_at = ?2
+                       WHERE id = ?3"#,
+                    vec![
+                        SqlValue::Text(level.to_owned()),
+                        SqlValue::Text(now_iso.to_owned()),
+                        SqlValue::Text(container_id.to_owned()),
+                    ],
+                )?;
+                updated_roots.push(container_id.to_owned());
+                seeds.push((container_id, prev));
+            } else if prev_signed != Some(level) {
+                seeds.push((container_id, prev));
             }
-            let _ = exec_sql(
-                tx,
-                r#"UPDATE "containers"
-                   SET effective_access_level = ?1, local_updated_at = ?2
-                   WHERE id = ?3"#,
-                vec![
-                    SqlValue::Text(level.to_owned()),
-                    SqlValue::Text(now_iso.to_owned()),
-                    SqlValue::Text(container_id.to_owned()),
-                ],
-            )?;
-            changed.push((container_id, prev));
         }
-        if changed.is_empty() {
+        if seeds.is_empty() {
             return Ok(RootAccessReconcileOutcome::default());
         }
         let mut outcome = propagate_access_change_in_tx(
             tx,
-            &changed,
+            &seeds,
             paused_org_ids,
             true,
             revalidation_revision,
             now_iso,
         )?;
-        for &(cid, _) in &changed {
-            let cid_owned = cid.to_owned();
-            if !outcome.updated_container_ids.contains(&cid_owned) {
-                outcome.updated_container_ids.push(cid_owned);
+        for cid in updated_roots {
+            if !outcome.updated_container_ids.contains(&cid) {
+                outcome.updated_container_ids.push(cid);
             }
         }
         Ok(outcome)

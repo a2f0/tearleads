@@ -123,6 +123,30 @@ impl ContainerMutationContext<'_> {
         }
     }
 
+    /// Persists verified caller access from an acknowledged local projection
+    /// (such as a committed move, rekey, revoke, or create) and merges any
+    /// side effects into [`Self::signed_access_sink`].
+    pub(crate) fn confirm_signed_access<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        projection: &Value,
+    ) -> Result<(), SyncError> {
+        let side_effects =
+            super::super::containers::container_roles::confirm_signed_projection_access(
+                storage,
+                projection,
+                &self.author.signer_user_id,
+                self.group_policies,
+                None,
+                None,
+                self.now_iso,
+            )?;
+        if let Some(sink) = self.signed_access_sink {
+            sink.borrow_mut().merge(side_effects);
+        }
+        Ok(())
+    }
+
     /// [`Self::accept`] for a document and the containers it is linked to, whose
     /// keys its next key is wrapped to.
     pub(crate) fn accept_document<S: StoragePort + ?Sized>(

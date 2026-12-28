@@ -356,3 +356,50 @@ fn save_signed_place_clears_verified_access_when_parent_changes() {
         None
     );
 }
+
+#[test]
+fn move_then_listing_then_signed_confirmation_propagates_to_grandchild() {
+    let mut db = open_db();
+    seed_sample_hierarchy(&mut db);
+    let none = StringSet::new();
+
+    save_signed_place(&mut db, "sub-g", Some("root-f"), "[]").unwrap();
+    save_signed_place(&mut db, "grand-h", Some("sub-g"), "[]").unwrap();
+    record_signed_access_level(&mut db, "sub-g", "admin", SignedDirectAccess::Inherited).unwrap();
+    record_signed_access_level(&mut db, "grand-h", "admin", SignedDirectAccess::Inherited).unwrap();
+
+    // 1. Move sub-g under orphan-shared: clears sub-g's stored signed level.
+    save_signed_place(&mut db, "sub-g", Some("orphan-shared"), "[]").unwrap();
+    assert_eq!(find_signed_access(&mut db, "sub-g").unwrap(), None);
+
+    // 2. An unsigned listing sets sub-g to "read" while leaving verified grand-h at "admin".
+    let _ = reconcile(&mut db, &[("sub-g", "read")], &none, "rev-list", T1);
+    assert_eq!(ctr_lvl(&mut db, "sub-g"), "read");
+    assert_eq!(ctr_lvl(&mut db, "grand-h"), "admin");
+    assert_eq!(
+        find_signed_access(&mut db, "grand-h").unwrap(),
+        Some("admin")
+    );
+
+    // 3. Signed confirmation confirms sub-g as "read" (same as containers row,
+    //    but container_signed_places went NULL -> "read"); must propagate down
+    //    to verified inherited grand-h in BOTH tables.
+    let outcome = confirm_container_signed_access(
+        &mut db,
+        &[("sub-g", "read", SignedDirectAccess::Inherited)],
+        &none,
+        "rev-signed",
+        T2,
+    )
+    .unwrap();
+    assert!(
+        outcome
+            .updated_container_ids
+            .contains(&"grand-h".to_owned())
+    );
+    assert_eq!(ctr_lvl(&mut db, "grand-h"), "read");
+    assert_eq!(
+        find_signed_access(&mut db, "grand-h").unwrap(),
+        Some("read")
+    );
+}

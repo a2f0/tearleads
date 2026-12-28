@@ -336,6 +336,11 @@ where
             )
             .collect();
     persist_acknowledged_container_mutations_atomically(storage, &entries, ctx.now_iso)?;
+    for proj in std::iter::once(&plan.writer_projection)
+        .chain(submitted.carried_plans.iter().map(|c| &c.writer_projection))
+    {
+        ctx.confirm_signed_access(storage, proj)?;
+    }
     for (head, _) in &entries {
         if let Ok(served) = served_bundle_from_plan_head(head) {
             held.insert_served_bundle(served);

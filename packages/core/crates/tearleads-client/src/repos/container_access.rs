@@ -385,18 +385,19 @@ fn collect_descendant_access_updates<'a>(
             if let Some(slot) = visited.get_mut(child_idx) {
                 *slot = true;
             }
-            if ctx.verified_ancestors
+            let signed_changed = ctx.verified_ancestors
                 && ctx
                     .signed_access
                     .get(child.id.as_str())
-                    .is_some_and(|info| info.effective != child_new)
-            {
+                    .is_some_and(|info| info.effective != child_new);
+            if signed_changed {
                 signed_updates.push(vec![
                     SqlValue::Text(child.id.clone()),
                     SqlValue::Text(child_new.to_owned()),
                 ]);
             }
-            if child_new != child.effective_access_level {
+            let container_changed = child_new != child.effective_access_level;
+            if container_changed {
                 descendant_updates.push(vec![
                     SqlValue::Text(child_new.to_owned()),
                     SqlValue::Text(ctx.now_iso.to_owned()),
@@ -412,6 +413,8 @@ fn collect_descendant_access_updates<'a>(
                     child_new,
                     &mut outcome.roster_profile_admin_promoted_ids,
                 );
+            }
+            if container_changed || signed_changed {
                 stack.push((child_idx, child_new, depth + 1));
             }
         }
