@@ -12,7 +12,7 @@ guards (`BindMenuFolder` and `BindMenuTrash`).
 | Model action or predicate | Production seam |
 | --- | --- |
 | `ClickDeleteForever`, `BindMenuFolder`, `BindMenuTrash` | [`useExplorerDocumentTrashActions`](../../../packages/app/src/mini-apps/explorer/hooks/useExplorerContainerTrashActions.ts) rechecks Trash ancestry and forwards both the menu folder and resolved Trash ID to [`usePurgeDocumentAction`](../../../packages/app/src/mini-apps/explorer/hooks/useSelectedDocumentActions.ts), which verifies the folder via `resolveExplorerActionDocument` and pins `expectedContainerId` and `expectedTrashId` on `PurgeDocumentInput` for [`purgeEngineDocument`](../../../packages/client-sdk/src/engine-workflows/containers/engineDocumentLinks.ts); [`purge_document_core`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_document_purge.rs) passes them to [`ExpectedPurgePlacement.document_in`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs) (and [`ExpectedPurgePlacement.local_document_matches`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs) for local-only notes) instead of re-reading hydrated SQLite links |
-| `SyncHydrate` | [`store_links_of_head`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_purge.rs) updates SQLite's local link rows from verified remote heads and [`upsert_hydrated_container_in_tx`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs) updates container parent edges from hydrated container listings before `ExpectedPurgePlacement.document` reads SQLite |
+| `SyncHydrate` | [`store_links_of_head`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_purge.rs) updates SQLite's local link rows from verified remote heads and [`upsert_hydrated_container_in_tx`](../../../packages/core/crates/tearleads-engine/src/sync/containers_apply.rs) updates container parent edges from hydrated container listings before `ExpectedPurgePlacement.document_in` reads SQLite |
 | `ListingHideOrLocalMove` | [`hold_listed_tombstones`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements_listing.rs) hides a document in a folder or a local user move relinks it out of Trash before submission |
 | `FetchHead` | [`DefaultSyncLaneExecutor.purge_document`](../../../packages/core/crates/tearleads-engine/src/sync/executor_workflows.rs) fetches and verifies the document's current signed writer projection before signing |
 | `SignAndSubmit`, `RecheckShownBeforeSubmit`, `CheckSignedHeadPlacement` | `DefaultSyncLaneExecutor.purge_document` calls [`ExpectedPurgePlacement.of_document_at`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs) right before submission, and [`submit_and_commit_document_purge`](../../../packages/core/crates/tearleads-engine/src/sync/executor_doc_purge.rs) checks [`ExpectedPurgePlacement.split_links`](../../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs) so no purge is signed unless the sole signed link still lies inside the expected folder and signed Trash |
@@ -50,7 +50,7 @@ The model bounds one document starting in `trash` or in subfolder `sub` under
 `trash`, four folders (`trash`, `sub`, `trashB`, `work`), at most one peer
 remote mutation (restoring the note to `work`, moving it to `trashB` or the
 other Trash folder, multi-linking it into `work`, or moving `sub` out of
-`trash`), one background hydration before `ExpectedPurgePlacement.document`
+`trash`), one background hydration before `ExpectedPurgePlacement.document_in`
 captures placement, and one pre-submit local hide or move. The pre-dispatch
 React/app rechecks (`useExplorerDocumentTrashActions` and
 `resolveExplorerActionDocument`) are abstracted out so `SyncHydrate` before
@@ -75,7 +75,7 @@ violation:
   enclosing-subfolder restore (`sub` moved out of Trash) and violates
   `PurgeOnlyFromMenuTrash`.
 - `trash-purge-unbinds-menu-placement` (`BindMenuFolder = FALSE`,
-  `BindMenuTrash = FALSE`) reproduces the full current #4105 loss of a note
+  `BindMenuTrash = FALSE`) reproduces the pre-fix #4105 loss of a note
   restored to `work` (or moved to `trashB`) and violates
   `NeverPurgeOutsideMenuTrash`.
 - `trash-purge-skips-head-placement` (`CheckSignedHeadPlacement = FALSE`)

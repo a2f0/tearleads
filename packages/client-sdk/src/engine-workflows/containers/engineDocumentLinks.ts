@@ -171,6 +171,10 @@ async function purgeEngineDocument(
   const expectedTrashId = input.expectedTrashId ?? undefined;
   const hasPlacementConstraint =
     expectedContainerId !== undefined || expectedTrashId !== undefined;
+  // Placement-constrained purges always route through `purgeDocument` (sharing
+  // the exclusive workflow queue with `emptyTrash`/`purgeContainer`) so the
+  // engine atomically checks `expectedContainerId`/`expectedTrashId` whether
+  // the note is still local-only or was uploaded in the meantime.
   if (
     documentId === null &&
     !hasPlacementConstraint &&

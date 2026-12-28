@@ -4,6 +4,9 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use tearleads_client::execution::HostEffect;
+use tearleads_client::repos::attachments::{
+    list_attachment_blob_projections, list_pending_attachments,
+};
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::sync::purge_placement::ExpectedPurgePlacement;
 use tearleads_proto::engine::v1::LocalCopyCondition;
@@ -63,18 +66,32 @@ pub(crate) fn purge_document_core<H: EngineHostCallbacks>(
         .map(str::to_owned);
     let Some(server_doc_id) = effective_doc_id else {
         let deleted = if existing.is_some() {
-            let placement_holds = {
+            let (placement_holds, has_attachment_files) = {
                 let mut storage = HostStoragePort::new(host);
-                ExpectedPurgePlacement::local_document_matches(
+                let holds = ExpectedPurgePlacement::local_document_matches(
                     &mut storage,
                     local_id,
                     expected_container_id,
                     expected_trash_id,
                 )
-                .map_err(crate::cmd_errors::repo_err)?
+                .map_err(crate::cmd_errors::repo_err)?;
+                let has_blobs = if holds && state.blob_encryption.is_none() {
+                    !list_pending_attachments(&mut storage, local_id)
+                        .map_err(crate::cmd_errors::repo_err)?
+                        .is_empty()
+                        || list_attachment_blob_projections(&mut storage, local_id)
+                            .map_err(crate::cmd_errors::repo_err)?
+                            .iter()
+                            .any(|row| !row.storage_key.is_empty())
+                } else {
+                    false
+                };
+                (holds, has_blobs)
             };
             if placement_holds {
-                let purge_blobs = state.blob_encryption.is_some();
+                // Fail closed when attachments exist but no blob key is installed so
+                // local files are never orphaned without a reclaim path.
+                let purge_blobs = state.blob_encryption.is_some() || has_attachment_files;
                 let out = delete_document_core(
                     host,
                     state,
