@@ -259,7 +259,7 @@ export interface EngineWasmSyncLogoutOptions {
  *   seconds, so a caller that keeps trying gets the next turn.
  * - Signing out waits for nothing and cancels the rest.
  *
- * `workflow-policies.json` in the `tearleads-engine-wasm` crate lists the policy
+ * `workflow-policies.json` in the `tearleads-runtime` crate lists the policy
  * of every operation.
  */
 export interface EngineWasmSyncMethods {

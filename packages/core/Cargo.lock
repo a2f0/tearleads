@@ -2331,14 +2331,13 @@ name = "tearleads-engine-wasm"
 version = "0.1.0"
 dependencies = [
  "log",
- "loro",
  "serde_json",
  "tearleads-client",
  "tearleads-core",
  "tearleads-engine",
  "tearleads-proto",
+ "tearleads-runtime",
  "tearleads-sqlite",
- "tearleads-viewmodels",
  "tracing",
  "zeroize",
 ]
@@ -2367,6 +2366,7 @@ dependencies = [
  "tearleads-ffi",
  "tearleads-native",
  "tearleads-proto",
+ "tearleads-runtime",
  "tearleads-viewmodels",
 ]
 
@@ -2405,10 +2405,10 @@ dependencies = [
  "tearleads-client",
  "tearleads-core",
  "tearleads-engine",
- "tearleads-engine-wasm",
  "tearleads-ffi",
  "tearleads-host",
  "tearleads-proto",
+ "tearleads-runtime",
  "tearleads-sqlite",
  "tungstenite",
  "ureq",
@@ -2427,6 +2427,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tearleads-runtime"
+version = "0.1.0"
+dependencies = [
+ "loro",
+ "serde_json",
+ "tearleads-client",
+ "tearleads-core",
+ "tearleads-engine",
+ "tearleads-proto",
+ "tearleads-sqlite",
+ "tearleads-viewmodels",
+ "zeroize",
+]
+
+[[package]]
 name = "tearleads-sim"
 version = "0.1.0"
 dependencies = [
@@ -2435,8 +2450,8 @@ dependencies = [
  "tearleads-client",
  "tearleads-core",
  "tearleads-engine",
- "tearleads-engine-wasm",
  "tearleads-proto",
+ "tearleads-runtime",
  "tearleads-sqlite",
  "thiserror 2.0.24",
  "zeroize",

@@ -19,8 +19,18 @@ function createStubBridgeClient(): {
     async postEmpty(path) {
       postedPaths.push(path);
     },
-    async postJson(path) {
+    async postJson(path, payload) {
       postedPaths.push(path);
+      if (path === "/__electrobun/native/engine/events") {
+        return { closed: true, epoch: 1, events: [] };
+      }
+      const method =
+        typeof payload === "object" && payload !== null
+          ? Reflect.get(payload, "method")
+          : null;
+      if (method === "enableNativeSync") {
+        return { epoch: 1, ok: true };
+      }
       return { ok: true };
     },
     async postJsonNoContent(path) {
@@ -55,6 +65,7 @@ describe("createElectrobunHostConfig", () => {
     expect(config.deleteEngineDatabase).toBeDefined();
     expect(config.engineIdentityKeys).toBeDefined();
     expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
+    expect(config.createLocalKeyringManifestStore).toBeFunction();
     expect(config.createWrappingKeyKeystore?.().provider).toBe(
       "electrobun-os-keychain",
     );
@@ -95,6 +106,7 @@ describe("createElectrobunHostConfig", () => {
       expect(config.releaseDatabaseOnPageHide).toBe(false);
       expect(config.showTestSystemWarning).toBe(true);
       expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
+      expect(config.createLocalKeyringManifestStore).toBeUndefined();
       expect(config.createWrappingKeyKeystore?.().provider).toBe(
         "electrobun-indexeddb-cryptokey",
       );

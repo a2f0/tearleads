@@ -1,4 +1,4 @@
-import type { LocalKeyringManifestStore } from "@tearleads/client-sdk";
+import type { LocalKeyringManifestStore } from "./types";
 
 export type LegacyManifestBackingState =
   | { readonly status: "unopened" }

@@ -80,9 +80,11 @@ export function createElectrobunHostConfig(
     probeApiNetworkFailures: true,
     profile: APP_HOST_PROFILES.app,
     // Native in-process SQLite over the Bun bridge holds no OPFS
-    // SyncAccessHandle locks, so skip OPFS worker `pagehide` teardown (persisted
-    // `pageshow` bfcache restores still reload cleanly so superseded native
-    // SQLite/engine handles and stale store state are never reused).
+    // SyncAccessHandle locks, so skip browser OPFS worker `terminateNow()`
+    // teardown on `pagehide` (`createElectrobunNativeEngineClient` registers
+    // its own `pagehide` handler that issues a `keepalive: true` `close` RPC to
+    // release the main-process `NativeSyncDriver` and decrypted SQLite handle,
+    // and persisted `pageshow` bfcache restores still reload cleanly).
     releaseDatabaseOnPageHide: false,
     showTestSystemWarning: input.showTestSystemWarning,
     // Desktop persistence is backed by the Bun main process's native Rust

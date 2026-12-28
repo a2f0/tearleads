@@ -21,12 +21,13 @@ use tearleads_proto::{DecodeError, Message as _};
 use zeroize::Zeroize as _;
 
 use crate::host_bridge::EngineHostCallbacks;
+use crate::host_dispatch::{ActiveStaticHostGuard, DynEngineHost, StaticEngineHost};
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "proto_test_control.rs"]
 pub(crate) mod test_control;
 use crate::session_state::WasmEngineState;
 
-/// Package prefix owned by stateful `tearleads-engine-wasm` Protobuf services.
+/// Package prefix owned by stateful `tearleads-runtime` Protobuf services.
 pub const ENGINE_METHOD_PREFIX: &str = "tearleads.engine.";
 
 /// Structured error converted into `tearleads.core.v1.ErrorResponse`.
@@ -183,8 +184,8 @@ pub(crate) fn validate_opt_non_empty<'a>(
 /// mutable per-instance `state`, wiping the caller's request buffer before
 /// returning the encoded `tearleads.core.v1.RpcResponse`.
 #[must_use]
-pub fn dispatch_engine_proto_owned_with_state<H: EngineHostCallbacks>(
-    host: &H,
+pub fn dispatch_engine_proto_owned_with_state(
+    host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
     mut request_bytes: Vec<u8>,
 ) -> Vec<u8> {
@@ -197,7 +198,35 @@ pub fn dispatch_engine_proto_owned_with_state<H: EngineHostCallbacks>(
 /// `tearleads.engine.*` against `host` and mutable per-instance `state`,
 /// returning an encoded `tearleads.core.v1.RpcResponse`.
 #[must_use]
-pub fn dispatch_engine_proto_with_state<H: EngineHostCallbacks>(
+pub fn dispatch_engine_proto_with_state(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    request_bytes: &[u8],
+) -> Vec<u8> {
+    let dyn_host = DynEngineHost(host);
+    dispatch_engine_proto_inner(&dyn_host, state, request_bytes)
+}
+
+/// Dispatches an encoded `tearleads.core.v1.RpcRequest` targeting
+/// `tearleads.engine.*` against a `'static` [`EngineHostCallbacks`]
+/// implementation and mutable per-instance `state`, returning an encoded
+/// `tearleads.core.v1.RpcResponse`.
+///
+/// Prefer this entry point for stateless zero-sized hosts (such as the
+/// `wasm32` Dedicated Worker bridge) so internal handlers drop the host
+/// pointer argument while keeping monomorphization inside `tearleads-runtime`.
+#[must_use]
+pub fn dispatch_engine_proto_with_static_host(
+    host: &'static dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    request_bytes: &[u8],
+) -> Vec<u8> {
+    let _guard = ActiveStaticHostGuard::enter(host);
+    let proxy = StaticEngineHost;
+    dispatch_engine_proto_inner(&proxy, state, request_bytes)
+}
+
+fn dispatch_engine_proto_inner<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     request_bytes: &[u8],

@@ -51,9 +51,9 @@ compose the shared Rust lane admission primitives from
 
 Inside the browser Dedicated Worker
 ([co-located browser Rust engine worker](../developer/client-sdk/co-located-engine-worker.md)),
-[`sync_runtime.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime.rs)
+[`sync_runtime.rs`](../../packages/core/crates/tearleads-runtime/src/sync_runtime.rs)
 and
-[`sync_effects.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_effects.rs)
+[`sync_effects.rs`](../../packages/core/crates/tearleads-runtime/src/sync_effects.rs)
 wrap `SyncEngine` in a step-driven Sans-I/O state machine (`WasmSyncRuntime`):
 
 1. Commands and completions advance `SyncEngine` synchronously against the
@@ -72,14 +72,14 @@ foreground, may start now is decided below it, by the slot rules in
 one background pass at a time (or one discovery crawl beside one local-intent
 replay), up to four foreground reads beside it, and exclusive workflows, session
 renewals, and sign-outs alone. Every remote workflow declares in
-[`remote_operations.rs`](../../packages/core/crates/tearleads-engine-wasm/src/remote_operations.rs)
+[`remote_operations.rs`](../../packages/core/crates/tearleads-runtime/src/remote_operations.rs)
 which of these it is
 ([workflow policies](../developer/client-sdk/co-located-engine-worker.md#workflow-policies)).
 
 A workflow that replays its requests against local rows would diverge if
 anything else changed them, so it holds a slot type that lets nothing run beside
 it. Local and concurrent workflows never replay by position. The
-[answered-workflow runner](../../packages/core/crates/tearleads-engine-wasm/src/commands_answered_workflow.rs)
+[answered-workflow runner](../../packages/core/crates/tearleads-runtime/src/commands_answered_workflow.rs)
 finds each answer by the request it belongs to.
 
 [`SyncHttpSlotConcurrency.tla`](../../formal/tla/document-sync/SyncHttpSlotConcurrency.md)
@@ -117,10 +117,13 @@ in a deterministic seeded multi-device cluster:
   [`proxiedApiRequestBudget.ts`](../../packages/app/test/helpers/proxiedApiRequestBudget.ts)
   gives them.
 - **TLA+ safety assertions & Bolero fuzzing** (`invariants.rs`,
-  `bolero_tests.rs`, `adversarial_tests.rs`, `adversarial_realtime_tests.rs`,
-  `convergence_tests.rs`): `assert_all_invariants` and
-  `assert_cluster_converged` check protocol safety invariants and convergence
-  directly against production Rust engine crates across fuzzed schedules.
+  `bolero_tests.rs`, `bolero_multiuser_tests.rs`, `adversarial_tests.rs`,
+  `adversarial_realtime_tests.rs`, `convergence_tests.rs`):
+  `assert_all_invariants` and `assert_cluster_converged` check protocol safety
+  invariants and convergence directly against production Rust engine crates
+  across fuzzed schedules, and `bolero_multiuser_tests.rs` fuzzes multi-user
+  `AppWorld` sharing/revocation, mutations, HTTP reordering, and cold crashes
+  interleaved at individual HTTP delivery steps (`deliver_one_step`).
 
 ### The app's runtime on the simulator
 
@@ -152,14 +155,19 @@ let session = world.device("phone")?.slice(pb::DocumentSessionSliceParams {
 
 `AppWorld::recover_device` adds a device later: it enrolls from the user's root
 keys, which is what a recovery key restores, and reads what the others wrote
-once `AppDevice::start_sync` runs. `AppDevice::attach_file` attaches a file as the
-app does, the bytes first and then the edit that names them, and `read_file`
-returns the bytes a device holds.
-`AppWorld::refresh` sends the commands of Explorer's Refresh button, each at the
-point where the app sends it, and settles.
+once `AppDevice::start_sync` runs. `AppWorld::add_member_user` enrolls an
+additional user (such as Bob) into the founder's organization with signed
+`Members` and `Organization` policy successors so multi-user roster vouching
+and folder sharing verify end-to-end. `AppDevice` exposes client-initiated
+mutation RPCs (`create_folder`, `create_note`, `move_folder`, `move_document`,
+`share_folder`, `revoke_folder_access`, `remove_device`, `attach_file`,
+`read_file`, `rename_folder`) that drive the production engine commands and
+remote workflows. `AppWorld::refresh` sends the commands of Explorer's Refresh
+button, each at the point where the app sends it, and settles.
 `AppWorld::deliver_until_sent` stops while the answer to a given request is on its
-way, and `withheld_ack_devices` in the server's faults keeps a connected device
-waiting for its acknowledgement until `release_acknowledgements`.
+way, `AppWorld::deliver_one_step` advances one arrival at a time for mid-HTTP
+crash testing, and `withheld_ack_devices` in the server's faults keeps a
+connected device waiting for its acknowledgement until `release_acknowledgements`.
 
 `AppDevice::slice` reads any of the ten slices through
 `EngineSliceService/GetSliceSnapshot` and returns the decoded state with its
@@ -175,16 +183,29 @@ share:
   The app adds the billing read, a root listing when Explorer opens or system
   folders are set up, and every workflow outside sync, so the budgets of the
   app's request-volume tests are higher.
-- **Creating and moving.** `AppWorld` publishes folders and documents on the
-  server. `POST /documents`, `/containers/with-metadata-document`, `/link`,
-  `/unlink` and `/move` are not served yet.
+- **Creating, moving, sharing, and device removal.** `SimServer` serves
+  verified `POST /containers/with-metadata-document`, `POST /documents`,
+  `POST /documents/:id/link`, `POST /documents/:id/unlink`,
+  `GET /documents/:id/dek-log`,
+  `POST /containers/:id/{move,share,rekey,revoke,recite}` (including `409
+  container_descendant_rekeys_required` carried descendant rekeys), and
+  `PUT /organizations/:id/groups/:gid/policy-commit` alongside
+  `PUT /auth/device-state` (which revokes removed devices' signing keys and
+  active sessions). `AppWorld::add_folder` and `AppWorld::add_note` remain
+  available as silent server-side seeding helpers for request-budget scenarios.
 - **Authorization.** `SimServer` verifies ML-DSA-87 `/auth/challenge` +
   `/auth/verify` signatures, models session expiry and `401
-  session_refresh_required` renewal, and verifies container write grants and
-  `WriteHeader` ML-DSA-87 signatures/hashes on `POST /documents/:documentId/sync`
-  when signing keys are registered (default in `AppWorld` and `SimCluster`).
-  Full principal-policy and container-manifest chain validation on server write
-  routes still belongs to the real API.
+  session_refresh_required` renewal, enforces per-user access scoping on
+  discovery lanes, writer projections, DEK logs, and attachment/blob routes
+  (resolving both direct user grants and group grants against the simulated
+  organization read model), verifies ML-DSA-87 `AccessEvent` signatures and
+  container write/admin grants on mutation routes, and verifies container write
+  grants and `WriteHeader` ML-DSA-87 signatures/hashes on
+  `POST /documents/:documentId/sync` when signing keys are registered (default
+  in `AppWorld` and `SimCluster`). Full server-side principal-policy signature
+  chain verification, mandatory complete-set group-grant container
+  rematerialization, and policy-commit carried-rekey ancestry/owed-closure
+  enforcement still belong to the real API.
 - **Hints.** `SimServer` broadcasts `document_update_created` (for edits,
   attachment binds, and attachment detaches) and exposes emitters for
   `container_mutation_created`, `container_children_changed`,

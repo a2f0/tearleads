@@ -8,6 +8,7 @@ import {
   type EngineIdentityKeys,
   type NativeSyncPushEvent,
   type NativeSyncTransportSource,
+  parseNativeSyncPushPayload,
   type RemoteEngineOpenOptions,
   remoteEngineOpenParams,
 } from "@tearleads/client-sdk";
@@ -17,7 +18,6 @@ import type {
   CreateEngineClientOptions,
   DeleteEngineDatabaseOptions,
 } from "app/host/AppHostConfig";
-import { parseNativeSyncPushPayload } from "./nativeSyncPushParser";
 import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
 
 // Root-absolute worker URL matching CAPACITOR_SQLITE_WORKER_URL so nested

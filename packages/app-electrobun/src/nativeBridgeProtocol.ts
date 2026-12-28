@@ -15,12 +15,21 @@ export const ELECTROBUN_NATIVE_KEYSTORE_DELETE_PATH =
   "/__electrobun/native/keystore/delete";
 export const ELECTROBUN_NATIVE_STORAGE_WIPE_PATH =
   "/__electrobun/native/storage/wipe";
+export const ELECTROBUN_NATIVE_MANIFEST_PATHS = {
+  createIfAbsent: "/__electrobun/native/manifest/create-if-absent",
+  delete: "/__electrobun/native/manifest/delete",
+  load: "/__electrobun/native/manifest/load",
+  save: "/__electrobun/native/manifest/save",
+} as const;
 
 const BRIDGE_TOKEN_PATTERN = /^[0-9a-f]{64}$/u;
 const ALLOWED_ORIGIN_PATTERN = /^http:\/\/127\.0\.0\.1:\d+$/u;
 /** Binary `tearleads.core.v1.RpcRequest` -> `RpcResponse` engine RPC route. */
 export const ELECTROBUN_NATIVE_ENGINE_PROTO_PATH =
   "/__electrobun/native/engine/proto";
+/** Long-poll JSON route draining push events emitted by Rust `NativeSyncDriver`. */
+export const ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH =
+  "/__electrobun/native/engine/events";
 /** Request header carrying the opened native engine connection ID on binary routes. */
 export const ELECTROBUN_NATIVE_ENGINE_CONNECTION_HEADER =
   "x-electrobun-engine-connection-id";

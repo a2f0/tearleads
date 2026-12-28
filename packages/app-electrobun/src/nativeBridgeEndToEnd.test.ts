@@ -13,12 +13,15 @@ import {
   isNativeLibraryAvailable,
   type NativeKeychainBackend,
 } from "@tearleads/core/native";
+import { createTestLoopbackBridgeClient } from "./nativeBridge.testUtils";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import {
+  ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH,
   ELECTROBUN_NATIVE_ENGINE_PATH,
   ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
   ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
+  ELECTROBUN_NATIVE_MANIFEST_PATHS,
 } from "./nativeBridgeProtocol";
 import { NativeEngineManager } from "./nativeEngineManager";
 import {
@@ -26,11 +29,16 @@ import {
   NativeKeystoreManager,
 } from "./nativeKeystoreManager";
 import {
+  ELECTROBUN_MANIFEST_DIR_NAME,
+  NativeManifestManager,
+} from "./nativeManifestManager";
+import {
   createElectrobunNativeEngineClient,
   createElectrobunNativeEngineIdentityKeys,
 } from "./renderer/electrobunNativeEngineClient";
 import { createElectrobunNativeKeystore } from "./renderer/electrobunNativeKeystore";
-import { createElectrobunNativeBridgeClient } from "./renderer/nativeBridgeClient";
+import { createElectrobunNativeLocalKeyringManifestStore } from "./renderer/electrobunNativeManifestStore";
+import type { ElectrobunNativeBridgeClient } from "./renderer/nativeBridgeClient";
 
 const hasNativeLibrary = isNativeLibraryAvailable();
 const ENCODER = new TextEncoder();
@@ -147,8 +155,9 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
   let rootDir = "";
   let engineManager: NativeEngineManager;
   let keystoreManager: NativeKeystoreManager;
+  let manifestManager: NativeManifestManager;
   let handler: (req: Request) => Promise<Response | null>;
-  let bridgeClient: ReturnType<typeof createElectrobunNativeBridgeClient>;
+  let bridgeClient: ElectrobunNativeBridgeClient;
   let seenPaths: string[] = [];
 
   beforeEach(async () => {
@@ -169,9 +178,15 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
       service: "com.tearleads.app.e2e.local-keyring",
       stateFilePath: join(rootDir, ELECTROBUN_KEYSTORE_STATE_FILE),
     });
+    manifestManager = new NativeManifestManager({
+      manifestDir: join(rootDir, ELECTROBUN_MANIFEST_DIR_NAME),
+    });
     engineManager = new NativeEngineManager({
       engineDir: join(rootDir, "native-engine"),
-      onWipeSiblingStorage: () => keystoreManager.wipeAll(),
+      onWipeSiblingStorage: async () => {
+        await manifestManager.wipeAll();
+        await keystoreManager.wipeAll();
+      },
     });
     handler = createNativeBridgeHandler({
       authPolicy: {
@@ -181,28 +196,13 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
       },
       engineManager,
       keystoreManager,
+      manifestManager,
     });
 
     seenPaths = [];
-    bridgeClient = createElectrobunNativeBridgeClient(
-      token,
-      async (path, init) => {
-        seenPaths.push(path);
-        const headers = new Headers(init?.headers);
-        headers.set("host", "127.0.0.1:3002");
-        headers.set("origin", "http://127.0.0.1:3002");
-        const response = await handler(
-          new Request(`http://127.0.0.1:3002${path}`, {
-            ...init,
-            headers,
-          }),
-        );
-        if (!response) {
-          throw new Error(`Unhandled native bridge path: ${path}`);
-        }
-        return response;
-      },
-    );
+    bridgeClient = createTestLoopbackBridgeClient(token, handler, (path) => {
+      seenPaths.push(path);
+    });
   });
 
   afterEach(async () => {
@@ -301,22 +301,40 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
     expect(existsSync(join(rootDir, "native-engine"))).toBe(false);
   });
 
-  test("wraps and unwraps LocalKeyring sessions through native Rust AES-256-GCM", async () => {
-    const manifestStore = createMemoryLocalKeyringManifestStore();
+  test("wraps and unwraps LocalKeyring sessions through native Rust AES-256-GCM and native app-data manifests", async () => {
+    const legacyManifestStore = createMemoryLocalKeyringManifestStore();
+    const manifestStore = createElectrobunNativeLocalKeyringManifestStore(
+      bridgeClient,
+      {
+        createLegacyManifestStore: () => legacyManifestStore,
+      },
+    );
     const scope = { namespace: "tearleads.blob-store" };
     const keyring = createLocalKeyring({
       keystore: createElectrobunNativeKeystore(bridgeClient),
       manifestStore,
     });
     const session = await keyring.getOrCreateSession(scope);
+    expect(existsSync(join(rootDir, ELECTROBUN_MANIFEST_DIR_NAME))).toBe(true);
+    const reopenedStore = createElectrobunNativeLocalKeyringManifestStore(
+      bridgeClient,
+      {
+        createLegacyManifestStore: () => legacyManifestStore,
+      },
+    );
     const reopened = await createLocalKeyring({
       keystore: createElectrobunNativeKeystore(bridgeClient),
-      manifestStore,
+      manifestStore: reopenedStore,
     }).loadSession(scope);
     expect(reopened?.sqliteKey).toBe(session.sqliteKey);
     expect(reopened?.blobStoreKey).toEqual(session.blobStoreKey);
     session.dispose();
     reopened?.dispose();
+    manifestStore.close?.();
+    reopenedStore.close?.();
+
+    await bridgeClient.wipeStorage();
+    expect(existsSync(join(rootDir, ELECTROBUN_MANIFEST_DIR_NAME))).toBe(false);
   });
 
   test("migrates a pre-existing raw-bytes WebView manifest onto OS keychain and deletes the legacy IndexedDB key", async () => {
@@ -354,11 +372,90 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
     upgraded.close?.();
   });
 
+  test("drives Rust NativeSyncDriver end-to-end through Electrobun loopback events without JS syncNetwork", async () => {
+    const authHeaders: string[] = [];
+    const mockApi = Bun.serve({
+      fetch: (req) => {
+        if (new URL(req.url).pathname === "/auth/sessions") {
+          authHeaders.push(req.headers.get("authorization") ?? "");
+          return Response.json({ sessions: [] });
+        }
+        return new Response("Not found", { status: 404 });
+      },
+      hostname: "127.0.0.1",
+      port: 0,
+    });
+    const client = await createElectrobunNativeEngineClient(bridgeClient, {
+      dbName: "desktop-native-sync-e2e",
+      key: randomBytes(32).toString("base64"),
+      persistence: "memory",
+      runtimePeerSeed: "desktop-sync-peer",
+      scopeKey: "desktop-sync-scope",
+    });
+    try {
+      await client.dispatch({ method: "migrateSchema" });
+      const metrics: string[] = [];
+      let workflowResolved = false;
+      const done = new Promise<void>((resolve) => {
+        client.onHttpMetric?.((event) => {
+          metrics.push(`${event.phase}:${event.method}`);
+        });
+        client.onSyncStatus((status) => {
+          if (
+            status.lastWorkflowResult?.kind === "remoteAuthWorkflow" &&
+            status.lastWorkflowResult.ok
+          ) {
+            workflowResolved = true;
+            resolve();
+          }
+        });
+      });
+
+      await client.dispatch({
+        config: {
+          apiOrigin: mockApi.url.origin,
+          deviceId: "dev-eb-sync",
+          userId: "user-eb-sync",
+        },
+        initialCrawl: false,
+        method: "syncStart",
+        session: {
+          issuedAtMs: 1_775_044_800_000,
+          token: "eb-native-token",
+          userId: "user-eb-sync",
+        },
+      });
+      await client.dispatch({
+        input: { operation: "listSessions" },
+        method: "remoteAuthWorkflow",
+      });
+
+      await Promise.race([
+        done,
+        Bun.sleep(5_000).then(() => {
+          throw new Error(
+            "Timed out waiting for NativeSyncDriver workflow result over Electrobun events bridge.",
+          );
+        }),
+      ]);
+      expect(workflowResolved).toBe(true);
+      expect(authHeaders).toEqual(["Bearer eb-native-token"]);
+      expect(metrics).toContain("start:GET");
+      expect(metrics).toContain("finish:GET");
+      expect(seenPaths).toContain(ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH);
+    } finally {
+      await client.close();
+      await mockApi.stop(true);
+    }
+  });
+
   test("rejects unauthenticated requests at the bridge handler", async () => {
     for (const path of [
       ELECTROBUN_NATIVE_ENGINE_PATH,
       ELECTROBUN_NATIVE_ENGINE_PROTO_PATH,
+      ELECTROBUN_NATIVE_ENGINE_EVENTS_PATH,
       ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
+      ELECTROBUN_NATIVE_MANIFEST_PATHS.load,
     ]) {
       const response = await handler(
         new Request(`http://127.0.0.1:3002${path}`, {

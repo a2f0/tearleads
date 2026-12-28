@@ -83,7 +83,7 @@ The abstraction maps to production at these seams:
 
 | Model action or predicate | Production implementation |
 | --- | --- |
-| `HonestCommit` | a span from [`build_queued_history_update`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_doc_mutations.rs) and [`build_history_row`](../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs), which never queue an empty span; [`assertOutgoingDeclaredSpan`](../../../packages/api/src/workflows/documents/mutations/outgoingUpdateShape.ts) refuses an empty or inverted one |
+| `HonestCommit` | a span from [`build_queued_history_update`](../../../packages/core/crates/tearleads-runtime/src/commands_doc_mutations.rs) and [`build_history_row`](../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs), which never queue an empty span; [`assertOutgoingDeclaredSpan`](../../../packages/api/src/workflows/documents/mutations/outgoingUpdateShape.ts) refuses an empty or inverted one |
 | `Overclaim` / `Underclaim` | a modified client signing spans its payload does not carry, which the server stores once `assertOutgoingDeclaredSpan` finds the span non-empty and not inverted |
 | `Pull` / `Uncovered` | [`resolveSyncPullPagePlan`](../../../packages/api/src/workflows/documents/mutations/syncPullPagination.ts) starting after [`readProcessedThroughSequence`](../../../packages/api/src/documents/documentProcessedCursor.ts), then filtering by the request's version vector |
 | `bound` | [`createSyncPullPageResponse`](../../../packages/api/src/workflows/documents/mutations/syncPullPagination.ts) returning the page plan's upper bound as `throughUpdateId` |

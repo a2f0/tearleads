@@ -74,7 +74,7 @@ anything is sent. The engine saves each history that it has verified, together
 with its checkpoint.
 
 When the server has acknowledged a change,
-[`commands_remote_org_policy_persist.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_policy_persist.rs)
+[`commands_remote_org_policy_persist.rs`](../../../packages/core/crates/tearleads-runtime/src/commands_remote_org_policy_persist.rs)
 saves the policies that this device has signed, with their checkpoints, in one
 step: those of the groups, and the organization's, which names them. It saves
 nothing if the server acknowledged another state than the signed one, and not

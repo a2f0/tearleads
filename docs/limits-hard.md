@@ -215,7 +215,7 @@ container format.
 | --- | --- | --- | --- |
 | Backup KDF iterations | 1,000 to 2,000,000 ([`BACKUP_KDF_MIN_ITERATIONS`](../packages/core/crates/tearleads-client/src/backup/header.rs), [`BACKUP_KDF_MAX_ITERATIONS`](../packages/core/crates/tearleads-client/src/backup/header.rs); default 600,000) | Rust [`tearleads-client/src/backup/header.rs`](../packages/core/crates/tearleads-client/src/backup/header.rs), called by the SDK through [`backupFileHeader.ts`](../packages/client-sdk/src/data/backup/backupFileHeader.ts) when encoding or parsing the 56-byte file header. | Refusal before key derivation. |
 | Backup decompressed chunk | 32 MiB ([`MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES`](../packages/core/crates/tearleads-engine/src/backup/mod.rs)) | `tearleads-engine` backup codec and decoder; also bounds any single JSON-encoded SQLite table row. | Refusal before allocating unbounded decompression output. |
-| In-memory WASM backup archive | 256 MiB (`MAX_BACKUP_ARCHIVE_BYTES` in [`commands_backup.rs`](../packages/core/crates/tearleads-engine-wasm/src/commands_backup.rs)) | `tearleads-engine-wasm` JSON+base64 command envelope (browser SDK and standalone Rust `tearleads-cli` stream chunk by chunk). | Refusal before writing or returning the archive. |
+| In-memory WASM backup archive | 256 MiB (`MAX_BACKUP_ARCHIVE_BYTES` in [`commands_backup.rs`](../packages/core/crates/tearleads-runtime/src/commands_backup.rs)) | `tearleads-engine-wasm` JSON+base64 command envelope (browser SDK and standalone Rust `tearleads-cli` stream chunk by chunk). | Refusal before writing or returning the archive. |
 
 ## Realtime
 

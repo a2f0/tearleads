@@ -105,10 +105,10 @@ test("the parts of the core workflow together test every crate", async () => {
     "test:rust:engine": "cargo test -p tearleads-engine",
     "test:rust:engine:other": "cargo test -p tearleads-engine -- --skip sync::",
     "test:rust:engine:sync": "cargo test -p tearleads-engine -- sync::",
-    "test:rust:engine-wasm":
-      "cargo test -p tearleads-engine-wasm --features dev-services",
+    "test:rust:runtime":
+      "cargo test -p tearleads-runtime --features dev-services",
     "test:rust:others":
-      "cargo test --workspace --exclude tearleads-engine --exclude tearleads-engine-wasm --exclude tearleads-cli && cargo test -p tearleads-wasm --features page-only",
+      "cargo test --workspace --exclude tearleads-engine --exclude tearleads-runtime --exclude tearleads-cli && cargo test -p tearleads-wasm --features page-only",
   });
   for (const script of [
     "lint:rust",
@@ -120,11 +120,11 @@ test("the parts of the core workflow together test every crate", async () => {
     "test:rust:cli",
     "test:rust:engine:sync",
     "test:rust:engine:other",
-    "test:rust:engine-wasm",
+    "test:rust:runtime",
     "test:rust:others",
     "check:oss-billing engine-sync-tests",
     "check:oss-billing engine-other-tests",
-    "check:oss-billing engine-wasm-tests",
+    "check:oss-billing runtime-tests",
     "check:oss-billing cli-tests",
     "check:oss-billing other-tests",
     "check:oss-billing wasm-artifacts",

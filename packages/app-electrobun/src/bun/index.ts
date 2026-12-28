@@ -6,7 +6,7 @@ import Electrobun, { BrowserWindow, Utils } from "electrobun/bun";
 import pdfjsPackage from "pdfjs-dist/package.json" with { type: "json" };
 import { configureMainProcessDiagnostics } from "../diagnostics/mainProcess";
 import { verifyLocalAppHostHeader } from "../nativeBridgeAuth";
-import { MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES } from "../nativeBridgeHandler";
+import { ELECTROBUN_APP_SERVER_DEFAULTS } from "../nativeBridgeHandler";
 import { createRendererBuildConfig } from "../rendererEnvironment";
 import { planSaveFileRequest } from "../saveFileHandler";
 import { planTelemetryConsentRequest } from "../telemetryConsentHandler";
@@ -318,7 +318,7 @@ async function createDevServerConfig() {
 
 const appServer = serve({
   hostname: appServerHost,
-  maxRequestBodySize: MAX_ELECTROBUN_BRIDGE_REQUEST_BYTES,
+  ...ELECTROBUN_APP_SERVER_DEFAULTS,
   port: appServerPort,
   ...(isDev ? await createDevServerConfig() : createPackagedServerConfig()),
   ...(isDev

@@ -21,9 +21,9 @@ use tearleads_engine::admin::policy_journal::{
 };
 use tearleads_engine::sync::purge_selection::PurgeSelection;
 use tearleads_engine::sync::{SyncError, hex_lower};
-use tearleads_engine_wasm::{WasmEngineState, dispatch_engine_proto_with_state};
 use tearleads_proto::Message as _;
 use tearleads_proto::v1::{ErrorCode, RpcRequest, rpc_response};
+use tearleads_runtime::{WasmEngineState, dispatch_engine_proto_with_state};
 
 use crate::rpc_dispatch::{NoopFuzzEngineHost, assert_valid_rpc_response};
 

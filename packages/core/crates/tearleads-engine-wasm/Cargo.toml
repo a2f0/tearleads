@@ -1,6 +1,6 @@
 [package]
 name = "tearleads-engine-wasm"
-description = "Co-located Dedicated Worker WASM runtime over tearleads-engine, tearleads-client, and tearleads-core with synchronous in-worker SQLite and blob host imports"
+description = "Thin wasm32-wasip1 ABI and binary host frame codec wrapper around tearleads-runtime for the co-located browser Dedicated Worker"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,32 +15,31 @@ crate-type = ["cdylib", "rlib"]
 default = ["billing"]
 # Commercial hosted billing commands, root RevenueCat operations, and
 # `tearleads.engine.billing.v1` Protobuf RPCs. Disabled in open-source builds.
-billing = ["tearleads-client/billing", "tearleads-engine/billing", "tearleads-proto/billing"]
-# What only tests, development, the demo, and native hosts use: `EngineVfsService` and
-# the seeding commands. Not in the engine file that the app downloads.
-# `tearleads-native` always turns it on, and the split CI commands
-# (`test:rust:engine-wasm`, `check:oss-billing engine-wasm-tests`) pass
-# `--features dev-services` explicitly so those 13 tests keep running;
-# `buildEngineWasm.sh` builds a second engine file with it.
-dev-services = []
+billing = [
+    "tearleads-client/billing",
+    "tearleads-engine/billing",
+    "tearleads-runtime/billing",
+]
+# Enables `EngineVfsService` and local seeding commands in `tearleads-runtime`
+# for the dev/demo WASM bundle built by `buildEngineWasm.sh dev`.
+dev-services = ["tearleads-runtime/dev-services"]
 # Non-wasm32 test/fuzzing hooks for `tearleads-fuzz` (disabled in production builds).
 test-support = []
 
 [dependencies]
-loro.workspace = true
-serde_json.workspace = true
 tearleads-client = { path = "../tearleads-client", default-features = false }
-tearleads-core = { path = "../tearleads-core" }
 tearleads-engine = { path = "../tearleads-engine", default-features = false }
-tearleads-proto = { path = "../tearleads-proto", default-features = false }
-tearleads-viewmodels = { path = "../tearleads-viewmodels" }
+tearleads-runtime = { path = "../tearleads-runtime", default-features = false }
 zeroize.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 log = { workspace = true, features = ["release_max_level_off"] }
+tearleads-core = { path = "../tearleads-core" }
 tracing = { workspace = true, features = ["release_max_level_off"] }
 
 [dev-dependencies]
+serde_json.workspace = true
+tearleads-proto = { path = "../tearleads-proto", default-features = false }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 
 # Mirrors `[workspace.lints]` except `unsafe_code = "deny"` (instead of

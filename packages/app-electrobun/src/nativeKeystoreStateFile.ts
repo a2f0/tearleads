@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { NativeBridgeStatusError } from "./nativeScopedLock";
 
 export const ELECTROBUN_KEYSTORE_STATE_FILE = "native-keystore-keys.json";
 export const ELECTROBUN_KEYSTORE_MODE_FILE = "native-keystore-mode.json";
@@ -8,15 +9,9 @@ export const ELECTROBUN_KEYSTORE_MODE_FILE = "native-keystore-mode.json";
 type NativeKeystoreErrorCode =
   "invalid" | "not-found" | "crypto" | "unavailable" | "locked" | "io";
 
-export class NativeKeystoreError extends Error {
-  readonly code: NativeKeystoreErrorCode;
-  readonly status: number;
-
+export class NativeKeystoreError extends NativeBridgeStatusError<NativeKeystoreErrorCode> {
   constructor(code: NativeKeystoreErrorCode, message: string, status: number) {
-    super(message);
-    this.name = "NativeKeystoreError";
-    this.code = code;
-    this.status = status;
+    super("NativeKeystoreError", code, message, status);
   }
 }
 

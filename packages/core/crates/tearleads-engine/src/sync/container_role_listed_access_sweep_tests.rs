@@ -80,16 +80,16 @@ fn root_membership_withdrawal_of_verified_folder_owes_metadata_read() {
 
     let mut outcome = ParentLaneCrawlOutcome::default();
     apply_reconcile_outcome_to_crawl(&mut outcome, reconciled);
-    let mut engine = SyncEngine::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "documents".to_owned(),
+    let cfg = SyncEngineConfig {
         user_id: "alice".to_owned(),
         device_id: "dev-1".to_owned(),
-    });
+        app_kind: "documents".to_owned(),
+        api_origin: "https://api.tearleads.test".to_owned(),
+    };
+    let mut engine = SyncEngine::new(cfg);
     engine.request_listed_followups(&outcome);
-    let admitted = engine.scheduler_mut().admit_next(1_000).unwrap();
     assert_eq!(
-        admitted.kind,
+        engine.scheduler_mut().admit_next(1_000).unwrap().kind,
         SyncLaneKind::MetadataDocumentSync {
             container_id: "folder".to_owned(),
             document_id: NAME.to_owned(),
@@ -100,33 +100,33 @@ fn root_membership_withdrawal_of_verified_folder_owes_metadata_read() {
 #[test]
 fn for_served_force_refreshes_groups_only_when_listed_access_is_unsettled() {
     let mut db = open_signed_db();
-    let root_b = signed_path_bundle("root", None, &[("alice", "read")], &[]);
-    let grp_b = signed_path_bundle(
-        "folder",
-        Some("root"),
-        &[("alice", "read")],
-        &[("grp-1", "write")],
-    );
-    let proj = json!({ "path": [root_b, grp_b] });
+    let proj = json!({
+        "path": [
+            signed_path_bundle("root", None, &[("alice", "read")], &[]),
+            signed_path_bundle("folder", Some("root"), &[("alice", "read")], &[("grp-1", "write")]),
+        ]
+    });
     let pol = group_policy("grp-1", &[]);
     let _ =
         confirm_signed_projection_access(&mut db, &proj, "alice", &pol, None, None, NOW).unwrap();
 
-    let mut exec = DefaultSyncLaneExecutor::new(
-        ContainerMutationAuthor {
-            organization_id: "org-1".to_owned(),
-            signer_user_id: "alice".to_owned(),
-            signer_device_id: "dev-1".to_owned(),
-            signer_public_key: vec![0; 32],
-            signer_secret_key: vec![0; 32].into(),
-        },
-        CallerUnwrapKeys::default(),
-        "documents",
-        7,
-    );
+    let author = ContainerMutationAuthor {
+        signer_secret_key: vec![0; 32].into(),
+        signer_public_key: vec![0; 32],
+        signer_device_id: "dev-1".to_owned(),
+        signer_user_id: "alice".to_owned(),
+        organization_id: "org-1".to_owned(),
+    };
+    let mut exec =
+        DefaultSyncLaneExecutor::new(author, CallerUnwrapKeys::default(), "documents", 7);
     exec.register_group_policy(pol.get("grp-1").unwrap().clone());
-    let mut held = HeldProjectionCitations::default();
-    let mut rng = TestRng(7);
+    let (mut held, mut rng) = (HeldProjectionCitations::default(), TestRng(7));
+    let env = StepHttpEnv {
+        now_iso: NOW,
+        now_ms: 1_000,
+        bearer_token: None,
+        api_origin: "https://api.tearleads.test",
+    };
     let make_step = |db: &mut _, exec: &mut _, rng: &mut _, held: &mut _| {
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<
@@ -135,32 +135,28 @@ fn for_served_force_refreshes_groups_only_when_listed_access_is_unsettled() {
                 TestRng,
             >,
         > {
-            exec,
-            storage: db,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng,
-            held_citations: held,
+            env,
             editing_sessions: None,
-            env: StepHttpEnv {
-                api_origin: "https://api.tearleads.test",
-                bearer_token: None,
-                now_ms: 1_000,
-                now_iso: NOW,
-            },
+            held_citations: held,
+            rng,
+            crypto: &PureRustBulkCrypto,
+            blob_store: None,
+            storage: db,
+            exec,
         };
         GroupPolicyWarmupStep::for_served(&mut deps, &[&proj], HeldPeople::default()).unwrap()
     };
 
     let warm = make_step(&mut db, &mut exec, &mut rng, &mut held);
-    assert!(warm.force_refresh_ids.is_empty());
-    assert!(warm.working_policies.contains_key("grp-1"));
+    assert!(warm.force_refresh_ids.is_empty() && warm.working_policies.contains_key("grp-1"));
 
     assert_eq!(
         compare_listed_access(&mut db, "folder", "write").unwrap(),
         Some("read")
     );
     let forced = make_step(&mut db, &mut exec, &mut rng, &mut held);
-    assert!(forced.force_refresh_ids.contains("grp-1"));
-    assert!(!forced.working_policies.contains_key("grp-1"));
+    assert!(
+        forced.force_refresh_ids.contains("grp-1")
+            && !forced.working_policies.contains_key("grp-1")
+    );
 }

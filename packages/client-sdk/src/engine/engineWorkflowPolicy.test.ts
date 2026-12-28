@@ -6,7 +6,7 @@ import { workflowPolicyOf } from "./engineWorkflowPolicy";
 
 const ENGINE_TABLE = join(
   import.meta.dir,
-  "../../../core/crates/tearleads-engine-wasm/workflow-policies.json",
+  "../../../core/crates/tearleads-runtime/workflow-policies.json",
 );
 
 test("every workflow runs as the engine's own table says", async () => {

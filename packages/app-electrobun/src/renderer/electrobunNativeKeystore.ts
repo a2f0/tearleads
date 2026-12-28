@@ -12,6 +12,7 @@ import {
   ELECTROBUN_NATIVE_KEYSTORE_UNWRAP_PATH,
   ELECTROBUN_NATIVE_KEYSTORE_WRAP_PATH,
 } from "../nativeBridgeProtocol";
+import { createElectrobunNativeLocalKeyringManifestStore } from "./electrobunNativeManifestStore";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
 const ELECTROBUN_OS_KEYCHAIN_PROVIDER = "electrobun-os-keychain";
@@ -200,20 +201,33 @@ export function createElectrobunHeadlessCryptoKeyKeystore(
 /**
  * Resolves the local-keyring host options for Electrobun boot:
  * - OS keystore enabled (macOS, Windows, desktop Linux): wraps in the Bun main
- *   process via OS Keychain / Credential Manager / Secret Service and lazily
- *   migrates pre-upgrade `raw-bytes` manifests.
+ *   process via OS Keychain / Credential Manager / Secret Service and persists
+ *   manifests in native desktop app-data storage
+ *   (`Utils.paths.userData/native-keyring/`) via the Bun bridge, lazily
+ *   migrating and cleaning up pre-upgrade `raw-bytes` keys and WebView
+ *   IndexedDB manifests.
  * - Headless Linux without D-Bus Secret Service: wraps with non-extractable
- *   `CryptoKey`s in Chromium CEF IndexedDB and lazily upgrades pre-existing
- *   `raw-bytes` manifests.
+ *   `CryptoKey`s in Chromium CEF IndexedDB and keeps manifests in IndexedDB
+ *   beside those keys so clearing or evicting the WebView origin resets both
+ *   atomically instead of stranding an un-unwrappable native manifest.
  */
 export function resolveElectrobunKeyringHostOptions(input: {
   readonly bridgeClient: ElectrobunNativeBridgeClient;
   readonly useNativeKeystore: boolean;
-}): Pick<AppHostConfigOptions, "createWrappingKeyKeystore"> {
+}): Pick<
+  AppHostConfigOptions,
+  "createLocalKeyringManifestStore" | "createWrappingKeyKeystore"
+> {
   const bridge = input.bridgeClient;
+  if (input.useNativeKeystore) {
+    return {
+      createLocalKeyringManifestStore: () =>
+        createElectrobunNativeLocalKeyringManifestStore(bridge),
+      createWrappingKeyKeystore: () => createElectrobunNativeKeystore(bridge),
+    };
+  }
   return {
-    createWrappingKeyKeystore: input.useNativeKeystore
-      ? () => createElectrobunNativeKeystore(bridge)
-      : () => createElectrobunHeadlessCryptoKeyKeystore(),
+    createWrappingKeyKeystore: () =>
+      createElectrobunHeadlessCryptoKeyKeystore(),
   };
 }

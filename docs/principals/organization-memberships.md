@@ -149,7 +149,7 @@ reach another identity's data.
 
 A member cannot remove themselves, so leaving is a request an administrator
 acts on. The page names only the organization. The engine
-([`commands_remote_org_leave.rs`](../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_leave.rs))
+([`commands_remote_org_leave.rs`](../../packages/core/crates/tearleads-runtime/src/commands_remote_org_leave.rs))
 reads and verifies the organization's current policy. If it has not read that
 policy before, it first reads the folder with the names of the groups, whose
 signature shows who founded the organization. Then it signs

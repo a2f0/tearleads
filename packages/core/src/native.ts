@@ -39,6 +39,8 @@ export {
   type NativeEngineHost,
   type NativeEngineOpenOptions,
   type NativePersistentEngineOptions,
+  type NativeSyncDriverConfig,
+  type NativeSyncEnableResult,
   openNativeMemoryEngine,
   openNativePersistentEngine,
 } from "./nativeEngine";

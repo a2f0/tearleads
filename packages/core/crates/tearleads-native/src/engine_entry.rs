@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use tearleads_engine_wasm::{WasmEngineState, dispatch_engine_proto_with_state};
+use tearleads_runtime::{WasmEngineState, dispatch_engine_proto_with_state};
 
 use crate::engine_abi::NativeEngineHost;
 use crate::sync::events::PushEventQueue;

@@ -92,9 +92,8 @@ build_android() {
   for pair in "arm64-v8a:aarch64-linux-android" "x86_64:x86_64-linux-android"; do
     abi="${pair%%:*}"
     triple="${pair#*:}"
-    # Package only the library the app loads. Cargo also builds a shared
-    # library for each cdylib dependency (tearleads-engine-wasm), and
-    # `cargo ndk -o` copied those into jniLibs too.
+    # Package only the library the app loads (tearleads-native's cdylib),
+    # skipping any auxiliary Cargo output files under the target directory.
     rm -rf "${jni_libs:?}/$abi"
     mkdir -p "$jni_libs/$abi"
     cp "$target_dir/$triple/release-native/libtearleads_native.so" "$jni_libs/$abi/"

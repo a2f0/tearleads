@@ -7,12 +7,15 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
+use crate::server_access::{authorize_doc_sync_access, user_can_read_document};
 use crate::server_http::{audit_org_access, json_response};
+use crate::server_mutations_docs::{
+    apply_synced_content_key_bundle, validate_sync_content_key_epoch,
+};
 use crate::server_types::{SimCommittedDocUpdate, SimServer};
 use crate::server_verify::{
-    MinLsnStatus, check_min_lsn, consume_request_replica_lag, evaluate_min_lsn,
-    invalid_min_lsn_response, min_lsn_unsatisfied_response,
-    verify_outgoing_updates_auth_and_headers,
+    consume_request_replica_lag, enforce_sync_min_lsn, is_min_lsn_lagging,
+    min_lsn_unsatisfied_response, validate_opt_min_lsn, verify_outgoing_updates_auth_and_headers,
 };
 
 /// Most updates one pull page carries, like the real API's count limit. The
@@ -32,6 +35,11 @@ pub(crate) fn handle_document_sync(
         .and_then(|s| s.strip_suffix("/sync"))
         .unwrap_or("");
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+    // Match `documentSyncSchema.ts`: validate `minLsn` syntax before running the workflow.
+    let required_min_lsn = match validate_opt_min_lsn(&body) {
+        Ok(lsn) => lsn,
+        Err(resp) => return resp,
+    };
     let outgoing = body
         .get("outgoingUpdates")
         .and_then(Value::as_array)
@@ -49,6 +57,15 @@ pub(crate) fn handle_document_sync(
         );
     };
     audit_org_access(srv, device_id, &doc_org);
+    let req_bundle = body.get("contentKeyBundle").filter(|v| v.is_object());
+    if let Err(resp) = authorize_doc_sync_access(
+        srv,
+        doc_id,
+        authed_user,
+        !outgoing.is_empty() || req_bundle.is_some(),
+    ) {
+        return resp;
+    }
 
     if let Some(conflict_resp) = maybe_inject_sync_conflict(srv, device_id, !outgoing.is_empty()) {
         return conflict_resp;
@@ -73,11 +90,20 @@ pub(crate) fn handle_document_sync(
     if let Some(refusal) = refuse_outgoing_updates(srv, doc_id, &outgoing) {
         return refusal;
     }
-    let min_lsn = body.get("minLsn").and_then(Value::as_str);
-    match check_min_lsn(srv, device_id, min_lsn) {
-        MinLsnStatus::Satisfied => {}
-        MinLsnStatus::Lagging => return min_lsn_unsatisfied_response(),
-        MinLsnStatus::Invalid => return invalid_min_lsn_response(),
+    if let Err(resp) = validate_sync_content_key_epoch(
+        srv,
+        doc_id,
+        content_key_epoch,
+        req_bundle,
+        !outgoing.is_empty(),
+    ) {
+        return resp;
+    }
+    if let Err(resp) = enforce_sync_min_lsn(srv, device_id, required_min_lsn) {
+        return resp;
+    }
+    if let Some(new_bundle) = req_bundle {
+        apply_synced_content_key_bundle(srv, doc_id, new_bundle);
     }
     let pushed = apply_outgoing_updates(
         srv,
@@ -104,18 +130,19 @@ pub(crate) fn handle_document_sync(
 }
 
 #[derive(Default)]
-struct PushedUpdates {
+pub(crate) struct PushedUpdates {
     /// Updates the response acknowledges, with those of an earlier attempt.
-    accepted: Vec<String>,
+    pub(crate) accepted: Vec<String>,
     /// Updates this request added, which are the ones peers are hinted about.
-    inserted: Vec<String>,
-    commit_lsn: Option<String>,
+    pub(crate) inserted: Vec<String>,
+    pub(crate) commit_lsn: Option<String>,
 }
 
 /// Answers `POST /documents/pulls/query`: one read-only sync per document.
 pub(crate) fn handle_document_pulls(
     srv: &mut SimServer,
     device_id: &str,
+    authed_user: &str,
     req: &HttpRequest,
 ) -> HttpResponse {
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
@@ -124,56 +151,54 @@ pub(crate) fn handle_document_pulls(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let has_valid_min_lsn = items.iter().any(|item| {
+    // Match `documentPullQuery.ts`: reject any malformed/empty `minLsn` at schema parse time.
+    let mut parsed_lsns = Vec::with_capacity(items.len());
+    for item in &items {
+        match validate_opt_min_lsn(item) {
+            Ok(lsn) => parsed_lsns.push(lsn),
+            Err(resp) => return resp,
+        }
+    }
+    let has_doc_min_lsn = items.iter().zip(&parsed_lsns).any(|(item, lsn)| {
         let doc_id = item.get("documentId").and_then(Value::as_str).unwrap_or("");
-        srv.documents.contains_key(doc_id)
-            && item
-                .get("minLsn")
-                .and_then(Value::as_str)
-                .is_some_and(|raw| crate::server_verify::parse_wal_lsn(raw).is_some())
+        lsn.is_some() && srv.documents.contains_key(doc_id)
     });
-    let transient_lag = has_valid_min_lsn && consume_request_replica_lag(srv, device_id);
-    let mut status_by_lsn: BTreeMap<String, MinLsnStatus> = BTreeMap::new();
+    let transient_lag = has_doc_min_lsn && consume_request_replica_lag(srv, device_id);
+    let mut lagging_by_lsn: BTreeMap<u64, bool> = BTreeMap::new();
     let mut results = Vec::new();
     let mut deferred_count = 0_usize;
     let mut non_deferred_count = 0_usize;
-    for item in items {
+    for (item, required_lsn) in items.into_iter().zip(parsed_lsns) {
         let doc_id = item.get("documentId").and_then(Value::as_str).unwrap_or("");
         if let Some(org) = srv.documents.get(doc_id).map(|d| d.organization_id.clone()) {
             audit_org_access(srv, device_id, &org);
         }
-        let min_lsn = item.get("minLsn").and_then(Value::as_str);
-        if srv.documents.contains_key(doc_id) {
-            let status = match min_lsn.filter(|s| !s.is_empty()) {
-                None => MinLsnStatus::Satisfied,
-                Some(raw) => {
-                    if let Some(&cached) = status_by_lsn.get(raw) {
-                        cached
-                    } else {
-                        let evaluated = evaluate_min_lsn(srv, Some(raw), transient_lag);
-                        status_by_lsn.insert(raw.to_owned(), evaluated);
-                        evaluated
-                    }
-                }
-            };
-            match status {
-                MinLsnStatus::Satisfied => {}
-                MinLsnStatus::Lagging => {
-                    deferred_count += 1;
-                    results.push(json!({ "documentId": doc_id, "deferred": true }));
-                    continue;
-                }
-                MinLsnStatus::Invalid => {
-                    non_deferred_count += 1;
-                    results.push(json!({
-                        "documentId": doc_id,
-                        "failure": {
-                            "status": 400,
-                            "body": { "code": "invalid_request", "error": "invalid minLsn" },
-                        },
-                    }));
-                    continue;
-                }
+        if srv
+            .documents
+            .get(doc_id)
+            .is_some_and(|d| !user_can_read_document(srv, d, authed_user))
+        {
+            non_deferred_count += 1;
+            results.push(json!({
+                "documentId": doc_id,
+                "failure": {
+                    "status": 403,
+                    "body": { "code": "forbidden", "error": "Forbidden" },
+                },
+            }));
+            continue;
+        }
+        if let Some(lsn) = required_lsn
+            && srv.documents.contains_key(doc_id)
+        {
+            let is_lagging = *lagging_by_lsn
+                .entry(lsn)
+                .or_insert_with(|| is_min_lsn_lagging(srv, lsn, transient_lag));
+            if is_lagging {
+                srv.audit.min_lsn_rejections = srv.audit.min_lsn_rejections.saturating_add(1);
+                deferred_count += 1;
+                results.push(json!({ "documentId": doc_id, "deferred": true }));
+                continue;
             }
         }
         non_deferred_count += 1;
@@ -289,7 +314,7 @@ fn refuse_outgoing_updates(
     refusal.map(|(code, error)| json_response(409, &json!({ "code": code, "error": error })))
 }
 
-fn apply_outgoing_updates(
+pub(crate) fn apply_outgoing_updates(
     srv: &mut SimServer,
     doc_id: &str,
     device_id: &str,
@@ -398,6 +423,17 @@ fn build_sync_pull_response(
         Some(format!("0/{:X}", last.lsn))
     });
 
+    let planned_epoch = body
+        .get("contentKeyEpoch")
+        .and_then(Value::as_u64)
+        .filter(|&e| e >= 1)
+        .unwrap_or(u64::from(doc.content_key_epoch));
+    let historical_bundles =
+        match crate::server_http::cited_historical_bundles(doc, planned_epoch, &updates_out) {
+            Ok(bundles) => bundles,
+            Err(resp) => return resp,
+        };
+
     json_response(
         200,
         &json!({
@@ -405,7 +441,7 @@ fn build_sync_pull_response(
             "commitLsn": commit_lsn,
             "commitLsnMode": "tracked",
             "acceptedOutgoingUpdateIds": accepted,
-            "contentKeyBundles": [],
+            "contentKeyBundles": historical_bundles,
             "updates": updates_out,
             "pullPage": {
                 "hasMore": has_more,
@@ -453,24 +489,5 @@ fn corrupt_write_header_signature(update_wire: &mut Value) {
                 Value::String(encode_canonical_base64(&raw)),
             );
         }
-    }
-}
-
-pub(crate) fn handle_purge_proof(srv: &SimServer, path: &str) -> HttpResponse {
-    let doc_id = path
-        .strip_prefix("/documents/")
-        .and_then(|s| s.strip_suffix("/purge"))
-        .unwrap_or("");
-    if let Some(proof) = srv
-        .documents
-        .get(doc_id)
-        .and_then(|d| d.purge_proof.as_ref())
-    {
-        json_response(200, proof)
-    } else {
-        json_response(
-            404,
-            &json!({ "code": "purge_proof_not_found", "error": "not purged" }),
-        )
     }
 }

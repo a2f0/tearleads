@@ -10,6 +10,7 @@ export const OSS_CRATES = [
   "tearleads-client",
   "tearleads-ffi",
   "tearleads-engine",
+  "tearleads-runtime",
   "tearleads-engine-wasm",
   "tearleads-native",
   "tearleads-host",
@@ -20,8 +21,8 @@ export const OSS_CRATES = [
 /** Their tests dominate the workspace suite, so CI runs each apart. */
 const CLI_CRATE = "tearleads-cli";
 const ENGINE_CRATE = "tearleads-engine";
-const ENGINE_WASM_CRATE = "tearleads-engine-wasm";
-const SPLIT_CRATES = new Set([CLI_CRATE, ENGINE_CRATE, ENGINE_WASM_CRATE]);
+const RUNTIME_CRATE = "tearleads-runtime";
+const SPLIT_CRATES = new Set([CLI_CRATE, ENGINE_CRATE, RUNTIME_CRATE]);
 
 export interface ForbiddenOssMatch {
   readonly offset: number;
@@ -231,9 +232,9 @@ const PARTS = new Map<string, (pkgRoot: string) => void>([
       ),
   ],
   [
-    "engine-wasm-tests",
+    "runtime-tests",
     (pkgRoot) =>
-      testCrates(pkgRoot, [ENGINE_WASM_CRATE], ["--features", "dev-services"]),
+      testCrates(pkgRoot, [RUNTIME_CRATE], ["--features", "dev-services"]),
   ],
   ["cli-tests", (pkgRoot) => testCrates(pkgRoot, [CLI_CRATE])],
   [

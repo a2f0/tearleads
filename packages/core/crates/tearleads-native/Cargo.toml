@@ -16,9 +16,9 @@ default = ["billing"]
 billing = [
     "tearleads-client/billing",
     "tearleads-engine/billing",
-    "tearleads-engine-wasm/billing",
     "tearleads-ffi/billing",
     "tearleads-host/billing",
+    "tearleads-runtime/billing",
 ]
 # Pure-Rust parser facade for `tearleads-fuzz` (disabled in production builds).
 test-support = []
@@ -29,10 +29,10 @@ serde_json.workspace = true
 tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
 tearleads-engine = { path = "../tearleads-engine", default-features = false }
-tearleads-engine-wasm = { path = "../tearleads-engine-wasm", default-features = false, features = ["dev-services"] }
 tearleads-ffi = { path = "../tearleads-ffi", default-features = false }
 tearleads-host = { path = "../tearleads-host", default-features = false }
 tearleads-proto = { path = "../tearleads-proto", default-features = false }
+tearleads-runtime = { path = "../tearleads-runtime", default-features = false, features = ["dev-services"] }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 zeroize.workspace = true
 

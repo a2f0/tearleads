@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  createBrowserLocalKeyringManifestStore,
   createLocalKeyring,
   createMemoryLocalKeyringManifestStore,
   createPinCodeBrowserLocalKeyring,
@@ -88,9 +89,12 @@ function createMultiDbFakeIndexedDb(): {
             oncomplete: null as ((e: Event) => void) | null,
             onerror: null as ((e: Event) => void) | null,
             objectStore: () => ({
-              add: (value: { readonly keyId?: unknown }) =>
+              add: (value: {
+                readonly keyId?: unknown;
+                readonly scopeKey?: unknown;
+              }) =>
                 makeReq(() => {
-                  const key = String(value.keyId);
+                  const key = String(value.keyId ?? value.scopeKey);
                   if (map.has(key)) {
                     throw Object.assign(new Error("exists"), {
                       name: "ConstraintError",
@@ -104,6 +108,15 @@ function createMultiDbFakeIndexedDb(): {
                   map.delete(key);
                 }, tx),
               get: (key: string) => makeReq(() => map.get(key), tx),
+              put: (value: {
+                readonly keyId?: unknown;
+                readonly scopeKey?: unknown;
+              }) =>
+                makeReq(() => {
+                  const key = String(value.keyId ?? value.scopeKey);
+                  map.set(key, value);
+                  return key;
+                }, tx),
             }),
           };
           return tx;
@@ -242,6 +255,7 @@ describe("Electrobun headless Linux keystore & boot wiring", () => {
         bridgeClient: bridge,
         useNativeKeystore: true,
       });
+      expect(osKeychain.createLocalKeyringManifestStore).toBeFunction();
       expect(osKeychain.createWrappingKeyKeystore?.().provider).toBe(
         "electrobun-os-keychain",
       );
@@ -250,9 +264,62 @@ describe("Electrobun headless Linux keystore & boot wiring", () => {
         bridgeClient: bridge,
         useNativeKeystore: false,
       });
+      expect(headlessLinux.createLocalKeyringManifestStore).toBeUndefined();
       expect(headlessLinux.createWrappingKeyKeystore?.().provider).toBe(
         "electrobun-indexeddb-cryptokey",
       );
+    } finally {
+      if (hadIndexedDB) {
+        Reflect.set(globalThis, "indexedDB", originalIndexedDB);
+      } else {
+        Reflect.deleteProperty(globalThis, "indexedDB");
+      }
+    }
+  });
+
+  test("headless Linux keeps manifests with CryptoKeys in IndexedDB so origin eviction recovers cleanly", async () => {
+    const bridge = {} as ElectrobunNativeBridgeClient;
+    const scope = { namespace: "tearleads.headless-origin-clear" };
+    const firstOriginIdb = createMultiDbFakeIndexedDb();
+    const originalIndexedDB = globalThis.indexedDB;
+    const hadIndexedDB = "indexedDB" in globalThis;
+    Reflect.set(globalThis, "indexedDB", firstOriginIdb.indexedDB);
+
+    try {
+      const options = resolveElectrobunKeyringHostOptions({
+        bridgeClient: bridge,
+        useNativeKeystore: false,
+      });
+      expect(options.createLocalKeyringManifestStore).toBeUndefined();
+      const createKeystore = options.createWrappingKeyKeystore;
+      if (!createKeystore) {
+        throw new Error("Expected headless Linux keystore factory.");
+      }
+      const firstKeyring = createLocalKeyring({
+        keystore: createKeystore(),
+        manifestStore: createBrowserLocalKeyringManifestStore({
+          indexedDB: firstOriginIdb.indexedDB,
+        }),
+      });
+      const firstSession = await firstKeyring.getOrCreateSession(scope);
+      firstSession.dispose();
+      firstKeyring.close?.();
+
+      // Simulate CEF WebView origin eviction: IndexedDB is empty on next launch.
+      const clearedOriginIdb = createMultiDbFakeIndexedDb();
+      Reflect.set(globalThis, "indexedDB", clearedOriginIdb.indexedDB);
+      const recoveredKeyring = createLocalKeyring({
+        keystore: createKeystore(),
+        manifestStore: createBrowserLocalKeyringManifestStore({
+          indexedDB: clearedOriginIdb.indexedDB,
+        }),
+      });
+      const recovered = await recoveredKeyring.getOrCreateSession(scope);
+      expect(recovered.manifest.rootKeyEnvelope.provider).toBe(
+        "electrobun-indexeddb-cryptokey",
+      );
+      recovered.dispose();
+      recoveredKeyring.close?.();
     } finally {
       if (hadIndexedDB) {
         Reflect.set(globalThis, "indexedDB", originalIndexedDB);

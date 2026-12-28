@@ -154,7 +154,7 @@ showed five faults:
 Removing a member rewrites every folder the group's signed grants name. If one
 of them was deleted, the engine fails the whole change with "Container not
 found" (`fetch_verified_projections_batch`,
-[`commands_remote_org_remat_plan.rs:107`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat_plan.rs)).
+[`commands_remote_org_remat_plan.rs:107`](../../../packages/core/crates/tearleads-runtime/src/commands_remote_org_remat_plan.rs)).
 The member stays in the group and keeps reading. In the run, neither a refresh
 nor a restart helped: the organization view no longer lists the folder, but the
 signed grants still name it.
@@ -205,7 +205,7 @@ seconds. The state machine was ported
 ([`reconciliation.rs:204`](../../../packages/core/crates/tearleads-client/src/sync/reconciliation.rs)),
 but nothing in the engine starts it. The engine lists once after the first
 failed connection
-([`sync_realtime.rs:71`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_realtime.rs)),
+([`sync_realtime.rs:71`](../../../packages/core/crates/tearleads-runtime/src/sync_realtime.rs)),
 then only tries to connect again.
 
 In the run, every request for a connection ticket was refused. An edit made
@@ -269,7 +269,7 @@ two-factor enforcement stayed refused until Retry or the next sign-in.
 **Fixed** (B7d, and in the engine itself since): the engine
 [repeats an enrollment](../client-sdk/runtime-behavior.md) that failed for a
 passing reason, without retrying removed devices or permanent refusals
-([`enrollment_retry.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/enrollment_retry.rs)).
+([`enrollment_retry.rs`](../../../packages/core/crates/tearleads-runtime/src/enrollment_retry.rs)).
 
 Before (`5eb6eb47f`), `ensureRootLoginDeviceEnrolled` ran once per sign-in or
 renewal and logged a failure.
@@ -301,7 +301,7 @@ organization, and "another organization cannot sync" never showed.
 ### 11. Attribution includes rejected updates
 
 **Fixed** (B13): `EngineQueryService/ListDocumentFinalVoidUpdateIds`
-([`proto_queries.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/proto_queries.rs))
+([`proto_queries.rs`](../../../packages/core/crates/tearleads-runtime/src/proto_queries.rs))
 reads final void verdicts via `list_final_void_update_ids`
 ([`verdicts.rs:108`](../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)).
 [`engineRuntimeShellAttribution.ts`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShellAttribution.ts)
@@ -316,7 +316,7 @@ reported `voidUpdateCount: 0`.
 ### 12. Attachment bytes stay after their document is gone
 
 **Fixed** (B14): the engine deletes queued files while it is idle
-([`sync_unused_files.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_unused_files.rs)).
+([`sync_unused_files.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_unused_files.rs)).
 Queued are a document's downloaded files when sync deletes its local copy, and a
 new file until an edit attaches it. A replaced, removed or given-up file can be
 the only copy that a document's history can restore, so it stays, with
@@ -334,7 +334,7 @@ its documents, and when a duplicate was adopted.
 | `documents.retryDownload`, which always rejects now. "Refresh" in Explorer's Downloads panel calls it | A file whose download ended without its bytes waits for a reconnect, a restart, or the file's own Retry button | **Fixed.** [`ExplorerDownloadsPanel.tsx`](../../../packages/app/src/mini-apps/explorer/detail/transfers/ExplorerDownloadsPanel.tsx) dispatches `syncRequestAttachmentSync` directly to the engine, and the retired `documents.retryDownload` stub was removed |
 | The API version and network failures of sync. The engine keeps the version and nothing reads it ([`http.rs:138`](../../../packages/core/crates/tearleads-engine/src/sync/http.rs)) | The System Monitor can show the API version as unknown | Put it in the engine's status |
 | Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | **Fixed.** Document Get Info reads verified manifest, path, key, and attachment details directly from the engine via `readDocumentAccess` ([`document_access.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_access.rs)) |
-| The names of custom groups while offline. They were kept in memory only | After a restart without a network, the group was called "Group name unavailable" | **Fixed.** Sync reads and stores them ([`sync_group_names.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_group_names.rs)) |
+| The names of custom groups while offline. They were kept in memory only | After a restart without a network, the group was called "Group name unavailable" | **Fixed.** Sync reads and stores them ([`sync_group_names.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_group_names.rs)) |
 | Linking a stored file to its imported document. The app writes the bytes first and attaches them in a second step ([`engineDocumentStoreOps.ts:68`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreOps.ts)), and nothing records in between which document they belong to. The document itself, which used to stay unsent, now goes out after two minutes ([`held_births.rs`](../../../packages/core/crates/tearleads-engine/src/editing/held_births.rs)) | If the app closes between the two steps, the document arrives without its file, and nothing says so. The user's own file is untouched and can be imported again. The next session deletes the stored bytes (entry 12) | Record the document and the key before the bytes are written, and say in the document that it has no file |
 | Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. [The list](engine-uncalled-functions.md#folders-below-a-changed-folder-are-not-signed-again) has each place | Nothing. A dishonest server can show the older evidence beside those folders for longer | **Fixed.** Move, revoke, and synchronous/resumable ancestor rekeys recite locally pinned descendants best-effort ([`workflows_recite_pinned.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs), [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_recite.rs)) |
 | Wiping a database that cannot be decrypted. #3970 removed this on purpose | The open fails and shows an error | Correct [the Sentry runbook](../operations/sentry.md), which still describes the wipe |
@@ -473,16 +473,16 @@ These were checked and are covered.
 | Deleted | Does the job now |
 | --- | --- |
 | Starting, stopping and re-arming sync; sessions, credentials, network and host changes | `useEngineLiveSync.ts` |
-| Realtime connection, back-off and resync; access, membership, shared folder and organization hints | The engine's realtime module, with [`sync_runtime_events.rs:170`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime_events.rs) |
+| Realtime connection, back-off and resync; access, membership, shared folder and organization hints | The engine's realtime module, with [`sync_runtime_events.rs:170`](../../../packages/core/crates/tearleads-runtime/src/sync_runtime_events.rs) |
 | Per-lane watchdogs and retries | Lane back-off from 2 to 60 seconds ([`coordinator_lanes.rs:17`](../../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs)) and a 30-second request limit ([`coLocatedRustSyncHttp.ts:5`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncHttp.ts)) |
-| Waking folder creates at start | [`sync_step_setup.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_step_setup.rs) |
+| Waking folder creates at start | [`sync_step_setup.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_step_setup.rs) |
 | Trying refused document edits again | The document lane |
 | Resuming uploads and fetching missing files | [`upload_stage.rs:76`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/upload_stage.rs) and `sync_durable_recovery.rs` |
 | Refreshing the user's own device keys | [`step_self_keys.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_self_keys.rs) |
 | Session renewal and the remembered two-factor token | `useEngineSessionRenewal.ts` and the engine's login |
 | Pausing an organization, leaving it, and recovering a purged one | [`useOrganizationSyncChoices.ts`](../../../packages/app/src/mini-apps/shared-with-me/hooks/useOrganizationSyncChoices.ts), [`usePurgedOrganizationRecovery.ts`](../../../packages/app/src/mini-apps/org-manager/hooks/usePurgedOrganizationRecovery.ts) |
 | Finishing an interrupted group or organization change | [`usePendingPolicyMutation.ts`](../../../packages/app/src/mini-apps/org-manager/groups/usePendingPolicyMutation.ts) |
-| Names of groups | [`sync_group_names.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_group_names.rs), which [`engineGroupNames.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNames.ts) asks |
+| Names of groups | [`sync_group_names.rs`](../../../packages/core/crates/tearleads-runtime/src/sync_group_names.rs), which [`engineGroupNames.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNames.ts) asks |
 | The security incident ledger | The engine writes it and the app reads it |
 | Building the search and calendar indexes | [`engineDocumentIndexes.ts`](../../../packages/app/src/providers/engine/engineDocumentIndexes.ts) |
 | Asking for persistent storage | [`appRuntimeLifecycleBootstrap.ts:80`](../../../packages/app/src/providers/engine/appRuntimeLifecycleBootstrap.ts) |

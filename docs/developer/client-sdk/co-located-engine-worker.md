@@ -307,7 +307,7 @@ Both `tearleads-engine-wasm` and `tearleads-native` serve `listSliceRevisions`
 and `getSliceSnapshot` across all 10 canonical ViewModel slices (`runtime`,
 `explorer`, `document-session`, `document-history`, `calendar`, `sync-queues`,
 `org-manager`, `favorites`, `contacts`, `system-monitor`; see
-[`proto_slices.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/proto_slices.rs)).
+[`proto_slices.rs`](../../../packages/core/crates/tearleads-runtime/src/proto_slices.rs)).
 
 - [`createEngineClient`](../../../packages/client-sdk/src/engine/engineClient.ts)
   provides a host-agnostic `useSyncExternalStore`-compatible cache with explicit
@@ -389,7 +389,7 @@ workflow families:
 
 Every remote workflow declares how it may run beside background sync and other
 workflows. The engine keeps the list in
-[`remote_operations.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/remote_operations.rs):
+[`remote_operations.rs`](../../../packages/core/crates/tearleads-runtime/src/remote_operations.rs):
 
 | Policy | Workflows | Waits for |
 | --- | --- | --- |
@@ -448,13 +448,13 @@ engine has accepted it, since the engine can still refuse that one.
 1. Add a row with its policy in `remote_operations.rs` and map its spec to the
    row. Either one alone does not compile.
 2. Write the shared table with
-   `UPDATE_WORKFLOW_POLICIES=1 cargo test -p tearleads-engine-wasm policy_file`.
+   `UPDATE_WORKFLOW_POLICIES=1 cargo test -p tearleads-runtime policy_file`.
 3. Add the operation to
    [`ENGINE_WORKFLOW_POLICIES`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorkflowPolicies.ts).
    A missing operation does not compile, and a test compares it with the shared
    table.
 4. For a concurrent workflow, add a request to the matrix in
-   [`tests_remote_operations.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/tests_remote_operations.rs),
+   [`tests_remote_operations.rs`](../../../packages/core/crates/tearleads-runtime/src/tests_remote_operations.rs),
    which runs each one while background sync has a request in flight.
 
 Choose concurrent only for a workflow that tolerates local rows changing between

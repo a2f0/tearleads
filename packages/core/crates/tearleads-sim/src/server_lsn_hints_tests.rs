@@ -58,16 +58,18 @@ fn replica_lag_min_lsn_rolls_back_sync_and_validates_syntax() {
         .faults
         .replica_lag_responses_remaining
         .insert("laptop".to_owned(), 1);
-    let (status, bad) = send_json(
-        &mut http,
-        "/documents/doc-a/sync",
-        Some("tok"),
-        &json!({ "minLsn": "+1/0" }),
-    );
-    assert_eq!(
-        (status, bad["code"].as_str()),
-        (400, Some("invalid_request"))
-    );
+    for bad_lsn in ["+1/0", ""] {
+        let (status, bad) = send_json(
+            &mut http,
+            "/documents/doc-a/sync",
+            Some("tok"),
+            &json!({ "minLsn": bad_lsn }),
+        );
+        assert_eq!(
+            (status, bad["code"].as_str()),
+            (400, Some("invalid_request"))
+        );
+    }
     assert_eq!(
         server
             .lock()
@@ -123,13 +125,44 @@ fn replica_lag_min_lsn_rolls_back_sync_and_validates_syntax() {
 fn replica_lag_batch_pulls_decide_once_per_request_and_defer_mixed() {
     let (server, mut http) = lsn_test_server();
 
-    // 1. Transient lag is evaluated once per HTTP request, giving consistent answers across items.
+    // 1. Malformed or empty minLsn in any item rejects the whole batch with 400
+    //    without consuming seeded transient lag counters (`documentPullQuery.ts`).
     server
         .lock()
         .unwrap()
         .faults
         .replica_lag_responses_remaining
         .insert("laptop".to_owned(), 1);
+    for bad_lsn in ["", "+1/0"] {
+        let (status, bad) = send_json(
+            &mut http,
+            "/documents/pulls/query",
+            Some("tok"),
+            &json!({
+                "items": [
+                    { "documentId": "doc-a", "minLsn": "0/4" },
+                    { "documentId": "doc-b", "minLsn": bad_lsn },
+                ]
+            }),
+        );
+        assert_eq!(
+            (status, bad["code"].as_str()),
+            (400, Some("invalid_request"))
+        );
+    }
+    assert_eq!(
+        server
+            .lock()
+            .unwrap()
+            .faults
+            .replica_lag_responses_remaining
+            .get("laptop")
+            .copied(),
+        Some(1)
+    );
+
+    // 2. Transient lag is evaluated once per HTTP request, giving consistent answers across items
+    //    and counting each lagging batch item in `audit.min_lsn_rejections`.
     let same_lsn_batch = json!({
         "items": [
             { "documentId": "doc-a", "minLsn": "0/4" },
@@ -146,6 +179,7 @@ fn replica_lag_batch_pulls_decide_once_per_request_and_defer_mixed() {
         .0,
         503
     );
+    assert_eq!(server.lock().unwrap().audit.min_lsn_rejections, 2);
     assert_eq!(
         send_json(
             &mut http,

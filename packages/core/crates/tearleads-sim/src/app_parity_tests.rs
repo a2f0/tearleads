@@ -142,18 +142,55 @@ fn out_of_order_http_responses_and_held_request_races_converge() -> Result<(), S
         .write_text(&note, "Groceries\nmilk\nlaptop-won-race")?;
     app.world.settle()?;
 
-    // Release PHONE's held requests in reverse order, then verify FIFO release too.
+    // Release PHONE's held requests in FIFO order while ReverseResponses reorders responses.
     app.device(PHONE).clear_http_holds();
-    let released = app.device(PHONE).release_held_http_reversed();
+    let released = app.device(PHONE).release_held_http();
     assert!(released >= 1);
     app.world.settle()?;
 
-    app.device(LAPTOP).hold_http_matching("/sync");
+    // Exercise reverse release with 2 concurrent held requests (background /sync
+    // + foreground read-model sync) under FIFO response delivery and assert LIFO order.
+    let (org_id, user_id) = {
+        let user = &app.device(LAPTOP).user;
+        (user.organization_id.clone(), user.user_id.clone())
+    };
+    app.device(LAPTOP)
+        .set_http_delivery_mode(HttpDeliveryMode::Fifo);
+    app.device(LAPTOP).hold_http_matching("/");
     app.device(LAPTOP)
         .write_text(&other_note, "Books\nDune\nphone-second\nlaptop-fifo")?;
-    assert_eq!(app.device(LAPTOP).held_http_count(), 1);
+    let mut rm_req = pb::RemoteOrgWorkflowRequest::default();
+    rm_req.operation = pb::RemoteOrgWorkflowOperation::SyncReadModel.into();
+    rm_req.organization_id = Some(org_id);
+    rm_req.requester_user_id = Some(user_id);
+    let _ = app.device(LAPTOP).sync_call(
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow",
+        &rm_req,
+    )?;
+    assert_eq!(
+        app.device(LAPTOP).held_http_count(),
+        2,
+        "expected both /sync and /read-model requests held before reversed release"
+    );
+    let rev_mark = app.world.mark_requests()?;
     app.device(LAPTOP).clear_http_holds();
-    assert_eq!(app.device(LAPTOP).release_held_http(), 1);
+    assert_eq!(app.device(LAPTOP).release_held_http_reversed(), 2);
+    let rev_routes: Vec<String> = app
+        .world
+        .server()?
+        .requests
+        .since(rev_mark, LAPTOP)
+        .into_iter()
+        .map(|r| r.route)
+        .collect();
+    assert_eq!(
+        rev_routes,
+        [
+            "GET /organizations/:organizationId/read-model",
+            "POST /documents/:documentId/sync",
+        ],
+        "LIFO release must execute /read-model before earlier /sync"
+    );
     app.world.settle()?;
 
     let merged_note = app.text(LAPTOP, &note);

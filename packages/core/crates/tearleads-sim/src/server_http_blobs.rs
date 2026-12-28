@@ -95,6 +95,7 @@ fn handle_r2_blob_get(srv: &mut SimServer, rest: &str) -> HttpResponse {
 pub(crate) fn handle_blob_route(
     srv: &mut SimServer,
     device_id: &str,
+    authed_user: &str,
     req: &HttpRequest,
     path: &str,
 ) -> HttpResponse {
@@ -112,31 +113,31 @@ pub(crate) fn handle_blob_route(
         return handle_part_grant(srv, req, path);
     }
     if req.method == HttpMethod::Post && path.ends_with("/attachment-bindings") {
-        return handle_bind(srv, device_id, req, path);
+        return handle_bind(srv, device_id, authed_user, req, path);
     }
     if req.method == HttpMethod::Post && path.ends_with("/detach") {
-        return handle_detach(srv, device_id, req, path);
+        return handle_detach(srv, device_id, authed_user, req, path);
     }
     if req.method == HttpMethod::Get && path.ends_with("/attachments") {
         let doc_id = path
             .strip_prefix("/documents/")
             .and_then(|s| s.strip_suffix("/attachments"))
             .unwrap_or("");
-        return handle_list_attachments(srv, doc_id);
+        return handle_list_attachments(srv, authed_user, doc_id);
     }
     if req.method == HttpMethod::Get && path.ends_with("/download") {
         let blob_id = path
             .strip_prefix("/blobs/")
             .and_then(|s| s.strip_suffix("/download"))
             .unwrap_or("");
-        return handle_blob_download_desc(srv, blob_id);
+        return handle_blob_download_desc(srv, authed_user, blob_id);
     }
     if req.method == HttpMethod::Get && path.ends_with("/bytes") {
         let blob_id = path
             .strip_prefix("/blobs/")
             .and_then(|s| s.strip_suffix("/bytes"))
             .unwrap_or("");
-        return handle_blob_bytes(srv, blob_id);
+        return handle_blob_bytes(srv, authed_user, blob_id);
     }
     json_response(404, &json!({ "error": "unhandled blob route" }))
 }

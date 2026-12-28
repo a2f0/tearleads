@@ -3,6 +3,10 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  createStubNativeSyncHandleMethods,
+  createTestLoopbackBridgeClient,
+} from "./nativeBridge.testUtils";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import {
@@ -71,6 +75,7 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
     engineManager = new NativeEngineManager({
       backend: {
         openMemory: () => ({
+          ...createStubNativeSyncHandleMethods(),
           callRawProto: (req) => new Uint8Array([...req, 0xaa]),
           close: () => undefined,
         }),
@@ -220,6 +225,7 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
     const throwingManager = new NativeEngineManager({
       backend: {
         openMemory: () => ({
+          ...createStubNativeSyncHandleMethods(),
           callRawProto: () => {
             throw new Error("native proto panic");
           },
@@ -273,19 +279,7 @@ describe("nativeBridgeHandler and renderer client (dylib-free)", () => {
       token,
     });
 
-    const bridgeClient = createElectrobunNativeBridgeClient(
-      token,
-      async (path, init) => {
-        const headers = new Headers(init?.headers);
-        headers.set("host", "127.0.0.1:3002");
-        headers.set("origin", "http://127.0.0.1:3002");
-        const res = await handler(
-          new Request(`http://127.0.0.1:3002${path}`, { ...init, headers }),
-        );
-        if (!res) throw new Error(`Unhandled ${path}`);
-        return res;
-      },
-    );
+    const bridgeClient = createTestLoopbackBridgeClient(token, handler);
 
     expect(
       await bridgeClient.postJson(ELECTROBUN_NATIVE_ENGINE_PATH, {

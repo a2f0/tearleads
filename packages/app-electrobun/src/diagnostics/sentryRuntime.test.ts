@@ -22,9 +22,11 @@ const configured = {
 const mocks: Record<string, string> = {
   "@tearleads/client-sdk": `export function createEngineClient() { return {}; }
     export function createIndexedDbWrappingKeyKeystore() { return {}; }
+    export function createNativeBridgeLocalKeyringManifestStore() { return {}; }
     export function createNativeBridgeWrappingKeyKeystore() { return {}; }
     export function createRemoteEngineTransport() { return {}; }
     export function createNativeEngineIdentityKeys() { return {}; }
+    export function parseNativeSyncPushBatch() { return { closed: true, epoch: 0, events: [] }; }
     export async function remoteEngineOpenParams() { return {}; }`,
   "@tearleads/client-sdk/sqlite": `export const PERSISTENT_STORAGE_POLICY = "persistent";`,
   "@tearleads/diagnostics/browser": `export function createBrowserDiagnostics(config, consent) {

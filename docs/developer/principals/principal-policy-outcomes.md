@@ -77,7 +77,7 @@ The [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts) runtime saves
 the complete JSON request before submitting a compound policy, group creation or
 group deletion mutation. The engine undoes what else a step has written when its
 request leaves, and [keeps this
-row](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_rotation_marker.rs),
+row](../../../packages/core/crates/tearleads-runtime/src/commands_remote_rotation_marker.rs),
 so it is there if the app closes before the answer arrives. If the row cannot be
 kept, the request is not sent.
 
@@ -102,7 +102,7 @@ key pair cannot create unreadable work.
 
 One unresolved request owns each actor/organization lane. A concurrent author
 cannot replace it. Cache resets retain authored work. The engine
-[resolves it](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_unanswered.rs)
+[resolves it](../../../packages/core/crates/tearleads-runtime/src/commands_remote_org_unanswered.rs)
 before it reads the policies for another group change, creation, deletion or
 group share, and before a key rotation. It does not do so on its own when the
 app starts: the saved change waits for the next one, or for a retry in Org
@@ -238,7 +238,7 @@ requests](../../../packages/api/src/routes/principals/policyCommitOutcome.test.t
 and [group creation and
 deletion](../../../packages/api/src/routes/organizations/groupOperationOutcome.test.ts)
 after later policies have committed. Other engine
-[tests](../../../packages/core/crates/tearleads-engine-wasm/src/tests_remote_org_group_unanswered.rs)
+[tests](../../../packages/core/crates/tearleads-runtime/src/tests_remote_org_group_unanswered.rs)
 start it again on the stored rows of a change without an answer, and send the
 change again. No test ends an SDK process in the middle of such a request, and
 none establishes that a browser's OPFS database has the row on disk by then.

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,8 +11,10 @@ import {
 import {
   ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
   ELECTROBUN_NATIVE_ENGINE_PATH,
+  ELECTROBUN_NATIVE_MANIFEST_PATHS,
   ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
 } from "../nativeBridgeProtocol";
+import { ELECTROBUN_MANIFEST_DIR_NAME } from "../nativeManifestManager";
 import {
   createElectrobunNativeHost,
   type ElectrobunNativeHostDeps,
@@ -111,6 +114,23 @@ describe("createElectrobunNativeHost boot policy", () => {
       );
       expect(headlessHost.bridgeConfig.nativeStorage).toBe(true);
       expect(headlessHost.bridgeConfig.nativeKeystore).toBe(false);
+      const headlessManifestRes = await headlessHost.handleRequest(
+        new Request(
+          `http://127.0.0.1:3002${ELECTROBUN_NATIVE_MANIFEST_PATHS.load}`,
+          {
+            body: JSON.stringify({ scopeHash: "a".repeat(64) }),
+            headers: {
+              "content-type": "application/json",
+              host: "127.0.0.1:3002",
+              origin: "http://127.0.0.1:3002",
+              [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]:
+                headlessHost.bridgeConfig.token,
+            },
+            method: "POST",
+          },
+        ),
+      );
+      expect(headlessManifestRes?.status).toBe(503);
       await headlessHost.close();
 
       // Boot 2: even if Secret Service becomes available later, the pinned
@@ -125,7 +145,11 @@ describe("createElectrobunNativeHost boot policy", () => {
       );
       expect(laterAvailableHost.bridgeConfig.nativeKeystore).toBe(false);
 
-      // Device reset wipes the pinned mode marker so Boot 3 re-probes cleanly.
+      // Device reset wipes the pinned mode marker and any leftover native
+      // keyring directory so Boot 3 re-probes cleanly.
+      const leftoverManifestDir = join(tempDir, ELECTROBUN_MANIFEST_DIR_NAME);
+      await mkdir(leftoverManifestDir, { recursive: true });
+      await writeFile(join(leftoverManifestDir, "stale.json"), "{}");
       const wipeRes = await laterAvailableHost.handleRequest(
         new Request(
           `http://127.0.0.1:3002${ELECTROBUN_NATIVE_STORAGE_WIPE_PATH}`,
@@ -141,6 +165,7 @@ describe("createElectrobunNativeHost boot policy", () => {
         ),
       );
       expect(wipeRes?.status).toBe(204);
+      expect(existsSync(leftoverManifestDir)).toBe(false);
       await laterAvailableHost.close();
 
       const freshAfterWipe = createElectrobunNativeHost(
@@ -181,7 +206,10 @@ describe("createElectrobunNativeHost boot policy", () => {
       await rm(existingDir, { force: true, recursive: true });
     }
 
-    // A locked Linux keyring stays fail-closed on nativeKeystore=true.
+    // A locked Linux keyring stays fail-closed on nativeKeystore=true, and if a
+    // native manifest was persisted during that boot (before any OS keychain
+    // key was written), a subsequent boot with Secret Service unavailable must
+    // still pin os-keychain so the migrated manifest stays reachable.
     const lockedDir = await mkdtemp(join(tmpdir(), "tearleads-linux-locked-"));
     try {
       const lockedKeychain: NativeKeychainBackend = {
@@ -196,7 +224,56 @@ describe("createElectrobunNativeHost boot policy", () => {
         createDeps({ keychainBackend: lockedKeychain, platform: "linux" }),
       );
       expect(lockedHost.bridgeConfig.nativeKeystore).toBe(true);
+      const scopeHash = "d".repeat(64);
+      const savedManifest = JSON.stringify({ format: "migrated", version: 1 });
+      const saveRes = await lockedHost.handleRequest(
+        new Request(
+          `http://127.0.0.1:3002${ELECTROBUN_NATIVE_MANIFEST_PATHS.createIfAbsent}`,
+          {
+            body: JSON.stringify({ manifestJson: savedManifest, scopeHash }),
+            headers: {
+              "content-type": "application/json",
+              host: "127.0.0.1:3002",
+              origin: "http://127.0.0.1:3002",
+              [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]:
+                lockedHost.bridgeConfig.token,
+            },
+            method: "POST",
+          },
+        ),
+      );
+      expect(saveRes?.status).toBe(200);
       await lockedHost.close();
+
+      // Reboot with Secret Service unavailable: must stay in os-keychain mode
+      // and continue serving the migrated native manifest.
+      const rebootedHost = createElectrobunNativeHost(
+        { ...BASE_OPTIONS, userDataDir: lockedDir },
+        createDeps({
+          keychainBackend: unavailableKeychain,
+          platform: "linux",
+        }),
+      );
+      expect(rebootedHost.bridgeConfig.nativeKeystore).toBe(true);
+      const loadRes = await rebootedHost.handleRequest(
+        new Request(
+          `http://127.0.0.1:3002${ELECTROBUN_NATIVE_MANIFEST_PATHS.load}`,
+          {
+            body: JSON.stringify({ scopeHash }),
+            headers: {
+              "content-type": "application/json",
+              host: "127.0.0.1:3002",
+              origin: "http://127.0.0.1:3002",
+              [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]:
+                rebootedHost.bridgeConfig.token,
+            },
+            method: "POST",
+          },
+        ),
+      );
+      expect(loadRes?.status).toBe(200);
+      expect(await loadRes?.json()).toEqual({ manifestJson: savedManifest });
+      await rebootedHost.close();
     } finally {
       await rm(lockedDir, { force: true, recursive: true });
     }
@@ -287,6 +364,23 @@ describe("createElectrobunNativeHost boot policy", () => {
       ]);
 
     try {
+      const scopeHash = "c".repeat(64);
+      const manifestJson = JSON.stringify({ format: "test", version: 1 });
+      const saveRes = await post(ELECTROBUN_NATIVE_MANIFEST_PATHS.save, {
+        manifestJson,
+        scopeHash,
+      });
+      expect(saveRes?.status).toBe(204);
+      expect(existsSync(join(tempUserData, ELECTROBUN_MANIFEST_DIR_NAME))).toBe(
+        true,
+      );
+
+      const loadRes = await post(ELECTROBUN_NATIVE_MANIFEST_PATHS.load, {
+        scopeHash,
+      });
+      expect(loadRes?.status).toBe(200);
+      expect(await loadRes?.json()).toEqual({ manifestJson });
+
       const engineWipeRes = await withTimeout(
         post(ELECTROBUN_NATIVE_ENGINE_PATH, {
           connectionId: "e1",
@@ -296,6 +390,9 @@ describe("createElectrobunNativeHost boot policy", () => {
       );
       expect(engineWipeRes?.status).toBe(200);
       expect(await engineWipeRes?.json()).toEqual({ ok: true });
+      expect(existsSync(join(tempUserData, ELECTROBUN_MANIFEST_DIR_NAME))).toBe(
+        false,
+      );
 
       const storageWipeRes = await withTimeout(
         post(ELECTROBUN_NATIVE_STORAGE_WIPE_PATH),
