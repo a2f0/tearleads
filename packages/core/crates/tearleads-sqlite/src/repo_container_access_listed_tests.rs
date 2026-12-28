@@ -333,13 +333,33 @@ fn listed_access_claim_and_v35_migration_preserve_existing_signed_places() {
     assert_eq!(find_listed_access(&mut db, "legacy-f").unwrap(), None);
 }
 
+fn direct_access_col(
+    db: &mut NativeSqliteConnection,
+    id: &str,
+) -> Option<tearleads_client::ports::SqlValue> {
+    let out = db
+        .exec(&SqlQuery {
+            sql: r#"SELECT direct_access_level FROM "container_signed_places" WHERE id = ?1"#
+                .to_owned(),
+            bindings: vec![tearleads_client::ports::SqlValue::Text(id.to_owned())],
+        })
+        .unwrap();
+    out.rows[0].columns.get("direct_access_level").cloned()
+}
+
 #[test]
 fn save_signed_place_clears_verified_access_when_parent_changes() {
     let mut db = open_db();
     seed_sample_hierarchy(&mut db);
 
     save_signed_place(&mut db, "sub-g", Some("root-f"), "[]").unwrap();
-    record_signed_access_level(&mut db, "sub-g", "admin", SignedDirectAccess::Inherited).unwrap();
+    record_signed_access_level(
+        &mut db,
+        "sub-g",
+        "admin",
+        SignedDirectAccess::Direct("admin"),
+    )
+    .unwrap();
     assert_eq!(
         compare_listed_access(&mut db, "sub-g", "write").unwrap(),
         Some("admin")
@@ -347,7 +367,7 @@ fn save_signed_place_clears_verified_access_when_parent_changes() {
     assert_eq!(find_listed_access(&mut db, "sub-g").unwrap(), Some("write"));
 
     // Moving the folder under orphan-shared via save_signed_place must clear
-    // the old parent's verified effective_access_level and stale listed discrepancy.
+    // effective_access_level, direct_access_level, and listed_access_level.
     save_signed_place(&mut db, "sub-g", Some("orphan-shared"), "[]").unwrap();
     assert_eq!(find_signed_access(&mut db, "sub-g").unwrap(), None);
     assert_eq!(find_listed_access(&mut db, "sub-g").unwrap(), None);
@@ -355,6 +375,69 @@ fn save_signed_place_clears_verified_access_when_parent_changes() {
         compare_listed_access(&mut db, "sub-g", "write").unwrap(),
         None
     );
+    assert_eq!(
+        direct_access_col(&mut db, "sub-g"),
+        Some(tearleads_client::ports::SqlValue::Null)
+    );
+}
+
+#[test]
+fn unknown_direct_access_resets_stale_direct_grant_before_ancestor_change() {
+    let mut db = open_db();
+    seed_sample_hierarchy(&mut db);
+    let none = StringSet::new();
+
+    save_signed_place(&mut db, "root-f", None, "[]").unwrap();
+    save_signed_place(&mut db, "sub-g", Some("root-f"), "[]").unwrap();
+    record_signed_access_level(
+        &mut db,
+        "root-f",
+        "read",
+        SignedDirectAccess::Direct("read"),
+    )
+    .unwrap();
+    // Stale direct grant recorded before group removal (e.g. cached policy during restore fetch).
+    record_signed_access_level(
+        &mut db,
+        "sub-g",
+        "admin",
+        SignedDirectAccess::Direct("admin"),
+    )
+    .unwrap();
+    let _ = confirm_container_signed_access(
+        &mut db,
+        &[("root-f", "read", SignedDirectAccess::Direct("read"))],
+        &none,
+        "rev-1",
+        T1,
+    )
+    .unwrap();
+
+    // Restore resolves verified "read" with SignedDirectAccess::Unknown after group removal.
+    record_signed_access_level(&mut db, "sub-g", "read", SignedDirectAccess::Unknown).unwrap();
+    let _ = db
+        .exec(&SqlQuery {
+            sql: r#"UPDATE "containers" SET effective_access_level = 'read' WHERE id = 'sub-g'"#
+                .to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        direct_access_col(&mut db, "sub-g"),
+        Some(tearleads_client::ports::SqlValue::Null)
+    );
+
+    // Subsequent ancestor upgrade to "write" must raise sub-g to "write", NEVER back to stale "admin".
+    let _ = confirm_container_signed_access(
+        &mut db,
+        &[("root-f", "write", SignedDirectAccess::Direct("write"))],
+        &none,
+        "rev-2",
+        T2,
+    )
+    .unwrap();
+    assert_eq!(ctr_lvl(&mut db, "sub-g"), "write");
+    assert_eq!(find_signed_access(&mut db, "sub-g").unwrap(), Some("write"));
 }
 
 #[test]

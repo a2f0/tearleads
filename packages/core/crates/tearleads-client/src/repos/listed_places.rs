@@ -136,11 +136,11 @@ impl SignedDirectAccess {
         }
     }
 
-    fn to_sql_value(self) -> Option<SqlValue> {
+    fn to_sql_value(self) -> SqlValue {
         match self {
-            Self::Inherited => Some(SqlValue::Text(String::new())),
-            Self::Direct(level) => Some(SqlValue::Text(level.to_owned())),
-            Self::Unknown => None,
+            Self::Inherited => SqlValue::Text(String::new()),
+            Self::Direct(level) => SqlValue::Text(level.to_owned()),
+            Self::Unknown => SqlValue::Null,
         }
     }
 
@@ -201,43 +201,26 @@ pub fn record_signed_access_level<S: StoragePort + ?Sized>(
     direct_access: SignedDirectAccess,
 ) -> Result<(), RepoError> {
     let level = normalize_effective_access_level(effective_access_level);
-    if let Some(direct_val) = direct_access.to_sql_value() {
-        let _ = exec_sql(
-            storage,
-            r#"UPDATE "container_signed_places"
-               SET effective_access_level = ?2,
-                   direct_access_level = ?3,
-                   listed_access_level = CASE
-                       WHEN listed_access_level = ?2 THEN NULL
-                       ELSE listed_access_level
-                   END
-               WHERE id = ?1
-                 AND (effective_access_level IS NOT ?2
-                      OR direct_access_level IS NOT ?3
-                      OR listed_access_level = ?2)"#,
-            vec![
-                SqlValue::Text(container_id.to_owned()),
-                SqlValue::Text(level.to_owned()),
-                direct_val,
-            ],
-        )?;
-    } else {
-        let _ = exec_sql(
-            storage,
-            r#"UPDATE "container_signed_places"
-               SET effective_access_level = ?2,
-                   listed_access_level = CASE
-                       WHEN listed_access_level = ?2 THEN NULL
-                       ELSE listed_access_level
-                   END
-               WHERE id = ?1
-                 AND (effective_access_level IS NOT ?2 OR listed_access_level = ?2)"#,
-            vec![
-                SqlValue::Text(container_id.to_owned()),
-                SqlValue::Text(level.to_owned()),
-            ],
-        )?;
-    }
+    let direct_val = direct_access.to_sql_value();
+    let _ = exec_sql(
+        storage,
+        r#"UPDATE "container_signed_places"
+           SET effective_access_level = ?2,
+               direct_access_level = ?3,
+               listed_access_level = CASE
+                   WHEN listed_access_level = ?2 THEN NULL
+                   ELSE listed_access_level
+               END
+           WHERE id = ?1
+             AND (effective_access_level IS NOT ?2
+                  OR direct_access_level IS NOT ?3
+                  OR listed_access_level = ?2)"#,
+        vec![
+            SqlValue::Text(container_id.to_owned()),
+            SqlValue::Text(level.to_owned()),
+            direct_val,
+        ],
+    )?;
     Ok(())
 }
 
