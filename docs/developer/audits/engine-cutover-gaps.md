@@ -305,9 +305,9 @@ organization, and "another organization cannot sync" never showed.
 reads final void verdicts via `list_final_void_update_ids`
 ([`verdicts.rs:108`](../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)).
 [`engineRuntimeShellAttribution.ts`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShellAttribution.ts)
-filters `loadDocumentEditAttribution`, `loadDocumentInfo`, and
-`loadDocumentAttributionRanges` (using the single compact endpoint when there
-are no local voids), [`documentInfo.ts`](../../../packages/app/src/stores/explorer/documentInfo.ts)
+filters `loadDocumentEditAttribution` and `loadDocumentAttributionRanges` (using
+the single compact endpoint when there are no local voids),
+[`documentInfo.ts`](../../../packages/app/src/stores/explorer/documentInfo.ts)
 populates `voidUpdateCount`, and the harness's raw-SQL filter was removed.
 
 Before (`5eb6eb47f`), the shell returned the server's attribution unfiltered and
@@ -333,7 +333,7 @@ its documents, and when a duplicate was adopted.
 | The server-events feed. Nothing writes to it since #3970, so Explorer's catch-up on opening never runs and the event count stays 0 | Nothing. The catch-up listed the root folders once, so folders shared while the app was away appeared. The engine does that at start, on the first live connection and after a reconnect. Entry 5 is the exception | Remove the feed and the count later |
 | `documents.retryDownload`, which always rejects now. "Refresh" in Explorer's Downloads panel calls it | A file whose download ended without its bytes waits for a reconnect, a restart, or the file's own Retry button | **Fixed.** [`ExplorerDownloadsPanel.tsx`](../../../packages/app/src/mini-apps/explorer/detail/transfers/ExplorerDownloadsPanel.tsx) dispatches `syncRequestAttachmentSync` directly to the engine, and the retired `documents.retryDownload` stub was removed |
 | The API version and network failures of sync. The engine keeps the version and nothing reads it ([`http.rs:138`](../../../packages/core/crates/tearleads-engine/src/sync/http.rs)) | The System Monitor can show the API version as unknown | Put it in the engine's status |
-| Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | Read it from the engine |
+| Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | **Fixed.** Document Get Info reads verified manifest, path, key, and attachment details directly from the engine via `readDocumentAccess` ([`document_access.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_access.rs)) |
 | The names of custom groups while offline. They were kept in memory only | After a restart without a network, the group was called "Group name unavailable" | **Fixed.** Sync reads and stores them ([`sync_group_names.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_group_names.rs)) |
 | Linking a stored file to its imported document. The app writes the bytes first and attaches them in a second step ([`engineDocumentStoreOps.ts:68`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreOps.ts)), and nothing records in between which document they belong to. The document itself, which used to stay unsent, now goes out after two minutes ([`held_births.rs`](../../../packages/core/crates/tearleads-engine/src/editing/held_births.rs)) | If the app closes between the two steps, the document arrives without its file, and nothing says so. The user's own file is untouched and can be imported again. The next session deletes the stored bytes (entry 12) | Record the document and the key before the bytes are written, and say in the document that it has no file |
 | Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. [The list](engine-uncalled-functions.md#folders-below-a-changed-folder-are-not-signed-again) has each place | Nothing. A dishonest server can show the older evidence beside those folders for longer | **Fixed.** Move, revoke, and synchronous/resumable ancestor rekeys recite locally pinned descendants best-effort ([`workflows_recite_pinned.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs), [`step_repair_recite.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_recite.rs)) |
@@ -454,7 +454,7 @@ These are the jobs it does that the app does not, or does elsewhere.
 | Tells the engine about the network | `useEngineLiveSync.ts` does |
 | Reads the organization again after each change ([`world.ts:17`](../../../packages/bob-and-alice/src/harness/world.ts)) | The same call exists, and Org Manager makes it |
 | Forces a read when it opens a document ([`documentReads.ts`](../../../packages/bob-and-alice/src/harness/documentReads.ts)) | Asks only if the engine thinks it is needed. This hid entry 4, fixed since |
-| Evicts the document projection after a change ([`engineDeviceDataFacade.ts:63`](../../../packages/bob-and-alice/src/harness/engineDeviceDataFacade.ts)) | Nothing. Entry 13 |
+| Evicts the document projection after a change ([`engineDeviceDataFacade.ts`](../../../packages/bob-and-alice/src/harness/engineDeviceDataFacade.ts)) | Removed for Document Info, which now reads fresh verified state from the engine via `readDocumentAccess` |
 | Records lane errors ([`engineDeviceHost.ts:267`](../../../packages/bob-and-alice/src/harness/engineDeviceHost.ts)) | The sync status and System Monitor show them |
 
 The app's own test helpers mostly watch. Two change what is tested:
@@ -492,7 +492,5 @@ These were checked and are covered.
 - **Three groups of unused functions** (older group keys, a damaged saved policy
   history, and saved folder evidence). See
   [the list](engine-uncalled-functions.md#not-settled).
-- **Incidents from Document Info.** Those found while the page loads a document's
-  details go to a list in memory that the app does not show.
 - **Harness files not read line by line:** `forgeOutgoingUpdate.ts`,
   `forgeOutgoingUpdateCrypto.ts`, `versionVectors.ts` and `accessModel.ts`.

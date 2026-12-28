@@ -71,9 +71,12 @@ copy. Local-only, unlinked, and move-pending documents are refused. Priming
 and container sync re-arming run through the engine sync coordinator
 ([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)).
 
-Document diagnostics keep the default read bounded: `loadDocumentInfo(...)`
-uses at most 2,000 compact effective attribution intervals for contributor and
-local blame derivation. An explicitly `truncated` result disables partial blame.
+Document diagnostics keep the default read bounded:
+`loadDocumentEditAttribution(...)` uses at most 2,000 compact effective
+attribution intervals for contributor and local blame derivation (paired with
+`runEngineReadDocumentAccess(...)` in the Rust engine for verified remote
+security and attachment details). An explicitly `truncated` result disables
+partial blame.
 Per-upload provenance is lazy through `loadDocumentAttributionRanges(...)`;
 follow `nextCursor` only while a view that needs every range is open (Edit
 Ranges, or History, which reads when each change was uploaded). Each range

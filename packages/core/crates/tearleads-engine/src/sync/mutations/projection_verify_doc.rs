@@ -369,8 +369,11 @@ fn verify_key_bundle_signature(
     signer_public_keys: &super::super::WriterKeyMap,
 ) -> Result<(), SyncError> {
     if req_str(bundle, "documentId", "contentKeyBundle")? != document_id {
-        return Err(SyncError::crypto(
-            "contentKeyBundle documentId disagrees with document projection",
+        return Err(SyncError::Keying(
+            tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::ObjectMismatch,
+                "contentKeyBundle documentId disagrees with document projection",
+            ),
         ));
     }
     let signed = bundle

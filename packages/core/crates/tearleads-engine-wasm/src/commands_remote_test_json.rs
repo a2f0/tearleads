@@ -38,6 +38,9 @@ pub(crate) fn start_remote_container_mutation_raw<H: EngineHostCallbacks>(
         Some("readFolderAccess") => Some(DecodedRemoteContainerMutation::ReadFolderAccess {
             container_id: req_str(params, "containerId")?.to_owned(),
         }),
+        Some("readDocumentAccess") => Some(DecodedRemoteContainerMutation::ReadDocumentAccess {
+            document_id: req_str(params, "documentId")?.to_owned(),
+        }),
         Some("recoverDetachedAttachments") => {
             let WasmEngineState {
                 ref blob_encryption,

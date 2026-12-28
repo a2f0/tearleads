@@ -149,7 +149,7 @@ pub(super) fn is_wrapped_to_verified_heads(
             .all(|folder| targets.iter().any(|target| same(folder, target))))
 }
 
-pub(super) fn collect_verified_container_heads(
+pub(in crate::sync) fn collect_verified_container_heads(
     doc_projection: &Value,
 ) -> Result<VerifiedHeadMap, SyncError> {
     let mut head_by_container: VerifiedHeadMap = StringMap::new();

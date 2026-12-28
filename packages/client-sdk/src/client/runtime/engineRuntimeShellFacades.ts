@@ -4,10 +4,6 @@ import type { DomainScope } from "../../data/shared/domainScope";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
 import { createIdentityLink } from "../../data/trustedUserIdentity/identityLink";
 import { validateLocalUserIdentity } from "../../data/trustedUserIdentity/validation";
-import {
-  createFallbackLocalDocumentInfo,
-  loadRemoteDocumentInfo,
-} from "../../workflows/container-contents/info/documentInfoRemote";
 import type {
   ContainerContentsStoreRuntime,
   DocumentsRuntime,
@@ -224,7 +220,6 @@ export function createShellContainerContents(input: {
   readonly loadDocumentFinalVoidUpdateIds?:
     | EngineShellDocumentFinalVoidUpdateIdsLoader
     | undefined;
-  readonly reportSecurityIncident: SecurityIncidentReporter;
 }): ContainerContents {
   const {
     apiClient,
@@ -232,7 +227,6 @@ export function createShellContainerContents(input: {
     documentsRuntime,
     idleDeviceFirst,
     loadDocumentFinalVoidUpdateIds,
-    reportSecurityIncident,
   } = input;
   const idleDocumentQueries = createIdleContainerDocumentQueries();
   return {
@@ -261,33 +255,13 @@ export function createShellContainerContents(input: {
         query,
         loadDocumentFinalVoidUpdateIds,
       ),
-    loadDocumentEditAttribution: (documentId) =>
+    loadDocumentEditAttribution: (documentId, requestKey) =>
       loadShellDocumentEditAttribution(
         apiClient,
         documentId,
         loadDocumentFinalVoidUpdateIds,
+        requestKey,
       ),
-    loadDocumentInfo: (infoInput) => {
-      const resolved =
-        infoInput.localDocumentInfo ??
-        createFallbackLocalDocumentInfo(infoInput.localId);
-      return loadRemoteDocumentInfo({
-        apiClient,
-        attachments: resolved.attachments,
-        attributionRequestKey: infoInput.attributionRequestKey,
-        loadAttribution: (documentId) =>
-          loadShellDocumentEditAttribution(
-            apiClient,
-            documentId,
-            loadDocumentFinalVoidUpdateIds,
-            infoInput.attributionRequestKey,
-          ),
-        local: resolved.local,
-        localId: infoInput.localId,
-        remoteInfoMode: infoInput.remoteInfoMode,
-        reportSecurityIncident,
-      });
-    },
     openTree: () => idleDeviceFirst.containerStore,
     pullDocumentContent: NOOP,
     queryCalendarItems: EMPTY_CALENDAR_ITEMS,

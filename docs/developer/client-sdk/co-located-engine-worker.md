@@ -394,7 +394,7 @@ workflows. The engine keeps the list in
 | Policy | Workflows | Waits for |
 | --- | --- | --- |
 | Local | Exporting a pairing, rewrapping envelopes | Nothing |
-| Concurrent | Reads: who can open a folder, document pages, history checks, device and session lists, read models, billing and root lookups, and starting or polling a device pairing | A free read slot (four at once), an exclusive workflow, and a session renewal if it sends the session |
+| Concurrent | Reads: who can open a folder, a document's access and attachments, document pages, history checks, device and session lists, read models, billing and root lookups, and starting or polling a device pairing | A free read slot (four at once), an exclusive workflow, and a session renewal if it sends the session |
 | Exclusive | Everything that changes state or replays its requests | All requests in flight |
 | Preempt | Signing out | Nothing, and it cancels the rest |
 

@@ -178,6 +178,11 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "remoteContainerMutation",
       },
       {
+        id: 24,
+        input: { documentId: "doc-1", operation: "readDocumentAccess" },
+        method: "remoteContainerMutation",
+      },
+      {
         id: 25,
         input: {
           claimToken: CLAIM_TOKEN,

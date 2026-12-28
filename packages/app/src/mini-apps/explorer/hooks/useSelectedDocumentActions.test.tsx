@@ -1,9 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import type {
   BlobStore,
   ContainerDocumentLinks,
   ContainerNode,
   DocumentSummary,
+  EngineClient,
+  EngineClientCommandResult,
 } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
@@ -15,11 +17,22 @@ import {
   expectDestroyedWorkerTeardownStaysLocal,
   renderSelectedDocumentActionsHarness,
 } from "../../../../test/helpers/explorer-hooks/documentActionTestFixtures";
+import { createFakeEngineClient } from "../../../../test/helpers/fakeEngineClient";
+import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
+import * as FileSaverProvider from "../../../providers/file-saver/FileSaverProvider";
+import { useExplorerLocalDocumentInfoLoader } from "../../../stores/explorer/documentInfoLocal";
 import { getSelectedDocumentMutationState } from "./selectedDocumentMutationState";
 import { useExplorerDocumentDownload } from "./useExplorerDocumentDownload";
 import { useSelectedDocumentActions } from "./useSelectedDocumentActions";
 
-afterEach(() => cleanup());
+const activeSpies: Array<{ mockRestore: () => void }> = [];
+
+afterEach(() => {
+  cleanup();
+  while (activeSpies.length > 0) {
+    activeSpies.pop()?.mockRestore();
+  }
+});
 
 const CONTACTS_SLOT = "contacts-slot";
 const TRASH_SLOT = deriveOrganizationTrashSystemSlot("org-1");
@@ -237,6 +250,147 @@ test("a document download lost to database teardown stays local", async () => {
     logged: worker.logged,
     trigger: () => result.current("local-document-1"),
   });
+});
+
+function makeLocalFileAttachmentEngineClient(
+  dispatched: string[],
+): EngineClient {
+  return createFakeEngineClient({
+    async dispatch(command): Promise<EngineClientCommandResult> {
+      dispatched.push(command.method);
+      if (command.method === "loadDocumentSummary") {
+        return {
+          document: {
+            accessStateHash: null,
+            avatar: null,
+            containerId: "ctr-1",
+            createdAt: "2026-12-21T00:00:00.000Z",
+            documentId: "srv-doc-1",
+            documentKind: "file",
+            effectiveAccessLevel: "admin",
+            icon: null,
+            localId: "local-doc-1",
+            organizationId: "org-1",
+            title: "Report.pdf",
+            updatedAt: "2026-12-21T00:00:00.000Z",
+          },
+          kind: "documentSummary",
+        };
+      }
+      if (command.method === "loadDocumentSyncState") {
+        return {
+          kind: "documentSyncState",
+          state: {
+            category: null,
+            lastError: null,
+            pendingAttachmentBytes: 0,
+            pendingAttachmentCount: 0,
+            pendingUpdateCount: 0,
+            refusalCode: null,
+            status: "synced",
+            syncFailureAttemptedAt: null,
+          },
+        };
+      }
+      if (command.method === "listBlobInfo") {
+        return {
+          kind: "blobInfoList",
+          result: {
+            rows: [
+              {
+                blobId: "blob-1",
+                byteLength: 4,
+                createdAt: "2026-12-21T00:00:00.000Z",
+                documentCount: 1,
+                key: "blob-key-1",
+                mimeType: "application/pdf",
+                name: "Report.pdf",
+                organizationId: "org-1",
+                referenceCount: 1,
+                references: [
+                  {
+                    attachmentKind: "local",
+                    blobId: "blob-1",
+                    byteLength: 4,
+                    containerId: "ctr-1",
+                    createdAt: "2026-12-21T00:00:00.000Z",
+                    documentIcon: null,
+                    documentId: "srv-doc-1",
+                    documentKind: "file",
+                    documentTitle: "Report.pdf",
+                    localId: "local-doc-1",
+                    mimeType: "application/pdf",
+                    name: "Report.pdf",
+                    slotId: "file",
+                    storageKey: "blob-key-1",
+                    updatedAt: "2026-12-21T00:00:00.000Z",
+                  },
+                ],
+                storageKey: "blob-key-1",
+                updatedAt: "2026-12-21T00:00:00.000Z",
+              },
+            ],
+            totalCount: 1,
+          },
+        };
+      }
+      if (command.method === "listDocumentFinalVoidUpdateIds") {
+        return { kind: "documentFinalVoidUpdateIds", updateIds: [] };
+      }
+      throw new Error(
+        `[org_sync_paused] unexpected remote call: ${command.method}`,
+      );
+    },
+  }).client;
+}
+
+test("a local document download saves cached bytes without calling remote access", async () => {
+  const dispatched: string[] = [];
+  const saved: Array<{
+    readonly fileName: string;
+    readonly bytes: Uint8Array;
+  }> = [];
+  const logged: Array<[string | Error, unknown]> = [];
+  const engineClient = makeLocalFileAttachmentEngineClient(dispatched);
+
+  activeSpies.push(
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      engineClient,
+    ),
+    spyOn(FileSaverProvider, "useFileSaver").mockReturnValue({
+      saveFile: async (input) => {
+        saved.push({ bytes: input.data, fileName: input.fileName });
+      },
+    }),
+  );
+
+  const blobStore = {
+    readBytes: async (key: string) =>
+      key === "blob-key-1" ? new Uint8Array([1, 2, 3, 4]) : null,
+  } as unknown as BlobStore;
+
+  const { result } = renderHook(() => {
+    const loadDocumentInfo = useExplorerLocalDocumentInfoLoader();
+    return useExplorerDocumentDownload({
+      blobStore,
+      loadDocumentInfo,
+      logError: (message, cause) => {
+        logged.push([message, cause]);
+      },
+    });
+  });
+
+  act(() => {
+    result.current("local-doc-1");
+  });
+
+  await waitFor(() => {
+    expect(saved).toHaveLength(1);
+  });
+  expect(saved[0]?.fileName).toBe("Report.pdf");
+  expect(Array.from(saved[0]?.bytes ?? [])).toEqual([1, 2, 3, 4]);
+  expect(logged).toEqual([]);
+  expect(dispatched).not.toContain("remoteContainerMutation");
 });
 
 test("Explorer offers and creates a link while offline, then invalidates the destination", async () => {

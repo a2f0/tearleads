@@ -119,6 +119,19 @@ fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
             if container_id == "c-1"
     ));
 
+    let read_doc = decode_remote_container_mutation_request(
+        &cm_req(RemoteContainerMutationOperation::ReadDocumentAccess, |r| {
+            r.document_id = Some("d-1".to_owned());
+        }),
+        None,
+    )
+    .unwrap();
+    assert!(matches!(
+        read_doc,
+        DecodedRemoteContainerMutation::ReadDocumentAccess { ref document_id }
+            if document_id == "d-1"
+    ));
+
     let recover = decode_remote_container_mutation_request(
         &cm_req(
             RemoteContainerMutationOperation::RecoverDetachedAttachments,

@@ -6,11 +6,12 @@ import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documen
 
 // The explorer context-menu "Download" for a file document: resolve the file's
 // most recent attachment that has local bytes, then hand them to the platform
-// file saver. loadDocumentInfo reads only local state when offline, so a
-// context-menu download never blocks on the network. A failed info load / blob
-// read has no surface of its own — the detail-pane Download button carries the
-// visible error affordance for the same failure — so it is reported through
-// diagnostics rather than surfaced as an unhandled rejection.
+// file saver. Explorer wires a local-only info loader here so context-menu
+// downloads never hit the network or fail on paused sync or remote refusals.
+// A failed local info load / blob read has no surface of its own — the
+// detail-pane Download button carries the visible error affordance for the same
+// failure — so it is reported through diagnostics rather than surfaced as an
+// unhandled rejection.
 export function useExplorerDocumentDownload(params: {
   blobStore: BlobStore;
   loadDocumentInfo: (localId: string) => Promise<DocumentInfo>;

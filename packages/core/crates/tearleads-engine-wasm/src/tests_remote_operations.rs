@@ -218,7 +218,7 @@ const fn table_row(spec: &RemoteTapeSpec) -> (&'static str, &'static str) {
 }
 
 /// Concurrent operations that have a step machine, and pairing steps, which the tests below and in the sibling modules run.
-const COVERED_ELSEWHERE: [(&str, &str); 9] = [
+const COVERED_ELSEWHERE: [(&str, &str); 10] = [
     ("remoteAuthWorkflow", "pollDevicePairingStatus"),
     ("remoteAuthWorkflow", "cancelDevicePairing"),
     ("remoteAuthWorkflow", "inspectDevicePairing"),
@@ -228,6 +228,7 @@ const COVERED_ELSEWHERE: [(&str, &str); 9] = [
     ("remoteOrgWorkflow", "importVerifiedUser"),
     ("remoteContainerMutation", "verifyDocumentHistory"),
     ("remoteContainerMutation", "readFolderAccess"),
+    ("remoteContainerMutation", "readDocumentAccess"),
 ];
 
 #[test]

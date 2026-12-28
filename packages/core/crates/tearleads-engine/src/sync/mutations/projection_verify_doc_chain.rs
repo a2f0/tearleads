@@ -106,9 +106,11 @@ pub(super) fn verify_document_manifest_chain_with_core(
             )?
         };
         if derived_state != *claimed_state {
-            return Err(SyncError::Crypto(
-                "served document bundle state disagrees with tearleads-core derived state"
-                    .to_owned(),
+            return Err(SyncError::Keying(
+                tearleads_core::keying::KeyingRefusal::verification(
+                    tearleads_core::keying::KeyingVerificationCode::HashMismatch,
+                    "served document bundle state disagrees with tearleads-core derived state",
+                ),
             ));
         }
         record_document_chain_floors(&dep_paths, &mut floor_by_container_id);
@@ -130,9 +132,10 @@ pub(super) fn assert_served_folders_are_linked(
     let linked = linked_folders(document)?;
     for folder in linked_folder_paths(doc_projection) {
         if !linked_folder_leaf_id(folder).is_some_and(|id| linked.contains(&id)) {
-            return Err(SyncError::crypto(
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::ObjectMismatch,
                 "document projection names a container that the document is not linked to",
-            ));
+            )));
         }
     }
     Ok(())
@@ -151,10 +154,10 @@ pub(super) fn assert_document_head_matches_targets(
     {
         let cited_mh = req_str(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
         if cited_mh != verified_head_mh {
-            return Err(SyncError::Crypto(
-                "documentKekTargets linkSetManifestHash disagrees with verified documentManifest"
-                    .to_owned(),
-            ));
+            return Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::HashMismatch,
+                "documentKekTargets linkSetManifestHash disagrees with verified documentManifest",
+            )));
         }
     }
     Ok(())

@@ -493,6 +493,6 @@ fn assert_swapped_link_set_manifest_hash_refused(
             &mut c, &PureRustBulkCrypto, rng, &swapped_doc_proj, &alice.author, ctx.caller_keys,
             &StringMap::new(), ctx.signer_public_keys, ctx.group_policies, ctx.now_iso,
         ),
-        Err(SyncError::Crypto(msg)) if msg.contains("linkSetManifestHash")
+        Err(SyncError::Keying(r)) if r.message.contains("linkSetManifestHash")
     ));
 }

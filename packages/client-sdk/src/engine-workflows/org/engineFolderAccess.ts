@@ -44,7 +44,7 @@ export type EngineFolderAccess =
     }
   | { readonly status: "unavailable" };
 
-function readRows<T>(
+export function readAccessRows<T>(
   value: unknown,
   label: string,
   readRow: (row: Readonly<Record<string, unknown>>, label: string) => T,
@@ -112,13 +112,21 @@ function readFolderAccess(
   const status = readRecordField(data, "status");
   if (status === "unavailable") return { status };
   if (status !== "read") throw new Error("The engine did not read the folder");
-  const levels = readRows(readRecordField(data, "levels"), "levels", readLevel);
-  const grants = readRows(readRecordField(data, "grants"), "grants", readGrant);
+  const levels = readAccessRows(
+    readRecordField(data, "levels"),
+    "levels",
+    readLevel,
+  );
+  const grants = readAccessRows(
+    readRecordField(data, "grants"),
+    "grants",
+    readGrant,
+  );
   return { grants, levels, status };
 }
 
 /** Whether the engine has its credentials, now or before the wait is over. */
-async function waitForCredentials(
+async function waitForEngineSyncCredentials(
   client: EngineClient,
   signal: AbortSignal | undefined,
 ): Promise<boolean> {
@@ -138,6 +146,29 @@ async function waitForCredentials(
 }
 
 /**
+ * Runs a stepped access read, waiting once for live sync to install credentials
+ * when the engine refuses an early call.
+ */
+export async function runEngineAccessReadWithCredentials<T>(
+  client: EngineClient,
+  run: () => Promise<T>,
+  options?: EngineRemoteWorkflowOptions,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    const isEarly = errorMessage(error).includes("installed sync credentials");
+    if (
+      !isEarly ||
+      !(await waitForEngineSyncCredentials(client, options?.signal))
+    ) {
+      throw error;
+    }
+    return run();
+  }
+}
+
+/**
  * Reads who can open a folder. The engine answers from its checked copy if that is
  * current, and otherwise reads the folder and checks it. An answer that does not
  * fit its signatures is refused and recorded as a security incident.
@@ -145,26 +176,21 @@ async function waitForCredentials(
  * The engine checks a folder only once live sync has given it credentials, which
  * takes a moment after a start. A read that comes before waits for them.
  */
-export async function runEngineReadFolderAccess(
+export function runEngineReadFolderAccess(
   client: EngineClient,
   containerId: string,
   options?: EngineRemoteWorkflowOptions,
 ): Promise<EngineFolderAccess> {
-  const read = async () =>
-    readFolderAccess(
-      await runEngineRemoteContainerMutation(
-        client,
-        { containerId, operation: "readFolderAccess" },
-        options,
+  return runEngineAccessReadWithCredentials(
+    client,
+    async () =>
+      readFolderAccess(
+        await runEngineRemoteContainerMutation(
+          client,
+          { containerId, operation: "readFolderAccess" },
+          options,
+        ),
       ),
-    );
-  try {
-    return await read();
-  } catch (error) {
-    const isEarly = errorMessage(error).includes("installed sync credentials");
-    if (!isEarly || !(await waitForCredentials(client, options?.signal))) {
-      throw error;
-    }
-    return read();
-  }
+    options,
+  );
 }

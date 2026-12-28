@@ -1,4 +1,9 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
+import {
+  buildVerifiedDocumentInfoRemoteDetails,
+  listEngineDocumentFinalVoidUpdateIds,
+  runEngineReadDocumentAccess,
+} from "@tearleads/client-sdk/engine-workflows";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
 import {
@@ -256,13 +261,22 @@ test("a reader credits no void update with another writer's later edit", async (
     document.documentId,
   );
   if (!localId) throw new Error("Expected Bob's local record");
-  const info = await reader.sdk.containerContents.loadDocumentInfo({
-    localId,
-    remoteInfoMode: "if-synced",
+  const voidIds = await listEngineDocumentFinalVoidUpdateIds(
+    reader.engine,
+    document.documentId,
+  );
+  expect(voidIds).toHaveLength(1);
+  const access = await runEngineReadDocumentAccess(
+    reader.engine,
+    document.documentId,
+  );
+  if (access.status !== "read") throw new Error("Expected verified document");
+  const remoteInfo = buildVerifiedDocumentInfoRemoteDetails({
+    access,
+    attribution: compact,
   });
-  expect(info.local.voidUpdateCount).toBe(1);
-  expect(info.remoteInfo?.attributionStatus).toBe("available");
-  const segments = info.remoteInfo?.attributionSegments ?? [];
+  expect(remoteInfo.attributionStatus).toBe("available");
+  const segments = remoteInfo.attributionSegments;
   expect(creditedWith(segments, bobPeer, next)).toEqual([]);
   expect(creditedWith(segments, bobPeer, 0)).toEqual([bob.userId]);
 
