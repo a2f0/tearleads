@@ -446,7 +446,9 @@ impl WasmSyncRuntime {
         if let Some(err) = &replay_err {
             record_intent_keying_incident(&mut storage, &api_origin, &op.work, err, &op.now_iso);
         }
-        if let Some(new_held) = committed_held {
+        if matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. })
+            && let Some(new_held) = committed_held
+        {
             apply_held_citations_delta(
                 self.engine.held_citations_mut(),
                 &op.initial_held_citations,

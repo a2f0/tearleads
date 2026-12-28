@@ -17,6 +17,7 @@ use crate::crdt::EngineCrdtError;
 mod error_types;
 #[cfg(feature = "billing")]
 pub use error_types::PaymentRequiredError;
+pub(crate) use error_types::run_best_effort_savepoint;
 pub use error_types::{
     BlobExceedsHydrationLimitError, HttpStatusError, PreparationExhaustedError,
     SessionActorChangedError, TwoFactorRequiredError,

@@ -462,3 +462,28 @@ impl crate::blobs::BlobStorePort for StorageFullBlobStore {
         self.inner.delete_blob(key)
     }
 }
+
+/// Test [`StoragePort`] that succeeds on `SAVEPOINT`, fails SQL writes/reads
+/// with `PortError::StorageFull`, and mimics real SQLite auto-aborting the
+/// enclosing savepoint (`"no such savepoint"`) on `ROLLBACK` / `RELEASE`.
+pub(crate) struct AutoAbortOnFullStorage;
+
+impl StoragePort for AutoAbortOnFullStorage {
+    fn exec(
+        &mut self,
+        query: &tearleads_client::ports::SqlQuery,
+    ) -> Result<tearleads_client::ports::SqlQueryResult, tearleads_client::ports::PortError> {
+        let sql = query.sql.trim();
+        if sql.starts_with("SAVEPOINT ") {
+            Ok(tearleads_client::ports::SqlQueryResult::default())
+        } else if sql.starts_with("ROLLBACK TO SAVEPOINT") || sql.starts_with("RELEASE SAVEPOINT") {
+            Err(tearleads_client::ports::PortError::Io(
+                "no such savepoint".to_owned(),
+            ))
+        } else {
+            Err(tearleads_client::ports::PortError::StorageFull(
+                "SQLITE_FULL: database or disk is full".to_owned(),
+            ))
+        }
+    }
+}

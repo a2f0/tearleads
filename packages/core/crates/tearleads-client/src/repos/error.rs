@@ -130,6 +130,15 @@ impl RepoError {
         }
     }
 
+    /// Returns `true` when this error means the enclosing SQLite transaction
+    /// may have been aborted or corrupted (`SavepointRollbackFailed` or
+    /// `StorageFull`), so best-effort nested savepoint callers must propagate
+    /// the error instead of continuing.
+    #[must_use]
+    pub const fn aborts_outer_transaction(&self) -> bool {
+        matches!(self, Self::SavepointRollbackFailed(_)) || self.is_storage_full()
+    }
+
     /// Constructs [`RepoError::InvalidInput`] out-of-line to avoid inlining
     /// `String::from` at every validation call site in release WASM builds.
     #[inline(never)]

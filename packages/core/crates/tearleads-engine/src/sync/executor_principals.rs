@@ -11,7 +11,6 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_client::repos::principal_policy::PrincipalPolicyBundle;
 use tearleads_client::repos::restored_checkpoints::VerifiedState;
-use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{
@@ -165,19 +164,14 @@ pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
         });
         if let Some(history) = history {
             store_verified_policy(tx, &cp.organization_id, &history.bundle, cp.version)?;
-            if let Err(err @ tearleads_client::repos::RepoError::SavepointRollbackFailed { .. }) =
-                run_in_savepoint(tx, "persist_warmed_policy_idx", |sp| {
-                    persist_policy_bundle_history_index(
-                        sp,
-                        &cp.organization_id,
-                        &history.bundle,
-                        history.force_full_rewrite,
-                    )
-                    .map_err(|err| tearleads_client::repos::RepoError::Conflict(err.to_string()))
-                })
-            {
-                return Err(err.into());
-            }
+            crate::sync::error::run_best_effort_savepoint(tx, "persist_warmed_policy_idx", |sp| {
+                persist_policy_bundle_history_index(
+                    sp,
+                    &cp.organization_id,
+                    &history.bundle,
+                    history.force_full_rewrite,
+                )
+            })?;
         }
     }
     std::mem::take(&mut staged.policy_signers).store_in(tx, policy_vouched)

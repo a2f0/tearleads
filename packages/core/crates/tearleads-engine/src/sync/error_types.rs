@@ -169,3 +169,35 @@ impl SyncError {
         Self::PeopleUnread(Box::new(people))
     }
 }
+
+/// Runs `work` inside a best-effort nested SQLite `SAVEPOINT`, propagating
+/// [`tearleads_client::repos::RepoError::SavepointRollbackFailed`] and
+/// `StorageFull` errors so callers never continue after SQLite auto-aborts
+/// the outer transaction.
+pub(crate) fn run_best_effort_savepoint<S, F>(
+    storage: &mut S,
+    name: &str,
+    work: F,
+) -> Result<(), SyncError>
+where
+    S: tearleads_client::ports::StoragePort + ?Sized,
+    F: FnOnce(&mut S) -> Result<(), SyncError>,
+{
+    let res = tearleads_client::repos::run_in_savepoint(storage, name, |sp| {
+        work(sp).map_err(|err| {
+            if err.is_storage_full() {
+                tearleads_client::repos::RepoError::Storage(
+                    tearleads_client::ports::PortError::StorageFull(err.to_string()),
+                )
+            } else {
+                tearleads_client::repos::RepoError::Conflict(err.to_string())
+            }
+        })
+    });
+    if let Err(err) = res
+        && err.aborts_outer_transaction()
+    {
+        return Err(err.into());
+    }
+    Ok(())
+}

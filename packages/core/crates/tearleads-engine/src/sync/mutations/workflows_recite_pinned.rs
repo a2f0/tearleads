@@ -420,7 +420,6 @@ where
 
 #[cfg(test)]
 mod tests {
-    use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
     use tearleads_core::canonical::StringMap;
     use zeroize::Zeroizing;
 
@@ -429,27 +428,7 @@ mod tests {
     use crate::sync::mutations::author::ContainerMutationAuthor;
     use crate::sync::mutations::wraps::CallerUnwrapKeys;
     use crate::sync_transport_tests::ScriptedHttp;
-    use crate::test_support::{FixedClock, TestRng};
-
-    struct AutoAbortOnFullStorage;
-
-    impl StoragePort for AutoAbortOnFullStorage {
-        fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
-            let sql = query.sql.trim();
-            if sql.starts_with("SAVEPOINT ") {
-                Ok(SqlQueryResult::default())
-            } else if sql.starts_with("ROLLBACK TO SAVEPOINT")
-                || sql.starts_with("RELEASE SAVEPOINT")
-            {
-                // Mimic real SQLite auto-aborting the enclosing savepoint on SQLITE_FULL.
-                Err(PortError::Io("no such savepoint".to_owned()))
-            } else {
-                Err(PortError::StorageFull(
-                    "SQLITE_FULL: database or disk is full".to_owned(),
-                ))
-            }
-        }
-    }
+    use crate::test_support::{AutoAbortOnFullStorage, FixedClock, TestRng};
 
     #[test]
     fn recite_best_effort_preserves_storage_full_across_savepoint_auto_abort() {
