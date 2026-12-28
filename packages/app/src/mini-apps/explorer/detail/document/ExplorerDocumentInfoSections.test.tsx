@@ -8,6 +8,7 @@ import {
 } from "../../../../../test/helpers/compactTableFold";
 import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import { readKeyValueRows } from "../../../../../test/helpers/keyValueRows";
+import { emptyDocumentInfo } from "../../../../stores/explorer/documentInfoLocal";
 import { formatByteLength } from "../../../../utils/formatByteLength";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
@@ -82,6 +83,21 @@ test("a linked attachment that a document never uploaded lacks shows the list", 
   const local = open({ ...info, local: { ...info.local, documentId: null } });
   expect(places).toEqual([{ rowKey: null, tab: "blobs" }]);
   expect(local.queryByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeNull();
+});
+
+test("a linked attachment waits for the document's record to be read", () => {
+  const places: ExplorerInfoPlace[] = [];
+  const attachment = createLocalAttachment();
+  renderAttachments(
+    emptyDocumentInfo("local-1"),
+    undefined,
+    {
+      rowKey: `${attachment.slotId}:${attachment.storageKey}`,
+      tab: "blobs",
+    },
+    (place) => places.push(place),
+  );
+  expect(places).toEqual([]);
 });
 
 test("document info attachment rows merge matching local and remote bindings", () => {

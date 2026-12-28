@@ -200,6 +200,14 @@ function AttachmentsTable(params: {
   );
 }
 
+/**
+ * Whether the server has nothing of the document. Until this device's own
+ * record of it is read, its info has no document id either, nor any date.
+ */
+function isNeverUploaded(local: DocumentInfo["local"]): boolean {
+  return local.updatedAt !== null && local.documentId === null;
+}
+
 export function ExplorerDocumentInfoAttachmentsSection(params: {
   documentInfo: DocumentInfo;
   openBlobBrowserRoute: OpenBlobBrowserRoute;
@@ -220,9 +228,8 @@ export function ExplorerDocumentInfoAttachmentsSection(params: {
   ];
   const { getRowDetailOpeners, openRow, openRowStatus } =
     useExplorerInfoRowDetail({
-      // Offline, what only the server has is not among the rows. It has nothing
-      // of a document that was never uploaded.
-      allRowsLoaded: remoteInfo != null || local.documentId === null,
+      // Offline, what only the server has is not among the rows.
+      allRowsLoaded: remoteInfo != null || isNeverUploaded(local),
       getDetail: getAttachmentDetail,
       getKey: getAttachmentDetailKey,
       rows,

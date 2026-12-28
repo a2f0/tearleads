@@ -12,7 +12,8 @@ export function useVisitedKey(openKey: string | null) {
     const previousOpenKey = previousOpenKeyRef.current;
     previousOpenKeyRef.current = openKey;
     if (previousOpenKey !== null && previousOpenKey !== openKey) {
-      setVisitedKey(null);
+      // An item opened from beside the message that a linked one is missing.
+      setVisitedKey((visited) => (visited === openKey ? visited : null));
     }
   }, [openKey]);
   return [visitedKey, setVisitedKey] as const;
