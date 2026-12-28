@@ -66,7 +66,8 @@ verification follow the same path via
 - [limits-hard.md](./limits-hard.md) and [limits-soft.md](./limits-soft.md)
 - [keying-design.md](./keying-design.md)
 - [security-guarantees.md](./security-guarantees.md)
-- [api-architecture.md](./api-architecture.md) and [access-plane.md](./access-plane.md)
+- [api-architecture.md](./api-architecture.md),
+  [access-plane.md](./access-plane.md), and [permissions.md](./permissions.md)
 - [sync and document replication](./sync/README.md)
 - [principals and policy history](./principals/README.md)
 - [formal protocol models](../formal/README.md)
