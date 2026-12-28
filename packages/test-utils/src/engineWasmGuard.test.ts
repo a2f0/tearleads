@@ -79,8 +79,8 @@ test("a missing engine file is refused, and a prebuilt one is not compared", () 
 
 test("a newer Rust test makes neither the engine file nor the library outdated", () => {
   const coreDir = coreWith({
-    "crates/tearleads-engine-wasm/src/tests.rs": 20,
-    "crates/tearleads-engine-wasm/src/tests_remote_org.rs": 20,
+    "crates/tearleads-runtime/src/tests.rs": 20,
+    "crates/tearleads-runtime/src/tests_remote_org.rs": 20,
     "crates/tearleads-engine/src/auth_register_tests.rs": 20,
     "crates/tearleads-host/tests/live-api-parity/scenarios_doc.rs": 20,
     [LIBRARY]: 10,

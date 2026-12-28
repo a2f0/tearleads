@@ -275,8 +275,9 @@ auth, containers, and organization workflows live in OSS Protobuf packages
 `EngineVfsService` (`vfs.proto`) and the seeding commands
 (`SeedLocalContinuity`, `SeedLocalSyncRefusals`, `SeedVerifyLocal` of
 `EngineRemoteWorkflowService`) are for tests, development, the demo, and native
-hosts. Cargo feature `dev-services` of `tearleads-engine-wasm` adds their
-handlers, and `tearleads-native` always turns it on. So
+hosts. Cargo feature `dev-services` of `tearleads-runtime` (forwarded by
+`tearleads-engine-wasm`) adds their handlers, and `tearleads-native` always
+turns it on. So
 [`buildEngineWasm.sh`](../../packages/core/scripts/buildEngineWasm.sh) builds two
 engine files, each with a size limit of its own:
 
@@ -302,13 +303,13 @@ Commercial billing and RevenueCat/Stripe remote workflows live exclusively in:
 - **CI gates**:
   - `bun run --cwd packages/core check:oss-billing`
     ([`checkOssBilling.ts`](../../packages/core/scripts/checkOssBilling.ts))
-    runs `--no-default-features` Cargo tests across 10 OSS workspace crates
+    runs `--no-default-features` Cargo tests across 11 OSS workspace crates
     (`tearleads-proto`, `tearleads-client`, `tearleads-ffi`, `tearleads-engine`,
-    `tearleads-engine-wasm`, `tearleads-native`, `tearleads-host`,
-    `tearleads-cli`, `tearleads-sim`, `tearleads-fuzz`), builds all 4 OSS
-    binaries (`tearleads_wasm.wasm`, `tearleads_engine_wasm.wasm`,
-    `libtearleads_native.*`, `tearleads` CLI), and asserts **0** ASCII matches
-    for `stripe`, `revenuecat`, or `billing`.
+    `tearleads-runtime`, `tearleads-engine-wasm`, `tearleads-native`,
+    `tearleads-host`, `tearleads-cli`, `tearleads-sim`, `tearleads-fuzz`),
+    builds all 4 OSS binaries (`tearleads_wasm.wasm`,
+    `tearleads_engine_wasm.wasm`, `libtearleads_native.*`, `tearleads` CLI),
+    and asserts **0** ASCII matches for `stripe`, `revenuecat`, or `billing`.
   - `bun run --cwd packages/core check:oss-proto`
     ([`checkOssProto.ts`](../../packages/core/scripts/checkOssProto.ts))
     runs `buf generate --exclude-path` into a scratch directory, verifies zero
