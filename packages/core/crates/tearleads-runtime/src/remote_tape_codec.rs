@@ -83,6 +83,25 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
     payload
 }
 
+/// Reconstructs a typed local-storage [`SyncError`] from a savepoint failure
+/// payload encoded by [`encode_sync_error_payload`], falling back to
+/// [`SyncError::Protocol`] for untagged payloads.
+pub(crate) fn decode_savepoint_error_payload(payload: &Value, fallback: &str) -> SyncError {
+    let msg = payload
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or(fallback);
+    match payload.get("errorCode").and_then(Value::as_str) {
+        Some("storage_full") => SyncError::Port(PortError::StorageFull(
+            msg.strip_prefix("storage full: ").unwrap_or(msg).to_owned(),
+        )),
+        Some("storage_busy") => SyncError::Port(PortError::Busy(
+            msg.strip_prefix("storage busy: ").unwrap_or(msg).to_owned(),
+        )),
+        _ => SyncError::Protocol(msg.to_owned()),
+    }
+}
+
 /// Whether `err` has to be written down once everything that the run wrote is taken back.
 pub(crate) fn outlives_the_run(err: &SyncError) -> bool {
     let is_own_removal = matches!(err, SyncError::OwnDevice(OwnDeviceFault::Removed { .. }));

@@ -251,6 +251,69 @@ fn mutating_remote_workflow_release_storage_full_marks_server_may_have_committed
 }
 
 #[test]
+fn intent_replay_savepoint_storage_full_does_not_record_server_rejected() {
+    use crate::tests_intent_replay_extra::upsert_synced_ctr;
+    use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
+    use crate::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+    use crate::tests_mutations::ROOT_ID;
+
+    let (host, mut state, _) = setup_authed_engine(true);
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "createChildContainer",
+        &serde_json::json!({
+            "parentId": ROOT_ID,
+            "organizationId": ORG_ID,
+            "name": "FullSavepoint",
+            "runtimePeerSeed": RUNTIME_SEED,
+        }),
+    );
+
+    let step1 = call_ok(&host, &mut state, "syncStep", &serde_json::json!({}));
+    let (req_id, _, url, _) = find_http_effect(&step1).expect("parent projection fetch");
+    assert!(
+        url.contains("/containers/writer-projections/query"),
+        "{url}"
+    );
+
+    // Return a settled 404 failure so the intent lane finishes ok=true (parking
+    // the intent) and hits RELEASE SAVEPOINT tearleads_remote_wf_step under SQLITE_FULL.
+    host.set_release_savepoint_full(true);
+    let finished = deliver_http_json(
+        &host,
+        &mut state,
+        req_id,
+        200,
+        &serde_json::json!({
+            "bundles": {},
+            "omittedBundles": [],
+            "policyEvidenceByOrganization": {},
+            "results": [{
+                "containerId": ROOT_ID,
+                "failure": {
+                    "status": 404,
+                    "code": "container_not_found",
+                    "error": "parent gone"
+                }
+            }]
+        }),
+    );
+    let err_msg = finished["lastLaneErrors"]["struct:intents"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected struct:intents error, got {finished}"));
+    assert!(
+        err_msg.starts_with("storage full:"),
+        "expected storage full error on struct:intents lane, got {err_msg:?}"
+    );
+    assert!(
+        finished["primaryAttention"].is_null(),
+        "struct:intents storage_full must not record a refusal code, got {finished}"
+    );
+}
+
+#[test]
 fn real_sqlite_max_page_count_surfaces_storage_full_through_proto_save_document() {
     let mut h = ProtoHarness::open_migrated().unwrap();
     // Setting max_page_count = 1 tells SQLite to raise the limit to the current

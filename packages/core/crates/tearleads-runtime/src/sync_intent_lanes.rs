@@ -234,11 +234,12 @@ impl WasmSyncRuntime {
                             return LaneStartOutcome::Settled;
                         }
                     }
-                    let msg = payload
-                        .get("error")
-                        .and_then(Value::as_str)
-                        .unwrap_or("local intent replay failed");
-                    let err = replay_err.unwrap_or_else(|| SyncError::Protocol(msg.to_owned()));
+                    let err = replay_err.unwrap_or_else(|| {
+                        crate::remote_tape_codec::decode_savepoint_error_payload(
+                            &payload,
+                            "local intent replay failed",
+                        )
+                    });
                     let now_ms = host.now_ms();
                     if self.put_off_listed_root(&op.work, &err, now_ms) {
                         self.finish_intent_replay_lane(host, &op, ReplayFollowup::Normal, effects);
