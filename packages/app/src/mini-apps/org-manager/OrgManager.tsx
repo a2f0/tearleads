@@ -3,18 +3,15 @@ import {
   useWindowFileMenuItem,
   useWindowRefreshMenuItem,
 } from "@tearleads/windowing";
-import { type MouseEvent, useMemo } from "react";
+import type { MouseEvent } from "react";
 import { AccountBootstrapPanel } from "../../components/identity/AccountBootstrapPanel";
 import {
   MiniAppRoot,
   MiniAppStatePanel,
 } from "../../components/mini-app/MiniAppLayout";
+import { chromeOwnsRouteBackedDetailBack } from "../../navigation/routeBackedDetailBack";
 import { BillingPanel } from "./billing/BillingPanel";
 import { OrgManagerContextMenuLayer } from "./context-menu/OrgManagerContextMenu";
-import {
-  type OrgManagerDetail,
-  resolveOrgManagerDetailBack,
-} from "./detailBackActions";
 import { DirectoryView } from "./directory/DirectoryView";
 import { GrantsView } from "./grants/GrantsView";
 import { RevokeGrantConfirmationDialog } from "./grants/RevokeGrantConfirmationDialog";
@@ -70,8 +67,9 @@ function OrgManagerDirectoryContent({
       openRosterUserContextMenu={
         model.contextMenuState.handleRosterUserContextMenu
       }
+      onRosterProfileEditStarted={model.clearRosterProfileEditRequest}
       openGrantRoute={model.openGrantRoute}
-      openGroupRoute={model.openGroupRoute}
+      openGroupRoute={model.selectGroup}
       profileDisplayNamesByUserId={model.profileDisplayNamesByUserId}
       revokeGrant={revokeGrant}
       rosterProfileEditRequest={model.rosterProfileEditRequest}
@@ -80,6 +78,8 @@ function OrgManagerDirectoryContent({
       setSelectedProfileDisplayName={model.setSelectedProfileDisplayName}
       setImportUserIdDraft={model.setImportUserIdDraft}
       syncSeatUserIds={syncSeatUserIds}
+      selectTab={model.selectTab}
+      tab={model.routeTabs.user}
       twoFactorRequirement={
         model.directory?.currentUser.isOrgAdmin
           ? { mutating: model.mutating, set: model.setRosterTwoFactorRequired }
@@ -121,7 +121,7 @@ function OrgManagerContent({
         pending={model.grantsPending}
         mutating={model.mutating}
         openGrantRoute={model.openGrantRoute}
-        openGroupRoute={model.openGroupRoute}
+        openGroupRoute={model.selectGroup}
         revokeGrant={revokeGrant}
         selectedGrant={model.selectedGrant}
         selectedGrantRef={model.selectedGrantRef}
@@ -135,8 +135,10 @@ function OrgManagerContent({
         directory={model.directory}
         groups={model.groups}
         memberGroupId={model.memberGroupId}
-        openPolicyHistoryRoute={model.openPolicyHistoryRoute}
-        policyHistoryRoute={model.policyHistoryRoute}
+        openPolicyVersion={model.openPolicyVersion}
+        policyStateHash={model.policyStateHash}
+        selectTab={model.selectTab}
+        tab={model.routeTabs.organization}
         organizationId={organizationId}
         pending={model.dataPending}
         policyHistoryHydration={model.organizationPolicyHistoryHydration}
@@ -158,6 +160,8 @@ function OrgManagerContent({
         isOrgAdmin={model.isOrgAdmin}
         organizationId={organizationId}
         pending={model.dataUsagePending}
+        selectTab={model.selectTab}
+        tab={model.routeTabs.usage}
       />
     );
   }
@@ -203,8 +207,8 @@ function OrgManagerGroupsContent({
       grantsPending={model.grantsPending}
       groupNameDraft={model.groupNameDraft}
       groupPolicyHistory={model.groupPolicyHistory}
-      openPolicyHistoryRoute={model.openPolicyHistoryRoute}
-      policyHistoryRoute={model.policyHistoryRoute}
+      openPolicyVersion={model.openPolicyVersion}
+      policyStateHash={model.policyStateHash}
       loadMoreGroupHistory={model.loadMoreGroupHistory}
       groups={model.groups}
       error={model.error}
@@ -216,13 +220,15 @@ function OrgManagerGroupsContent({
       pending={model.groupDetailsPending}
       openCreateGroupDialog={model.openCreateGroupDialog}
       openGrantRoute={model.openGrantRoute}
-      openRosterUser={model.openRosterUser}
+      openRosterUser={model.selectUser}
       profileDisplayNamesByUserId={model.profileDisplayNamesByUserId}
       removeMember={model.removeMember}
       revokeGrant={revokeGrant}
       selectedGroup={model.selectedGroup}
       selectedGroupId={model.selectedGroupId}
       selectGroup={model.selectGroup}
+      selectTab={model.selectTab}
+      tab={model.routeTabs.group}
       setAddUserId={model.setAddUserId}
       setGroupNameDraft={model.setGroupNameDraft}
       userId={model.userId}
@@ -265,42 +271,18 @@ function useOrgManagerWindowMenus(model: NamedOrgManagerModel) {
   );
 }
 
-/** The way back from the open detail, where the host's history has none. */
-function useOrgManagerDetailBack(
-  model: NamedOrgManagerModel,
-): (() => void) | null {
-  const { openPolicyHistoryRoute, selectGrantRef, selectGroup, selectUser } =
-    model;
-  const { canGoBack } = useMiniAppRouteSegments("org-manager");
-  const detail = resolveOrgManagerDetailBack({
-    hasSelectedGrant: model.selectedGrantRef !== null,
-    hasSelectedGroup: model.selectedGroup !== null,
-    hasSelectedPolicyVersion: Boolean(model.policyHistoryRoute?.stateHash),
-    hasSelectedUser: model.selectedUserId !== null,
-    historyCanGoBack: canGoBack,
-    view: model.view,
-  });
-  const backFrom = useMemo<Record<OrgManagerDetail, () => void>>(
-    () => ({
-      grant: () => selectGrantRef(null, { replace: true }),
-      group: () => selectGroup(null, { replace: true }),
-      policyVersion: () =>
-        openPolicyHistoryRoute({ stateHash: null }, { replace: true }),
-      user: () => selectUser(null),
-    }),
-    [openPolicyHistoryRoute, selectGrantRef, selectGroup, selectUser],
-  );
-  return detail && backFrom[detail];
-}
-
 function useOrgManagerChrome(model: NamedOrgManagerModel) {
+  const { canGoBack } = useMiniAppRouteSegments("org-manager");
+  const ownsDetailBack =
+    model.hasOpenDetail &&
+    chromeOwnsRouteBackedDetailBack({ historyCanGoBack: canGoBack });
   useOrgManagerRoutedChromeActions({
     canCreateGroup: model.canCreateGroup,
     canImportRosterUser: model.canImportRosterUser,
     canLoadAuthenticatedOrgData: model.canLoadAuthenticatedOrgData,
     loading: model.loading,
     mutating: model.mutating,
-    onDetailBack: useOrgManagerDetailBack(model),
+    onDetailBack: ownsDetailBack ? model.closeDetail : null,
     openCreateGroupDialog: model.openCreateGroupDialog,
     openImportUserDialog: model.openImportUserDialog,
     view: model.view,
@@ -391,7 +373,7 @@ export function OrgManager() {
         mutating={model.mutating}
         openCreateGroupDialog={model.openCreateGroupDialog}
         openImportUserDialog={model.openImportUserDialog}
-        openRosterUser={model.openRosterUser}
+        openRosterUser={model.selectUser}
         openRosterUserForEditing={model.openRosterUserForEditing}
       />
       <CreateOrganizationDialog

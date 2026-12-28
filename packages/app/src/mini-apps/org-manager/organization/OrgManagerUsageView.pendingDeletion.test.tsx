@@ -12,8 +12,14 @@ import {
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
 } from "../../../../test/helpers/identityManagerTestRuntime";
+import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { DATA_USAGE_LABELS } from "../../shared/dataUsageLabels";
 import { OrgManagerUsageView } from "./OrgManagerUsageView";
+
+const RoutedUsageView = withOrgManagerRoute(OrgManagerUsageView, {
+  tab: "synced",
+  view: "usage",
+});
 
 const hostConfig = createIdentityManagerHostConfig();
 afterEach(cleanupIdentityManagerTestEnvironment);
@@ -47,7 +53,7 @@ test("pending deletion is admin-only and losing admin access removes the visible
         sdkRef.current = sdk;
       }}
     >
-      <OrgManagerUsageView
+      <RoutedUsageView
         canSync={true}
         dataUsage={null}
         isOrgAdmin={isOrgAdmin}
@@ -104,7 +110,7 @@ test("the pending deletion tab takes the window Refresh over from Org Manager's 
       <WindowMenuProvider>
         <WindowToolBar />
         <OrgManagerRefresh />
-        <OrgManagerUsageView
+        <RoutedUsageView
           canSync={true}
           dataUsage={null}
           isOrgAdmin={isOrgAdmin}

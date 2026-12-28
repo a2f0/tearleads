@@ -20,7 +20,6 @@ type RosterIdentityLinkImport = Pick<
   | "refreshSelectedUserDetail"
   | "selectUser"
   | "sendDialogEvent"
-  | "setOrgManagerView"
   | "setError"
   | "setMutating"
 > & {
@@ -44,7 +43,6 @@ async function importRosterIdentityLink(
     refreshSelectedUserDetail,
     selectUser,
     sendDialogEvent,
-    setOrgManagerView,
     setError,
     setMutating,
     isOperationActive,
@@ -104,7 +102,6 @@ async function importRosterIdentityLink(
         return;
       }
       sendDialogEvent({ dialog: "importUser", type: "close" });
-      setOrgManagerView("directory");
       selectUser(targetUser.userId);
       await refreshSelectedUserDetail(targetUser.userId);
     },
@@ -131,7 +128,6 @@ export function useImportRosterIdentityLink(input: RosterIdentityLinkImport) {
     sendDialogEvent,
     setError,
     setMutating,
-    setOrgManagerView,
   } = input;
   return useCallback(
     (names: RosterProfileNames) =>
@@ -152,7 +148,6 @@ export function useImportRosterIdentityLink(input: RosterIdentityLinkImport) {
           sendDialogEvent,
           setError,
           setMutating,
-          setOrgManagerView,
         },
         names,
         verifyLink,
@@ -173,7 +168,6 @@ export function useImportRosterIdentityLink(input: RosterIdentityLinkImport) {
       sendDialogEvent,
       setError,
       setMutating,
-      setOrgManagerView,
       verifyLink,
     ],
   );

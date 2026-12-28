@@ -3,7 +3,7 @@ import { useMiniAppMessage } from "../../shared/bus/bus";
 import type { OrgManagerGrantRouteRef } from "../routes";
 
 export function useOrgManagerRouteMessages(
-  openGroupRoute: (groupId: string) => void,
+  selectGroup: (groupId: string) => void,
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void,
 ) {
   useMiniAppMessage(
@@ -11,7 +11,7 @@ export function useOrgManagerRouteMessages(
     useCallback(
       (message) => {
         if (message.type === "open-group") {
-          openGroupRoute(message.groupId);
+          selectGroup(message.groupId);
           return;
         }
 
@@ -23,7 +23,7 @@ export function useOrgManagerRouteMessages(
           });
         }
       },
-      [openGrantRoute, openGroupRoute],
+      [openGrantRoute, selectGroup],
     ),
   );
 }

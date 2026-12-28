@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { useEffect } from "react";
 import type { OpenMiniAppRequest } from "../../types";
 import { useOrgManagerRosterActions } from "./useOrgManagerRosterActions";
@@ -30,7 +30,6 @@ function RosterActionsProbe({
     openMiniApp,
     selectUser: () => undefined,
     selectedRosterUser: null,
-    setOrgManagerView: () => undefined,
   });
   useEffect(
     () => capture(importRosterUserIntoContacts),
@@ -63,4 +62,30 @@ test("import into contacts imports immediately, not via the import dialog route"
   // The contact is created directly, so Contacts is not routed to its import
   // dialog anymore.
   expect(request?.pathSegments).toBeUndefined();
+});
+
+test("only a user the signed-in user may change opens for editing", () => {
+  const opened: Array<string | null> = [];
+  const { result } = renderHook(() =>
+    useOrgManagerRosterActions({
+      authUserId: "self",
+      canDisableRosterUsers: false,
+      contextMenu: null,
+      directory: null,
+      openMiniApp: () => undefined,
+      selectUser: (userId) => opened.push(userId),
+      selectedRosterUser: null,
+    }),
+  );
+
+  act(() => result.current.openRosterUserForEditing("peer"));
+  expect(opened).toEqual([]);
+  expect(result.current.rosterProfileEditRequest).toBeNull();
+
+  act(() => result.current.openRosterUserForEditing("self"));
+  expect(opened).toEqual(["self"]);
+  expect(result.current.rosterProfileEditRequest?.userId).toBe("self");
+
+  act(() => result.current.clearRosterProfileEditRequest());
+  expect(result.current.rosterProfileEditRequest).toBeNull();
 });

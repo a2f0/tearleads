@@ -14,18 +14,18 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import { MiniAppRowText } from "../../../components/mini-app/rows/MiniAppRow";
 import { compactFingerprint, EMPTY_PROFILE_DISPLAY_NAMES } from "../display";
-import type { OpenPolicyHistoryRoute } from "../hooks/useOrgManagerRoute";
+import type {
+  OpenPolicyVersion,
+  SelectOrgManagerTab,
+} from "../hooks/useOrgManagerRoute";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { PolicyHistorySection } from "../policy-history/PolicyHistory";
 import type { PolicyHistoryHydrationStatus } from "../policy-history/policyHistoryHydrationState";
-import { selectPolicyHistoryTab } from "../policy-history/selectPolicyHistoryTab";
-import type { OrgManagerPolicyHistoryRoute } from "../routes";
+import type { OrgManagerOrganizationTab } from "../routes";
 import { OrganizationProfileEditor } from "./OrganizationProfileEditor";
 
-type OrganizationDetailTabId = "profile" | "policy-history";
-
 const ORGANIZATION_DETAIL_TABS: ReadonlyArray<
-  MiniAppTabDescriptor<OrganizationDetailTabId>
+  MiniAppTabDescriptor<OrgManagerOrganizationTab>
 > = [
   { id: "profile", label: ORG_MANAGER_LABELS.profile },
   { id: "policy-history", label: ORG_MANAGER_LABELS.policyHistory },
@@ -35,20 +35,22 @@ export function OrganizationView({
   directory,
   groups,
   memberGroupId,
-  openPolicyHistoryRoute,
+  openPolicyVersion,
   organizationId,
   pending,
   policyHistory,
   policyHistoryHydration = "ready",
   policyHistoryPending,
-  policyHistoryRoute,
+  policyStateHash,
   loadMoreHistory,
   profileDisplayNamesByUserId = EMPTY_PROFILE_DISPLAY_NAMES,
+  selectTab,
+  tab,
 }: {
   directory: OrganizationDirectory | null;
   groups: readonly OrganizationGroupSummary[];
   memberGroupId: string | null;
-  openPolicyHistoryRoute: OpenPolicyHistoryRoute;
+  openPolicyVersion: OpenPolicyVersion;
   organizationId: string;
   // The directory (which the profile editor derives `canEdit` from) has not
   // settled yet.
@@ -57,14 +59,13 @@ export function OrganizationView({
   policyHistoryHydration?: PolicyHistoryHydrationStatus | undefined;
   // Policy history runs its own refresh, so it settles separately.
   policyHistoryPending: boolean;
-  policyHistoryRoute: OrgManagerPolicyHistoryRoute | null;
+  policyStateHash: string | null;
   loadMoreHistory?: (() => Promise<void>) | undefined;
   profileDisplayNamesByUserId?: ReadonlyMap<string, string> | undefined;
+  selectTab: SelectOrgManagerTab;
+  tab: OrgManagerOrganizationTab;
 }) {
   const idPrefix = useId();
-  const activeTab: OrganizationDetailTabId = policyHistoryRoute
-    ? "policy-history"
-    : "profile";
   const [organizationName, setOrganizationName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -88,27 +89,18 @@ export function OrganizationView({
         </MiniAppHeaderCopy>
       </MiniAppHeader>
       <MiniAppTabList
-        activeTab={activeTab}
+        activeTab={tab}
         idPrefix={idPrefix}
         label={ORG_MANAGER_LABELS.organizationDetailTabsLabel}
-        onSelect={(tab) =>
-          selectPolicyHistoryTab({
-            openPolicyHistoryRoute,
-            policyHistoryRoute,
-            selected: tab === "policy-history",
-          })
-        }
+        onSelect={selectTab}
         tabs={ORGANIZATION_DETAIL_TABS}
       />
       <MiniAppTabPanel
-        activeTab={activeTab}
+        activeTab={tab}
         className="org-manager-detail-tab-panel"
         idPrefix={idPrefix}
       >
-        <div
-          className="org-manager-profile-tab"
-          hidden={activeTab !== "profile"}
-        >
+        <div className="org-manager-profile-tab" hidden={tab !== "profile"}>
           <OrganizationProfileEditor
             canEdit={directory?.currentUser.isOrgAdmin ?? false}
             key={organizationId}
@@ -118,7 +110,7 @@ export function OrganizationView({
             profileDocumentId={directory?.profileDocumentId ?? null}
           />
         </div>
-        {policyHistoryRoute ? (
+        {tab === "policy-history" ? (
           <PolicyHistorySection
             directory={directory}
             groups={groups}
@@ -126,10 +118,10 @@ export function OrganizationView({
             hydrationStatus={policyHistoryHydration}
             loadMore={loadMoreHistory}
             memberGroupId={memberGroupId}
-            openRoute={openPolicyHistoryRoute}
+            openStateHash={policyStateHash}
+            openVersion={openPolicyVersion}
             pending={policyHistoryPending}
             profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-            route={policyHistoryRoute}
           />
         ) : null}
       </MiniAppTabPanel>

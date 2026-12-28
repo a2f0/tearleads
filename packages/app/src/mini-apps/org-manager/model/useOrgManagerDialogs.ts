@@ -1,10 +1,17 @@
-import { useCallback, useReducer } from "react";
+import { useCallback, useMemo, useReducer } from "react";
 import type { OrgManagerView } from "../routes";
 import {
   CLOSED_ORG_MANAGER_DIALOGS,
+  type OrgManagerDialog,
   orgManagerDialogDraft,
   transitionOrgManagerDialogs,
 } from "./orgManagerDialogsMachine";
+
+/** The section each dialog opens over, with nothing open in it. */
+const DIALOG_VIEWS = {
+  createGroup: "groups",
+  importUser: "directory",
+} as const;
 
 /**
  * The create-group and import-user dialogs (`orgManagerDialogsMachine`).
@@ -16,58 +23,39 @@ export function useOrgManagerDialogs(params: {
   canCreateGroup: boolean;
   canImportRosterUser: boolean;
   mutating: boolean;
-  selectGroup: (groupId: string | null) => void;
   setError: (error: string | null) => void;
-  setOrgManagerView: (view: OrgManagerView) => void;
   setView: (view: OrgManagerView) => void;
 }) {
-  const {
-    canCreateGroup,
-    canImportRosterUser,
-    mutating,
-    selectGroup,
-    setError,
-    setOrgManagerView,
-    setView,
-  } = params;
+  const { canCreateGroup, canImportRosterUser, mutating, setError, setView } =
+    params;
   const [dialogs, sendDialogEvent] = useReducer(
     transitionOrgManagerDialogs,
     CLOSED_ORG_MANAGER_DIALOGS,
   );
-  const openCreateGroupDialog = useCallback(() => {
-    if (!canCreateGroup) {
-      return;
-    }
-
-    setError(null);
-    selectGroup(null);
-    setView("groups");
-    sendDialogEvent({ dialog: "createGroup", type: "open" });
-  }, [canCreateGroup, selectGroup, setError, setView]);
-  const closeCreateGroupDialog = useCallback(() => {
-    if (mutating) {
-      return;
-    }
-
-    setError(null);
-    sendDialogEvent({ dialog: "createGroup", type: "close" });
-  }, [mutating, setError]);
-  const openImportUserDialog = useCallback(() => {
-    if (!canImportRosterUser) {
-      return;
-    }
-
-    setError(null);
-    setOrgManagerView("directory");
-    sendDialogEvent({ dialog: "importUser", type: "open" });
-  }, [canImportRosterUser, setError, setOrgManagerView]);
-  const closeImportUserDialog = useCallback(() => {
-    if (mutating) {
-      return;
-    }
-
-    setError(null);
-    sendDialogEvent({ dialog: "importUser", type: "close" });
+  const openActions = useMemo(() => {
+    const opener = (dialog: OrgManagerDialog, allowed: boolean) => () => {
+      if (allowed) {
+        setError(null);
+        setView(DIALOG_VIEWS[dialog]);
+        sendDialogEvent({ dialog, type: "open" });
+      }
+    };
+    return {
+      openCreateGroupDialog: opener("createGroup", canCreateGroup),
+      openImportUserDialog: opener("importUser", canImportRosterUser),
+    };
+  }, [canCreateGroup, canImportRosterUser, setError, setView]);
+  const closeActions = useMemo(() => {
+    const closer = (dialog: OrgManagerDialog) => () => {
+      if (!mutating) {
+        setError(null);
+        sendDialogEvent({ dialog, type: "close" });
+      }
+    };
+    return {
+      closeCreateGroupDialog: closer("createGroup"),
+      closeImportUserDialog: closer("importUser"),
+    };
   }, [mutating, setError]);
   const setGroupNameDraft = useCallback((draft: string) => {
     sendDialogEvent({ dialog: "createGroup", draft, type: "editDraft" });
@@ -76,14 +64,12 @@ export function useOrgManagerDialogs(params: {
     sendDialogEvent({ dialog: "importUser", draft, type: "editDraft" });
   }, []);
   return {
-    closeCreateGroupDialog,
-    closeImportUserDialog,
+    ...closeActions,
+    ...openActions,
     groupNameDraft: orgManagerDialogDraft(dialogs, "createGroup"),
     importUserIdDraft: orgManagerDialogDraft(dialogs, "importUser"),
     isCreateGroupDialogOpen: dialogs.status === "createGroup",
     isImportUserDialogOpen: dialogs.status === "importUser",
-    openCreateGroupDialog,
-    openImportUserDialog,
     sendDialogEvent,
     setGroupNameDraft,
     setImportUserIdDraft,
