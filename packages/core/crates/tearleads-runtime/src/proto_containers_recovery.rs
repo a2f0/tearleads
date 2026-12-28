@@ -1,12 +1,9 @@
 //! Primary-document and dormant recovery-folder Protobuf handler helpers for
 //! `EngineContainerService`.
 
-use tearleads_client::repos::containers::get_container;
 use tearleads_engine::editing::{
-    EditingError, ProjectionContainerNode as EngineProjectionNode, discard_recovery_folder,
-    list_recovery_folders, set_container_primary_document,
+    ProjectionContainerNode as EngineProjectionNode, discard_recovery_folder, list_recovery_folders,
 };
-use tearleads_engine::sync::SyncError;
 use tearleads_proto::engine::v1::{
     DiscardRecoveryFolderRequest, DiscardRecoveryFolderResponse, ListRecoveryFoldersRequest,
     ListRecoveryFoldersResponse, ProjectionContainerNode, RecoveryFolderSummary,
@@ -14,9 +11,10 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands_container_mutations::{auto_enqueue_metadata_sync, resolve_metadata_writer};
+use crate::commands_container_mutations::ContainerMetadataEdit;
 use crate::commands_sessions_parse::map_editing_error;
-use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
+use crate::proto_containers_mutations::handle_container_metadata_edit_proto;
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
@@ -69,50 +67,21 @@ pub(crate) fn reconcile_editing_sessions_refresh<H: EngineHostCallbacks>(
     !failures.is_empty() || ctx.state.editing_sessions.len() != before_count
 }
 
-/// Maps the error of an edit to a folder's name or icon. If the stored name does not open, the
-/// next sync of it reads it again. That sync is asked for here, so that the edit can be repeated.
-#[inline(never)]
-pub(crate) fn metadata_edit_error<H: EngineHostCallbacks>(
-    ctx: &mut EngineDispatchCtx<'_, H>,
-    container_id: &str,
-    err: &EditingError,
-) -> EngineProtoError {
-    if matches!(err, EditingError::Sync(SyncError::Crdt(_)))
-        && let Ok(Some(folder)) = get_container(&mut HostStoragePort::new(ctx.host), container_id)
-    {
-        let name_document_id = folder.metadata_document_id.as_deref();
-        auto_enqueue_metadata_sync(ctx.state, container_id, name_document_id);
-    }
-    EngineProtoError::from_cmd_err(map_editing_error(err))
-}
-
 pub(crate) fn handle_set_container_primary_document<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     request: &SetContainerPrimaryDocumentRequest,
 ) -> Result<SetContainerPrimaryDocumentResponse, EngineProtoError> {
-    let container_id = require_non_empty(&request.container_id, "containerId")?;
     let document_id = validate_opt_non_empty(request.document_id.as_deref(), "documentId")?;
-    let runtime_seed = require_non_empty(&request.runtime_peer_seed, "runtimePeerSeed")?;
-    let user_id = validate_opt_non_empty(request.user_id.as_deref(), "userId")?;
-    let now_iso = format_epoch_ms_iso(ctx.host.now_ms());
-    let mut storage = HostStoragePort::new(ctx.host);
-    let mut rng = HostRng::new(ctx.host);
-    let writer =
-        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)
-            .map_err(EngineProtoError::from_cmd_err)?;
-    let node = set_container_primary_document(
-        &mut storage,
-        &mut rng,
-        container_id,
-        document_id,
-        &writer,
-        &now_iso,
-    )
-    .map_err(|err| metadata_edit_error(ctx, container_id, &err))?;
-    auto_enqueue_metadata_sync(ctx.state, &node.id, node.metadata_document_id.as_deref());
-    ctx.state.bump_slices(PRIMARY_DOC_SLICES);
+    let container = handle_container_metadata_edit_proto(
+        ctx,
+        &request.container_id,
+        &request.runtime_peer_seed,
+        request.user_id.as_deref(),
+        PRIMARY_DOC_SLICES,
+        ContainerMetadataEdit::SetPrimaryDocument(document_id),
+    )?;
     Ok(SetContainerPrimaryDocumentResponse {
-        container: Some(encode_projection_node(node)),
+        container: Some(container),
     })
 }
 

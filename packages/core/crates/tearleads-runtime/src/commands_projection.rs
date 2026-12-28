@@ -19,7 +19,6 @@ use tearleads_engine::editing::{
 #[cfg(test)]
 use tearleads_engine::editing::{
     ProjectionContainerNode, RecoveryFolder, discard_recovery_folder, list_recovery_folders,
-    set_container_primary_document,
 };
 #[cfg(test)]
 use tearleads_viewmodels::slice::SliceId;
@@ -27,15 +26,15 @@ use tearleads_viewmodels::slice::SliceId;
 #[cfg(test)]
 use crate::commands::{opt_limit, opt_str, req_str};
 #[cfg(test)]
-use crate::commands_container_mutations::{auto_enqueue_metadata_sync, resolve_metadata_writer};
+use crate::commands_container_mutations::{ContainerMetadataEdit, cmd_edit_container_metadata};
 #[cfg(test)]
 use crate::commands_sessions_encode::encode_blame_report;
 use crate::commands_sessions_parse::map_editing_error;
 #[cfg(test)]
 use crate::commands_sessions_parse::parse_attribution_segments;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 #[cfg(test)]
-use crate::host_bridge::{HostRng, format_epoch_ms_iso};
+use crate::host_bridge::format_epoch_ms_iso;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 #[cfg(test)]
 use crate::session_state::WasmEngineState;
 
@@ -121,28 +120,13 @@ pub(crate) fn cmd_set_container_primary_document<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let container_id = req_str(params, "containerId")?;
     let document_id = opt_str(params, "documentId")?;
-    let runtime_seed = req_str(params, "runtimePeerSeed")?;
-    let user_id = opt_str(params, "userId")?;
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-
-    let mut storage = HostStoragePort::new(host);
-    let mut rng = HostRng::new(host);
-    let writer =
-        resolve_metadata_writer(&mut storage, &mut rng, runtime_seed, user_id, container_id)?;
-
-    let node = set_container_primary_document(
-        &mut storage,
-        &mut rng,
-        container_id,
-        document_id,
-        &writer,
-        &now_iso,
+    cmd_edit_container_metadata(
+        host,
+        state,
+        params,
+        ContainerMetadataEdit::SetPrimaryDocument(document_id),
     )
-    .map_err(|err| map_editing_error(&err))?;
-    auto_enqueue_metadata_sync(state, &node.id, node.metadata_document_id.as_deref());
-    Ok(json!({ "container": encode_projection_container_node(&node) }))
 }
 
 #[cfg(test)]
