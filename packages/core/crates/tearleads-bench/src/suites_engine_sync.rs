@@ -39,7 +39,7 @@ pub(crate) const SYNC_CASES: &[BenchCaseMeta] = &[
     meta("engine.sync.document-pull-idle", IDLE_ITERATIONS),
 ];
 
-fn sim<T, E: std::fmt::Display>(what: &str, result: Result<T, E>) -> Result<T, String> {
+pub(crate) fn sim<T, E: std::fmt::Display>(what: &str, result: Result<T, E>) -> Result<T, String> {
     result.map_err(|err| format!("{what}: {err}"))
 }
 

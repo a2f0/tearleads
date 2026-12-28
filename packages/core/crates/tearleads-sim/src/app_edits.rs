@@ -1,5 +1,6 @@
 //! Local writes of an app device, made the way the app's editors make them:
-//! through the engine's own commands, each followed by a sync step.
+//! through the engine's own commands, either stepping sync immediately or
+//! leaving the queued update pending (`*_without_step`) for an explicit step.
 
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_proto::engine::v1 as pb;
@@ -11,21 +12,36 @@ use crate::app_rpc::rpc;
 use crate::error::SimError;
 
 impl AppDevice {
-    /// Replaces the text of a document.
+    /// Replaces the text of a document and steps sync immediately.
     ///
     /// # Errors
     /// Returns [`SimError`] if the document is missing or read-only.
     pub fn write_text(&mut self, local_id: &str, text: &str) -> Result<(), SimError> {
+        self.write_text_without_step(local_id, text)?;
+        self.step()
+    }
+
+    /// Replaces the text of a document in an editing session without stepping
+    /// sync yet, leaving the committed update queued locally for a subsequent
+    /// [`Self::sync_step`].
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if the document is missing or read-only.
+    pub fn write_text_without_step(&mut self, local_id: &str, text: &str) -> Result<(), SimError> {
         let text = text.to_owned();
-        self.edit_document(local_id, Edit::SetText(pb::SetTextSessionEdit { text }))
+        self.edit_document_without_step(local_id, Edit::SetText(pb::SetTextSessionEdit { text }))
     }
 
     /// Applies one edit to a document in an editing session of its own, and
-    /// commits it at once.
+    /// commits it at once without stepping sync yet.
     ///
     /// # Errors
     /// Returns [`SimError`] if the document is missing or refuses the edit.
-    pub fn edit_document(&mut self, local_id: &str, edit: Edit) -> Result<(), SimError> {
+    pub fn edit_document_without_step(
+        &mut self,
+        local_id: &str,
+        edit: Edit,
+    ) -> Result<(), SimError> {
         self.in_session(local_id, |device, _| {
             let operation = Operation::EditOperation(pb::ApplySessionEditOperation {
                 edit: Some(pb::DocumentSessionEdit { edit: Some(edit) }),
@@ -41,7 +57,17 @@ impl AppDevice {
                     encryption: None,
                 },
             )
-        })?;
+        })
+        .map(|_| ())
+    }
+
+    /// Applies one edit to a document in an editing session of its own,
+    /// commits it at once, and steps sync.
+    ///
+    /// # Errors
+    /// Returns [`SimError`] if the document is missing or refuses the edit.
+    pub fn edit_document(&mut self, local_id: &str, edit: Edit) -> Result<(), SimError> {
+        self.edit_document_without_step(local_id, edit)?;
         self.step()
     }
 

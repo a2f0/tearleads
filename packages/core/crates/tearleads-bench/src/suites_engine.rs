@@ -5,7 +5,7 @@ use crate::bench_case::{BenchSuiteGroup, SuiteBuilder};
 use crate::engine_fixture::ENGINE_SUITE;
 use crate::{
     suites_engine_edit, suites_engine_edit_structured, suites_engine_native, suites_engine_read,
-    suites_engine_sync,
+    suites_engine_sync, suites_engine_sync_proto,
 };
 
 /// Returns the lazy suite descriptors for the `tearleads-engine` benchmarks.
@@ -35,6 +35,10 @@ pub(crate) fn engine_suite_groups() -> Vec<BenchSuiteGroup> {
         (
             suites_engine_sync::SYNC_CASES,
             SuiteBuilder::Infallible(suites_engine_sync::push_sync_cases),
+        ),
+        (
+            suites_engine_sync_proto::PROTO_SYNC_CASES,
+            SuiteBuilder::Infallible(suites_engine_sync_proto::push_proto_sync_cases),
         ),
     ]
     .into_iter()
@@ -72,6 +76,6 @@ mod tests {
                 exercised += 1;
             }
         }
-        assert_eq!(exercised, 13, "a writing engine case was added or renamed");
+        assert_eq!(exercised, 17, "a writing engine case was added or renamed");
     }
 }
