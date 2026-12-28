@@ -10,7 +10,8 @@ use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, OrgReadModelReconciler, OrgReadModelSnapshot, OrgReadModelStep,
 };
 use tearleads_engine::admin::org_usage::{
-    OrgDataUsageSyncOutcome, OrganizationDataUsage, list_organization_pending_blob_deletions,
+    OrgDataUsageSyncOutcome, OrganizationDataUsage,
+    list_accessible_organization_pending_blob_deletions, list_organization_pending_blob_deletions,
     sync_organization_data_usage,
 };
 use tearleads_engine::sync::SyncError;
@@ -386,6 +387,17 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             query,
         } => {
             let _page = list_organization_pending_blob_deletions(client, organization_id, query)?;
+            Ok((parse_validated_json_body(last_ok_body)?, Vec::new()))
+        }
+        OrgWorkflowSpec::ListAccessiblePendingBlobDeletions {
+            organization_id,
+            query,
+        } => {
+            let _page = list_accessible_organization_pending_blob_deletions(
+                client,
+                organization_id,
+                query,
+            )?;
             Ok((parse_validated_json_body(last_ok_body)?, Vec::new()))
         }
         OrgWorkflowSpec::PolicyJournalRecover(recover) => recover_saved_change(

@@ -1,8 +1,3 @@
-import type { PendingBlobDeletionsQuery } from "@tearleads/validators/operation";
-import {
-  type PendingBlobDeletionsResponse,
-  PendingBlobDeletionsResponseSchema,
-} from "@tearleads/validators/response";
 import type {
   OrganizationLeaveRequestResult,
   OrganizationMembership,
@@ -11,7 +6,6 @@ import type {
 import { errorMessage as unknownErrorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import type { RootRequestOutcome } from "../../workflows/root";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
   captureOpenRootIdentityBinding,
@@ -458,39 +452,6 @@ export async function setEngineOrganizationLeaveRequested(
         error instanceof EngineRemoteWorkflowError ? error.status : null,
       message: unknownErrorMessage(error),
       status: "failed",
-    };
-  }
-}
-
-export async function listEnginePendingBlobDeletions(
-  client: EngineClient,
-  organizationId: string,
-  query?: PendingBlobDeletionsQuery,
-  options?: EngineOrgSessionOptions,
-): Promise<RootRequestOutcome<PendingBlobDeletionsResponse>> {
-  try {
-    if (options?.tearleads && options.apiBaseUrl) {
-      await ensureAuthenticatedEngineSyncSession(
-        client,
-        options.apiBaseUrl,
-        options.tearleads,
-      );
-    }
-    const data = await runEngineRemoteOrgWorkflow(client, {
-      ...(query?.cursor ? { cursor: query.cursor } : {}),
-      ...(query?.limit !== undefined ? { limit: query.limit } : {}),
-      operation: "listPendingBlobDeletions",
-      organizationId,
-    });
-    return {
-      data: PendingBlobDeletionsResponseSchema.parse(data),
-      ok: true,
-    };
-  } catch (error: unknown) {
-    return {
-      message: unknownErrorMessage(error),
-      ok: false,
-      status: error instanceof EngineRemoteWorkflowError ? error.status : null,
     };
   }
 }

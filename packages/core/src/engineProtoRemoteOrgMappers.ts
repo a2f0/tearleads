@@ -149,9 +149,14 @@ function applyImportVerifiedUserFields(
 
 function applyPendingDeletionsFields(
   req: OrgReqInit,
-  input: OrgOp<"listPendingBlobDeletions">,
+  input: OrgOp<
+    "listPendingBlobDeletions" | "listAccessiblePendingBlobDeletions"
+  >,
 ): void {
-  req.operation = RemoteOrgWorkflowOperation.LIST_PENDING_BLOB_DELETIONS;
+  req.operation =
+    input.operation === "listAccessiblePendingBlobDeletions"
+      ? RemoteOrgWorkflowOperation.LIST_ACCESSIBLE_PENDING_BLOB_DELETIONS
+      : RemoteOrgWorkflowOperation.LIST_PENDING_BLOB_DELETIONS;
   req.organizationId = input.organizationId;
   if (input.cursor != null) req.cursor = input.cursor;
   if (input.limit != null) {
@@ -199,6 +204,7 @@ function applyOrgLifecycleAndSync(
       req.requesterUserId = payload.requesterUserId;
       return null;
     case "listPendingBlobDeletions":
+    case "listAccessiblePendingBlobDeletions":
       applyPendingDeletionsFields(req, payload);
       return null;
     case "policyJournalRecover":

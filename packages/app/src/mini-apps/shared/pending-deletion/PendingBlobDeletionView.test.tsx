@@ -113,3 +113,22 @@ test("access refusal clears earlier pages instead of displaying an empty success
   );
   await waitFor(() => expect(view.getByText("private-blob")).toBeTruthy());
 });
+
+test("an empty page with a continuation cursor prompts to continue checking instead of claiming none exist", async () => {
+  const request = async (cursor: string | null) =>
+    cursor === null ? page([], "next-page") : page([blob("resumed-blob")]);
+  const view = render(
+    content({
+      emptyMessage: "No accessible blobs are pending deletion.",
+      request,
+    }),
+  );
+  await view.findByText(
+    "No pending deletions matched this page. Select Load more to continue checking.",
+  );
+  expect(
+    view.queryByText("No accessible blobs are pending deletion."),
+  ).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "Load more" }));
+  await view.findByText("resumed-blob");
+});

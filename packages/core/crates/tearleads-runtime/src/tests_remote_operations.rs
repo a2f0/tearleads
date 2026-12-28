@@ -158,6 +158,10 @@ fn concurrent_reads() -> Vec<RemoteTapeSpec> {
             organization_id: org_id(),
             query: PendingBlobDeletionsQuery::default(),
         }),
+        org(OrgWorkflowSpec::ListAccessiblePendingBlobDeletions {
+            organization_id: org_id(),
+            query: PendingBlobDeletionsQuery::default(),
+        }),
         org(OrgWorkflowSpec::ListUserOrganizations),
     ];
     specs.extend(root_reads().into_iter().map(|op| root(true, op)));
