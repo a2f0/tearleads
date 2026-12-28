@@ -74,6 +74,15 @@ export type ExplorerRouteSetter = (
   options?: ExplorerRouteNavigationOptions,
 ) => void;
 
+/** The folder whose contents are open in place of its own document, if any. */
+export function readExplorerContentsFolderId(
+  route: ExplorerRoute,
+): string | null {
+  return route.view === "selection" && route.folderPlace?.view === "contents"
+    ? route.folderPlace.containerId
+    : null;
+}
+
 /** Where a page of tabs is open; its first tab for any other route. */
 export function readExplorerInfoPlace(route: ExplorerRoute): ExplorerInfoPlace {
   return ("place" in route && route.place) || FIRST_EXPLORER_INFO_PLACE;

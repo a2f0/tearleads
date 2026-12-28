@@ -171,3 +171,34 @@ test("an abandoned blob visit cannot leak its origin into a later deep link", as
     storageKey: "",
   });
 });
+
+test("selecting the folder that shows its contents leaves them open", async () => {
+  // The folder's own menu selects it, as do a rename and a deletion there.
+  const pathname = "/app/explorer/containers/contacts-container/contents";
+  const view = renderExplorerRouteSelectionHarness("routed", pathname);
+  await expectRouteHarnessState(view, { selectedId: "contacts-container" });
+  const history = spyWindowHistory();
+  try {
+    await clickAndExpectRouteState(view, "Contacts", {
+      pathname,
+      selectedId: "contacts-container",
+    });
+    expect(history.pushedUrls).toEqual([]);
+  } finally {
+    history.restore();
+  }
+});
+
+test.each(["root-container/contents", "contacts-container/rows/row-1"])(
+  "selecting a folder from %s opens the folder",
+  async (place) => {
+    const view = renderExplorerRouteSelectionHarness(
+      "routed",
+      `/app/explorer/containers/${place}`,
+    );
+    await clickAndExpectRouteState(view, "Contacts", {
+      pathname: "/app/explorer/items/contacts-container",
+      selectedId: "contacts-container",
+    });
+  },
+);

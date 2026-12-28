@@ -235,6 +235,12 @@ async function assertContentsAreRouted(page: Page) {
   );
   await page.reload();
   await expect(files).toBeVisible();
+  // The folder's own menu opens over its contents, not over its contact.
+  await page.getByRole("button", { name: /^Folder actions: /u }).click();
+  await expect(page.locator(".menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(files).toBeVisible();
+  await expect(page).toHaveURL(/\/contents$/u);
   await page.getByRole("button", { name: "Contact view", exact: true }).click();
   await expect(page.locator(".container-document-view h2")).toHaveText(
     "Ada Lovelace",

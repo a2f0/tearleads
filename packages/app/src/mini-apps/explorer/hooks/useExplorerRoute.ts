@@ -18,6 +18,7 @@ import {
   isExplorerRouteAvailable,
   type OpenExplorerBlobRoute,
   parseExplorerRouteSegments,
+  readExplorerContentsFolderId,
 } from "../routes";
 
 export interface ExplorerRouteState {
@@ -321,6 +322,25 @@ function useExplorerSectionRouteActions(setRoute: ExplorerRouteSetter) {
   };
 }
 
+function useSelectExplorerItem(params: {
+  route: ExplorerRoute;
+  setRoute: ExplorerRouteSetter;
+  setSelectedId: (id: string | null) => void;
+}) {
+  const { route, setRoute, setSelectedId } = params;
+  const contentsFolderId = readExplorerContentsFolderId(route);
+  return useCallback(
+    (id: string | null, options: ExplorerRouteNavigationOptions = {}) => {
+      setSelectedId(id);
+      // A folder's own menu selects it again, which leaves its contents open.
+      if (id === null || id !== contentsFolderId) {
+        setRoute(DEFAULT_EXPLORER_ROUTE, id, options);
+      }
+    },
+    [contentsFolderId, setRoute, setSelectedId],
+  );
+}
+
 function useExplorerRouteActions(params: {
   routeSnapshot: ExplorerRouteSnapshot;
   route: ExplorerRoute;
@@ -343,13 +363,7 @@ function useExplorerRouteActions(params: {
     [setRoute],
   );
 
-  const selectExplorerItem = useCallback(
-    (id: string | null, options: ExplorerRouteNavigationOptions = {}) => {
-      setSelectedId(id);
-      setRoute(DEFAULT_EXPLORER_ROUTE, id, options);
-    },
-    [setRoute, setSelectedId],
-  );
+  const selectExplorerItem = useSelectExplorerItem(params);
 
   // Lands on a document that was just created. The "New Document" type picker is
   // a transient step on the way there, so replace it instead of pushing the new

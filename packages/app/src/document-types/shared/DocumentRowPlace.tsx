@@ -85,7 +85,7 @@ export function DocumentRowPlace({
   const [isRowShown, setRowShown] = useState(false);
   const openerRef = useRef<DocumentRowOpener | null>(null);
   useEffect(() => {
-    if (openRowId === null) {
+    if (openerRef.current?.rowId !== openRowId) {
       openerRef.current = null;
     }
   }, [openRowId]);
