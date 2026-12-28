@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -18,6 +19,13 @@ import type { ExplorerDocumentAttributionRangesLoader } from "../../../../stores
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { EXPLORER_LABELS } from "../../labels";
+import {
+  editRangesTransition,
+  getEditRangeItems,
+  getLoadedEditRanges,
+  INITIAL_EDIT_RANGES_STATE,
+  needsEditRanges,
+} from "../../model/editRangesMachine";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { useExplorerInfoNavigation } from "../row-detail/ExplorerInfoNavigation";
 import {
@@ -37,24 +45,6 @@ import {
 } from "./ExplorerDocumentInfoGeneralSections";
 
 const EDIT_RANGES_PAGE_SIZE = 100;
-
-interface EditRangesState {
-  attributionRevision: number | null;
-  error: string | null;
-  isLoading: boolean;
-  items: DocumentAttributionRangesPage["items"];
-  nextCursor: string | null;
-}
-
-function createEmptyEditRangesState(): EditRangesState {
-  return {
-    attributionRevision: null,
-    error: null,
-    isLoading: false,
-    items: [],
-    nextCursor: null,
-  };
-}
 
 async function requestEditRangesPage(input: {
   cursor: string | null;
@@ -92,16 +82,15 @@ function useEditRangesState(input: {
 }) {
   const { compactAttributionRevision, openRowKey } = input;
   const [expanded, setExpanded] = useState(false);
-  const [state, setState] = useState(createEmptyEditRangesState);
-  const requestIdRef = useRef(0);
+  const [state, dispatch] = useReducer(
+    editRangesTransition,
+    INITIAL_EDIT_RANGES_STATE,
+  );
+  const lastRequestIdRef = useRef(0);
 
   useLayoutEffect(() => {
-    requestIdRef.current += 1;
     setExpanded(false);
-    setState(createEmptyEditRangesState());
-    return () => {
-      requestIdRef.current += 1;
-    };
+    dispatch({ type: "reset" });
   }, [
     input.attributionScopeKey,
     input.compactAttributionRevision,
@@ -113,13 +102,9 @@ function useEditRangesState(input: {
       if (!input.documentId) {
         return;
       }
-      const requestId = requestIdRef.current + 1;
-      requestIdRef.current = requestId;
-      setState((current) => ({
-        ...current,
-        error: null,
-        isLoading: true,
-      }));
+      lastRequestIdRef.current += 1;
+      const requestId = lastRequestIdRef.current;
+      dispatch({ cursor, requestId, type: "request" });
 
       try {
         const page = await requestEditRangesPage({
@@ -128,32 +113,19 @@ function useEditRangesState(input: {
           expectedRevision,
           load: input.load,
         });
-        if (requestIdRef.current !== requestId) {
-          return;
-        }
-        setState((current) => ({
-          attributionRevision: page.attributionRevision,
-          error: null,
-          isLoading: false,
-          items:
-            cursor === null ? page.items : [...current.items, ...page.items],
-          nextCursor: page.nextCursor,
-        }));
+        dispatch({ page, requestId, type: "succeed" });
       } catch (error) {
-        if (requestIdRef.current !== requestId) {
-          return;
-        }
-        setState((current) => ({
-          ...current,
+        dispatch({
           error: unknownErrorMessage(error),
-          isLoading: false,
-        }));
+          requestId,
+          type: "fail",
+        });
       }
     },
     [input.documentId, input.load],
   );
 
-  const isUnloaded = state.items.length === 0 && !state.isLoading;
+  const isUnloaded = needsEditRanges(state);
   const expand = useCallback(() => {
     setExpanded(true);
     if (isUnloaded) {
@@ -197,19 +169,18 @@ function useEditRanges(params: AttributionSectionsProps) {
     load: params.loadDocumentAttributionRanges,
     openRowKey: isAvailable ? place.rowKey : null,
   });
-  const isLoaded = state.attributionRevision !== null;
+  const loaded = getLoadedEditRanges(state);
+  const items = getEditRangeItems(state);
   const { getRowDetailOpeners, openRow, openRowStatus } =
     useExplorerInfoRowDetail({
       allRowsLoaded:
         isAvailable &&
-        isLoaded &&
-        state.nextCursor === null &&
-        state.error === null &&
-        !state.isLoading,
+        state.status === "loaded" &&
+        state.loaded.nextCursor === null,
       getDetail: (item) =>
         getEditRangeDetail(item, attributionUserLabelResolver),
       getKey: getEditRangeKey,
-      rows: state.items,
+      rows: items,
     });
 
   return {
@@ -219,10 +190,14 @@ function useEditRanges(params: AttributionSectionsProps) {
     isAvailable,
     /** The first page is on its way, and with it perhaps the range named. */
     isLoadingOpenRow:
-      isAvailable && place.rowKey !== null && !isLoaded && state.error === null,
+      isAvailable &&
+      place.rowKey !== null &&
+      loaded === null &&
+      state.status !== "failed",
+    items,
     loadMore: () => {
-      if (state.nextCursor) {
-        void loadPage(state.nextCursor, state.attributionRevision);
+      if (loaded?.nextCursor) {
+        void loadPage(loaded.nextCursor, loaded.attributionRevision);
       }
     },
     openRow: isAvailable ? openRow : null,
@@ -253,23 +228,23 @@ function ExpandedEditRanges(params: {
     | undefined;
   model: EditRangesModel;
 }) {
-  const { loadMore, retry, state } = params.model;
+  const { items, loadMore, retry, state } = params.model;
   return (
     <>
-      {state.error === null ? params.model.openRowStatus : null}
-      {state.items.length > 0 ? (
+      {state.status === "failed" ? null : params.model.openRowStatus}
+      {items.length > 0 ? (
         <EditRangesTable
           attributionUserLabelResolver={params.attributionUserLabelResolver}
           getRowDetailOpeners={params.model.getRowDetailOpeners}
-          items={state.items}
+          items={items}
         />
       ) : null}
-      {state.isLoading ? (
+      {state.status === "loading" ? (
         <MiniAppStatus>
           {EXPLORER_LABELS.documentInfoEditRangesLoading}
         </MiniAppStatus>
       ) : null}
-      {state.error ? (
+      {state.status === "failed" ? (
         <>
           <MiniAppStatus tone="error">{state.error}</MiniAppStatus>
           <MiniAppButton
@@ -280,12 +255,12 @@ function ExpandedEditRanges(params: {
           </MiniAppButton>
         </>
       ) : null}
-      {!state.isLoading && !state.error && state.items.length === 0 ? (
+      {state.status === "loaded" && items.length === 0 ? (
         <MiniAppStatus>
           {EXPLORER_LABELS.documentInfoEditRangesEmpty}
         </MiniAppStatus>
       ) : null}
-      {!state.isLoading && !state.error && state.nextCursor ? (
+      {state.status === "loaded" && state.loaded.nextCursor ? (
         <MiniAppButton
           className="explorer-info-inline-action"
           onClick={loadMore}
@@ -342,8 +317,7 @@ export function ExplorerDocumentInfoAttributionSections(
     requestAttributionProfileHydration,
   } = params;
   const model = useEditRanges(params);
-  const { documentId } = model;
-  const { items } = model.state;
+  const { documentId, items } = model;
   useEffect(() => {
     const contributorUserIds = [
       ...new Set(items.map((item) => item.writerUserId)),
