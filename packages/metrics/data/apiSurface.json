@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-26T20:41:36.966Z",
+  "generatedAt": "2026-12-28T13:19:55.408Z",
   "days": [
     {"date":"2026-03-21","revision":"ae9d6cd0c356e8aef1c664766046f77e4d73011d","endpoints":0},
     {"date":"2026-03-22","revision":"6e6203b00b116444b476537db2a66ff8b58f5fb2","endpoints":0},
@@ -262,6 +262,8 @@
     {"date":"2026-12-23","revision":"9564bfef33b50292eb05974be991589d8aeff95f","endpoints":104,"removed":["DELETE /containers/{containerId}"]},
     {"date":"2026-12-24","revision":"a0dd6e350b4f9af709593b25d4dd91b36923df11","endpoints":104},
     {"date":"2026-12-25","revision":"7765e56ac874abb3f44cd2b7a7e50af45dcee1fb","endpoints":104},
-    {"date":"2026-12-26","revision":"2963f2bfab72580cbbfb63a6c8b10facd4b4f805","endpoints":104}
+    {"date":"2026-12-26","revision":"d5345ce2fbf4706004bcc69cd2946130a60f75f2","endpoints":107,"added":["DELETE /auth/account","GET /auth/account/deletion-status","POST /blobs/{blobId}/report-missing"]},
+    {"date":"2026-12-27","revision":"838665a4cc94582d23ddbc13387de1613c5e234a","endpoints":107},
+    {"date":"2026-12-28","revision":"347ae3983832549e383ddd4b4539dd449ce120e4","endpoints":107}
   ]
 }
