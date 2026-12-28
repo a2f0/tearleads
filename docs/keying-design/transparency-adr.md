@@ -45,10 +45,11 @@ Key design commitments:
   `tlog-witness` servers currently verify only Ed25519 `signed-note` log keys
   and issue Ed25519 `cosignature/v1` witness signatures, Option A records an
   explicit, narrowly scoped exception for the external C2SP witness bridge
-  only. Clients always require the log's ML-DSA-87 signature, and the
-  cosignature wire format natively supports `ml-dsa-87` cosignatures for
-  Option B organization-operated witnesses and future post-quantum C2SP
-  witness networks.
+  only. Clients always require the log's ML-DSA-87 signature. Option B
+  organization-operated `tearleads-witness` instances use Tearleads' ML-DSA-87
+  cosignature variant, and any future standardized C2SP post-quantum
+  cosignature format can be added as a new explicit algorithm variant once
+  finalized.
 - **Rust is the sole client and verification home** (resolving `#3771` Gate 1
   client-engine alignment): leaf framing, checkpoint and C2SP cosignature
   verification, and inclusion/consistency checks live in `tearleads-core`;
@@ -69,9 +70,11 @@ Key design commitments:
   trigger in the same Worker.
 - **Forward-compatible wire and storage contracts:** checkpoints follow C2SP
   `tlog-checkpoint` with an optional `map-root <64-hex>` extension line
-  (omitted under Option A; populated under Option A+/B), key every table and
-  client checkpoint by `logId` for future per-organization sharding, and
-  record canonical `(leafKind, objectKey, prevHash)` transitions.
+  (omitted under Option A; populated under Option A+/B), proof envelopes and
+  client checkpoints key every log bundle by `logId` so responses spanning
+  global identity leaves and per-organization shards work without client
+  schema churn, and leaves record canonical `(leafKind, objectKey, prevHash)`
+  transitions.
 - **Greenfield with no compatibility shims:** cutover commits a witnessed
   genesis snapshot over retained live heads without legacy dual-format paths.
 
@@ -83,17 +86,17 @@ proves. Under Option A, witness-backed properties rely on classical Ed25519
 (`cosignature/v1`) at the external witness boundary (not post-quantum against
 a live quantum adversary forging real-time witness cosignatures; zero
 harvest-now-decrypt-later confidentiality risk, and closed by ML-DSA-87
-cosignatures under Option B or future post-quantum C2SP witnesses):
+cosignatures under Option B):
 
 | Property | Target status once shipped (Option A) | Notes |
 | --- | --- | --- |
 | Global split-view detection | **Delayed (within witness cadence, classical witness sigs)** | External C2SP witnesses refuse forked trees for the same `logId` (within the witness quorum's fault bound). Leaves in the unwitnessed suffix between `witnessedCheckpoint` and `currentCheckpoint` remain a stated residual until the next witnessed checkpoint extends the client's pinned `latestSeenCheckpoint` (callers requiring immediate finality, such as `.tlproof` export, wait for a witnessed checkpoint). |
-| Server database or backup rollback | **Closed for pinned clients; bounded by `MAX_CHECKPOINT_AGE` (24h) on cold start** | Pinned clients reject any smaller `treeSize` or conflicting root immediately. A brand-new client with no local pin can still be served a genuinely witnessed older checkpoint whose cosignature timestamp is within `MAX_CHECKPOINT_AGE` (`24 hours`); older rollbacks fail closed. |
-| Log truncation | **Closed** | Mandatory RFC 9162 consistency proofs bind every newer checkpoint to earlier pinned checkpoints under ML-DSA-87 log signatures and witness cosignatures. |
+| Server database or backup rollback | **Closed for pinned clients; bounded by `MAX_CHECKPOINT_AGE` (24h) on cold start** | Pinned clients reject any smaller `treeSize` or conflicting root immediately. A brand-new client with no local pin can still be served a genuinely witnessed older checkpoint whose quorum of cosignature timestamps is within `MAX_CHECKPOINT_AGE` (`24 hours`); older rollbacks fail closed. |
+| Log truncation | **Closed for pinned clients; bounded by `MAX_CHECKPOINT_AGE` (24h) on cold start** | Mandatory RFC 9162 consistency proofs bind every newer checkpoint to earlier pinned checkpoints under ML-DSA-87 log signatures and witness cosignatures; a cold-start client with no local pin can still be served an older genuinely witnessed checkpoint within `MAX_CHECKPOINT_AGE`. |
 | Authenticated witnessed timestamps | **Closed (classical witness sigs)** | C2SP `cosignature/v1` explicitly signs `timestamp` alongside the checkpoint note, bounding inclusion time independently of unsigned server `createdAt`. |
-| Auditable monitor trail | **Partial on shared global `logId`; Closed on per-org `logId` shard** | On a shared multi-tenant `logId`, `/entries` is server-scoped, so completeness over hidden indices relies on honest server scoping or org clients surfacing leaf indices via gossip/export (a dishonest server could otherwise label a conflicting leaf as an opaque "unrelated tenant" entry). Moving an org to its own `logId` shard closes this completely: the monitor downloads `0..treeSize` and reconstructs `logRoot`. |
+| Auditable monitor trail | **Partial on shared global `logId`; Closed for org-scoped leaves on per-org `logId` shard** | On a shared multi-tenant `logId`, `/entries` is server-scoped, so completeness over hidden indices relies on honest server scoping or org clients surfacing leaf indices via gossip/export (a dishonest server could otherwise label a conflicting leaf as an opaque "unrelated tenant" entry). Moving an organization to its own `logId` shard closes completeness for all org-scoped leaves (policies, manifests, DEK bundles, purges) by reconstructing `logRoot` over `0..treeSize`; cross-org user identity leaves stay on the global identity `logId`. |
 | Inline cold-start single-object currentness | **Open (Option B)** | An inclusion proof proves a state was logged at time `T`, not that no newer state followed it. |
-| Colluding revoked admin + compromised server | **Open inline (Option B)** | Auditable after the fact on a dedicated per-org `logId` shard or when a victim/gossip peer surfaces the leaf index; not prevented inline ([No Bricked Device](../../formal/tla/container-keying/NoBrickedDevice.md#boundary)). |
+| Colluding revoked admin + compromised server | **Open inline (Option B)** | Auditable after the fact for org-scoped leaves on a dedicated per-org `logId` shard, or when a victim/gossip peer surfaces the leaf index; not prevented inline ([No Bricked Device](../../formal/tla/container-keying/NoBrickedDevice.md#boundary)). |
 | Unanchored first-contact key substitution | **Open** | Requires out-of-band [identity links](../developer/client-sdk/trusted-user-identity.md#identity-links) or anchored vouching. |
 | Server availability and withholding | **Open** | Clients fail closed; withholding remains an availability failure ([boundaries](../security-guarantees/boundaries.md#availability-is-out-of-scope)). |
 
@@ -146,12 +149,18 @@ unauthenticated raw keys.
     completeness depends on honest server scoping; any leaf index surfaced by
     an organization's clients via gossip or proof export that is missing from
     the scoped feed proves server omission. Organizations requiring
-    unconditional monitor completeness without trusting server scoping move to
-    a dedicated per-org `logId` shard where their monitor reads every leaf
+    unconditional monitor completeness for org-scoped state move to a
+    dedicated per-org `logId` shard where their monitor reads every leaf
     `0..treeSize` and recomputes the witnessed `logRoot`.
-- **Per-log sharding:** all tables, checkpoints, and proofs key on `logId`
-  (initially one global log per tier, e.g. `tearleads.transparency.v1.prod`,
-  shardable per organization later without client schema churn).
+- **Per-log sharding and log ownership:** all tables, checkpoints, and proof
+  envelopes key on `logId`. Under initial Option A, one global log per tier
+  (e.g. `tearleads.transparency.v1.prod`) holds all leaf kinds. When an
+  organization later shards onto a dedicated per-org `logId`, all org-scoped
+  leaves (`principal_policy_head`, `access_manifest_head`,
+  `document_content_key_bundle`, `purge_proof`, `document_content_head`) move
+  to that org's `logId`, while cross-organization global user identity leaves
+  (`root_identity_pop`, `user_device_state_head`) remain on the tier's global
+  identity `logId`.
 - **Content heads deferred to `#4643` Phase 5:** `document_content_head` is
   reserved in the leaf schema so Gate 2 does not add high-frequency document
   edit volume or contention to the global keying log.
@@ -191,9 +200,9 @@ tearleads.transparency.v1.prod
   servers authenticate the checkpoint without custom witness software. Clients
   never accept the Ed25519 note signature in place of the ML-DSA-87 log
   signature.
-- **Witness cosignatures (C2SP `cosignature/v1` Ed25519 and future
-  `ml-dsa-87`):** each stock external hash-only C2SP witness signs the exact
-  `cosignature/v1` message with Ed25519:
+- **Witness cosignatures (`ed25519-cosignature-v1` and Option B
+  `tearleads-ml-dsa-87`):** each stock external hash-only C2SP witness signs
+  the exact C2SP `cosignature/v1` message with Ed25519:
 
 ```text
 cosignature/v1
@@ -203,47 +212,67 @@ time <unix-seconds>
 
 Because `time <unix-seconds>` is inside the witness-signed bytes, a malicious
 server cannot rewrite or forge a witness timestamp, and any future `map-root`
-extension line is covered verbatim by the same cosignature. JSON responses
-carry the structured fields (`version: 1`, `logId`, `treeSize`, `logRoot`,
-`mapRoot: null | <64-hex>`, `issuedAt`, `logKeyFingerprint`, `signature`,
-`c2spNoteSignature`, `witnessCosignatures[]` with explicit `algorithm:
-"ed25519-cosignature-v1" | "ml-dsa-87"`) alongside deterministic note
-reconstruction in `tearleads-core`.
+extension line is covered verbatim by the same cosignature. Option B
+organization-operated `tearleads-witness` instances sign the same timestamped
+note payload using Tearleads' domain-separated ML-DSA-87 cosignature variant
+(`tearleads-ml-dsa-87`). JSON responses carry structured fields (`version: 1`,
+`logId`, `treeSize`, `logRoot`, `mapRoot: null | <64-hex>`, `issuedAt`,
+`logKeyFingerprint`, `signature`, `c2spNoteSignature`,
+`witnessCosignatures[]` with explicit `algorithm: "ed25519-cosignature-v1" |
+"tearleads-ml-dsa-87"`) alongside deterministic note reconstruction in
+`tearleads-core`.
 
-### Unified Gate 3 Proof Envelope
+### Unified Multi-Log Gate 3 Proof Envelope
 
 Every response path that seeds trusted identity, device-chain, principal
 policy, container/document writer projection, mutation acknowledgement, sync
-state, or purge proof carries one deduplicated `transparencyProof` envelope:
+state, or purge proof carries one deduplicated `transparencyProof` envelope
+keyed by `logId` (`logs: LogProofBundle[]`, initially one bundle for the
+global log, and multiple bundles without client schema churn whenever a
+response spans a global identity log and one or more per-organization shards).
+Clients send `knownCheckpoints` keyed by `logId`. Each `LogProofBundle`
+contains:
 
-- `currentCheckpoint`: log-signed checkpoint covering all returned leaves.
-- `witnessedCheckpoint`: latest witness-cosigned checkpoint plus
-  `witnessConsistencyProof` proving `currentCheckpoint` extends
+- `logId`: must match an accepted `logId` in the pinned trust manifest.
+- `currentCheckpoint`: log-signed checkpoint covering all returned leaves from
+  this `logId`.
+- `witnessedCheckpoint`: latest witness-cosigned checkpoint for this `logId`
+  plus `witnessConsistencyProof` proving `currentCheckpoint` extends
   `witnessedCheckpoint`.
-- `clientConsistencyProof`: **mandatory** whenever the client sends a pinned
-  `knownTreeSize > 0` (proving `currentCheckpoint` extends the pin snapshot
-  captured when that request was issued, `requestPin`), and **mandatory**
-  from the client's previously pinned `latestSeenCheckpoint` to any newer
-  `witnessedCheckpoint` once
-  `witnessedCheckpoint.treeSize >= latestSeenCheckpoint.treeSize`.
-- **Concurrent in-flight request handling (no false rollback incidents):**
-  each request verifies `clientConsistencyProof` against its own
-  `requestPin`. If `currentCheckpoint.treeSize < requestPin.treeSize`, the
-  response fails closed immediately as proven rollback and records a security
-  incident. If a parallel request already advanced the durable pin
-  `currentPin` ahead of `requestPin` so that
-  `requestPin.treeSize <= currentCheckpoint.treeSize <= currentPin.treeSize`:
-  - equal `treeSize` with equal `logRoot` is benign overlap (do not downgrade
-    the pin); equal `treeSize` with a different `logRoot` is **proven
-    equivocation** (fail closed + security incident);
-  - strictly smaller `currentCheckpoint.treeSize < currentPin.treeSize` does
-    not downgrade the pin and does not immediately raise a false rollback
-    incident; instead the client re-verifies consistency from
-    `currentCheckpoint` to `currentPin` (or retries the read pinned to
-    `currentPin`), raising a security incident only if consistency fails or
-    conflicting roots are proven.
+- `clientConsistencyProof`: **mandatory** whenever the client sent a pinned
+  `requestPin.treeSize > 0` for this `logId`, proving `currentCheckpoint`
+  extends `requestPin`. When
+  `witnessedCheckpoint.treeSize >= requestPin.treeSize` and
+  `witnessedCheckpoint.treeSize < currentCheckpoint.treeSize`, the bundle also
+  includes `clientWitnessConsistencyProof` proving `witnessedCheckpoint`
+  extends `requestPin` directly.
+- **Concurrent in-flight requests and compare-and-swap (CAS) pin advance:**
+  each request captures `requestPin` for each `logId` when issued and verifies
+  `clientConsistencyProof` against `requestPin`. If
+  `currentCheckpoint.treeSize < requestPin.treeSize`, the response fails
+  closed immediately as proven rollback and records a security incident.
+  Before publishing response data or updating the durable pin `currentPin` for
+  that `logId`, the client compares `currentPin` against `requestPin`:
+  - If `currentPin` still equals `requestPin`, the verified proof
+    `requestPin -> currentCheckpoint` binds directly to `currentPin` and the
+    client CAS-advances `currentPin` to `currentCheckpoint`.
+  - If a concurrent request advanced `currentPin` while this request was in
+    flight (`currentPin.treeSize > requestPin.treeSize`):
+    - equal `currentCheckpoint.treeSize == currentPin.treeSize` with equal
+      `logRoot` is benign overlap (keep `currentPin`); unequal `logRoot` is
+      **proven equivocation** (fail closed + security incident);
+    - any other `currentCheckpoint.treeSize != currentPin.treeSize` (whether
+      `currentCheckpoint.treeSize < currentPin.treeSize` **or**
+      `currentCheckpoint.treeSize > currentPin.treeSize`) must **not** accept
+      data or overwrite `currentPin` solely on `requestPin -> currentCheckpoint`
+      (which would miss forks between `currentPin` and `currentCheckpoint`);
+      instead the client fetches and verifies a consistency proof between
+      `min(currentCheckpoint, currentPin)` and
+      `max(currentCheckpoint, currentPin)` (or retries the read pinned to
+      `currentPin`) before CAS-advancing `currentPin`, recording a security
+      incident only when consistency fails or conflicting roots are proven.
 - `inclusions`: deduplicated RFC 9162 inclusion proofs keyed by `leafHash`
-  (one per signed head returned in the response).
+  (one per signed head from this `logId` returned in the response).
 
 ## Batched Sequencing, Witnessing, Freshness, And Infrastructure
 
@@ -257,9 +286,9 @@ state, or purge proof carries one deduplicated `transparencyProof` envelope:
    sequencer in a tiny separate transaction that acquires a per-`log_id` lock
    for milliseconds to drain the entire current batch of pending leaves
    (group-committing concurrent writers), assigns dense `leaf_index`es, writes
-   logarithmic Merkle tile updates and `(log_id, object_kind, object_id,
-   leaf_index)` index rows, and **commits and releases the DB lock before
-   ML-DSA-87 and C2SP note signing**. The Worker then signs the immutable
+   logarithmic Merkle tile updates and `(log_id, object_key, leaf_index)`
+   index rows, and **commits and releases the DB lock before ML-DSA-87 and
+   C2SP note signing**. The Worker then signs the immutable
    `(logId, treeSize, logRoot)` checkpoint using
    `TRANSPARENCY_LOG_SIGNING_KEY` and `TRANSPARENCY_LOG_C2SP_SIGNING_KEY` and
    stores it.
@@ -288,29 +317,50 @@ state, or purge proof carries one deduplicated `transparencyProof` envelope:
    [`verify.rs`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs)).
    Idle tiers and quiet per-org shards therefore never stall on stale
    timestamps.
-5. **Quorum, Byzantine fault bound, freshness bounds, and outage policy:**
+5. **Quorum, Byzantine fault bound, timestamp freshness, and outage policy:**
    - Quorum rule: to prevent `f` malicious/colluding witnesses from signing
-     both sides of a fork while tolerating offline witnesses, any two quorums
-     of size `M` out of `N` must intersect in at least `f + 1` witnesses
-     (`2M - N > f`).
+     both sides of a fork while tolerating unavailable witnesses, any two
+     quorums of size `M` out of `N` must intersect in at least `f + 1`
+     witnesses (`2M - N > f`).
    - Configured quorums in the `tearleads-core` trust manifest: `1-of-1` in
-     staging; **`3-of-4` in production** (intersection `>= 2`, tolerating 1
-     malicious/colluding witness for split-view safety AND 1 offline witness
-     for liveness simultaneously). A `2-of-3` quorum would tolerate 1 offline
-     witness only under a zero-collusion (`f = 0`) assumption and is not used
-     for production.
+     staging; **`3-of-4` in production**. For fork safety, any two quorums of
+     3 intersect in at least 2 witnesses, tolerating `f = 1` malicious or
+     colluding witness. For liveness, production tolerates at most `1`
+     unavailable or withholding witness in total (if one witness is offline
+     and a second withholds signatures, only 2 signatures remain and online
+     reads enter degraded mode and then fail closed after `MAX_CHECKPOINT_AGE`).
+     A `2-of-3` quorum would tolerate `f = 0` malicious witnesses and is not
+     used for production.
+   - **Per-cosignature timestamp validation:** checkpoint freshness never uses
+     a single newest timestamp (which one malicious witness could forge). A
+     checkpoint is fresh within a bound `B` only when **at least `M` distinct
+     pinned witnesses** each provide a verified cosignature whose timestamp
+     satisfies `now - ts <= B` and `ts <= now + MAX_CLOCK_SKEW` (`5 minutes`).
    - Within `MAX_WITNESS_LAG` (`15 minutes`): normal verified operation.
-   - Between `MAX_WITNESS_LAG` and `MAX_CHECKPOINT_AGE` (`24 hours`): online
-     writes keep appending with log-signed checkpoints, existing pinned reads
-     proceed, and clients surface a degraded-freshness warning.
-   - Beyond `MAX_CHECKPOINT_AGE` (`24 hours`): online key-seeding reads fail
-     closed (preventing indefinite freeze attacks by an adversary isolating a
-     client from witnesses); offline reads continue uninterrupted against
-     already-pinned local checkpoints and locally verified attribution
-     ledgers.
-6. **Cutover:** greenfield cutover builds a witnessed genesis snapshot
-   covering live retained heads and purge reservations with no compatibility
-   shims.
+   - Between `MAX_WITNESS_LAG` (`15 minutes`) and `MAX_CHECKPOINT_AGE`
+     (`24 hours`): online writes keep appending with log-signed checkpoints,
+     and both existing pinned reads and cold-start reads proceed (bounded by
+     the 24-hour witnessed-checkpoint age cap) while clients surface a
+     degraded-freshness warning.
+   - Beyond `MAX_CHECKPOINT_AGE` (`24 hours`): all online key-seeding reads
+     (both pinned and cold-start) fail closed (preventing indefinite freeze
+     attacks by an adversary isolating a client from witnesses); offline reads
+     continue uninterrupted against already-pinned local checkpoints and
+     locally verified attribution ledgers.
+6. **Genesis snapshot and `prevHash` import rule (cutover and DR):** greenfield
+   cutover (and disaster-recovery creation of a fresh `logId`) builds a
+   witnessed genesis snapshot over live retained heads only (`root_identity_pop`,
+   `user_device_state_head`, `principal_policy_head`, `access_manifest_head`,
+   and `document_content_key_bundle`). Existing `purged_object_reservations`
+   rows carry no `eventHash` or `terminalManifestHash` and are not imported as
+   unsigned `purge_proof` leaves; they remain enforced by the API reservation
+   table while new client-signed `container.delete` and `document.purge`
+   events emit `purge_proof` leaves. Each genesis-imported head past
+   version/epoch 1 keeps its real cryptographic predecessor hash in `prevHash`
+   (which predates the log). Monitors and Option B witnesses treat the first
+   leaf for each `objectKey` in a `logId` as that log's genesis anchor and
+   enforce exact `prevHash` continuity to the prior logged leaf for every
+   subsequent entry of that `objectKey`.
 
 ## Log-Key Lifecycle And Disaster Recovery
 
@@ -328,9 +378,9 @@ state, or purge proof carries one deduplicated `transparencyProof` envelope:
   shrinks the tree, which witnesses and clients will rightly refuse as
   rollback/equivocation for the old `logId`. Disaster recovery therefore
   provisions a fresh `logId` (for example `tearleads.transparency.v1.prod.r2`)
-  with a new witnessed genesis snapshot authorized via a shipped
-  trust-manifest update and explicit client recovery UX rather than attempting
-  to rewind an existing `logId`.
+  with a new witnessed genesis snapshot (under the genesis-import `prevHash`
+  rule above) authorized via a shipped trust-manifest update and explicit
+  client recovery UX rather than attempting to rewind an existing `logId`.
 
 ## Client Verification And Attribution Integration (`#4643`)
 
@@ -344,8 +394,9 @@ state, or purge proof carries one deduplicated `transparencyProof` envelope:
   ([`anchors.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors.rs))
   and `.tbu` v19 backup/restore lifecycles.
 - **`tearleads-engine`:** enforces proof, witness quorum, freshness, and
-  mandatory consistency verification atomically before key unwrap, decryption,
-  recipient wrapping, mutation publication, or retained-cache publication.
+  mandatory CAS consistency verification atomically before key unwrap,
+  decryption, recipient wrapping, mutation publication, or retained-cache
+  publication.
 - **Attribution alignment (`#4643`):**
   - Phase 1's local `document_verified_attribution` ledger in `tearleads-client`
     reserves nullable `transparency_log_id`, `transparency_tree_size`, and
@@ -367,12 +418,13 @@ state, or purge proof carries one deduplicated `transparencyProof` envelope:
 2. **Option B (Organization-operated semantic witnesses):** high-assurance
    organizations can run a standalone Rust `tearleads-witness` binary built on
    `tearleads-core` over their own `logId` shard, signing `map-root` with
-   **ML-DSA-87** (eliminating the Option A classical Ed25519 external-witness
-   exception altogether). Because validating policy, manifest, and device
-   transitions requires the full signed artifacts (not only leaf hashes), the
-   organization's witness subscribes to its authorized org artifact feed and
-   retains a witness-side mirror of signed artifacts (capturing signed states
-   before any live purge removes rows) to validate transitions before
-   cosigning `map-root`. This closes inline cold-start currentness, passive
-   monitor completeness, and the colluding-revoked-admin residual without
-   exposing organization graph metadata to third-party operators.
+   Tearleads' **ML-DSA-87** cosignature variant (eliminating the Option A
+   classical Ed25519 external-witness exception altogether). Because
+   validating policy, manifest, and device transitions requires the full
+   signed artifacts (not only leaf hashes), the organization's witness
+   subscribes to its authorized org artifact feed and retains a witness-side
+   mirror of signed artifacts (capturing signed states before any live purge
+   removes rows) to validate transitions before cosigning `map-root`. This
+   closes inline cold-start currentness, org-scoped passive monitor
+   completeness, and the colluding-revoked-admin residual without exposing
+   organization graph metadata to third-party operators.
