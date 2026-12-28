@@ -420,10 +420,10 @@ fn abort_commit_savepoint<S: StoragePort + ?Sized>(storage: &mut S) {
     let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
 }
 
-fn savepoint_error_outcome(err: &PortError) -> RemoteStepOutcome {
+fn savepoint_error_outcome(err: &PortError, may_have_committed: bool) -> RemoteStepOutcome {
     RemoteStepOutcome::Finished {
         ok: false,
-        payload: encode_sync_error_payload(&SyncError::Port(err.clone()), false),
+        payload: encode_sync_error_payload(&SyncError::Port(err.clone()), may_have_committed),
         invalidate_slices: Vec::new(),
     }
 }
@@ -433,46 +433,47 @@ fn finish_remote_savepoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     outcome: RemoteStepOutcome,
     keeps_rows: bool,
+    may_have_committed: bool,
 ) -> RemoteStepOutcome {
     if keeps_rows && matches!(outcome, RemoteStepOutcome::Finished { ok: true, .. }) {
         if let Err(err) = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL) {
-            let _ = exec_savepoint_sql(storage, SAVEPOINT_ROLLBACK_SQL);
-            let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
-            return savepoint_error_outcome(&err);
+            abort_commit_savepoint(storage);
+            return savepoint_error_outcome(&err, may_have_committed);
         }
         return outcome;
     }
-    let _ = exec_savepoint_sql(storage, SAVEPOINT_ROLLBACK_SQL);
-    let _ = exec_savepoint_sql(storage, SAVEPOINT_RELEASE_SQL);
+    abort_commit_savepoint(storage);
     outcome
 }
 
-/// Runs `f` inside a SQLite `SAVEPOINT`, rolling back all intermediate writes
-/// whenever `f` yields, diverges, or finishes with `ok: false`, and committing
-/// atomically only when `f` completes with `Finished { ok: true, .. }`.
-pub(crate) fn run_in_remote_savepoint<S, F>(storage: &mut S, f: F) -> RemoteStepOutcome
-where
-    S: StoragePort + ?Sized,
-    F: FnOnce(&mut S) -> RemoteStepOutcome,
-{
-    run_in_savepoint_keeping(storage, true, f)
+/// Returns `true` when any recorded step in `steps` may have committed on the server.
+pub(crate) fn steps_may_have_committed(steps: &[RecordedHttpStep]) -> bool {
+    steps
+        .iter()
+        .any(RecordedHttpStep::server_may_have_committed)
+}
+
+/// Runs `f` inside a SQLite `SAVEPOINT`, committing only on `Finished { ok: true, .. }`.
+pub(crate) fn run_in_remote_savepoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    may_have_committed: bool,
+    f: impl FnOnce(&mut S) -> RemoteStepOutcome,
+) -> RemoteStepOutcome {
+    run_in_savepoint_keeping(storage, true, may_have_committed, f)
 }
 
 /// Like [`run_in_remote_savepoint`], but undoes every write unless `keeps_rows`.
-pub(crate) fn run_in_savepoint_keeping<S, F>(
+pub(crate) fn run_in_savepoint_keeping<S: StoragePort + ?Sized>(
     storage: &mut S,
     keeps_rows: bool,
-    f: F,
-) -> RemoteStepOutcome
-where
-    S: StoragePort + ?Sized,
-    F: FnOnce(&mut S) -> RemoteStepOutcome,
-{
+    may_have_committed: bool,
+    f: impl FnOnce(&mut S) -> RemoteStepOutcome,
+) -> RemoteStepOutcome {
     if let Err(err) = exec_savepoint_sql(storage, SAVEPOINT_BEGIN_SQL) {
-        return savepoint_error_outcome(&err);
+        return savepoint_error_outcome(&err, may_have_committed);
     }
     let outcome = f(storage);
-    finish_remote_savepoint(storage, outcome, keeps_rows)
+    finish_remote_savepoint(storage, outcome, keeps_rows, may_have_committed)
 }
 
 /// Runs one step of a verified read inside a `SAVEPOINT`, keeping its writes

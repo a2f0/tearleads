@@ -49,6 +49,22 @@ pub enum BlobError {
 }
 
 fn is_io_storage_full(err: &std::io::Error) -> bool {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    const EDQUOT_BSD: i32 = 69;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const EDQUOT_LINUX: i32 = 122;
+    #[cfg(windows)]
+    const ERROR_HANDLE_DISK_FULL: i32 = 39;
+    #[cfg(windows)]
+    const ERROR_DISK_FULL: i32 = 112;
+
     if err.kind() == std::io::ErrorKind::StorageFull {
         return true;
     }
@@ -60,15 +76,18 @@ fn is_io_storage_full(err: &std::io::Error) -> bool {
         target_os = "openbsd",
         target_os = "dragonfly"
     ))]
-    if err.raw_os_error() == Some(69) {
+    if err.raw_os_error() == Some(EDQUOT_BSD) {
         return true;
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    if err.raw_os_error() == Some(122) {
+    if err.raw_os_error() == Some(EDQUOT_LINUX) {
         return true;
     }
     #[cfg(windows)]
-    if matches!(err.raw_os_error(), Some(39 | 112)) {
+    if matches!(
+        err.raw_os_error(),
+        Some(ERROR_HANDLE_DISK_FULL | ERROR_DISK_FULL)
+    ) {
         return true;
     }
     false

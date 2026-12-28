@@ -135,25 +135,19 @@ pub(crate) fn backup_err<E: StorageFullError>(err: E) -> (&'static str, String) 
     fmt_storage_err("backup_error", err.is_storage_full(), &err)
 }
 
-/// Returns `true` when a local SQLite error is transient (busy or storage full)
-/// and background lookups/retries should defer instead of treating the lookup as
-/// absent or permanently refused.
-pub(crate) const fn is_deferrable_port_err(err: &PortError) -> bool {
-    matches!(err, PortError::Busy(_) | PortError::StorageFull(_))
-}
-
 /// Returns `true` when a repository error is a transient busy or storage-full failure.
 pub(crate) const fn is_deferrable_repo_err(err: &RepoError) -> bool {
-    matches!(err, RepoError::Storage(inner) if is_deferrable_port_err(inner))
+    err.is_storage_full() || matches!(err, RepoError::Storage(PortError::Busy(_)))
 }
 
 /// Returns `true` when a sync error is a transient local busy or storage-full failure.
-pub(crate) const fn is_deferrable_sync_err(err: &SyncError) -> bool {
-    match err {
-        SyncError::Port(inner) => is_deferrable_port_err(inner),
-        SyncError::Repo(inner) => is_deferrable_repo_err(inner),
-        _ => false,
-    }
+pub(crate) fn is_deferrable_sync_err(err: &SyncError) -> bool {
+    err.is_storage_full()
+        || matches!(
+            err,
+            SyncError::Port(PortError::Busy(_))
+                | SyncError::Repo(RepoError::Storage(PortError::Busy(_)))
+        )
 }
 
 /// Types a request the host could not complete. A response the host received but

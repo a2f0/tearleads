@@ -186,7 +186,7 @@ fn remote_savepoint_release_storage_full_emits_storage_full_error_code() {
     }
 
     let mut storage = ReleaseFullStorage;
-    let outcome = run_in_remote_savepoint(&mut storage, |_| RemoteStepOutcome::Finished {
+    let outcome = run_in_remote_savepoint(&mut storage, true, |_| RemoteStepOutcome::Finished {
         ok: true,
         payload: serde_json::json!({}),
         invalidate_slices: Vec::new(),
@@ -195,6 +195,7 @@ fn remote_savepoint_release_storage_full_emits_storage_full_error_code() {
         RemoteStepOutcome::Finished { ok, payload, .. } => {
             assert!(!ok);
             assert_eq!(payload["errorCode"], "storage_full", "{payload}");
+            assert_eq!(payload["serverMayHaveCommitted"], true, "{payload}");
             assert!(
                 matches!(
                     classify_retry_failure(None, &payload, false),
@@ -205,6 +206,48 @@ fn remote_savepoint_release_storage_full_emits_storage_full_error_code() {
         }
         other => panic!("expected Finished error outcome, got {other:?}"),
     }
+}
+
+#[test]
+fn mutating_remote_workflow_release_storage_full_marks_server_may_have_committed() {
+    use crate::tests_live_sync::{ORG_ID, setup_authed_engine};
+    use crate::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+
+    let (host, mut state, _) = setup_authed_engine(true);
+    let started = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &serde_json::json!({
+            "operation": "updateOrgProfile",
+            "organizationId": ORG_ID,
+            "profileDocumentId": serde_json::Value::Null,
+        }),
+    );
+    let (req_id, method, url, _) =
+        find_http_effect(&started).expect("expected remote updateOrgProfile HTTP effect");
+    assert_eq!(method, "PUT");
+    assert!(
+        url.ends_with(&format!("/organizations/{ORG_ID}/profile")),
+        "{url}"
+    );
+
+    // Server commits the mutating PUT, then SQLite hits SQLITE_FULL on RELEASE SAVEPOINT.
+    host.set_release_savepoint_full(true);
+    let finished = deliver_http_json(
+        &host,
+        &mut state,
+        req_id,
+        200,
+        &serde_json::json!({
+            "organizationId": ORG_ID,
+            "profileDocumentId": serde_json::Value::Null,
+        }),
+    );
+    let wf = &finished["lastWorkflowResult"];
+    assert_eq!(wf["ok"], false, "{finished}");
+    assert_eq!(wf["errorCode"], "storage_full", "{finished}");
+    assert_eq!(wf["serverMayHaveCommitted"], true, "{finished}");
 }
 
 #[test]

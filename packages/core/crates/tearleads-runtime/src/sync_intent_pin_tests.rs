@@ -155,7 +155,7 @@ fn carried_bundle_is_ignored_while_rotating_yield_audits_rewind_past_savepoint_a
         "https://api.tearleads.test/documents/doc-1/unlink?source=delete",
         "b",
     );
-    let outcome = run_in_remote_savepoint(&mut db, |tx| {
+    let outcome = run_in_remote_savepoint(&mut db, false, |tx| {
         let _ = tx.exec(&SqlQuery {
             sql: r#"UPDATE "documents" SET content_key_bundle = '{"contentKeyEpoch":99}' WHERE local_id = 'loc-1'"#
                 .to_owned(),

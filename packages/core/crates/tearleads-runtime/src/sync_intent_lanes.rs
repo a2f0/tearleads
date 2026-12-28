@@ -386,6 +386,7 @@ impl WasmSyncRuntime {
             op.initial_cache_eviction_epoch,
         );
         scratch_exec.replace_hinted_user_key_epochs(op.initial_hinted_user_key_epochs.clone());
+        let may_have_committed = crate::remote_tape::steps_may_have_committed(&completed_in);
         let mut http =
             StepHttpPort::tape_with_recite(completed_in, std::mem::take(&mut op.recite_snapshots));
         let mut rng = HostRng::with_tape(host, &mut op.rng_tape);
@@ -393,7 +394,7 @@ impl WasmSyncRuntime {
         let mut committed_held: Option<HeldProjectionCitations> = None;
         let mut replay_err: Option<SyncError> = None;
 
-        let outcome = run_in_remote_savepoint(&mut storage, |tx| {
+        let outcome = run_in_remote_savepoint(&mut storage, may_have_committed, |tx| {
             let mut client = match SyncHttpClient::new(&api_origin, &mut http, &clock) {
                 Ok(c) => c,
                 Err(err) => return intent_replay_error(&err),

@@ -21,6 +21,7 @@ pub(crate) struct NativeCallbackHost {
     has_full_disk: Cell<bool>,
     has_full_sql: Cell<bool>,
     has_full_sql_writes: Cell<bool>,
+    has_full_release_savepoint: Cell<bool>,
 }
 
 impl NativeCallbackHost {
@@ -34,6 +35,7 @@ impl NativeCallbackHost {
             has_full_disk: Cell::new(false),
             has_full_sql: Cell::new(false),
             has_full_sql_writes: Cell::new(false),
+            has_full_release_savepoint: Cell::new(false),
         })
     }
 
@@ -60,6 +62,11 @@ impl NativeCallbackHost {
     /// (allowing `SELECT`/`PRAGMA` reads to reach downstream write branches).
     pub(crate) fn set_sql_writes_full(&self, full: bool) {
         self.has_full_sql_writes.set(full);
+    }
+
+    /// Toggles `StorageFull` on `RELEASE SAVEPOINT tearleads_remote_wf_step`.
+    pub(crate) fn set_release_savepoint_full(&self, full: bool) {
+        self.has_full_release_savepoint.set(full);
     }
 
     /// Makes this host's random bytes differ from those of other hosts.
@@ -95,7 +102,11 @@ impl EngineHostCallbacks for NativeCallbackHost {
                 || trimmed.starts_with("pragma")
                 || trimmed.starts_with("WITH")
         };
-        if self.has_full_sql.get() || (self.has_full_sql_writes.get() && !is_read) {
+        if self.has_full_sql.get()
+            || (self.has_full_sql_writes.get() && !is_read)
+            || (self.has_full_release_savepoint.get()
+                && query.sql.trim() == "RELEASE SAVEPOINT tearleads_remote_wf_step")
+        {
             return Err(PortError::StorageFull(
                 "SQLITE_FULL: database or disk is full".to_owned(),
             ));

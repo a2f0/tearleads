@@ -346,6 +346,10 @@ mod tests {
         for err in [
             port(PortError::Network),
             port(PortError::Busy),
+            port(PortError::StorageFull),
+            SyncError::Blob(tearleads_engine::blobs::BlobError::StorageFull(
+                "no".to_owned(),
+            )),
             http(401),
             http(429),
             http(503),
