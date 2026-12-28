@@ -182,17 +182,26 @@ Values follow the
   the window closes.
 - **WebAssembly heap.** Nothing measures the 2 GiB SQLite heap, which bounds a
   `"memory"` database whole.
-- **Backup size in WebView shells.** The `.tbu` format streams attachment parts
-  in 5 MiB chunks and table rows in 4 MiB batches
+- **Backup size in WebView shells.** The `.tbu` v19 format streams attachment
+  parts in 5 MiB chunks and table rows in 4 MiB batches
   ([`backup/codec.rs`](../packages/core/crates/tearleads-engine/src/backup/codec.rs)),
-  removing the single-JSON-string ceiling (each chunk and individual JSON-encoded
-  SQLite row is still bounded at 32 MiB), but app-shell exports still hand one
-  contiguous `Uint8Array` to `FileSaver`
-  ([`fileSaver.ts`](../packages/client-sdk/src/client/host/fileSaver.ts)) and
-  hold SQLite table rows in memory during schema/anchor validation. Separately,
-  `tearleads-engine-wasm` enforces a 256 MiB in-memory archive cap
-  ([hard limits](./limits-hard.md#local-backups)), with base64 command transport
-  expanding peak browser engine-worker memory to roughly 5x the archive size.
+  and app-shell backup export and restore stream end-to-end in 256 KiB chunks
+  up to the 4 GiB streaming ceiling
+  ([hard limits](./limits-hard.md#local-backups)): the browser worker and
+  Electrobun's native loopback bridge transfer each chunk as binary Protobuf
+  (`callRawProto`, zero base64), browser exports stream directly to disk via
+  `showSaveFilePicker` (falling back to a multi-part `Blob` where unsupported),
+  Electrobun streams chunks to a `.part` file in Downloads before an atomic
+  commit ([`saveFileStreamManager.ts`](../packages/app-electrobun/src/saveFileStreamManager.ts)),
+  and Capacitor streams chunks to the native cache via `Filesystem.writeFile`
+  plus `Filesystem.appendFile`
+  ([`capacitorCacheFile.ts`](../packages/app-capacitor/src/files/capacitorCacheFile.ts),
+  encoding one 256 KiB chunk at a time across Capacitor's JSON plugin bridge).
+  Remaining memory bounds: browser fallback without `showSaveFilePicker` holds
+  the multi-part `Blob` chunks until download completes, restore schema/anchor
+  validation still holds SQLite table rows in memory, each decompressed chunk
+  and single JSON-encoded SQLite row is capped at 32 MiB, and legacy
+  single-call engine commands remain capped at 256 MiB.
 - **WebView process termination.** Nothing handles the operating system ending
   a WebView's content process under memory pressure.
 - **Durable Object singletons.** One `KeyValueStore` and one `RealtimeHub` serve

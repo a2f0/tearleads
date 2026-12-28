@@ -6,6 +6,11 @@ interface CacheFileRequest {
   fileName: string;
 }
 
+interface CacheFileStreamRequest {
+  readonly chunks: AsyncIterable<Uint8Array<ArrayBuffer>>;
+  readonly fileName: string;
+}
+
 function sanitizeCacheFileName(fileName: string): string {
   const flattened = fileName.trim().replace(/[/\\]+/gu, "_");
   if (flattened.length === 0 || flattened === "." || flattened === "..") {
@@ -26,6 +31,64 @@ export async function writeCacheFile(
     recursive: true,
   });
   return { path, uri };
+}
+
+/**
+ * Stages a chunked file stream into the native cache directory one chunk at a
+ * time (`Filesystem.writeFile` for the first chunk, `Filesystem.appendFile`
+ * for every subsequent chunk) so large backups never allocate a contiguous
+ * full-archive `Uint8Array` or base64 string in WebView memory. Removes any
+ * partial cache file if streaming or disk writes fail mid-stream.
+ */
+export async function writeCacheFileStream(
+  request: CacheFileStreamRequest,
+  prefix = "",
+): Promise<{ path: string; uri: string }> {
+  const path = `${prefix}${sanitizeCacheFileName(request.fileName)}`;
+  let uri = "";
+  let created = false;
+  let attemptedWrite = false;
+  try {
+    for await (const chunk of request.chunks) {
+      if (chunk.byteLength === 0) {
+        continue;
+      }
+      if (!created) {
+        attemptedWrite = true;
+        const written = await Filesystem.writeFile({
+          data: bytesToBase64(chunk),
+          directory: Directory.Cache,
+          path,
+          recursive: true,
+        });
+        uri = written.uri;
+        created = true;
+      } else {
+        await Filesystem.appendFile({
+          data: bytesToBase64(chunk),
+          directory: Directory.Cache,
+          path,
+        });
+      }
+    }
+    if (!created) {
+      attemptedWrite = true;
+      const written = await Filesystem.writeFile({
+        data: "",
+        directory: Directory.Cache,
+        path,
+        recursive: true,
+      });
+      uri = written.uri;
+      created = true;
+    }
+    return { path, uri };
+  } catch (error) {
+    if (attemptedWrite) {
+      await deleteCacheFile(path).catch(() => undefined);
+    }
+    throw error;
+  }
 }
 
 export function deleteCacheFile(path: string): Promise<void> {
