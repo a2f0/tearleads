@@ -204,9 +204,27 @@ fn a_check_skips_final_loro_runtime_void_and_recovers_window_open_error() {
     // the final LoroRuntime void fails instead of skipping it.
     server.updates[4]["writeHeader"]["signature"] = json!("AAAA");
 
+    let deferred_id = server.updates[3]["id"].as_str().unwrap().to_owned();
     let report = check(&mut writer, &mut server, None);
     assert_eq!(report["servedUpdateCount"], 5);
     assert_eq!(report["voidUpdateCount"], 2);
+    let has_update_3 = |rep: &Value| {
+        rep["ranges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|range| range["updateId"] == deferred_id)
+    };
+    assert!(has_update_3(&report));
+
+    // With NO_REBUILD, update 2 dirties scratch, update 3 is deferred, and
+    // update 4 is a known final LoroRuntime void judged even while Deferring;
+    // retry must still judge update 3 and never double-count update 4.
+    let deferred_report = check(&mut writer, &mut server, NO_REBUILD);
+    assert_eq!(deferred_report["servedUpdateCount"], 5);
+    assert_eq!(deferred_report["voidUpdateCount"], 2);
+    assert!(has_update_3(&deferred_report));
+    assert_eq!(deferred_report, report);
 
     // An error while opening the History window must call end_loro_window()
     // so the lifetime does not stay stuck in Reading.

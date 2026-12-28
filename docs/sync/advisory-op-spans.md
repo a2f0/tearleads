@@ -164,28 +164,24 @@ void stands. Browser and native shells currently run under the default
 requires wiring clean-exit and hidden-lifetime markers so a user-ended process
 never spends an update's attempts.
 
-Five residuals remain. An honest update that fails the runtime, or ends the
-process while the app is visible, in three separate process lifetimes on one
-device, with no read of it the process outlived between them, is void on that
-device. A window opens once the reader's history is
-built and closes with the page's save, which imports the update, so a visible
-death inside it counts toward the update whatever caused it: Loro work on
-local or accepted data the process runs meanwhile (the editor, a live apply,
+Four residuals remain. Under `CountVisibleDeaths`, an honest update that fails
+the runtime, or ends the process while the app is visible, in three separate
+process lifetimes on one device, with no read of it the process outlived
+between them, is void on that device. A window opens once the reader's history
+is built and closes with the page's save, which imports the update, so a
+visible death inside it counts toward the update whatever caused it: Loro work
+on local or accepted data the process runs meanwhile (the editor, a live apply,
 another document's reader history being built), the document's own size while
 saving, or a killer read by another tab that shares the browser process. A
-claim counts at most one attempt per update, so
-tabs that die together in one browser process count one. While an update is
-unsettled, the device applies nothing served after it on that document and
-cannot bind attachments to it, for up to three process lifetimes; its own
-writes still push and settle. The live apply after a page's save opens no
-window, so a payload that kills the process there records no attempt.
-
-And a founding view reads history the device already accepted, so the
-deaths it counts can void an update the live document holds. The device keeps
-that update's operations, which every other device holds too, and stops
-vouching for it: its founding view and edit attribution leave it out, while
-editing, syncing, unlinking, and content-key rotation continue normally, and a
-pull that serves the update again voids it without a read.
+claim counts at most one attempt per update, so tabs that die together in one
+browser process count one. While an update is unsettled, the device applies
+nothing served after it on that document and cannot bind attachments to it (for
+up to three visible process lifetimes under `CountVisibleDeaths`, or without a
+lifetime bound under the current default `IsolateOnly` until the host enables
+`CountVisibleDeaths` or the decoder/data changes); its own writes still push
+and settle. The live apply after a page's save opens no window, so a payload
+that kills the process there records no attempt. Founding views do not open
+read windows in the Rust engine.
 
 ## Peer Ownership
 

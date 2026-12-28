@@ -213,10 +213,13 @@ fn loro_window_policy_and_lifetime_machine_enforce_hidden_failed_and_disabled_ru
     assert!(!w_iso.as_ref().counts);
     iso_exec.end_loro_window();
 
-    // Disabled policy (CLI): opens no windows and skips orphan claiming.
-    let mut cli_exec = make_test_exec()
-        .with_loro_lifetime_id("life-cli")
-        .with_loro_window_policy(LoroWindowPolicy::Disabled);
+    // Disabled policy (CLI): opens no windows, skips orphan claiming, and
+    // carries over policy even while status is still Unassigned.
+    let mut cli_exec = make_test_exec().with_loro_window_policy(LoroWindowPolicy::Disabled);
+    let mut cli_carried = make_test_exec();
+    cli_carried.carry_over_caches_from(&cli_exec);
+    assert_eq!(cli_carried.loro_window_policy(), LoroWindowPolicy::Disabled);
+    cli_exec.set_loro_lifetime_id("life-cli");
     assert!(cli_exec.begin_loro_read_window(10).is_none());
     assert!(cli_exec.begin_loro_history_window(10).is_none());
     seed_window(&mut db, APP, "loc-cli", "other-life", r#"["u-cli"]"#, true);

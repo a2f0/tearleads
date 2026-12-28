@@ -214,11 +214,16 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         };
         state.page_cursor = Some(next_cursor);
     } else {
-        // An update that was put off is behind all that were judged.
-        let judged_updates = page.response.updates.into_iter().take(judged_count);
-        state
-            .judged_ids
-            .extend(judged_updates.map(|update| update.id));
+        // Known final voids can be recorded after a deferred update, so exclude
+        // deferred updates by id rather than assuming a prefix split.
+        let deferred: StringSet = judged.deferred_ids.iter().map(String::as_str).collect();
+        state.judged_ids.extend(
+            page.response
+                .updates
+                .into_iter()
+                .filter(|update| !deferred.contains(update.id.as_str()))
+                .map(|update| update.id),
+        );
     }
     let next_page_count = page.page_count.saturating_add(1);
     if next_page_count >= MAX_PULL_PAGES_PER_SYNC {

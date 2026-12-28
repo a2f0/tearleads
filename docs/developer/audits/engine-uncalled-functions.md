@@ -66,7 +66,7 @@ update aside. The tables and the decisions were ported
 ([`document_loro.rs:119`](../../../packages/core/crates/tearleads-client/src/repos/document_loro.rs)),
 and at `5eb6eb47f` nothing wrote them.
 
-**Fixed:** [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs)
+**Partially fixed:** [`document_loro_isolation.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_isolation.rs)
 and [`document_loro_lifetime.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_loro_lifetime.rs)
 claim ended-lifetime windows before pulls (passing ended-hidden and ended-failed
 markers through `ClaimOrphanContext`), default hosts without hidden-exit
@@ -79,6 +79,10 @@ in durable `Read` windows that close atomically with each page commit, wrap
 pages in non-counting `History` windows (claiming orphans, skipping isolating
 scopes and final `loro_runtime` voids, and closing on error), and clear Loro
 crash state on remote reset in [`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs).
+Remaining work: browser and native shells still run under `IsolateOnly` and do
+not yet supply clean-exit / hidden-lifetime or failed-lifetime markers to enable
+`LoroWindowPolicy::CountVisibleDeaths`, so a crashing update isolates to single-
+update pulls across restarts rather than voiding after three visible deaths.
 
 ### Folders below a changed folder are not signed again
 

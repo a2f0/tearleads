@@ -391,11 +391,11 @@ impl DefaultSyncLaneExecutor {
     }
 
     pub(super) fn carry_over_loro_lifetime_from(&mut self, prev: &Self) {
+        self.loro_lifetime.policy = prev.loro_lifetime.policy;
         if matches!(self.loro_lifetime.status, LoroLifetimeStatus::Unassigned)
             && !matches!(prev.loro_lifetime.status, LoroLifetimeStatus::Unassigned)
         {
             self.loro_lifetime.status = prev.loro_lifetime.status.clone();
-            self.loro_lifetime.policy = prev.loro_lifetime.policy;
         }
         for id in &prev.loro_lifetime.ended_hidden_lifetimes {
             let _ = self.loro_lifetime.ended_hidden_lifetimes.insert(id.clone());
