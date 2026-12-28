@@ -110,6 +110,7 @@ async function tryReuseActiveAsyncSync(
   command: SyncStartCommand,
   syncRunner: CoLocatedRustSyncEffectRunner,
   setOnline: SetOnline,
+  isClosed?: () => boolean,
 ): Promise<boolean> {
   try {
     const cur = await engine.syncStatus();
@@ -121,7 +122,9 @@ async function tryReuseActiveAsyncSync(
     if (command.session !== undefined) {
       if (needsActiveSyncSessionUpdate(cur, syncRunner, command.session)) {
         await engine.syncSetSession(command.session);
-        syncRunner.setActiveSessionToken(command.session.token);
+        if (!isClosed?.()) {
+          syncRunner.setActiveSessionToken(command.session.token);
+        }
       }
       if (command.initialCrawl !== false) {
         await engine.syncRequestCrawl();
@@ -139,15 +142,24 @@ async function handleAsyncSyncStart(
   command: SyncStartCommand,
   setOnline: SetOnline,
   syncRunner?: CoLocatedRustSyncEffectRunner,
+  isClosed?: () => boolean,
 ): Promise<EngineWasmSyncStatus> {
   const cfg = normalizeActiveSyncConfig(command.config);
   const reused = syncRunner?.matchesActiveSyncConfig(cfg)
-    ? await tryReuseActiveAsyncSync(engine, command, syncRunner, setOnline)
+    ? await tryReuseActiveAsyncSync(
+        engine,
+        command,
+        syncRunner,
+        setOnline,
+        isClosed,
+      )
     : false;
   if (!reused) {
     syncRunner?.stop();
     await engine.syncInit(command.config);
-    syncRunner?.setActiveSyncConfig(cfg, command.session?.token ?? null);
+    if (!isClosed?.()) {
+      syncRunner?.setActiveSyncConfig(cfg, command.session?.token ?? null);
+    }
     // Before the session is there, so that nothing is sent for it.
     if (command.online === false) await engine.syncSetOnline(false);
     if (command.session !== undefined) {
@@ -189,13 +201,16 @@ export async function dispatchAsyncSyncCommand(
         command,
         setOnline,
         syncRunner,
+        isClosed,
       );
       applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
     case "syncSetSession": {
       await engine.syncSetSession(command.session);
-      syncRunner?.setActiveSessionToken(command.session.token);
+      if (!isClosed?.()) {
+        syncRunner?.setActiveSessionToken(command.session.token);
+      }
       const status = await engine.syncStep();
       applyIfOpen(status);
       return { kind: "syncStatus", status };

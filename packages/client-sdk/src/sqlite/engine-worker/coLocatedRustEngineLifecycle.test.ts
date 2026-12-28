@@ -403,6 +403,31 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
     expect(host.state.status).toBe("closed");
   });
 
+  test("WASM trap during async sync control command transitions worker to failed and closes DB", async () => {
+    const { backend, counts } = createTrackingBackend();
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend,
+      wasmModule: trappingModule,
+    });
+    expect(
+      (
+        await dispatchEngineRequest(host, {
+          id: 1,
+          method: "open",
+          options: TEST_OPEN_OPTIONS,
+        })
+      ).ok,
+    ).toBe(true);
+    const trapped = await dispatchEngineRequest(host, {
+      id: 2,
+      method: "syncStatus",
+    });
+    expect(trapped.ok).toBe(false);
+    expect(host.state.status).toBe("failed");
+    expect(counts).toEqual({ closed: 1, deleted: 0, opened: 1 });
+    host.dispose();
+  });
+
   test("describeWorkerError preserves TearleadsCoreError error code alongside message", () => {
     expect(
       describeWorkerError(
