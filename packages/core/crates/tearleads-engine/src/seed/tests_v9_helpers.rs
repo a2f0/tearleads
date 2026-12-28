@@ -24,11 +24,12 @@ use super::spec::MemoryAssetSource;
 use super::verify::{VerifySeedLocalInput, VerifySeedReport, verify_seed_local};
 
 pub(super) struct V9LocalHarness {
-    pub(super) _dir: TempTestDir,
     pub(super) db: NativeSqliteConnection,
     pub(super) blobs: MemoryBlobStore,
     pub(super) clock: FixedClock,
     pub(super) contacts_id: String,
+    // Keep `_dir` last so `db` closes before `TempTestDir::drop` removes it.
+    pub(super) _dir: TempTestDir,
 }
 
 impl V9LocalHarness {
@@ -56,11 +57,11 @@ impl V9LocalHarness {
         let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
         (
             Self {
-                _dir: dir,
                 db,
                 blobs: MemoryBlobStore::new(),
                 clock: FixedClock(1_775_001_600_000),
                 contacts_id,
+                _dir: dir,
             },
             key,
         )
