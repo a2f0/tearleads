@@ -429,7 +429,7 @@ pub(super) fn keeps_one_item(err: &SyncError) -> bool {
 /// re-planning can recover. Excludes `limit_reached` (quota exhaustion needs
 /// caller backoff rather than immediate re-plan).
 #[must_use]
-pub fn is_stage_overtaken_conflict(err: &SyncError) -> bool {
+pub(crate) fn is_stage_overtaken_conflict(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::HttpStatus(http)

@@ -53,14 +53,15 @@ pub(crate) struct StatefulPersonalOrgHttp {
     pub(crate) commit_failure: Option<u16>,
     /// The statuses that the next commits fail with; the ones after them succeed.
     pub(crate) refusals: Vec<u16>,
-    /// Coded `(status, code)` refusals returned on the next commits before succeeding.
-    pub(crate) coded_refusals: Vec<(u16, String)>,
+    /// Coded `(status, code)` refusals returned on the next `POST .../carried-rekey-stages` calls.
+    pub(crate) stage_create_refusals: Vec<(u16, String)>,
     /// Extra containers served by `/containers/writer-projections/query`.
     pub(crate) extra_containers: BTreeMap<String, Value>,
     /// Descendant IDs returned in `409 container_descendant_rekeys_required` when absent.
     pub(crate) require_carried_ids: Vec<String>,
     /// Coded `(status, code)` refusals returned on the next `PUT .../chunks` calls.
     pub(crate) stage_chunk_refusals: Vec<(u16, String)>,
+    pub(crate) stage_creates: usize,
     pub(crate) stage_chunk_puts: usize,
     staged_mutations: Vec<Value>,
     pub(crate) commit_count: usize,
@@ -89,10 +90,11 @@ impl StatefulPersonalOrgHttp {
             members_entries: vec![stored_policy(members)],
             commit_failure: None,
             refusals: Vec::new(),
-            coded_refusals: Vec::new(),
+            stage_create_refusals: Vec::new(),
             extra_containers: BTreeMap::new(),
             require_carried_ids: Vec::new(),
             stage_chunk_refusals: Vec::new(),
+            stage_creates: 0,
             stage_chunk_puts: 0,
             staged_mutations: Vec::new(),
             commit_count: 0,
@@ -157,7 +159,15 @@ impl StatefulPersonalOrgHttp {
 
     fn handle_stage_request(&mut self, request: &HttpRequest, base: &str) -> Option<HttpResponse> {
         if request.method == HttpMethod::Post && base == "/containers/carried-rekey-stages" {
+            self.stage_creates += 1;
             self.staged_mutations.clear();
+            if !self.stage_create_refusals.is_empty() {
+                let (status, code) = self.stage_create_refusals.remove(0);
+                return Some(json_resp(
+                    status,
+                    &json!({ "code": code, "error": "stage create refusal" }),
+                ));
+            }
             let body: Value = serde_json::from_slice(&request.body).unwrap();
             let ids = body["expectedContainerIds"].clone();
             return Some(json_resp(
@@ -209,10 +219,6 @@ impl StatefulPersonalOrgHttp {
     }
 
     fn handle_policy_commit(&mut self, request: &HttpRequest, base: &str) -> HttpResponse {
-        if !self.coded_refusals.is_empty() {
-            let (status, code) = self.coded_refusals.remove(0);
-            return json_resp(status, &json!({ "code": code, "error": "stage conflict" }));
-        }
         let refusal = (!self.refusals.is_empty()).then(|| self.refusals.remove(0));
         if let Some(status) = refusal.filter(|&s| s != 200).or(self.commit_failure) {
             return json_resp(status, &json!({ "error": "not committed" }));

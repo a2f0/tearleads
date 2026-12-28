@@ -8,7 +8,11 @@ use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
 use tearleads_engine::auth::device_enrollment::USER_DEVICE_STATE_CONFLICT_CODE;
-use tearleads_engine::sync::mutations::CODE_CARRIED_REKEY_STAGE_NOT_FOUND;
+use tearleads_engine::sync::mutations::{
+    CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_INCOMPLETE,
+    CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
+    CODE_CARRIED_REKEY_STAGE_STALE,
+};
 
 use crate::commands_remote_auth_enroll::{OpenEnrollment, SignInEnrollment};
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
@@ -236,15 +240,30 @@ pub(crate) fn classify_retry_failure(
 ) -> RenewalFailure {
     http_failure.unwrap_or_else(|| {
         // A 2xx response or synchronous local fault that failed means local verification refused
-        // the answer; only transient storage locks, typed retryable prep/staleness errors, and
+        // the answer; only transient storage locks, typed retryable prep/staleness errors,
+        // retryable carried-rekey stage conflicts whose cleanup DELETE returned 204, and
         // mid-flight tape aborts are retryable.
         let code = result.get("errorCode").and_then(Value::as_str);
+        let status = result.get("status").and_then(Value::as_u64);
         let msg = result.get("error").and_then(Value::as_str).unwrap_or("");
+        let is_retryable_stage_payload = (status == Some(409)
+            && matches!(
+                code,
+                Some(
+                    CODE_CARRIED_REKEY_STAGE_EXPIRED
+                        | CODE_CARRIED_REKEY_STAGE_INCOMPLETE
+                        | CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED
+                        | CODE_CARRIED_REKEY_STAGE_NOT_FOUND
+                        | CODE_CARRIED_REKEY_STAGE_STALE
+                )
+            ))
+            || (status == Some(404) && code == Some(CODE_CARRIED_REKEY_STAGE_NOT_FOUND));
         if matches!(code, Some("storage_busy" | "storage_full"))
             || msg.starts_with("storage busy:")
             || msg.starts_with("storage full:")
             || (retry_preparation_pending
-                && matches!(code, Some("preparation_exhausted" | "recipient_behind")))
+                && (matches!(code, Some("preparation_exhausted" | "recipient_behind"))
+                    || is_retryable_stage_payload))
         {
             RenewalFailure::Temporary
         } else if msg.starts_with("remote workflow aborted") {

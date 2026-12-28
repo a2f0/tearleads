@@ -275,3 +275,56 @@ fn rotation_error_and_http_classifiers_fail_closed() {
         RenewalFailure::Final
     );
 }
+
+#[test]
+fn staged_conflict_after_delete_204_stays_temporary() {
+    let delete_204 = classify_rotation_http(&Ok(HttpResponse {
+        status: 204,
+        headers: Vec::new(),
+        body: Vec::new(),
+    }));
+    assert_eq!(delete_204, None);
+    for (status, code, expected) in [
+        (409, "carried_rekey_stage_stale", RenewalFailure::Temporary),
+        (
+            409,
+            "carried_rekey_stage_expired",
+            RenewalFailure::Temporary,
+        ),
+        (
+            409,
+            "carried_rekey_stage_incomplete",
+            RenewalFailure::Temporary,
+        ),
+        (
+            409,
+            "carried_rekey_stage_not_found",
+            RenewalFailure::Temporary,
+        ),
+        (
+            409,
+            "carried_rekey_stage_limit_reached",
+            RenewalFailure::Temporary,
+        ),
+        (
+            404,
+            "carried_rekey_stage_not_found",
+            RenewalFailure::Temporary,
+        ),
+        (
+            409,
+            "carried_rekey_stage_target_mismatch",
+            RenewalFailure::Final,
+        ),
+        (403, "carried_rekey_stage_stale", RenewalFailure::Final),
+    ] {
+        let err =
+            SyncError::http_status(status, Some(code.to_owned()), "err".to_owned(), None, None);
+        let encoded = encode_sync_error_payload(&err, false);
+        assert_eq!(
+            classify_rotation_failure(delete_204, &encoded),
+            expected,
+            "unexpected classification for {status} {code} ({encoded})"
+        );
+    }
+}
