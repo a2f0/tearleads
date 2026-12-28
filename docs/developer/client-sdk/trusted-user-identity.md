@@ -26,7 +26,7 @@ pin via
 [`device_chain.rs`](../../../packages/core/crates/tearleads-engine/src/sync/device_chain.rs)
 with durable checkpoints, and [the chain each pins](#stored-device-chains), in
 `user_device_chain_checkpoints`
-([`identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs)).
+([`device_chain_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/device_chain_checkpoints.rs)).
 Recipient admission, container projection verification, container sharing and
 rotation wraps, and principal policy verification all consult peers' verified
 device chains.
@@ -50,7 +50,7 @@ as JSON: the head state, every version's state hash, every device the chain
 has held with its public keys, and every key epoch's public key. The resolver
 writes it in the statement that writes the checkpoint, only for a chain it
 has verified to that head
-([`identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs)).
+([`device_chain_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/device_chain_checkpoints.rs)).
 
 A process that does not hold a user's chain in memory (a new session, or a
 chain the LRU cache evicted) restores the stored one and asks the server for
@@ -98,7 +98,7 @@ is only usable beside the checkpoint that pins it, which a backup does not
 carry either, so a device restored onto a new database reads each chain once
 from genesis. The Rust engine's checkpoint writer stores no chain and clears
 the column when it advances a checkpoint
-([`identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs)).
+([`device_chain_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/device_chain_checkpoints.rs)).
 
 ## Pinning
 

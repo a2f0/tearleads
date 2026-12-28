@@ -27,7 +27,7 @@ tests fit together.
 | [`Tearleads/Access/LineageFloor.lean`](Tearleads/Access/LineageFloor.lean), [`LineageFloorWalkProofs.lean`](Tearleads/Access/LineageFloorWalkProofs.lean), and [`LineageFloorProofs.lean`](Tearleads/Access/LineageFloorProofs.lean) | `#2167` lineage floors and ancestor non-regression in [`cited_paths_floors.rs`](../../packages/core/crates/tearleads-engine/src/sync/cited_paths_floors.rs) and [`projection_citations.rs`](../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_citations.rs) |
 | [`Tearleads/Access/Vectors.lean`](Tearleads/Access/Vectors.lean) and [`Tearleads/Access/VectorsPathLineage.lean`](Tearleads/Access/VectorsPathLineage.lean) | The cases in [`vectors/access.json`](vectors/access.json) |
 | [`Tearleads/Canonical/Ordering.lean`](Tearleads/Canonical/Ordering.lean) | [`utf16_rank`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs) and [`compare_canonical_strings`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs) |
-| [`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) | `.tbu` restore merges in [`anchors.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors.rs), [`anchors_pins.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs), and [`anchors_terminal.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_terminal.rs) |
+| [`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) | `.tbu` restore merges in [`anchors.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors.rs), [`anchors_org.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_org.rs), [`anchors_pins.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs), and [`anchors_terminal.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_terminal.rs) |
 | [`Tearleads/Backup/Vectors.lean`](Tearleads/Backup/Vectors.lean) | The cases in [`vectors/backup_anchors.json`](vectors/backup_anchors.json) |
 | [`Tearleads/Sync/DocumentBirth.lean`](Tearleads/Sync/DocumentBirth.lean) | Document birth-manifest ownership matching (`classify_birth_manifest_match`) in [`adopt_decisions.rs`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs) |
 | [`Tearleads/Sync/DocumentLinkDelta.lean`](Tearleads/Sync/DocumentLinkDelta.lean) | Peer-link-preserving post-adoption placement deltas (`plan_adopted_document_link_delta`) in [`adopt_decisions.rs`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs) |
@@ -377,27 +377,35 @@ and
   over protobuf/JS evidence.
 - **Decision**: Retain the zero-dependency Lean 4 model + `leanchecker-paranoid`
   kernel re-check + Rust/TypeScript vector replay architecture for unbounded
-  algebraic theorems, and complement it with 26 Kani proof harnesses
+  algebraic theorems, and complement it with 34 Kani proof harnesses
   (`#[cfg(kani)] #[kani::proof]`) across
   [`kani_proofs.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
+  [`kani_proofs_backup_tables.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_backup_tables.rs),
   [`kani_proofs_checkpoints.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoints.rs),
   [`kani_proofs_checkpoint_decisions.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoint_decisions.rs),
   [`kani_proofs_http_slots.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_http_slots.rs),
+  [`kani_proofs_identity_pins.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_identity_pins.rs),
+  [`kani_proofs_placements.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_placements.rs),
   [`kani_proofs_sync.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync.rs),
   [`kani_proofs_sync_lanes.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync_lanes.rs),
   and
   [`kani_proofs_transparency.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_transparency.rs)
   over production Rust functions (`largest_power_of_two_less_than`,
   `verify_inclusion`/`verify_consistency` guards, `digest_from_hex`,
-  `compare_canonical_strings`, `.tbu` header/IV codecs, `unix_days_to_ymd`,
-  `check_normalized_access_manifest_local_checkpoint`, the shared pure
-  checkpoint transition helpers in
-  [`checkpoint_decisions.rs`](../../packages/core/crates/tearleads-client/src/repos/checkpoint_decisions.rs),
-  and the sync state machines in `tearleads-client::sync`). The `tearleads-fuzz`
+  `compare_canonical_strings`, `.tbu` header/IV codecs and backup table
+  classification in
+  [`device_tables.rs`](../../packages/core/crates/tearleads-client/src/backup/device_tables.rs),
+  `unix_days_to_ymd`, `check_normalized_access_manifest_local_checkpoint`, the
+  shared pure checkpoint and identity-pin transition helpers in
+  [`checkpoint_decisions.rs`](../../packages/core/crates/tearleads-client/src/repos/checkpoint_decisions.rs)
+  and
+  [`identity_pin_decisions.rs`](../../packages/core/crates/tearleads-client/src/repos/identity_pin_decisions.rs),
+  and the sync, held-placement, and purge-placement state machines in
+  `tearleads-client::sync`). The `tearleads-fuzz`
   library target depends only on the pure Sans-I/O crates (`tearleads-core`,
   `tearleads-client`, and `tearleads-viewmodels`), so
   [`runKani.sh`](../../packages/core/scripts/runKani.sh) (`bun run --cwd
-  packages/core check:kani`) verifies all 26 bounded harnesses directly under
+  packages/core check:kani`) verifies all 34 bounded harnesses directly under
   CBMC (with full assertion-reachability checks enabled; for CBMC tractability,
   `unix_days_to_ymd` checks both `i64` clamping tails plus a 10,900+ year civil
   span while Bolero samples arbitrary `i64`) in CI via

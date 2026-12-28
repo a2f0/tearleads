@@ -12,8 +12,12 @@ pub mod http_slots;
 pub mod lane;
 /// Organization sync pause read and map state machines.
 pub mod pauses;
+/// Pure state machine for held document-folder placement evidence and backoff.
+pub mod placement_evidence;
 /// Deterministic HKDF-SHA256 purge replacement identifier derivation.
 pub mod purge_ids;
+/// Pure fail-closed placement precondition predicates for permanent deletion.
+pub mod purge_placement_decisions;
 /// Reconciliation catch-up, shared refresh, unacknowledged polling, and owed discovery.
 pub mod reconciliation;
 /// Outgoing update settlement and re-arm decision guard.

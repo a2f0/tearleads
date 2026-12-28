@@ -363,7 +363,7 @@ head-version-keyed, TTL-bounded negative cache for unknown citations) and
 extended when a citation names a state not yet held. Durable SQLite
 checkpoints (`user_device_chain_checkpoints`, device-local and excluded from
 backup export/restore;
-[`identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs))
+[`device_chain_checkpoints.rs`](../../packages/core/crates/tearleads-client/src/repos/device_chain_checkpoints.rs))
 are keyed by the full root identity (`identityTrustDomain`, `userId`,
 `rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint`), so a served chain
 shorter than or diverging from one is refused as rollback or equivocation

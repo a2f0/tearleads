@@ -33,6 +33,7 @@ pub mod containers;
 mod containers_removal;
 mod containers_removal_walk;
 mod containers_session_roots;
+mod device_chain_checkpoints;
 /// User device enrollments and pending personal-org key-epoch rotations.
 pub mod device_enrollments;
 mod document_avatar_projection;
@@ -59,6 +60,7 @@ pub mod group_names;
 pub mod history;
 mod history_queries;
 mod history_types;
+mod identity_pin_decisions;
 /// Immutable trusted user identity pins and verified device-chain checkpoints.
 pub mod identity_pins;
 /// Security incidents repository with canonical `incident_v1_<sha256>` IDs.
