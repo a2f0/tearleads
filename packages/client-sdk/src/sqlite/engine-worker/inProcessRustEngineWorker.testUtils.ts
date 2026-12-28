@@ -66,6 +66,10 @@ export class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
     wasmModule: WebAssembly.Module,
     backend: CoLocatedDatabaseBackend,
     blobs: ReturnType<typeof createInMemoryEngineBlobStore>,
+    onWorkerPostMessage?: (
+      posted: CoLocatedRustWorkerMessage,
+      transfer: Transferable[] | undefined,
+    ) => void,
   ) {
     this.host = createCoLocatedRustEngineWorkerHost({
       backend,
@@ -80,7 +84,10 @@ export class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
       postMessage: (
         posted: CoLocatedRustWorkerMessage,
         transfer?: Transferable[],
-      ) => this.deliver(posted, transfer, this.listeners.message),
+      ) => {
+        onWorkerPostMessage?.(posted, transfer);
+        this.deliver(posted, transfer, this.listeners.message);
+      },
       removeEventListener: (_type, listener) => {
         this.workerListeners.delete(listener);
       },
