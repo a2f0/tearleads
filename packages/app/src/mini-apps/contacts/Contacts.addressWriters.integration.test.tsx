@@ -13,6 +13,7 @@ import {
   within,
 } from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
+import { HostBack } from "../../../test/helpers/documentRowHost";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { writersInAttribution } from "../../../test/helpers/rowWriters";
 import {
@@ -57,6 +58,7 @@ async function openContacts() {
             <MiniAppBusProvider>
               <WindowSidebarProvider>
                 <WithWindowToolbar>
+                  <HostBack />
                   <Probe />
                   <Contacts />
                 </WithWindowToolbar>
@@ -100,11 +102,11 @@ async function shownWriters(address: string) {
       { name: "Details / attribution" },
     ),
   );
-  const dialog = await screen.findByRole("dialog", {
-    name: `${address} — attribution`,
+  const detail = await screen.findByRole("region", {
+    name: `Katherine: ${address} — attribution`,
   });
-  const shown = writersInAttribution(dialog);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  const shown = writersInAttribution(detail);
+  fireEvent.click(screen.getByRole("button", { name: "Back to Contact" }));
   return shown;
 }
 

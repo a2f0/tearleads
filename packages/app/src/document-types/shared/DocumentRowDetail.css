@@ -1,3 +1,15 @@
+.document-row-detail {
+  display: grid;
+  gap: var(--space-md);
+  max-width: var(--form-measure);
+}
+
+.document-row-detail-title {
+  margin: 0;
+  font-size: var(--font-size-md);
+  overflow-wrap: anywhere;
+}
+
 .document-row-detail-value {
   font-family: var(--tearleads-font-family);
   overflow-wrap: anywhere;

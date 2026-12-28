@@ -1,0 +1,15 @@
+/* An open row's detail stands in for the document, and for all that its host
+   draws beside the document. */
+.document-row-slot:empty,
+:has(> .document-row-slot:not(:empty)) > :not(.document-row-slot) {
+  display: none;
+}
+
+/* The host clips its overflow and leaves scrolling to the document, so the
+   detail in its place scrolls itself (see `.structured-document`). */
+.document-row-slot {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}

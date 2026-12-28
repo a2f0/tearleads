@@ -54,6 +54,7 @@ function ContactsDetailRoute({
   return (
     <ContactsDetailPanel
       initialEditing={initialEditing}
+      addressNavigation={model.addressNavigation}
       addressActions={model.addressActions}
       resolveAddressWriter={resolveAddressWriter}
       getContactDocumentStore={model.getContactDocumentStore}

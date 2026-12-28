@@ -22,7 +22,13 @@ export type ExplorerRoute =
   | { view: "incoming" }
   | { view: "new-structured-document"; containerId: string }
   | ({ view: "container-info"; containerId: string } & ExplorerInfoPage)
-  | { view: "document-selection"; containerId: string; localId: string }
+  | {
+      view: "document-selection";
+      containerId: string;
+      localId: string;
+      /** The row of the document whose detail stands in for it, if any. */
+      rowId?: string | undefined;
+    }
   | ({
       view: "document-info";
       containerId: string;
@@ -157,6 +163,7 @@ function parseExplorerContainerRoute(
           route: {
             containerId,
             localId: fourth,
+            ...(fifth === "rows" && sixth ? { rowId: sixth } : {}),
             view: "document-selection",
           },
           selectedId: fourth,
@@ -260,7 +267,13 @@ export function formatExplorerRouteSegments(
     case "new-structured-document":
       return ["containers", route.containerId, "new"];
     case "document-selection":
-      return ["containers", route.containerId, "documents", route.localId];
+      return [
+        "containers",
+        route.containerId,
+        "documents",
+        route.localId,
+        ...(route.rowId ? ["rows", route.rowId] : []),
+      ];
     case "document-history":
       return [
         "containers",

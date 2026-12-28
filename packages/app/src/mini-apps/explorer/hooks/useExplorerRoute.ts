@@ -5,6 +5,7 @@ import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documen
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import type { ExplorerRouteDocumentSummaryResult } from "../../../stores/explorer/useExplorerDocumentSummaryState";
 import type { MiniAppId } from "../../types";
+import type { ExplorerRouting } from "../detail/row-detail/useExplorerDocumentRows";
 import { useExplorerInfoRoute } from "../detail/row-detail/useExplorerInfoRoute";
 import type { ExplorerInfoNavigation } from "../model/explorerInfoPlace";
 import {
@@ -21,6 +22,7 @@ import {
 
 export interface ExplorerRouteState {
   route: ExplorerRoute;
+  routing: ExplorerRouting;
   infoNavigation: ExplorerInfoNavigation;
   navigateBackFromBlobBrowser: () => void;
   openBlobBrowserRoute: OpenExplorerBlobRoute;
@@ -461,6 +463,7 @@ export function useExplorerRoute(params: {
   });
   useAvailableExplorerRoute({ nodes: knownNodes, ready, route, setRoute });
   const infoNavigation = useExplorerInfoRoute(route, setRoute);
+  const routing = useMemo(() => ({ route, setRoute }), [route, setRoute]);
   const actions = useExplorerRouteActions({
     route,
     routeSnapshot,
@@ -473,5 +476,6 @@ export function useExplorerRoute(params: {
     ...actions,
     infoNavigation,
     route,
+    routing,
   };
 }

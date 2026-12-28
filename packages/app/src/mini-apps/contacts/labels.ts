@@ -1,5 +1,6 @@
 export const CONTACTS_LABELS = {
   loadingDescription: "Reading your saved contacts on this device.",
+  backToContactAction: "Back to Contact",
   backToContactsAction: "Back to Contacts",
   contactUserIdField: "Identity link",
   createContactAction: "Create",

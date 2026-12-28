@@ -13,6 +13,7 @@ import {
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { getDocumentTypeDefinition } from "../../../../document-types/registry";
+import { DocumentRowPlace } from "../../../../document-types/shared/DocumentRowPlace";
 import { useTearleads } from "../../../../providers/sdk/TearleadsProvider";
 import { localDocumentHistory } from "../../../../stores/document-history/documentHistoryMachine";
 import type { DocumentHistoryAttributionSegments } from "../../../../stores/document-history/documentHistoryWriter";
@@ -64,16 +65,18 @@ function DocumentAtStop(params: {
       className="explorer-inline-note explorer-document-history-view"
     >
       <DocumentHistoryViewContext.Provider value={shown.view}>
-        <DocumentApp
-          localId={documentSummary.id}
-          readOnly
-          {...(documentSummary.containerId === null
-            ? {}
-            : { containerId: documentSummary.containerId })}
-          {...(documentSummary.documentId === null
-            ? {}
-            : { documentId: documentSummary.documentId })}
-        />
+        <DocumentRowPlace>
+          <DocumentApp
+            localId={documentSummary.id}
+            readOnly
+            {...(documentSummary.containerId === null
+              ? {}
+              : { containerId: documentSummary.containerId })}
+            {...(documentSummary.documentId === null
+              ? {}
+              : { documentId: documentSummary.documentId })}
+          />
+        </DocumentRowPlace>
       </DocumentHistoryViewContext.Provider>
     </div>
   );

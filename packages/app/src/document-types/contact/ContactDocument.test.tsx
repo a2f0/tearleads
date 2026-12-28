@@ -29,6 +29,7 @@ import {
   DocumentReadOnlyContext,
 } from "../../stores/documents/DocumentsProvider";
 import { ATTACH_FAILED_LABEL } from "../shared/AttachmentPreviewNotice";
+import { DocumentRowPlace } from "../shared/DocumentRowPlace";
 import { ContactDocument, ContactDocumentFields } from "./ContactDocument";
 import type { ContactFieldValues } from "./contactFieldDescriptors";
 
@@ -84,7 +85,9 @@ function documentTree(store: DocumentStore, readOnly = false, viewing = false) {
           <DocumentReadOnlyContext.Provider value={readOnly}>
             <LogProvider>
               {viewing ? <ToolbarProbe /> : null}
-              <ContactDocument initialEditing={!viewing} localId="contact" />
+              <DocumentRowPlace>
+                <ContactDocument initialEditing={!viewing} localId="contact" />
+              </DocumentRowPlace>
             </LogProvider>
           </DocumentReadOnlyContext.Provider>
         </DocumentContext.Provider>
@@ -403,15 +406,17 @@ test("Explorer resolves address attribution from signed uploader segments", asyn
   });
   const view = render(documentTree(fixture.store));
   fireEvent.click(view.getByRole("button", { name: "Details / attribution" }));
-  const dialog = within(view.getByRole("dialog"));
-  await waitFor(() => expect(dialog.getByText("set by uploader")).toBeTruthy());
-  expect(dialog.getByText(/2026-01-01 10:00 by uploader/)).toBeTruthy();
+  const detail = within(
+    view.getByRole("region", { name: "Address — attribution" }),
+  );
+  await waitFor(() => expect(detail.getByText("set by uploader")).toBeTruthy());
+  expect(detail.getByText(/2026-01-01 10:00 by uploader/)).toBeTruthy();
   expect(
-    dialog.getByText("2026-01-02 10:00, writer not verified"),
+    detail.getByText("2026-01-02 10:00, writer not verified"),
   ).toBeTruthy();
-  expect(dialog.queryByText(/untrusted/)).toBeNull();
-  expect(dialog.getAllByText("set by uploader")).toHaveLength(1);
-  expect(dialog.getAllByText("Unknown")).toHaveLength(6);
+  expect(detail.queryByText(/untrusted/)).toBeNull();
+  expect(detail.getAllByText("set by uploader")).toHaveLength(1);
+  expect(detail.getAllByText("Unknown")).toHaveLength(6);
 });
 
 test.each(["trash", "permission", "hydration"] as const)(
