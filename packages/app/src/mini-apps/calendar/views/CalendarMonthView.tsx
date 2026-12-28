@@ -13,6 +13,7 @@ import {
   type CalendarRenderedOccurrence,
   getWeekdayHeaders,
 } from "../model/calendarViewModel";
+import { CalendarEntryButton } from "./CalendarEntryButton";
 
 const MAX_PILLS_PER_CELL = 3;
 
@@ -78,14 +79,12 @@ function CalendarMonthDayCell(params: {
       </div>
       <div className="calendar-month-cell-items">
         {visible.map((entry) => (
-          <button
+          <CalendarEntryButton
             key={entry.occurrence.occurrenceKey}
             className="calendar-event-chip"
-            data-calendar-entry="true"
-            onClick={() => onOpenEntry(entry)}
-            style={{ backgroundColor: entry.colorCssVar }}
+            entry={entry}
+            onOpenEntry={onOpenEntry}
             title={entry.occurrence.item.title}
-            type="button"
           >
             {!entry.occurrence.allDay && entry.occurrence.startTime ? (
               <span className="calendar-event-chip-time">
@@ -95,7 +94,7 @@ function CalendarMonthDayCell(params: {
             <span className="calendar-event-chip-title">
               {entry.occurrence.item.title}
             </span>
-          </button>
+          </CalendarEntryButton>
         ))}
         {overflow > 0 ? (
           <button

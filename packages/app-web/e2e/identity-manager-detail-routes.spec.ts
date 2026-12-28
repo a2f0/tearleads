@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { expectLinkedBesideSidebar } from "./routedSidebar";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
 import { openSignedInWindowedDesktop } from "./windowedDesktop";
 
@@ -36,20 +37,7 @@ test("a session opens beside the sections on a tablet, and reopens from its link
   await page.setViewportSize({ width: 1180, height: 820 });
   await page.goto("/app/identity-manager/active-sessions");
   await sessionRow(page).click({ timeout: 60_000 });
-  await expect(openSession(page)).toBeVisible();
-  await expect(page).toHaveURL(SESSION_PATH);
-
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  const sections = await page.locator(".routed-pane-sidebar").boundingBox();
-  const detail = await openSession(page).boundingBox();
-  if (!sections || !detail) {
-    throw new Error("Expected the sections beside the session.");
-  }
-  expect(detail.x).toBeGreaterThanOrEqual(sections.x + sections.width);
-
-  await page.reload();
-  await expect(openSession(page)).toBeVisible({ timeout: 60_000 });
-  await expect(page).toHaveURL(SESSION_PATH);
+  await expectLinkedBesideSidebar(page, openSession(page), SESSION_PATH);
   await page.goBack();
   await expect(sessionRow(page)).toBeVisible();
   await expect(page).toHaveURL(SESSIONS_PATH);

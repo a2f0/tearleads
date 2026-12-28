@@ -18,6 +18,7 @@ import {
   type CalendarRenderedOccurrence,
   formatCalendarDayLabel,
 } from "../model/calendarViewModel";
+import { CalendarEntryButton } from "./CalendarEntryButton";
 
 function formatOccurrenceTime(entry: CalendarRenderedOccurrence): string {
   const { occurrence } = entry;
@@ -69,11 +70,11 @@ const CalendarAgendaDaySection = memo(
                   key={entry.occurrence.occurrenceKey}
                   className="calendar-agenda-item"
                 >
-                  <button
+                  <CalendarEntryButton
                     className="calendar-agenda-row"
-                    onClick={() => onOpenEntry(entry)}
-                    style={{ backgroundColor: entry.colorCssVar }}
-                    type="button"
+                    entry={entry}
+                    hasDateMenu
+                    onOpenEntry={onOpenEntry}
                   >
                     <span className="calendar-agenda-time">
                       {formatOccurrenceTime(entry)}
@@ -87,7 +88,7 @@ const CalendarAgendaDaySection = memo(
                       ) : null}
                     </span>
                     <span className="calendar-agenda-badge">{badge}</span>
-                  </button>
+                  </CalendarEntryButton>
                 </li>
               );
             })}

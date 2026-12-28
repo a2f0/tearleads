@@ -11,8 +11,7 @@ import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
  * | --------------------- | -------------------------- | -------------------------- | -------------------------------- | --------------------- | ---------------------------------- |
  * | closed                | target modal (phase: form) | (same)                     | (same)                           | closed                | closed                             |
  * | creating-event        | replaced (ignored if busy) | form -> saving -> closed   | (same)                           | closed (ignored busy) | closed if no writable calendar     |
- * | editing-event(s)      | replaced (ignored if busy) | form -> saving -> closed   | form <-> confirming <-> deleting | closed (ignored busy) | viewing-item if read-only / closed |
- * | viewing-item          | replaced                   | (same)                     | (same)                           | closed                | (same)                             |
+ * | editing-event(s)      | replaced (ignored if busy) | form -> saving -> closed   | form <-> confirming <-> deleting | closed (ignored busy) | closed if missing or read-only     |
  * | creating-calendar     | replaced (ignored if busy) | form -> saving -> closed   | (same)                           | closed (ignored busy) | (same)                             |
  * | editing-calendar(s)   | replaced (ignored if busy) | form -> saving -> closed   | (same)                           | closed (ignored busy) | closed if missing or read-only     |
  * | importing-ics         | replaced (ignored if busy) | form -> saving -> closed   | (same)                           | closed (ignored busy) | (same)                             |
@@ -53,12 +52,6 @@ export type CalendarModalState =
   | {
       readonly phase: CalendarWritableModalPhase;
       readonly status: "importing-ics";
-    }
-  | {
-      readonly item: CalendarItemRow;
-      readonly occurrenceDate: string;
-      readonly source: CalendarSourceRow | null;
-      readonly status: "viewing-item";
     };
 
 export type CalendarModalEvent =
@@ -83,8 +76,8 @@ export type CalendarModalEvent =
   | {
       readonly item: CalendarItemRow;
       readonly occurrenceDate: string;
-      readonly source: CalendarSourceRow | null;
-      readonly type: "open-item";
+      readonly source: CalendarSourceRow;
+      readonly type: "open-edit-event";
     }
   | { readonly opId: number; readonly type: "save-failed" }
   | { readonly opId: number; readonly type: "save-succeeded" }
@@ -103,7 +96,7 @@ export const INITIAL_CALENDAR_MODAL_STATE: CalendarModalState = {
 };
 
 function isCalendarModalBusy(state: CalendarModalState): boolean {
-  if (state.status === "closed" || state.status === "viewing-item") {
+  if (state.status === "closed") {
     return false;
   }
   return state.phase.status === "saving" || state.phase.status === "deleting";
@@ -118,26 +111,28 @@ function hasAnyWritableSource(
   return false;
 }
 
-function openItemModal(
+/** Whether Calendar itself edits the item; every other item only opens. */
+export function canEditCalendarItem(
   item: CalendarItemRow,
-  occurrenceDate: string,
   source: CalendarSourceRow | null,
-): CalendarModalState {
-  if (item.category === "event" && item.rowId !== null && source?.canWrite) {
-    return {
-      item,
-      occurrenceDate,
-      phase: FORM_PHASE,
-      source,
-      status: "editing-event",
-    };
-  }
-  return {
-    item,
-    occurrenceDate,
-    source,
-    status: "viewing-item",
-  };
+): source is CalendarSourceRow {
+  return (
+    item.category === "event" &&
+    item.rowId !== null &&
+    source?.canWrite === true
+  );
+}
+
+/** The event being edited, once its calendar is found to be read-only. */
+export function findReadOnlyEditedEvent(
+  state: CalendarModalState,
+  sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>,
+): Extract<CalendarModalState, { readonly status: "editing-event" }> | null {
+  return state.status === "editing-event" &&
+    !isCalendarModalBusy(state) &&
+    sourcesByLocalId.get(state.source.localId)?.canWrite === false
+    ? state
+    : null;
 }
 
 function reconcileEditingEvent(
@@ -145,15 +140,7 @@ function reconcileEditingEvent(
   sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>,
 ): CalendarModalState {
   const live = sourcesByLocalId.get(state.source.localId);
-  if (!live) return INITIAL_CALENDAR_MODAL_STATE;
-  if (!live.canWrite) {
-    return {
-      item: state.item,
-      occurrenceDate: state.occurrenceDate,
-      source: live,
-      status: "viewing-item",
-    };
-  }
+  if (!live?.canWrite) return INITIAL_CALENDAR_MODAL_STATE;
   return live === state.source ? state : { ...state, source: live };
 }
 
@@ -188,7 +175,7 @@ function transitionSaveEvent(
   state: CalendarModalState,
   event: CalendarModalSaveEvent,
 ): CalendarModalState {
-  if (state.status === "closed" || state.status === "viewing-item") {
+  if (state.status === "closed") {
     return state;
   }
   switch (event.type) {
@@ -257,8 +244,8 @@ type CalendarModalOpenEvent = Extract<
       | "open-create-calendar"
       | "open-create-event"
       | "open-edit-calendar"
-      | "open-import-ics"
-      | "open-item";
+      | "open-edit-event"
+      | "open-import-ics";
   }
 >;
 
@@ -269,8 +256,8 @@ export function isCalendarModalOpenEvent(
     case "open-create-calendar":
     case "open-create-event":
     case "open-edit-calendar":
+    case "open-edit-event":
     case "open-import-ics":
-    case "open-item":
       return true;
     case "begin-delete":
     case "begin-save":
@@ -313,10 +300,18 @@ function transitionOpenModal(
             status: "editing-calendar",
           }
         : state;
+    case "open-edit-event":
+      return canEditCalendarItem(event.item, event.source)
+        ? {
+            item: event.item,
+            occurrenceDate: event.occurrenceDate,
+            phase: FORM_PHASE,
+            source: event.source,
+            status: "editing-event",
+          }
+        : state;
     case "open-import-ics":
       return { phase: FORM_PHASE, status: "importing-ics" };
-    case "open-item":
-      return openItemModal(event.item, event.occurrenceDate, event.source);
   }
 }
 
@@ -342,8 +337,8 @@ export function transitionCalendarModal(
     case "open-create-calendar":
     case "open-create-event":
     case "open-edit-calendar":
+    case "open-edit-event":
     case "open-import-ics":
-    case "open-item":
       return transitionOpenModal(state, event);
     case "sources-changed":
       return reconcileSourcesChanged(state, event.sourcesByLocalId);
