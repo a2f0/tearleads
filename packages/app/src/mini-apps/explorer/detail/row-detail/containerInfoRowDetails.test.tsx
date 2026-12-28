@@ -204,22 +204,25 @@ test("wide rows open the same detail", () => {
   ).toBe(EVENT_HASH);
 });
 
+/** The sync cursors with their tab, and a link to the first of them. */
+function SyncTab() {
+  const { openInfoRow, selectInfoTab } = useExplorerInfoNavigation();
+  const createButton = (text: string, onClick: () => void) =>
+    createElement("button", { onClick, type: "button" }, text);
+  return createElement(
+    Fragment,
+    null,
+    createButton("Sync", () => selectInfoTab("sync")),
+    createButton("Link", () =>
+      openInfoRow(`container-contents:${CONTAINER_ID}`),
+    ),
+    createElement(ExplorerContainerInfoSyncCursorsSection, {
+      remoteInfo: REMOTE_INFO,
+    }),
+  );
+}
+
 test("focus follows a reader into a row, and a tab press back to it", () => {
-  function SyncTab() {
-    const { selectInfoTab } = useExplorerInfoNavigation();
-    return createElement(
-      Fragment,
-      null,
-      createElement(
-        "button",
-        { onClick: () => selectInfoTab("sync"), type: "button" },
-        "Sync",
-      ),
-      createElement(ExplorerContainerInfoSyncCursorsSection, {
-        remoteInfo: REMOTE_INFO,
-      }),
-    );
-  }
   const view = renderInfoPage(createElement(SyncTab));
   fireEvent.click(view.getByRole("button", { name: "Container documents" }));
   expect(document.activeElement?.textContent).toBe(
@@ -230,6 +233,15 @@ test("focus follows a reader into a row, and a tab press back to it", () => {
   expect(document.activeElement).toBe(
     view.getByRole("button", { name: "Container documents" }),
   );
+});
+
+test("focus does not return to a row that a link has since left", () => {
+  const view = renderInfoPage(createElement(SyncTab));
+  fireEvent.click(view.getByRole("button", { name: "Container documents" }));
+  fireEvent.click(view.getByRole("button", { name: "Link" }));
+  fireEvent.click(view.getByRole("button", { name: "Sync" }));
+  expect(view.getByRole("table")).toBeTruthy();
+  expect(document.activeElement).toBe(document.body);
 });
 
 test("a link opens its row without taking focus, and closes when it is gone", () => {

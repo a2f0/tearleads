@@ -40,6 +40,14 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.beforeEach(async () => {
+  // The browser keeps the choice of windows, and the tests share it.
+  const leaveWindows = page.getByRole("button", {
+    exact: true,
+    name: "Switch to iPad / mobile layout",
+  });
+  if (await leaveWindows.isVisible()) {
+    await leaveWindows.click();
+  }
   await page.setViewportSize(TABLET_VIEWPORT);
 });
 

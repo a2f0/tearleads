@@ -103,6 +103,17 @@ test("a linked row says so on a tab whose table did not come", async () => {
   expect(view.getByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeTruthy();
 });
 
+test("a linked row leaves a failed load to its own error", async () => {
+  const view = renderContainerInfoPanel({
+    initialPlace: { rowKey: "container-1", tab: "security" },
+    loadContainerInfo: async () => {
+      throw new Error("info unavailable");
+    },
+  });
+  expect(await view.findByText(/info unavailable/u)).toBeTruthy();
+  expect(view.queryByText(EXPLORER_LABELS.infoRowDetailNotLoaded)).toBeNull();
+});
+
 // The SDK binds the submitted label to the signed group name, so the label
 // bound is exactly the one displayed for the chosen id when Share is clicked.
 // A read-model relabel between the choice and the submit therefore changes the

@@ -139,16 +139,12 @@ function ExplorerContainerInfoRemoteNote(params: {
       <MiniAppStatus>{EXPLORER_LABELS.containerInfoOffline}</MiniAppStatus>
     );
   }
-  if (params.isLoadingContainerInfo) {
+  if (params.isLoadingContainerInfo || params.containerInfoError) {
     return null;
   }
   return (
     <>
-      {params.containerInfoError ? null : (
-        <MiniAppStatus>
-          {EXPLORER_LABELS.containerInfoNoRemoteInfo}
-        </MiniAppStatus>
-      )}
+      <MiniAppStatus>{EXPLORER_LABELS.containerInfoNoRemoteInfo}</MiniAppStatus>
       <ExplorerInfoUnlistedRow />
     </>
   );

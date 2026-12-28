@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId } from "react";
 import {
   MiniAppButton,
   MiniAppCopyValue,
@@ -12,6 +12,7 @@ import {
   MiniAppTableText,
 } from "../../../../components/mini-app/MiniAppTable";
 import { useFocusOnMount } from "../../../../components/mini-app/useFocusOnMount";
+import { useVisitedKey } from "../../../../components/mini-app/useVisitedKey";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
 import { useExplorerInfoNavigation } from "./ExplorerInfoNavigation";
@@ -105,20 +106,6 @@ function hasTextSelection(): boolean {
   return selection !== null && !selection.isCollapsed;
 }
 
-/** The row last opened here, not by a link, until the reader is back from it. */
-function useVisitedRowKey(openKey: string | null) {
-  const [visitedKey, setVisitedKey] = useState<string | null>(null);
-  const previousOpenKeyRef = useRef(openKey);
-  // Runs after the table's own effects, so the row has taken focus by then.
-  useEffect(() => {
-    if (previousOpenKeyRef.current !== null && openKey === null) {
-      setVisitedKey(null);
-    }
-    previousOpenKeyRef.current = openKey;
-  }, [openKey]);
-  return [visitedKey, setVisitedKey] as const;
-}
-
 /** Says that no list here holds the row the route names, or none does yet. */
 export function ExplorerInfoUnlistedRow() {
   const { place } = useExplorerInfoNavigation();
@@ -151,7 +138,7 @@ export function useExplorerInfoRowDetail<TRow>(params: {
   const { allRowsLoaded, getDetail, getKey, rows } = params;
   const { closeInfoRow, openInfoRow, place } = useExplorerInfoNavigation();
   const { rowKey } = place;
-  const [visitedKey, setVisitedKey] = useVisitedRowKey(rowKey);
+  const [visitedKey, setVisitedKey] = useVisitedKey(rowKey);
   const openRow =
     rowKey === null ? undefined : rows.find((row) => getKey(row) === rowKey);
   const missing = rowKey !== null && openRow === undefined;
