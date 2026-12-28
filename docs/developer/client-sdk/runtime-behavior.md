@@ -281,28 +281,39 @@ trailing refresh.
 `client.organizations.loadPolicyHistory(beforeVersion?)` returns at most 32 rows,
 newest first, each with its signer and what it changed. The Rust engine reads and
 verifies them
-([`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs))
-at the organization state hash of the local read model. Sync may already have
-verified a newer head than that one: the history is then read up to the local
-[checkpoint](../../glossary/sync.md#checkpoint), and must still contain the head
-the read model names. The signed directory of
-each version comes from `GET /organizations/:organizationId/policy-history` and
-must be the one that version signed. The group versions it names come from the
-verified histories this device holds, and otherwise from the server, with
-[Admins](../../glossary/principals.md#organization-admins-group) first because
-the states of the other groups cite them. This read endpoint is available to
-current organization members, including non-admin members.
+([`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs),
+[`policy_history_page_parallel.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_parallel.rs))
+at the organization state hash of the local read model, catching up to any newer
+local [checkpoint](../../glossary/sync.md#checkpoint) while requiring it to
+contain the read model's head. Verified organization directory payloads are cached
+in SQLite (`organization_policy_directories`) and re-bound to each version's
+signed `payloadCiphertextHash` on read: when all directories and cited group heads
+are locally held, `loadPolicyHistory` completes offline with zero HTTP; when a
+contiguous cached prefix has its group heads held locally, only newer directories
+are fetched via `GET /organizations/:organizationId/policy-history?afterVersion=...`;
+remaining uncached groups verify
+[Admins](../../glossary/principals.md#organization-admins-group) first, then fan
+out up to 4 concurrent foreground slots, emitting `"org-policy-history"` progress
+updates (`EngineClient.onPolicyHistoryUpdated`) without invalidating unrelated
+`"org-manager"` ViewModel snapshots.
+`client.organizations.loadLocalPolicyHistory(beforeVersion?)` reads a zero-HTTP,
+offline-capable verified snapshot directly from SQLite
+([`policy_history_page_local.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_local.rs)),
+setting `isComplete: true` once every directory and cited group on the page is
+held locally. This read endpoint is available to current organization members,
+including non-admin members.
 
-`OrganizationPolicyHistoryEntry.groupChanges` describes group creation,
-deletion, membership, grants, and key rotation; `null` means the server gave no
-answer about the groups. The server keeps the own history of a deleted group to
-itself. If a page needs it, the `changes` and `grantChanges` of that group are
-`null`, and the other groups on the page keep theirs. The exported
+`OrganizationPolicyHistoryEntry.groupChanges` describes group creation, deletion,
+membership, grants, and key rotation; `null` means the server gave no answer or
+directories are not yet cached locally. Each
 [`OrganizationPolicyGroupChange`](../../../packages/client-sdk/src/workflows/organizations/policyHistory/policyHistoryTypes.ts)
-and `OrganizationPolicyGrantChange` types describe those details. They are
-derived on every read and not persisted; only the verified group histories behind
-them are. The app resolves current group names and roster profile names through
-local projections; missing or deleted names fall back to identifiers.
+carries `groupDetailsStatus` (`OrganizationPolicyGroupDetailsStatus`: `"ready"`,
+`"pending"`, or `"unavailable"`) to distinguish hydrating details (`"pending"`)
+from a deleted group whose own history the server withholds (`"unavailable"`,
+with `changes` and `grantChanges` set to `null`). Only the verified group
+histories and bound directory ciphertexts behind them are persisted; the app
+resolves current group names and roster profile names through local projections,
+falling back to identifiers.
 
 Without an answer from the server, the newest page is `null`, or keeps its
 verified rows and reports unavailable group details. An older page fails instead,

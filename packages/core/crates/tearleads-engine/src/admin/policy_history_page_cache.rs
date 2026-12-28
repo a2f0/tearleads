@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_core::canonical::StringSet;
 
@@ -15,11 +16,12 @@ use super::policy_history::{
 use super::policy_history_bundle::{
     extract_projection_member_user_ids, try_load_cached_principal_history,
 };
-use super::policy_history_catch_up::{contains_head, false_group_policy};
-use super::policy_history_directory::{founder_of, is_false_policy};
+use super::policy_history_catch_up::contains_head;
+use super::policy_history_directory::founder_of;
 use super::policy_history_page::{PageDirectories, PageGroups, PageWindow};
 use super::policy_history_page_held::{
-    entries_of, held_history, held_index_entries, load_cached_directory_prefix, needed_group_heads,
+    held_index_entries, load_cached_directory_prefix, load_checked_held_admins, needed_group_heads,
+    resolve_held_group_entries,
 };
 use super::policy_history_persist::assert_no_checkpoint_rollback;
 use super::policy_history_resume::{
@@ -39,13 +41,8 @@ pub(super) fn resolve_local_page_groups<S: StoragePort + ?Sized>(
     let admins = directories.admins.clone();
     let admin_group_id = admins.principal_id.clone();
     let founder = founder_of(storage, organization_id)?;
-    let held_admins = held_history(storage, &admin_group_id)?;
-    if held_admins
-        .as_ref()
-        .is_some_and(|held| is_false_policy(held, &admins, &admin_group_id, founder.as_deref()))
-    {
-        return Err(false_group_policy(organization_id, &admin_group_id));
-    }
+    let held_admins =
+        load_checked_held_admins(storage, organization_id, &admins, founder.as_deref())?;
     let admins_held = held_admins
         .as_ref()
         .is_some_and(|held| contains_head(held, &admins.state_hash))
@@ -53,24 +50,15 @@ pub(super) fn resolve_local_page_groups<S: StoragePort + ?Sized>(
     let mut states = BTreeMap::new();
     let mut pending = StringSet::new();
     for (group_id, needed) in needed_group_heads(&directories) {
-        let held = if group_id == admin_group_id {
-            held_admins.clone()
-        } else {
-            held_history(storage, &group_id)?
-        };
-        if let Some(held) = held {
-            if needed
-                .iter()
-                .any(|head| is_false_policy(&held, head, &admin_group_id, founder.as_deref()))
-            {
-                return Err(false_group_policy(organization_id, &group_id));
-            }
-            if let Some(entries) = entries_of(held, &needed) {
-                states.extend(entries);
-                continue;
-            }
-        }
-        if let Some(entries) = held_index_entries(storage, &needed) {
+        if let Some(entries) = resolve_held_group_entries(
+            storage,
+            organization_id,
+            &group_id,
+            &admin_group_id,
+            founder.as_deref(),
+            held_admins.as_ref(),
+            &needed,
+        )? {
             states.extend(entries);
             continue;
         }
@@ -85,6 +73,87 @@ pub(super) fn resolve_local_page_groups<S: StoragePort + ?Sized>(
             unavailable: StringSet::new(),
         },
         is_complete,
+    ))
+}
+
+fn build_verified_summary(
+    scope_id: String,
+    head: super::policy_types::PrincipalHeadRef,
+    entries: Vec<Value>,
+) -> Option<VerifiedPrincipalHistorySummary> {
+    let authority_states = authority_states_of(&entries)?;
+    let last_entry = entries.last();
+    let member_user_ids = last_entry
+        .and_then(|e| e.get("projection"))
+        .map(extract_projection_member_user_ids)
+        .unwrap_or_default();
+    let encapsulation_public_key = last_entry
+        .and_then(|e| e.pointer("/state/encapsulationPublicKey"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let tree_size = head.version;
+    Some(VerifiedPrincipalHistorySummary {
+        scope_id,
+        head,
+        encapsulation_public_key,
+        member_user_ids,
+        current_bundle: None,
+        entries,
+        authority_states,
+        index_root_hash: String::new(),
+        tree_size,
+        pages_fetched: 0,
+    })
+}
+
+/// Truncates a verified summary to an earlier verified prefix ending at
+/// `expected_state_hash`, or returns `None` if `expected_state_hash` is absent.
+pub(super) fn truncate_summary_to_hash(
+    summary: VerifiedPrincipalHistorySummary,
+    expected_state_hash: &str,
+) -> Option<VerifiedPrincipalHistorySummary> {
+    if summary.head.state_hash == expected_state_hash {
+        return Some(summary);
+    }
+    let pos = summary.entries.iter().position(|entry| {
+        entry.pointer("/state/stateHash").and_then(Value::as_str) == Some(expected_state_hash)
+    })?;
+    let mut entries = summary.entries;
+    entries.truncate(pos + 1);
+    let head = parse_head_from_state(entries.last()?.get("state")?).ok()?;
+    build_verified_summary(summary.scope_id, head, entries)
+}
+
+/// Loads the full untruncated locally verified prefix summary for a principal
+/// from `principal_history_*`, performing zero HTTP.
+pub(super) fn load_local_resumed_summary<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<Option<VerifiedPrincipalHistorySummary>, SyncError> {
+    let req = ResumeHistoryRequest {
+        organization_id,
+        principal_type,
+        principal_id,
+        checkpoint: &PrincipalPolicyPin::OwnerOnly,
+        external_authority: None,
+        check_external_authority: false,
+        expected_references: &[],
+    };
+    let ResumeHistoryOutcome::Valid(resumed) = try_resume_verified_history(storage, &req)? else {
+        return Ok(None);
+    };
+    let entries: Vec<Value> = resumed
+        .leaf_entries
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect();
+    Ok(build_verified_summary(
+        principal_history_scope_id(principal_type, principal_id),
+        resumed.head,
+        entries,
     ))
 }
 
@@ -108,68 +177,18 @@ pub(super) fn load_local_verified_summary<S: StoragePort + ?Sized>(
     )? {
         return Ok(Some(summary));
     }
-    let req = ResumeHistoryRequest {
-        organization_id,
-        principal_type,
-        principal_id,
-        checkpoint: &PrincipalPolicyPin::OwnerOnly,
-        external_authority: None,
-        check_external_authority: false,
-        expected_references: &[],
-    };
-    let ResumeHistoryOutcome::Valid(resumed) = try_resume_verified_history(storage, &req)? else {
+    let Some(full) =
+        load_local_resumed_summary(storage, organization_id, principal_type, principal_id)?
+    else {
         return Ok(None);
     };
-    let mut entries: Vec<Value> = resumed
-        .leaf_entries
-        .into_iter()
-        .map(|(_, entry)| entry)
-        .collect();
-    let head = if resumed.head.state_hash == expected_state_hash {
-        resumed.head
-    } else if allow_prefix_truncation {
-        let Some(pos) = entries.iter().position(|entry| {
-            entry.pointer("/state/stateHash").and_then(Value::as_str) == Some(expected_state_hash)
-        }) else {
-            return Ok(None);
-        };
-        entries.truncate(pos + 1);
-        let Some(state) = entries.last().and_then(|entry| entry.get("state")) else {
-            return Ok(None);
-        };
-        let Ok(head) = parse_head_from_state(state) else {
-            return Ok(None);
-        };
-        head
-    } else {
-        return Ok(None);
-    };
-    let Some(authority_states) = authority_states_of(&entries) else {
-        return Ok(None);
-    };
-    let last_entry = entries.last();
-    let member_user_ids = last_entry
-        .and_then(|e| e.get("projection"))
-        .map(extract_projection_member_user_ids)
-        .unwrap_or_default();
-    let encapsulation_public_key = last_entry
-        .and_then(|e| e.pointer("/state/encapsulationPublicKey"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let tree_size = head.version;
-    Ok(Some(VerifiedPrincipalHistorySummary {
-        scope_id: principal_history_scope_id(principal_type, principal_id),
-        head,
-        encapsulation_public_key,
-        member_user_ids,
-        current_bundle: None,
-        entries,
-        authority_states,
-        index_root_hash: String::new(),
-        tree_size,
-        pages_fetched: 0,
-    }))
+    if full.head.state_hash == expected_state_hash {
+        return Ok(Some(full));
+    }
+    if allow_prefix_truncation {
+        return Ok(truncate_summary_to_hash(full, expected_state_hash));
+    }
+    Ok(None)
 }
 
 /// Loads a locally verified organization summary at `expected_state_hash` only
@@ -239,9 +258,9 @@ pub fn is_org_policy_window_warm<S: StoragePort + ?Sized>(
     let Ok(directories) = window.directories_from_bound(&cached.bound) else {
         return Ok(false);
     };
-    let Ok((_, is_complete)) = resolve_local_page_groups(storage, organization_id, directories)
-    else {
-        return Ok(false);
-    };
-    Ok(is_complete)
+    match resolve_local_page_groups(storage, organization_id, directories) {
+        Ok((_, is_complete)) => Ok(is_complete),
+        Err(SyncError::Repo(RepoError::FalseGroupPolicy(_)) | SyncError::Keying(_)) => Ok(false),
+        Err(err) => Err(err),
+    }
 }

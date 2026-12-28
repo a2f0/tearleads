@@ -221,7 +221,7 @@ pub(crate) fn start_six_group_parallel_fanout() -> (
     assert_eq!(reqs.len(), 1);
     let wf_id = started["activeForegroundWorkflowIds"][0].as_u64().unwrap();
 
-    // 2. Deliver org history -> requests directory page and emits progressive org-manager invalidation.
+    // 2. Deliver org history -> requests directory page and emits narrow org-policy-history signal.
     let after_org = deliver_json(
         &host,
         &mut state,
@@ -229,12 +229,15 @@ pub(crate) fn start_six_group_parallel_fanout() -> (
         200,
         &single_version_history_json(&fixture.org),
     );
-    assert!(invalidated_slices(&after_org).contains(&"org-manager".to_owned()));
+    assert_eq!(
+        invalidated_slices(&after_org),
+        vec!["org-policy-history".to_owned()]
+    );
     let dir_reqs = send_http_effects(&after_org);
     assert_eq!(dir_reqs.len(), 1);
     assert!(dir_reqs[0].1.contains("/policy-history?"));
 
-    // 3. Deliver directory page -> emits org-manager invalidation and dispatches Admins ALONE first.
+    // 3. Deliver directory page -> emits org-policy-history signal and dispatches Admins ALONE first.
     let after_dirs = deliver_json(
         &host,
         &mut state,
@@ -242,7 +245,10 @@ pub(crate) fn start_six_group_parallel_fanout() -> (
         200,
         &directory_page_json(&fixture),
     );
-    assert!(invalidated_slices(&after_dirs).contains(&"org-manager".to_owned()));
+    assert_eq!(
+        invalidated_slices(&after_dirs),
+        vec!["org-policy-history".to_owned()]
+    );
     let admin_reqs = send_http_effects(&after_dirs);
     assert_eq!(admin_reqs.len(), 1);
     assert!(admin_reqs[0].1.contains(&fixture.groups[0].head.state_hash));
@@ -255,7 +261,10 @@ pub(crate) fn start_six_group_parallel_fanout() -> (
         200,
         &single_version_history_json(&fixture.groups[0]),
     );
-    assert!(invalidated_slices(&after_admins).contains(&"org-manager".to_owned()));
+    assert_eq!(
+        invalidated_slices(&after_admins),
+        vec!["org-policy-history".to_owned()]
+    );
     let fanout = send_http_effects(&after_admins);
     assert_eq!(
         fanout.len(),
@@ -279,6 +288,14 @@ pub(crate) fn start_six_group_parallel_fanout() -> (
     assert_eq!(after_admins["canStartForegroundConcurrent"], false);
 
     (host, state, fixture, wf_id, fanout)
+}
+
+fn find_group<'a>(fixture: &'a SixGroupOrgFixture, url: &str) -> &'a SignedPrincipalPolicyOutput {
+    fixture
+        .groups
+        .iter()
+        .find(|g| url.contains(&g.head.state_hash))
+        .unwrap()
 }
 
 fn read_local_org_page(
@@ -320,11 +337,7 @@ fn parallel_org_history_caps_at_four_slots_invalidates_progressively_and_serves_
     // Deliver all remaining 5 groups (4 in flight + 1 queued).
     let mut final_status = Value::Null;
     while let Some((req_id, url)) = inflight.pop() {
-        let group = fixture
-            .groups
-            .iter()
-            .find(|g| url.contains(&g.head.state_hash))
-            .unwrap();
+        let group = find_group(&fixture, &url);
         let status = deliver_json(
             &host,
             &mut state,
@@ -338,7 +351,10 @@ fn parallel_org_history_caps_at_four_slots_invalidates_progressively_and_serves_
         );
         inflight.extend(send_http_effects(&status));
         if status["lastWorkflowResult"].is_null() {
-            assert!(invalidated_slices(&status).contains(&"org-manager".to_owned()));
+            assert_eq!(
+                invalidated_slices(&status),
+                vec!["org-policy-history".to_owned()]
+            );
         } else {
             final_status = status;
         }
@@ -378,11 +394,7 @@ fn parallel_org_history_cancels_all_sibling_slots_atomically_on_refusal_offline_
     // 1. Terminal refusal on 1 of 4 parallel slots clears all sibling slots immediately.
     let (host, mut state, fixture, _wf_id, inflight) = start_six_group_parallel_fanout();
     let (bad_req, bad_url) = inflight[0].clone();
-    let group = fixture
-        .groups
-        .iter()
-        .find(|g| bad_url.contains(&g.head.state_hash))
-        .unwrap();
+    let group = find_group(&fixture, &bad_url);
     let mut forged = single_version_history_json(group);
     forged["currentState"]["signature"] = json!("AAAA");
     let refused = deliver_json(&host, &mut state, bad_req, 200, &forged);
@@ -415,4 +427,65 @@ fn parallel_org_history_cancels_all_sibling_slots_atomically_on_refusal_offline_
         assert_eq!(cancelled[0]["requestId"], wf_id);
         assert_eq!(res["activeHttpRequestIds"], json!([]));
     }
+}
+
+#[test]
+fn parallel_org_history_cancels_all_sibling_slots_on_session_refusal_and_restore() {
+    // 1. Session refusal (401) on 1 of 4 parallel slots fails the workflow once and drops siblings.
+    let (host, mut state, fixture, wf_id, inflight) = start_six_group_parallel_fanout();
+    let refused = deliver_json(
+        &host,
+        &mut state,
+        inflight[0].0,
+        401,
+        &json!({ "error": "Unauthorized", "code": "invalid_session" }),
+    );
+    assert_eq!(refused["lastWorkflowResult"]["ok"], false);
+    assert_eq!(refused["lastWorkflowResult"]["requestId"], wf_id);
+    assert_eq!(refused["activeHttpRequestIds"], json!([]));
+    assert_eq!(refused["activeForegroundWorkflowIds"], json!([]));
+    // Late sibling 200 produces no duplicate workflow result.
+    let late = deliver_json(
+        &host,
+        &mut state,
+        inflight[1].0,
+        200,
+        &single_version_history_json(find_group(&fixture, &inflight[1].1)),
+    );
+    assert!(late["lastWorkflowResult"].is_null());
+
+    // 2. Backup restore while 4 parallel slots are in flight emits 1 replay_diverged and drops siblings.
+    let (h2, mut st2, fix2, wf_id2, inflight2) = start_six_group_parallel_fanout();
+    st2.note_restore(&h2);
+    let restored = deliver_json(
+        &h2,
+        &mut st2,
+        inflight2[0].0,
+        200,
+        &single_version_history_json(find_group(&fix2, &inflight2[0].1)),
+    );
+    assert_eq!(restored["lastWorkflowResult"]["ok"], false);
+    assert_eq!(restored["lastWorkflowResult"]["requestId"], wf_id2);
+    assert_eq!(
+        restored["lastWorkflowResult"]["errorCode"],
+        "replay_diverged"
+    );
+    let active_after_restore = restored["activeHttpRequestIds"].as_array().unwrap();
+    for (req_id, _) in &inflight2 {
+        assert!(
+            !active_after_restore.contains(&json!(req_id)),
+            "stale sibling slot {req_id} must be dropped on restore: {active_after_restore:?}"
+        );
+    }
+    assert_eq!(restored["activeForegroundWorkflowIds"], json!([]));
+    assert!(
+        deliver_json(
+            &h2,
+            &mut st2,
+            inflight2[1].0,
+            200,
+            &single_version_history_json(find_group(&fix2, &inflight2[1].1)),
+        )["lastWorkflowResult"]
+            .is_null()
+    );
 }

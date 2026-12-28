@@ -150,6 +150,25 @@ pub(super) fn persist_verified_organization_directories<S: StoragePort + ?Sized>
     Ok(())
 }
 
+/// Recomputes SHA-256 over a cached `organization_policy_directories` row's
+/// `ciphertext` and binds it to the Merkle-verified signed `entry`.
+pub(super) fn bind_cached_directory_row(
+    organization_id: &str,
+    reference: PrincipalHeadRef,
+    ciphertext: &str,
+    entry: &Value,
+) -> Option<VerifiedOrganizationDirectoryPayload> {
+    let ciphertext_hash = hex_lower(&principal_state_payload_ciphertext_hash(ciphertext));
+    let descriptor = directory_in(ciphertext, organization_id).ok()?;
+    let ev = OrganizationDirectoryPayloadEvidence {
+        reference,
+        ciphertext: ciphertext.to_owned(),
+        ciphertext_hash,
+        descriptor,
+    };
+    bind_organization_directory_payload(&ev, entry).ok()
+}
+
 /// Loads and cryptographically binds the longest contiguous cached directory
 /// prefix starting at `window.directory_version_range().0`.
 ///
@@ -206,20 +225,9 @@ pub(super) fn load_cached_directory_prefix<S: StoragePort + ?Sized>(
             stopped = true;
             continue;
         };
-        let ciphertext_hash = hex_lower(&principal_state_payload_ciphertext_hash(&row.ciphertext));
-        let Ok(descriptor) = directory_in(&row.ciphertext, organization_id) else {
-            stopped = true;
-            continue;
-        };
-        let ev = OrganizationDirectoryPayloadEvidence {
-            reference,
-            ciphertext: row.ciphertext.clone(),
-            ciphertext_hash,
-            descriptor,
-        };
-        match bind_organization_directory_payload(&ev, entry) {
-            Ok(verified) => bound.push(verified),
-            Err(_) => stopped = true,
+        match bind_cached_directory_row(organization_id, reference, &row.ciphertext, entry) {
+            Some(verified) => bound.push(verified),
+            None => stopped = true,
         }
     }
     let max_version = bound.last().map(|item| item.reference.version);
@@ -229,6 +237,61 @@ pub(super) fn load_cached_directory_prefix<S: StoragePort + ?Sized>(
         max_version,
         is_complete,
     })
+}
+
+/// Loads the locally held `Admins` bundle and fails closed if it is a false
+/// policy with respect to `admins_head` and `founder`.
+pub(super) fn load_checked_held_admins<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    admins_head: &PrincipalHeadRef,
+    founder: Option<&str>,
+) -> Result<Option<VerifiedPrincipalHistorySummary>, SyncError> {
+    let held_admins = held_history(storage, &admins_head.principal_id)?;
+    if held_admins
+        .as_ref()
+        .is_some_and(|held| is_false_policy(held, admins_head, &admins_head.principal_id, founder))
+    {
+        return Err(false_group_policy(
+            organization_id,
+            &admins_head.principal_id,
+        ));
+    }
+    Ok(held_admins)
+}
+
+/// Resolves all locally held entries for `needed` heads of `group_id`.
+///
+/// Fails closed with [`false_group_policy`] if the held bundle for `group_id`
+/// violates any authority or fork rule against `needed`, `admin_group_id`, or
+/// `founder`. Falls back to the Merkle-verified history index when no bundle
+/// holds all needed entries.
+pub(super) fn resolve_held_group_entries<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    group_id: &str,
+    admin_group_id: &str,
+    founder: Option<&str>,
+    held_admins: Option<&VerifiedPrincipalHistorySummary>,
+    needed: &[PrincipalHeadRef],
+) -> Result<Option<EntriesByHash>, SyncError> {
+    let held = if group_id == admin_group_id {
+        held_admins.cloned()
+    } else {
+        held_history(storage, group_id)?
+    };
+    if let Some(held) = held {
+        if needed
+            .iter()
+            .any(|head| is_false_policy(&held, head, admin_group_id, founder))
+        {
+            return Err(false_group_policy(organization_id, group_id));
+        }
+        if let Some(entries) = entries_of(held, needed) {
+            return Ok(Some(entries));
+        }
+    }
+    Ok(held_index_entries(storage, needed))
 }
 
 /// Checks whether every group head referenced by `cached_prefix` diffs is
@@ -244,37 +307,29 @@ pub(super) fn cached_prefix_group_heads_all_held<S: StoragePort + ?Sized>(
     };
     let admin_group_id = last.descriptor.admin_group_id.as_str();
     let founder = founder_of(storage, organization_id)?;
-    let held_admins = held_history(storage, admin_group_id)?;
-    if let Some(admins_head) = last
+    let held_admins = if let Some(admins_head) = last
         .descriptor
         .group_heads
         .iter()
         .find(|h| h.principal_id == admin_group_id)
-        && held_admins.as_ref().is_some_and(|held| {
-            is_false_policy(held, admins_head, admin_group_id, founder.as_deref())
-        })
     {
-        return Err(false_group_policy(organization_id, admin_group_id));
-    }
+        load_checked_held_admins(storage, organization_id, admins_head, founder.as_deref())?
+    } else {
+        held_history(storage, admin_group_id)?
+    };
     let diffs = window.prefix_group_head_diffs(cached_prefix);
     for (group_id, needed) in needed_group_heads_for_diffs(&diffs) {
-        let held = if group_id == admin_group_id {
-            held_admins.clone()
-        } else {
-            held_history(storage, &group_id)?
-        };
-        if let Some(held) = held {
-            if needed
-                .iter()
-                .any(|head| is_false_policy(&held, head, admin_group_id, founder.as_deref()))
-            {
-                return Err(false_group_policy(organization_id, &group_id));
-            }
-            if entries_of(held, &needed).is_some() {
-                continue;
-            }
-        }
-        if held_index_entries(storage, &needed).is_none() {
+        if resolve_held_group_entries(
+            storage,
+            organization_id,
+            &group_id,
+            admin_group_id,
+            founder.as_deref(),
+            held_admins.as_ref(),
+            &needed,
+        )?
+        .is_none()
+        {
             return Ok(false);
         }
     }
@@ -315,32 +370,18 @@ pub(super) fn plan_directory_group_reads<S: StoragePort + ?Sized>(
     let admins = reads.groups.directories.admins.clone();
     let admin_group_id = admins.principal_id.clone();
     let founder = founder_of(storage, &page.organization_id)?;
-    let held_admins = held_history(storage, &admin_group_id)?;
-    if held_admins
-        .as_ref()
-        .is_some_and(|held| is_false_policy(held, &admins, &admin_group_id, founder.as_deref()))
-    {
-        return Err(false_group_policy(&page.organization_id, &admin_group_id));
-    }
+    let held_admins =
+        load_checked_held_admins(storage, &page.organization_id, &admins, founder.as_deref())?;
     for (group_id, needed) in needed_group_heads(&reads.groups.directories) {
-        let held = if group_id == admin_group_id {
-            held_admins.clone()
-        } else {
-            held_history(storage, &group_id)?
-        };
-        if let Some(held) = held {
-            if needed
-                .iter()
-                .any(|head| is_false_policy(&held, head, &admin_group_id, founder.as_deref()))
-            {
-                return Err(false_group_policy(&page.organization_id, &group_id));
-            }
-            if let Some(entries) = entries_of(held, &needed) {
-                reads.groups.states.extend(entries);
-                continue;
-            }
-        }
-        if let Some(entries) = held_index_entries(storage, &needed) {
+        if let Some(entries) = resolve_held_group_entries(
+            storage,
+            &page.organization_id,
+            &group_id,
+            &admin_group_id,
+            founder.as_deref(),
+            held_admins.as_ref(),
+            &needed,
+        )? {
             reads.groups.states.extend(entries);
             continue;
         }

@@ -182,6 +182,7 @@ export {
   type OrganizationMembership,
   type OrganizationMemberships,
   type OrganizationPolicyGroupChange,
+  type OrganizationPolicyGroupDetailsStatus,
   type OrganizationPolicyHistory,
   type OrganizationPolicyHistoryEntry,
   type OrganizationSyncPauseResult,

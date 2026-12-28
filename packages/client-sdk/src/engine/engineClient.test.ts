@@ -13,6 +13,7 @@ import {
   type EngineClientCommandResult,
   type EngineSliceSnapshot,
   type EngineTransport,
+  type EngineTransportPushHandlers,
 } from "./index";
 
 async function waitUntil(
@@ -408,6 +409,66 @@ describe("createEngineClient with direct NativeEngineHost transport", () => {
       if (finalView.status === "ready") {
         expect(finalView.state.authenticated).toBe(true);
       }
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("org-policy-history push signal fires onPolicyHistoryUpdated without reloading org-manager slice", async () => {
+    const pushRef: { current: EngineTransportPushHandlers | null } = {
+      current: null,
+    };
+    let sliceFetches = 0;
+    const transport: EngineTransport = {
+      async execute(command) {
+        if (command.method === "getSliceSnapshot") {
+          sliceFetches += 1;
+        }
+        return {
+          kind: "sliceSnapshot",
+          snapshot: {
+            revision: 1,
+            slice: "org-manager",
+            state: {
+              organizations: [],
+              pausedOrganizationIds: [],
+              readModel: null,
+              resumeResets: {},
+            },
+          },
+        };
+      },
+      subscribePushEvents(handlers) {
+        pushRef.current = handlers;
+        return () => {
+          pushRef.current = null;
+        };
+      },
+    };
+    const client = createEngineClient(transport);
+    try {
+      const unsubSlice = client.subscribe("org-manager", () => {});
+      await Promise.resolve();
+      const initialFetches = sliceFetches;
+      let policyTicks = 0;
+      const sliceEvents: ReadonlyArray<string>[] = [];
+      const unsubPolicy = client.onPolicyHistoryUpdated?.(() => {
+        policyTicks += 1;
+      });
+      const unsubInvalidated = client.onSlicesInvalidated?.((slices) => {
+        sliceEvents.push(slices);
+      });
+
+      pushRef.current?.onInvalidateSlices?.(["org-policy-history"]);
+      await Promise.resolve();
+
+      expect(policyTicks).toBe(1);
+      expect(sliceEvents).toEqual([]);
+      expect(sliceFetches).toBe(initialFetches);
+
+      unsubPolicy?.();
+      unsubInvalidated?.();
+      unsubSlice();
     } finally {
       await client.close();
     }

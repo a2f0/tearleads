@@ -254,7 +254,6 @@ impl WasmSyncRuntime {
             let _ = self.clear_adoption_retry_backoff();
             self.org_read_model_syncs.clear();
             self.hinted_user_key_epochs.clear();
-            self.parallel_policy_reads.clear();
             self.checks.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();

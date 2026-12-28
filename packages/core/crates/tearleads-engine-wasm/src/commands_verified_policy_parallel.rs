@@ -30,6 +30,12 @@ use crate::remote_tape::{
 };
 use crate::sync_runtime::WasmSyncRuntime;
 
+/// Non-slice invalidation signal emitted whenever verified local policy history
+/// rows, directories, or group histories advance (from foreground parallel
+/// verification or background warming) without forcing unrelated `"org-manager"`
+/// `ViewModel` slice reloads.
+pub(crate) const ORG_POLICY_HISTORY_PROGRESS_KEY: &str = "org-policy-history";
+
 /// One active foreground `loadPolicyHistoryPage` workflow that may hold up to
 /// `MAX_PARALLEL_GROUP_READS` concurrent HTTP slots.
 pub(crate) struct ParallelPolicyReadWorkflow {
@@ -127,7 +133,7 @@ impl WasmSyncRuntime {
             },
         );
         if progressed {
-            push_invalidation_effect(&mut effects, &["org-manager"]);
+            push_invalidation_effect(&mut effects, &[ORG_POLICY_HISTORY_PROGRESS_KEY]);
         }
         Ok((effects, None))
     }
@@ -239,7 +245,7 @@ impl WasmSyncRuntime {
                         .drop_remote_workflow_removing_effects(workflow_id, effects);
                 }
                 if progressed {
-                    push_invalidation_effect(effects, &["org-manager"]);
+                    push_invalidation_effect(effects, &[ORG_POLICY_HISTORY_PROGRESS_KEY]);
                 }
                 for (slot_id, path) in dispatch {
                     match self.capture_admin_get(now_ms, &path) {

@@ -17,6 +17,7 @@ import type {
 export type {
   OrganizationGroupPolicyHistory,
   OrganizationPolicyGroupChange,
+  OrganizationPolicyGroupDetailsStatus,
   OrganizationPolicyHistory,
   OrganizationPolicyHistoryEntry,
 } from "../policyHistory/policyHistoryTypes";

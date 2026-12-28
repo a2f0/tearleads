@@ -102,6 +102,12 @@ export interface EngineClient {
    */
   onPaymentRequired?(listener: (organizationId: string) => void): () => void;
   /**
+   * Fires when local verified organization policy history advances (from
+   * foreground parallel verification or background policy warming) without
+   * forcing unrelated `"org-manager"` ViewModel slice reloads.
+   */
+  onPolicyHistoryUpdated?(listener: () => void): () => void;
+  /**
    * Fires after each batch of canonical slice invalidations is processed,
    * without forcing a `getSliceSnapshot` read for callers that only need a
    * refresh signal.
