@@ -17,7 +17,7 @@ import {
   showEditRanges,
 } from "./signedInGetInfo";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
-import { switchToWindowedDesktop } from "./windowedDesktop";
+import { appWindow, switchToWindowedDesktop } from "./windowedDesktop";
 
 /*
  * What Get Info and a sync lane have open is on Explorer's route: the tab, and
@@ -156,10 +156,7 @@ test("in a window, Back leads from a row to its table", async () => {
   await switchToWindowedDesktop(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(link);
-  const explorer = page
-    .locator(".pane:not(.pane-hidden)")
-    .first()
-    .getByRole("region", { exact: true, name: "Explorer" });
+  const explorer = appWindow(page, "Explorer");
   const rows = explorer.getByRole("tabpanel").locator("tbody > tr");
   await rows.last().click({ timeout: 60_000 });
   await expect(openRow(explorer)).toBeVisible();
