@@ -53,6 +53,7 @@ const NOTE_BLOB_PICK_SLOT_IDS: ReadonlyArray<string> = [
 
 interface NoteEditorFieldsModel {
   attachments: ReadonlyArray<DocumentAttachment>;
+  attachmentsAddedRevision: number;
   attachmentStatusBySlotId: NoteAttachmentStatusBySlotId;
   attachmentStorageKeyBySlotId: NoteAttachmentStorageKeyBySlotId;
   canAttach: boolean;
@@ -273,6 +274,24 @@ function useNoteBlobPickAttachment(params: {
   );
 }
 
+function useRecordedAttach(
+  attachFiles: (
+    files: ReadonlyArray<DocumentAttachmentUpload>,
+  ) => Promise<void>,
+) {
+  const [attachmentsAddedRevision, setAttachmentsAddedRevision] = useState(0);
+  const attach = useCallback(
+    async (files: ReadonlyArray<DocumentAttachmentUpload>) => {
+      await attachFiles(files);
+      if (files.length > 0) {
+        setAttachmentsAddedRevision((revision) => revision + 1);
+      }
+    },
+    [attachFiles],
+  );
+  return { attach, attachmentsAddedRevision };
+}
+
 // Shared note editor data wiring: reads the documents store and exposes the
 // editor text, attachment value maps, and drag/drop + file-input handlers that
 // the presentational NoteEditorFields renders. Both the notes mini-app model
@@ -307,6 +326,8 @@ export function useNoteEditorFields(
     attachFailed,
     reportAttachFailed,
   } = useWatchedAttach(localId, attachStoredFiles);
+  const { attach: attachAndRecord, attachmentsAddedRevision } =
+    useRecordedAttach(attachFiles);
   const previewNotice = useMemo(
     () => ({ attachFailed, blobStore, engineClient }),
     [attachFailed, blobStore, engineClient],
@@ -318,12 +339,8 @@ export function useNoteEditorFields(
     attachmentStorageKeyBySlotId,
     blobStore,
   );
-  const {
-    handleDownloadAttachment,
-    handleRemoveAttachment,
-    handleSelectedFiles,
-  } = useNoteAttachmentActions({
-    attachFiles,
+  const actions = useNoteAttachmentActions({
+    attachFiles: attachAndRecord,
     attachments,
     attachmentStatusBySlotId,
     attachmentStorageKeyBySlotId,
@@ -334,7 +351,7 @@ export function useNoteEditorFields(
     requestRemoteSync,
   });
   const handleSelectBlob = useNoteBlobPickAttachment({
-    attachFiles,
+    attachFiles: attachAndRecord,
     blobStore,
     containerId,
     localId,
@@ -345,10 +362,15 @@ export function useNoteEditorFields(
   // canWriteDocument), but gate the drop surface on `canWrite` explicitly too so
   // a read-only note never accepts a drag-and-drop upload even if that invariant
   // is ever relaxed upstream.
-  const dropzone = useNoteDropzone(canAttach && canWrite, handleSelectedFiles);
+  const dropzone = useNoteDropzone(
+    canAttach && canWrite,
+    actions.handleSelectedFiles,
+  );
 
   return useNoteEditorFieldsModel({
+    actions,
     attachments,
+    attachmentsAddedRevision,
     attachmentStatusBySlotId,
     attachmentStorageKeyBySlotId,
     canAttach,
@@ -356,13 +378,10 @@ export function useNoteEditorFields(
     dropzone,
     fileInputId,
     fileInputRef,
-    handleDownloadAttachment,
-    handleRemoveAttachment,
     // A read-only note can't attach, so suppress the blob picker even if a host
     // is mounted with pickable blobs — keeps "Attach Existing" in lockstep with the
     // upload control's interactivity gate.
     handleSelectBlob: canAttach && canWrite ? handleSelectBlob : undefined,
-    handleSelectedFiles,
     imageUrlBySlotId,
     previewNotice,
     ready,
@@ -374,13 +393,14 @@ export function useNoteEditorFields(
 
 // Assemble the memoized model the presentational NoteEditorFields consumes.
 // Split out from useNoteEditorFields so the wiring above stays focused on
-// reading the store and composing the action/dropzone hooks. The dropzone
-// handlers are stable useCallback identities, so depending on the `dropzone`
-// object (a fresh literal each render) would defeat the memo; we spread its
-// fields and depend on each handler individually to keep the model identity
-// stable across renders.
+// reading the store and composing the action/dropzone hooks. The dropzone and
+// action handlers are stable useCallback identities, so depending on their
+// wrapper objects (fresh literals each render) would defeat the memo; we spread
+// their fields and depend on each handler individually.
 function useNoteEditorFieldsModel(input: {
+  actions: ReturnType<typeof useNoteAttachmentActions>;
   attachments: ReadonlyArray<DocumentAttachment>;
+  attachmentsAddedRevision: number;
   attachmentStatusBySlotId: NoteAttachmentStatusBySlotId;
   attachmentStorageKeyBySlotId: NoteAttachmentStorageKeyBySlotId;
   canAttach: boolean;
@@ -388,10 +408,7 @@ function useNoteEditorFieldsModel(input: {
   dropzone: ReturnType<typeof useNoteDropzone>;
   fileInputId: string;
   fileInputRef: RefObject<HTMLInputElement | null>;
-  handleDownloadAttachment: (slotId: string) => void;
-  handleRemoveAttachment: (slotId: string) => void;
   handleSelectBlob: (() => void) | undefined;
-  handleSelectedFiles: (fileList: FileList | null) => void;
   imageUrlBySlotId: NoteAttachmentImageUrlBySlotId;
   previewNotice: AttachmentPreviewNoticeSource;
   ready: boolean;
@@ -399,82 +416,57 @@ function useNoteEditorFieldsModel(input: {
   syncing: boolean;
   text: string;
 }): NoteEditorFieldsModel {
-  const {
-    attachments,
-    attachmentStatusBySlotId,
-    attachmentStorageKeyBySlotId,
-    canAttach,
-    canWrite,
-    dropzone,
-    fileInputId,
-    fileInputRef,
-    handleDownloadAttachment,
-    handleRemoveAttachment,
-    handleSelectBlob,
-    handleSelectedFiles,
-    imageUrlBySlotId,
-    previewNotice,
-    ready,
-    setText,
-    syncing,
-    text,
-  } = input;
-  const {
-    dragActive,
-    handleDragEnter,
-    handleDragLeave,
-    handleDragOver,
-    handleDrop,
-  } = dropzone;
-
+  const { actions, dropzone } = input;
   return useMemo(
     () => ({
-      attachments,
-      attachmentStatusBySlotId,
-      attachmentStorageKeyBySlotId,
-      canAttach,
-      dragActive,
-      fileInputId,
-      fileInputRef,
-      handleDownloadAttachment,
-      handleDragEnter,
-      handleDragLeave,
-      handleDragOver,
-      handleDrop,
-      handleRemoveAttachment,
-      handleSelectBlob,
-      handleSelectedFiles,
-      imageUrlBySlotId,
-      previewNotice,
-      ready,
-      readOnly: !canWrite,
-      setText,
-      syncing,
-      text,
+      attachments: input.attachments,
+      attachmentsAddedRevision: input.attachmentsAddedRevision,
+      attachmentStatusBySlotId: input.attachmentStatusBySlotId,
+      attachmentStorageKeyBySlotId: input.attachmentStorageKeyBySlotId,
+      canAttach: input.canAttach,
+      dragActive: dropzone.dragActive,
+      fileInputId: input.fileInputId,
+      fileInputRef: input.fileInputRef,
+      handleDownloadAttachment: actions.handleDownloadAttachment,
+      handleDragEnter: dropzone.handleDragEnter,
+      handleDragLeave: dropzone.handleDragLeave,
+      handleDragOver: dropzone.handleDragOver,
+      handleDrop: dropzone.handleDrop,
+      handleRemoveAttachment: actions.handleRemoveAttachment,
+      handleSelectBlob: input.handleSelectBlob,
+      handleSelectedFiles: actions.handleSelectedFiles,
+      imageUrlBySlotId: input.imageUrlBySlotId,
+      previewNotice: input.previewNotice,
+      ready: input.ready,
+      readOnly: !input.canWrite,
+      setText: input.setText,
+      syncing: input.syncing,
+      text: input.text,
     }),
     [
-      attachments,
-      attachmentStatusBySlotId,
-      attachmentStorageKeyBySlotId,
-      canAttach,
-      dragActive,
-      fileInputId,
-      fileInputRef,
-      handleDownloadAttachment,
-      handleDragEnter,
-      handleDragLeave,
-      handleDragOver,
-      handleDrop,
-      handleRemoveAttachment,
-      handleSelectBlob,
-      handleSelectedFiles,
-      imageUrlBySlotId,
-      previewNotice,
-      ready,
-      canWrite,
-      setText,
-      syncing,
-      text,
+      input.attachments,
+      input.attachmentsAddedRevision,
+      input.attachmentStatusBySlotId,
+      input.attachmentStorageKeyBySlotId,
+      input.canAttach,
+      dropzone.dragActive,
+      input.fileInputId,
+      input.fileInputRef,
+      actions.handleDownloadAttachment,
+      dropzone.handleDragEnter,
+      dropzone.handleDragLeave,
+      dropzone.handleDragOver,
+      dropzone.handleDrop,
+      actions.handleRemoveAttachment,
+      input.handleSelectBlob,
+      actions.handleSelectedFiles,
+      input.imageUrlBySlotId,
+      input.previewNotice,
+      input.ready,
+      input.canWrite,
+      input.setText,
+      input.syncing,
+      input.text,
     ],
   );
 }

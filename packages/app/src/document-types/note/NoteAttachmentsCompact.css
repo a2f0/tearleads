@@ -1,0 +1,170 @@
+/*
+ * Compact mobile attachments drawer for notes.
+ *
+ * Companion to NoteDocument.css, applied only when the routed shell is at its
+ * mobile tier (`.note-document-dropzone--compact`). Collapses attachments into
+ * a single-row footer bar by default so the note body owns the screen, and
+ * expands into a bounded, scrollable list of compact horizontal rows instead of
+ * tall 3:2 tile cards.
+ */
+
+.note-document-dropzone--compact {
+  padding-block: var(--space-xs);
+  padding-inline: var(--note-tray-padding-inline, var(--space-sm));
+}
+
+.note-document-dropzone--compact .note-document-attachments-header {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 0;
+}
+
+.note-document-dropzone--compact
+  .note-document-attachments-header
+  > .note-document-attachments-title {
+  padding-inline-start: var(--space-xs);
+}
+
+.note-document-dropzone--compact .attachment-preview-notice {
+  margin-block-start: var(--space-xs);
+}
+
+.note-document-attachments-toggle {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 0 var(--space-xs);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--app-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.note-document-attachments-toggle:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .note-document-attachments-toggle:hover {
+    background: var(--app-hover-surface);
+  }
+}
+
+.note-document-attachments-toggle-caret {
+  flex: 0 0 auto;
+  opacity: var(--opacity-icon);
+}
+
+.note-document-attachments-toggle .note-document-attachments-title {
+  flex: 0 1 auto;
+}
+
+.note-document-attachments-summary-badge {
+  flex: 0 0 auto;
+  padding: 0 var(--space-xs);
+  border: var(--border-width) solid var(--color-hairline);
+  border-radius: var(--app-radius-control);
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--color-light);
+  opacity: var(--opacity-subtle);
+}
+
+.note-document-dropzone--compact .note-document-attachments-actions {
+  gap: var(--space-xs);
+}
+
+.note-document-dropzone--compact .note-document-attachments-actions--full {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+
+.note-document-dropzone--compact
+  .attachment-action-button:not(.mini-app-icon-button) {
+  padding-inline: var(--space-sm);
+}
+
+.note-document-dropzone--compact .note-document-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-xs);
+  padding-block-start: var(--space-xs);
+  border-block-start: var(--border-width) solid var(--color-hairline);
+  max-block-size: min(40dvh, 14rem);
+  overflow-y: auto;
+  scrollbar-gutter: var(--scrollbar-gutter);
+}
+
+.note-document-dropzone--compact .note-document-attachment {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex: 0 0 auto;
+  padding-inline-end: var(--space-xs);
+}
+
+.note-document-dropzone--compact .note-document-attachment-open {
+  flex: 1 1 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-sm);
+  width: auto;
+  min-height: var(--control-height);
+  padding: var(--space-xs);
+}
+
+.note-document-dropzone--compact .note-document-attachment-thumb {
+  flex: 0 0 var(--control-height);
+  width: var(--control-height);
+  height: var(--control-height);
+  aspect-ratio: 1;
+  border: var(--border-width) solid var(--color-hairline);
+  border-radius: var(--app-radius-control);
+}
+
+.note-document-dropzone--compact .note-document-attachment-info {
+  flex: 1 1 auto;
+  gap: var(--space-2xs);
+  padding: 0;
+}
+
+/* Plain single-line ellipsis instead of line-clamp: 1 so hyphenated names
+   fill the full row width rather than breaking early at a hyphen. */
+.note-document-dropzone--compact .note-document-attachment-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-document-attachment-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.note-document-dropzone--compact .note-document-attachment-badge {
+  position: static;
+  inset: auto;
+  flex: 0 0 auto;
+}
+
+.note-document-dropzone--compact .note-document-attachment-tools {
+  position: static;
+  inset: auto;
+  flex: 0 0 auto;
+  opacity: 1;
+}

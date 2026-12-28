@@ -41,6 +41,7 @@ export function Notes({
     <MiniAppRoot padding="none">
       <NoteEditorFields
         attachments={model.attachments}
+        attachmentsAddedRevision={model.attachmentsAddedRevision}
         attachmentStatusBySlotId={model.attachmentStatusBySlotId}
         attachmentStorageKeyBySlotId={model.attachmentStorageKeyBySlotId}
         canAttach={model.canAttach}

@@ -132,3 +132,41 @@
 .document-find-bar--header .document-find-count {
   min-width: 0;
 }
+
+/*
+ * Compact mobile Find trigger seated beside the document menu in the header.
+ * Keeps the header on one row until Find is opened.
+ */
+.document-find-header-toggle {
+  height: var(--control-height);
+}
+
+/*
+ * On a phone the in-body Find bar opens only while searching: give the query
+ * input the full top row and keep the match count and step controls on the
+ * second so typing never jumps the layout as the count appears or widens.
+ */
+.routed-pane--mobile .document-find-bar:not(.document-find-bar--header) {
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+}
+
+.routed-pane--mobile
+  .document-find-bar:not(.document-find-bar--header)
+  .document-find-input {
+  flex: 1 1 100%;
+}
+
+.routed-pane--mobile
+  .document-find-bar:not(.document-find-bar--header)
+  .document-find-count {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+
+.routed-pane--mobile
+  .document-find-bar:not(.document-find-bar--header)
+  .document-find-actions {
+  margin-inline-start: auto;
+}

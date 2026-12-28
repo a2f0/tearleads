@@ -12,7 +12,7 @@ import { openWindowedDesktop } from "./windowedDesktop";
  * desktop window — the two hosts of the shared note editor.
  */
 
-type Surface = "routed" | "window";
+type Surface = "explorer-mobile" | "routed" | "window";
 
 const LONG_NOTE = Array.from(
   { length: 200 },
@@ -46,6 +46,14 @@ async function openNewNote(page: Page, surface: Surface): Promise<Locator> {
     await page
       .getByRole("button", { name: "No notes. Create one", exact: true })
       .click({ timeout: 30_000 });
+  } else if (surface === "explorer-mobile") {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/explorer");
+    await page
+      .getByRole("button", { name: "New Document" })
+      .first()
+      .click({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Note", exact: true }).click();
   } else {
     await openWindowedDesktop(page);
     await page.locator(".pane-footer-menu-button").first().click();
@@ -274,4 +282,57 @@ test("the note editor's focus ring is subdued but visible in every theme", async
   }
 
   expect(new Set(measured)).toEqual(new Set(["dark", "dusk", "light"]));
+});
+
+test("mobile compact note collapses attachments and gives the editor most of the screen", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const editor = await openNewNote(page, "explorer-mobile");
+  await editor.fill("Compact mobile note body");
+
+  // Attach three files: the drawer auto-expands with compact rows instead of
+  // tall 3:2 card tiles so the note body stays generously visible.
+  await page.locator(".note-document-file-input").setInputFiles([
+    { buffer: Buffer.from("one"), mimeType: "text/plain", name: "one.txt" },
+    { buffer: Buffer.from("two"), mimeType: "text/plain", name: "two.txt" },
+    { buffer: Buffer.from("three"), mimeType: "text/plain", name: "three.txt" },
+  ]);
+  const toggle = page.getByRole("button", { name: /Attachments · 3/u });
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const firstRow = page.locator(".note-document-attachment").first();
+  await expect(firstRow).toBeVisible();
+  const rowBox = await firstRow.boundingBox();
+  if (!rowBox) {
+    throw new Error("Expected a rendered compact attachment row.");
+  }
+  expect(rowBox.height).toBeLessThan(80);
+  const expandedLayout = await measureNote(editor);
+  expectTrayAtFootOfPane(expandedLayout);
+
+  // Collapsing the drawer shrinks it to one footer row and hands >75% of the
+  // main content pane to the note body itself.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("list", { name: "Attachments" })).toHaveCount(0);
+  const collapsedLayout = await measureNote(editor);
+  expectTrayAtFootOfPane(collapsedLayout);
+  const trayHeight = collapsedLayout.trayBottom - collapsedLayout.trayTop;
+  expect(trayHeight).toBeLessThanOrEqual(64);
+  const mainBox = await page.locator(".routed-pane-main").boundingBox();
+  if (!mainBox) {
+    throw new Error("Expected a rendered routed main pane.");
+  }
+  expect(collapsedLayout.editorHeight / mainBox.height).toBeGreaterThan(0.75);
+
+  // Leaving and reopening the note starts with attachments collapsed.
+  await page.goBack();
+  await page
+    .getByRole("button", { name: /Compact mobile note body/u })
+    .first()
+    .click({ timeout: 30_000 });
+  await expect(editor).toBeEditable({ timeout: 30_000 });
+  const reopenedToggle = page.getByRole("button", { name: /Attachments · 3/u });
+  await expect(reopenedToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("list", { name: "Attachments" })).toHaveCount(0);
 });
