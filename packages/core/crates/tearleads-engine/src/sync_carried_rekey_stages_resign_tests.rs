@@ -17,11 +17,10 @@ use crate::sync::mutations::{
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync_carried_rekey_stages_tests::SplitMixRng;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
+    make_ctx, make_root_plan, signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};

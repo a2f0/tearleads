@@ -403,3 +403,7 @@ where
         }
     }
 }
+
+#[cfg(test)]
+#[path = "personal_org_rotation_staged_tests.rs"]
+mod tests;

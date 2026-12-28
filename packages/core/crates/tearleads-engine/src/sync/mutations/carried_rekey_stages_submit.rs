@@ -321,8 +321,10 @@ where
         ))
     })();
 
-    if run.is_err() {
-        abandon_carried_rekey_stage_best_effort(client, &stage_id);
+    if let Err(ref err) = run
+        && !err.blocks_best_effort_followup()
+    {
+        abandon_carried_rekey_stage_best_effort(client, &stage_id)?;
     }
     run
 }

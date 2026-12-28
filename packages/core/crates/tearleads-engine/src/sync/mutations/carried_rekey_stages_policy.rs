@@ -320,11 +320,13 @@ pub fn run_staged_policy_commit<'c, D: PolicyStageDriver<'c>>(
     match result {
         Ok(StageLoopEnd::KeepStage(outcome)) => Ok(outcome),
         Ok(StageLoopEnd::AbandonStage(outcome)) => {
-            abandon_carried_rekey_stage_best_effort(driver.sync_client_mut(), &stage_id);
+            abandon_carried_rekey_stage_best_effort(driver.sync_client_mut(), &stage_id)?;
             Ok(outcome)
         }
         Err(err) => {
-            abandon_carried_rekey_stage_best_effort(driver.sync_client_mut(), &stage_id);
+            if !err.blocks_best_effort_followup() {
+                abandon_carried_rekey_stage_best_effort(driver.sync_client_mut(), &stage_id)?;
+            }
             Err(err)
         }
     }

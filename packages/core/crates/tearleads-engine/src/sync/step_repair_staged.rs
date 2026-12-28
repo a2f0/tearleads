@@ -4,42 +4,57 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
-use super::mutations::ContainerRotationPlan;
+use super::error::HttpStatusError;
 use super::mutations::carried_rekey_stages::{
-    CarriedRekeyStageTarget, build_create_carried_rekey_stage_body, chunk_staged_carried_rekeys,
+    CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
+    build_create_carried_rekey_stage_body, chunk_staged_carried_rekeys,
     parse_carried_rekey_stage_status,
 };
+use super::mutations::{CODE_CARRIED_REKEY_STAGE_STALE, ContainerRotationPlan};
 use super::step_http::{
     StepPorts, StepRuntimeDeps, decode_step_json_response, require_incoming_response,
 };
+use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::{RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
 use super::step_repair_people::OnFailure;
 use super::step_repair_targets::{RepairStepError, classify_rekey_error};
 use super::{SyncError, validate_path_segment};
 
+/// Continuation executed once a best-effort `DELETE` stage abandonment settles.
+pub(super) enum AfterStageAbandon {
+    Fail(Box<RepairStepError>),
+    Resume(Box<RepairPhase>),
+}
+
 /// Sub-phases of a staged carried-rekey upload during ancestor repair.
 pub(super) enum StagedRepairPhase {
-    Create(Box<StagedRepairUpload>),
-    ChunkUpload(Box<StagedRepairUpload>),
+    Create(Box<StagedRepairCreate>),
+    ChunkUpload(Box<StagedRepairChunkUpload>),
     Abandon {
         on_failure: OnFailure,
-        pending_error: Box<RepairStepError>,
+        after: AfterStageAbandon,
     },
 }
 
 impl StagedRepairPhase {
     pub(super) fn on_failure(&self) -> OnFailure {
         match self {
-            Self::Create(upload) | Self::ChunkUpload(upload) => {
-                upload.ctx.level.needed_by.on_failure(OnFailure::KeepKeys)
-            }
+            Self::Create(create) => create.ctx.level.needed_by.on_failure(OnFailure::KeepKeys),
+            Self::ChunkUpload(upload) => upload.ctx.level.needed_by.on_failure(OnFailure::KeepKeys),
             Self::Abandon { on_failure, .. } => on_failure.clone(),
         }
     }
 }
 
-/// State carried while creating and uploading chunks into a carried-rekey stage.
-pub(super) struct StagedRepairUpload {
+/// State held while waiting for `POST /containers/carried-rekey-stages`.
+pub(super) struct StagedRepairCreate {
+    pub(super) ctx: Box<RekeyContext>,
+    pub(super) carried_plans: Vec<ContainerRotationPlan>,
+    pub(super) chunks: Vec<Value>,
+}
+
+/// State held while uploading bounded `PUT .../chunks` batches into an open stage.
+pub(super) struct StagedRepairChunkUpload {
     pub(super) ctx: Box<RekeyContext>,
     pub(super) carried_plans: Vec<ContainerRotationPlan>,
     pub(super) stage_id: String,
@@ -124,6 +139,16 @@ pub(super) fn build_staged_chunks_for_plans(
     Ok(chunks)
 }
 
+fn stale_stage_conflict_error() -> SyncError {
+    SyncError::HttpStatus(Box::new(HttpStatusError {
+        status: 409,
+        code: Some(CODE_CARRIED_REKEY_STAGE_STALE.to_owned()),
+        message: "carried-rekey stage became stale during chunk upload".to_owned(),
+        retry_after_ms: None,
+        body: None,
+    }))
+}
+
 impl RepairDocumentAncestorsStep {
     pub(super) fn step_carried_stage<P: StepPorts>(
         &mut self,
@@ -132,44 +157,54 @@ impl RepairDocumentAncestorsStep {
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         match staged {
-            StagedRepairPhase::Create(upload) => {
+            StagedRepairPhase::Create(create) => {
                 let raw = require_incoming_response(incoming, "carried_stage_create")?;
-                self.handle_carried_stage_create(deps, upload, raw)
+                self.handle_carried_stage_create(deps, *create, raw)
             }
             StagedRepairPhase::ChunkUpload(upload) => {
                 let raw = require_incoming_response(incoming, "carried_stage_chunk_upload")?;
                 self.handle_carried_stage_chunk_upload(deps, upload, raw)
             }
-            StagedRepairPhase::Abandon { pending_error, .. } => {
+            StagedRepairPhase::Abandon { after, .. } => {
                 let _ = require_incoming_response(incoming, "carried_stage_abandon");
-                Err(*pending_error)
+                match after {
+                    AfterStageAbandon::Fail(err) => Err(*err),
+                    AfterStageAbandon::Resume(next) => {
+                        self.phase = *next;
+                        Ok(None)
+                    }
+                }
             }
         }
     }
 
-    pub(super) fn abandon_stage_with_error<P: StepPorts>(
+    pub(super) fn abandon_stage_then<P: StepPorts>(
         &mut self,
         deps: &StepRuntimeDeps<'_, P>,
         stage_id: &str,
         on_failure: OnFailure,
-        pending_error: RepairStepError,
+        after: AfterStageAbandon,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         match build_stage_abandon_request(deps, stage_id) {
             Ok(req) => {
-                self.phase = RepairPhase::CarriedStage(StagedRepairPhase::Abandon {
-                    on_failure,
-                    pending_error: Box::new(pending_error),
-                });
+                self.phase =
+                    RepairPhase::CarriedStage(StagedRepairPhase::Abandon { on_failure, after });
                 Ok(Some(req))
             }
-            Err(_) => Err(pending_error),
+            Err(_) => match after {
+                AfterStageAbandon::Fail(err) => Err(*err),
+                AfterStageAbandon::Resume(next) => {
+                    self.phase = *next;
+                    Ok(None)
+                }
+            },
         }
     }
 
     pub(super) fn handle_carried_stage_create<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        mut upload: Box<StagedRepairUpload>,
+        create: StagedRepairCreate,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         let resp = match decode_step_json_response(raw) {
@@ -177,39 +212,46 @@ impl RepairDocumentAncestorsStep {
             Err(err) => {
                 return Err(classify_rekey_error(
                     deps.exec,
-                    &upload.ctx.target.projection,
-                    &upload.ctx.level.id,
+                    &create.ctx.target.projection,
+                    &create.ctx.level.id,
                     err,
                 ));
             }
         };
         let status = parse_carried_rekey_stage_status(&resp)?;
-        let on_failure = upload.ctx.level.needed_by.on_failure(OnFailure::KeepKeys);
-        upload.stage_id = status.stage_id;
-        let first_chunk = upload
+        let on_failure = create.ctx.level.needed_by.on_failure(OnFailure::KeepKeys);
+        let stage_id = status.stage_id;
+        let first_chunk = create
             .chunks
             .first()
             .ok_or_else(|| SyncError::protocol("carried-rekey stage has no chunks to upload"))?;
-        let req = match build_stage_chunk_request(deps, &upload.stage_id, first_chunk) {
+        let req = match build_stage_chunk_request(deps, &stage_id, first_chunk) {
             Ok(req) => req,
             Err(err) => {
-                return self.abandon_stage_with_error(
+                return self.abandon_stage_then(
                     deps,
-                    &upload.stage_id,
+                    &stage_id,
                     on_failure,
-                    err.into(),
+                    AfterStageAbandon::Fail(Box::new(err.into())),
                 );
             }
         };
-        upload.next_chunk = 1;
-        self.phase = RepairPhase::CarriedStage(StagedRepairPhase::ChunkUpload(upload));
+        self.phase = RepairPhase::CarriedStage(StagedRepairPhase::ChunkUpload(Box::new(
+            StagedRepairChunkUpload {
+                ctx: create.ctx,
+                carried_plans: create.carried_plans,
+                stage_id,
+                chunks: create.chunks,
+                next_chunk: 1,
+            },
+        )));
         Ok(Some(req))
     }
 
     pub(super) fn handle_carried_stage_chunk_upload<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        mut upload: Box<StagedRepairUpload>,
+        mut upload: Box<StagedRepairChunkUpload>,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         let on_failure = upload.ctx.level.needed_by.on_failure(OnFailure::KeepKeys);
@@ -222,46 +264,69 @@ impl RepairDocumentAncestorsStep {
                     &upload.ctx.level.id,
                     err,
                 );
-                return self.abandon_stage_with_error(
+                return self.abandon_stage_then(
                     deps,
                     &upload.stage_id,
                     on_failure,
-                    classified,
+                    AfterStageAbandon::Fail(Box::new(classified)),
                 );
             }
         };
         let status = match parse_carried_rekey_stage_status(&resp) {
             Ok(status) => status,
             Err(err) => {
-                return self.abandon_stage_with_error(
+                return self.abandon_stage_then(
                     deps,
                     &upload.stage_id,
                     on_failure,
-                    err.into(),
+                    AfterStageAbandon::Fail(Box::new(err.into())),
                 );
             }
         };
+        if !status.stale_container_ids.is_empty() {
+            let mut level = upload.ctx.level;
+            if level.stage_stale_retries < MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
+                level.stage_stale_retries = level.stage_stale_retries.saturating_add(1);
+                let next_phase = RepairPhase::FetchStaleLevelContainer {
+                    sub: Box::new(FetchVerifiedProjectionStep::container(level.id.clone())),
+                    target: upload.ctx.target,
+                    level,
+                };
+                return self.abandon_stage_then(
+                    deps,
+                    &upload.stage_id,
+                    on_failure,
+                    AfterStageAbandon::Resume(Box::new(next_phase)),
+                );
+            }
+            let err = classify_rekey_error(
+                deps.exec,
+                &upload.ctx.target.projection,
+                &level.id,
+                stale_stage_conflict_error(),
+            );
+            return self.abandon_stage_then(
+                deps,
+                &upload.stage_id,
+                on_failure,
+                AfterStageAbandon::Fail(Box::new(err)),
+            );
+        }
         if let Some(chunk) = upload.chunks.get(upload.next_chunk) {
             let req = match build_stage_chunk_request(deps, &upload.stage_id, chunk) {
                 Ok(req) => req,
                 Err(err) => {
-                    return self.abandon_stage_with_error(
+                    return self.abandon_stage_then(
                         deps,
                         &upload.stage_id,
                         on_failure,
-                        err.into(),
+                        AfterStageAbandon::Fail(Box::new(err.into())),
                     );
                 }
             };
             upload.next_chunk += 1;
             self.phase = RepairPhase::CarriedStage(StagedRepairPhase::ChunkUpload(upload));
             return Ok(Some(req));
-        }
-        if !status.stale_container_ids.is_empty() {
-            let err = SyncError::protocol(
-                "carried-rekey stage became stale during chunk upload; refresh target and retry",
-            );
-            return self.abandon_stage_with_error(deps, &upload.stage_id, on_failure, err.into());
         }
         let promote_req = match build_staged_promote_request(
             deps,
@@ -271,11 +336,11 @@ impl RepairDocumentAncestorsStep {
         ) {
             Ok(req) => req,
             Err(err) => {
-                return self.abandon_stage_with_error(
+                return self.abandon_stage_then(
                     deps,
                     &upload.stage_id,
                     on_failure,
-                    err.into(),
+                    AfterStageAbandon::Fail(Box::new(err.into())),
                 );
             }
         };

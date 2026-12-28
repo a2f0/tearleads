@@ -13,7 +13,10 @@ use crate::commands_remote_org_remat::{set_carried_rekey_stage_id, set_container
 use crate::commands_remote_org_remat_plan::PlannedGroupBatch;
 use crate::commands_remote_org_remat_staged::partition_group_batch_mutations;
 
-fn dummy_head(cid: &str) -> ContainerMutationPlanHead {
+#[path = "tests_remote_org_staged_driver.rs"]
+mod driver_tests;
+
+pub(super) fn dummy_head(cid: &str) -> ContainerMutationPlanHead {
     ContainerMutationPlanHead {
         container_id: cid.to_owned(),
         organization_id: "org-1".to_owned(),

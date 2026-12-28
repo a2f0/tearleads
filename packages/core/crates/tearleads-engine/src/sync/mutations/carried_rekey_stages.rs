@@ -424,16 +424,28 @@ where
 
 /// Best-effort `DELETE /containers/carried-rekey-stages/{stageId}` used when a
 /// staged rotation or policy commit aborts before promotion.
+///
+/// Propagates `STEP_HTTP_YIELD_MARKER` so step-driven tape hosts execute the
+/// `DELETE`, while swallowing all other HTTP/transport errors so cleanup never
+/// masks the primary error.
+///
+/// # Errors
+/// Returns `Err` only when the underlying HTTP port yields a step-tape marker.
 pub fn abandon_carried_rekey_stage_best_effort<H, K>(
     client: &mut SyncHttpClient<'_, H, K>,
     stage_id: &str,
-) where
+) -> Result<(), SyncError>
+where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if validate_path_segment(stage_id, "stageId").is_err() {
-        return;
+    if validate_path_segment(stage_id, "stageId").is_ok() {
+        let path = format!("/containers/carried-rekey-stages/{stage_id}");
+        if let Err(err) = client.delete_json(&path, true)
+            && err.is_step_http_yield()
+        {
+            return Err(err);
+        }
     }
-    let path = format!("/containers/carried-rekey-stages/{stage_id}");
-    let _ = client.delete_json(&path, true);
+    Ok(())
 }

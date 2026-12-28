@@ -28,7 +28,7 @@ const MAX_QUESTIONS: usize = 16;
 /// promote + policy/signer reads and stale re-sign headroom).
 pub const MAX_WORKFLOW_HTTP_STEPS: usize = 128;
 
-/// How many requests a change of the page may send for keys that can wait. It may send 64 in
+/// How many requests a change of the page may send for keys that can wait. It may send 128 in
 /// all. A move needs six of the others, and as many again if the server has it start over.
 const MAX_REQUESTS_FOR_KEYS: usize = 50;
 

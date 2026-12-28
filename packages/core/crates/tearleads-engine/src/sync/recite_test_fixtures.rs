@@ -239,7 +239,7 @@ pub(super) fn assert_denied_leaf_recited_sib(err: &SyncError, state: TreeHttpSta
     );
 }
 
-fn apply_rekey_ack(proj: &mut Value, parent_id: &str, body: &Value) -> Value {
+pub(super) fn apply_rekey_ack(proj: &mut Value, parent_id: &str, body: &Value) -> Value {
     let prev_st = leaf_bundle(proj)["state"].clone();
     let ack = ack_from_mutation_request(body, Some(&prev_st), None, Some(parent_id), None);
     *proj = build_updated_proj_from_req(proj, body, &ack);

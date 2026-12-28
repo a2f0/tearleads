@@ -18,10 +18,10 @@ use super::step_projection_checkpoints::document_projection_is_current;
 use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, RecipientReads, RecipientRefreshStep,
 };
-use super::step_repair_people::{Level, NeededBy, PeopleForAKey, read_target};
+use super::step_repair_people::{Level, NeededBy, PeopleForAKey};
 use super::step_repair_recite::ReciteDescendantsStep;
 use super::step_repair_staged::StagedRepairPhase;
-use super::step_repair_targets::{RepairStepError, has_outdated_folders};
+use super::step_repair_targets::{RepairStepError, has_outdated_folders, read_target};
 use super::verified_read::RollbackCheck;
 
 #[derive(Clone)]

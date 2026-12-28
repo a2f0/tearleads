@@ -39,10 +39,10 @@ const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
 /// Every container mutation of one commit, with the keys it introduced.
 pub(crate) struct ContainerRewrite {
     pub(crate) state: RematBatchState,
-    member_heads: Vec<ContainerMutationPlanHead>,
+    pub(crate) member_heads: Vec<ContainerMutationPlanHead>,
     pub(crate) group_batch: PlannedGroupBatch,
     /// The folders that got a new key before the commit, with those above them.
-    renewed: StringSet,
+    pub(crate) renewed: StringSet,
 }
 
 /// What a commit has to do with the folders that its groups can open.

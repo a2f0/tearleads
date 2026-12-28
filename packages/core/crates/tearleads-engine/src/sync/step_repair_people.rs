@@ -17,11 +17,10 @@ use super::people_with_newer_keys::{
 };
 use super::recipient_checkpoints::RecipientCheckpoints;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
-use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::{container_projection_is_current, keying_incident_code};
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
-use super::step_repair_targets::RepairStepError;
+use super::step_repair_targets::{RepairStepError, read_target};
 use super::verified_read::is_rollback_refusal;
 use super::vouched_users::refused_devices;
 
@@ -46,6 +45,8 @@ pub(super) struct KeptKeys {
 pub(super) struct Level {
     pub(super) id: String,
     pub(super) needed_by: NeededBy,
+    /// Bounded count of stale-stage refreshes attempted while repairing this level.
+    pub(super) stage_stale_retries: usize,
 }
 
 /// The people whom a new key for a folder needs.
@@ -109,9 +110,15 @@ impl NeededBy {
 /// What it means for the write if a phase of the repair fails.
 #[derive(Clone)]
 pub(super) enum OnFailure {
+    /// Nothing may be written.
     Stop,
+    /// The folders keep their keys, wherever this device writes.
     KeepKeys(Arc<KeptKeys>),
+    /// The folders keep their keys while this device writes in this target. Another one may
+    /// not have what is in the way here.
     KeepKeysHere(Arc<KeptKeys>),
+    /// The server may have taken the key although it answered with an error. Nothing may be
+    /// written before that is known.
     ReadAgain(Arc<KeptKeys>),
 }
 
@@ -303,6 +310,7 @@ impl RepairDocumentAncestorsStep {
         let needed = |id: &str| Level {
             id: id.to_owned(),
             needed_by: NeededBy::TheWrite,
+            stage_stale_retries: 0,
         };
         let mut owed = self.owed_folders(deps, target);
         for id in path_states(&target.projection).filter_map(container_id) {
@@ -314,6 +322,7 @@ impl RepairDocumentAncestorsStep {
                 return Some(Level {
                     id: id.to_owned(),
                     needed_by: NeededBy::people_in(target.clone(), vec![folder]),
+                    stage_stale_retries: 0,
                 });
             }
         }
@@ -479,13 +488,5 @@ impl RepairDocumentAncestorsStep {
         // The level may have been read after the target, and have its key by now.
         Ok(matches!(level.needed_by, NeededBy::People(_))
             && !container_projection_is_current(deps.storage, &target.projection)?)
-    }
-}
-
-pub(super) fn read_target(container_id: String, needed_by: NeededBy) -> RepairPhase {
-    RepairPhase::FetchTargetContainer {
-        sub: Box::new(FetchVerifiedProjectionStep::container(container_id.clone())),
-        container_id,
-        needed_by,
     }
 }

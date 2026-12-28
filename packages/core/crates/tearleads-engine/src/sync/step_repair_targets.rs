@@ -405,3 +405,11 @@ impl RepairDocumentAncestorsStep {
         Ok(None)
     }
 }
+
+pub(super) fn read_target(container_id: String, needed_by: NeededBy) -> RepairPhase {
+    RepairPhase::FetchTargetContainer {
+        sub: Box::new(FetchVerifiedProjectionStep::container(container_id.clone())),
+        container_id,
+        needed_by,
+    }
+}

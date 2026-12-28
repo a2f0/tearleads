@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpMethod, HttpPort, PortError, RngPort};
+use tearleads_client::ports::{HttpMethod, HttpPort};
 use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
@@ -28,8 +28,8 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
+    make_ctx, make_root_plan, signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -88,7 +88,7 @@ fn stage_threshold_and_bounded_chunking() {
 }
 
 #[test]
-fn stage_status_conflict_parsers_and_interleaved_ack_matching() {
+fn stage_create_body_and_status_parser() {
     let create_rot = build_create_carried_rekey_stage_body(
         "org-1",
         CarriedRekeyStageTarget::ContainerRotation {
@@ -226,24 +226,6 @@ fn interleaved_ack_matching_verifies_and_rejects_duplicates() {
     )
     .unwrap_err();
     assert!(dup_err.to_string().contains("duplicate ack containerId"));
-}
-
-pub(crate) struct SplitMixRng(pub(crate) u64);
-
-impl RngPort for SplitMixRng {
-    fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), PortError> {
-        for chunk in dest.chunks_mut(8) {
-            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut z = self.0;
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            let bytes = (z ^ (z >> 31)).to_le_bytes();
-            for (slot, byte) in chunk.iter_mut().zip(bytes) {
-                *slot = byte;
-            }
-        }
-        Ok(())
-    }
 }
 
 struct ChildTreeFixture {

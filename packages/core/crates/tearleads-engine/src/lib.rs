@@ -243,6 +243,8 @@ mod sync_attachments_upload_tests;
 #[cfg(test)]
 mod sync_canary_and_parity_tests;
 #[cfg(test)]
+mod sync_carried_rekey_stages_policy_tests;
+#[cfg(test)]
 mod sync_carried_rekey_stages_resign_tests;
 #[cfg(test)]
 mod sync_carried_rekey_stages_tests;

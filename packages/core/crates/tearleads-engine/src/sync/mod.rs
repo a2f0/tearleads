@@ -421,6 +421,8 @@ mod step_repair_recite;
 mod step_repair_recite_tests;
 mod step_repair_staged;
 #[cfg(test)]
+mod step_repair_staged_tests;
+#[cfg(test)]
 mod step_repair_stale_tests;
 mod step_repair_targets;
 /// Mid-session self device-chain and key-epoch refresh sub-machine.

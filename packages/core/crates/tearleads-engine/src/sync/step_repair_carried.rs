@@ -42,7 +42,7 @@ use super::step_recipient_refresh::{DeferredSignerRefreshStep, OutdatedRecipient
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
 use super::step_repair_people::OnFailure;
 use super::step_repair_staged::{
-    StagedRepairPhase, StagedRepairUpload, build_stage_create_request,
+    AfterStageAbandon, StagedRepairCreate, StagedRepairPhase, build_stage_create_request,
     build_staged_chunks_for_plans,
 };
 use super::step_repair_targets::{RepairStepError, classify_rekey_error};
@@ -374,12 +374,10 @@ impl RepairDocumentAncestorsStep {
                     let create_req =
                         build_stage_create_request(deps, &ctx.primary_plan, &unique_ids)?;
                     self.phase = RepairPhase::CarriedStage(StagedRepairPhase::Create(Box::new(
-                        StagedRepairUpload {
+                        StagedRepairCreate {
                             ctx,
                             carried_plans,
-                            stage_id: String::new(),
                             chunks,
-                            next_chunk: 0,
                         },
                     )));
                     return Ok(Some(create_req));
@@ -443,10 +441,28 @@ impl RepairDocumentAncestorsStep {
             Err(err) => {
                 let on_failure = ctx.level.needed_by.on_failure(OnFailure::ReadAgain);
                 match self.handle_rekey_refusal(deps, ctx, err) {
-                    Ok(()) => Ok(None),
+                    Ok(()) => {
+                        if let Some(stage_id) = stage_id {
+                            let next = std::mem::replace(&mut self.phase, RepairPhase::NextTarget);
+                            let next_on_failure = next.on_failure();
+                            self.abandon_stage_then(
+                                deps,
+                                &stage_id,
+                                next_on_failure,
+                                AfterStageAbandon::Resume(Box::new(next)),
+                            )
+                        } else {
+                            Ok(None)
+                        }
+                    }
                     Err(repair_err) => {
                         if let Some(stage_id) = stage_id {
-                            self.abandon_stage_with_error(deps, &stage_id, on_failure, repair_err)
+                            self.abandon_stage_then(
+                                deps,
+                                &stage_id,
+                                on_failure,
+                                AfterStageAbandon::Fail(Box::new(repair_err)),
+                            )
                         } else {
                             Err(repair_err)
                         }
