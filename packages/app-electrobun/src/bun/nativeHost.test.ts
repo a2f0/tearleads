@@ -114,6 +114,23 @@ describe("createElectrobunNativeHost boot policy", () => {
       );
       expect(headlessHost.bridgeConfig.nativeStorage).toBe(true);
       expect(headlessHost.bridgeConfig.nativeKeystore).toBe(false);
+      const headlessManifestRes = await headlessHost.handleRequest(
+        new Request(
+          `http://127.0.0.1:3002${ELECTROBUN_NATIVE_MANIFEST_PATHS.load}`,
+          {
+            body: JSON.stringify({ scopeHash: "a".repeat(64) }),
+            headers: {
+              "content-type": "application/json",
+              host: "127.0.0.1:3002",
+              origin: "http://127.0.0.1:3002",
+              [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]:
+                headlessHost.bridgeConfig.token,
+            },
+            method: "POST",
+          },
+        ),
+      );
+      expect(headlessManifestRes?.status).toBe(503);
       await headlessHost.close();
 
       // Boot 2: even if Secret Service becomes available later, the pinned

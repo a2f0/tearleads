@@ -255,6 +255,20 @@ async function readRegularManifestNoFollow(
   }
 }
 
+async function fsyncDirectoryBestEffort(dirPath: string): Promise<void> {
+  const dirFlag =
+    typeof fsConstants.O_DIRECTORY === "number" ? fsConstants.O_DIRECTORY : 0;
+  let fh: Awaited<ReturnType<typeof open>> | null = null;
+  try {
+    fh = await open(dirPath, fsConstants.O_RDONLY | dirFlag | O_NOFOLLOW_FLAG);
+    await fh.sync();
+  } catch {
+    // Best-effort POSIX durability; Windows and some filesystems reject directory fsync.
+  } finally {
+    await fh?.close().catch(() => undefined);
+  }
+}
+
 async function writeTempFileSynced(
   tmpPath: string,
   payload: Uint8Array,
@@ -268,9 +282,12 @@ async function writeTempFileSynced(
   try {
     await fh.writeFile(payload);
     await fh.sync();
-  } finally {
+  } catch (error) {
     await fh.close().catch(() => undefined);
+    await unlink(tmpPath).catch(() => undefined);
+    throw error;
   }
+  await fh.close();
   await chmod(tmpPath, 0o600).catch(() => undefined);
 }
 
@@ -286,10 +303,9 @@ async function writeManifestAtomicallyNoFollow(
     dirPath,
     `.${scopeHash}.${randomBytes(8).toString("hex")}.tmp`,
   );
-  let tmpCreated = false;
+  let renamed = false;
   try {
     await writeTempFileSynced(tmpPath, payload);
-    tmpCreated = true;
     const exists = await inspectExistingRegularFile(filePath, "overwrite");
     if (exists && requireAbsent) {
       throw new NativeManifestError(
@@ -299,11 +315,12 @@ async function writeManifestAtomicallyNoFollow(
       );
     }
     await rename(tmpPath, filePath);
-    tmpCreated = false;
+    renamed = true;
+    await fsyncDirectoryBestEffort(dirPath);
   } catch (error) {
     throw ioError("Failed to write native keyring manifest", error);
   } finally {
-    if (tmpCreated) {
+    if (!renamed) {
       await unlink(tmpPath).catch(() => undefined);
     }
   }
@@ -321,6 +338,7 @@ async function deleteRegularManifestNoFollow(
   }
   try {
     await unlink(filePath);
+    await fsyncDirectoryBestEffort(dirPath);
   } catch (error) {
     if (errorCode(error) !== "ENOENT") {
       throw ioError("Failed to delete native keyring manifest", error);

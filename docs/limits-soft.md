@@ -32,12 +32,14 @@ builds ship `libtearleads_native` and store SQLite databases and attachment
 blobs in native OS app-data directories outside WebView OPFS quota and eviction,
 failing closed on mobile if native storage or the OS keystore is unavailable
 ([`storageBootRecoveryState.ts`](../packages/app-capacitor/src/native/storageBootRecoveryState.ts)).
-On both Capacitor mobile and Electrobun desktop, wrapping keys live in the OS
-keystore (iOS Keychain, Android Keystore, macOS Keychain, Windows Credential
-Manager, or Linux D-Bus Secret Service, with headless Linux falling back to
-non-extractable Chromium CEF `CryptoKey`s) and keyring manifests live in native
-app storage (`tearleads/keyring/` on mobile, `Utils.paths.userData/native-keyring/`
-on desktop) outside WebView origin storage; both shells keep
+On both Capacitor mobile and OS-keychain Electrobun desktop builds, wrapping
+keys live in the OS keystore (iOS Keychain, Android Keystore, macOS Keychain,
+Windows Credential Manager, or Linux D-Bus Secret Service) and keyring
+manifests live in native app storage (`tearleads/keyring/` on mobile,
+`Utils.paths.userData/native-keyring/` on desktop) outside WebView origin
+storage; headless Linux without D-Bus Secret Service keeps both its
+non-extractable Chromium CEF `CryptoKey`s and manifests together in WebView
+IndexedDB so origin eviction resets them atomically, and both shells keep
 localStorage/sessionStorage preferences in WebView origin storage.
 Values follow MDN's
 [storage quotas and eviction criteria](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria).
@@ -50,7 +52,7 @@ Values follow MDN's
 | localStorage and sessionStorage | Platform-set; a few MiB per origin. | Preferences are best-effort and a failed write is ignored ([`storedPreference.ts`](../packages/app/src/utils/storedPreference.ts)). A host without working localStorage opens [read windows](./sync/advisory-op-spans.md#loro-runtime-failures) that count nothing. | The preference reverts on the next load. |
 | Private browsing | Platform-set: storage lasts only for the session, often under a smaller quota. | Nothing detects it. | Closing the window resets the device. |
 | Secure context | Platform rule: OPFS, `crypto.subtle`, Web Locks, `storage.persist()`, and service workers exist only on HTTPS and loopback origins. | [SQLite setup](./developer/client-sdk/sqlite-setup.md) requires one for OPFS. Without OPFS the automatic policy selects in-memory SQLite, and an explicit `"opfs-sahpool"` request fails. | Served over plain HTTP from a LAN address, the app has no durable storage and no Web Crypto. |
-| Storage is per origin | Platform rule: scheme, host, and port together name WebView origin storage. | Electrobun serves the app from a fixed `http://127.0.0.1:3002` ([`index.ts`](../packages/app-electrobun/src/bun/index.ts)); Capacitor fixes `androidScheme` and `iosScheme` to `https` ([`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)). Native SQLite and blob directories, native keyring manifests, and OS wrapping keys live outside WebView origin storage on both Capacitor and Electrobun; WebView preferences (and headless Linux CEF `CryptoKey`s) still bind to the WebView origin. | A changed origin opens an empty device on browser OPFS (or clears WebView preferences on native shells). |
+| Storage is per origin | Platform rule: scheme, host, and port together name WebView origin storage. | Electrobun serves the app from a fixed `http://127.0.0.1:3002` ([`index.ts`](../packages/app-electrobun/src/bun/index.ts)); Capacitor fixes `androidScheme` and `iosScheme` to `https` ([`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)). Native SQLite and blob directories, native keyring manifests, and OS wrapping keys live outside WebView origin storage on Capacitor and OS-keychain Electrobun; WebView preferences (and headless Linux CEF `CryptoKey`s plus manifests) still bind to the WebView origin. | A changed origin opens an empty device on browser OPFS (or clears WebView preferences on native shells, and CEF keyring state on headless Linux without Secret Service). |
 
 ## Client SQLite and OPFS
 

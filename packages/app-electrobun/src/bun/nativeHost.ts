@@ -189,7 +189,7 @@ function createNativeStorageManagers(
 ): {
   readonly engineManager: NativeEngineManager;
   readonly keystoreManager: NativeKeystoreManager | null;
-  readonly manifestManager: NativeManifestManager;
+  readonly manifestManager: NativeManifestManager | null;
   readonly wipeAuxiliaryStorage: () => Promise<void>;
 } {
   const keystoreManager = nativeKeystore
@@ -200,20 +200,25 @@ function createNativeStorageManagers(
         stateFilePath: paths.keystoreStateFile,
       })
     : null;
-  const manifestManager = new NativeManifestManager({
-    manifestDir: paths.manifestDir,
-  });
+  const manifestManager = nativeKeystore
+    ? new NativeManifestManager({
+        manifestDir: paths.manifestDir,
+      })
+    : null;
   const wipeAuxiliaryStorage = async () => {
     await Promise.all([
       rm(paths.legacySqliteDir, { force: true, recursive: true }),
       rm(paths.legacyBlobsDir, { force: true, recursive: true }),
       rm(paths.keystoreModeFile, { force: true }),
+      ...(manifestManager
+        ? []
+        : [rm(paths.manifestDir, { force: true, recursive: true })]),
     ]);
   };
   const engineManager = new NativeEngineManager({
     engineDir: paths.engineDir,
     onWipeSiblingStorage: async () => {
-      await manifestManager.wipeAll();
+      await manifestManager?.wipeAll();
       await keystoreManager?.wipeAll();
       await wipeAuxiliaryStorage();
     },
