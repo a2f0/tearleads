@@ -428,16 +428,8 @@ fn build_sync_pull_response(
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
         .unwrap_or(u64::from(doc.content_key_epoch));
-    let historical_bundles: Vec<Value> = doc
-        .historical_content_key_bundles
-        .iter()
-        .filter(|b| {
-            b.get("contentKeyEpoch")
-                .and_then(Value::as_u64)
-                .is_some_and(|ep| ep >= 1 && ep < planned_epoch)
-        })
-        .cloned()
-        .collect();
+    let historical_bundles =
+        crate::server_http::cited_historical_bundles(doc, planned_epoch, &updates_out);
 
     json_response(
         200,

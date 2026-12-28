@@ -100,21 +100,22 @@ fn validate_create_parent(
     ctr_body: &Value,
     parent_id: Option<&str>,
 ) -> Result<(), HttpResponse> {
-    if let Some(slot) = ctr_body.get("systemSlot").and_then(Value::as_str)
-        && srv
-            .containers
-            .values()
-            .any(|c| c.organization_id == org_id && c.system_slot.as_deref() == Some(slot))
-    {
-        return Err(json_response(
-            409,
-            &json!({
-                "code": "container_system_slot_conflict",
-                "error": "System container already exists for organization",
-            }),
-        ));
-    }
-    let Some(pid) = parent_id else {
+    if let Some(pid) = parent_id {
+        let min_level = if ctr_body.get("systemSlot").and_then(Value::as_str).is_some() {
+            "admin"
+        } else {
+            "write"
+        };
+        require_container_access_and_head(
+            srv,
+            pid,
+            org_id,
+            authed_user,
+            Some(min_level),
+            ctr_body.get("parentManifestHash").and_then(Value::as_str),
+            false,
+        )?;
+    } else {
         let expected_slot = derive_organization_metadata_container_system_slot(org_id).ok();
         let is_metadata_root = expected_slot.is_some()
             && ctr_body.get("systemSlot").and_then(Value::as_str) == expected_slot.as_deref();
@@ -138,21 +139,24 @@ fn validate_create_parent(
                 &json!({ "code": "forbidden", "error": "Forbidden" }),
             ));
         }
-        return validate_org_metadata_root_grants(srv, org_id, ctr_body);
-    };
-    let min_level = if ctr_body.get("systemSlot").and_then(Value::as_str).is_some() {
-        "admin"
-    } else {
-        "write"
-    };
-    require_container_access_and_head(
-        srv,
-        pid,
-        org_id,
-        authed_user,
-        Some(min_level),
-        ctr_body.get("parentManifestHash").and_then(Value::as_str),
-    )
+        validate_org_metadata_root_grants(srv, org_id, ctr_body)?;
+    }
+    // Check `(organizationId, systemSlot)` uniqueness AFTER authorization (`errors.ts:173-179`).
+    if let Some(slot) = ctr_body.get("systemSlot").and_then(Value::as_str)
+        && srv
+            .containers
+            .values()
+            .any(|c| c.organization_id == org_id && c.system_slot.as_deref() == Some(slot))
+    {
+        return Err(json_response(
+            409,
+            &json!({
+                "error": "Container system slot is already taken",
+                "systemSlotTaken": true,
+            }),
+        ));
+    }
+    Ok(())
 }
 
 fn derive_created_container_bundle(
@@ -454,15 +458,40 @@ pub(crate) fn assert_carried_rekeys_below(
     Ok(())
 }
 
-/// Checks post-mutation carried-rekey coverage against the owed closure (`grantedPathCurrency.ts`).
+/// Checks post-mutation carried-rekey parent-epoch pins against the owed closure
+/// (`grantedPathCurrency.ts:289-307`).
 pub(crate) fn check_owed_carried_rekeys(
     srv: &SimServer,
     descendants: &[String],
-    carried: &[Value],
 ) -> Result<(), HttpResponse> {
     let required = required_carried_rekey_descendants(srv, descendants);
-    if !required.is_empty() {
-        crate::server_mutations_proj::check_carried_rekey_coverage(&required, carried)?;
+    let stranded = required.iter().any(|cid| {
+        let parent_ep = srv
+            .containers
+            .get(cid)
+            .and_then(|c| c.parent_id.as_deref())
+            .and_then(|pid| srv.containers.get(pid))
+            .map(|p| p.key_epoch_id.as_str());
+        let pinned_parent = srv
+            .projections
+            .containers
+            .get(cid)
+            .and_then(|p| p.projection.get("containerKeks"))
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.last())
+            .and_then(|k| k.get("parentContainerKeyEpochId"))
+            .and_then(Value::as_str);
+        pinned_parent != parent_ep
+    });
+    if stranded {
+        return Err(json_response(
+            409,
+            &json!({
+                "code": "container_descendant_rekeys_required",
+                "error": "descendant rekeys required",
+                "requiredContainerIds": required,
+            }),
+        ));
     }
     Ok(())
 }

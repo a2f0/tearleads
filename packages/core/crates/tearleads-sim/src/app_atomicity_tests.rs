@@ -313,12 +313,12 @@ fn unlink_without_content_key_rotation_is_rejected() -> Result<(), SimError> {
         2
     );
 
-    // 2. Unlink skipping an epoch (pre_epoch + 2) -> 400 document_sync_content_key_epoch_ahead.
+    // 2. Unlink skipping an epoch (pre_epoch + 2) -> uncoded 400 (`documents/mutations/errors.ts:39-46`).
     let mut skipped = held_unlink.clone();
     skipped["contentKeyBundle"]["contentKeyEpoch"] = json!(pre_epoch + 2);
     let (st_skip, resp_skip) = send_post_json(&mut http, &unlink_path, &alice_tok, &skipped);
     assert_eq!(st_skip, 400);
-    assert_eq!(resp_skip["code"], "document_sync_content_key_epoch_ahead");
+    assert!(resp_skip.get("code").is_none());
 
     // 3. Valid rotated unlink succeeds with full DocumentLinkSetMutationResponseSchema fields.
     let (st_ok, resp_ok) = send_post_json(&mut http, &unlink_path, &alice_tok, &held_unlink);

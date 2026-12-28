@@ -338,7 +338,7 @@ fn validate_link_set_request(
         event_org_id,
         &doc.manifest_hash,
         prev_hash,
-        "document_manifest_stale",
+        None,
     )?;
     if !user_can_write_document(srv, &doc, authed_user) {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
@@ -354,6 +354,7 @@ fn validate_link_set_request(
         authed_user,
         is_link.then_some("write"),
         body.get("containerManifestHash").and_then(Value::as_str),
+        true,
     )?;
     let mut next_linked = doc.linked_container_ids.clone();
     if is_link {

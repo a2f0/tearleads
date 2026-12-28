@@ -155,7 +155,7 @@ pub(crate) fn require_org_and_manifest_head(
     event_org_id: &str,
     current_manifest_hash: &str,
     event_prev_hash: Option<&str>,
-    stale_code: &str,
+    stale_code: Option<&str>,
 ) -> Result<(), HttpResponse> {
     if object_org_id != event_org_id {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
@@ -165,10 +165,11 @@ pub(crate) fn require_org_and_manifest_head(
         ));
     }
     if event_prev_hash != Some(current_manifest_hash) {
-        return Err(json_response(
-            409,
-            &json!({ "code": stale_code, "error": "stale manifest head" }),
-        ));
+        let body = match stale_code {
+            Some(code) => json!({ "code": code, "error": "stale manifest head" }),
+            None => json!({ "error": "Document manifest is stale" }),
+        };
+        return Err(json_response(409, &body));
     }
     Ok(())
 }
@@ -183,16 +184,19 @@ pub(crate) fn require_container_access_and_head(
     authed_user: &str,
     min_level: Option<&str>,
     expected_manifest_hash: Option<&str>,
+    for_document_route: bool,
 ) -> Result<(), HttpResponse> {
     let Some((ctr_org_id, current_hash)) = srv
         .containers
         .get(container_id)
         .map(|ctr| (ctr.organization_id.clone(), ctr.manifest_hash.clone()))
     else {
-        return Err(json_response(
-            404,
-            &json!({ "code": "container_not_found", "error": "missing container" }),
-        ));
+        let (st, code, err) = if for_document_route {
+            (409, "container_unavailable", "container unavailable")
+        } else {
+            (404, "container_not_found", "missing container")
+        };
+        return Err(json_response(st, &json!({ "code": code, "error": err })));
     };
     if ctr_org_id != expected_org_id {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
@@ -211,9 +215,14 @@ pub(crate) fn require_container_access_and_head(
         ));
     }
     if expected_manifest_hash != Some(current_hash.as_str()) {
+        let code = if for_document_route {
+            "document_sync_state_stale"
+        } else {
+            "container_mutation_state_stale"
+        };
         return Err(json_response(
             409,
-            &json!({ "code": "container_mutation_state_stale", "error": "stale container" }),
+            &json!({ "code": code, "error": "stale container" }),
         ));
     }
     Ok(())

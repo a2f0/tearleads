@@ -373,3 +373,31 @@ pub(crate) fn validate_org_metadata_root_grants(
     }
     Ok(())
 }
+
+pub(crate) fn attach_share_read_model_delta(
+    srv: &SimServer,
+    authed_user: &str,
+    container_id: &str,
+    query: &str,
+    ack: &mut Value,
+) {
+    let cursor = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("readModelCursor="))
+        .filter(|s| !s.is_empty());
+    let Some(cursor) = cursor else {
+        return;
+    };
+    if let Some(org_id) = srv
+        .containers
+        .get(container_id)
+        .map(|c| c.organization_id.as_str())
+        && let Some(rm) = srv.org_read_models.get(org_id)
+        && let Some(obj) = ack.as_object_mut()
+    {
+        obj.insert(
+            "readModel".to_owned(),
+            rm.read_model_response_json(authed_user, Some(cursor)),
+        );
+    }
+}

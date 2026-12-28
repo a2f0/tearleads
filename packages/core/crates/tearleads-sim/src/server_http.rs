@@ -456,3 +456,34 @@ fn handle_purge_proof(srv: &SimServer, path: &str) -> HttpResponse {
         )
     }
 }
+
+/// Returns historical content-key bundles cited by `updates_out` (excluding `planned_epoch`)
+/// with `sealedKeyring` nulled, matching `syncPullResponse.ts:134-194`.
+pub(crate) fn cited_historical_bundles(
+    doc: &crate::server_types::SimServerDocument,
+    planned_epoch: u64,
+    updates_out: &[Value],
+) -> Vec<Value> {
+    let cited: std::collections::BTreeSet<u64> = updates_out
+        .iter()
+        .filter_map(|u| {
+            u.pointer("/writeHeader/contentKeyEpoch")
+                .and_then(Value::as_u64)
+        })
+        .collect();
+    doc.historical_content_key_bundles
+        .iter()
+        .filter(|b| {
+            b.get("contentKeyEpoch")
+                .and_then(Value::as_u64)
+                .is_some_and(|ep| ep != planned_epoch && cited.contains(&ep))
+        })
+        .map(|b| {
+            let mut stripped = b.clone();
+            if let Some(obj) = stripped.as_object_mut() {
+                obj.insert("sealedKeyring".to_owned(), Value::Null);
+            }
+            stripped
+        })
+        .collect()
+}

@@ -200,7 +200,7 @@ fn paused_active_org_suppresses_declaration_and_sync_until_resumed() -> Result<(
     Ok(())
 }
 
-fn signed_metadata_root_create_body(
+pub(crate) fn signed_metadata_root_create_body(
     world: &mut AppWorld,
     author: &ContainerMutationAuthor,
     cid: &str,
@@ -395,7 +395,7 @@ fn org_metadata_root_enforces_reserved_grants_discovery_slot_and_system_move_gua
         &mut world,
         &mut http,
         &author,
-        (&alice_tok, &bob_uid),
+        (&alice_tok, &bob_uid, &bob_tok),
         (cid, &root_id, &derived_slot),
         (&reserved_grants, &principal_heads),
     )
@@ -405,31 +405,21 @@ fn assert_system_child_move_and_share_rejected(
     world: &mut AppWorld,
     http: &mut SimHttpPort,
     author: &ContainerMutationAuthor,
-    users: (&str, &str),
+    users: (&str, &str, &str),
     ids: (&str, &str, &str),
     grants_and_heads: (&Value, &Value),
 ) -> Result<(), SimError> {
-    let (alice_tok, bob_uid) = users;
+    let (alice_tok, bob_uid, bob_tok) = users;
     let (cid, root_id, derived_slot) = ids;
     let (reserved_grants, principal_heads) = grants_and_heads;
-    // Duplicate (organizationId, systemSlot) with a new container UUID -> 409 conflict.
-    let req_dup = signed_metadata_root_create_body(
+    crate::server_parity_tests::assert_duplicate_slot_and_non_rotation_rekeys(
         world,
-        author,
-        "00000000-0000-4000-8000-000000000119",
-        "00000000-0000-4000-8000-000000000118",
-        derived_slot,
-        reserved_grants,
-        principal_heads,
-    );
-    let (st_dup, resp_dup) = send_post_json(
         http,
-        "/containers/with-metadata-document",
-        alice_tok,
-        &req_dup,
-    );
-    assert_eq!(st_dup, 409);
-    assert_eq!(resp_dup["code"], "container_system_slot_conflict");
+        author,
+        (alice_tok, bob_tok),
+        (cid, derived_slot),
+        (reserved_grants, principal_heads),
+    )?;
 
     // Adding an extra user grant via /share on the metadata root -> 403 (`builtinGrants.ts`).
     let (meta_mh, bob_head) = {

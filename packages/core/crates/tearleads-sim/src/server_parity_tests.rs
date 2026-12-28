@@ -314,3 +314,173 @@ fn document_sync_returns_403_for_revoked_writer_key_or_container_grant() -> Resu
     assert_eq!(srv.audit.write_header_rejections, 1);
     Ok(())
 }
+
+#[test]
+fn relink_versus_concurrent_container_rekey_retries_on_document_sync_state_stale()
+-> Result<(), SimError> {
+    use crate::AppWorld;
+    use crate::app_mutation_tests::{BOB_LAPTOP, enrolled_mutation_author, send_post_json};
+    use crate::app_scenario_fixture::{LAPTOP, PHONE};
+
+    let mut world = AppWorld::new(0xB100_0010, &[LAPTOP, PHONE])?;
+    let root_id = world.root_folder_id()?;
+    let bob_uid = world.add_member_user(&[BOB_LAPTOP])?;
+    world.start_all()?;
+
+    let alpha = world.device(LAPTOP)?.create_folder(&root_id, "Alpha")?;
+    let beta = world.device(LAPTOP)?.create_folder(&root_id, "Beta")?;
+    world.settle()?;
+    let note_local = world.device(LAPTOP)?.create_note(&alpha, "Race\nbody")?;
+    world.settle()?;
+    let doc_id = world
+        .device(LAPTOP)?
+        .server_document_id(&note_local)?
+        .expect("note created");
+
+    // Hold LAPTOP's /link while PHONE concurrently shares `beta`, advancing `beta`'s manifest head.
+    world.device(LAPTOP)?.hold_http_matching("/link");
+    world
+        .device(LAPTOP)?
+        .move_document(&note_local, &alpha, &beta)?;
+    for _ in 0..32 {
+        if !world.device(LAPTOP)?.held_http_bodies().is_empty() {
+            break;
+        }
+        if !world.deliver_one_step(LAPTOP)? {
+            break;
+        }
+    }
+    let held_link = world
+        .device(LAPTOP)?
+        .held_http_bodies()
+        .into_iter()
+        .next()
+        .expect("held /link body");
+    world.device(PHONE)?.share_folder(&beta, &bob_uid, "read")?;
+    world.settle()?;
+
+    // Direct replay of the held /link body must return 409 `document_sync_state_stale`
+    // (`currentContainerPaths.ts:158-159`), and missing container on POST /documents must
+    // return 409 `container_unavailable` (NOT 404 wipe signal, `documents/mutations/errors.ts:129-143`).
+    let alice_tok = world.device(LAPTOP)?.initial_session_token().to_owned();
+    let org_id = world.device(LAPTOP)?.user.organization_id.clone();
+    let mut http = SimHttpPort::new(
+        "probe".to_owned(),
+        Arc::clone(&world.server),
+        SimClock::new_root(700),
+    );
+    let (st_stale, resp_stale) = send_post_json(
+        &mut http,
+        &format!("/documents/{doc_id}/link"),
+        &alice_tok,
+        &held_link,
+    );
+    assert_eq!(st_stale, 409);
+    assert_eq!(resp_stale["code"], "document_sync_state_stale");
+
+    let author = enrolled_mutation_author(&mut world, LAPTOP, &org_id)?;
+    let missing_body = json!({
+        "blobRewraps": [],
+        "containerId": "00000000-0000-4000-8000-000000000888",
+        "containerManifestHash": "a".repeat(64),
+        "eventType": "document.link",
+    });
+    let (miss_ev, _) = crate::app_authz_parity_tests::sign_test_event(
+        &mut world.rng,
+        &author,
+        (
+            "document",
+            "00000000-0000-4000-8000-000000000889",
+            "document.link",
+            None,
+            &[],
+            "00000000-0000-4000-8000-000000000890",
+        ),
+        &missing_body,
+    );
+    let (st_miss, resp_miss) = send_post_json(
+        &mut http,
+        "/documents",
+        &alice_tok,
+        &json!({ "body": missing_body, "event": miss_ev }),
+    );
+    assert_eq!(st_miss, 409);
+    assert_eq!(resp_miss["code"], "container_unavailable");
+
+    // Now release LAPTOP's held /link: it hits 409 document_sync_state_stale, refreshes `beta`,
+    // retries, and completes moving `doc_id` from `alpha` to `beta` cleanly!
+    let retry_mark = world.mark_requests()?;
+    world.device(LAPTOP)?.clear_http_holds();
+    let _ = world.device(LAPTOP)?.release_held_http();
+    world.settle()?;
+    let reqs = world.server()?.requests.since(retry_mark, LAPTOP);
+    assert!(reqs.iter().any(|r| {
+        r.route == "POST /documents/:documentId/link"
+            && matches!(r.outcome, crate::SimRequestOutcome::Answered(409))
+    }));
+    assert_eq!(
+        world.server()?.documents[&doc_id].linked_container_ids,
+        vec![beta]
+    );
+    Ok(())
+}
+
+pub(crate) fn assert_duplicate_slot_and_non_rotation_rekeys(
+    world: &mut crate::AppWorld,
+    http: &mut SimHttpPort,
+    author: &tearleads_engine::sync::mutations::ContainerMutationAuthor,
+    tokens: (&str, &str),
+    ids: (&str, &str),
+    grants_and_heads: (&Value, &Value),
+) -> Result<(), SimError> {
+    use crate::app_mutation_tests::{BOB_LAPTOP, enrolled_mutation_author, send_post_json};
+    use crate::app_org_read_model_tests::signed_metadata_root_create_body;
+
+    let (alice_tok, bob_tok) = tokens;
+    let (cid, derived_slot) = ids;
+    let (reserved_grants, principal_heads) = grants_and_heads;
+    let create_path = "/containers/with-metadata-document";
+
+    // Duplicate (organizationId, systemSlot) for admin -> uncoded 409 { systemSlotTaken: true }.
+    let req_dup = signed_metadata_root_create_body(
+        world,
+        author,
+        "00000000-0000-4000-8000-000000000119",
+        "00000000-0000-4000-8000-000000000118",
+        derived_slot,
+        reserved_grants,
+        principal_heads,
+    );
+    let (st_dup, resp_dup) = send_post_json(http, create_path, alice_tok, &req_dup);
+    assert_eq!(st_dup, 409);
+    assert_eq!(resp_dup["systemSlotTaken"], true);
+    assert!(resp_dup.get("code").is_none());
+
+    // Non-admin Bob targeting the same taken slot gets 403 (auth runs BEFORE slot conflict).
+    let bob_author = enrolled_mutation_author(world, BOB_LAPTOP, &author.organization_id)?;
+    let req_bob_dup = signed_metadata_root_create_body(
+        world,
+        &bob_author,
+        "00000000-0000-4000-8000-000000000125",
+        "00000000-0000-4000-8000-000000000126",
+        derived_slot,
+        reserved_grants,
+        principal_heads,
+    );
+    let (st_bd, resp_bd) = send_post_json(http, create_path, bob_tok, &req_bob_dup);
+    assert_eq!(st_bd, 403);
+    assert!(resp_bd.get("systemSlotTaken").is_none());
+
+    // Non-rotation (/share) carrying non-empty containerRekeys -> 400 (`mutations/index.ts:146-148`).
+    assert_eq!(
+        send_post_json(
+            http,
+            &format!("/containers/{cid}/share"),
+            alice_tok,
+            &json!({ "containerRekeys": [{}] }),
+        )
+        .0,
+        400
+    );
+    Ok(())
+}

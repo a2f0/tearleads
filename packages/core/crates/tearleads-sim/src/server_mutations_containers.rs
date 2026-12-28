@@ -14,7 +14,9 @@ use crate::server_mutations_proj::{
     build_kek_and_mutation_ack, build_manifest_history, build_updated_container_projection,
     derive_next_container_bundle, refresh_dependent_projections,
 };
-use crate::server_org_policy_routes::validate_org_metadata_root_grants;
+use crate::server_org_policy_routes::{
+    attach_share_read_model_delta, validate_org_metadata_root_grants,
+};
 use crate::server_projections::SimSignedProjection;
 use crate::server_types::{SimServer, SimServerContainer};
 use crate::server_verify::{
@@ -59,6 +61,9 @@ pub(crate) fn handle_container_mutation(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if !is_rotation && !carried.is_empty() {
+        return json_response(400, &json!({ "error": "containerRekeys require rotation" }));
+    }
     let prev_parent = srv
         .containers
         .get(container_id)
@@ -96,7 +101,7 @@ pub(crate) fn handle_container_mutation(
                     now_iso,
                 )?);
             }
-            check_owed_carried_rekeys(srv, &descendants, &carried)?;
+            check_owed_carried_rekeys(srv, &descendants)?;
             if let Some(obj) = ack.as_object_mut() {
                 obj.insert("containerRekeys".to_owned(), Value::Array(carried_acks));
             }
@@ -215,7 +220,7 @@ pub(crate) fn load_and_authorize_target(
         event_org_id,
         &existing.manifest_hash,
         prev_hash,
-        "container_mutation_state_stale",
+        Some("container_mutation_state_stale"),
     )?;
     let min_access = if matches!(event_type, "container.rekey" | "container.recite") {
         "write"
@@ -456,6 +461,7 @@ fn validate_move_destination(
         authed_user,
         Some("write"),
         body.get("parentManifestHash").and_then(Value::as_str),
+        false,
     )?;
     let mut cur = Some(dest_id);
     for _ in 0..64 {
@@ -469,32 +475,4 @@ fn validate_move_destination(
         cur = srv.containers.get(cid).and_then(|c| c.parent_id.as_deref());
     }
     Ok(())
-}
-
-fn attach_share_read_model_delta(
-    srv: &SimServer,
-    authed_user: &str,
-    container_id: &str,
-    query: &str,
-    ack: &mut Value,
-) {
-    let cursor = query
-        .split('&')
-        .find_map(|p| p.strip_prefix("readModelCursor="))
-        .filter(|s| !s.is_empty());
-    let Some(cursor) = cursor else {
-        return;
-    };
-    if let Some(org_id) = srv
-        .containers
-        .get(container_id)
-        .map(|c| c.organization_id.as_str())
-        && let Some(rm) = srv.org_read_models.get(org_id)
-        && let Some(obj) = ack.as_object_mut()
-    {
-        obj.insert(
-            "readModel".to_owned(),
-            rm.read_model_response_json(authed_user, Some(cursor)),
-        );
-    }
 }

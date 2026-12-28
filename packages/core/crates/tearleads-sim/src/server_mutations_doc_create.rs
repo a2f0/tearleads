@@ -254,6 +254,7 @@ fn validate_doc_create_container(
         authed_user,
         Some("write"),
         body.get("containerManifestHash").and_then(Value::as_str),
+        true,
     )?;
     srv.projections
         .containers
@@ -425,7 +426,7 @@ pub(crate) fn validate_link_set_content_key_bundle(
     {
         return Err(bad(
             409,
-            "document_mutation_state_stale",
+            "document_sync_state_stale",
             "contentKeyBundle targetHash does not match current linked containers",
         ));
     }
@@ -434,29 +435,28 @@ pub(crate) fn validate_link_set_content_key_bundle(
     if req_ep_u64 < latest {
         return Err(bad(
             409,
-            "document_mutation_state_stale",
+            "document_sync_state_stale",
             "Document content key epoch is stale",
         ));
     }
     if req_ep_u64 > latest {
         if req_ep_u64 != latest + 1 {
-            return Err(bad(
+            return Err(json_response(
                 400,
-                "document_sync_content_key_epoch_ahead",
-                "Document content key epoch must advance by 1",
+                &json!({ "error": "Document content key epoch must advance by 1" }),
             ));
         }
         if current_targets_fresh {
             return Err(bad(
                 409,
-                "document_mutation_state_stale",
+                "document_sync_state_stale",
                 "Document link cannot rotate the content key",
             ));
         }
     } else if !current_targets_fresh {
         return Err(bad(
             409,
-            "document_mutation_state_stale",
+            "document_sync_state_stale",
             "Document content key epoch must rotate after target key material changes",
         ));
     }
