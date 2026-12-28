@@ -100,6 +100,10 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   );
 }
 
+export function useOptionalUserSystemContainers(): ReadonlyArray<UserSystemContainer> {
+  return useContext(UserSystemContainersContext) ?? EMPTY;
+}
+
 export function useUserSystemContainers(): ReadonlyArray<UserSystemContainer> {
   const systemContainers = useContext(UserSystemContainersContext);
   if (!systemContainers) {

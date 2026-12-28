@@ -11,6 +11,7 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
 import { useMiniAppBusActions } from "../shared/bus/bus";
+import { createOpenExplorerFolderRequest } from "../shared/bus/openExplorerFolder";
 import { SharedWithMeContextMenu } from "./context-menu/SharedWithMeContextMenu";
 import { useSharedWithMe } from "./hooks/useSharedWithMe";
 import { SharedWithMeTable } from "./list/SharedWithMeTable";
@@ -47,15 +48,7 @@ export function SharedWithMe() {
   const { openMiniApp } = useMiniAppBusActions();
   const openFolder = useCallback(
     (folderId: string) =>
-      openMiniApp({
-        appId: "explorer",
-        message: {
-          appId: "explorer",
-          containerId: folderId,
-          type: "focus-container-contents",
-        },
-        pathSegments: ["items", folderId],
-      }),
+      openMiniApp(createOpenExplorerFolderRequest(folderId)),
     [openMiniApp],
   );
   // The menu reads its row from the live list by key, so it reflects choices

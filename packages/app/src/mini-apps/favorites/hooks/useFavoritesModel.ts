@@ -23,6 +23,7 @@ import {
 } from "../../../stores/favorites/FavoritesProvider";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
+import { createOpenExplorerFolderRequest } from "../../shared/bus/openExplorerFolder";
 import { getNextSharedItemSort } from "../../shared/explorer-items/itemColumnIds";
 import {
   type FavoriteDocumentRow,
@@ -210,15 +211,7 @@ function useFavoritesActions(params: {
 
   const openContainingFolder = useCallback(
     (containerId: string) => {
-      openMiniApp({
-        appId: "explorer",
-        message: {
-          appId: "explorer",
-          containerId,
-          type: "focus-container-contents",
-        },
-        pathSegments: ["items", containerId],
-      });
+      openMiniApp(createOpenExplorerFolderRequest(containerId));
     },
     [openMiniApp],
   );

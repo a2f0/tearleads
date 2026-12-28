@@ -20,6 +20,11 @@ const BUILTIN_GRANT: TestGrant = { id: "builtin", isBuiltin: true };
 
 function GrantRows(props: {
   onOpen: (grant: TestGrant, position: MenuPosition) => void;
+  openFolder?: {
+    canOpen?: (grant: TestGrant) => boolean;
+    label: string;
+    onOpen: (grant: TestGrant, position: MenuPosition) => void;
+  };
   revoke?: {
     canRevoke: (grant: TestGrant) => boolean;
     label: string;
@@ -105,4 +110,69 @@ test("Revoke reads the caller's label and follows canRevoke per grant", () => {
 
   expect(revoked).toEqual([CUSTOM_GRANT]);
   expect(view.queryByRole("button", { name: "Remove access" })).toBeNull();
+});
+
+test("Open folder appears between Open and Revoke, passes grant and position, and closes", () => {
+  const openedFolders: Array<{ grant: TestGrant; position: MenuPosition }> = [];
+  const view = render(
+    <GrantRows
+      onOpen={() => undefined}
+      openFolder={{
+        label: "Open folder",
+        onOpen: (grant, position) => openedFolders.push({ grant, position }),
+      }}
+      revoke={{
+        canRevoke: (grant) => !grant.isBuiltin,
+        label: "Revoke",
+        onRevoke: () => undefined,
+      }}
+    />,
+  );
+
+  openMenuFor(view, BUILTIN_GRANT);
+
+  const items = Array.from(document.querySelectorAll(".menu button"));
+  expect(items.map((item) => item.textContent)).toEqual([
+    "Open",
+    "Open folder",
+    "Revoke",
+  ]);
+  const openFolderButton = view.getByRole("button", { name: "Open folder" });
+  expect(openFolderButton).toHaveProperty("disabled", false);
+
+  fireEvent.click(openFolderButton);
+
+  expect(openedFolders).toEqual([
+    { grant: BUILTIN_GRANT, position: { x: 30, y: 40 } },
+  ]);
+  expect(view.queryByRole("button", { name: "Open folder" })).toBeNull();
+});
+
+test("Open folder disables when canOpen returns false for a grant", () => {
+  const openedFolders: TestGrant[] = [];
+  const view = render(
+    <GrantRows
+      onOpen={() => undefined}
+      openFolder={{
+        canOpen: (grant) => !grant.isBuiltin,
+        label: "Open folder",
+        onOpen: (grant) => openedFolders.push(grant),
+      }}
+    />,
+  );
+
+  openMenuFor(view, BUILTIN_GRANT);
+  const disabledItem = view.getByRole("button", { name: "Open folder" });
+  expect(disabledItem).toHaveProperty("disabled", true);
+  fireEvent.click(disabledItem);
+  expect(openedFolders).toEqual([]);
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+
+  openMenuFor(view, CUSTOM_GRANT);
+  const enabledItem = view.getByRole("button", { name: "Open folder" });
+  expect(enabledItem).toHaveProperty("disabled", false);
+  fireEvent.click(enabledItem);
+  expect(openedFolders).toEqual([CUSTOM_GRANT]);
 });

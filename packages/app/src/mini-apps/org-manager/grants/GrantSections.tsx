@@ -4,6 +4,9 @@ import {
   MiniAppSectionHeading,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useAppFeatureFlags } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
+import { useExplorerVisibleContainerIds } from "../../../stores/explorer/useExplorerVisibleContainerIds";
+import { useOptionalMiniAppBusActions } from "../../shared/bus/bus";
+import { createOpenExplorerFolderRequest } from "../../shared/bus/openExplorerFolder";
 import { useGrantRowMenu } from "../../shared/grants/useGrantRowMenu";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerGrantRouteRef } from "../routes";
@@ -44,6 +47,8 @@ export function GrantSections({
   revokeGrant: (grant: NamedGrant) => void;
   sections: ReadonlyArray<GrantSectionDescriptor>;
 }) {
+  const busActions = useOptionalMiniAppBusActions();
+  const visibleExplorerContainerIds = useExplorerVisibleContainerIds();
   const { grantRowMenu, openGrantRowMenu } = useGrantRowMenu<NamedGrant>({
     onOpen: (grant) =>
       openGrantRoute({
@@ -51,6 +56,18 @@ export function GrantSections({
         subjectId: grant.subjectId,
         subjectType: grant.subjectType,
       }),
+    openFolder: busActions
+      ? {
+          canOpen: (grant) =>
+            visibleExplorerContainerIds === null ||
+            visibleExplorerContainerIds.has(grant.containerId),
+          label: ORG_MANAGER_LABELS.openFolderAction,
+          onOpen: (grant) =>
+            busActions.openMiniApp(
+              createOpenExplorerFolderRequest(grant.containerId),
+            ),
+        }
+      : undefined,
     revoke: {
       canRevoke: (grant) => canRevokeGrants && !grant.isBuiltin && !mutating,
       label: ORG_MANAGER_LABELS.revoke,

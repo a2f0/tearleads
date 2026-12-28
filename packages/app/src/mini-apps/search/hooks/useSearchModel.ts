@@ -9,6 +9,7 @@ import { useCallback } from "react";
 import { normalizeSearchQueryForDocumentFind } from "../../../document-types/shared/find/DocumentFindInitialQuery";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
+import { createOpenExplorerFolderRequest } from "../../shared/bus/openExplorerFolder";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
 import type { SearchQueryState } from "../../shared/search/searchQueryMachine";
 import { useDocumentSearchQuery } from "../../shared/search/useDocumentSearchQuery";
@@ -79,15 +80,7 @@ function useSearchExplorerNavigation(
   const openContainingFolder = useCallback(
     (containerId: string) => {
       persistNow();
-      openMiniApp({
-        appId: "explorer",
-        message: {
-          appId: "explorer",
-          containerId,
-          type: "focus-container-contents",
-        },
-        pathSegments: ["items", containerId],
-      });
+      openMiniApp(createOpenExplorerFolderRequest(containerId));
     },
     [openMiniApp, persistNow],
   );
