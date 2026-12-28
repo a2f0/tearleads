@@ -71,9 +71,8 @@ function triggerBrowserBlobDownload(blob: Blob, fileName: string): void {
 async function removeEmptyPlaceholderFileBestEffort(
   handle: BrowserFileSystemFileHandle,
 ): Promise<void> {
-  // Picking a brand-new path can create a 0-byte placeholder before staging
-  // or writing fails; remove it only when empty so an overwritten pre-existing
-  // file (kept intact by writable.abort) is never deleted.
+  // Picking a destination can create a 0-byte file before staging or writing
+  // fails; remove it only when empty so a non-empty file is never deleted.
   if (
     typeof handle.getFile !== "function" ||
     typeof handle.remove !== "function"

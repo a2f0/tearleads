@@ -5,6 +5,8 @@ import type {
   EngineClientCommandResult,
   FileSaver,
   SaveFileRequest,
+  SaveFileStreamOutcome,
+  SaveFileStreamRequest,
 } from "@tearleads/client-sdk";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import { exportLocalBackupToFileSaver } from "./engineBackupExportToFile";
@@ -15,10 +17,24 @@ const SAMPLE_CHUNKS = [
   new Uint8Array([0x10, 0x20, 0x30, 0x40, 0x50]),
 ] as const;
 
-const TOTAL_SAMPLE_BYTES = SAMPLE_CHUNKS.reduce(
-  (sum, chunk) => sum + chunk.byteLength,
-  0,
-);
+const TOTAL_SAMPLE_BYTES = 9;
+const EXPORT_BASE = {
+  databaseId: "db-1",
+  signingFingerprint: "abcdef1234567890",
+} as const;
+
+function makeStreamSaver(
+  saveFileStream: (
+    request: SaveFileStreamRequest,
+  ) => Promise<SaveFileStreamOutcome>,
+): FileSaver {
+  return {
+    async saveFile() {
+      throw new Error("should not call saveFile");
+    },
+    saveFileStream,
+  };
+}
 
 function makeExportClient(options?: {
   readonly failOnFinishExport?: boolean;
@@ -32,64 +48,61 @@ function makeExportClient(options?: {
     async dispatch(command): Promise<EngineClientCommandResult> {
       commands.push(command);
       options?.onDispatch?.(command.method);
-      switch (command.method) {
-        case "beginBackupExport":
-          return {
-            kind: "backupExportStarted",
-            result: {
-              blobBytes: 42,
-              blobCount: 2,
-              chunkCount: SAMPLE_CHUNKS.length,
-              chunkSizeBytes: ENGINE_BACKUP_STREAM_CHUNK_BYTES,
-              fileName: "engine-generated.tbu",
-              rowCount: 11,
-              sessionId: "exp-1",
-              tableCount: 4,
-              totalBytes: TOTAL_SAMPLE_BYTES,
-            },
-          };
-        case "readBackupExportChunk": {
-          const idx = command.chunkIndex ?? 0;
-          const bytes = SAMPLE_CHUNKS[idx] ?? new Uint8Array();
-          const bytesRead = SAMPLE_CHUNKS.slice(0, idx + 1).reduce(
-            (sum, chunk) => sum + chunk.byteLength,
-            0,
-          );
-          return {
-            kind: "backupExportChunk",
-            result: {
-              byteLength: bytes.byteLength,
-              bytes,
-              bytesRead,
-              chunkIndex: idx,
-              done: idx >= SAMPLE_CHUNKS.length - 1,
-              sessionId: command.sessionId,
-              totalBytes: TOTAL_SAMPLE_BYTES,
-            },
-          };
-        }
-        case "finishBackupExport":
-          if (options?.failOnFinishExport) {
-            throw new Error("finish cleanup boom");
-          }
-          return {
-            kind: "backupExportFinished",
-            result: {
-              bytesRead: TOTAL_SAMPLE_BYTES,
-              completed: true,
-              fileName: "engine-generated.tbu",
-              sessionId: command.sessionId,
-              totalBytes: TOTAL_SAMPLE_BYTES,
-            },
-          };
-        case "abortBackupSession":
-          return {
-            kind: "backupSessionAborted",
-            result: { aborted: true, sessionId: command.sessionId },
-          };
-        default:
-          throw new Error(`Unexpected command: ${command.method}`);
+      if (command.method === "beginBackupExport") {
+        return {
+          kind: "backupExportStarted",
+          result: {
+            blobBytes: 42,
+            blobCount: 2,
+            chunkCount: SAMPLE_CHUNKS.length,
+            chunkSizeBytes: ENGINE_BACKUP_STREAM_CHUNK_BYTES,
+            fileName: "engine-generated.tbu",
+            rowCount: 11,
+            sessionId: "exp-1",
+            tableCount: 4,
+            totalBytes: TOTAL_SAMPLE_BYTES,
+          },
+        };
       }
+      if (command.method === "readBackupExportChunk") {
+        const idx = command.chunkIndex ?? 0;
+        const bytes = SAMPLE_CHUNKS[idx] ?? new Uint8Array();
+        const bytesRead = idx === 0 ? 4 : TOTAL_SAMPLE_BYTES;
+        return {
+          kind: "backupExportChunk",
+          result: {
+            byteLength: bytes.byteLength,
+            bytes,
+            bytesRead,
+            chunkIndex: idx,
+            done: idx >= SAMPLE_CHUNKS.length - 1,
+            sessionId: command.sessionId,
+            totalBytes: TOTAL_SAMPLE_BYTES,
+          },
+        };
+      }
+      if (command.method === "finishBackupExport") {
+        if (options?.failOnFinishExport) {
+          throw new Error("finish cleanup boom");
+        }
+        return {
+          kind: "backupExportFinished",
+          result: {
+            bytesRead: TOTAL_SAMPLE_BYTES,
+            completed: true,
+            fileName: "engine-generated.tbu",
+            sessionId: command.sessionId,
+            totalBytes: TOTAL_SAMPLE_BYTES,
+          },
+        };
+      }
+      if (command.method === "abortBackupSession") {
+        return {
+          kind: "backupSessionAborted",
+          result: { aborted: true, sessionId: command.sessionId },
+        };
+      }
+      throw new Error(`Unexpected command: ${command.method}`);
     },
   });
   return { client, commands };
@@ -104,24 +117,17 @@ test("opens save destination before beginBackupExport and streams all chunks", a
   });
   const streamedChunks: Uint8Array[] = [];
   let savedFileName = "";
-  const fileSaver: FileSaver = {
-    async saveFile() {
-      throw new Error("should not call saveFile");
-    },
-    async saveFileStream(request) {
+
+  const result = await exportLocalBackupToFileSaver(client, {
+    ...EXPORT_BASE,
+    fileSaver: makeStreamSaver(async (request) => {
       order.push("saveFileStream:open");
       savedFileName = request.fileName;
       for await (const chunk of request.chunks) {
         streamedChunks.push(chunk.slice());
       }
       return "saved";
-    },
-  };
-
-  const result = await exportLocalBackupToFileSaver(client, {
-    databaseId: "db-1",
-    fileSaver,
-    signingFingerprint: "abcdef1234567890",
+    }),
   });
 
   expect(result.cancelled).toBe(false);
@@ -142,16 +148,8 @@ test("opens save destination before beginBackupExport and streams all chunks", a
 test("cancelling before reading chunks skips beginBackupExport altogether", async () => {
   const { client, commands } = makeExportClient();
   const result = await exportLocalBackupToFileSaver(client, {
-    databaseId: "db-1",
-    fileSaver: {
-      async saveFile() {
-        throw new Error("should not call saveFile");
-      },
-      async saveFileStream() {
-        return "cancelled";
-      },
-    },
-    signingFingerprint: "abcdef1234567890",
+    ...EXPORT_BASE,
+    fileSaver: makeStreamSaver(async () => "cancelled"),
   });
 
   expect(result.cancelled).toBe(true);
@@ -161,19 +159,13 @@ test("cancelling before reading chunks skips beginBackupExport altogether", asyn
 test("post-drain cancellation aborts the staged export session and returns cancelled", async () => {
   const { client, commands } = makeExportClient();
   const result = await exportLocalBackupToFileSaver(client, {
-    databaseId: "db-1",
-    fileSaver: {
-      async saveFile() {
-        throw new Error("should not call saveFile");
-      },
-      async saveFileStream(request) {
-        for await (const _chunk of request.chunks) {
-          // Consume stream before simulating post-stage dismissal (e.g. share sheet).
-        }
-        return "cancelled";
-      },
-    },
-    signingFingerprint: "abcdef1234567890",
+    ...EXPORT_BASE,
+    fileSaver: makeStreamSaver(async (request) => {
+      for await (const _chunk of request.chunks) {
+        // Consume stream before simulating post-stage dismissal (e.g. share sheet).
+      }
+      return "cancelled";
+    }),
   });
 
   expect(result.cancelled).toBe(true);
@@ -187,19 +179,13 @@ test("returning saved without draining the stream aborts and throws instead of r
   const { client, commands } = makeExportClient();
   await expect(
     exportLocalBackupToFileSaver(client, {
-      databaseId: "db-1",
-      fileSaver: {
-        async saveFile() {
-          throw new Error("should not call saveFile");
-        },
-        async saveFileStream(request) {
-          for await (const _chunk of request.chunks) {
-            break;
-          }
-          return "saved";
-        },
-      },
-      signingFingerprint: "abcdef1234567890",
+      ...EXPORT_BASE,
+      fileSaver: makeStreamSaver(async (request) => {
+        for await (const _chunk of request.chunks) {
+          break;
+        }
+        return "saved";
+      }),
     }),
   ).rejects.toThrow(
     "Backup export stream ended before all bytes were written.",
@@ -215,19 +201,13 @@ test("sink write error aborts staged export session and rethrows", async () => {
   const { client, commands } = makeExportClient();
   await expect(
     exportLocalBackupToFileSaver(client, {
-      databaseId: "db-1",
-      fileSaver: {
-        async saveFile() {
-          throw new Error("should not call saveFile");
-        },
-        async saveFileStream(request) {
-          for await (const _chunk of request.chunks) {
-            throw new Error("disk sink full");
-          }
-          return "saved";
-        },
-      },
-      signingFingerprint: "abcdef1234567890",
+      ...EXPORT_BASE,
+      fileSaver: makeStreamSaver(async (request) => {
+        for await (const _chunk of request.chunks) {
+          throw new Error("disk sink full");
+        }
+        return "saved";
+      }),
     }),
   ).rejects.toThrow("disk sink full");
 
@@ -242,22 +222,16 @@ test("finishBackupExport failure after a saved stream logs and aborts best-effor
   const cleanupErrors: unknown[] = [];
 
   const result = await exportLocalBackupToFileSaver(client, {
-    databaseId: "db-1",
-    fileSaver: {
-      async saveFile() {
-        throw new Error("should not call saveFile");
-      },
-      async saveFileStream(request) {
-        for await (const _chunk of request.chunks) {
-          // Stream written completely.
-        }
-        return "saved";
-      },
-    },
+    ...EXPORT_BASE,
+    fileSaver: makeStreamSaver(async (request) => {
+      for await (const _chunk of request.chunks) {
+        // Stream written completely.
+      }
+      return "saved";
+    }),
     onCleanupError: (error) => {
       cleanupErrors.push(error);
     },
-    signingFingerprint: "abcdef1234567890",
   });
 
   expect(result.cancelled).toBe(false);
@@ -272,13 +246,12 @@ test("legacy FileSaver without saveFileStream uses single-buffer exportLocalBack
   const { client, commands } = makeExportClient();
   const saved: SaveFileRequest[] = [];
   const result = await exportLocalBackupToFileSaver(client, {
-    databaseId: "db-1",
+    ...EXPORT_BASE,
     fileSaver: {
       async saveFile(request) {
         saved.push(request);
       },
     },
-    signingFingerprint: "abcdef1234567890",
   });
 
   expect(result.cancelled).toBe(false);

@@ -145,7 +145,7 @@ test("createBrowserFileSaver.saveFileStream aborts the writable stream, removes 
   expect(removed).toBe(true);
 });
 
-test("createBrowserFileSaver.saveFileStream preserves non-empty pre-existing files when a write fails", async () => {
+test("createBrowserFileSaver.saveFileStream does not remove a non-empty file handle when a write fails", async () => {
   let removed = false;
 
   Reflect.set(globalThis, "showSaveFilePicker", async () => ({
