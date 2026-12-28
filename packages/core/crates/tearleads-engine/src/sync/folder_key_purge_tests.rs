@@ -11,7 +11,7 @@ use tearleads_client::repos::documents::{
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::mutations::{
-    MAX_ROTATION_CONTAINER_REKEYS, PurgeContainerOutcome, purge_container_tree_remote,
+    MAX_STAGED_CARRIED_REKEYS, PurgeContainerOutcome, purge_container_tree_remote,
     rebase_container_writer_projection, selection_for_remote_purge,
 };
 use crate::sync_container_query_helpers::share_container_at;
@@ -181,7 +181,7 @@ fn a_note_is_kept_if_its_other_folder_needs_a_key_that_this_user_cannot_make() {
 fn a_note_is_kept_if_too_many_folders_would_need_a_new_key() {
     let mut two = TwoFolders::new("write").outdated();
     let folders = [&two.bin, &two.deep, &two.case.stale];
-    let below = vec!["ctr-below"; MAX_ROTATION_CONTAINER_REKEYS + 1];
+    let below = vec!["ctr-below"; MAX_STAGED_CARRIED_REKEYS + 1];
     let code = "container_descendant_rekeys_required";
     let refusal = json!({ "code": code, "error": "renew", "requiredContainerIds": below });
     let server = Server::of(&folders, Some(&two.document)).refusing_rekeys(409, refusal);

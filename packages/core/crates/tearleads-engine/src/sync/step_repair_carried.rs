@@ -17,6 +17,7 @@ use super::held_people::HeldPeople;
 use super::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use super::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use super::mutations::ancestor_repair::is_rekey_inaccessible_error;
+use super::mutations::carried_rekey_stages::should_stage_carried_rekeys;
 use super::mutations::carried_rekeys::{
     place_served_descendant, plan_served_descendant_rekeys, validate_descendant_ids,
 };
@@ -26,6 +27,7 @@ use super::mutations::wire_types::{
     parse_descendant_rekeys_required,
 };
 use super::mutations::{ContainerRotationPlan, build_container_rekey_plan};
+use super::projections_citations::MAX_WRITER_PROJECTION_BATCH_ITEMS;
 use super::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
     decode_container_writer_projections_batch,
@@ -38,6 +40,11 @@ use super::step_projection_checkpoints::enforce_container_projection_checkpoint;
 use super::step_projection_signers::{apply_accepted_trust, retain_staged_for_group_refs};
 use super::step_recipient_refresh::{DeferredSignerRefreshStep, OutdatedRecipients};
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
+use super::step_repair_people::OnFailure;
+use super::step_repair_staged::{
+    StagedRepairPhase, StagedRepairUpload, build_stage_create_request,
+    build_staged_chunks_for_plans,
+};
 use super::step_repair_targets::{RepairStepError, classify_rekey_error};
 use super::vouched_users::VouchedUsers;
 use super::{SyncError, validate_path_segment};
@@ -143,25 +150,6 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
     Ok((endpoint, plan, req))
 }
 
-pub(super) fn build_carried_rekey_request<P: StepPorts>(
-    deps: &mut StepRuntimeDeps<'_, P>,
-    endpoint: &str,
-    primary_plan: &ContainerRotationPlan,
-    unique_ids: &[String],
-    served_by_id: &BTreeMap<String, Value>,
-) -> Result<(Vec<ContainerRotationPlan>, HttpRequest), SyncError> {
-    let carried_plans = plan_carried_rekeys_local(deps, primary_plan, unique_ids, served_by_id)?;
-    let mut body = primary_plan.request.clone();
-    let carried_reqs: Vec<Value> = carried_plans.iter().map(|p| p.request.clone()).collect();
-    if let Some(obj) = body.as_object_mut() {
-        obj.insert("containerRekeys".to_owned(), Value::Array(carried_reqs));
-    }
-    let req = deps
-        .env
-        .build_json_request(HttpMethod::Post, endpoint, Some(&body), true)?;
-    Ok((carried_plans, req))
-}
-
 pub(super) fn build_descendant_batch_request<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     unique_ids: &[String],
@@ -180,21 +168,16 @@ pub(super) fn build_descendant_batch_request<P: StepPorts>(
     )
 }
 
-/// The folders the server sent, and the read of whoever it takes to verify them.
-pub(super) fn decode_descendant_batch_response<P: StepPorts>(
-    deps: &mut StepRuntimeDeps<'_, P>,
-    organization_id: &str,
-    unique_ids: &[String],
+/// Decodes one page of served descendant writer projections (`<= 32` items)
+/// and inserts them into `served_by_id`.
+pub(super) fn decode_descendant_batch_page(
+    page_ids: &[String],
     raw: Result<HttpResponse, PortError>,
-) -> Result<(BTreeMap<String, Value>, CarriedReads), SyncError> {
+    served_by_id: &mut BTreeMap<String, Value>,
+) -> Result<(), SyncError> {
     let resp = decode_step_json_response(raw)?;
     let empty_held = HeldProjectionCitations::default();
-    let batch = decode_container_writer_projections_batch(&resp, unique_ids, &empty_held)?;
-    let mut served_by_id = BTreeMap::new();
-    let checkpoints = RecipientCheckpoints::load(deps.storage)?;
-    let mut signers = Vec::new();
-    let mut outdated = OutdatedRecipients::default();
-    let mut referenced_groups = Vec::new();
+    let batch = decode_container_writer_projections_batch(&resp, page_ids, &empty_held)?;
     for item in batch.results {
         match item {
             DecodedContainerProjectionItem::Projection {
@@ -202,13 +185,6 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
                 projection,
                 ..
             } => {
-                let org = container_projection_org_id(&projection).or(Some(organization_id));
-                signers.extend(collect_missing_projection_signer_users(
-                    &projection,
-                    &deps.exec.signers_for_org(org),
-                ));
-                outdated.add_groups(&projection, deps.exec, &checkpoints);
-                collect_projection_group_refs(&projection, &mut referenced_groups);
                 let _ = served_by_id.insert(container_id, projection);
             }
             DecodedContainerProjectionItem::Failure { failure, .. } => {
@@ -216,13 +192,36 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
             }
         }
     }
+    Ok(())
+}
+
+/// Collects missing signers and outdated group policies across all fetched
+/// descendant projections once every page has been decoded.
+pub(super) fn collect_carried_signer_reads<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    organization_id: &str,
+    served_by_id: &BTreeMap<String, Value>,
+) -> Result<CarriedReads, SyncError> {
+    let checkpoints = RecipientCheckpoints::load(deps.storage)?;
+    let mut signers = Vec::new();
+    let mut outdated = OutdatedRecipients::default();
+    let mut referenced_groups = Vec::new();
+    for projection in served_by_id.values() {
+        let org = container_projection_org_id(projection).or(Some(organization_id));
+        signers.extend(collect_missing_projection_signer_users(
+            projection,
+            &deps.exec.signers_for_org(org),
+        ));
+        outdated.add_groups(projection, deps.exec, &checkpoints);
+        collect_projection_group_refs(projection, &mut referenced_groups);
+    }
     let reads = DeferredSignerRefreshStep::of_signers(
         Some(organization_id),
         signers,
         outdated.groups,
         referenced_groups,
     );
-    Ok((served_by_id, CarriedReads::Signers(reads)))
+    Ok(CarriedReads::Signers(reads))
 }
 
 /// Whom else to read before the served folders get a new key with `primary_plan`. `held` are
@@ -332,9 +331,16 @@ impl RepairDocumentAncestorsStep {
         ctx: Box<RekeyContext>,
         unique_ids: Vec<String>,
     ) -> Result<HttpRequest, SyncError> {
-        let req = build_descendant_batch_request(deps, &unique_ids)?;
+        let end = unique_ids.len().min(MAX_WRITER_PROJECTION_BATCH_ITEMS);
+        let first_page = unique_ids.get(..end).unwrap_or_default();
+        let req = build_descendant_batch_request(deps, first_page)?;
         self.rollback.query_sent();
-        self.phase = RepairPhase::AwaitCarriedDescendantProjections { ctx, unique_ids };
+        self.phase = RepairPhase::AwaitCarriedDescendantProjections {
+            ctx,
+            unique_ids,
+            fetched_count: 0,
+            served_by_id: BTreeMap::new(),
+        };
         Ok(req)
     }
 
@@ -356,18 +362,43 @@ impl RepairDocumentAncestorsStep {
             classify_rekey_error(deps.exec, &ctx.target.projection, &ctx.level.id, err)
         })?;
         *ctx.primary_plan = plan;
-        let planned = build_carried_rekey_request(
-            deps,
-            &ctx.endpoint,
-            &ctx.primary_plan,
-            &unique_ids,
-            served_by_id,
-        );
+        let planned = plan_carried_rekeys_local(deps, &ctx.primary_plan, &unique_ids, served_by_id);
         // Planning moved the checkpoints of the folders it accepted.
         deps.exec.note_trust_commit();
         match planned {
-            Ok((carried_plans, req)) => {
-                self.phase = RepairPhase::AwaitCarriedRekeyPost { ctx, carried_plans };
+            Ok(carried_plans) => {
+                let carried_reqs: Vec<Value> =
+                    carried_plans.iter().map(|p| p.request.clone()).collect();
+                if should_stage_carried_rekeys(&carried_reqs) {
+                    let chunks = build_staged_chunks_for_plans(&unique_ids, &carried_plans)?;
+                    let create_req =
+                        build_stage_create_request(deps, &ctx.primary_plan, &unique_ids)?;
+                    self.phase = RepairPhase::CarriedStage(StagedRepairPhase::Create(Box::new(
+                        StagedRepairUpload {
+                            ctx,
+                            carried_plans,
+                            stage_id: String::new(),
+                            chunks,
+                            next_chunk: 0,
+                        },
+                    )));
+                    return Ok(Some(create_req));
+                }
+                let mut body = ctx.primary_plan.request.clone();
+                if let Some(obj) = body.as_object_mut() {
+                    let _ = obj.insert("containerRekeys".to_owned(), Value::Array(carried_reqs));
+                }
+                let req = deps.env.build_json_request(
+                    HttpMethod::Post,
+                    &ctx.endpoint,
+                    Some(&body),
+                    true,
+                )?;
+                self.phase = RepairPhase::AwaitCarriedRekeyPost {
+                    ctx,
+                    carried_plans,
+                    stage_id: None,
+                };
                 Ok(Some(req))
             }
             Err(err) if self.rollback.excuses(&err) => {
@@ -387,8 +418,9 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         ctx: Box<RekeyContext>,
         carried_plans: &[ContainerRotationPlan],
+        stage_id: Option<String>,
         raw: Result<HttpResponse, PortError>,
-    ) -> Result<(), RepairStepError> {
+    ) -> Result<Option<HttpRequest>, RepairStepError> {
         match decode_step_json_response(raw) {
             Ok(resp) => {
                 let carried_heads: Vec<ContainerMutationPlanHead> =
@@ -406,9 +438,21 @@ impl RepairDocumentAncestorsStep {
                     )),
                     target: ctx.target,
                 };
-                Ok(())
+                Ok(None)
             }
-            Err(err) => self.handle_rekey_refusal(deps, ctx, err),
+            Err(err) => {
+                let on_failure = ctx.level.needed_by.on_failure(OnFailure::ReadAgain);
+                match self.handle_rekey_refusal(deps, ctx, err) {
+                    Ok(()) => Ok(None),
+                    Err(repair_err) => {
+                        if let Some(stage_id) = stage_id {
+                            self.abandon_stage_with_error(deps, &stage_id, on_failure, repair_err)
+                        } else {
+                            Err(repair_err)
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -59,10 +59,7 @@ fn a_folder_between_two_granted_ones_gets_a_new_key_too() {
             ("ctr-other".to_owned(), root.clone()),
             ("ctr-bottom".to_owned(), bottom),
         ]),
-        authored_paths: Vec::new(),
-        temp_keks: StringMap::new(),
-        heads: Vec::new(),
-        requests: Vec::new(),
+        ..Default::default()
     };
     let ids = ["ctr-bottom".to_owned(), "ctr-other".to_owned()];
     let rng = &mut SplitMixRng(0x4E);
@@ -276,10 +273,7 @@ fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() 
     };
     let make_state = |proj| RekeyPlanState {
         projections_by_id: BTreeMap::from([("ctr-other".to_owned(), proj)]),
-        authored_paths: Vec::new(),
-        temp_keks: StringMap::new(),
-        heads: Vec::new(),
-        requests: Vec::new(),
+        ..Default::default()
     };
     let mut state_without = make_state(shared.clone());
     let err = plan_rekeys_for_ids(
@@ -382,10 +376,8 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
     let ctx = left_out.team.lane.mutation_context(SIGNED_AT);
     let mut plan_state = RekeyPlanState {
         projections_by_id: served,
-        authored_paths: Vec::new(),
         temp_keks: known_keks,
-        heads: Vec::new(),
-        requests: Vec::new(),
+        ..Default::default()
     };
     plan_rekeys_for_ids(
         &mut left_out.team.here.storage,
@@ -430,10 +422,7 @@ fn persist_committed_acks_isolates_401_429_500_recite_failures() {
         let ctx = make_ctx(&world.alice, &keys, &targets, &groups, &signers);
         let mut plan_state = RekeyPlanState {
             projections_by_id: BTreeMap::from([("ctr-other".to_owned(), root.clone())]),
-            authored_paths: Vec::new(),
-            temp_keks: StringMap::new(),
-            heads: Vec::new(),
-            requests: Vec::new(),
+            ..Default::default()
         };
         let ids = ["ctr-other".to_owned()];
         plan_rekeys_for_ids(

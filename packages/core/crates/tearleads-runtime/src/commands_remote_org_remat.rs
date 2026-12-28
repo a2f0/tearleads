@@ -11,10 +11,11 @@ use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, Journal
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::mutations::carried_rekey_stages_policy::should_stage_policy_mutations;
 use tearleads_engine::sync::mutations::stale_levels::StaleLevels;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
-    parse_and_verify_container_mutation_ack, parse_descendant_rekeys_required,
+    match_acknowledged_mutations_by_container_id, parse_descendant_rekeys_required,
     persist_acknowledged_container_mutations_atomically, recite_pinned_descendants_best_effort,
 };
 use tearleads_engine::sync::projections::deletion::ProvenDeletions;
@@ -28,6 +29,9 @@ use crate::commands_remote_org_remat_plan::{
     append_carried_descendants, fetch_verified_projections_batch, plan_group_grants_batch,
     plan_member_policy_batch,
 };
+use crate::commands_remote_org_remat_staged::{
+    partition_group_batch_mutations, submit_staged_group_commit,
+};
 use crate::host_bridge::EngineHostCallbacks;
 
 const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
@@ -36,7 +40,7 @@ const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
 pub(crate) struct ContainerRewrite {
     pub(crate) state: RematBatchState,
     member_heads: Vec<ContainerMutationPlanHead>,
-    group_batch: PlannedGroupBatch,
+    pub(crate) group_batch: PlannedGroupBatch,
     /// The folders that got a new key before the commit, with those above them.
     renewed: StringSet,
 }
@@ -44,7 +48,7 @@ pub(crate) struct ContainerRewrite {
 /// What a commit has to do with the folders that its groups can open.
 pub(crate) enum RewritePlan {
     /// To send these changes.
-    Ready(ContainerRewrite),
+    Ready(Box<ContainerRewrite>),
     /// To be signed again first, because the group can give up the grants of folders that
     /// were deleted.
     SignAgain {
@@ -71,22 +75,11 @@ fn verify_ack_slice(
                 heads.len()
             ))
         })?;
-    if items.len() != heads.len() {
-        return Err(SyncError::Protocol(format!(
-            "group policy commit returned {} acks at {pointer} for {} planned mutations",
-            items.len(),
-            heads.len()
-        )));
-    }
-    heads
-        .iter()
-        .zip(items.iter())
-        .map(|(head, ack_json)| parse_and_verify_container_mutation_ack(head, ack_json))
-        .collect()
+    match_acknowledged_mutations_by_container_id(heads, items, pointer)
 }
 
 /// Puts a batch beside the policy it belongs to.
-fn set_container_mutations(
+pub(crate) fn set_container_mutations(
     mutation: &mut AuthoredPrincipalMutation,
     policy_field: &str,
     requests: Vec<Value>,
@@ -103,6 +96,37 @@ fn set_container_mutations(
         )));
     };
     let _ = policy.insert("containerMutations".to_owned(), Value::Array(requests));
+    Ok(())
+}
+
+/// Sets or clears `carriedRekeyStageId` on the named policy object.
+pub(crate) fn set_carried_rekey_stage_id(
+    mutation: &mut AuthoredPrincipalMutation,
+    policy_field: &str,
+    stage_id: Option<&str>,
+) -> Result<(), SyncError> {
+    let policy = match mutation {
+        AuthoredPrincipalMutation::Compound { request, .. } => {
+            request.get_mut(policy_field).and_then(Value::as_object_mut)
+        }
+        _ => None,
+    };
+    let Some(policy) = policy else {
+        return Err(SyncError::Protocol(format!(
+            "group commit has no {policy_field} for carriedRekeyStageId"
+        )));
+    };
+    match stage_id {
+        Some(id) => {
+            let _ = policy.insert(
+                "carriedRekeyStageId".to_owned(),
+                Value::String(id.to_owned()),
+            );
+        }
+        None => {
+            let _ = policy.remove("carriedRekeyStageId");
+        }
+    }
     Ok(())
 }
 
@@ -280,12 +304,12 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
             revoked_container_id: containers.revoked_container_id.as_deref(),
         },
     )?;
-    Ok(RewritePlan::Ready(ContainerRewrite {
+    Ok(RewritePlan::Ready(Box::new(ContainerRewrite {
         state,
         member_heads,
         group_batch,
         renewed,
-    }))
+    })))
 }
 
 /// Submits the commit, adding the descendants the server says it must carry.
@@ -301,12 +325,20 @@ pub(crate) fn submit_with_carried_retries<H: EngineHostCallbacks>(
 ) -> Result<JournalSubmitOutcome, SyncError> {
     let mut round = 0_usize;
     loop {
-        set_container_mutations(
-            mutation,
-            "groupPolicy",
-            rewrite.group_batch.requests.clone(),
-        )?;
-        let outcome = submit_group_commit(ports.storage, ports.client, ports.rng, spec, mutation)?;
+        let (_, carried_entries) = partition_group_batch_mutations(&rewrite.group_batch);
+        let outcome = if can_carry
+            && should_stage_policy_mutations(&rewrite.group_batch.requests, &carried_entries)
+        {
+            submit_staged_group_commit(ports, inputs, rewrite, spec, mutation)?
+        } else {
+            set_carried_rekey_stage_id(mutation, "groupPolicy", None)?;
+            set_container_mutations(
+                mutation,
+                "groupPolicy",
+                rewrite.group_batch.requests.clone(),
+            )?;
+            submit_group_commit(ports.storage, ports.client, ports.rng, spec, mutation)?
+        };
         if let JournalSubmitOutcome::InitialRefusal { error } = &outcome
             && can_carry
             && round < MAX_CARRIED_REKEY_ROUNDS

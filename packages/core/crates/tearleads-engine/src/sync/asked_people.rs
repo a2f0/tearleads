@@ -23,7 +23,10 @@ const ASK_FOR_MS: u64 = 2_000;
 const MAX_QUESTIONS: usize = 16;
 
 /// Hard upper bound on HTTP round-trips for a single tape-driven workflow.
-pub const MAX_WORKFLOW_HTTP_STEPS: usize = 64;
+/// Sized to accommodate up to `MAX_STAGED_CARRIED_REKEYS` (1,024) staged
+/// carried rekeys (32 projection query pages + 16 chunk uploads + stage open/
+/// promote + policy/signer reads and stale re-sign headroom).
+pub const MAX_WORKFLOW_HTTP_STEPS: usize = 128;
 
 /// How many requests a change of the page may send for keys that can wait. It may send 64 in
 /// all. A move needs six of the others, and as many again if the server has it start over.

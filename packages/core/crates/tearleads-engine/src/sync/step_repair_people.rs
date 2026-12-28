@@ -98,7 +98,7 @@ impl NeededBy {
         }))
     }
 
-    fn on_failure(&self, unless_needed: fn(Arc<KeptKeys>) -> OnFailure) -> OnFailure {
+    pub(super) fn on_failure(&self, unless_needed: fn(Arc<KeptKeys>) -> OnFailure) -> OnFailure {
         match self {
             Self::TheWrite => OnFailure::Stop,
             Self::People(kept) => unless_needed(Arc::clone(kept)),
@@ -107,16 +107,11 @@ impl NeededBy {
 }
 
 /// What it means for the write if a phase of the repair fails.
+#[derive(Clone)]
 pub(super) enum OnFailure {
-    /// Nothing may be written.
     Stop,
-    /// The folders keep their keys, wherever this device writes.
     KeepKeys(Arc<KeptKeys>),
-    /// The folders keep their keys while this device writes in this target. Another one may
-    /// not have what is in the way here.
     KeepKeysHere(Arc<KeptKeys>),
-    /// The server may have taken the key although it answered with an error. Nothing may be
-    /// written before that is known.
     ReadAgain(Arc<KeptKeys>),
 }
 
@@ -139,6 +134,7 @@ impl RepairPhase {
             | Self::RefreshCitedPolicies { ctx, .. } => {
                 ctx.level.needed_by.on_failure(OnFailure::KeepKeys)
             }
+            Self::CarriedStage(staged) => staged.on_failure(),
             Self::AwaitRekeyPost(ctx) | Self::AwaitCarriedRekeyPost { ctx, .. } => {
                 ctx.level.needed_by.on_failure(OnFailure::ReadAgain)
             }
