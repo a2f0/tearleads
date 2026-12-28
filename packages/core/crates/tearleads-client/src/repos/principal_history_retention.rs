@@ -157,8 +157,8 @@ pub(super) fn apply_root_deltas_in_tx<S: StoragePort + ?Sized>(
 ///
 /// Unmanaged placeholder rows (`managed = 0`) are intentionally not deleted by
 /// this pass — matching `principalHistoryEvidenceSchema.ts` so pre-index nodes
-/// stay available and the reclaim index stays selective. Org resets purge all
-/// rows via `clear_org_principal_history_and_archive`.
+/// stay available and the reclaim index stays selective. Org resets and cache
+/// rebuilds purge all rows via `clear_principal_policy_caches` / remote reset.
 pub(super) fn reclaim_nodes_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     scope_id: &str,

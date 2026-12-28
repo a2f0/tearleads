@@ -3,13 +3,11 @@
 
 use tearleads_core::canonical::StringMap;
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-pub use super::verified_manifests_queries::{
-    list_object_manifest_bundles, list_org_kek_level_headers, list_recent_org_manifest_bundles,
-};
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint,
+    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text,
+    run_in_savepoint,
 };
 
 /// Maximum number of retained verified manifest bundles before LRU eviction.
@@ -34,25 +32,58 @@ pub struct VerifiedAccessManifestBundle {
     pub epoch: i64,
     /// Serialized verified bundle JSON.
     pub bundle_json: String,
-    /// Canonical SHA-256 digest of the bundle payload (used for CAS & dedup).
+    /// Canonical SHA-256 digest of the bundle payload (used for touch-first dedup).
     pub bundle_digest: String,
     /// ISO-8601 timestamp when last verified/touched.
     pub verified_at: String,
 }
 
-/// Header summary returned for cached container KEK-level bundles.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedKekLevelHeader {
-    /// Manifest hash.
-    pub manifest_hash: String,
-    /// Container id (`object_id`).
-    pub container_id: String,
-    /// Access epoch.
-    pub epoch: i64,
-    /// Bundle digest.
-    pub bundle_digest: String,
-    /// ISO-8601 verified timestamp.
-    pub verified_at: String,
+fn parse_bundle_row(row: &SqlRow) -> Result<VerifiedAccessManifestBundle, RepoError> {
+    let mut r = RowReader::new(row, "verified_access_manifest_bundles");
+    let rec = VerifiedAccessManifestBundle {
+        manifest_hash: r.req_text("manifest_hash"),
+        organization_id: r.req_text("organization_id"),
+        object_kind: r.req_text("object_kind"),
+        object_id: r.req_text("object_id"),
+        epoch: r.req_i64("epoch"),
+        bundle_json: r.req_text("bundle_json"),
+        bundle_digest: r.req_text("bundle_digest"),
+        verified_at: r.req_text("verified_at"),
+    };
+    r.finish(rec)
+}
+
+/// Lists cached manifest bundles for one `(organization_id, object_kind, object_id)`
+/// ordered by `epoch DESC, manifest_hash ASC`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_object_manifest_bundles<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    object_kind: &str,
+    object_id: &str,
+    limit: i64,
+) -> Result<Vec<VerifiedAccessManifestBundle>, RepoError> {
+    if limit <= 0 {
+        return Ok(Vec::new());
+    }
+    let res = exec_sql(
+        storage,
+        r#"SELECT manifest_hash, organization_id, object_kind, object_id,
+                  epoch, bundle_json, bundle_digest, verified_at
+           FROM "verified_access_manifest_bundles"
+           WHERE organization_id = ?1 AND object_kind = ?2 AND object_id = ?3
+           ORDER BY epoch DESC, manifest_hash ASC
+           LIMIT ?4"#,
+        vec![
+            SqlValue::Text(organization_id.to_owned()),
+            SqlValue::Text(object_kind.to_owned()),
+            SqlValue::Text(object_id.to_owned()),
+            SqlValue::Integer(limit),
+        ],
+    )?;
+    res.rows.iter().map(parse_bundle_row).collect()
 }
 
 /// Touch-first upserts verified manifest bundles into `verified_access_manifest_bundles`,
@@ -275,79 +306,4 @@ pub fn write_verified_manifest_bundles_with_cap<S: StoragePort + ?Sized>(
         }
         Ok(())
     })
-}
-
-/// CAS-deletes held manifest bundles whose `(manifest_hash, bundle_digest)` still
-/// match, preventing eviction of a newer concurrently verified copy.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn drop_held_manifest_bundles_matching_digest<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    pairs: &[(String, String)],
-) -> Result<u64, RepoError> {
-    if pairs.is_empty() {
-        return Ok(0);
-    }
-    run_in_savepoint(storage, "drop_manifest_cas", |tx| {
-        let mut dropped = 0_u64;
-        for (manifest_hash, bundle_digest) in pairs {
-            let res = exec_sql(
-                tx,
-                r#"DELETE FROM "verified_access_manifest_bundles"
-                   WHERE manifest_hash = ?1 AND bundle_digest = ?2"#,
-                vec![
-                    SqlValue::Text(manifest_hash.clone()),
-                    SqlValue::Text(bundle_digest.clone()),
-                ],
-            )?;
-            dropped = dropped.saturating_add(res.rows_affected);
-        }
-        Ok(dropped)
-    })
-}
-
-/// Unconditionally deletes damaged manifest bundles by `manifest_hash`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn drop_manifest_bundles_by_hashes<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    hashes: &[String],
-) -> Result<u64, RepoError> {
-    if hashes.is_empty() {
-        return Ok(0);
-    }
-    run_in_savepoint(storage, "drop_manifests_by_hashes", |tx| {
-        let mut deleted = 0_u64;
-        for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
-            let placeholders = in_placeholders(1, chunk.len());
-            let res = exec_sql(
-                tx,
-                &format!(
-                    r#"DELETE FROM "verified_access_manifest_bundles"
-                       WHERE manifest_hash IN ({placeholders})"#
-                ),
-                chunk.iter().map(|h| SqlValue::Text(h.clone())).collect(),
-            )?;
-            deleted = deleted.saturating_add(res.rows_affected);
-        }
-        Ok(deleted)
-    })
-}
-
-/// Deletes all cached manifest bundles for `organization_id` (used on remote reset).
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn delete_manifest_bundles_for_organization<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-) -> Result<u64, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"DELETE FROM "verified_access_manifest_bundles" WHERE organization_id = ?1"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
-    )?;
-    Ok(res.rows_affected)
 }

@@ -100,63 +100,6 @@ pub fn index_principal_policy_bundle_references<S: StoragePort + ?Sized>(
     })
 }
 
-/// Finds all indexed `(bundle_state_hash, bundle_version)` heads covering a
-/// specific referenced policy state, checking that no two distinct
-/// `bundle_state_hash` values claim the same `bundle_version`.
-///
-/// # Errors
-/// Returns [`RepoError::EquivocationDetected`], [`RepoError::Storage`], or
-/// [`RepoError::CorruptRow`].
-pub fn find_indexed_bundle_heads<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    principal_type: &str,
-    principal_id: &str,
-    version: i64,
-    state_hash: &str,
-    key_epoch: i64,
-    key_fingerprint: &str,
-) -> Result<Vec<(String, i64)>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT bundle_state_hash, bundle_version
-           FROM "principal_policy_bundle_references"
-           WHERE principal_type = ?1
-             AND principal_id = ?2
-             AND version = ?3
-             AND state_hash = ?4
-             AND key_epoch = ?5
-             AND key_fingerprint = ?6
-           ORDER BY bundle_version DESC, bundle_state_hash ASC"#,
-        vec![
-            SqlValue::Text(principal_type.to_owned()),
-            SqlValue::Text(principal_id.to_owned()),
-            SqlValue::Integer(version),
-            SqlValue::Text(state_hash.to_owned()),
-            SqlValue::Integer(key_epoch),
-            SqlValue::Text(key_fingerprint.to_owned()),
-        ],
-    )?;
-    let table = "principal_policy_bundle_references";
-    let mut prev: Option<(i64, String)> = None;
-    let mut out = Vec::with_capacity(res.rows.len());
-    for row in &res.rows {
-        let b_hash = req_text(row, table, "bundle_state_hash")?;
-        let b_ver = req_i64(row, table, "bundle_version")?;
-        if let Some((pv, ref ph)) = prev
-            && pv == b_ver
-            && ph != &b_hash
-        {
-            return Err(RepoError::equivocation_detected(
-                format!("{principal_type}:{principal_id}"),
-                format!("duplicate bundle_version {b_ver} with distinct heads"),
-            ));
-        }
-        prev = Some((b_ver, b_hash.clone()));
-        out.push((b_hash, b_ver));
-    }
-    Ok(out)
-}
-
 /// Persisted in-flight signed mutation row in `principal_mutation_journal`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrincipalMutationJournalRow {

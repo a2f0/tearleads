@@ -97,7 +97,7 @@ mod org_read_model_denials;
 mod org_read_model_lanes;
 mod org_read_model_types;
 mod organization_directories;
-/// Principal history Merkle evidence, ref-counted nodes, prefixes, stages, and key archives.
+/// Principal history Merkle evidence, ref-counted nodes, prefixes, stages, and cache clearing.
 pub mod principal_history;
 mod principal_history_retention;
 mod principal_history_stages;
@@ -130,7 +130,6 @@ pub mod verdicts;
 mod verdicts_types;
 /// LRU-bounded verified access manifest bundle and KEK-level citation cache.
 pub mod verified_manifests;
-mod verified_manifests_queries;
 /// Moves that the server has not taken over, seen from what they concern.
 pub mod waiting_moves;
 /// Container sync watermarks and document lane revalidation repositories.

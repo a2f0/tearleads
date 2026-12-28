@@ -141,50 +141,6 @@ pub fn save_principal_history_prefix<S: StoragePort + ?Sized>(
     })
 }
 
-/// CAS-discards a `principal_history_prefixes` row matching `expected_progress`
-/// and releases its root refcount.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn discard_principal_history_prefix<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    scope_id: &str,
-    expected_progress: &str,
-) -> Result<bool, RepoError> {
-    run_in_savepoint(storage, "discard_history_prefix", |tx| {
-        let Some(prev) = get_principal_history_prefix(tx, scope_id)? else {
-            return Ok(false);
-        };
-        if prev.progress != expected_progress {
-            return Ok(false);
-        }
-        let res = exec_sql(
-            tx,
-            r#"DELETE FROM "principal_history_prefixes"
-               WHERE scope_id = ?1 AND progress = ?2"#,
-            vec![
-                SqlValue::Text(scope_id.to_owned()),
-                SqlValue::Text(expected_progress.to_owned()),
-            ],
-        )?;
-        if res.rows_affected > 0 {
-            if let Some(root) = prev.root_hash {
-                apply_root_deltas_in_tx(
-                    tx,
-                    scope_id,
-                    &prev.organization_id,
-                    &[PrincipalHistoryRootDelta {
-                        hash: root,
-                        delta: -1,
-                    }],
-                )?;
-            }
-            let _ = reclaim_nodes_in_tx(tx, scope_id, &prev.organization_id)?;
-        }
-        Ok(res.rows_affected > 0)
-    })
-}
-
 fn parse_stage_row(row: &SqlRow) -> Result<PrincipalHistoryStage, RepoError> {
     let mut r = super::RowReader::new(row, "principal_history_stages");
     let rec = PrincipalHistoryStage {
@@ -306,48 +262,5 @@ pub fn save_principal_history_stage<S: StoragePort + ?Sized>(
         )?;
         let _ = reclaim_nodes_in_tx(tx, &stage.scope_id, &stage.organization_id)?;
         Ok(())
-    })
-}
-
-/// CAS-discards a `principal_history_stages` row matching `expected_progress`
-/// and releases its root refcount.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn discard_principal_history_stage<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    id: &str,
-    expected_progress: &str,
-) -> Result<bool, RepoError> {
-    run_in_savepoint(storage, "discard_history_stage", |tx| {
-        let Some(prev) = get_principal_history_stage(tx, id)? else {
-            return Ok(false);
-        };
-        if prev.progress != expected_progress {
-            return Ok(false);
-        }
-        let res = exec_sql(
-            tx,
-            r#"DELETE FROM "principal_history_stages" WHERE id = ?1 AND progress = ?2"#,
-            vec![
-                SqlValue::Text(id.to_owned()),
-                SqlValue::Text(expected_progress.to_owned()),
-            ],
-        )?;
-        if res.rows_affected > 0 {
-            if let Some(root) = prev.root_hash {
-                apply_root_deltas_in_tx(
-                    tx,
-                    &prev.scope_id,
-                    &prev.organization_id,
-                    &[PrincipalHistoryRootDelta {
-                        hash: root,
-                        delta: -1,
-                    }],
-                )?;
-            }
-            let _ = reclaim_nodes_in_tx(tx, &prev.scope_id, &prev.organization_id)?;
-        }
-        Ok(res.rows_affected > 0)
     })
 }

@@ -174,18 +174,20 @@ fn seed_org_derived_caches(db: &mut NativeSqliteConnection, org_id: &str, group_
         None,
     )
     .unwrap();
-    ph::upsert_principal_key_envelope_archive(
-        db,
-        &[ph::PrincipalKeyEnvelopeArchiveRow {
-            organization_id: org_id.to_owned(),
-            principal_type: "group".to_owned(),
-            principal_id: group_id.to_owned(),
-            key_fingerprint: format!("fp-{group_id}"),
-            version: 1,
-            envelopes_json: "[]".to_owned(),
-        }],
-    )
-    .unwrap();
+    let _ = db
+        .exec(&SqlQuery {
+            sql: r#"INSERT INTO "principal_key_envelope_archive"
+                     (organization_id, principal_type, principal_id,
+                      key_fingerprint, version, envelopes_json)
+                   VALUES (?1, 'group', ?2, ?3, 1, '[]')"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(org_id.to_owned()),
+                SqlValue::Text(group_id.to_owned()),
+                SqlValue::Text(format!("fp-{group_id}")),
+            ],
+        })
+        .unwrap();
     ph::write_organization_policy_directories(
         db,
         &[ph::OrganizationPolicyDirectoryRow {

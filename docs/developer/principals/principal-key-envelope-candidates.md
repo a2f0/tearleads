@@ -2,40 +2,35 @@
 
 [Paged principal recovery](./principal-history-recovery.md) stores the current
 encrypted [member envelopes](../../glossary/keys.md#member-envelope) with the
-policy. This page describes a lookup over all stored envelopes. The engine does
-not call it (see [functions that nothing
-calls](../audits/engine-uncalled-functions.md#not-settled)). A group change
-opens the current key only. If a projection cites an older state of a group, and
-sync holds no key for that state, it asks the server for the member envelopes of
-that state. It does so only if the user was a member then.
+policy. This page records the retired local candidate-lookup design whose
+uncalled Rust helpers were removed (see [functions that nothing
+calls](../audits/engine-uncalled-functions.md#settled-and-removed)).
 
-[Container key](../../glossary/keys.md#container-kek) unwrapping can use the stored
+## Current engine behavior
+
+A group change opens the current key only. When a container projection cites an
+older state of a group and sync holds no key for that state, sync asks the
+server for the member envelopes of that state and verifies them before opening
+the wrap (only if the user was a member at that state).
+
+## Retired local lookup design (historical)
+
+In the earlier TypeScript client, [container
+key](../../glossary/keys.md#container-kek) unwrapping could query stored
 envelopes without materializing a full [policy
-history](../../glossary/principals.md#principal-policy-state). The local lookup
-selects only the requested principal-key fingerprints from current bundles,
-retained bundles, completed prefixes and stages, and the encrypted envelope
-archive. It selects at most one candidate per source and fingerprint and removes
-duplicate encoded candidates. SQLite indexes cover the fingerprint and
-newest-candidate ordering, and one statement per fingerprint reads every source:
-a `UNION ALL` arm for each, tagged so the candidates keep their source order.
-The archive preserves distinct key [epochs](../../glossary/keys.md#epoch); see
-[cache retention](principal-history-cache.md).
+history](../../glossary/principals.md#principal-policy-state). That local lookup
+selected requested principal-key fingerprints from current bundles, retained
+bundles, completed prefixes and stages, and the `principal_key_envelope_archive`
+table, taking at most one candidate per source and fingerprint in source order
+via fingerprint expression indexes (see
+[cache retention](principal-history-cache.md)).
 
-These are untrusted encrypted key candidates, not authorization evidence. A
-claimed fingerprint does not establish that a candidate private key is valid:
-that key must actually open the requested recipient wrap. Container projection
-verification independently checks signed policy authority, the KEK material
-identity, and the signed wrapping public key. This lookup never creates a
-verified policy, advances a [checkpoint](../../glossary/sync.md#checkpoint), or
-accepts a prefix as a trust anchor.
-
-The lookup does not read `previous_states_json` or return policy histories.
-Malformed JSON is excluded by the fingerprint index expression; malformed
-envelope objects are ignored. The [principal-history
-verifier](../../principals/principal-history-pages.md) still authenticates its
-saved prefix and current artifacts when recovering policy authority.
-
-The regression uses a substituted candidate whose metadata claims the requested
-fingerprint but whose member envelope holds a different private key. It cannot
-open the object wrap. The correct paged candidate can, including on a fresh SDK
-database during the real HTTP cold-decryption diagnostic.
+Those rows were treated strictly as untrusted encrypted key candidates, never as
+authorization evidence: a claimed fingerprint did not establish validity until
+the unwrapped private key opened the recipient wrap, and container projection
+verification still checked signed policy authority, KEK material identity, and
+the signed wrapping public key without advancing any
+[checkpoint](../../glossary/sync.md#checkpoint). The lookup ignored
+`previous_states_json` and malformed JSON/envelope objects while the
+[principal-history verifier](../../principals/principal-history-pages.md)
+independently authenticated saved prefixes and current artifacts.

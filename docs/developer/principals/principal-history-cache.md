@@ -32,7 +32,9 @@ and a [restored
 backup](../../backup-and-restore.md#what-a-restore-does-not-take-from-the-file)
 starts without any.
 
-The tables `principal_history_stages` and `principal_key_envelope_archive` are
-for unfinished reads and for a member's older group keys. The engine fills
-neither; see [functions that nothing
-calls](../audits/engine-uncalled-functions.md#not-settled).
+The legacy `principal_key_envelope_archive` table is retained in the schema for
+database compatibility and cleared on Rebuild Sync State / organization recovery,
+but its write and lookup helpers were removed; `principal_history_stages` is
+only written when an explicit `stage_id` is passed (current production callers
+pass `None`). See [functions that nothing
+calls](../audits/engine-uncalled-functions.md#settled-and-removed).
