@@ -11,9 +11,8 @@ import {
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
 import { EMPTY_PROFILE_DISPLAY_NAMES } from "../display";
-import type { OpenPolicyHistoryRoute } from "../hooks/useOrgManagerRoute";
+import type { OpenPolicyVersion } from "../hooks/useOrgManagerRoute";
 import { ORG_MANAGER_LABELS } from "../labels";
-import type { OrgManagerPolicyHistoryRoute } from "../routes";
 import { LoadOlderHistoryButton } from "./LoadOlderHistoryButton";
 import { PolicyHistoryDetail } from "./PolicyHistoryDetail";
 import { PolicyHistoryTable } from "./PolicyHistoryTable";
@@ -113,10 +112,10 @@ export function PolicyHistorySection({
   hydrationStatus = "ready",
   loadMore,
   memberGroupId = null,
-  openRoute,
+  openStateHash,
+  openVersion,
   pending = false,
   profileDisplayNamesByUserId = EMPTY_PROFILE_DISPLAY_NAMES,
-  route,
 }: {
   directory: OrganizationDirectory | null;
   groups?: readonly OrganizationGroupSummary[] | undefined;
@@ -125,12 +124,13 @@ export function PolicyHistorySection({
   loadMore?: (() => Promise<void>) | undefined;
   // Only an organization's history names groups.
   memberGroupId?: string | null | undefined;
-  openRoute: OpenPolicyHistoryRoute;
+  /** The one version to show in place of the list, by its state hash. */
+  openStateHash: string | null;
+  openVersion: OpenPolicyVersion;
   // History arrives on its own refresh, well after the section first renders,
   // so an absent history is only reportable as unavailable once it has settled.
   pending?: boolean | undefined;
   profileDisplayNamesByUserId?: ReadonlyMap<string, string> | undefined;
-  route: OrgManagerPolicyHistoryRoute;
 }) {
   if (!history) {
     return (
@@ -158,8 +158,8 @@ export function PolicyHistorySection({
           memberGroupId,
           profileDisplayNamesByUserId,
         }}
-        onOpen={(stateHash) => openRoute({ stateHash })}
-        openStateHash={route.stateHash}
+        onOpen={openVersion}
+        openStateHash={openStateHash}
         pending={pending}
       />
     </MiniAppSection>

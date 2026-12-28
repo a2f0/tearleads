@@ -37,8 +37,11 @@ function createRefresherHarness(input: {
   readonly loadGroupDetails?: (groupId: string) => Promise<void>;
   readonly loadLocalDirectoryAndGroups: () => Promise<unknown>;
   readonly openGroupId?: string;
+  readonly openUserId?: string;
 }) {
   const detailReads: string[] = [];
+  const userReads: string[] = [];
+  const selectedUserIdRef = { current: input.openUserId ?? null };
   const shownMembers: unknown[] = [];
   const selectedGroupIdRef = { current: input.openGroupId ?? null };
   const directoryValues: unknown[] = [];
@@ -55,6 +58,8 @@ function createRefresherHarness(input: {
     },
     beginRequest: createOrgManagerRequestGuard(),
     canLoadAuthenticatedOrgData: true,
+    clearRosterProfileEditRequest: noop,
+    closeOrganizationDetails: noop,
     dataUsageRef: { current: null },
     orgManagerActions: {
       loadDirectoryAndGroups: input.loadDirectoryAndGroups,
@@ -66,12 +71,18 @@ function createRefresherHarness(input: {
         return { members: `members of ${groupId}`, policyHistory: null };
       },
       loadLocalDirectoryAndGroups: input.loadLocalDirectoryAndGroups,
+      loadUserDetail: async (userId: string) => {
+        userReads.push(userId);
+        return null;
+      },
     },
-    resetSelectedRosterUser: noop,
     selectGroup: noop,
+    selectUser: (userId: string | null) => {
+      selectedUserIdRef.current = userId;
+    },
     selectedGroupIdRef,
     selectedGroupStateHashRef: { current: null },
-    selectedUserIdRef: { current: null },
+    selectedUserIdRef,
     skippedGroupDetailsEffectRef: { current: null },
     setDataUsage: noop,
     setDirectory: (value: unknown) => {
@@ -114,6 +125,7 @@ function createRefresherHarness(input: {
     refreshOrgManager: () => view.result.current.refreshOrgManager(),
     settledValues,
     shownMembers,
+    userReads,
     refreshDirectoryAndGroups: (
       options?: DirectoryRefreshOptions,
     ): Promise<DirectoryRefreshResult> =>
@@ -218,6 +230,27 @@ test("a refresh that a background read overtakes keeps the open group", async ()
   await refresh;
 
   expect(harness.shownMembers).toEqual(["members of group-a"]);
+});
+
+test("a refresh that finds the open user gone does not read it again", async () => {
+  const directoryState = {
+    ...localDirectoryState,
+    directory: { ...localDirectoryState.directory, users: [{ userId: "ada" }] },
+  };
+  const refreshWithOpenUser = async (openUserId: string) => {
+    const harness = createRefresherHarness({
+      loadDirectoryAndGroups: async () => directoryState,
+      loadLocalDirectoryAndGroups: async () => directoryState,
+      openUserId,
+    });
+    await harness.refreshOrgManager();
+    return harness;
+  };
+
+  expect((await refreshWithOpenUser("ada")).userReads).toEqual(["ada"]);
+  const gone = await refreshWithOpenUser("grace");
+  expect(gone.userReads).toEqual([]);
+  expect(gone.errors.filter(Boolean)).toEqual([]);
 });
 
 test("a late refresh does not replace a group that was opened after it", async () => {

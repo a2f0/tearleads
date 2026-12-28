@@ -7,7 +7,7 @@ import {
 import {
   leavePolicyVersion,
   RoutedPolicyHistorySection,
-} from "../../../../test/helpers/org-manager/policyHistoryRoute";
+} from "../../../../test/helpers/org-manager/orgManagerRoute";
 import {
   getPolicyVersionDetail,
   getPolicyVersionRow,

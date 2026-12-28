@@ -8,7 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
-import { RoutedPolicyHistorySection } from "../../../../test/helpers/org-manager/policyHistoryRoute";
+import { RoutedPolicyHistorySection } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { listPolicyVersions } from "../../../../test/helpers/org-manager/policyHistoryTable";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
 import { useOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGuard";

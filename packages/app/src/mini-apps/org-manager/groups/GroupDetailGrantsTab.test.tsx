@@ -1,14 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { withPolicyHistoryRoute } from "../../../../test/helpers/org-manager/policyHistoryRoute";
+import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import type { NamedGrant, NamedGrants } from "../grants/namedGrants";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerGrantRouteRef } from "../routes";
 import { GroupDetailSection } from "./GroupDetailSection";
 
-const RoutedGroupDetailSection = withPolicyHistoryRoute(GroupDetailSection);
+const RoutedGroupDetailSection = withOrgManagerRoute(GroupDetailSection, {
+  groupId: "group-1",
+  tab: "members",
+  view: "groups",
+});
 
 afterEach(cleanup);
 
