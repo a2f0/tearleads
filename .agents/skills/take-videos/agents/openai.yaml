@@ -1,0 +1,4 @@
+interface:
+  display_name: "Take Videos"
+  short_description: "Capture marketing videos once into the shared matrix-artifacts store"
+  default_prompt: "Use $take-videos to check this repository's videos and capture them into the shared store if they are stale."

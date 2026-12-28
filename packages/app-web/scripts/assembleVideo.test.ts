@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { buildTimelineManifest, VIDEO_CUTS } from "../videos/storyboard";
@@ -8,9 +14,19 @@ import {
   buildAssemblePlan,
   parseAssembleArgs,
   parseTimelineManifest,
+  resolveVideosRoot,
 } from "./assembleVideo";
 
 describe("assembleVideo", () => {
+  test("resolveVideosRoot honors VIDEO_OUTPUT_DIR and defaults to <repoRoot>/.videos", () => {
+    expect(resolveVideosRoot("/repo", {})).toBe("/repo/.videos");
+    expect(resolveVideosRoot("/repo", { VIDEO_OUTPUT_DIR: "  " })).toBe(
+      "/repo/.videos",
+    );
+    expect(
+      resolveVideosRoot("/repo", { VIDEO_OUTPUT_DIR: "/shared/videos" }),
+    ).toBe(path.resolve("/shared/videos"));
+  });
   test("parseAssembleArgs parses defaults and explicit flags", () => {
     const defaults = parseAssembleArgs([], "/tmp/videos");
     expect(defaults).toEqual({
@@ -134,6 +150,45 @@ describe("assembleVideo", () => {
       expect(plan.outputVideoPath).toBe(path.join(cutDir, "hero-45s.mp4"));
       const vf = plan.videoArgs[plan.videoArgs.indexOf("-vf") + 1] ?? "";
       expect(vf).not.toContain("fade=");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("assembleCut refuses unguarded writes into a linked shared .videos store", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "tearleads-video-guard-"));
+    try {
+      const repo = path.join(root, "repo");
+      const store = path.join(root, "artifacts", "tearleads", "videos");
+      const cut = VIDEO_CUTS["hero-45s"];
+      const first = cut.beats[0];
+      if (!first) throw new Error("Expected beat");
+      const manifest = buildTimelineManifest(cut, 2_000, [
+        { beat: first, rawStartMs: 2_000, rawEndMs: 6_500 },
+      ]);
+      mkdirSync(repo, { recursive: true });
+      mkdirSync(path.join(store, cut.id), { recursive: true });
+      writeFileSync(
+        path.join(store, cut.id, "timeline.json"),
+        JSON.stringify(manifest),
+        "utf8",
+      );
+      const linkPath = path.join(repo, ".videos");
+      symlinkSync(store, linkPath);
+
+      expect(() =>
+        assembleCut(
+          { cutId: "hero-45s", videosRoot: linkPath, dryRun: true, fadeMs: 0 },
+          repo,
+        ),
+      ).not.toThrow();
+
+      expect(() =>
+        assembleCut(
+          { cutId: "hero-45s", videosRoot: linkPath, dryRun: false, fadeMs: 0 },
+          repo,
+        ),
+      ).toThrow(/agent-tool videos capture --apply/u);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -223,25 +223,31 @@ test("another clone's or host's capture does not admit a direct one", () => {
   }
 });
 
-// The guard reads the lock and record that the pinned agent-tool writes, so a
-// pin whose capture they no longer admit would refuse every shared capture.
-test("a capture through the pinned agent-tool is admitted, and a direct run is refused", () => {
+function assertPinnedAgentToolStoreCapture(options: {
+  readonly command: "screenshots" | "videos";
+  readonly link: string;
+  readonly outputEnv: string;
+  readonly guardPath: string;
+  readonly refusalText: string;
+  readonly copyFiles: readonly string[];
+}): void {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "shared-store-")));
   roots.push(root);
   const repo = join(root, "repo");
-  const guard = "packages/app-web/screenshots/sharedStore.ts";
-  mkdirSync(join(repo, "packages/app-web/screenshots"), { recursive: true });
-  copyFileSync(
-    new URL("../screenshots/sharedStore.ts", import.meta.url),
-    join(repo, guard),
-  );
-  writeFileSync(join(repo, ".gitignore"), ".screenshots\nnode_modules\n");
+  for (const file of options.copyFiles) {
+    mkdirSync(join(repo, file, ".."), { recursive: true });
+    copyFileSync(
+      new URL(`../../../${file}`, import.meta.url),
+      join(repo, file),
+    );
+  }
+  writeFileSync(join(repo, ".gitignore"), `${options.link}\nnode_modules\n`);
   writeFileSync(
     join(repo, "package.json"),
     JSON.stringify({
       private: true,
       scripts: {
-        screenshots: `bun ${guard} && echo ran > "$SCREENSHOT_OUTPUT_DIR/ran"`,
+        [options.command]: `bun ${options.guardPath} && echo ran > "$${options.outputEnv}/ran"`,
       },
     }),
   );
@@ -293,18 +299,47 @@ test("a capture through the pinned agent-tool is admitted, and a direct run is r
 
   const capture = spawnSync(
     cli,
-    ["screenshots", "capture", "--apply", "--json"],
+    [options.command, "capture", "--apply", "--json"],
     { cwd: repo, encoding: "utf8", env },
   );
   expect(capture.status, capture.stderr).toBe(0);
   expect(JSON.parse(capture.stdout).record.status).toBe("complete");
-  expect(readFileSync(join(repo, ".screenshots/ran"), "utf8")).toBe("ran\n");
+  expect(readFileSync(join(repo, options.link, "ran"), "utf8")).toBe("ran\n");
 
-  const direct = spawnSync(process.execPath, ["run", "screenshots"], {
+  const direct = spawnSync(process.execPath, ["run", options.command], {
     cwd: repo,
     encoding: "utf8",
     env,
   });
   expect(direct.status).not.toBe(0);
-  expect(direct.stderr).toContain(refusal);
+  expect(direct.stderr).toContain(options.refusalText);
+}
+
+// The guard reads the lock and record that the pinned agent-tool writes, so a
+// pin whose capture they no longer admit would refuse every shared capture.
+test("a capture through the pinned agent-tool is admitted, and a direct run is refused", () => {
+  assertPinnedAgentToolStoreCapture({
+    command: "screenshots",
+    link: ".screenshots",
+    outputEnv: "SCREENSHOT_OUTPUT_DIR",
+    guardPath: "packages/app-web/screenshots/sharedStore.ts",
+    refusalText: refusal,
+    copyFiles: ["packages/app-web/screenshots/sharedStore.ts"],
+  });
+}, 30_000);
+
+const videoRefusal = "capture through `agent-tool videos capture --apply`";
+
+test("a video capture through the pinned agent-tool is admitted, and a direct run is refused", () => {
+  assertPinnedAgentToolStoreCapture({
+    command: "videos",
+    link: ".videos",
+    outputEnv: "VIDEO_OUTPUT_DIR",
+    guardPath: "packages/app-web/videos/sharedStore.ts",
+    refusalText: videoRefusal,
+    copyFiles: [
+      "packages/app-web/screenshots/sharedStore.ts",
+      "packages/app-web/videos/sharedStore.ts",
+    ],
+  });
 }, 30_000);

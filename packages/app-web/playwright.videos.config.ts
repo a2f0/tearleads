@@ -11,6 +11,8 @@ const VIDEO_APP_BASE_URL = "http://127.0.0.1:32103";
  * Run: bun run --cwd packages/app-web videos
  */
 export default defineConfig({
+  // Check capture ownership before tests, not when static tools import config.
+  globalSetup: "./videos/sharedStore.ts",
   testDir: ".",
   fullyParallel: false,
   workers: 1,

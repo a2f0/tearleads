@@ -66,6 +66,9 @@
     ".agents/skills/take-screenshots/SKILL.md",
     ".agents/skills/take-screenshots/references/adding-capture.md",
     ".agents/skills/take-screenshots/agents/openai.yaml",
+    ".agents/skills/take-videos/SKILL.md",
+    ".agents/skills/take-videos/references/adding-capture.md",
+    ".agents/skills/take-videos/agents/openai.yaml",
     ".claude/skills/app-store-readiness/SKILL.md",
     ".claude/skills/app-store-readiness/references/android.md",
     ".claude/skills/app-store-readiness/references/ios.md",
@@ -87,7 +90,10 @@
     ".claude/skills/space-cleanup/agents/openai.yaml",
     ".claude/skills/take-screenshots/SKILL.md",
     ".claude/skills/take-screenshots/references/adding-capture.md",
-    ".claude/skills/take-screenshots/agents/openai.yaml"
+    ".claude/skills/take-screenshots/agents/openai.yaml",
+    ".claude/skills/take-videos/SKILL.md",
+    ".claude/skills/take-videos/references/adding-capture.md",
+    ".claude/skills/take-videos/agents/openai.yaml"
   ],
   "config": {
     "default": true,
