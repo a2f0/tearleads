@@ -117,40 +117,68 @@ pub enum BackupTableDisposition {
     Restorable,
 }
 
+fn eq_ascii_case_insensitive(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter()
+        .zip(b.iter())
+        .all(|(left, right)| left.eq_ignore_ascii_case(right))
+}
+
+fn contains_table_name_bytes(list: &[&str], name: &[u8]) -> bool {
+    list.iter()
+        .any(|table| eq_ascii_case_insensitive(table.as_bytes(), name))
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive bytes) names one of the 8
+/// monotonic security-anchor tables.
+#[must_use]
+pub fn is_security_anchor_table_bytes(name: &[u8]) -> bool {
+    contains_table_name_bytes(SECURITY_ANCHOR_TABLE_NAMES, name)
+}
+
 /// Returns `true` when `name` (ASCII case-insensitive) names one of the 8
 /// monotonic security-anchor tables.
 #[must_use]
 pub fn is_security_anchor_table_name(name: &str) -> bool {
-    SECURITY_ANCHOR_TABLE_NAMES
-        .iter()
-        .any(|table| table.eq_ignore_ascii_case(name))
+    is_security_anchor_table_bytes(name.as_bytes())
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive bytes) is device-local.
+#[must_use]
+pub fn is_device_local_table_bytes(name: &[u8]) -> bool {
+    contains_table_name_bytes(DEVICE_LOCAL_TABLE_NAMES, name)
 }
 
 /// Returns `true` when `name` (ASCII case-insensitive) is device-local.
 #[must_use]
 pub fn is_device_local_table_name(name: &str) -> bool {
-    DEVICE_LOCAL_TABLE_NAMES
-        .iter()
-        .any(|table| table.eq_ignore_ascii_case(name))
+    is_device_local_table_bytes(name.as_bytes())
+}
+
+/// Returns `true` when `name` (ASCII case-insensitive bytes) is a device-local
+/// table whose local rows are preserved across a backup restore.
+#[must_use]
+pub fn is_kept_by_restore_table_bytes(name: &[u8]) -> bool {
+    contains_table_name_bytes(KEPT_BY_A_RESTORE, name)
 }
 
 /// Returns `true` when `name` (ASCII case-insensitive) is a device-local table
 /// whose local rows are preserved across a backup restore.
 #[must_use]
 pub fn is_kept_by_restore_table_name(name: &str) -> bool {
-    KEPT_BY_A_RESTORE
-        .iter()
-        .any(|table| table.eq_ignore_ascii_case(name))
+    is_kept_by_restore_table_bytes(name.as_bytes())
 }
 
-/// Classifies `name` (ASCII case-insensitive) into its mutually exclusive
+/// Classifies `name` (ASCII case-insensitive bytes) into its mutually exclusive
 /// backup export/restore disposition without heap allocation.
 #[must_use]
-pub fn classify_backup_table(name: &str) -> BackupTableDisposition {
-    if is_security_anchor_table_name(name) {
+pub fn classify_backup_table_bytes(name: &[u8]) -> BackupTableDisposition {
+    if is_security_anchor_table_bytes(name) {
         BackupTableDisposition::SecurityAnchor
-    } else if is_device_local_table_name(name) {
-        if is_kept_by_restore_table_name(name) {
+    } else if is_device_local_table_bytes(name) {
+        if is_kept_by_restore_table_bytes(name) {
             BackupTableDisposition::DeviceLocalKept
         } else {
             BackupTableDisposition::DeviceLocalDropped
@@ -158,4 +186,11 @@ pub fn classify_backup_table(name: &str) -> BackupTableDisposition {
     } else {
         BackupTableDisposition::Restorable
     }
+}
+
+/// Classifies `name` (ASCII case-insensitive) into its mutually exclusive
+/// backup export/restore disposition without heap allocation.
+#[must_use]
+pub fn classify_backup_table(name: &str) -> BackupTableDisposition {
+    classify_backup_table_bytes(name.as_bytes())
 }

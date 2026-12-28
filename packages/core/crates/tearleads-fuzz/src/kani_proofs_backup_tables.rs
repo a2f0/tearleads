@@ -8,109 +8,80 @@
 
 use tearleads_client::backup::device_tables::{
     BackupTableDisposition, DEVICE_LOCAL_TABLE_NAMES, KEPT_BY_A_RESTORE,
-    SECURITY_ANCHOR_TABLE_NAMES, classify_backup_table, is_device_local_table_name,
-    is_kept_by_restore_table_name, is_security_anchor_table_name,
+    SECURITY_ANCHOR_TABLE_NAMES, classify_backup_table, classify_backup_table_bytes,
+    is_device_local_table_name, is_kept_by_restore_table_name, is_security_anchor_table_name,
 };
 
+fn assert_no_case_insensitive_duplicates(list: &[&str]) {
+    for (i, &left) in list.iter().enumerate() {
+        if let Some(rest) = list.get(i + 1..) {
+            for &right in rest {
+                assert!(!left.eq_ignore_ascii_case(right));
+            }
+        }
+    }
+}
+
 /// Proves disjointness, strict-subset, no-duplicate, and disposition-partition
-/// invariants across `SECURITY_ANCHOR_TABLE_NAMES`, `DEVICE_LOCAL_TABLE_NAMES`,
-/// and `KEPT_BY_A_RESTORE`.
+/// invariants across every entry of `SECURITY_ANCHOR_TABLE_NAMES`,
+/// `DEVICE_LOCAL_TABLE_NAMES`, and `KEPT_BY_A_RESTORE`.
+///
+/// Iterating concretely over the static lists allows CBMC to constant-fold
+/// string lengths and verify all pairs exhaustively in under a second.
 ///
 /// # Panics
 /// Panics if any table appears in conflicting lists, duplicates exist, or
 /// `classify_backup_table` violates its mutually exclusive partition.
-pub fn prove_backup_table_classification_invariants(
-    dl_idx: u8,
-    dl_idx2: u8,
-    sa_idx: u8,
-    sa_idx2: u8,
-    kept_idx: u8,
-    kept_idx2: u8,
-) {
+pub fn prove_backup_table_classification_invariants() {
     assert_eq!(SECURITY_ANCHOR_TABLE_NAMES.len(), 8);
     assert!(KEPT_BY_A_RESTORE.len() < DEVICE_LOCAL_TABLE_NAMES.len());
 
-    let dl_a = usize::from(dl_idx) % DEVICE_LOCAL_TABLE_NAMES.len();
-    let dl_b = usize::from(dl_idx2) % DEVICE_LOCAL_TABLE_NAMES.len();
-    let sa_a = usize::from(sa_idx) % SECURITY_ANCHOR_TABLE_NAMES.len();
-    let sa_b = usize::from(sa_idx2) % SECURITY_ANCHOR_TABLE_NAMES.len();
-    let kept_a = usize::from(kept_idx) % KEPT_BY_A_RESTORE.len();
-    let kept_b = usize::from(kept_idx2) % KEPT_BY_A_RESTORE.len();
+    assert_no_case_insensitive_duplicates(SECURITY_ANCHOR_TABLE_NAMES);
+    assert_no_case_insensitive_duplicates(DEVICE_LOCAL_TABLE_NAMES);
+    assert_no_case_insensitive_duplicates(KEPT_BY_A_RESTORE);
 
-    let Some(&dl_name) = DEVICE_LOCAL_TABLE_NAMES.get(dl_a) else {
-        return;
-    };
-    let Some(&sa_name) = SECURITY_ANCHOR_TABLE_NAMES.get(sa_a) else {
-        return;
-    };
-    let Some(&kept_name) = KEPT_BY_A_RESTORE.get(kept_a) else {
-        return;
-    };
+    for &sa in SECURITY_ANCHOR_TABLE_NAMES {
+        assert!(is_security_anchor_table_name(sa));
+        assert!(!is_device_local_table_name(sa));
+        assert!(!is_kept_by_restore_table_name(sa));
+        assert_eq!(
+            classify_backup_table(sa),
+            BackupTableDisposition::SecurityAnchor
+        );
+    }
 
-    // Security anchors and device-local tables are strictly disjoint.
-    assert!(!is_security_anchor_table_name(dl_name));
-    assert!(is_device_local_table_name(dl_name));
-    assert!(is_security_anchor_table_name(sa_name));
-    assert!(!is_device_local_table_name(sa_name));
-    assert!(!is_kept_by_restore_table_name(sa_name));
+    for &kept in KEPT_BY_A_RESTORE {
+        assert!(is_device_local_table_name(kept));
+        assert!(is_kept_by_restore_table_name(kept));
+        assert!(!is_security_anchor_table_name(kept));
+        assert_eq!(
+            classify_backup_table(kept),
+            BackupTableDisposition::DeviceLocalKept
+        );
+    }
 
-    // Every restore-kept table is a device-local table and never a security anchor.
-    assert!(is_device_local_table_name(kept_name));
-    assert!(is_kept_by_restore_table_name(kept_name));
-    assert!(!is_security_anchor_table_name(kept_name));
+    for &dl in DEVICE_LOCAL_TABLE_NAMES {
+        assert!(!is_security_anchor_table_name(dl));
+        assert!(is_device_local_table_name(dl));
+        let expected = if is_kept_by_restore_table_name(dl) {
+            BackupTableDisposition::DeviceLocalKept
+        } else {
+            BackupTableDisposition::DeviceLocalDropped
+        };
+        assert_eq!(classify_backup_table(dl), expected);
+    }
 
-    // Mutually exclusive disposition classification.
-    assert_eq!(
-        classify_backup_table(sa_name),
-        BackupTableDisposition::SecurityAnchor
-    );
-    assert_eq!(
-        classify_backup_table(kept_name),
-        BackupTableDisposition::DeviceLocalKept
-    );
-    let expected_dl = if is_kept_by_restore_table_name(dl_name) {
-        BackupTableDisposition::DeviceLocalKept
-    } else {
-        BackupTableDisposition::DeviceLocalDropped
-    };
-    assert_eq!(classify_backup_table(dl_name), expected_dl);
-
-    // Regular tables classify as Restorable.
     assert_eq!(
         classify_backup_table("documents"),
         BackupTableDisposition::Restorable
     );
-
-    // No duplicate table names within any canonical list.
-    if dl_a != dl_b
-        && let Some(&other) = DEVICE_LOCAL_TABLE_NAMES.get(dl_b)
-    {
-        assert!(!dl_name.eq_ignore_ascii_case(other));
-    }
-    if sa_a != sa_b
-        && let Some(&other) = SECURITY_ANCHOR_TABLE_NAMES.get(sa_b)
-    {
-        assert!(!sa_name.eq_ignore_ascii_case(other));
-    }
-    if kept_a != kept_b
-        && let Some(&other) = KEPT_BY_A_RESTORE.get(kept_b)
-    {
-        assert!(!kept_name.eq_ignore_ascii_case(other));
-    }
 }
 
 #[cfg(kani)]
 #[kani::proof]
 #[kani::unwind(48)]
 fn kani_backup_table_classification_disjoint_and_partitioned() {
-    prove_backup_table_classification_invariants(
-        kani::any(),
-        kani::any(),
-        kani::any(),
-        kani::any(),
-        kani::any(),
-        kani::any(),
-    );
+    prove_backup_table_classification_invariants();
 }
 
 #[cfg(test)]
@@ -134,86 +105,62 @@ fn kani_predicate_backup_table_classification_invariants() {
         );
     }
 
-    for dl_a in 0..u8::try_from(DEVICE_LOCAL_TABLE_NAMES.len()).unwrap_or(0) {
-        for sa_a in 0..u8::try_from(SECURITY_ANCHOR_TABLE_NAMES.len()).unwrap_or(0) {
-            prove_backup_table_classification_invariants(
-                dl_a,
-                dl_a.wrapping_add(1),
-                sa_a,
-                sa_a.wrapping_add(1),
-                dl_a,
-                dl_a.wrapping_add(1),
-            );
-        }
-    }
-
-    bolero::check!()
-        .with_type::<(u8, u8, u8, u8, u8, u8)>()
-        .for_each(|(a, b, c, d, e, f)| {
-            prove_backup_table_classification_invariants(*a, *b, *c, *d, *e, *f);
-        });
+    prove_backup_table_classification_invariants();
 }
 
-/// Proves zero-allocation ASCII case-insensitivity of `classify_backup_table`
-/// and all three predicate functions across all 2^len case permutations of
-/// representative tables from every disposition.
+fn check_case_insensitive_fixed<const N: usize>(
+    canonical: &[u8; N],
+    expected: BackupTableDisposition,
+    case_mask: u32,
+) {
+    let mut buf = *canonical;
+    for (i, byte) in buf.iter_mut().enumerate() {
+        if byte.is_ascii_lowercase() && ((case_mask >> i) & 1) != 0 {
+            *byte -= 32;
+        }
+    }
+    assert_eq!(classify_backup_table_bytes(&buf), expected);
+}
+
+/// Proves zero-allocation ASCII case-insensitivity of
+/// `classify_backup_table_bytes` across all `2^N` ASCII case permutations of
+/// fixed-length representative tables from every disposition.
+///
+/// Fixed compile-time lengths allow CBMC to constant-fold every mismatched
+/// table-length comparison while keeping all `case_mask` bit flips symbolic.
 ///
 /// # Panics
-/// Panics if flipping ASCII case changes any table classification predicate.
-pub fn prove_backup_table_classification_case_insensitive(table_sel: u8, case_mask: u32) {
-    let canonical = match table_sel % 5 {
-        0 => "security_incidents",
-        1 => "trusted_user_identity_pins",
-        2 => "local_repairs",
-        3 => "folders_left_out",
-        _ => "documents",
-    };
-    let bytes = canonical.as_bytes();
-    let len = bytes.len();
-    let mut buf = [0_u8; 32];
-    for (i, (&byte, dst)) in bytes.iter().zip(buf.iter_mut()).enumerate() {
-        let mut ch = byte;
-        if ch.is_ascii_lowercase() && ((case_mask >> i) & 1) != 0 {
-            ch -= 32;
-        }
-        *dst = ch;
-    }
-    let mixed = buf.get(..len).and_then(|s| core::str::from_utf8(s).ok());
-    assert!(mixed.is_some());
-    let Some(mixed) = mixed else {
-        return;
-    };
-    assert_eq!(
-        is_security_anchor_table_name(mixed),
-        is_security_anchor_table_name(canonical)
+/// Panics if flipping ASCII case changes any table classification disposition.
+pub fn prove_backup_table_classification_case_insensitive(case_mask: u32) {
+    check_case_insensitive_fixed(
+        b"security_incidents",
+        BackupTableDisposition::SecurityAnchor,
+        case_mask,
     );
-    assert_eq!(
-        is_device_local_table_name(mixed),
-        is_device_local_table_name(canonical)
+    check_case_insensitive_fixed(
+        b"folders_left_out",
+        BackupTableDisposition::DeviceLocalKept,
+        case_mask,
     );
-    assert_eq!(
-        is_kept_by_restore_table_name(mixed),
-        is_kept_by_restore_table_name(canonical)
+    check_case_insensitive_fixed(
+        b"local_repairs",
+        BackupTableDisposition::DeviceLocalDropped,
+        case_mask,
     );
-    assert_eq!(
-        classify_backup_table(mixed),
-        classify_backup_table(canonical)
-    );
+    check_case_insensitive_fixed(b"documents", BackupTableDisposition::Restorable, case_mask);
 }
 
 #[cfg(test)]
 #[test]
 fn kani_predicate_backup_table_classification_case_insensitive() {
     bolero::check!()
-        .with_type::<(u8, u32)>()
-        .for_each(|(sel, mask)| {
-            prove_backup_table_classification_case_insensitive(*sel, *mask);
-        });
+        .with_type::<u32>()
+        .for_each(|mask| prove_backup_table_classification_case_insensitive(*mask));
 }
 
 #[cfg(kani)]
 #[kani::proof]
 #[kani::unwind(48)]
 fn kani_backup_table_classification_case_insensitive() {
-    prove_backup_table_classification_case_insensitive(kani::any(), kani::any());
+    prove_backup_table_classification_case_insensitive(kani::any());
 }
