@@ -13,6 +13,7 @@ import {
   type NativeKeychainBackend,
   NativeKeychainError,
 } from "@tearleads/core/native";
+import { createTestLoopbackBridgeClient } from "./nativeBridge.testUtils";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import {
@@ -29,7 +30,7 @@ import {
   NativeKeystoreManager,
 } from "./nativeKeystoreManager";
 import { createElectrobunNativeKeystore } from "./renderer/electrobunNativeKeystore";
-import { createElectrobunNativeBridgeClient } from "./renderer/nativeBridgeClient";
+import type { ElectrobunNativeBridgeClient } from "./renderer/nativeBridgeClient";
 
 const NODE_AEAD: NativeKeystoreAead = {
   open({ aad, ciphertext, iv, key }) {
@@ -92,7 +93,7 @@ describe("NativeKeystoreManager and Electrobun renderer keystore", () => {
   let stubKeychain: ReturnType<typeof createStubKeychain>;
   let keystoreManager: NativeKeystoreManager;
   let handler: (req: Request) => Promise<Response | null>;
-  let bridgeClient: ReturnType<typeof createElectrobunNativeBridgeClient>;
+  let bridgeClient: ElectrobunNativeBridgeClient;
 
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), "tearleads-electrobun-keystore-"));
@@ -113,19 +114,7 @@ describe("NativeKeystoreManager and Electrobun renderer keystore", () => {
       engineManager: null,
       keystoreManager,
     });
-    bridgeClient = createElectrobunNativeBridgeClient(
-      token,
-      async (path, init) => {
-        const headers = new Headers(init?.headers);
-        headers.set("host", "127.0.0.1:3002");
-        headers.set("origin", "http://127.0.0.1:3002");
-        const res = await handler(
-          new Request(`http://127.0.0.1:3002${path}`, { ...init, headers }),
-        );
-        if (!res) throw new Error(`Unhandled ${path}`);
-        return res;
-      },
-    );
+    bridgeClient = createTestLoopbackBridgeClient(token, handler);
   });
 
   afterEach(async () => {

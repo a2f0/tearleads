@@ -48,10 +48,18 @@ Native shells (Electrobun and Capacitor) inject a host-backed
 [`WrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/types.ts)
 built with
 [`createNativeBridgeWrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/nativeBridgeKeystore.ts)
-through `createWrappingKeyKeystore` in
+through `createWrappingKeyKeystore` and a host-backed
+[`LocalKeyringManifestStore`](../../../packages/client-sdk/src/client/localKeyring/types.ts)
+built with
+[`createNativeBridgeLocalKeyringManifestStore`](../../../packages/client-sdk/src/client/localKeyring/nativeBridgeManifestStore.ts)
+through `createLocalKeyringManifestStore` in
 [`AppHostConfig`](../../../packages/app/src/host/AppHostConfig.ts) — using
 macOS Keychain, Windows Credential Manager, Linux D-Bus Secret Service, iOS
-Keychain, or Android Keystore — so raw wrapping-key bytes never enter WebView
+Keychain, or Android Keystore for wrapping keys and native OS app-data storage
+(`Utils.paths.userData/native-keyring/` on Electrobun,
+`Application Support/tearleads/keyring/` on iOS,
+`noBackupFilesDir/tearleads/keyring/` on Android) for manifests — so neither
+raw wrapping-key bytes nor local keyring manifests depend on WebView
 IndexedDB while `LocalKeyringLockProvider` keeps optional PIN locking enabled.
 On upgrade from an earlier `"raw-bytes"` install, the native bridge keystore
 lazily unwraps pre-existing `"browser-indexeddb"` manifests (plain or

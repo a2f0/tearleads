@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,8 +11,10 @@ import {
 import {
   ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
   ELECTROBUN_NATIVE_ENGINE_PATH,
+  ELECTROBUN_NATIVE_MANIFEST_PATHS,
   ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
 } from "../nativeBridgeProtocol";
+import { ELECTROBUN_MANIFEST_DIR_NAME } from "../nativeManifestManager";
 import {
   createElectrobunNativeHost,
   type ElectrobunNativeHostDeps,
@@ -287,6 +290,23 @@ describe("createElectrobunNativeHost boot policy", () => {
       ]);
 
     try {
+      const scopeHash = "c".repeat(64);
+      const manifestJson = JSON.stringify({ format: "test", version: 1 });
+      const saveRes = await post(ELECTROBUN_NATIVE_MANIFEST_PATHS.save, {
+        manifestJson,
+        scopeHash,
+      });
+      expect(saveRes?.status).toBe(204);
+      expect(existsSync(join(tempUserData, ELECTROBUN_MANIFEST_DIR_NAME))).toBe(
+        true,
+      );
+
+      const loadRes = await post(ELECTROBUN_NATIVE_MANIFEST_PATHS.load, {
+        scopeHash,
+      });
+      expect(loadRes?.status).toBe(200);
+      expect(await loadRes?.json()).toEqual({ manifestJson });
+
       const engineWipeRes = await withTimeout(
         post(ELECTROBUN_NATIVE_ENGINE_PATH, {
           connectionId: "e1",
@@ -296,6 +316,9 @@ describe("createElectrobunNativeHost boot policy", () => {
       );
       expect(engineWipeRes?.status).toBe(200);
       expect(await engineWipeRes?.json()).toEqual({ ok: true });
+      expect(existsSync(join(tempUserData, ELECTROBUN_MANIFEST_DIR_NAME))).toBe(
+        false,
+      );
 
       const storageWipeRes = await withTimeout(
         post(ELECTROBUN_NATIVE_STORAGE_WIPE_PATH),

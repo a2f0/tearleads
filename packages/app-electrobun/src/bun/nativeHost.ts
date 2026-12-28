@@ -32,6 +32,10 @@ import {
   transitionLinuxKeystoreMode,
   writePinnedKeystoreModeSync,
 } from "../nativeKeystoreStateFile";
+import {
+  ELECTROBUN_MANIFEST_DIR_NAME,
+  NativeManifestManager,
+} from "../nativeManifestManager";
 
 export const DEFAULT_ELECTROBUN_KEYCHAIN_SERVICE =
   "com.tearleads.app.dev.local-keyring";
@@ -175,6 +179,7 @@ function createNativeStorageManagers(
     readonly keystoreStateFile: string;
     readonly legacyBlobsDir: string;
     readonly legacySqliteDir: string;
+    readonly manifestDir: string;
   },
   keystoreOptions: {
     readonly aead?: NativeKeystoreAead | undefined;
@@ -184,6 +189,7 @@ function createNativeStorageManagers(
 ): {
   readonly engineManager: NativeEngineManager;
   readonly keystoreManager: NativeKeystoreManager | null;
+  readonly manifestManager: NativeManifestManager;
   readonly wipeAuxiliaryStorage: () => Promise<void>;
 } {
   const keystoreManager = nativeKeystore
@@ -194,6 +200,9 @@ function createNativeStorageManagers(
         stateFilePath: paths.keystoreStateFile,
       })
     : null;
+  const manifestManager = new NativeManifestManager({
+    manifestDir: paths.manifestDir,
+  });
   const wipeAuxiliaryStorage = async () => {
     await Promise.all([
       rm(paths.legacySqliteDir, { force: true, recursive: true }),
@@ -204,11 +213,17 @@ function createNativeStorageManagers(
   const engineManager = new NativeEngineManager({
     engineDir: paths.engineDir,
     onWipeSiblingStorage: async () => {
+      await manifestManager.wipeAll();
       await keystoreManager?.wipeAll();
       await wipeAuxiliaryStorage();
     },
   });
-  return { engineManager, keystoreManager, wipeAuxiliaryStorage };
+  return {
+    engineManager,
+    keystoreManager,
+    manifestManager,
+    wipeAuxiliaryStorage,
+  };
 }
 
 /**
@@ -241,6 +256,7 @@ function resolveNativeHostPaths(
   checkExists: typeof existsSync,
 ) {
   const engineDir = join(userDataDir, "native-engine");
+  const manifestDir = join(userDataDir, ELECTROBUN_MANIFEST_DIR_NAME);
   const legacySqliteDir = join(userDataDir, "native-sqlite");
   const legacyBlobsDir = join(userDataDir, "native-blobs");
   const keystoreStateFile = join(userDataDir, ELECTROBUN_KEYSTORE_STATE_FILE);
@@ -253,6 +269,7 @@ function resolveNativeHostPaths(
     keystoreStateFile,
     legacyBlobsDir,
     legacySqliteDir,
+    manifestDir,
   };
 }
 
@@ -288,12 +305,16 @@ export function createElectrobunNativeHost(
   });
 
   const token = createNativeBridgeToken();
-  const { engineManager, keystoreManager, wipeAuxiliaryStorage } =
-    createNativeStorageManagers(nativeKeystore, paths, {
-      aead: overrides.keychainAead,
-      keychain,
-      service: keychainService,
-    });
+  const {
+    engineManager,
+    keystoreManager,
+    manifestManager,
+    wipeAuxiliaryStorage,
+  } = createNativeStorageManagers(nativeKeystore, paths, {
+    aead: overrides.keychainAead,
+    keychain,
+    service: keychainService,
+  });
 
   const bridgeConfig: ElectrobunNativeBridgeConfig = {
     nativeKeystore,
@@ -312,6 +333,7 @@ export function createElectrobunNativeHost(
     },
     engineManager,
     keystoreManager,
+    manifestManager,
     onStorageWipe: wipeAuxiliaryStorage,
   });
 

@@ -242,6 +242,7 @@ describe("Electrobun headless Linux keystore & boot wiring", () => {
         bridgeClient: bridge,
         useNativeKeystore: true,
       });
+      expect(osKeychain.createLocalKeyringManifestStore).toBeFunction();
       expect(osKeychain.createWrappingKeyKeystore?.().provider).toBe(
         "electrobun-os-keychain",
       );
@@ -250,6 +251,7 @@ describe("Electrobun headless Linux keystore & boot wiring", () => {
         bridgeClient: bridge,
         useNativeKeystore: false,
       });
+      expect(headlessLinux.createLocalKeyringManifestStore).toBeFunction();
       expect(headlessLinux.createWrappingKeyKeystore?.().provider).toBe(
         "electrobun-indexeddb-cryptokey",
       );

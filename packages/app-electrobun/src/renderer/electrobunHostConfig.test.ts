@@ -55,6 +55,7 @@ describe("createElectrobunHostConfig", () => {
     expect(config.deleteEngineDatabase).toBeDefined();
     expect(config.engineIdentityKeys).toBeDefined();
     expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
+    expect(config.createLocalKeyringManifestStore).toBeFunction();
     expect(config.createWrappingKeyKeystore?.().provider).toBe(
       "electrobun-os-keychain",
     );
@@ -95,6 +96,7 @@ describe("createElectrobunHostConfig", () => {
       expect(config.releaseDatabaseOnPageHide).toBe(false);
       expect(config.showTestSystemWarning).toBe(true);
       expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
+      expect(config.createLocalKeyringManifestStore).toBeFunction();
       expect(config.createWrappingKeyKeystore?.().provider).toBe(
         "electrobun-indexeddb-cryptokey",
       );
