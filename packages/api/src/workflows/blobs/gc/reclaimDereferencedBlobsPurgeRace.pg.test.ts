@@ -67,7 +67,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     const [reclaimResult, purgeResult] = await runSynchronizedLockRace({
       acquireLock: (tx) => lockBlobAuditRowForUpdate(tx, fixture.blobId),
       firstQueryFragment: "blob_audit_objects",
-      secondQueryFragment: "blobs",
+      secondQueryFragment: "for update",
       startFirst: fixture.runReclaim,
       startSecond: fixture.runPurge,
     });

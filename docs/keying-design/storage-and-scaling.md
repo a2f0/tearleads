@@ -28,6 +28,9 @@ Core server tables:
 - `blob_content_key_targets`
 - `blob_content_write_headers`
 - `blob_audit_objects`
+- `blob_deletion_document_provenance` (transient post-pruning
+  `(blob_id, organization_id, document_id)` links cleared on physical deletion,
+  document purge, or organization purge; never proof of access on its own)
 
 Projection/cache tables include:
 
