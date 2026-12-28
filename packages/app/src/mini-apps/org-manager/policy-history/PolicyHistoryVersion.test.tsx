@@ -10,7 +10,7 @@ import { mockClipboardWrites } from "../../../../test/helpers/identityLinkResolv
 import {
   leavePolicyVersion,
   RoutedPolicyHistorySection,
-} from "../../../../test/helpers/org-manager/policyHistoryRoute";
+} from "../../../../test/helpers/org-manager/orgManagerRoute";
 import {
   getPolicyVersionDetail,
   getPolicyVersionRow,

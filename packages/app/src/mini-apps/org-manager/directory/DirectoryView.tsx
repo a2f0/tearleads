@@ -1,7 +1,8 @@
 import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import type { OrganizationDirectory } from "@tearleads/client-sdk";
 import type { NamedGrant, NamedUserDetail } from "../grants/namedGrants";
-import type { OrgManagerGrantRouteRef } from "../routes";
+import type { SelectOrgManagerTab } from "../hooks/useOrgManagerRoute";
+import type { OrgManagerGrantRouteRef, OrgManagerUserTab } from "../routes";
 import {
   type DirectoryContextMenuHandler,
   DirectoryListSection,
@@ -28,6 +29,7 @@ export function DirectoryView({
   organizationId,
   pending,
   mutating,
+  onRosterProfileEditStarted,
   openDirectoryContextMenu,
   openRosterUserContextMenu,
   openGrantRoute,
@@ -36,10 +38,12 @@ export function DirectoryView({
   revokeGrant,
   rosterProfileEditRequest,
   selectedUserId,
+  selectTab,
   selectUser,
   setSelectedProfileDisplayName,
   setImportUserIdDraft,
   syncSeatUserIds,
+  tab,
   twoFactorRequirement,
 }: {
   canImportRosterUser: boolean;
@@ -57,6 +61,7 @@ export function DirectoryView({
   organizationId: string;
   pending: boolean;
   mutating: boolean;
+  onRosterProfileEditStarted: () => void;
   openDirectoryContextMenu?: DirectoryContextMenuHandler | undefined;
   openRosterUserContextMenu?: RosterUserContextMenuHandler | undefined;
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
@@ -65,10 +70,12 @@ export function DirectoryView({
   revokeGrant: (grant: NamedGrant) => void;
   rosterProfileEditRequest: { key: number; userId: string } | null;
   selectedUserId: string | null;
+  selectTab: SelectOrgManagerTab;
   selectUser: (userId: string | null) => void;
   setSelectedProfileDisplayName: (displayName: string | null) => void;
   setImportUserIdDraft: (userId: string) => void;
   syncSeatUserIds: ReadonlySet<string> | null;
+  tab: OrgManagerUserTab;
   /** Set for an administrator, who may require two-factor of a member. */
   twoFactorRequirement: RosterTwoFactorRequirement | null;
 }) {
@@ -134,6 +141,9 @@ export function DirectoryView({
               ? rosterProfileEditRequest.key
               : null
           }
+          onRosterProfileEditStarted={onRosterProfileEditStarted}
+          selectTab={selectTab}
+          tab={tab}
           twoFactorRequirement={twoFactorRequirement}
           syncSeatAssigned={
             detail?.user.status === "active" && syncSeatUserIds !== null

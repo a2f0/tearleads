@@ -25,7 +25,6 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     keyCapabilities,
     memberGroupId,
     members,
-    openGroupRoute,
     orgManagerActions,
     profileDisplayNamesByUserId,
     refreshDirectoryAndGroups,
@@ -45,7 +44,6 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     setGroupPolicyHistory,
     setMembers,
     setMutating,
-    setOrgManagerView,
     setUserDetail,
   } = params;
   const { logError } = useLog();
@@ -91,7 +89,7 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
         if (!isOperationActive(operationOrganizationId)) {
           return;
         }
-        openGroupRoute(createdGroup.groupId);
+        selectGroup(createdGroup.groupId);
       },
       setError,
       setMutating,
@@ -104,9 +102,9 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     groupNameDraft,
     isOperationActive,
     logError,
-    openGroupRoute,
     orgManagerActions,
     refreshDirectoryAndGroups,
+    selectGroup,
     sendDialogEvent,
     setError,
     setMutating,
@@ -173,7 +171,6 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     refreshSelectedUserDetail,
     selectUser,
     sendDialogEvent,
-    setOrgManagerView,
     setError,
     setMutating,
     isOperationActive,

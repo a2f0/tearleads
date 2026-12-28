@@ -33,8 +33,9 @@ import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { compactFingerprint, getRosterUserLabel } from "../display";
 import { GrantSections } from "../grants/GrantSections";
 import type { NamedGrant, NamedUserDetail } from "../grants/namedGrants";
+import type { SelectOrgManagerTab } from "../hooks/useOrgManagerRoute";
 import { groupDisplayName, ORG_MANAGER_LABELS } from "../labels";
-import type { OrgManagerGrantRouteRef } from "../routes";
+import type { OrgManagerGrantRouteRef, OrgManagerUserTab } from "../routes";
 import { UserRosterMetadata } from "./RosterMetadata";
 import { RosterProfileEditor } from "./RosterProfileEditor";
 import type { RosterTwoFactorRequirement } from "./RosterTwoFactorRow";
@@ -42,13 +43,12 @@ import type { RosterTwoFactorRequirement } from "./RosterTwoFactorRow";
 const USER_DETAIL_DONE_ICON = <CheckIcon aria-hidden size={18} />;
 const USER_DETAIL_EDIT_ICON = <PencilSimpleIcon aria-hidden size={18} />;
 
-type UserDetailTabId = "profile" | "groups" | "grants";
-
-const USER_DETAIL_TABS: ReadonlyArray<MiniAppTabDescriptor<UserDetailTabId>> = [
-  { id: "profile", label: ORG_MANAGER_LABELS.profile },
-  { id: "groups", label: ORG_MANAGER_LABELS.groups },
-  { id: "grants", label: ORG_MANAGER_LABELS.grants },
-];
+const USER_DETAIL_TABS: ReadonlyArray<MiniAppTabDescriptor<OrgManagerUserTab>> =
+  [
+    { id: "profile", label: ORG_MANAGER_LABELS.profile },
+    { id: "groups", label: ORG_MANAGER_LABELS.groups },
+    { id: "grants", label: ORG_MANAGER_LABELS.grants },
+  ];
 
 function UserDetailTabContent({
   activeTab,
@@ -65,7 +65,7 @@ function UserDetailTabContent({
   revokeGrant,
   twoFactorRequirement,
 }: {
-  activeTab: UserDetailTabId;
+  activeTab: OrgManagerUserTab;
   canEditRosterProfile: boolean;
   canRevokeGrants: boolean;
   detail: NamedUserDetail;
@@ -219,14 +219,17 @@ export function UserDetailView({
   memberGroupId,
   pending,
   onRosterProfileDisplayNameChange,
+  onRosterProfileEditStarted,
   organizationId,
   rosterProfileEditRequestKey,
   openGrantRoute,
   openGroupRoute,
   profileDisplayNamesByUserId,
   revokeGrant,
+  selectTab,
   syncSeatAssigned,
   mutating,
+  tab,
   twoFactorRequirement,
 }: {
   canEditRosterProfile: boolean;
@@ -235,6 +238,7 @@ export function UserDetailView({
   memberGroupId: string | null;
   pending: boolean;
   onRosterProfileDisplayNameChange: (displayName: string | null) => void;
+  onRosterProfileEditStarted: () => void;
   organizationId: string;
   rosterProfileEditRequestKey: number | null;
   mutating: boolean;
@@ -242,11 +246,12 @@ export function UserDetailView({
   openGroupRoute: (groupId: string) => void;
   profileDisplayNamesByUserId: ReadonlyMap<string, string>;
   revokeGrant: (grant: NamedGrant) => void;
+  selectTab: SelectOrgManagerTab;
   syncSeatAssigned: boolean | null;
+  tab: OrgManagerUserTab;
   twoFactorRequirement: RosterTwoFactorRequirement | null;
 }) {
   const idPrefix = useId();
-  const [activeTab, setActiveTab] = useState<UserDetailTabId>("profile");
   const [isRosterProfileEditing, setIsRosterProfileEditing] = useState(false);
 
   useEffect(() => {
@@ -257,9 +262,14 @@ export function UserDetailView({
       return;
     }
 
-    setActiveTab("profile");
     setIsRosterProfileEditing(true);
-  }, [canEditRosterProfile, rosterProfileEditRequestKey]);
+    // Done with, so that coming back to this user does not start another edit.
+    onRosterProfileEditStarted();
+  }, [
+    canEditRosterProfile,
+    onRosterProfileEditStarted,
+    rosterProfileEditRequestKey,
+  ]);
 
   useEffect(() => {
     if (!canEditRosterProfile) {
@@ -269,7 +279,7 @@ export function UserDetailView({
 
   const hasDetail = detail !== null;
   const editAction = useMemo(() => {
-    if (!hasDetail || !canEditRosterProfile || activeTab !== "profile") {
+    if (!hasDetail || !canEditRosterProfile || tab !== "profile") {
       return null;
     }
 
@@ -286,7 +296,7 @@ export function UserDetailView({
       },
       priority: 110,
     };
-  }, [activeTab, canEditRosterProfile, hasDetail, isRosterProfileEditing]);
+  }, [canEditRosterProfile, hasDetail, isRosterProfileEditing, tab]);
 
   useWindowTitleBarAction(editAction);
 
@@ -329,19 +339,19 @@ export function UserDetailView({
         </MiniAppActions>
       </MiniAppHeader>
       <MiniAppTabList
-        activeTab={activeTab}
+        activeTab={tab}
         idPrefix={idPrefix}
         label={ORG_MANAGER_LABELS.rosterDetailTabsLabel}
-        onSelect={setActiveTab}
+        onSelect={selectTab}
         tabs={USER_DETAIL_TABS}
       />
       <MiniAppTabPanel
-        activeTab={activeTab}
+        activeTab={tab}
         className="org-manager-detail-tab-panel"
         idPrefix={idPrefix}
       >
         <UserDetailTabContent
-          activeTab={activeTab}
+          activeTab={tab}
           canEditRosterProfile={canEditRosterProfile}
           canRevokeGrants={canRevokeGrants}
           detail={detail}

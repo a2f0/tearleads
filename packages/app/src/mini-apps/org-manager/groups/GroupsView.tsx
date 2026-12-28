@@ -7,11 +7,11 @@ import type {
 } from "@tearleads/client-sdk";
 import { useContextMenuState } from "@tearleads/windowing";
 import type { NamedGrant, NamedGrants } from "../grants/namedGrants";
-import type { OpenPolicyHistoryRoute } from "../hooks/useOrgManagerRoute";
 import type {
-  OrgManagerGrantRouteRef,
-  OrgManagerPolicyHistoryRoute,
-} from "../routes";
+  OpenPolicyVersion,
+  SelectOrgManagerTab,
+} from "../hooks/useOrgManagerRoute";
+import type { OrgManagerGrantRouteRef, OrgManagerGroupTab } from "../routes";
 import { CreateGroupDialog } from "./CreateGroupDialog";
 import { DeleteGroupConfirmationDialog } from "./DeleteGroupConfirmationDialog";
 import { GroupContextMenu } from "./GroupContextMenu";
@@ -46,17 +46,19 @@ interface GroupsViewProps {
   pending: boolean;
   openCreateGroupDialog: () => void;
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
-  openPolicyHistoryRoute: OpenPolicyHistoryRoute;
+  openPolicyVersion: OpenPolicyVersion;
   openRosterUser: (userId: string) => void;
-  policyHistoryRoute: OrgManagerPolicyHistoryRoute | null;
+  policyStateHash: string | null;
   profileDisplayNamesByUserId: ReadonlyMap<string, string>;
   removeMember: (userId: string) => void | Promise<void>;
   revokeGrant: (grant: NamedGrant) => void;
   selectedGroup: OrganizationGroupSummary | null;
   selectedGroupId: string | null;
   selectGroup: (groupId: string | null) => void;
+  selectTab: SelectOrgManagerTab;
   setAddUserId: (userId: string) => void;
   setGroupNameDraft: (groupName: string) => void;
+  tab: OrgManagerGroupTab;
   userId: string | null;
 }
 

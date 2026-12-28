@@ -6,7 +6,6 @@ import { useCallback, useRef, useState } from "react";
 import type { OpenMiniAppRequest } from "../../types";
 import type { OrgManagerContextMenuState } from "../context-menu/OrgManagerContextMenu";
 import { canDisableRosterUser } from "../permissions";
-import type { OrgManagerView } from "../routes";
 
 interface OrgManagerRosterActionsInput {
   authUserId: string | null;
@@ -16,7 +15,6 @@ interface OrgManagerRosterActionsInput {
   openMiniApp: (request: OpenMiniAppRequest) => void;
   selectUser: (userId: string | null) => void;
   selectedRosterUser: Pick<OrganizationDirectoryUser, "userId"> | null;
-  setOrgManagerView: (view: OrgManagerView) => void;
 }
 
 function contextMenuRosterUserId(
@@ -28,6 +26,7 @@ function contextMenuRosterUserId(
     : null;
 }
 
+/** A user whose detail opens in editing, until it has started doing so. */
 function useRosterProfileEditRequest() {
   const [rosterProfileEditRequest, setRosterProfileEditRequest] = useState<{
     key: number;
@@ -115,7 +114,6 @@ export function useOrgManagerRosterActions(
     openMiniApp,
     selectUser,
     selectedRosterUser,
-    setOrgManagerView,
   } = input;
   const {
     clearRosterProfileEditRequest,
@@ -136,32 +134,16 @@ export function useOrgManagerRosterActions(
     selectedRosterUser,
   });
 
-  const selectRosterUser = useCallback(
-    (userId: string | null) => {
-      clearRosterProfileEditRequest();
-      selectUser(userId);
-    },
-    [clearRosterProfileEditRequest, selectUser],
-  );
-
-  const openRosterUser = useCallback(
-    (userId: string) => {
-      setOrgManagerView("directory");
-      selectRosterUser(userId);
-    },
-    [selectRosterUser, setOrgManagerView],
-  );
-
   const openRosterUserForEditing = useCallback(
     (userId: string) => {
       if (!canUpdateRosterUser(userId)) {
         return;
       }
 
-      openRosterUser(userId);
+      selectUser(userId);
       requestRosterProfileEdit(userId);
     },
-    [canUpdateRosterUser, openRosterUser, requestRosterProfileEdit],
+    [canUpdateRosterUser, requestRosterProfileEdit, selectUser],
   );
 
   const importRosterUserIntoContacts = useCallback(
@@ -189,9 +171,7 @@ export function useOrgManagerRosterActions(
     canUpdateRosterUser,
     clearRosterProfileEditRequest,
     importRosterUserIntoContacts,
-    openRosterUser,
     openRosterUserForEditing,
     rosterProfileEditRequest,
-    selectRosterUser,
   };
 }
