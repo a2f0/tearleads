@@ -12,12 +12,16 @@ import {
   within,
 } from "@testing-library/react";
 import type { ContextType } from "react";
+import { mockClipboardWrites } from "../../../../test/helpers/identityLinkResolverTestKit";
 import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
+import { withPolicyHistoryRoute } from "../../../../test/helpers/org-manager/policyHistoryRoute";
 import { installProfileEditorRuntime } from "../../../../test/helpers/org-manager/profileEditorHarness";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { OrgManagerContext } from "../../../stores/org-manager/OrgManagerProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { OrganizationView } from "./OrganizationView";
+
+const RoutedOrganizationView = withPolicyHistoryRoute(OrganizationView);
 
 let closeSdkHost = () => {};
 beforeEach(() => {
@@ -58,12 +62,12 @@ const adminDirectory = {
 } as OrganizationDirectory;
 
 function organizationViewElement(
-  props: Partial<Parameters<typeof OrganizationView>[0]> = {},
+  props: Partial<Parameters<typeof RoutedOrganizationView>[0]> = {},
   actions = orgManagerActionsStub,
 ) {
   return (
     <OrgManagerContext.Provider value={actions}>
-      <OrganizationView
+      <RoutedOrganizationView
         directory={null}
         groups={[]}
         memberGroupId={null}
@@ -78,7 +82,7 @@ function organizationViewElement(
 }
 
 function renderOrganizationView(
-  props: Partial<Parameters<typeof OrganizationView>[0]> = {},
+  props: Partial<Parameters<typeof RoutedOrganizationView>[0]> = {},
   actions = orgManagerActionsStub,
 ) {
   return render(organizationViewElement(props, actions));
@@ -183,31 +187,6 @@ test("a quick tab switch does not restart profile document creation", async () =
   expect(ensureCount).toBe(1);
 });
 
-test("changing organizations returns to the Profile tab", async () => {
-  const view = renderOrganizationView();
-  const tabs = view.getByRole("tablist", {
-    name: ORG_MANAGER_LABELS.organizationDetailTabsLabel,
-  });
-
-  fireEvent.click(
-    within(tabs).getByRole("tab", { name: ORG_MANAGER_LABELS.policyHistory }),
-  );
-  await act(async () => {
-    view.rerender(
-      organizationViewElement({ organizationId: "organization-2" }),
-    );
-  });
-
-  expect(
-    within(tabs)
-      .getByRole("tab", { name: ORG_MANAGER_LABELS.profile })
-      .getAttribute("aria-selected"),
-  ).toBe("true");
-  expect(view.getByRole("tabpanel").textContent).toContain(
-    ORG_MANAGER_LABELS.loadingOrganizationProfile,
-  );
-});
-
 test("changing organizations starts a new profile document lookup", async () => {
   let ensureCount = 0;
   const actions = {
@@ -241,16 +220,7 @@ test("changing organizations starts a new profile document lookup", async () => 
 // the copy button is the one way to reach the full ID. It is the shared icon
 // button, which carries the standard control size.
 test("the header copies the full organization ID behind the shortened value", async () => {
-  const copied: string[] = [];
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: {
-      writeText: (value: string) => {
-        copied.push(value);
-        return Promise.resolve();
-      },
-    },
-  });
+  const clipboard = mockClipboardWrites();
   try {
     const organizationId = "5b0c1e2a-7d4f-4c8e-9a31-6f2d8e4b7c90";
     const view = renderOrganizationView({ organizationId });
@@ -263,11 +233,11 @@ test("the header copies the full organization ID behind the shortened value", as
     expect(copy.classList.contains("mini-app-icon-button")).toBe(true);
     fireEvent.click(copy);
 
-    expect(copied).toEqual([organizationId]);
+    expect(clipboard.writes).toEqual([organizationId]);
     await waitFor(() => {
       expect(copy.getAttribute("title")).toBe("Copied to clipboard");
     });
   } finally {
-    Reflect.deleteProperty(navigator, "clipboard");
+    clipboard.restore();
   }
 });

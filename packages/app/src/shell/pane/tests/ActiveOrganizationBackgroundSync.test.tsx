@@ -25,7 +25,7 @@ import {
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
-  inspectPolicyVersionDialog,
+  inspectPolicyVersionDetail,
   listPolicyVersions,
   openOrganizationPolicyHistoryTab,
 } from "../../../../test/helpers/org-manager/policyHistoryTable";
@@ -217,7 +217,7 @@ test(
       await waitForLeftText("Group created: Background Seed Group", 10_000);
       const newestVersion = listPolicyVersions(leftPane)[0];
       invariant(newestVersion !== undefined, "Expected newest policy version.");
-      await inspectPolicyVersionDialog(leftPane, newestVersion, (detail) => {
+      await inspectPolicyVersionDetail(leftPane, newestVersion, (detail) => {
         expect(
           within(detail).getByText("Group created: Background Seed Group"),
         ).toBeTruthy();

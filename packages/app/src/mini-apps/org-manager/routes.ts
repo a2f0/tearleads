@@ -7,7 +7,21 @@ export type OrgManagerView =
   | "usage"
   | "billing";
 
+/**
+ * An open policy history: its list, or the one version named by its state hash.
+ * The hash, unlike the version number, never names a version of another
+ * organization or group.
+ */
+export interface OrgManagerPolicyHistoryRoute {
+  readonly stateHash: string | null;
+}
+
 export interface OrgManagerRoute {
+  /**
+   * The policy history open on the organization's page, or on the selected
+   * group's. Null on every other tab and view.
+   */
+  policyHistory: OrgManagerPolicyHistoryRoute | null;
   selectedGrantRef: OrgManagerGrantRouteRef | null;
   selectedGroupId: string | null;
   view: OrgManagerView;
@@ -19,6 +33,7 @@ export interface OrgManagerRoute {
  * {@link MENU_ORG_MANAGER_ROUTE} — see {@link parseOrgManagerRouteSegments}.
  */
 export const DEFAULT_ORG_MANAGER_ROUTE: OrgManagerRoute = {
+  policyHistory: null,
   selectedGrantRef: null,
   selectedGroupId: null,
   view: "directory",
@@ -30,6 +45,7 @@ export const DEFAULT_ORG_MANAGER_ROUTE: OrgManagerRoute = {
  * their sidebar already lists the sections (see the model's `showCompactMenu`).
  */
 const MENU_ORG_MANAGER_ROUTE: OrgManagerRoute = {
+  policyHistory: null,
   selectedGrantRef: null,
   selectedGroupId: null,
   view: "menu",
@@ -59,6 +75,28 @@ function isOrgManagerView(view: string | undefined): view is OrgManagerView {
   );
 }
 
+const POLICY_HISTORY_SEGMENT = "policy-history";
+
+function parsePolicyHistorySegments(
+  segment: string | undefined,
+  stateHash: string | undefined,
+): OrgManagerPolicyHistoryRoute | null {
+  return segment === POLICY_HISTORY_SEGMENT
+    ? { stateHash: stateHash ?? null }
+    : null;
+}
+
+function formatPolicyHistorySegments(
+  policyHistory: OrgManagerPolicyHistoryRoute | null,
+): ReadonlyArray<string> {
+  if (!policyHistory) {
+    return [];
+  }
+  return policyHistory.stateHash
+    ? [POLICY_HISTORY_SEGMENT, policyHistory.stateHash]
+    : [POLICY_HISTORY_SEGMENT];
+}
+
 export function parseOrgManagerRouteSegments(
   pathSegments: ReadonlyArray<string>,
 ): OrgManagerRoute {
@@ -74,6 +112,7 @@ export function parseOrgManagerRouteSegments(
 
   if (viewSegment === "groups") {
     return {
+      policyHistory: parsePolicyHistorySegments(thirdSegment, fourthSegment),
       selectedGrantRef: null,
       selectedGroupId: secondSegment ?? null,
       view: "groups",
@@ -82,6 +121,7 @@ export function parseOrgManagerRouteSegments(
 
   if (viewSegment === "grants" && secondSegment === "detail") {
     return {
+      policyHistory: null,
       selectedGrantRef:
         isOrgManagerGrantSubjectType(thirdSegment) &&
         fourthSegment &&
@@ -98,6 +138,10 @@ export function parseOrgManagerRouteSegments(
   }
 
   return {
+    policyHistory:
+      viewSegment === "organization"
+        ? parsePolicyHistorySegments(secondSegment, thirdSegment)
+        : null,
     selectedGrantRef: null,
     selectedGroupId: secondSegment === "groups" ? (thirdSegment ?? null) : null,
     view: viewSegment,
@@ -105,6 +149,7 @@ export function parseOrgManagerRouteSegments(
 }
 
 export function formatOrgManagerRouteSegments({
+  policyHistory,
   selectedGrantRef,
   selectedGroupId,
   view,
@@ -114,7 +159,17 @@ export function formatOrgManagerRouteSegments({
   }
 
   if (view === "groups") {
-    return selectedGroupId ? ["groups", selectedGroupId] : ["groups"];
+    return selectedGroupId
+      ? [
+          "groups",
+          selectedGroupId,
+          ...formatPolicyHistorySegments(policyHistory),
+        ]
+      : ["groups"];
+  }
+
+  if (view === "organization" && policyHistory) {
+    return ["organization", ...formatPolicyHistorySegments(policyHistory)];
   }
 
   if (view === "grants" && selectedGrantRef) {
@@ -144,6 +199,18 @@ export function resolveOrgManagerSelectedGroupId(
   return null;
 }
 
+/** Another group on the groups view closes the history the last one had open. */
+export function selectOrgManagerRouteGroup(
+  route: OrgManagerRoute,
+  selectedGroupId: string | null,
+): OrgManagerRoute {
+  return {
+    ...route,
+    policyHistory: route.view === "groups" ? null : route.policyHistory,
+    selectedGroupId,
+  };
+}
+
 export function resolveOrgManagerRoute(
   route: OrgManagerRoute,
   groups: ReadonlyArray<OrgManagerGroupRouteTarget>,
@@ -159,7 +226,7 @@ export function resolveOrgManagerRoute(
 
   return selectedGroupId === route.selectedGroupId
     ? route
-    : { ...route, selectedGroupId };
+    : selectOrgManagerRouteGroup(route, selectedGroupId);
 }
 
 export function areOrgManagerRoutesEqual(
@@ -169,6 +236,8 @@ export function areOrgManagerRoutesEqual(
   return (
     left.view === right.view &&
     left.selectedGroupId === right.selectedGroupId &&
+    // Undefined with no history open, null on the list.
+    left.policyHistory?.stateHash === right.policyHistory?.stateHash &&
     areOrgManagerGrantRouteRefsEqual(
       left.selectedGrantRef,
       right.selectedGrantRef,

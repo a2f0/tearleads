@@ -5,7 +5,7 @@ import { SIGNED_IN_APP_URL } from "./signedInServer";
 
 /*
  * An organization's policy history lists one signed version to a line, and a
- * line opens the version's detail. Signed in, because registration signs the
+ * line opens the version's detail in the list's place, on its own route. Signed in, because registration signs the
  * organization's first version, which founds its Admins and Members groups.
  */
 test.use({ baseURL: SIGNED_IN_APP_URL });
@@ -45,13 +45,30 @@ async function readOverflow(history: Locator) {
 
 const FITS = { frame: 0, page: 0, scrollsInside: 0 };
 
-async function expectFoundingDetail(page: Page, history: Locator) {
+/** Opens the first version signed, in the pane beside the app's sections. */
+async function openFoundingDetail(
+  page: Page,
+  history: Locator,
+): Promise<Locator> {
   await foundingRow(history).click();
-  const detail = page.getByRole("dialog", { name: "Version 1" });
-  await expect(detail.getByText(FOUNDING_CHANGE)).toHaveCount(2);
+  const detail = page
+    .getByRole("region", { name: "Org Manager content" })
+    .getByRole("region", { name: "Version 1" });
   await expect(detail.getByText("State hash")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(history).toHaveCount(0);
+  return detail;
+}
+
+async function expectFoundingDetail(page: Page, history: Locator) {
+  const detail = await openFoundingDetail(page, history);
+  await expect(detail.getByText(FOUNDING_CHANGE)).toHaveCount(2);
+  await expect(page).toHaveURL(
+    /\/app\/org-manager\/organization\/policy-history\/[^/]+$/u,
+  );
+  await page.goBack();
   await expect(detail).toHaveCount(0);
+  await expect(page).toHaveURL(/\/organization\/policy-history$/u);
   await expect(foundingRow(history)).toBeFocused();
 }
 
@@ -88,6 +105,57 @@ test("policy history folds a version onto two lines on a phone", async ({
   await expect(row.getByText("+1 more")).toBeVisible();
   expect(await readOverflow(history)).toEqual(FITS);
   await expectFoundingDetail(page, history);
+});
+
+/** The touch hit target and glyph, from the tokens in ui/src/styles.routed.css. */
+const TOUCH_TARGET = { height: 44, width: 44 };
+const TOUCH_ICON = { height: 24, width: 24 };
+
+test("a version on a tablet stays beside the sections, with full-size copy buttons, and reopens from its link", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  const history = await openPolicyHistory(page);
+  const detail = await openFoundingDetail(page, history);
+  await settleAnimations(page);
+
+  const sidebarBox = await page.locator(".routed-pane-sidebar").boundingBox();
+  const detailBox = await detail.boundingBox();
+  if (!sidebarBox || !detailBox) {
+    throw new Error("Expected the sections beside the version.");
+  }
+  expect(detailBox.x).toBeGreaterThanOrEqual(sidebarBox.x + sidebarBox.width);
+
+  for (const name of ["Copy User ID", "Copy Signing key", "Copy State hash"]) {
+    const copy = detail.getByRole("button", { exact: true, name });
+    expect(await copy.boundingBox()).toMatchObject(TOUCH_TARGET);
+    expect(await copy.locator("svg").boundingBox()).toMatchObject(TOUCH_ICON);
+  }
+
+  await page.reload();
+  await expect(detail.getByText(FOUNDING_CHANGE)).toHaveCount(2, {
+    timeout: 60_000,
+  });
+});
+
+test("a group's version reopens from its link", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("/app/org-manager/groups");
+  await page
+    .getByRole("table", { name: "Groups" })
+    .getByText("Admins")
+    .click({ timeout: 60_000 });
+  await page.getByRole("tab", { name: "Policy history" }).click();
+  const history = page.getByRole("table", { name: "Policy history" });
+  const detail = await openFoundingDetail(page, history);
+  await expect(page).toHaveURL(/\/groups\/[^/]+\/policy-history\/[^/]+$/u);
+
+  const link = page.url();
+  await page.reload();
+  await expect(detail.getByText("State hash")).toBeVisible({ timeout: 60_000 });
+  expect(page.url()).toBe(link);
 });
 
 async function expectUnclippedMissingGroupDetailsRow(row: Locator) {

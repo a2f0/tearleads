@@ -1,82 +1,75 @@
 import { expect, test } from "bun:test";
-import { resolveOrgManagerDetailBackVisibility } from "./detailBackActions";
+import {
+  type OrgManagerDetail,
+  resolveOrgManagerDetailBack,
+} from "./detailBackActions";
+import type { OrgManagerView } from "./routes";
 
-const NONE = {
+const NO_SELECTION = {
   hasSelectedGrant: false,
   hasSelectedGroup: false,
+  hasSelectedPolicyVersion: false,
   hasSelectedUser: false,
 } as const;
+const EVERY_SELECTION = {
+  hasSelectedGrant: true,
+  hasSelectedGroup: true,
+  hasSelectedPolicyVersion: true,
+  hasSelectedUser: true,
+} as const;
 
+// Even with every selection set, only the active view's detail has a way back.
 test.each([
-  {
-    description:
-      "roster detail back surfaces with or without history (roster selection is not routed)",
-    flag: "showRosterDetailBackAction" as const,
-    selection: { hasSelectedUser: true },
-    view: "directory" as const,
-    withHistory: true,
+  ["billing", null],
+  ["directory", "user"],
+  ["grants", "grant"],
+  ["groups", "policyVersion"],
+  ["menu", null],
+  ["organization", "policyVersion"],
+  ["usage", null],
+] satisfies [OrgManagerView, OrgManagerDetail | null][])(
+  "with no history to pop, Back on %s leaves %p",
+  (view, detail) => {
+    const host = { historyCanGoBack: false, view };
+    expect(resolveOrgManagerDetailBack({ ...EVERY_SELECTION, ...host })).toBe(
+      detail,
+    );
+    expect(
+      resolveOrgManagerDetailBack({ ...NO_SELECTION, ...host }),
+    ).toBeNull();
   },
-  {
-    // Registering where the host can go back would turn its history pop into a
-    // route push, and Back would alternate between the group and its list.
-    description: "group detail back surfaces only with no history to pop",
-    flag: "showGroupDetailBackAction" as const,
-    selection: { hasSelectedGroup: true },
-    view: "groups" as const,
-    withHistory: false,
-  },
-  {
-    description: "grant detail back surfaces only with no history to pop",
-    flag: "showGrantDetailBackAction" as const,
-    selection: { hasSelectedGrant: true },
-    view: "grants" as const,
-    withHistory: false,
-  },
-])("$description", ({ flag, selection, view, withHistory }) => {
-  const withoutHistory = resolveOrgManagerDetailBackVisibility({
-    ...NONE,
-    ...selection,
-    historyCanGoBack: false,
-    view,
-  });
-  const afterHistory = resolveOrgManagerDetailBackVisibility({
-    ...NONE,
-    ...selection,
-    historyCanGoBack: true,
-    view,
-  });
+);
 
-  expect(withoutHistory[flag]).toBe(true);
-  expect(afterHistory[flag]).toBe(withHistory);
-});
-
-test("no back action without a selection", () => {
-  const result = resolveOrgManagerDetailBackVisibility({
-    ...NONE,
-    historyCanGoBack: false,
-    view: "groups",
-  });
-
-  expect(result).toEqual({
-    showGrantDetailBackAction: false,
-    showGroupDetailBackAction: false,
-    showRosterDetailBackAction: false,
-  });
-});
-
-test("the three back actions are mutually exclusive per view", () => {
-  const groups = resolveOrgManagerDetailBackVisibility({
-    hasSelectedGrant: true,
+test("a group's policy version steps back to the group, then to the groups", () => {
+  const group = {
+    ...NO_SELECTION,
     hasSelectedGroup: true,
-    hasSelectedUser: true,
     historyCanGoBack: false,
     view: "groups",
-  });
-
-  // Even with every selection set, only the active view's action shows.
-  expect(groups).toEqual({
-    showGrantDetailBackAction: false,
-    showGroupDetailBackAction: true,
-    showRosterDetailBackAction: false,
-  });
+  } as const;
+  expect(
+    resolveOrgManagerDetailBack({ ...group, hasSelectedPolicyVersion: true }),
+  ).toBe("policyVersion");
+  expect(resolveOrgManagerDetailBack(group)).toBe("group");
 });
+
+// Registering where the host can go back would turn its history pop into a
+// route push, and Back would alternate between a detail and its list. Roster
+// selection is not routed, so no history holds it.
+test.each([
+  ["directory", "user"],
+  ["grants", null],
+  ["groups", null],
+  ["organization", null],
+] satisfies [OrgManagerView, OrgManagerDetail | null][])(
+  "with history to pop, Back on %s leaves %p",
+  (view, detail) => {
+    expect(
+      resolveOrgManagerDetailBack({
+        ...EVERY_SELECTION,
+        historyCanGoBack: true,
+        view,
+      }),
+    ).toBe(detail);
+  },
+);

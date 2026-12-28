@@ -23,7 +23,7 @@ import {
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
-  inspectPolicyVersionDialog,
+  inspectPolicyVersionDetail,
   listPolicyVersions,
   openOrganizationPolicyHistoryTab,
 } from "../../../../test/helpers/org-manager/policyHistoryTable";
@@ -108,9 +108,9 @@ async function openOrganizationHistory(
 async function verifyFoundingAndGroupHistory(
   pane: HTMLElement,
   groupName: string,
-  extraFoundingCheck?: (dialog: HTMLElement) => void,
+  extraFoundingCheck?: (detail: HTMLElement) => void,
 ): Promise<void> {
-  await inspectPolicyVersionDialog(pane, 1, (founding) => {
+  await inspectPolicyVersionDetail(pane, 1, (founding) => {
     extraFoundingCheck?.(founding);
     expect(within(founding).getAllByText(/^Group created: /u)).toHaveLength(2);
   });
@@ -178,7 +178,7 @@ test(
 
     const beforeOfflineOpen = listProxiedApiRequests().length;
     await openOrganizationHistory(pane, [2, 1]);
-    await inspectPolicyVersionDialog(pane, 2, (detail) => {
+    await inspectPolicyVersionDetail(pane, 2, (detail) => {
       expect(
         within(detail).getByText("Group created: Offline Warm Team"),
       ).toBeTruthy();
