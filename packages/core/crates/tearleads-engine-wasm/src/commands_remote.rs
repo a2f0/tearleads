@@ -438,6 +438,9 @@ impl WasmSyncRuntime {
             RemoteWorkflowOpState::VerifiedRead(st) => {
                 self.deliver_verified_read(host, *st, response, effects)
             }
+            RemoteWorkflowOpState::PolicyHistorySlot(st) => {
+                self.deliver_policy_history_slot(host, *st, response, effects)
+            }
             RemoteWorkflowOpState::Answered(st) => {
                 self.deliver_answered_workflow(host, *st, response, effects)
             }

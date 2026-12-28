@@ -137,15 +137,61 @@ async function expectUnclippedMissingGroupDetailsRow(row: Locator) {
 test("missing group details stay visible and unclipped alongside membership changes at narrow desktop and phone widths", async ({
   page,
 }) => {
-  test.setTimeout(90_000);
-  await page.route("**/organizations/*/policy-history*", (route) =>
-    route.abort(),
-  );
+  test.setTimeout(180_000);
+  let abortedDirectoryHistory = false;
+  await page.route("**/organizations/*/policy-history*", (route) => {
+    abortedDirectoryHistory = true;
+    return route.abort();
+  });
 
   // Right above the 760px tablet breakpoint so the table stays unfolded with
   // its Change column squeezed near the 10rem minimum width.
   await page.setViewportSize({ width: 780, height: 800 });
+  // Registration persists the founding directory and group policies locally so
+  // warm reads work offline with zero HTTP. Wait for sign-in (`POST /auth/verify`)
+  // and initial sync to finish, then block group policy reads and clear derived
+  // policy caches via Rebuild Sync State so this cold read exercises the
+  // missing-details row.
+  const verified = page.waitForResponse(
+    (res) =>
+      res.request().method() === "POST" &&
+      res.url().includes("/auth/verify") &&
+      res.ok(),
+    { timeout: 60_000 },
+  );
+  await page.goto("/app/explorer/sync");
+  const rebuild = page.getByRole("button", { name: "Rebuild Sync State" });
+  await expect(rebuild).toBeVisible({ timeout: 60_000 });
+  await verified;
+  await expect(
+    page
+      .getByRole("table", { name: "Sync Lanes" })
+      .getByRole("row", { name: /Containers.*Complete/u }),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(
+    page.getByRole("button", { exact: true, name: "All changes synced" }),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(rebuild).toBeEnabled({ timeout: 60_000 });
+
+  await page.route("**/principals/group/*/policy*", (route) => route.abort());
+  // `confirmRootChildListing` in Rebuild Sync State issues
+  // `POST /containers/documents/query` only after `clearPrincipalPolicyCaches`
+  // commits and the root listing returns (open-time catch-up never queries
+  // child documents).
+  await Promise.all([
+    page.waitForResponse(
+      (res) =>
+        res.request().method() === "POST" &&
+        res.url().includes("/containers/documents/query") &&
+        res.ok(),
+      { timeout: 60_000 },
+    ),
+    rebuild.click(),
+  ]);
+  await expect(rebuild).toBeEnabled({ timeout: 60_000 });
+
   const history = await openPolicyHistory(page);
+  expect(abortedDirectoryHistory).toBe(true);
   await expect(history.getByRole("columnheader")).toHaveCount(4);
   const desktopRow = foundingRow(history);
   await expectUnclippedMissingGroupDetailsRow(desktopRow);

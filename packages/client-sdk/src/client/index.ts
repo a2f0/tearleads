@@ -205,6 +205,7 @@ export type {
   OrganizationMembership,
   OrganizationMemberships,
   OrganizationPolicyGroupChange,
+  OrganizationPolicyGroupDetailsStatus,
   OrganizationPolicyHistory,
   OrganizationPolicyHistoryEntry,
   OrganizationProfile,

@@ -42,6 +42,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "inspectDocumentHistory",
   "listContacts",
   "getOrgReadModel",
+  "getLocalPolicyHistoryPage",
   "listOrgSyncPauses",
   "listLocalIntents",
   "listLocalSyncNotices",

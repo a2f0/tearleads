@@ -75,7 +75,12 @@ pub(crate) mod policy_history_index_write;
 /// Organization display policy history, directory payload hash verification, and diffs.
 pub mod policy_history_org;
 mod policy_history_page;
+mod policy_history_page_cache;
 mod policy_history_page_held;
+/// Zero-HTTP local-first verified policy history page snapshots.
+pub mod policy_history_page_local;
+/// Bounded-parallel group verification for foreground policy history page reads.
+pub mod policy_history_page_parallel;
 /// Resumable read of one page of policy history for display.
 pub mod policy_history_page_step;
 pub(crate) mod policy_history_persist;

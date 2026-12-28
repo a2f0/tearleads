@@ -2,35 +2,36 @@
 //!
 //! A principal's own versions come from its verified history. An organization's
 //! versions also change its groups, which only the signed directory of each
-//! version records: the read fetches the page's directories, binds each to the
-//! version that signed it, and looks the group heads they name up in the groups'
-//! own verified histories.
+//! version records: when all directories and cited group versions for the page
+//! are already cached and cryptographically bound in SQLite, the page resolves
+//! with zero HTTP; when a contiguous cached prefix has all its group heads held
+//! locally, only the missing suffix directories are fetched via `afterVersion`;
+//! otherwise the full page of directories is fetched and bound.
 //!
 //! The newest page leaves out what the server gives no answer about, and every
 //! page the details of a deleted group whose history the server keeps to itself. A
 //! history that fails verification always ends the read with the refusal.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_core::canonical::StringSet;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
-use super::policy_history_catch_up::{
-    CaughtUpHistoryRead, Reach, contains_head, false_group_policy, newer_checkpoint,
-};
-use super::policy_history_directory::{GroupHistoryReadStep, founder_of, is_false_policy};
+use super::policy_history_catch_up::{CaughtUpHistoryRead, Reach};
+use super::policy_history_directory::GroupHistoryReadStep;
 use super::policy_history_org::{
-    PolicyHistorySource as HistoryGrant, organization_policy_history_path,
-    parse_organization_policy_history_page,
+    PolicyHistorySource as HistoryGrant, VerifiedOrganizationDirectoryPayload,
+    organization_policy_history_path,
 };
 use super::policy_history_page::{PageGroups, PageWindow, encode_unavailable};
-pub use super::policy_history_page_held::is_org_policy_window_warm;
+pub use super::policy_history_page_cache::is_org_policy_window_warm;
+use super::policy_history_page_cache::{load_pinned_local_org_summary, resolve_local_page_groups};
 use super::policy_history_page_held::{
-    entries_of, held_history, held_index_entries, needed_group_heads,
-    persist_verified_organization_directories,
+    cached_prefix_group_heads_all_held, entries_of, load_cached_directory_prefix,
+    plan_directory_group_reads,
 };
+use super::policy_history_page_parallel::ParallelGroupReads;
 pub use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
@@ -48,38 +49,43 @@ pub struct PolicyHistoryPageRead {
 }
 
 /// A group's history still to fetch, and the heads the page needs from it.
-struct GroupRead {
+pub(super) struct GroupRead {
     /// Newest head of the group that the page's directories name.
-    source: HistoryGrant,
-    needed: Vec<PrincipalHeadRef>,
+    pub(super) source: HistoryGrant,
+    pub(super) needed: Vec<PrincipalHeadRef>,
 }
 
 /// Group histories behind an organization page.
-struct GroupReads {
-    window: PageWindow,
-    groups: PageGroups,
+pub(super) struct GroupReads {
+    pub(super) window: PageWindow,
+    pub(super) groups: PageGroups,
     /// Admins history that the other groups' states cite.
-    authority: Option<Value>,
+    pub(super) authority: Option<Value>,
     /// Histories still to fetch, with Admins first.
-    queue: VecDeque<GroupRead>,
+    pub(super) queue: VecDeque<GroupRead>,
 }
 
 /// The history that the page shows versions of.
-enum HistoryRead {
+pub(super) enum HistoryRead {
     Organization(CaughtUpHistoryRead),
     Group(GroupHistoryReadStep),
 }
 
-enum Phase {
+pub(super) enum Phase {
     Start,
     History(Box<HistoryRead>),
-    AwaitDirectories(Box<PageWindow>),
+    AwaitDirectories {
+        window: Box<PageWindow>,
+        cached_prefix: Vec<VerifiedOrganizationDirectoryPayload>,
+        after_version: Option<u64>,
+    },
     Groups(Box<GroupReads>, Box<CaughtUpHistoryRead>, GroupRoute),
+    ParallelGroups(Box<ParallelGroupReads>),
 }
 
 /// What the server was asked about a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GroupRoute {
+pub(super) enum GroupRoute {
     /// The group's own policy, which is refused once the group is deleted.
     OwnPolicy,
     /// Anything else, such as the history up to a head that the page names.
@@ -87,7 +93,7 @@ enum GroupRoute {
 }
 
 impl GroupRoute {
-    fn of(path: &str) -> Self {
+    pub(super) fn of(path: &str) -> Self {
         if path.starts_with("/principals/group/") {
             Self::OwnPolicy
         } else {
@@ -98,11 +104,12 @@ impl GroupRoute {
 
 /// Reads one page of a principal's policy history.
 pub struct PolicyHistoryPageReadStep {
-    read: PolicyHistoryPageRead,
+    pub(super) read: PolicyHistoryPageRead,
     /// How often sync has overtaken the read.
-    restarts: u8,
-    phase: Phase,
-    unpinned_signers_only: bool,
+    pub(super) restarts: u8,
+    pub(super) phase: Phase,
+    pub(super) unpinned_signers_only: bool,
+    pub(super) next_parallel_slot_id: u64,
 }
 
 impl std::fmt::Debug for PolicyHistoryPageReadStep {
@@ -125,6 +132,7 @@ impl PolicyHistoryPageReadStep {
             restarts: 0,
             phase: Phase::Start,
             unpinned_signers_only: false,
+            next_parallel_slot_id: 1,
         }
     }
 
@@ -145,7 +153,7 @@ impl PolicyHistoryPageReadStep {
         }
     }
 
-    fn history(&self) -> Result<HistoryRead, SyncError> {
+    pub(super) fn history(&self) -> Result<HistoryRead, SyncError> {
         let history = self.read.history.clone();
         let pinned = self.pinned_hash()?.to_owned();
         Ok(if history.principal_type == "group" {
@@ -155,11 +163,31 @@ impl PolicyHistoryPageReadStep {
         })
     }
 
+    /// Fast local org history hit when local verified history already matches
+    /// the pinned state hash (even on non-admin devices without a policy bundle).
+    pub(super) fn try_local_org_summary<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+    ) -> Result<Option<VerifiedPrincipalHistorySummary>, SyncError> {
+        if self.read.history.principal_type != "organization" {
+            return Ok(None);
+        }
+        let PolicyHistorySource::Principal {
+            pinned_state_hash: Some(pin),
+            stage_id: None,
+        } = &self.read.history.source
+        else {
+            return Ok(None);
+        };
+        load_pinned_local_org_summary(storage, &self.read.history.organization_id, pin)
+    }
+
     /// The page without what the server did not answer.
-    fn without_answer(&self, phase: Phase) -> Result<Progress, SyncError> {
+    pub(super) fn without_answer(&self, phase: Phase) -> Result<Progress, SyncError> {
         let window = match phase {
-            Phase::AwaitDirectories(window) => *window,
+            Phase::AwaitDirectories { window, .. } => *window,
             Phase::Groups(reads, ..) => reads.window,
+            Phase::ParallelGroups(parallel) => parallel.reads.window,
             Phase::Start | Phase::History(_) => {
                 let history = &self.read.history;
                 return Ok(VerifiedReadProgress::Done(encode_unavailable(
@@ -173,109 +201,89 @@ impl PolicyHistoryPageReadStep {
             .map(VerifiedReadProgress::Done)
     }
 
-    fn on_principal(
+    /// Resolves an organization page from local cache (0 HTTP) when warm, asks
+    /// for only the missing directory suffix via `afterVersion` when safe, or
+    /// falls back to the full directory window.
+    pub(super) fn on_principal<S: StoragePort + ?Sized>(
         &mut self,
+        storage: &mut S,
         summary: &VerifiedPrincipalHistorySummary,
     ) -> Result<Progress, SyncError> {
         let window = PageWindow::new(summary, self.read.before_version)?;
         if summary.head.principal_type != "organization" {
             return window.encode().map(VerifiedReadProgress::Done);
         }
+        let org_id = window.head.principal_id.clone();
+        let state_hash = window.head.state_hash.clone();
+        let cached = load_cached_directory_prefix(storage, &org_id, &window)?;
+        if cached.is_complete {
+            let directories = window.directories_from_bound(&cached.bound)?;
+            let (groups, is_complete) = resolve_local_page_groups(storage, &org_id, directories)?;
+            if is_complete {
+                return window
+                    .encode_organization(Some(&groups))
+                    .map(VerifiedReadProgress::Done);
+            }
+        }
+        let (cached_prefix, after_version) = if !cached.is_complete
+            && let Some(cached_max) = cached.max_version
+            && cached_max >= 1
+            && cached_max < window.before_version.saturating_sub(1)
+            && cached_prefix_group_heads_all_held(storage, &org_id, &window, &cached.bound)?
+        {
+            (cached.bound, Some(cached_max))
+        } else {
+            (Vec::new(), None)
+        };
         let path = organization_policy_history_path(
-            &window.head.principal_id,
-            &window.head.state_hash,
+            &org_id,
+            &state_hash,
             Some(window.before_version),
+            after_version,
         );
-        self.phase = Phase::AwaitDirectories(Box::new(window));
+        self.phase = Phase::AwaitDirectories {
+            window: Box::new(window),
+            cached_prefix,
+            after_version,
+        };
         Ok(VerifiedReadProgress::Get(path))
     }
 
     /// Finds the group versions that `body`'s directories name, locally if they
-    /// are held.
-    fn on_directories<S: StoragePort + ?Sized>(
+    /// are held, merging any cryptographically bound `cached_prefix`.
+    pub(super) fn on_directories<S: StoragePort + ?Sized>(
         storage: &mut S,
         window: PageWindow,
+        cached_prefix: &[VerifiedOrganizationDirectoryPayload],
+        after_version: Option<u64>,
         body: &Value,
     ) -> Result<GroupReads, SyncError> {
-        let page = parse_organization_policy_history_page(
-            body,
-            &window.head.principal_id,
-            &window.head.state_hash,
-            Some(window.before_version),
-        )?;
-        let (directories, verified_payloads) =
-            window.bind_directory_payloads(&page.organization_payloads)?;
-        persist_verified_organization_directories(storage, &verified_payloads);
-        let mut reads = GroupReads {
-            window,
-            groups: PageGroups {
-                directories,
-                states: BTreeMap::new(),
-                unavailable: StringSet::new(),
-            },
-            authority: None,
-            queue: VecDeque::new(),
+        plan_directory_group_reads(storage, window, cached_prefix, after_version, body)
+    }
+
+    pub(super) fn build_group_step(
+        &self,
+        reads: &GroupReads,
+        next: &GroupRead,
+    ) -> CaughtUpHistoryRead {
+        let head = &next.source.head;
+        let source = PolicyHistorySource::Projection {
+            grant: next.source.grant.clone(),
         };
-        let admins = reads.groups.directories.admins.clone();
-        let admin_group_id = admins.principal_id.clone();
-        let founder = founder_of(storage, &page.organization_id)?;
-        let held_admins = held_history(storage, &admin_group_id)?;
-        if held_admins
-            .as_ref()
-            .is_some_and(|held| is_false_policy(held, &admins, &admin_group_id, founder.as_deref()))
-        {
-            return Err(false_group_policy(&page.organization_id, &admin_group_id));
-        }
-        for (group_id, needed) in needed_group_heads(&reads.groups.directories) {
-            let held = if group_id == admin_group_id {
-                held_admins.clone()
+        let read = PolicyHistoryRead {
+            external_authority: reads.authority.clone(),
+            expected_references: next.needed.clone(),
+            ..self.read.history.about("group", &head.principal_id, source)
+        };
+        CaughtUpHistoryRead::new(
+            read,
+            head.state_hash.clone(),
+            if reads.groups.is_admins(&head.principal_id) {
+                Reach::Newest
             } else {
-                held_history(storage, &group_id)?
-            };
-            if let Some(held) = held {
-                if needed
-                    .iter()
-                    .any(|head| is_false_policy(&held, head, &admin_group_id, founder.as_deref()))
-                {
-                    return Err(false_group_policy(&page.organization_id, &group_id));
-                }
-                if let Some(entries) = entries_of(held, &needed) {
-                    reads.groups.states.extend(entries);
-                    continue;
-                }
-            }
-            if let Some(entries) = held_index_entries(storage, &needed) {
-                reads.groups.states.extend(entries);
-                continue;
-            }
-            reads.queue.push_back(GroupRead {
-                source: grant_for(&page.group_sources, &group_id)?,
-                needed,
-            });
-        }
-        let is_admins = |read: &GroupRead| read.source.head.principal_id == admin_group_id;
-        if let Some(index) = reads.queue.iter().position(is_admins) {
-            if let Some(admins) = reads.queue.remove(index) {
-                reads.queue.push_front(admins);
-            }
-        } else if !reads.queue.is_empty() {
-            let source = grant_for(&page.group_sources, &admin_group_id)?;
-            let newest = newer_checkpoint(storage, "group", &admin_group_id, source.head.version)?;
-            let newest = newest.as_ref().unwrap_or(&source.head.state_hash);
-            match held_admins {
-                Some(held)
-                    if contains_head(&held, newest) && contains_head(&held, &admins.state_hash) =>
-                {
-                    reads.authority = Some(held.external_authority());
-                }
-                _ => reads.queue.push_front(GroupRead {
-                    source,
-                    // The server lists `source`, and only the directory is signed.
-                    needed: vec![admins],
-                }),
-            }
-        }
-        Ok(reads)
+                Reach::Cited
+            },
+        )
     }
 
     /// Starts the next group history, or finishes the page.
@@ -292,24 +300,7 @@ impl PolicyHistoryPageReadStep {
                 .encode_organization(Some(&reads.groups))
                 .map(VerifiedReadProgress::Done);
         };
-        let head = &next.source.head;
-        let source = PolicyHistorySource::Projection {
-            grant: next.source.grant.clone(),
-        };
-        let read = PolicyHistoryRead {
-            external_authority: reads.authority.clone(),
-            expected_references: next.needed.clone(),
-            ..self.read.history.about("group", &head.principal_id, source)
-        };
-        let step = CaughtUpHistoryRead::new(
-            read,
-            head.state_hash.clone(),
-            if reads.groups.is_admins(&head.principal_id) {
-                Reach::Newest
-            } else {
-                Reach::Cited
-            },
-        );
+        let step = self.build_group_step(&reads, next);
         self.read_groups(storage, api_origin, now_iso, Box::new(reads), step, None)
     }
 
@@ -346,7 +337,7 @@ impl PolicyHistoryPageReadStep {
                 self.phase = Phase::History(read);
                 Ok(Get(path))
             }
-            Done(summary) => self.on_principal(&summary),
+            Done(summary) => self.on_principal(storage, &summary),
         }
     }
 
@@ -391,20 +382,26 @@ impl PolicyHistoryPageReadStep {
 }
 
 impl GroupReads {
-    /// Whether `answer` to `route` says that the group being read was deleted: a
-    /// 403 that names no other reason. Admins and Members are never deleted, so
-    /// there it says that the reader has lost access.
-    fn is_deleted_by(&self, answer: Option<&Result<Value, SyncError>>, route: GroupRoute) -> bool {
+    /// Whether `answer` to `route` says that `group_id` was deleted: a 403 that
+    /// names no other reason. Admins and Members are never deleted, so there it
+    /// says that the reader has lost access.
+    pub(super) fn is_group_deleted_by(
+        &self,
+        group_id: &str,
+        answer: Option<&Result<Value, SyncError>>,
+        route: GroupRoute,
+    ) -> bool {
         let refused = matches!(
             answer,
             Some(Err(SyncError::HttpStatus(http))) if http.status == 403 && http.code.is_none()
         );
-        refused
-            && route == GroupRoute::OwnPolicy
-            && self
-                .queue
-                .front()
-                .is_some_and(|read| !self.groups.is_built_in(&read.source.head.principal_id))
+        refused && route == GroupRoute::OwnPolicy && !self.groups.is_built_in(group_id)
+    }
+
+    fn is_deleted_by(&self, answer: Option<&Result<Value, SyncError>>, route: GroupRoute) -> bool {
+        self.queue.front().is_some_and(|read| {
+            self.is_group_deleted_by(&read.source.head.principal_id, answer, route)
+        })
     }
 
     /// Goes on without the group being read.
@@ -441,13 +438,21 @@ impl VerifiedReadStep for PolicyHistoryPageReadStep {
         };
         match phase {
             Phase::Start => {
+                if let Some(summary) = self.try_local_org_summary(storage)? {
+                    return self.on_principal(storage, &summary);
+                }
                 let read = Box::new(self.history()?);
                 self.read_history(storage, api_origin, now_iso, read, None)
             }
             Phase::History(read) => self.read_history(storage, api_origin, now_iso, read, incoming),
-            Phase::AwaitDirectories(window) => {
+            Phase::AwaitDirectories {
+                window,
+                cached_prefix,
+                after_version,
+            } => {
                 let body = take_read_response(incoming)?;
-                let reads = Self::on_directories(storage, *window, &body)?;
+                let reads =
+                    Self::on_directories(storage, *window, &cached_prefix, after_version, &body)?;
                 self.next_group(storage, api_origin, now_iso, reads)
             }
             // The server keeps a deleted group's own history to itself, so asking
@@ -459,20 +464,15 @@ impl VerifiedReadStep for PolicyHistoryPageReadStep {
             Phase::Groups(reads, step, _) => {
                 self.read_groups(storage, api_origin, now_iso, reads, *step, incoming)
             }
+            Phase::ParallelGroups(_) => Err(SyncError::protocol(
+                "policy history page read is in parallel group mode",
+            )),
         }
     }
 }
 
 /// Whether the server gave no answer that a later try might not. An expired
 /// session is one: the caller renews it and reads again.
-const fn is_unanswered(err: &SyncError) -> bool {
+pub(super) const fn is_unanswered(err: &SyncError) -> bool {
     err.is_transient_failure() && !matches!(err, SyncError::HttpStatus(http) if http.status == 401)
-}
-
-fn grant_for(sources: &[HistoryGrant], group_id: &str) -> Result<HistoryGrant, SyncError> {
-    sources
-        .iter()
-        .find(|source| source.head.principal_id == group_id)
-        .cloned()
-        .ok_or_else(|| SyncError::protocol("organization policy history is missing a group"))
 }

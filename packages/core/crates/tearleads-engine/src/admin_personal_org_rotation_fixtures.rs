@@ -211,7 +211,7 @@ impl HttpPort for StatefulPersonalOrgHttp {
         }
         if request.method == HttpMethod::Put && base.ends_with("/policy-commit") {
             let refusal = (!self.refusals.is_empty()).then(|| self.refusals.remove(0));
-            if let Some(status) = refusal.or(self.commit_failure) {
+            if let Some(status) = refusal.filter(|&s| s != 200).or(self.commit_failure) {
                 return Ok(json_resp(status, &json!({ "error": "not committed" })));
             }
             self.commit_count += 1;

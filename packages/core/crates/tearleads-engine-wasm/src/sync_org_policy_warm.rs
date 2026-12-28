@@ -127,12 +127,14 @@ impl WasmSyncRuntime {
         }
         match is_org_policy_window_warm(&mut storage, &org_id, &state.organization_state_hash) {
             Ok(true) => {
-                let has_unread =
-                    list_unread_group_names(&mut storage, &org_id).is_ok_and(|u| !u.is_empty());
+                let Ok(unread) = list_unread_group_names(&mut storage, &org_id) else {
+                    self.checks.org_policy_warm.rest(&org_id, now_ms);
+                    return;
+                };
                 self.checks
                     .org_policy_warm
                     .mark_settled_idle(&org_id, Some(state.organization_state_hash));
-                if has_unread {
+                if !unread.is_empty() {
                     self.checks.group_names.want(&org_id);
                     self.start_due_group_names(host, now_ms, effects);
                 }

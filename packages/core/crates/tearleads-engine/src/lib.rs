@@ -89,7 +89,11 @@ mod admin_policy_history_page_denied_tests;
 #[cfg(test)]
 mod admin_policy_history_page_fixtures;
 #[cfg(test)]
+mod admin_policy_history_page_local_tests;
+#[cfg(test)]
 mod admin_policy_history_page_tests;
+#[cfg(test)]
+mod admin_policy_history_page_warm_tests;
 #[cfg(test)]
 mod admin_policy_history_prune_tests;
 #[cfg(test)]

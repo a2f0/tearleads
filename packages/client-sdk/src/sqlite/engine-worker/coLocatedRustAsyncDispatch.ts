@@ -220,6 +220,11 @@ async function dispatchOrgSliceExtra(
           command.requesterUserId,
         ),
       };
+    case "getLocalPolicyHistoryPage":
+      return {
+        kind: "localPolicyHistoryPage",
+        page: await engine.getLocalPolicyHistoryPage(command.input),
+      };
     case "listOrgSyncPauses":
       return {
         kind: "orgSyncPauses",
@@ -338,6 +343,7 @@ function dispatchExtraCommand(
     case "takeRemoteWorkflowResult":
       return dispatchAsyncWorkflowCommand(engine, command, sync);
     case "getOrgReadModel":
+    case "getLocalPolicyHistoryPage":
     case "listOrgSyncPauses":
     case "setOrgSyncPause":
     case "listLocalIntents":

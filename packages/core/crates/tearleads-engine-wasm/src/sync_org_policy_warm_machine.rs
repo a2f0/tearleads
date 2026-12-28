@@ -116,13 +116,60 @@ pub(crate) enum PolicyWarmOutcome {
     Retry,
 }
 
+/// Closed settlement state for the active organization's policy head hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WarmSettlement {
+    /// Policy history & directories are settled for `(org_id, org_state_hash)`.
+    Settled {
+        org_id: String,
+        org_state_hash: String,
+    },
+    /// Blocked solely on unpinned signers at `trust_epoch`; retries automatically
+    /// once `trust_epoch` advances.
+    AwaitingTrust {
+        org_id: String,
+        org_state_hash: String,
+        trust_epoch: u64,
+    },
+}
+
+impl WarmSettlement {
+    fn org_id(&self) -> &str {
+        match self {
+            Self::Settled { org_id, .. } | Self::AwaitingTrust { org_id, .. } => org_id,
+        }
+    }
+
+    fn matches(&self, organization_id: &str, state_hash: &str, current_epoch: u64) -> bool {
+        match self {
+            Self::Settled {
+                org_id,
+                org_state_hash,
+            } => org_id == organization_id && org_state_hash == state_hash,
+            Self::AwaitingTrust {
+                org_id,
+                org_state_hash,
+                trust_epoch,
+            } => {
+                org_id == organization_id
+                    && org_state_hash == state_hash
+                    && *trust_epoch == current_epoch
+            }
+        }
+    }
+
+    const fn is_stale_trust(&self, current_epoch: u64) -> bool {
+        matches!(self, Self::AwaitingTrust { trust_epoch, .. } if *trust_epoch != current_epoch)
+    }
+}
+
 /// Session-scoped controller for warming only the active organization's latest
 /// policy history window (up to 32 versions + cited groups + custom group names).
 #[derive(Debug, Default)]
 pub(crate) struct ActiveOrgPolicyWarmer {
     target_org_id: Option<String>,
     pub(super) status: OrgPolicyWarmStatus,
-    settled_org_state: Option<(String, String, Option<u64>)>,
+    settled_org_state: Option<WarmSettlement>,
     passes: u64,
 }
 
@@ -144,7 +191,7 @@ impl ActiveOrgPolicyWarmer {
         if self
             .settled_org_state
             .as_ref()
-            .is_some_and(|(org, _, _)| org == organization_id)
+            .is_some_and(|s| s.org_id() == organization_id)
         {
             self.settled_org_state = None;
         }
@@ -181,16 +228,16 @@ impl ActiveOrgPolicyWarmer {
         org_state_hash: &str,
         trust_epoch: u64,
     ) -> bool {
-        self.settled_org_state.as_ref().is_some_and(|(o, h, ep)| {
-            o == organization_id && h == org_state_hash && ep.is_none_or(|e| e == trust_epoch)
-        })
+        self.settled_org_state
+            .as_ref()
+            .is_some_and(|s| s.matches(organization_id, org_state_hash, trust_epoch))
     }
 
     pub(crate) fn on_trust_epoch_advanced(&mut self, trust_epoch: u64) {
         if self
             .settled_org_state
             .as_ref()
-            .is_some_and(|(_, _, ep)| ep.is_some_and(|e| e != trust_epoch))
+            .is_some_and(|s| s.is_stale_trust(trust_epoch))
         {
             self.settled_org_state = None;
             self.status = self.status.next(OrgPolicyWarmEvent::Changed);
@@ -203,7 +250,10 @@ impl ActiveOrgPolicyWarmer {
         org_state_hash: Option<String>,
     ) {
         if let Some(hash) = org_state_hash {
-            self.settled_org_state = Some((organization_id.to_owned(), hash, None));
+            self.settled_org_state = Some(WarmSettlement::Settled {
+                org_id: organization_id.to_owned(),
+                org_state_hash: hash,
+            });
         }
         if self.target_org_id.as_deref() == Some(organization_id) {
             self.status = self.status.next(OrgPolicyWarmEvent::Cleared);
@@ -248,7 +298,10 @@ impl ActiveOrgPolicyWarmer {
         match outcome {
             PolicyWarmOutcome::Settled { org_state_hash, .. } => {
                 if let Some(hash) = org_state_hash {
-                    self.settled_org_state = Some((organization_id.to_owned(), hash.clone(), None));
+                    self.settled_org_state = Some(WarmSettlement::Settled {
+                        org_id: organization_id.to_owned(),
+                        org_state_hash: hash.clone(),
+                    });
                 }
                 self.status = self.status.next(OrgPolicyWarmEvent::Finished {
                     pass,
@@ -260,11 +313,11 @@ impl ActiveOrgPolicyWarmer {
                 org_state_hash,
                 trust_epoch,
             } => {
-                self.settled_org_state = Some((
-                    organization_id.to_owned(),
-                    org_state_hash.clone(),
-                    Some(*trust_epoch),
-                ));
+                self.settled_org_state = Some(WarmSettlement::AwaitingTrust {
+                    org_id: organization_id.to_owned(),
+                    org_state_hash: org_state_hash.clone(),
+                    trust_epoch: *trust_epoch,
+                });
                 self.status = self.status.next(OrgPolicyWarmEvent::Finished {
                     pass,
                     retry_at_ms: None,
@@ -302,7 +355,7 @@ impl ActiveOrgPolicyWarmer {
             && self
                 .settled_org_state
                 .as_ref()
-                .is_some_and(|(o, _, ep)| o == org_id && ep.is_some_and(|e| e != trust_epoch));
+                .is_some_and(|s| s.org_id() == org_id && s.is_stale_trust(trust_epoch));
         unpinned_stale.then_some((org_id, 0))
     }
 }

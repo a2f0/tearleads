@@ -97,6 +97,7 @@ const organizationActionKeys = defineFacadeKeys<EngineOrganizationActions>()([
   "loadGroupPresentationDetails",
   "loadGroupContainers",
   "loadGrants",
+  "loadLocalPolicyHistory",
   "loadPolicyHistory",
   "loadUserDetail",
   "setRosterTwoFactorRequired",

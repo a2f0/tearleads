@@ -25,8 +25,11 @@ use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
 use crate::test_support::{TempTestDir, open_chacha_db};
 
 const ORIGIN: &str = "https://api.example.test";
-/// A group beside Team.
+/// Extra custom groups beside Team for multi-group parallel tests.
 pub(crate) const OTHER_TEAM: &str = "77777777-7777-4777-8777-777777777777";
+pub(crate) const GROUP_C: &str = "88888888-8888-4888-8888-888888888888";
+pub(crate) const GROUP_D: &str = "99999999-9999-4999-8999-999999999999";
+pub(crate) const GROUP_E: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
 /// An organization, and the directory that each of its versions signed.
 pub(crate) struct World {
@@ -58,14 +61,8 @@ pub(crate) struct Server {
     pub(crate) denied_code: Option<String>,
 }
 
-fn access_denied(status: u16, code: Option<String>) -> SyncError {
-    SyncError::http_status(
-        status,
-        code,
-        "Principal policy access denied".to_owned(),
-        None,
-        None,
-    )
+fn http_err(status: u16, code: Option<String>, msg: &str) -> SyncError {
+    SyncError::http_status(status, code, msg.to_owned(), None, None)
 }
 
 pub(crate) fn create() -> GroupCommitChange {
@@ -84,7 +81,12 @@ pub(crate) fn grant(access_level: &str) -> GroupCommitChange {
 impl World {
     pub(crate) fn new() -> Self {
         let org = Organization::registered();
-        let directories = vec![directory_of(&org.first_directory)];
+        let directories = vec![
+            org.first_directory["encryptedPayload"]["ciphertext"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        ];
         Self { org, directories }
     }
 
@@ -124,8 +126,12 @@ impl World {
     }
 
     fn apply(&mut self, commit: &AuthoredGroupCommit) {
-        self.directories
-            .push(directory_of(&request_of(commit)["organizationPolicy"]));
+        self.directories.push(
+            request_of(commit)["organizationPolicy"]["encryptedPayload"]["ciphertext"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
         self.org.apply(commit);
     }
 
@@ -146,9 +152,13 @@ impl World {
             ("group", MEMBERS),
             ("group", TEAM),
             ("group", OTHER_TEAM),
+            ("group", GROUP_C),
+            ("group", GROUP_D),
+            ("group", GROUP_E),
         ] {
-            let held = get_current_principal_policy_bundle(&mut self.org.storage, kind, id);
-            let Some(held) = held.unwrap() else {
+            let Some(held) =
+                get_current_principal_policy_bundle(&mut self.org.storage, kind, id).unwrap()
+            else {
                 continue;
             };
             let json = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
@@ -174,8 +184,9 @@ impl World {
     }
 
     fn newest_parts(&mut self, kind: &str, id: &str) -> NewestParts {
-        let held = get_current_principal_policy_bundle(&mut self.org.storage, kind, id);
-        let held = held.unwrap().unwrap();
+        let held = get_current_principal_policy_bundle(&mut self.org.storage, kind, id)
+            .unwrap()
+            .unwrap();
         let json = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
         let state = json(&held.current_state_json);
         let envelopes = json!({
@@ -199,16 +210,24 @@ impl World {
 
     /// Stores a principal's newest policy on `device`, as sync does.
     pub(crate) fn copy_to<S: StoragePort>(&mut self, device: &mut S, kind: &str, id: &str) {
-        let held = get_current_principal_policy_bundle(&mut self.org.storage, kind, id);
-        let held = held.unwrap().unwrap();
+        let held = get_current_principal_policy_bundle(&mut self.org.storage, kind, id)
+            .unwrap()
+            .unwrap();
         let state: Value = serde_json::from_str(&held.current_state_json).unwrap();
         let version = state["version"].as_i64().unwrap();
-        let hash = &held.state_hash;
-        let _ =
-            advance_principal_policy_checkpoint(device, kind, id, ORG, version, hash, SIGNED_AT)
-                .unwrap();
-        let saved = save_current_principal_policy_bundle(device, &held, version, None, None, &[]);
-        assert!(saved.unwrap());
+        let _ = advance_principal_policy_checkpoint(
+            device,
+            kind,
+            id,
+            ORG,
+            version,
+            &held.state_hash,
+            SIGNED_AT,
+        )
+        .unwrap();
+        assert!(
+            save_current_principal_policy_bundle(device, &held, version, None, None, &[]).unwrap()
+        );
     }
 
     pub(crate) fn read(&self, before_version: Option<u64>) -> PolicyHistoryPageRead {
@@ -243,13 +262,6 @@ impl World {
     }
 }
 
-fn directory_of(policy: &Value) -> String {
-    policy["encryptedPayload"]["ciphertext"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
 pub(crate) fn head_of(state: &Value) -> Value {
     let field = |key: &str| state[key].clone();
     json!({
@@ -262,10 +274,13 @@ pub(crate) fn head_of(state: &Value) -> Value {
     })
 }
 
-pub(crate) fn query<'a>(path: &'a str, name: &str) -> &'a str {
+fn query_opt<'a>(path: &'a str, name: &str) -> Option<&'a str> {
     path.split(['?', '&'])
         .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
-        .unwrap()
+}
+
+pub(crate) fn query<'a>(path: &'a str, name: &str) -> &'a str {
+    query_opt(path, name).unwrap()
 }
 
 impl Server {
@@ -298,23 +313,11 @@ impl Server {
                 .position(|entry| entry["state"]["stateHash"] == state_hash)?;
             Some((entries, at))
         }) else {
-            return Err(SyncError::http_status(
-                404,
-                None,
-                "Principal policy state not found".to_owned(),
-                None,
-                None,
-            ));
+            return Err(http_err(404, None, "Principal policy state not found"));
         };
         let head_version = end + 1;
         if after_version >= head_version {
-            return Err(SyncError::http_status(
-                400,
-                None,
-                "Invalid principal history cursor".to_owned(),
-                None,
-                None,
-            ));
+            return Err(http_err(400, None, "Invalid principal history cursor"));
         }
         let current = &entries[end];
         let mut answer = json!({
@@ -333,7 +336,13 @@ impl Server {
     fn directory_page(&self, path: &str) -> Value {
         let state_hash = query(path, "stateHash");
         let before: usize = query(path, "beforeVersion").parse().unwrap();
-        let first = before.saturating_sub(33).max(1);
+        let after = query_opt(path, "afterVersion").and_then(|v| v.parse::<usize>().ok());
+        assert!(
+            after.is_none_or(|av| av >= 1 && av < before - 1),
+            "invalid afterVersion={after:?} for beforeVersion={before}"
+        );
+        let default_first = before.saturating_sub(33).max(1);
+        let first = after.map_or(default_first, |av| default_first.max(av + 1));
         let organization = &self.histories[ORG];
         let mut newest: BTreeMap<String, Value> = BTreeMap::new();
         let mut payloads = Vec::new();
@@ -353,11 +362,16 @@ impl Server {
             .iter()
             .find(|entry| entry["state"]["stateHash"] == state_hash)
             .unwrap();
+        let next_before = if after.is_some_and(|av| first <= av + 1) {
+            None
+        } else {
+            (default_first > 1).then_some(default_first + 1)
+        };
         json!({
             "organizationId": ORG,
             "stateHash": state_hash,
             "beforeVersion": before,
-            "nextBeforeVersion": (first > 1).then_some(first + 1),
+            "nextBeforeVersion": next_before,
             "evidence": {
                 "organization": { "head": head_of(&head["state"]), "grant": state_hash },
                 "organizationPayloads": payloads,
@@ -376,26 +390,22 @@ impl Server {
             .any(|head| head.principal_id == group_id)
     }
 
-    fn answer(&mut self, path: &str) -> Result<Value, SyncError> {
+    pub(crate) fn answer(&mut self, path: &str) -> Result<Value, SyncError> {
         self.asked.push(path.to_owned());
         if self.asked.len() > self.answers {
             return Err(PortError::Network("connection lost".to_owned()).into());
         }
-        if let Some(group) = path.strip_prefix("/principals/group/")
-            && self.is_deleted(group.split('/').next().unwrap())
-        {
-            return Err(access_denied(self.denied_status, self.denied_code.clone()));
+        let deleted_group = path
+            .strip_prefix("/principals/group/")
+            .is_some_and(|group| self.is_deleted(group.split('/').next().unwrap()));
+        if deleted_group || self.denied.as_deref().is_some_and(|s| path.starts_with(s)) {
+            return Err(http_err(
+                self.denied_status,
+                self.denied_code.clone(),
+                "Principal policy access denied",
+            ));
         }
-        if self
-            .denied
-            .as_ref()
-            .is_some_and(|start| path.starts_with(start))
-        {
-            return Err(access_denied(self.denied_status, self.denied_code.clone()));
-        }
-        let after_version = path
-            .split(['?', '&'])
-            .find_map(|pair| pair.strip_prefix("afterVersion="))
+        let after_version = query_opt(path, "afterVersion")
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(0);
         if path.starts_with("/organizations/") {
@@ -433,23 +443,15 @@ impl Server {
         newer: Self,
         sync: impl FnOnce(&mut S),
     ) -> Result<Value, SyncError> {
-        let mut step = PolicyHistoryPageReadStep::new(read);
-        let (mut incoming, mut meanwhile) = (None, Some((newer, sync)));
-        loop {
-            match step.step(device, ORIGIN, SIGNED_AT, incoming.take())? {
-                VerifiedReadProgress::Done(page) => return Ok(page),
-                VerifiedReadProgress::Get(path) => {
-                    let body = self.answer(&path)?;
-                    if body["currentState"]["principalId"] == group_id
-                        && let Some((newer, sync)) = meanwhile.take()
-                    {
-                        *self = newer;
-                        sync(device);
-                    }
-                    incoming = Some(Ok(body));
-                }
+        let mut meanwhile = Some((newer, sync));
+        self.drive_read(device, read, |server, device, body| {
+            if body["currentState"]["principalId"] == group_id
+                && let Some((newer, sync)) = meanwhile.take()
+            {
+                *server = newer;
+                sync(device);
             }
-        }
+        })
     }
 
     /// Reads a page, with `alter` applied to each directory page on the way.
@@ -459,6 +461,19 @@ impl Server {
         read: PolicyHistoryPageRead,
         alter: impl Fn(&mut Value),
     ) -> Result<Value, SyncError> {
+        self.drive_read(device, read, |_, _, body| {
+            if body.get("evidence").is_some() {
+                alter(body);
+            }
+        })
+    }
+
+    fn drive_read<S: StoragePort>(
+        &mut self,
+        device: &mut S,
+        read: PolicyHistoryPageRead,
+        mut on_body: impl FnMut(&mut Self, &mut S, &mut Value),
+    ) -> Result<Value, SyncError> {
         let mut step = PolicyHistoryPageReadStep::new(read);
         let mut incoming = None;
         loop {
@@ -466,10 +481,8 @@ impl Server {
                 VerifiedReadProgress::Done(page) => return Ok(page),
                 VerifiedReadProgress::Get(path) => {
                     let mut body = self.answer(&path);
-                    if let Ok(body) = &mut body
-                        && body.get("evidence").is_some()
-                    {
-                        alter(body);
+                    if let Ok(body) = &mut body {
+                        on_body(self, device, body);
                     }
                     incoming = Some(body);
                 }
