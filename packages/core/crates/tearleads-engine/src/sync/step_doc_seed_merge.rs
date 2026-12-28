@@ -55,16 +55,20 @@ pub(super) fn reapply_missing_seed_additions(
     let mut init_blobs = Vec::new();
     let mut add_blobs = Vec::new();
     for u in tail {
-        if u.id.starts_with("seed-init:") {
-            init_blobs.push(Zeroizing::new(decode_base64(&u.update_data)?));
-        } else if u.id.starts_with("seed-add:")
-            && let HistoryUpdateState::QueuedLocal {
-                partial: Some(ref range),
-                ..
-            } = u.state
-            && satisfies_version_vector(Some(cp_end_vv), &range.end_version_vector)?
-        {
-            add_blobs.push(Zeroizing::new(decode_base64(&u.update_data)?));
+        match crate::seed::deterministic::SeedProvenance::parse_update_id(&u.id) {
+            Some(crate::seed::deterministic::SeedProvenance::Initial) => {
+                init_blobs.push(Zeroizing::new(decode_base64(&u.update_data)?));
+            }
+            Some(crate::seed::deterministic::SeedProvenance::Addition)
+                if let HistoryUpdateState::QueuedLocal {
+                    partial: Some(ref range),
+                    ..
+                } = u.state
+                    && satisfies_version_vector(Some(cp_end_vv), &range.end_version_vector)? =>
+            {
+                add_blobs.push(Zeroizing::new(decode_base64(&u.update_data)?));
+            }
+            _ => {}
         }
     }
     if init_blobs.is_empty() || add_blobs.is_empty() {

@@ -25,6 +25,62 @@ use crate::test_support::TestRng;
 
 const NOW_ISO: &str = "2026-12-16T00:00:00.000Z";
 
+fn make_test_exec(app_kind: &str) -> DefaultSyncLaneExecutor {
+    let (pk, sk) = ml_dsa87_keygen(&[0x42; 32]).unwrap();
+    let author = ContainerMutationAuthor {
+        organization_id: "org-1".to_owned(),
+        signer_user_id: "u-1".to_owned(),
+        signer_device_id: "dev-1".to_owned(),
+        signer_public_key: pk,
+        signer_secret_key: Zeroizing::new(sk),
+    };
+    let caller_keys = CallerUnwrapKeys {
+        user_secret_keys_by_fingerprint: StringMap::new(),
+        group_secret_keys_by_epoch_id: StringMap::new(),
+    };
+    DefaultSyncLaneExecutor::new(author, caller_keys, app_kind, 7)
+}
+
+fn minimal_doc_projection(doc_id: &str) -> serde_json::Value {
+    json!({
+        "documentId": doc_id,
+        "organizationId": "org-1",
+        "contentKeyBundle": { "contentKeyEpoch": 1 },
+        "documentManifest": {
+            "manifestHash": "mh-1",
+            "state": { "documentId": doc_id, "organizationId": "org-1", "epoch": 1 },
+        },
+    })
+}
+
+fn make_doc_record(
+    app_kind: &str,
+    local_id: &str,
+    doc_id: &str,
+    snapshot_end_version: String,
+    sync_failure: DocumentSyncFailure,
+) -> DocumentRecord {
+    DocumentRecord {
+        app_kind: app_kind.to_owned(),
+        local_id: local_id.to_owned(),
+        document_id: Some(doc_id.to_owned()),
+        access_epoch: 1,
+        access_state_hash: None,
+        effective_access_level: "admin".to_owned(),
+        last_commit_lsn: None,
+        pending_base_version: None,
+        pull_continuation: None,
+        peer_salt: None,
+        committed_version: None,
+        recovery_generation: 0,
+        recovery_document_id: None,
+        snapshot_end_version,
+        restored_from_backup: false,
+        sync_failure,
+        updated_at: NOW_ISO.to_owned(),
+    }
+}
+
 fn run_finalize_case(
     failure_code: &str,
     pull_only: bool,
@@ -39,25 +95,7 @@ fn run_finalize_case(
     };
     let _ = upsert_document(
         &mut db,
-        &DocumentRecord {
-            app_kind: "notes".to_owned(),
-            local_id: "loc-1".to_owned(),
-            document_id: Some("doc-1".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: initial_failure,
-            updated_at: NOW_ISO.to_owned(),
-        },
+        &make_doc_record("notes", "loc-1", "doc-1", String::new(), initial_failure),
     )
     .unwrap();
     if with_queued_update {
@@ -78,19 +116,7 @@ fn run_finalize_case(
         )
         .unwrap();
     }
-    let (pk, sk) = ml_dsa87_keygen(&[0x42; 32]).unwrap();
-    let author = ContainerMutationAuthor {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "u-1".to_owned(),
-        signer_device_id: "dev-1".to_owned(),
-        signer_public_key: pk,
-        signer_secret_key: Zeroizing::new(sk),
-    };
-    let caller_keys = CallerUnwrapKeys {
-        user_secret_keys_by_fingerprint: StringMap::new(),
-        group_secret_keys_by_epoch_id: StringMap::new(),
-    };
-    let mut exec = DefaultSyncLaneExecutor::new(author, caller_keys, "notes", 7);
+    let mut exec = make_test_exec("notes");
     let mut held = HeldProjectionCitations::default();
     let mut rng = TestRng(9);
     let env = StepHttpEnv {
@@ -101,15 +127,7 @@ fn run_finalize_case(
     };
     let mut machine =
         DocumentSyncStepMachine::new("notes", "loc-1", "doc-1").with_pull_only(pull_only);
-    machine.doc_projection = Some(json!({
-        "documentId": "doc-1",
-        "organizationId": "org-1",
-        "contentKeyBundle": { "contentKeyEpoch": 1 },
-        "documentManifest": {
-            "manifestHash": "mh-1",
-            "state": { "documentId": "doc-1", "organizationId": "org-1", "epoch": 1 },
-        },
-    }));
+    machine.doc_projection = Some(minimal_doc_projection("doc-1"));
     let mut deps =
         StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
             exec: &mut exec,
@@ -157,4 +175,107 @@ fn finalize_sync_preserves_blob_bytes_missing() {
             "pull_only={pull_only}, with_queued_update={with_queued_update}"
         );
     }
+}
+
+#[test]
+fn read_only_pull_runs_adopted_seed_check_before_finalizing() {
+    use tearleads_client::repos::history::{
+        DocumentHistoryCheckpoint, save_history_checkpoint_cas,
+    };
+
+    use crate::crdt::document_shape::{initialize_document_kind, write_seed_tag};
+    use crate::crdt::{
+        create_document_with_peer_id, encode_base64, encode_version_vector,
+        export_full_history_snapshot, export_updates_since,
+    };
+    use crate::sync::step_doc::{DocSyncPhase, PassEntry, PullFinishAction};
+
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut db, 1_775_520_000_000).unwrap();
+    let doc = create_document_with_peer_id(11).unwrap();
+    initialize_document_kind(&doc, "note").unwrap();
+    write_seed_tag(&doc, "seed-tag-readonly").unwrap();
+    let vv = encode_version_vector(&doc);
+    let snap = export_full_history_snapshot(&doc).unwrap();
+    let upd = export_updates_since(&doc, None).unwrap();
+
+    let _ = upsert_document(
+        &mut db,
+        &make_doc_record(
+            "documents",
+            "loc-seed",
+            "doc-seed",
+            vv.clone(),
+            DocumentSyncFailure::None,
+        ),
+    )
+    .unwrap();
+    assert!(
+        save_history_checkpoint_cas(
+            &mut db,
+            &DocumentHistoryCheckpoint {
+                app_kind: "documents".to_owned(),
+                local_id: "loc-seed".to_owned(),
+                snapshot: encode_base64(&snap),
+                end_version_vector: vv,
+                revision: "seed-v1".to_owned(),
+                updated_at: NOW_ISO.to_owned(),
+            },
+            None,
+        )
+        .unwrap()
+    );
+    append_history_updates(
+        &mut db,
+        &[DocumentHistoryUpdate {
+            id: "seed-init:upd-1".to_owned(),
+            app_kind: "documents".to_owned(),
+            local_id: "loc-seed".to_owned(),
+            update_data: encode_base64(&upd),
+            created_at: NOW_ISO.to_owned(),
+            state: HistoryUpdateState::QueuedLocal {
+                update_id: "upd-1".to_owned(),
+                partial: None,
+                rekey_count: 0,
+            },
+        }],
+    )
+    .unwrap();
+
+    let mut exec = make_test_exec("documents");
+    let mut held = HeldProjectionCitations::default();
+    let mut rng = TestRng(9);
+    let env = StepHttpEnv {
+        api_origin: "https://api.example",
+        bearer_token: Some("tok"),
+        now_ms: 1_775_520_000_000,
+        now_iso: NOW_ISO,
+    };
+    let mut machine =
+        DocumentSyncStepMachine::new("documents", "loc-seed", "doc-seed").with_pull_only(true);
+    machine.doc_projection = Some(minimal_doc_projection("doc-seed"));
+    let mut deps =
+        StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
+            exec: &mut exec,
+            storage: &mut db,
+            crypto: &PureRustBulkCrypto,
+            rng: &mut rng,
+            blob_store: None,
+            held_citations: &mut held,
+            editing_sessions: None,
+            env,
+        };
+    let _ = machine
+        .enter_push_or_pull_pass(&mut deps, PassEntry::Fresh)
+        .unwrap();
+    assert!(
+        matches!(
+            machine.phase,
+            DocSyncPhase::DrainPull {
+                after: PullFinishAction::ReconcileAdoptedSeed { ref expected_seed_tag },
+                ..
+            } if expected_seed_tag == "seed-tag-readonly"
+        ),
+        "pull_only sync on adopted never-synced seed must run adopted-seed check before finalizing"
+    );
 }

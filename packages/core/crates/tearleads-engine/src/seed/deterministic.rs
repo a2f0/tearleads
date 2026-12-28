@@ -344,3 +344,43 @@ fn format_container_system_slot(digest: &[u8; 32]) -> String {
     }
     slot
 }
+
+/// Closed provenance classification for locally queued Continuity seed history
+/// updates (`document_history_updates.id` prefix).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SeedProvenance {
+    /// Founding document created locally by Continuity seeding (`seed-init:<uuid>`).
+    Initial,
+    /// Member/collaborative addition appended to a seeded doc (`seed-add:<uuid>`).
+    Addition,
+    /// Owner self-contact merge delta applied before first sync (`seed-owner:<uuid>`).
+    OwnerMerge,
+}
+
+impl SeedProvenance {
+    const fn prefix(self) -> &'static str {
+        match self {
+            Self::Initial => "seed-init:",
+            Self::Addition => "seed-add:",
+            Self::OwnerMerge => "seed-owner:",
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn format_update_id(self, update_id: &str) -> String {
+        format!("{}{update_id}", self.prefix())
+    }
+
+    #[must_use]
+    pub(crate) fn parse_update_id(id: &str) -> Option<Self> {
+        if id.starts_with(Self::Initial.prefix()) {
+            Some(Self::Initial)
+        } else if id.starts_with(Self::Addition.prefix()) {
+            Some(Self::Addition)
+        } else if id.starts_with(Self::OwnerMerge.prefix()) {
+            Some(Self::OwnerMerge)
+        } else {
+            None
+        }
+    }
+}

@@ -444,7 +444,7 @@ where
         &founding_spec.key,
         is_owner,
     )?;
-    if stored.checkpoint.is_none() {
+    if stored.checkpoint.is_none() && stored.tail_rows.is_empty() {
         return Err(SeedError::VerificationFailed(format!(
             "Missing stored content: {}",
             founding_spec.key

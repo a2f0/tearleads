@@ -208,7 +208,7 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
             );
             let update_id = random_uuid_v4(&mut rng)?;
             Some(DocumentHistoryUpdate {
-                id: format!("seed-add:{update_id}"),
+                id: super::deterministic::SeedProvenance::Addition.format_update_id(&update_id),
                 app_kind: "documents".to_owned(),
                 local_id: local_id.to_owned(),
                 update_data: encode_base64(&delta),

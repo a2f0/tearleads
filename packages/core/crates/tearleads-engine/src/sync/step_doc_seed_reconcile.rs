@@ -99,7 +99,7 @@ fn load_adopted_seed_state<S: StoragePort + ?Sized>(
     {
         return Ok(None);
     }
-    if row.last_commit_lsn.is_some() || row.committed_version.is_some() {
+    if !row.is_never_synced() {
         return Ok(None);
     }
     let queued = list_queued_history_updates(storage, app_kind, local_id)?;
@@ -107,11 +107,17 @@ fn load_adopted_seed_state<S: StoragePort + ?Sized>(
         return Ok(None);
     }
     let cp = get_history_checkpoint(storage, app_kind, local_id)?;
-    let mode = if queued.iter().any(|u| u.id.starts_with("seed-owner:")) {
+    let mode = if queued.iter().any(|u| {
+        crate::seed::deterministic::SeedProvenance::parse_update_id(&u.id)
+            == Some(crate::seed::deterministic::SeedProvenance::OwnerMerge)
+    }) {
         AdoptedSeedMode::OwnerMerge(cp)
     } else if let Some(cp) = cp
         && is_pure_seed_revision(&cp.revision)
-        && queued.iter().any(|u| u.id.starts_with("seed-init:"))
+        && queued.iter().any(|u| {
+            crate::seed::deterministic::SeedProvenance::parse_update_id(&u.id)
+                == Some(crate::seed::deterministic::SeedProvenance::Initial)
+        })
     {
         AdoptedSeedMode::PureSeed(cp)
     } else {
