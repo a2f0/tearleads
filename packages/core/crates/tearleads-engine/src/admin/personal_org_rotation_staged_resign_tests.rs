@@ -409,6 +409,7 @@ fn personal_org_rotation_retries_404_stage_not_found_and_backs_off_on_limit_reac
     };
     use crate::sync::mutations::{
         CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED, CODE_CARRIED_REKEY_STAGE_NOT_FOUND,
+        CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH,
     };
 
     let build_staged = |seed: u8, child_seed: u64| {
@@ -463,14 +464,19 @@ fn personal_org_rotation_retries_404_stage_not_found_and_backs_off_on_limit_reac
     assert_eq!(http1.stage_creates, 2);
     assert!(http1.stage_chunk_puts >= 6);
 
-    // 409 carried_rekey_stage_limit_reached on POST /carried-rekey-stages backs off with zero spin.
-    let (mut rng2, root2, _d1b, mut db2, _d3b, _db3b, mat2, mut http2) =
-        build_staged(72, 0x57A6_0409);
-    http2.stage_create_refusals = vec![(409, CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED.to_owned())];
-    let actor2 = mat2.actor(&root2);
-    let err = run_rot(&mut db2, &mut http2, &mut rng2, &actor2).unwrap_err();
-    assert!(err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED));
-    assert_eq!(http2.stage_creates, 1);
-    assert_eq!(http2.stage_chunk_puts, 0);
-    assert_eq!(http2.commit_count, 0);
+    // 409 limit_reached & target_mismatch on POST /carried-rekey-stages must not spin retries.
+    for (seed, child_seed, code) in [
+        (72, 0x57A6_0409, CODE_CARRIED_REKEY_STAGE_LIMIT_REACHED),
+        (73, 0x57A6_0410, CODE_CARRIED_REKEY_STAGE_TARGET_MISMATCH),
+    ] {
+        let (mut rng2, root2, _d1b, mut db2, _d3b, _db3b, mat2, mut http2) =
+            build_staged(seed, child_seed);
+        http2.stage_create_refusals = vec![(409, code.to_owned())];
+        let actor2 = mat2.actor(&root2);
+        let err = run_rot(&mut db2, &mut http2, &mut rng2, &actor2).unwrap_err();
+        assert!(err.is_conflict_with_code(code));
+        assert_eq!(http2.stage_creates, 1);
+        assert_eq!(http2.stage_chunk_puts, 0);
+        assert_eq!(http2.commit_count, 0);
+    }
 }

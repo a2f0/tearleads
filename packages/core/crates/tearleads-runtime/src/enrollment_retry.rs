@@ -205,6 +205,16 @@ pub(crate) fn is_retryable_rotation_http_status(status: u16, code: Option<&str>)
     }
 }
 
+fn classify_rotation_status(status: u16, code: Option<&str>) -> RenewalFailure {
+    if is_retryable_rotation_http_status(status, code) {
+        RenewalFailure::Temporary
+    } else if (400..=499).contains(&status) {
+        RenewalFailure::Final
+    } else {
+        RenewalFailure::Unclear
+    }
+}
+
 /// Classifies an HTTP response for background auth/rotation retries. Returns `None`
 /// for non-captive-portal `2xx` responses so the caller can inspect the finished outcome.
 pub(crate) fn classify_retry_http(
@@ -214,38 +224,31 @@ pub(crate) fn classify_retry_http(
     let response = match response {
         Ok(response) => response,
         Err(PortError::Network(_)) => return Some(RenewalFailure::Temporary),
-        // The host rejected the answer, as it would on every retry.
         Err(_) => return Some(RenewalFailure::Unclear),
     };
     if tearleads_engine::sync::error::is_captive_portal_http_response(response) {
         return Some(RenewalFailure::Temporary);
     }
+    if (200..=299).contains(&response.status) {
+        return None;
+    }
     let code = response_code(response);
     if retry_401_and_any_409 {
-        return match response.status {
-            200..=299 => None,
-            status if is_retryable_rotation_http_status(status, code.as_deref()) => {
-                Some(RenewalFailure::Temporary)
-            }
-            400..=499 => Some(RenewalFailure::Final),
-            _ => Some(RenewalFailure::Unclear),
-        };
+        return Some(classify_rotation_status(response.status, code.as_deref()));
     }
-    match response.status {
-        429 if code
-            .as_deref()
-            .is_some_and(|c| c.starts_with("two_factor_")) =>
-        {
-            Some(RenewalFailure::Final)
-        }
-        408 | 429 | 500..=599 => Some(RenewalFailure::Temporary),
-        409 if code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE) => {
-            Some(RenewalFailure::Temporary)
-        }
-        400..=499 => Some(RenewalFailure::Final),
-        200..=299 => None,
-        _ => Some(RenewalFailure::Unclear),
-    }
+    let is_temporary = matches!(response.status, 408 | 500..=599)
+        || (response.status == 429
+            && !code
+                .as_deref()
+                .is_some_and(|c| c.starts_with("two_factor_")))
+        || (response.status == 409 && code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE));
+    Some(if is_temporary {
+        RenewalFailure::Temporary
+    } else if (400..=499).contains(&response.status) {
+        RenewalFailure::Final
+    } else {
+        RenewalFailure::Unclear
+    })
 }
 
 pub(crate) fn classify_retry_failure(
@@ -253,26 +256,31 @@ pub(crate) fn classify_retry_failure(
     result: &Value,
     retry_preparation_pending: bool,
 ) -> RenewalFailure {
+    let code = result.get("errorCode").and_then(Value::as_str);
+    let status = result
+        .get("status")
+        .and_then(Value::as_u64)
+        .and_then(|n| u16::try_from(n).ok());
+    let msg = result.get("error").and_then(Value::as_str).unwrap_or("");
+    // Classify structured rotation payloads (`status` or `errorCode`) ahead of
+    // `http_failure`, because a trailing stage-abandon `DELETE` can overwrite it.
+    if retry_preparation_pending && (status.is_some() || code.is_some()) {
+        return match code {
+            Some(
+                "storage_busy"
+                | "storage_full"
+                | "preparation_exhausted"
+                | "recipient_behind"
+                | "network_error",
+            ) => RenewalFailure::Temporary,
+            Some("replay_diverged" | "replay_diverged_outcome_unknown") => RenewalFailure::Unclear,
+            _ => status.map_or(RenewalFailure::Final, |s| classify_rotation_status(s, code)),
+        };
+    }
     http_failure.unwrap_or_else(|| {
-        // A 2xx response or synchronous local fault that failed means local verification refused
-        // the answer; only transient storage locks, typed retryable prep/staleness/network errors,
-        // retryable HTTP statuses whose cleanup DELETE returned 204, and mid-flight tape aborts
-        // are retryable.
-        let code = result.get("errorCode").and_then(Value::as_str);
-        let status = result
-            .get("status")
-            .and_then(Value::as_u64)
-            .and_then(|n| u16::try_from(n).ok());
-        let msg = result.get("error").and_then(Value::as_str).unwrap_or("");
-        let retryable_payload = retry_preparation_pending
-            && (matches!(
-                code,
-                Some("preparation_exhausted" | "recipient_behind" | "network_error")
-            ) || status.is_some_and(|s| is_retryable_rotation_http_status(s, code)));
         if matches!(code, Some("storage_busy" | "storage_full"))
             || msg.starts_with("storage busy:")
             || msg.starts_with("storage full:")
-            || retryable_payload
         {
             RenewalFailure::Temporary
         } else if msg.starts_with("remote workflow aborted") {

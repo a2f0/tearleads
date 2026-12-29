@@ -350,3 +350,65 @@ fn staged_conflict_after_delete_204_stays_temporary() {
         "network error followed by delete 204 must stay Temporary ({net_encoded})"
     );
 }
+
+#[test]
+fn primary_payload_overrides_cleanup_delete_http_status() {
+    let del = |status: u16, body: &[u8]| {
+        classify_rotation_http(&Ok(HttpResponse {
+            status,
+            headers: vec![HttpHeader {
+                name: "content-type".to_owned(),
+                value: "application/json".to_owned(),
+            }],
+            body: body.to_vec(),
+        }))
+    };
+    let delete_404 = del(404, br#"{"code":"carried_rekey_stage_not_found"}"#);
+    let delete_403 = del(403, b"{}");
+    let delete_503 = del(503, b"{}");
+    assert_eq!(delete_404, Some(RenewalFailure::Temporary));
+    assert_eq!(delete_403, Some(RenewalFailure::Final));
+    assert_eq!(delete_503, Some(RenewalFailure::Temporary));
+
+    let enc = |status: u16, code: &str| {
+        encode_sync_error_payload(
+            &SyncError::http_status(status, Some(code.to_owned()), "err".to_owned(), None, None),
+            false,
+        )
+    };
+    for (http_fail, payload, expected) in [
+        (delete_404, enc(403, "forbidden"), RenewalFailure::Final),
+        (
+            delete_404,
+            enc(409, "carried_rekey_stage_target_mismatch"),
+            RenewalFailure::Final,
+        ),
+        (delete_503, enc(403, "forbidden"), RenewalFailure::Final),
+        (
+            delete_403,
+            enc(409, "carried_rekey_stage_stale"),
+            RenewalFailure::Temporary,
+        ),
+    ] {
+        assert_eq!(classify_rotation_failure(http_fail, &payload), expected);
+    }
+
+    for may_commit in [false, true] {
+        let diverged = crate::remote_tape_codec::encode_diverged_result(
+            "auth",
+            "rotatePersonalOrg",
+            None,
+            "remote workflow aborted: local state changed between HTTP steps",
+            may_commit,
+        );
+        assert_eq!(
+            classify_rotation_failure(None, &diverged),
+            RenewalFailure::Unclear,
+            "replay divergence must remain Unclear ({diverged})"
+        );
+        assert_eq!(
+            classify_rotation_failure(delete_403, &diverged),
+            RenewalFailure::Unclear
+        );
+    }
+}
