@@ -39,6 +39,8 @@ mod lineage_tests;
 #[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]
+mod root_identity_pop_tests;
+#[cfg(test)]
 mod tests;
 
 use thiserror::Error;

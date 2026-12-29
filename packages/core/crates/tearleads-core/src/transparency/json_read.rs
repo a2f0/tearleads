@@ -122,10 +122,15 @@ pub(super) fn check_version(
     expected: u32,
     label: &str,
 ) -> KeyingResult<()> {
-    if read_positive_u64(record, "version", label)? != u64::from(expected) {
+    let matches = matches!(
+        record.get("version"),
+        Some(CanonicalJson::Number(number))
+            if number.get().to_bits() == f64::from(expected).to_bits()
+    );
+    if !matches {
         return refuse(
             KeyingVerificationCode::InvalidDomain,
-            format!("{label}.version is unsupported"),
+            format!("{label}.version must be {expected}"),
         );
     }
     Ok(())

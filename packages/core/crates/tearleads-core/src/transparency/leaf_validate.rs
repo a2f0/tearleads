@@ -121,144 +121,177 @@ fn leaf_draft<'a, const N: usize>(
 
 pub(super) fn draft_leaf(leaf: &TransparencyLeaf) -> Draft<'_> {
     match leaf {
-        TransparencyLeaf::RootIdentityPop(_)
-        | TransparencyLeaf::UserDeviceStateHead(_)
-        | TransparencyLeaf::PrincipalPolicyHead(_)
-        | TransparencyLeaf::AccessManifestHead(_) => draft_identity_or_access_leaf(leaf),
-        TransparencyLeaf::DocumentContentKeyBundle(_)
-        | TransparencyLeaf::AttachmentBindingEvent(_)
-        | TransparencyLeaf::PurgeProof(_)
-        | TransparencyLeaf::DocumentContentHead(_) => draft_document_or_purge_leaf(leaf),
+        TransparencyLeaf::RootIdentityPop(v) => draft_root_identity_pop(leaf, v),
+        TransparencyLeaf::UserDeviceStateHead(v) => draft_user_device_state_head(leaf, v),
+        TransparencyLeaf::PrincipalPolicyHead(v) => draft_principal_policy_head(leaf, v),
+        TransparencyLeaf::AccessManifestHead(v) => draft_access_manifest_head(leaf, v),
+        TransparencyLeaf::DocumentContentKeyBundle(v) => draft_document_content_key_bundle(leaf, v),
+        TransparencyLeaf::AttachmentBindingEvent(v) => draft_attachment_binding_event(leaf, v),
+        TransparencyLeaf::PurgeProof(v) => draft_purge_proof(leaf, v),
+        TransparencyLeaf::DocumentContentHead(v) => draft_document_content_head(leaf, v),
     }
 }
 
-fn draft_identity_or_access_leaf(leaf: &TransparencyLeaf) -> Draft<'_> {
-    match leaf {
-        TransparencyLeaf::RootIdentityPop(v) => leaf_draft(
-            leaf,
-            [
-                ("userId", v.user_id.as_str().into()),
-                (
-                    "rootSigningKeyFingerprint",
-                    v.root_signing_key_fingerprint.as_str().into(),
-                ),
-                (
-                    "rootRecoveryKeyFingerprint",
-                    v.root_recovery_key_fingerprint.as_str().into(),
-                ),
-                (
-                    "identityBundleFingerprint",
-                    v.identity_bundle_fingerprint.as_str().into(),
-                ),
-                ("statementHash", v.statement_hash.as_str().into()),
-            ],
-        ),
-        TransparencyLeaf::UserDeviceStateHead(v) => leaf_draft(
-            leaf,
-            [
-                ("userId", v.user_id.as_str().into()),
-                (
-                    "deviceStateVersion",
-                    safe_u64_to_f64(v.device_state_version).into(),
-                ),
-                ("stateHash", v.state_hash.as_str().into()),
-                ("keyEpoch", safe_u64_to_f64(v.key_epoch).into()),
-                (
-                    "userEncryptionKeyFingerprint",
-                    v.user_encryption_key_fingerprint.as_str().into(),
-                ),
-            ],
-        ),
-        TransparencyLeaf::PrincipalPolicyHead(v) => leaf_draft(
-            leaf,
-            [
-                ("organizationId", v.organization_id.as_str().into()),
-                ("principalType", v.principal_type.as_str().into()),
-                ("principalId", v.principal_id.as_str().into()),
-                ("policyVersion", safe_u64_to_f64(v.policy_version).into()),
-                ("keyEpoch", safe_u64_to_f64(v.key_epoch).into()),
-                ("stateHash", v.state_hash.as_str().into()),
-                ("keyFingerprint", v.key_fingerprint.as_str().into()),
-            ],
-        ),
-        TransparencyLeaf::AccessManifestHead(v) => leaf_draft(
-            leaf,
-            [
-                ("objectKind", v.object_kind.as_str().into()),
-                ("objectId", v.object_id.as_str().into()),
-                ("organizationId", v.organization_id.as_str().into()),
-                ("epoch", safe_u64_to_f64(v.epoch).into()),
-                ("manifestHash", v.manifest_hash.as_str().into()),
-            ],
-        ),
-        _ => Draft::null(),
-    }
+fn draft_root_identity_pop<'a>(
+    leaf: &'a TransparencyLeaf,
+    v: &'a RootIdentityPopLeaf,
+) -> Draft<'a> {
+    leaf_draft(
+        leaf,
+        [
+            ("userId", v.user_id.as_str().into()),
+            (
+                "rootSigningKeyFingerprint",
+                v.root_signing_key_fingerprint.as_str().into(),
+            ),
+            (
+                "rootRecoveryKeyFingerprint",
+                v.root_recovery_key_fingerprint.as_str().into(),
+            ),
+            (
+                "identityBundleFingerprint",
+                v.identity_bundle_fingerprint.as_str().into(),
+            ),
+            ("statementHash", v.statement_hash.as_str().into()),
+        ],
+    )
 }
 
-fn draft_document_or_purge_leaf(leaf: &TransparencyLeaf) -> Draft<'_> {
-    match leaf {
-        TransparencyLeaf::DocumentContentKeyBundle(v) => leaf_draft(
-            leaf,
-            [
-                ("documentId", v.document_id.as_str().into()),
-                ("organizationId", v.organization_id.as_str().into()),
-                (
-                    "contentKeyEpoch",
-                    safe_u64_to_f64(v.content_key_epoch).into(),
-                ),
-                ("bundleHash", v.bundle_hash.as_str().into()),
-                (
-                    "linkSetManifestHash",
-                    v.link_set_manifest_hash.as_str().into(),
-                ),
-                (
-                    "contentKeyCommitment",
-                    v.content_key_commitment.as_str().into(),
-                ),
-            ],
-        ),
-        TransparencyLeaf::AttachmentBindingEvent(v) => leaf_draft(
-            leaf,
-            [
-                ("organizationId", v.organization_id.as_str().into()),
-                ("documentId", v.document_id.as_str().into()),
-                ("slotIdHash", v.slot_id_hash.as_str().into()),
-                ("blobId", v.blob_id.as_str().into()),
-                ("bindingId", v.binding_id.as_str().into()),
-                ("previousBindingId", v.previous_binding_id.clone().into()),
-                ("eventType", v.event_type.as_str().into()),
-                ("eventHash", v.event_hash.as_str().into()),
-                (
-                    "documentManifestHash",
-                    v.document_manifest_hash.as_str().into(),
-                ),
-            ],
-        ),
-        TransparencyLeaf::PurgeProof(v) => leaf_draft(
-            leaf,
-            [
-                ("objectKind", v.object_kind.as_str().into()),
-                ("objectId", v.object_id.as_str().into()),
-                ("organizationId", v.organization_id.as_str().into()),
-                ("eventHash", v.event_hash.as_str().into()),
-                ("sourceContainerId", v.source_container_id.clone().into()),
-            ],
-        ),
-        TransparencyLeaf::DocumentContentHead(v) => leaf_draft(
-            leaf,
-            [
-                ("documentId", v.document_id.as_str().into()),
-                ("organizationId", v.organization_id.as_str().into()),
-                ("sequence", safe_u64_to_f64(v.sequence).into()),
-                ("writeHeaderHash", v.write_header_hash.as_str().into()),
-                (
-                    "committedVersionVectorHash",
-                    v.committed_version_vector_hash.as_str().into(),
-                ),
-            ],
-        ),
-        _ => Draft::null(),
-    }
+fn draft_user_device_state_head<'a>(
+    leaf: &'a TransparencyLeaf,
+    v: &'a UserDeviceStateHeadLeaf,
+) -> Draft<'a> {
+    leaf_draft(
+        leaf,
+        [
+            ("userId", v.user_id.as_str().into()),
+            (
+                "deviceStateVersion",
+                safe_u64_to_f64(v.device_state_version).into(),
+            ),
+            ("stateHash", v.state_hash.as_str().into()),
+            ("keyEpoch", safe_u64_to_f64(v.key_epoch).into()),
+            (
+                "userEncryptionKeyFingerprint",
+                v.user_encryption_key_fingerprint.as_str().into(),
+            ),
+        ],
+    )
+}
+
+fn draft_principal_policy_head<'a>(
+    leaf: &'a TransparencyLeaf,
+    v: &'a PrincipalPolicyHeadLeaf,
+) -> Draft<'a> {
+    leaf_draft(
+        leaf,
+        [
+            ("organizationId", v.organization_id.as_str().into()),
+            ("principalType", v.principal_type.as_str().into()),
+            ("principalId", v.principal_id.as_str().into()),
+            ("policyVersion", safe_u64_to_f64(v.policy_version).into()),
+            ("keyEpoch", safe_u64_to_f64(v.key_epoch).into()),
+            ("stateHash", v.state_hash.as_str().into()),
+            ("keyFingerprint", v.key_fingerprint.as_str().into()),
+        ],
+    )
+}
+
+fn draft_access_manifest_head<'a>(
+    leaf: &'a TransparencyLeaf,
+    v: &'a AccessManifestHeadLeaf,
+) -> Draft<'a> {
+    leaf_draft(
+        leaf,
+        [
+            ("objectKind", v.object_kind.as_str().into()),
+            ("objectId", v.object_id.as_str().into()),
+            ("organizationId", v.organization_id.as_str().into()),
+            ("epoch", safe_u64_to_f64(v.epoch).into()),
+            ("manifestHash", v.manifest_hash.as_str().into()),
+        ],
+    )
+}
+
+fn draft_document_content_key_bundle<'a>(
+    leaf: &'a TransparencyLeaf,
+    v: &'a DocumentContentKeyBundleLeaf,
+) -> Draft<'a> {
+    leaf_draft(
+        leaf,
+        [
+            ("documentId", v.document_id.as_str().into()),
+            ("organizationId", v.organization_id.as_str().into()),
+            (
+                "contentKeyEpoch",
+                safe_u64_to_f64(v.content_key_epoch).into(),
+            ),
+            ("bundleHash", v.bundle_hash.as_str().into()),
+            (
+                "linkSetManifestHash",
+                v.link_set_manifest_hash.as_str().into(),
+            ),
+            (
+                "contentKeyCommitment",
+                v.content_key_commitment.as_str().into(),
+            ),
+        ],
+    )
+}
+
+fn draft_attachment_binding_event<'a>(
+    leaf: &'a TransparencyLeaf,
+    v: &'a AttachmentBindingEventLeaf,
+) -> Draft<'a> {
+    leaf_draft(
+        leaf,
+        [
+            ("organizationId", v.organization_id.as_str().into()),
+            ("documentId", v.document_id.as_str().into()),
+            ("slotIdHash", v.slot_id_hash.as_str().into()),
+            ("blobId", v.blob_id.as_str().into()),
+            ("bindingId", v.binding_id.as_str().into()),
+            ("previousBindingId", v.previous_binding_id.clone().into()),
+            ("eventType", v.event_type.as_str().into()),
+            ("eventHash", v.event_hash.as_str().into()),
+            (
+                "documentManifestHash",
+                v.document_manifest_hash.as_str().into(),
+            ),
+        ],
+    )
+}
+
+fn draft_purge_proof<'a>(leaf: &'a TransparencyLeaf, v: &'a PurgeProofLeaf) -> Draft<'a> {
+    leaf_draft(
+        leaf,
+        [
+            ("objectKind", v.object_kind.as_str().into()),
+            ("objectId", v.object_id.as_str().into()),
+            ("organizationId", v.organization_id.as_str().into()),
+            ("eventHash", v.event_hash.as_str().into()),
+            ("sourceContainerId", v.source_container_id.clone().into()),
+        ],
+    )
+}
+
+fn draft_document_content_head<'a>(
+    leaf: &'a TransparencyLeaf,
+    v: &'a DocumentContentHeadLeaf,
+) -> Draft<'a> {
+    leaf_draft(
+        leaf,
+        [
+            ("documentId", v.document_id.as_str().into()),
+            ("organizationId", v.organization_id.as_str().into()),
+            ("sequence", safe_u64_to_f64(v.sequence).into()),
+            ("writeHeaderHash", v.write_header_hash.as_str().into()),
+            (
+                "committedVersionVectorHash",
+                v.committed_version_vector_hash.as_str().into(),
+            ),
+        ],
+    )
 }
 
 fn validate_root_identity_pop(leaf: &RootIdentityPopLeaf) -> KeyingResult<()> {

@@ -204,29 +204,13 @@ impl SignedRootIdentityPop {
                 format!("{LABEL} signature is invalid"),
             )
         })?;
-        let draft = Draft::object([
-            ("version", f64::from(ROOT_IDENTITY_POP_VERSION).into()),
-            ("suite", ROOT_IDENTITY_POP_SUITE.into()),
-            ("userId", self.unsigned.user_id.as_str().into()),
-            (
-                "identityTrustDomain",
-                self.unsigned.identity_trust_domain.as_str().into(),
-            ),
-            (
-                "rootSigningKeyFingerprint",
-                self.unsigned.root_signing_key_fingerprint.as_str().into(),
-            ),
-            (
-                "rootRecoveryKeyFingerprint",
-                self.unsigned.root_recovery_key_fingerprint.as_str().into(),
-            ),
-            (
-                "identityBundleFingerprint",
-                self.unsigned.identity_bundle_fingerprint.as_str().into(),
-            ),
-            ("signedAt", self.unsigned.signed_at.as_str().into()),
-            ("signature", self.signature.as_str().into()),
-        ]);
+        let mut draft = self.unsigned.draft();
+        if let Draft::Object(entries) = &mut draft {
+            entries.push((
+                std::borrow::Cow::Borrowed("signature"),
+                self.signature.as_str().into(),
+            ));
+        }
         canonical_text(draft)
     }
 }

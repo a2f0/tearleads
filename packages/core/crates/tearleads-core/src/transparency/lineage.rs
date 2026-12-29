@@ -3,8 +3,8 @@
 //! Enforces genesis-snapshot import rules (`leaf_index < genesis_tree_size`),
 //! post-genesis `prevHash` chaining and monotonic counters, attachment-slot
 //! bind/detach transitions, terminal `purge_proof` enforcement (including
-//! document purge termination of `dek:` and `attachment-slot:` keys), and
-//! `container.delete` paired-metadata-document verification.
+//! document purge termination of `dek:`, `attachment-slot:`, and `content:`
+//! keys), and `container.delete` paired-metadata-document verification.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,21 +23,63 @@ pub enum AttachmentSlotState {
     Detached(String),
 }
 
-/// Latest committed lineage tip for one `objectKey`.
+/// Closed per-`objectKey` lineage state carrying only the data valid for that
+/// mode so invalid combinations are unrepresentable.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ObjectLineageTip {
+pub enum ObjectLineageTip {
+    /// Counter-indexed lineage (`user_device_state_head`,
+    /// `principal_policy_head`, `access_manifest_head`,
+    /// `document_content_key_bundle`, `document_content_head`).
+    Counter {
+        /// Kind of the latest committed leaf.
+        kind: TransparencyLeafKind,
+        /// Hash that a successor's `prevHash` must equal.
+        commitment_hash: String,
+        /// Latest monotonic counter (`deviceStateVersion`, `policyVersion`,
+        /// `epoch`, `contentKeyEpoch`, or `sequence`).
+        counter: u64,
+    },
+    /// Attachment-slot lineage (`attachment_binding_event`).
+    Slot {
+        /// Hash of the latest bind/detach event that a successor must cite.
+        commitment_hash: String,
+        /// Current slot occupancy state.
+        state: AttachmentSlotState,
+    },
+    /// Terminal or immutable lineage (`root_identity_pop` or `purge_proof`).
+    Terminal {
+        /// Kind of the terminal leaf.
+        kind: TransparencyLeafKind,
+        /// Hash committed by the terminal leaf.
+        commitment_hash: String,
+    },
+}
+
+impl ObjectLineageTip {
     /// Kind of the latest leaf committed for this key.
-    pub kind: TransparencyLeafKind,
-    /// Hash that a successor's `prevHash` must equal.
-    pub commitment_hash: String,
-    /// Counter (`deviceStateVersion`, `policyVersion`, `epoch`,
-    /// `contentKeyEpoch`, or `sequence`) when applicable.
-    pub counter: Option<u64>,
-    /// Slot state for `attachment_binding_event` keys.
-    pub attachment_slot: Option<AttachmentSlotState>,
-    /// Whether this key has reached a terminal state (e.g. `purge_proof` or
-    /// immutable `root_identity_pop`).
-    pub terminated: bool,
+    #[must_use]
+    pub const fn kind(&self) -> TransparencyLeafKind {
+        match self {
+            Self::Counter { kind, .. } | Self::Terminal { kind, .. } => *kind,
+            Self::Slot { .. } => TransparencyLeafKind::AttachmentBindingEvent,
+        }
+    }
+
+    /// Hash committed by the latest leaf for this key.
+    #[must_use]
+    pub fn commitment_hash(&self) -> &str {
+        match self {
+            Self::Counter {
+                commitment_hash, ..
+            }
+            | Self::Slot {
+                commitment_hash, ..
+            }
+            | Self::Terminal {
+                commitment_hash, ..
+            } => commitment_hash,
+        }
+    }
 }
 
 /// Sans-I/O lineage validator over a sequence of leaves in one transparency log.
@@ -89,8 +131,9 @@ impl TransparencyLineageTracker {
     /// # Errors
     ///
     /// Refuses with `invalid_shape`, `duplicate_entry`, `stale_predecessor`,
-    /// `rollback`, `equivocation`, or `unauthorized` when `leaf` violates the
-    /// ADR's genesis, `prevHash`, slot-state, or terminal-purge lineage rules.
+    /// `rollback`, `equivocation`, `missing_dependency`, or `unauthorized`
+    /// when `leaf` violates the ADR's genesis, `prevHash`, slot-state, or
+    /// terminal-purge lineage rules.
     pub fn apply_leaf(&mut self, leaf_index: u64, leaf: &TransparencyLeaf) -> KeyingResult<()> {
         leaf.validate()?;
         if leaf_index != self.next_leaf_index {
@@ -113,13 +156,13 @@ impl TransparencyLineageTracker {
             );
         }
 
-        if in_genesis {
-            self.validate_genesis_leaf(&object_key, leaf, doc_scope)?;
+        let next_tip = if in_genesis {
+            self.validate_genesis_leaf(&object_key, leaf)?;
+            tip_from_leaf(leaf)
         } else {
-            self.validate_post_genesis_leaf(&object_key, leaf)?;
-        }
+            transition_post_genesis(self.tips.get(&object_key), leaf)?
+        };
 
-        let next_tip = tip_from_leaf(leaf);
         self.tips.insert(object_key, next_tip);
         if let TransparencyLeaf::PurgeProof(purge) = leaf
             && purge.object_kind == TransparencyManifestObjectKind::Document
@@ -139,12 +182,7 @@ impl TransparencyLineageTracker {
         Ok(())
     }
 
-    fn validate_genesis_leaf(
-        &self,
-        object_key: &str,
-        leaf: &TransparencyLeaf,
-        doc_scope: Option<(&str, &str)>,
-    ) -> KeyingResult<()> {
+    fn validate_genesis_leaf(&self, object_key: &str, leaf: &TransparencyLeaf) -> KeyingResult<()> {
         if self.tips.contains_key(object_key) {
             return refuse(
                 KeyingVerificationCode::DuplicateEntry,
@@ -162,49 +200,123 @@ impl TransparencyLineageTracker {
                 "genesis snapshot mixes live document leaves with a terminal purge_proof",
             );
         }
-        let _ = doc_scope;
         Ok(())
-    }
-
-    fn validate_post_genesis_leaf(
-        &self,
-        object_key: &str,
-        leaf: &TransparencyLeaf,
-    ) -> KeyingResult<()> {
-        let Some(prior) = self.tips.get(object_key) else {
-            return validate_first_post_genesis_leaf(leaf);
-        };
-        if prior.terminated {
-            return refuse(
-                KeyingVerificationCode::Unauthorized,
-                "transparency leaf cannot follow a terminal or immutable objectKey entry",
-            );
-        }
-        if leaf.prev_hash() != Some(prior.commitment_hash.as_str()) {
-            return refuse(
-                KeyingVerificationCode::StalePredecessor,
-                "transparency leaf.prevHash does not match prior logged commitment hash",
-            );
-        }
-        validate_successor_transition(prior, leaf)
     }
 }
 
-fn validate_first_post_genesis_leaf(leaf: &TransparencyLeaf) -> KeyingResult<()> {
+/// Pure transition function advancing one `objectKey` post-genesis.
+fn transition_post_genesis(
+    prior: Option<&ObjectLineageTip>,
+    leaf: &TransparencyLeaf,
+) -> KeyingResult<ObjectLineageTip> {
+    let Some(prior) = prior else {
+        validate_first_post_genesis_leaf(leaf)?;
+        return Ok(tip_from_leaf(leaf));
+    };
+
+    if matches!(prior, ObjectLineageTip::Terminal { .. }) {
+        return refuse(
+            KeyingVerificationCode::Unauthorized,
+            "transparency leaf cannot follow a terminal or immutable objectKey entry",
+        );
+    }
+    if leaf.prev_hash() != Some(prior.commitment_hash()) {
+        return refuse(
+            KeyingVerificationCode::StalePredecessor,
+            "transparency leaf.prevHash does not match prior logged commitment hash",
+        );
+    }
+
+    match (prior, leaf) {
+        (
+            ObjectLineageTip::Counter {
+                kind: TransparencyLeafKind::AccessManifestHead,
+                ..
+            },
+            TransparencyLeaf::PurgeProof(_),
+        ) => {}
+        (
+            ObjectLineageTip::Counter {
+                kind: prior_kind,
+                counter: prior_counter,
+                ..
+            },
+            leaf,
+        ) if *prior_kind == leaf.kind() => {
+            validate_counter_advance(*prior_counter, leaf)?;
+        }
+        (ObjectLineageTip::Slot { state, .. }, TransparencyLeaf::AttachmentBindingEvent(next)) => {
+            validate_attachment_slot_transition(state, next)?;
+        }
+        _ => {
+            return refuse(
+                KeyingVerificationCode::Equivocation,
+                "transparency leaf kind is incompatible with prior objectKey lineage",
+            );
+        }
+    }
+    Ok(tip_from_leaf(leaf))
+}
+
+fn leaf_counter(leaf: &TransparencyLeaf) -> Option<(u64, &'static str, bool)> {
     match leaf {
-        TransparencyLeaf::RootIdentityPop(_) => Ok(()),
-        TransparencyLeaf::UserDeviceStateHead(head) => {
-            require_initial_counter(head.device_state_version, "user_device_state_head")
+        TransparencyLeaf::UserDeviceStateHead(v) => {
+            Some((v.device_state_version, "deviceStateVersion", true))
         }
-        TransparencyLeaf::PrincipalPolicyHead(head) => {
-            require_initial_counter(head.policy_version, "principal_policy_head")
+        TransparencyLeaf::PrincipalPolicyHead(v) => Some((v.policy_version, "policyVersion", true)),
+        TransparencyLeaf::AccessManifestHead(v) => Some((v.epoch, "epoch", true)),
+        TransparencyLeaf::DocumentContentKeyBundle(v) => {
+            Some((v.content_key_epoch, "contentKeyEpoch", true))
         }
-        TransparencyLeaf::AccessManifestHead(head) => {
-            require_initial_counter(head.epoch, "access_manifest_head")
+        TransparencyLeaf::DocumentContentHead(v) => Some((v.sequence, "sequence", false)),
+        TransparencyLeaf::RootIdentityPop(_)
+        | TransparencyLeaf::AttachmentBindingEvent(_)
+        | TransparencyLeaf::PurgeProof(_) => None,
+    }
+}
+
+fn validate_counter_advance(previous: u64, leaf: &TransparencyLeaf) -> KeyingResult<()> {
+    let Some((next, field, exact_step)) = leaf_counter(leaf) else {
+        return refuse(
+            KeyingVerificationCode::Equivocation,
+            "transparency leaf kind is incompatible with prior objectKey lineage",
+        );
+    };
+    if next <= previous {
+        return refuse(
+            KeyingVerificationCode::Rollback,
+            format!("transparency leaf.{field} must advance past prior value"),
+        );
+    }
+    if exact_step && previous.checked_add(1) != Some(next) {
+        return refuse(
+            KeyingVerificationCode::StalePredecessor,
+            format!("transparency leaf.{field} must increment by 1"),
+        );
+    }
+    Ok(())
+}
+
+fn validate_first_post_genesis_leaf(leaf: &TransparencyLeaf) -> KeyingResult<()> {
+    if let Some((counter, _, exact_step)) = leaf_counter(leaf) {
+        if exact_step && counter != 1 {
+            return refuse(
+                KeyingVerificationCode::StalePredecessor,
+                format!(
+                    "first post-genesis {} leaf must start at 1 with null prevHash",
+                    leaf.kind().as_str()
+                ),
+            );
         }
-        TransparencyLeaf::DocumentContentKeyBundle(bundle) => {
-            require_initial_counter(bundle.content_key_epoch, "document_content_key_bundle")
+        if !exact_step && leaf.prev_hash().is_some() {
+            return refuse(
+                KeyingVerificationCode::StalePredecessor,
+                "first post-genesis document_content_head must have null prevHash",
+            );
         }
+        return Ok(());
+    }
+    match leaf {
         TransparencyLeaf::AttachmentBindingEvent(event) => {
             if event.event_type != TransparencyAttachmentEventType::Bind
                 || event.prev_hash.is_some()
@@ -221,110 +333,21 @@ fn validate_first_post_genesis_leaf(leaf: &TransparencyLeaf) -> KeyingResult<()>
             KeyingVerificationCode::MissingDependency,
             "post-genesis purge_proof requires a prior logged access_manifest_head",
         ),
-        TransparencyLeaf::DocumentContentHead(head) => {
-            if head.prev_hash.is_some() {
-                return refuse(
-                    KeyingVerificationCode::StalePredecessor,
-                    "first post-genesis document_content_head must have null prevHash",
-                );
-            }
-            Ok(())
-        }
+        TransparencyLeaf::RootIdentityPop(_)
+        | TransparencyLeaf::UserDeviceStateHead(_)
+        | TransparencyLeaf::PrincipalPolicyHead(_)
+        | TransparencyLeaf::AccessManifestHead(_)
+        | TransparencyLeaf::DocumentContentKeyBundle(_)
+        | TransparencyLeaf::DocumentContentHead(_) => Ok(()),
     }
-}
-
-fn require_initial_counter(counter: u64, kind: &str) -> KeyingResult<()> {
-    if counter != 1 {
-        return refuse(
-            KeyingVerificationCode::StalePredecessor,
-            format!("first post-genesis {kind} leaf must start at 1 with null prevHash"),
-        );
-    }
-    Ok(())
-}
-
-fn validate_successor_transition(
-    prior: &ObjectLineageTip,
-    leaf: &TransparencyLeaf,
-) -> KeyingResult<()> {
-    match (prior.kind, leaf) {
-        (
-            TransparencyLeafKind::UserDeviceStateHead,
-            TransparencyLeaf::UserDeviceStateHead(next),
-        ) => require_exact_step(
-            prior.counter,
-            next.device_state_version,
-            "deviceStateVersion",
-        ),
-        (
-            TransparencyLeafKind::PrincipalPolicyHead,
-            TransparencyLeaf::PrincipalPolicyHead(next),
-        ) => require_exact_step(prior.counter, next.policy_version, "policyVersion"),
-        (TransparencyLeafKind::AccessManifestHead, TransparencyLeaf::AccessManifestHead(next)) => {
-            require_exact_step(prior.counter, next.epoch, "epoch")
-        }
-        (TransparencyLeafKind::AccessManifestHead, TransparencyLeaf::PurgeProof(_)) => Ok(()),
-        (
-            TransparencyLeafKind::DocumentContentKeyBundle,
-            TransparencyLeaf::DocumentContentKeyBundle(next),
-        ) => require_exact_step(prior.counter, next.content_key_epoch, "contentKeyEpoch"),
-        (
-            TransparencyLeafKind::AttachmentBindingEvent,
-            TransparencyLeaf::AttachmentBindingEvent(next),
-        ) => validate_attachment_slot_transition(prior.attachment_slot.as_ref(), next),
-        (
-            TransparencyLeafKind::DocumentContentHead,
-            TransparencyLeaf::DocumentContentHead(next),
-        ) => {
-            let Some(prev_seq) = prior.counter else {
-                return refuse(
-                    KeyingVerificationCode::InvalidShape,
-                    "prior document_content_head is missing sequence counter",
-                );
-            };
-            if next.sequence <= prev_seq {
-                return refuse(
-                    KeyingVerificationCode::Rollback,
-                    "document_content_head.sequence must strictly increase",
-                );
-            }
-            Ok(())
-        }
-        _ => refuse(
-            KeyingVerificationCode::Equivocation,
-            "transparency leaf kind is incompatible with prior objectKey lineage",
-        ),
-    }
-}
-
-fn require_exact_step(prior: Option<u64>, next: u64, field: &str) -> KeyingResult<()> {
-    let Some(previous) = prior else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            format!("prior lineage entry is missing {field}"),
-        );
-    };
-    if next <= previous {
-        return refuse(
-            KeyingVerificationCode::Rollback,
-            format!("transparency leaf.{field} must advance past prior value"),
-        );
-    }
-    if previous.checked_add(1) != Some(next) {
-        return refuse(
-            KeyingVerificationCode::StalePredecessor,
-            format!("transparency leaf.{field} must increment by 1"),
-        );
-    }
-    Ok(())
 }
 
 fn validate_attachment_slot_transition(
-    prior_slot: Option<&AttachmentSlotState>,
+    prior_slot: &AttachmentSlotState,
     next: &AttachmentBindingEventLeaf,
 ) -> KeyingResult<()> {
     match (prior_slot, next.event_type) {
-        (Some(AttachmentSlotState::Bound(active_id)), TransparencyAttachmentEventType::Bind) => {
+        (AttachmentSlotState::Bound(active_id), TransparencyAttachmentEventType::Bind) => {
             if next.previous_binding_id.as_deref() != Some(active_id.as_str()) {
                 return refuse(
                     KeyingVerificationCode::StalePredecessor,
@@ -333,7 +356,7 @@ fn validate_attachment_slot_transition(
             }
             Ok(())
         }
-        (Some(AttachmentSlotState::Bound(active_id)), TransparencyAttachmentEventType::Detach) => {
+        (AttachmentSlotState::Bound(active_id), TransparencyAttachmentEventType::Detach) => {
             if next.binding_id != *active_id {
                 return refuse(
                     KeyingVerificationCode::ObjectMismatch,
@@ -348,10 +371,7 @@ fn validate_attachment_slot_transition(
             }
             Ok(())
         }
-        (
-            Some(AttachmentSlotState::Detached(detached_id)),
-            TransparencyAttachmentEventType::Bind,
-        ) => {
+        (AttachmentSlotState::Detached(detached_id), TransparencyAttachmentEventType::Bind) => {
             if next.previous_binding_id.is_some() {
                 return refuse(
                     KeyingVerificationCode::InvalidShape,
@@ -366,28 +386,23 @@ fn validate_attachment_slot_transition(
             }
             Ok(())
         }
-        (Some(AttachmentSlotState::Detached(_)), TransparencyAttachmentEventType::Detach) => {
-            refuse(
-                KeyingVerificationCode::StalePredecessor,
-                "attachment.detach cannot follow an already-detached slot",
-            )
-        }
-        (None, _) => refuse(
-            KeyingVerificationCode::InvalidShape,
-            "missing prior attachment slot state",
+        (AttachmentSlotState::Detached(_), TransparencyAttachmentEventType::Detach) => refuse(
+            KeyingVerificationCode::StalePredecessor,
+            "attachment.detach cannot follow an already-detached slot",
         ),
     }
 }
 
 /// Verifies that a `container.delete`-derived document `purge_proof` genuinely
-/// targets the deleted container's paired `metadataDocumentId` and cites the
-/// matching `container.delete` `eventHash`.
+/// targets the deleted container's organization, paired `metadataDocumentId`,
+/// and matching `container.delete` `eventHash`.
 ///
 /// # Errors
 ///
 /// Refuses with `object_mismatch` or `hash_mismatch` if any binding disagrees.
 pub fn verify_container_delete_metadata_purge(
     leaf: &PurgeProofLeaf,
+    deleted_container_organization_id: &str,
     deleted_container_id: &str,
     deleted_container_metadata_document_id: &str,
     container_delete_event_hash: &str,
@@ -396,6 +411,12 @@ pub fn verify_container_delete_metadata_purge(
         return refuse(
             KeyingVerificationCode::ObjectMismatch,
             "container.delete metadata purge_proof must have objectKind document",
+        );
+    }
+    if leaf.organization_id != deleted_container_organization_id {
+        return refuse(
+            KeyingVerificationCode::ObjectMismatch,
+            "container.delete metadata purge_proof.organizationId does not match deleted container",
         );
     }
     if leaf.source_container_id.as_deref() != Some(deleted_container_id) {
@@ -445,36 +466,29 @@ fn document_scope(leaf: &TransparencyLeaf) -> Option<(&str, &str)> {
 }
 
 fn tip_from_leaf(leaf: &TransparencyLeaf) -> ObjectLineageTip {
-    let counter = match leaf {
-        TransparencyLeaf::UserDeviceStateHead(head) => Some(head.device_state_version),
-        TransparencyLeaf::PrincipalPolicyHead(head) => Some(head.policy_version),
-        TransparencyLeaf::AccessManifestHead(head) => Some(head.epoch),
-        TransparencyLeaf::DocumentContentKeyBundle(bundle) => Some(bundle.content_key_epoch),
-        TransparencyLeaf::DocumentContentHead(head) => Some(head.sequence),
-        TransparencyLeaf::RootIdentityPop(_)
-        | TransparencyLeaf::AttachmentBindingEvent(_)
-        | TransparencyLeaf::PurgeProof(_) => None,
-    };
-    let attachment_slot = match leaf {
-        TransparencyLeaf::AttachmentBindingEvent(event) => Some(match event.event_type {
-            TransparencyAttachmentEventType::Bind => {
-                AttachmentSlotState::Bound(event.binding_id.clone())
-            }
-            TransparencyAttachmentEventType::Detach => {
-                AttachmentSlotState::Detached(event.binding_id.clone())
-            }
-        }),
-        _ => None,
-    };
-    let terminated = matches!(
-        leaf,
-        TransparencyLeaf::RootIdentityPop(_) | TransparencyLeaf::PurgeProof(_)
-    );
-    ObjectLineageTip {
-        kind: leaf.kind(),
-        commitment_hash: leaf.commitment_hash().to_owned(),
-        counter,
-        attachment_slot,
-        terminated,
+    let commitment_hash = leaf.commitment_hash().to_owned();
+    if let Some((counter, _, _)) = leaf_counter(leaf) {
+        return ObjectLineageTip::Counter {
+            kind: leaf.kind(),
+            commitment_hash,
+            counter,
+        };
+    }
+    match leaf {
+        TransparencyLeaf::AttachmentBindingEvent(event) => ObjectLineageTip::Slot {
+            commitment_hash,
+            state: match event.event_type {
+                TransparencyAttachmentEventType::Bind => {
+                    AttachmentSlotState::Bound(event.binding_id.clone())
+                }
+                TransparencyAttachmentEventType::Detach => {
+                    AttachmentSlotState::Detached(event.binding_id.clone())
+                }
+            },
+        },
+        _ => ObjectLineageTip::Terminal {
+            kind: leaf.kind(),
+            commitment_hash,
+        },
     }
 }

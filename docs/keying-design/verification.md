@@ -92,15 +92,16 @@ verifyTransparencyConsistencyProof(input) -> TransparencyTreeCheckpoint;
 The two standalone transparency verifiers work on tree checkpoints (log id,
 size, root) rather than signed heads, so a client can check that a served
 head extends its persisted checkpoint without an unrelated leaf or inclusion
-proof. The Merkle engine underneath — plus the Gate 2 RFC 6962 binary tree,
-canonical `v1` leaf framing, and `root_identity_pop` verifier — lives in the
-Rust core:
-[`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
-[`verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
-[`leaf.rs`](../../packages/core/crates/tearleads-core/src/transparency/leaf.rs),
+proof. The Merkle engine underneath is the Rust core's
+[`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs)
 and
-[`root_identity_pop.rs`](../../packages/core/crates/tearleads-core/src/transparency/root_identity_pop.rs),
+[`verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
 which a [Lean model](../../formal/lean/README.md) proves complete and sound.
+Gate 2's canonical `v1` leaf framing and ML-DSA-87 `root_identity_pop` verifier
+live beside them in
+[`leaf.rs`](../../packages/core/crates/tearleads-core/src/transparency/leaf.rs)
+and
+[`root_identity_pop.rs`](../../packages/core/crates/tearleads-core/src/transparency/root_identity_pop.rs).
 
 These functions are deterministic and side-effect free. API routes use them
 for validation, but the security guarantee comes from clients running the same

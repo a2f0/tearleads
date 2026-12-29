@@ -1,13 +1,12 @@
-//! Lineage state-machine, genesis snapshot, purge termination, and
-//! ML-DSA-87 `root_identity_pop` tests for `#3771` Gate 2.
+//! Lineage state-machine, genesis snapshot, and purge termination tests for
+//! `#3771` Gate 2.
 
 use super::kat_tests::{hex64, kat_slot_id_hash};
 use super::*;
-use crate::identity::derive_identity_key_pairs;
 use crate::keying::KeyingVerificationCode;
 use crate::keying::enums::ManagedPrincipalKind;
 
-fn assert_refused<T: std::fmt::Debug>(
+pub(super) fn assert_refused<T: std::fmt::Debug>(
     result: crate::keying::KeyingResult<T>,
     expected: KeyingVerificationCode,
 ) {
@@ -20,8 +19,8 @@ fn slot_leaf(
     binding_id: &str,
     previous_binding_id: Option<&str>,
     event_type: TransparencyAttachmentEventType,
-    prev_hash: Option<String>,
-    event_hash: String,
+    prev_hash: Option<char>,
+    event_hash: char,
 ) -> TransparencyLeaf {
     TransparencyLeaf::AttachmentBindingEvent(AttachmentBindingEventLeaf {
         organization_id: "org-1".to_owned(),
@@ -31,96 +30,176 @@ fn slot_leaf(
         binding_id: binding_id.to_owned(),
         previous_binding_id: previous_binding_id.map(str::to_owned),
         event_type,
-        prev_hash,
-        event_hash,
+        prev_hash: prev_hash.map(hex64),
+        event_hash: hex64(event_hash),
         document_manifest_hash: hex64('1'),
     })
+}
+
+fn manifest_leaf(
+    object_kind: TransparencyManifestObjectKind,
+    object_id: &str,
+    epoch: u64,
+    prev: Option<char>,
+    hash: char,
+) -> TransparencyLeaf {
+    TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
+        object_kind,
+        object_id: object_id.to_owned(),
+        organization_id: "org-1".to_owned(),
+        epoch,
+        prev_hash: prev.map(hex64),
+        manifest_hash: hex64(hash),
+    })
+}
+
+fn dek_leaf(doc_id: &str, epoch: u64, prev: Option<char>, hash: char) -> TransparencyLeaf {
+    TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
+        document_id: doc_id.to_owned(),
+        organization_id: "org-1".to_owned(),
+        content_key_epoch: epoch,
+        prev_hash: prev.map(hex64),
+        bundle_hash: hex64(hash),
+        link_set_manifest_hash: hex64('1'),
+        content_key_commitment: hex64('3'),
+    })
+}
+
+fn device_leaf(version: u64, prev: Option<char>, hash: char) -> TransparencyLeaf {
+    TransparencyLeaf::UserDeviceStateHead(UserDeviceStateHeadLeaf {
+        user_id: "user-1".to_owned(),
+        device_state_version: version,
+        prev_hash: prev.map(hex64),
+        state_hash: hex64(hash),
+        key_epoch: 1,
+        user_encryption_key_fingerprint: hex64('6'),
+    })
+}
+
+fn group_leaf(version: u64, prev: Option<char>, hash: char) -> TransparencyLeaf {
+    TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
+        organization_id: "org-1".to_owned(),
+        principal_type: ManagedPrincipalKind::Group,
+        principal_id: "group-deleted".to_owned(),
+        policy_version: version,
+        prev_hash: prev.map(hex64),
+        key_epoch: 1,
+        state_hash: hex64(hash),
+        key_fingerprint: hex64('3'),
+    })
+}
+
+fn content_leaf(doc_id: &str, seq: u64, prev: Option<char>, hash: char) -> TransparencyLeaf {
+    TransparencyLeaf::DocumentContentHead(DocumentContentHeadLeaf {
+        document_id: doc_id.to_owned(),
+        organization_id: "org-1".to_owned(),
+        sequence: seq,
+        prev_hash: prev.map(hex64),
+        write_header_hash: hex64(hash),
+        committed_version_vector_hash: hex64('e'),
+    })
+}
+
+fn purge_proof(
+    kind: TransparencyManifestObjectKind,
+    object_id: &str,
+    prev: char,
+    event_hash: char,
+    source_container_id: Option<&str>,
+) -> PurgeProofLeaf {
+    PurgeProofLeaf {
+        object_kind: kind,
+        object_id: object_id.to_owned(),
+        organization_id: "org-1".to_owned(),
+        prev_hash: hex64(prev),
+        event_hash: hex64(event_hash),
+        source_container_id: source_container_id.map(str::to_owned),
+    }
 }
 
 fn seed_doc_with_dek(tracker: &mut TransparencyLineageTracker) {
     tracker
         .apply_leaf(
             0,
-            &TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
-                object_kind: TransparencyManifestObjectKind::Document,
-                object_id: "doc-1".to_owned(),
-                organization_id: "org-1".to_owned(),
-                epoch: 1,
-                prev_hash: None,
-                manifest_hash: hex64('1'),
-            }),
+            &manifest_leaf(
+                TransparencyManifestObjectKind::Document,
+                "doc-1",
+                1,
+                None,
+                '1',
+            ),
         )
         .unwrap();
     tracker
-        .apply_leaf(
-            1,
-            &TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
-                document_id: "doc-1".to_owned(),
-                organization_id: "org-1".to_owned(),
-                content_key_epoch: 1,
-                prev_hash: None,
-                bundle_hash: hex64('2'),
-                link_set_manifest_hash: hex64('1'),
-                content_key_commitment: hex64('3'),
-            }),
-        )
+        .apply_leaf(1, &dek_leaf("doc-1", 1, None, '2'))
         .unwrap();
 }
 
 #[test]
 fn lineage_enforces_attachment_slot_bind_replace_detach_and_rebind() {
+    use TransparencyAttachmentEventType::{Bind, Detach};
+
     let slot = kat_slot_id_hash();
     let mut tracker = TransparencyLineageTracker::new(0);
     seed_doc_with_dek(&mut tracker);
 
-    for (idx, leaf) in [
-        slot_leaf(
-            &slot,
-            "blob-1",
-            "bind-1",
-            None,
-            TransparencyAttachmentEventType::Bind,
-            None,
-            hex64('4'),
+    tracker
+        .apply_leaf(
+            2,
+            &slot_leaf(&slot, "blob-1", "bind-1", None, Bind, None, '4'),
+        )
+        .unwrap();
+
+    // Replacement citing wrong previousBindingId and detach of non-active bindingId both fail.
+    assert_refused(
+        tracker.apply_leaf(
+            3,
+            &slot_leaf(
+                &slot,
+                "blob-2",
+                "bind-2",
+                Some("bind-wrong"),
+                Bind,
+                Some('4'),
+                '5',
+            ),
         ),
-        slot_leaf(
-            &slot,
-            "blob-2",
-            "bind-2",
-            Some("bind-1"),
-            TransparencyAttachmentEventType::Bind,
-            Some(hex64('4')),
-            hex64('5'),
+        KeyingVerificationCode::StalePredecessor,
+    );
+    assert_refused(
+        tracker.apply_leaf(
+            3,
+            &slot_leaf(&slot, "blob-1", "bind-wrong", None, Detach, Some('4'), '5'),
         ),
-        slot_leaf(
-            &slot,
-            "blob-2",
-            "bind-2",
-            None,
-            TransparencyAttachmentEventType::Detach,
-            Some(hex64('5')),
-            hex64('6'),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        tracker.apply_leaf(2 + idx as u64, &leaf).unwrap();
-    }
+        KeyingVerificationCode::ObjectMismatch,
+    );
+
+    tracker
+        .apply_leaf(
+            3,
+            &slot_leaf(
+                &slot,
+                "blob-2",
+                "bind-2",
+                Some("bind-1"),
+                Bind,
+                Some('4'),
+                '5',
+            ),
+        )
+        .unwrap();
+    tracker
+        .apply_leaf(
+            4,
+            &slot_leaf(&slot, "blob-2", "bind-2", None, Detach, Some('5'), '6'),
+        )
+        .unwrap();
 
     // Double detach and post-detach re-bind with non-null previousBindingId both fail.
     assert_refused(
         tracker.apply_leaf(
             5,
-            &slot_leaf(
-                &slot,
-                "blob-2",
-                "bind-2",
-                None,
-                TransparencyAttachmentEventType::Detach,
-                Some(hex64('6')),
-                hex64('7'),
-            ),
+            &slot_leaf(&slot, "blob-2", "bind-2", None, Detach, Some('6'), '7'),
         ),
         KeyingVerificationCode::StalePredecessor,
     );
@@ -132,224 +211,180 @@ fn lineage_enforces_attachment_slot_bind_replace_detach_and_rebind() {
                 "blob-3",
                 "bind-3",
                 Some("bind-2"),
-                TransparencyAttachmentEventType::Bind,
-                Some(hex64('6')),
-                hex64('7'),
+                Bind,
+                Some('6'),
+                '7',
             ),
         ),
         KeyingVerificationCode::InvalidShape,
     );
 
-    // Valid post-detach re-bind sets previousBindingId = None.
     tracker
         .apply_leaf(
             5,
-            &slot_leaf(
-                &slot,
-                "blob-3",
-                "bind-3",
-                None,
-                TransparencyAttachmentEventType::Bind,
-                Some(hex64('6')),
-                hex64('7'),
-            ),
+            &slot_leaf(&slot, "blob-3", "bind-3", None, Bind, Some('6'), '7'),
         )
         .unwrap();
 }
 
 #[test]
-fn document_purge_proof_terminates_manifest_dek_and_attachment_slots() {
+fn document_and_container_purge_proofs_terminate_all_child_lineages() {
+    use TransparencyAttachmentEventType::Bind;
+    use TransparencyManifestObjectKind::{Container, Document};
+
     let slot = kat_slot_id_hash();
     let mut tracker = TransparencyLineageTracker::new(0);
     seed_doc_with_dek(&mut tracker);
     tracker
         .apply_leaf(
             2,
-            &slot_leaf(
-                &slot,
-                "blob-1",
-                "bind-1",
-                None,
-                TransparencyAttachmentEventType::Bind,
-                None,
-                hex64('4'),
-            ),
+            &slot_leaf(&slot, "blob-1", "bind-1", None, Bind, None, '4'),
         )
         .unwrap();
 
-    let purge = PurgeProofLeaf {
-        object_kind: TransparencyManifestObjectKind::Document,
-        object_id: "doc-1".to_owned(),
-        organization_id: "org-1".to_owned(),
-        prev_hash: hex64('1'),
-        event_hash: hex64('8'),
-        source_container_id: Some("container-1".to_owned()),
-    };
-    verify_container_delete_metadata_purge(&purge, "container-1", "doc-1", &hex64('8')).unwrap();
-    assert_refused(
-        verify_container_delete_metadata_purge(&purge, "container-1", "doc-other", &hex64('8')),
-        KeyingVerificationCode::ObjectMismatch,
-    );
+    let purge = purge_proof(Document, "doc-1", '1', '8', Some("container-1"));
+    verify_container_delete_metadata_purge(&purge, "org-1", "container-1", "doc-1", &hex64('8'))
+        .unwrap();
+    for (org, doc) in [("org-other", "doc-1"), ("org-1", "doc-other")] {
+        assert_refused(
+            verify_container_delete_metadata_purge(&purge, org, "container-1", doc, &hex64('8')),
+            KeyingVerificationCode::ObjectMismatch,
+        );
+    }
     tracker
         .apply_leaf(3, &TransparencyLeaf::PurgeProof(purge))
         .unwrap();
     assert!(tracker.is_document_purged("org-1", "doc-1"));
 
-    let dek_after_purge =
-        TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
-            document_id: "doc-1".to_owned(),
-            organization_id: "org-1".to_owned(),
-            content_key_epoch: 2,
-            prev_hash: Some(hex64('2')),
-            bundle_hash: hex64('9'),
-            link_set_manifest_hash: hex64('1'),
-            content_key_commitment: hex64('a'),
-        });
-    assert_refused(
-        tracker.apply_leaf(4, &dek_after_purge),
-        KeyingVerificationCode::Unauthorized,
-    );
+    // Document purge terminates dek:, attachment-slot:*, and content: keys.
+    for blocked in [
+        dek_leaf("doc-1", 2, Some('2'), '9'),
+        slot_leaf(
+            &slot,
+            "blob-2",
+            "bind-2",
+            Some("bind-1"),
+            Bind,
+            Some('4'),
+            'a',
+        ),
+        content_leaf("doc-1", 1, None, 'b'),
+    ] {
+        assert_refused(
+            tracker.apply_leaf(4, &blocked),
+            KeyingVerificationCode::Unauthorized,
+        );
+    }
 
-    let slot_after_purge = slot_leaf(
-        &slot,
-        "blob-2",
-        "bind-2",
-        Some("bind-1"),
-        TransparencyAttachmentEventType::Bind,
-        Some(hex64('4')),
-        hex64('a'),
-    );
+    // Container purge_proof terminates container manifest lineage.
+    tracker
+        .apply_leaf(4, &manifest_leaf(Container, "container-1", 1, None, 'd'))
+        .unwrap();
+    tracker
+        .apply_leaf(
+            5,
+            &TransparencyLeaf::PurgeProof(purge_proof(Container, "container-1", 'd', 'e', None)),
+        )
+        .unwrap();
     assert_refused(
-        tracker.apply_leaf(4, &slot_after_purge),
+        tracker.apply_leaf(
+            6,
+            &manifest_leaf(Container, "container-1", 2, Some('e'), 'f'),
+        ),
         KeyingVerificationCode::Unauthorized,
     );
 }
 
 #[test]
-fn genesis_snapshot_imports_anchors_and_blocks_deleted_group_or_purged_doc_resurrection() {
-    let mut tracker = TransparencyLineageTracker::new(2);
-    let deleted_group = TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
-        organization_id: "org-1".to_owned(),
-        principal_type: ManagedPrincipalKind::Group,
-        principal_id: "group-deleted".to_owned(),
-        policy_version: 4,
-        prev_hash: Some(hex64('1')),
-        key_epoch: 2,
-        state_hash: hex64('2'),
-        key_fingerprint: hex64('3'),
+fn lineage_blocks_root_pop_substitution_counter_rollback_and_counter_gaps() {
+    let mut tracker = TransparencyLineageTracker::new(0);
+    let pop1 = TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
+        user_id: "user-1".to_owned(),
+        root_signing_key_fingerprint: hex64('1'),
+        root_recovery_key_fingerprint: hex64('2'),
+        identity_bundle_fingerprint: hex64('3'),
+        statement_hash: hex64('4'),
     });
-    tracker.apply_leaf(0, &deleted_group).unwrap();
+    tracker.apply_leaf(0, &pop1).unwrap();
 
-    let purged = TransparencyLeaf::PurgeProof(PurgeProofLeaf {
-        object_kind: TransparencyManifestObjectKind::Document,
-        object_id: "doc-purged".to_owned(),
-        organization_id: "org-1".to_owned(),
-        prev_hash: hex64('4'),
-        event_hash: hex64('5'),
-        source_container_id: None,
-    });
-    tracker.apply_leaf(1, &purged).unwrap();
-
-    let group_replay = TransparencyLeaf::PrincipalPolicyHead(PrincipalPolicyHeadLeaf {
-        organization_id: "org-1".to_owned(),
-        principal_type: ManagedPrincipalKind::Group,
-        principal_id: "group-deleted".to_owned(),
-        policy_version: 1,
-        prev_hash: None,
-        key_epoch: 1,
-        state_hash: hex64('6'),
-        key_fingerprint: hex64('7'),
+    // Second root_identity_pop for the same user must fail.
+    let pop2 = TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
+        user_id: "user-1".to_owned(),
+        root_signing_key_fingerprint: hex64('9'),
+        root_recovery_key_fingerprint: hex64('a'),
+        identity_bundle_fingerprint: hex64('b'),
+        statement_hash: hex64('c'),
     });
     assert_refused(
-        tracker.apply_leaf(2, &group_replay),
+        tracker.apply_leaf(1, &pop2),
+        KeyingVerificationCode::Unauthorized,
+    );
+
+    tracker.apply_leaf(1, &device_leaf(1, None, '5')).unwrap();
+    tracker
+        .apply_leaf(2, &device_leaf(2, Some('5'), '7'))
+        .unwrap();
+
+    assert_refused(
+        tracker.apply_leaf(3, &device_leaf(2, Some('7'), '8')),
+        KeyingVerificationCode::Rollback,
+    );
+    assert_refused(
+        tracker.apply_leaf(3, &device_leaf(4, Some('7'), '8')),
         KeyingVerificationCode::StalePredecessor,
     );
 
-    let doc_replay = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
-        object_kind: TransparencyManifestObjectKind::Document,
-        object_id: "doc-purged".to_owned(),
-        organization_id: "org-1".to_owned(),
-        epoch: 1,
-        prev_hash: None,
-        manifest_hash: hex64('8'),
-    });
+    tracker
+        .apply_leaf(3, &content_leaf("doc-live", 5, None, 'd'))
+        .unwrap();
     assert_refused(
-        tracker.apply_leaf(2, &doc_replay),
-        KeyingVerificationCode::Unauthorized,
+        tracker.apply_leaf(4, &content_leaf("doc-live", 5, Some('d'), 'f')),
+        KeyingVerificationCode::Rollback,
     );
 }
 
 #[test]
-fn root_identity_pop_signs_verifies_and_rejects_tampering() {
-    let keys = derive_identity_key_pairs(&[0x42; 32]).unwrap();
-    let other = derive_identity_key_pairs(&[0x99; 32]).unwrap();
-    let unsigned = UnsignedRootIdentityPop::from_root_keys(
-        "user-kat-1",
-        "tearleads.test",
-        &keys.signing_public_key,
-        &keys.encapsulation_public_key,
-        "2026-12-28T00:00:00.000Z",
-    )
-    .unwrap();
-    let signed = sign_root_identity_pop(unsigned, &keys.signing_secret_key, &[], true).unwrap();
-    let json = signed.to_canonical_json().unwrap();
+fn genesis_snapshot_blocks_duplicates_mixed_live_and_purge_and_resurrection() {
+    use TransparencyManifestObjectKind::Document;
 
-    let verified = verify_root_identity_pop(
-        &json,
-        &keys.signing_public_key,
-        &keys.encapsulation_public_key,
-        "tearleads.test",
-        Some("user-kat-1"),
-    )
-    .unwrap();
-    let leaf = verified.to_transparency_leaf();
-    assert_eq!(leaf.object_key(), "user:user-kat-1");
-    assert_eq!(leaf.organization_id(), None);
-    assert!(leaf.leaf_hash().is_ok());
+    // Mixing live document leaves with a terminal purge_proof in genesis fails.
+    let mut mixed = TransparencyLineageTracker::new(2);
+    mixed
+        .apply_leaf(0, &dek_leaf("doc-mix", 3, Some('1'), '2'))
+        .unwrap();
+    assert_refused(
+        mixed.apply_leaf(
+            1,
+            &TransparencyLeaf::PurgeProof(purge_proof(Document, "doc-mix", '3', '5', None)),
+        ),
+        KeyingVerificationCode::Equivocation,
+    );
 
-    let tampered_time = json.replace("2026-12-28T00:00:00.000Z", "2026-12-28T00:00:01.000Z");
-    let bad_time = json.replace("2026-12-28T00:00:00.000Z", "2026-12-28T00:00:00Z");
+    // Duplicate objectKey inside genesis fails.
+    let group_head = group_leaf(4, Some('1'), '2');
+    let mut dup = TransparencyLineageTracker::new(2);
+    dup.apply_leaf(0, &group_head).unwrap();
+    assert_refused(
+        dup.apply_leaf(1, &group_head),
+        KeyingVerificationCode::DuplicateEntry,
+    );
 
-    for (payload, sign_pk, rec_pk, expected_user, code) in [
-        (
-            json.as_str(),
-            keys.signing_public_key.as_slice(),
-            keys.encapsulation_public_key.as_slice(),
-            Some("user-other"),
-            KeyingVerificationCode::ObjectMismatch,
-        ),
-        (
-            json.as_str(),
-            other.signing_public_key.as_slice(),
-            keys.encapsulation_public_key.as_slice(),
-            Some("user-kat-1"),
-            KeyingVerificationCode::SignerMismatch,
-        ),
-        (
-            json.as_str(),
-            keys.signing_public_key.as_slice(),
-            other.encapsulation_public_key.as_slice(),
-            Some("user-kat-1"),
-            KeyingVerificationCode::ObjectMismatch,
-        ),
-        (
-            tampered_time.as_str(),
-            keys.signing_public_key.as_slice(),
-            keys.encapsulation_public_key.as_slice(),
-            Some("user-kat-1"),
-            KeyingVerificationCode::SignatureMismatch,
-        ),
-        (
-            bad_time.as_str(),
-            keys.signing_public_key.as_slice(),
-            keys.encapsulation_public_key.as_slice(),
-            Some("user-kat-1"),
-            KeyingVerificationCode::InvalidShape,
-        ),
-    ] {
-        assert_refused(
-            verify_root_identity_pop(payload, sign_pk, rec_pk, "tearleads.test", expected_user),
-            code,
-        );
-    }
+    // Imported deleted-group terminal head & purge_proof block post-genesis resurrection.
+    let mut tracker = TransparencyLineageTracker::new(2);
+    tracker.apply_leaf(0, &group_head).unwrap();
+    tracker
+        .apply_leaf(
+            1,
+            &TransparencyLeaf::PurgeProof(purge_proof(Document, "doc-purged", '4', '5', None)),
+        )
+        .unwrap();
+
+    assert_refused(
+        tracker.apply_leaf(2, &group_leaf(1, None, '6')),
+        KeyingVerificationCode::StalePredecessor,
+    );
+    assert_refused(
+        tracker.apply_leaf(2, &manifest_leaf(Document, "doc-purged", 1, None, '8')),
+        KeyingVerificationCode::Unauthorized,
+    );
 }
