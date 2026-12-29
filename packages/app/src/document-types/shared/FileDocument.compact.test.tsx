@@ -25,29 +25,43 @@ afterEach(() => {
   for (const restore of restorers.splice(0)) restore();
 });
 
-const photoAttachment: DocumentAttachment = {
-  byteLength: 430_080,
-  contentSha256: "1".repeat(64),
-  mimeType: "image/png",
-  name: "sunset.png",
-  slotId: "photo-slot",
-};
+function makeAttachment(
+  slotId: string,
+  name: string,
+  mimeType: string,
+  byteLength: number,
+  hashDigit: string,
+): DocumentAttachment {
+  return {
+    byteLength,
+    contentSha256: hashDigit.repeat(64),
+    mimeType,
+    name,
+    slotId,
+  };
+}
 
-const pdfAttachment: DocumentAttachment = {
-  byteLength: 1_258_291,
-  contentSha256: "2".repeat(64),
-  mimeType: "application/pdf",
-  name: "lease.pdf",
-  slotId: "pdf-slot",
-};
-
-const audioAttachment: DocumentAttachment = {
-  byteLength: 2_200_000,
-  contentSha256: "3".repeat(64),
-  mimeType: "audio/mpeg",
-  name: "memo.mp3",
-  slotId: "audio-slot",
-};
+const photoAttachment = makeAttachment(
+  "photo-slot",
+  "sunset.png",
+  "image/png",
+  430_080,
+  "1",
+);
+const pdfAttachment = makeAttachment(
+  "pdf-slot",
+  "lease.pdf",
+  "application/pdf",
+  1_258_291,
+  "2",
+);
+const audioAttachment = makeAttachment(
+  "audio-slot",
+  "memo.mp3",
+  "audio/mpeg",
+  2_200_000,
+  "3",
+);
 
 const photoReadFields = [
   { label: "File Type", value: "image/png" },
@@ -92,64 +106,57 @@ function buildCompactFields(
 }
 
 test("formatFileDetailsSummary produces concise scannable lines per file type", () => {
-  expect(
-    formatFileDetailsSummary({
-      fileName: "lease.pdf",
-      readFields: pdfReadFields,
-    }),
-  ).toBe("PDF · 1.2 MB · 12 pages");
-  expect(
-    formatFileDetailsSummary({
-      fileName: "one-page.pdf",
-      readFields: [
+  const cases: ReadonlyArray<
+    readonly [
+      string,
+      Parameters<typeof formatFileDetailsSummary>[0]["readFields"],
+      string | null,
+    ]
+  > = [
+    ["lease.pdf", pdfReadFields, "PDF · 1.2 MB · 12 pages"],
+    [
+      "one-page.pdf",
+      [
         { label: "File Type", value: "application/pdf" },
         { label: "Size", value: "840 B" },
         { label: "Pages", value: "1" },
       ],
-    }),
-  ).toBe("PDF · 840 B · 1 page");
-  expect(
-    formatFileDetailsSummary({
-      fileName: "sunset.png",
-      readFields: photoReadFields,
-    }),
-  ).toBe("Image · 420 kB · 1536 × 1024");
-  expect(
-    formatFileDetailsSummary({
-      fileName: "clip.mp4",
-      readFields: [
+      "PDF · 840 B · 1 page",
+    ],
+    ["sunset.png", photoReadFields, "Image · 420 kB · 1536 × 1024"],
+    [
+      "clip.mp4",
+      [
         { label: "File Type", value: "video/mp4" },
         { label: "Size", value: "3.4 MB" },
         { label: "Duration", value: "0:42" },
         { label: "Dimensions", value: "1920 × 1080" },
       ],
-    }),
-  ).toBe("Video · 3.4 MB · 0:42");
-  expect(
-    formatFileDetailsSummary({
-      fileName: "memo.mp3",
-      readFields: [
+      "Video · 3.4 MB · 0:42",
+    ],
+    [
+      "memo.mp3",
+      [
         { label: "File Type", value: "audio/mpeg" },
         { label: "Size", value: "2.1 MB" },
         { label: "Duration", value: "3:07" },
       ],
-    }),
-  ).toBe("Audio · 2.1 MB · 3:07");
-  expect(
-    formatFileDetailsSummary({
-      fileName: "notes.txt",
-      readFields: [
+      "Audio · 2.1 MB · 3:07",
+    ],
+    [
+      "notes.txt",
+      [
         { label: "File Type", value: "text/plain" },
         { label: "Size", value: "14 kB" },
       ],
-    }),
-  ).toBe("Text · 14 kB");
-  expect(
-    formatFileDetailsSummary({
-      fileName: "",
-      readFields: [],
-    }),
-  ).toBeNull();
+      "Text · 14 kB",
+    ],
+    ["", [], null],
+  ];
+
+  for (const [fileName, readFields, expected] of cases) {
+    expect(formatFileDetailsSummary({ fileName, readFields })).toBe(expected);
+  }
 });
 
 test("compact previewed photo collapses metadata into a single Details footer bar", () => {
@@ -263,6 +270,49 @@ test("entering edit mode auto-expands compact details for renaming and collapses
   );
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(view.queryByText("image/png")).toBeNull();
+});
+
+test("an unsaved rename draft survives layout rotation and late preview arrival", () => {
+  const commits: string[] = [];
+  const onCommitFileName = (value: string) => commits.push(value);
+  const view = render(
+    buildCompactFields({
+      compactLayout: true,
+      filePreview: null,
+      isEditing: true,
+      onCommitFileName,
+    }),
+  );
+
+  // Start renaming before the preview bytes finish arriving.
+  const initialInput = view.getByLabelText("File Name") as HTMLInputElement;
+  fireEvent.change(initialInput, { target: { value: "holiday-sunset.png" } });
+  expect(initialInput.value).toBe("holiday-sunset.png");
+
+  // Preview bytes arrive mid-edit (switches from inline to drawer branch).
+  view.rerender(
+    buildCompactFields({
+      compactLayout: true,
+      isEditing: true,
+      onCommitFileName,
+    }),
+  );
+  const drawerInput = view.getByLabelText("File Name") as HTMLInputElement;
+  expect(drawerInput.value).toBe("holiday-sunset.png");
+
+  // Phone rotates past 760px into tablet layout (switches back out of drawer).
+  view.rerender(
+    buildCompactFields({
+      compactLayout: false,
+      isEditing: true,
+      onCommitFileName,
+    }),
+  );
+  const wideInput = view.getByLabelText("File Name") as HTMLInputElement;
+  expect(wideInput.value).toBe("holiday-sunset.png");
+
+  fireEvent.blur(wideInput);
+  expect(commits).toEqual(["holiday-sunset.png"]);
 });
 
 test("manually expanded compact details stay open after editing and collapse on document switch", () => {

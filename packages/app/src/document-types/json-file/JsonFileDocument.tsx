@@ -144,29 +144,27 @@ function JsonFileEditFields(params: {
     syncKey: draftText,
   });
 
-  const fileNameFields = (
-    <StructuredDocumentFields>
-      <StructuredDocumentField inputId={fileNameInputId} label="File Name">
-        <input
-          id={fileNameInputId}
-          aria-label="JSON file name"
-          value={fileName}
-          onChange={(event) => onChangeFields({ fileName: event.target.value })}
-          placeholder={ready ? "data.json" : "Loading..."}
-          disabled={controlsDisabled}
-          autoComplete="off"
-        />
-      </StructuredDocumentField>
-    </StructuredDocumentFields>
-  );
-
   return (
     <div className="json-file-document-fields">
-      {compact ? (
-        <div className="json-file-compact-name">{fileNameFields}</div>
-      ) : (
-        fileNameFields
-      )}
+      {/* Always render the wrapper so rotating across the compact breakpoint
+          never remounts the File Name input and drops focus/keyboard. */}
+      <div className="json-file-compact-name">
+        <StructuredDocumentFields>
+          <StructuredDocumentField inputId={fileNameInputId} label="File Name">
+            <input
+              id={fileNameInputId}
+              aria-label="JSON file name"
+              value={fileName}
+              onChange={(event) =>
+                onChangeFields({ fileName: event.target.value })
+              }
+              placeholder={ready ? "data.json" : "Loading..."}
+              disabled={controlsDisabled}
+              autoComplete="off"
+            />
+          </StructuredDocumentField>
+        </StructuredDocumentFields>
+      </div>
       <div className="json-file-content-section">
         {compact ? null : (
           <label className="json-file-content-field" htmlFor={contentInputId}>

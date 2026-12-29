@@ -8,10 +8,17 @@ export type FileDocumentDetailsDrawerEvent =
   | { readonly type: "editing-ended" }
   | { readonly type: "document-switched" };
 
-export const INITIAL_FILE_DOCUMENT_DETAILS_DRAWER_STATE: FileDocumentDetailsDrawerState =
-  {
-    status: "collapsed",
-  };
+const COLLAPSED_DRAWER: FileDocumentDetailsDrawerState = {
+  status: "collapsed",
+};
+
+export function initialFileDocumentDetailsDrawerState(
+  isEditing: boolean,
+): FileDocumentDetailsDrawerState {
+  return isEditing
+    ? { openedForEdit: true, status: "expanded" }
+    : COLLAPSED_DRAWER;
+}
 
 /**
  * Pure transition function for the mobile compact file details drawer.
@@ -26,22 +33,20 @@ export function transitionFileDocumentDetailsDrawer(
   state: FileDocumentDetailsDrawerState,
   event: FileDocumentDetailsDrawerEvent,
 ): FileDocumentDetailsDrawerState {
-  switch (event.type) {
-    case "toggled":
-      return state.status === "expanded"
-        ? INITIAL_FILE_DOCUMENT_DETAILS_DRAWER_STATE
-        : { openedForEdit: false, status: "expanded" };
-    case "editing-started":
-      return state.status === "expanded"
-        ? state
-        : { openedForEdit: true, status: "expanded" };
-    case "editing-ended":
-      return state.status === "expanded" && state.openedForEdit
-        ? INITIAL_FILE_DOCUMENT_DETAILS_DRAWER_STATE
-        : state;
-    case "document-switched":
-      return state.status === "collapsed"
-        ? state
-        : INITIAL_FILE_DOCUMENT_DETAILS_DRAWER_STATE;
+  if (event.type === "document-switched") {
+    return state.status === "collapsed" ? state : COLLAPSED_DRAWER;
   }
+  if (event.type === "toggled") {
+    return state.status === "expanded"
+      ? COLLAPSED_DRAWER
+      : { openedForEdit: false, status: "expanded" };
+  }
+  if (event.type === "editing-started") {
+    return state.status === "expanded"
+      ? state
+      : { openedForEdit: true, status: "expanded" };
+  }
+  return state.status === "expanded" && state.openedForEdit
+    ? COLLAPSED_DRAWER
+    : state;
 }

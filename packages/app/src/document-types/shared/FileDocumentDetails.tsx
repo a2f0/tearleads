@@ -6,10 +6,6 @@ import {
   useReducer,
   useState,
 } from "react";
-import {
-  CaretDownIcon,
-  CaretRightIcon,
-} from "../../components/icons/themedIcons";
 import { MiniAppInput } from "../../components/mini-app/MiniAppLayout";
 import {
   MiniAppRow,
@@ -19,9 +15,9 @@ import {
 import { classNames } from "../../components/shared/classNames";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import { getAttachmentFileType } from "./attachmentFileType";
+import { CompactDrawerToggle } from "./CompactDrawerToggle";
 import {
-  type FileDocumentDetailsDrawerState,
-  INITIAL_FILE_DOCUMENT_DETAILS_DRAWER_STATE,
+  initialFileDocumentDetailsDrawerState,
   transitionFileDocumentDetailsDrawer,
 } from "./fileDocumentDetailsDrawerMachine";
 import type { FileDocumentField } from "./fileDocumentReadFields";
@@ -47,40 +43,32 @@ function FileDocumentReadRow(
   );
 }
 
-// The file name is the one editable field — renaming a file is renaming its
-// document. In view mode it renders like every other row; in edit mode the row
-// swaps its value text for an input that commits the rename on blur.
-function FileDocumentNameRow(params: {
-  compact?: boolean | undefined;
-  disabled: boolean;
-  isEditing: boolean;
-  label: string;
-  onCommit: (value: string) => void;
-  value: string;
-}) {
-  const {
-    compact = false,
-    disabled,
-    isEditing,
-    label,
-    onCommit,
-    value,
-  } = params;
-  const inputId = useId();
+interface FileNameDraft {
+  readonly onChange: (value: string) => void;
+  readonly onCommit: () => void;
+  readonly value: string;
+}
+
+// Holds the in-progress rename in FileDocumentDetailsSection so rotating a
+// phone (flipping `compact`) or receiving preview bytes mid-edit (flipping
+// `hasPreview`) does not lose an uncommitted draft when the row moves between
+// the compact drawer and the inline layout.
+function useFileNameDraft(params: {
+  readonly disabled: boolean;
+  readonly isEditing: boolean;
+  readonly onCommit: (value: string) => void;
+  readonly value: string;
+}): FileNameDraft {
+  const { disabled, isEditing, onCommit, value } = params;
+  const activeDocument = useContext(DocumentContext);
   const [localValue, setLocalValue] = useState(value);
-  // Re-sync on toggle too, so re-entering edit always opens on the canonical
-  // name (and a reverted empty edit does not linger).
+  // Re-sync on toggle and document switch so re-entering edit always opens on
+  // the canonical name (and a reverted empty edit does not linger).
   useEffect(() => {
     setLocalValue(value);
-  }, [value, isEditing]);
+  }, [activeDocument, value, isEditing]);
 
-  if (!isEditing) {
-    return (
-      <FileDocumentReadRow compact={compact} label={label} value={value} />
-    );
-  }
-
-  const commit = () => {
+  const commit = useCallback(() => {
     const trimmed = localValue.trim();
     // A file must keep a name: an empty/whitespace rename reverts rather than
     // wiping the title to the "Untitled file" fallback.
@@ -89,7 +77,34 @@ function FileDocumentNameRow(params: {
     } else {
       setLocalValue(value);
     }
+  }, [disabled, localValue, onCommit, value]);
+
+  return {
+    onChange: setLocalValue,
+    onCommit: commit,
+    value: localValue,
   };
+}
+
+// The file name is the one editable field — renaming a file is renaming its
+// document. In view mode it renders like every other row; in edit mode the row
+// swaps its value text for an input that commits the rename on blur.
+function FileDocumentNameRow(params: {
+  compact?: boolean | undefined;
+  disabled: boolean;
+  draft: FileNameDraft;
+  isEditing: boolean;
+  label: string;
+  value: string;
+}) {
+  const { compact = false, disabled, draft, isEditing, label, value } = params;
+  const inputId = useId();
+
+  if (!isEditing) {
+    return (
+      <FileDocumentReadRow compact={compact} label={label} value={value} />
+    );
+  }
 
   return (
     <MiniAppRow density={compact ? "compact" : "roomy"}>
@@ -101,14 +116,14 @@ function FileDocumentNameRow(params: {
           id={inputId}
           aria-label={label}
           disabled={disabled}
-          value={localValue}
-          onChange={(event) => setLocalValue(event.target.value)}
+          value={draft.value}
+          onChange={(event) => draft.onChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.currentTarget.blur();
             }
           }}
-          onBlur={commit}
+          onBlur={draft.onCommit}
         />
       </MiniAppRowStack>
     </MiniAppRow>
@@ -163,20 +178,12 @@ export function formatFileDetailsSummary(params: {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-function initialDrawerState(
-  isEditing: boolean,
-): FileDocumentDetailsDrawerState {
-  return isEditing
-    ? { openedForEdit: true, status: "expanded" }
-    : INITIAL_FILE_DOCUMENT_DETAILS_DRAWER_STATE;
-}
-
 function useFileDocumentDetailsDrawer(isEditing: boolean) {
   const activeDocument = useContext(DocumentContext);
   const [state, dispatch] = useReducer(
     transitionFileDocumentDetailsDrawer,
     isEditing,
-    initialDrawerState,
+    initialFileDocumentDetailsDrawerState,
   );
   const [tracked, setTracked] = useState({
     document: activeDocument,
@@ -226,20 +233,14 @@ function FileDocumentMetadataGrid(params: {
 
 function FileDocumentCompactDetailsDrawer(params: {
   readonly canWrite: boolean;
+  readonly draft: FileNameDraft;
   readonly fallbackMimeType?: string | null | undefined;
   readonly fileName: string;
   readonly isEditing: boolean;
-  readonly onCommitFileName: (value: string) => void;
   readonly readFields: ReadonlyArray<FileDocumentField>;
 }) {
-  const {
-    canWrite,
-    fallbackMimeType,
-    fileName,
-    isEditing,
-    onCommitFileName,
-    readFields,
-  } = params;
+  const { canWrite, draft, fallbackMimeType, fileName, isEditing, readFields } =
+    params;
   const bodyId = useId();
   const drawer = useFileDocumentDetailsDrawer(isEditing);
   const summary = formatFileDetailsSummary({
@@ -247,7 +248,6 @@ function FileDocumentCompactDetailsDrawer(params: {
     fileName,
     readFields,
   });
-  const CaretIcon = drawer.expanded ? CaretDownIcon : CaretRightIcon;
 
   return (
     <section
@@ -258,32 +258,26 @@ function FileDocumentCompactDetailsDrawer(params: {
       )}
     >
       <div className="file-document-details-header">
-        <button
-          aria-controls={drawer.expanded ? bodyId : undefined}
-          aria-expanded={drawer.expanded}
+        <CompactDrawerToggle
           className="file-document-details-toggle"
-          onClick={drawer.toggle}
-          type="button"
+          controlsId={bodyId}
+          expanded={drawer.expanded}
+          onToggle={drawer.toggle}
         >
-          <CaretIcon
-            aria-hidden
-            className="file-document-details-toggle-caret"
-            size={16}
-          />
           <span className="file-document-details-title">Details</span>
           {!drawer.expanded && summary ? (
             <span className="file-document-details-summary">{summary}</span>
           ) : null}
-        </button>
+        </CompactDrawerToggle>
       </div>
       {drawer.expanded ? (
         <div className="file-document-details-body" id={bodyId}>
           <FileDocumentNameRow
             compact
             disabled={!canWrite}
+            draft={draft}
             isEditing={isEditing}
             label="File Name"
-            onCommit={onCommitFileName}
             value={fileName}
           />
           <FileDocumentMetadataGrid compact readFields={readFields} />
@@ -311,14 +305,21 @@ export function FileDocumentDetailsSection(params: {
   readonly onCommitFileName: (value: string) => void;
   readonly readFields: ReadonlyArray<FileDocumentField>;
 }) {
+  const draft = useFileNameDraft({
+    disabled: !params.canWrite,
+    isEditing: params.isEditing,
+    onCommit: params.onCommitFileName,
+    value: params.fileName,
+  });
+
   if (params.compact && params.hasPreview) {
     return (
       <FileDocumentCompactDetailsDrawer
         canWrite={params.canWrite}
+        draft={draft}
         fallbackMimeType={params.fallbackMimeType}
         fileName={params.fileName}
         isEditing={params.isEditing}
-        onCommitFileName={params.onCommitFileName}
         readFields={params.readFields}
       />
     );
@@ -329,9 +330,9 @@ export function FileDocumentDetailsSection(params: {
       <FileDocumentNameRow
         compact={params.compact}
         disabled={!params.canWrite}
+        draft={draft}
         isEditing={params.isEditing}
         label="File Name"
-        onCommit={params.onCommitFileName}
         value={params.fileName}
       />
       <FileDocumentMetadataGrid

@@ -2,110 +2,95 @@ import { expect, test } from "bun:test";
 import {
   type FileDocumentDetailsDrawerEvent,
   type FileDocumentDetailsDrawerState,
-  INITIAL_FILE_DOCUMENT_DETAILS_DRAWER_STATE,
+  initialFileDocumentDetailsDrawerState,
   transitionFileDocumentDetailsDrawer,
 } from "./fileDocumentDetailsDrawerMachine";
 
-const COLLAPSED = INITIAL_FILE_DOCUMENT_DETAILS_DRAWER_STATE;
-const EXPANDED_MANUAL: FileDocumentDetailsDrawerState = {
+const COLLAPSED = initialFileDocumentDetailsDrawerState(false);
+const MANUAL: FileDocumentDetailsDrawerState = {
   openedForEdit: false,
   status: "expanded",
 };
-const EXPANDED_FOR_EDIT: FileDocumentDetailsDrawerState = {
-  openedForEdit: true,
-  status: "expanded",
-};
+const FOR_EDIT = initialFileDocumentDetailsDrawerState(true);
 
-const CASES: ReadonlyArray<{
-  readonly event: FileDocumentDetailsDrawerEvent;
-  readonly expected: FileDocumentDetailsDrawerState;
-  readonly label: string;
-  readonly sameRef: boolean;
-  readonly start: FileDocumentDetailsDrawerState;
-}> = [
-  {
-    event: { type: "toggled" },
-    expected: EXPANDED_MANUAL,
-    label: "collapsed + toggled expands manually",
-    sameRef: false,
-    start: COLLAPSED,
-  },
-  {
-    event: { type: "toggled" },
-    expected: COLLAPSED,
-    label: "manually expanded + toggled collapses",
-    sameRef: false,
-    start: EXPANDED_MANUAL,
-  },
-  {
-    event: { type: "toggled" },
-    expected: COLLAPSED,
-    label: "edit-expanded + toggled collapses",
-    sameRef: false,
-    start: EXPANDED_FOR_EDIT,
-  },
-  {
-    event: { type: "editing-started" },
-    expected: EXPANDED_FOR_EDIT,
-    label: "collapsed + editing-started auto-expands for edit",
-    sameRef: false,
-    start: COLLAPSED,
-  },
-  {
-    event: { type: "editing-started" },
-    expected: EXPANDED_MANUAL,
-    label: "manually expanded + editing-started preserves manual state",
-    sameRef: true,
-    start: EXPANDED_MANUAL,
-  },
-  {
-    event: { type: "editing-ended" },
-    expected: COLLAPSED,
-    label: "edit-expanded + editing-ended collapses back",
-    sameRef: false,
-    start: EXPANDED_FOR_EDIT,
-  },
-  {
-    event: { type: "editing-ended" },
-    expected: EXPANDED_MANUAL,
-    label: "manually expanded + editing-ended stays expanded",
-    sameRef: true,
-    start: EXPANDED_MANUAL,
-  },
-  {
-    event: { type: "editing-ended" },
-    expected: COLLAPSED,
-    label: "collapsed + editing-ended is a no-op",
-    sameRef: true,
-    start: COLLAPSED,
-  },
-  {
-    event: { type: "document-switched" },
-    expected: COLLAPSED,
-    label: "manually expanded + document-switched collapses",
-    sameRef: false,
-    start: EXPANDED_MANUAL,
-  },
-  {
-    event: { type: "document-switched" },
-    expected: COLLAPSED,
-    label: "edit-expanded + document-switched collapses",
-    sameRef: false,
-    start: EXPANDED_FOR_EDIT,
-  },
-  {
-    event: { type: "document-switched" },
-    expected: COLLAPSED,
-    label: "collapsed + document-switched is a no-op",
-    sameRef: true,
-    start: COLLAPSED,
-  },
+type Case = readonly [
+  label: string,
+  start: FileDocumentDetailsDrawerState,
+  event: FileDocumentDetailsDrawerEvent["type"],
+  expected: FileDocumentDetailsDrawerState,
+  sameRef: boolean,
 ];
 
-test.each(CASES)("$label", ({ event, expected, sameRef, start }) => {
-  const next = transitionFileDocumentDetailsDrawer(start, event);
+const CASES: ReadonlyArray<Case> = [
+  ["collapsed + toggled expands manually", COLLAPSED, "toggled", MANUAL, false],
+  [
+    "manually expanded + toggled collapses",
+    MANUAL,
+    "toggled",
+    COLLAPSED,
+    false,
+  ],
+  ["edit-expanded + toggled collapses", FOR_EDIT, "toggled", COLLAPSED, false],
+  [
+    "collapsed + editing-started expands for edit",
+    COLLAPSED,
+    "editing-started",
+    FOR_EDIT,
+    false,
+  ],
+  [
+    "manually expanded + editing-started preserves manual state",
+    MANUAL,
+    "editing-started",
+    MANUAL,
+    true,
+  ],
+  [
+    "edit-expanded + editing-ended collapses back",
+    FOR_EDIT,
+    "editing-ended",
+    COLLAPSED,
+    false,
+  ],
+  [
+    "manually expanded + editing-ended stays expanded",
+    MANUAL,
+    "editing-ended",
+    MANUAL,
+    true,
+  ],
+  [
+    "collapsed + editing-ended is a no-op",
+    COLLAPSED,
+    "editing-ended",
+    COLLAPSED,
+    true,
+  ],
+  [
+    "manually expanded + document-switched collapses",
+    MANUAL,
+    "document-switched",
+    COLLAPSED,
+    false,
+  ],
+  [
+    "edit-expanded + document-switched collapses",
+    FOR_EDIT,
+    "document-switched",
+    COLLAPSED,
+    false,
+  ],
+  [
+    "collapsed + document-switched is a no-op",
+    COLLAPSED,
+    "document-switched",
+    COLLAPSED,
+    true,
+  ],
+];
+
+test.each(CASES)("%s", (_label, start, type, expected, sameRef) => {
+  const next = transitionFileDocumentDetailsDrawer(start, { type });
   expect(next).toEqual(expected);
-  if (sameRef) {
-    expect(next).toBe(start);
-  }
+  if (sameRef) expect(next).toBe(start);
 });

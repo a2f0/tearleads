@@ -75,40 +75,6 @@
   min-width: 0;
 }
 
-.file-document-details-toggle {
-  display: inline-flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-  min-height: var(--control-height);
-  padding: 0 var(--space-xs);
-  border: var(--border-width) solid transparent;
-  border-radius: var(--app-radius-control);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.file-document-details-toggle:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: -2px;
-}
-
-@media (hover: hover) {
-  .file-document-details-toggle:hover {
-    background: var(--app-hover-surface);
-  }
-}
-
-.file-document-details-toggle-caret {
-  flex: 0 0 auto;
-  opacity: var(--opacity-icon);
-}
-
 .file-document-details-title {
   flex: 0 0 auto;
   font-size: var(--font-size-xs);

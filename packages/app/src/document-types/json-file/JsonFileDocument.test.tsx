@@ -11,10 +11,10 @@ const jsonFields: JsonFileDocumentFields = {
 };
 const jsonText = '{\n  "enabled": true\n}';
 
-function renderJsonFileFields(
+function buildJsonFileFields(
   overrides: Partial<Parameters<typeof JsonFileFields>[0]> = {},
 ) {
-  return render(
+  return (
     <JsonFileFields
       contentInputId="json-content"
       fields={jsonFields}
@@ -25,8 +25,14 @@ function renderJsonFileFields(
       ready
       text={jsonText}
       {...overrides}
-    />,
+    />
   );
+}
+
+function renderJsonFileFields(
+  overrides: Partial<Parameters<typeof JsonFileFields>[0]> = {},
+) {
+  return render(buildJsonFileFields(overrides));
 }
 
 test("read mode shows the file name and raw JSON without editable inputs", () => {
@@ -137,4 +143,56 @@ test("toolbar edit action reads Done while editing", () => {
   );
 
   expect(view.getByRole("button", { name: "Toolbar Done" })).toBeTruthy();
+});
+
+test("compact read mode omits redundant File Name and Content chrome and keeps Find working", () => {
+  const view = renderJsonFileFields({ compactLayout: true });
+  const root = view.container.querySelector<HTMLElement>(
+    ".json-file-document--compact",
+  );
+  expect(root).not.toBeNull();
+  expect(view.queryByText("File Name")).toBeNull();
+  expect(view.queryByText("config.json")).toBeNull();
+  expect(view.queryByText("Content")).toBeNull();
+  expect(
+    view.container.querySelector(".json-file-content-view")?.textContent,
+  ).toBe(jsonText);
+
+  if (root) {
+    fireEvent.keyDown(root, { key: "f", metaKey: true });
+    fireEvent.change(view.getByLabelText("Find text"), {
+      target: { value: "enabled" },
+    });
+    expect(view.getByText("1 of 1")).toBeTruthy();
+  }
+});
+
+test("compact edit mode keeps File Name mounted and focused across layout changes", () => {
+  const fieldPatches: Array<Record<string, string>> = [];
+  const textChanges: string[] = [];
+  const view = renderJsonFileFields({
+    compactLayout: true,
+    isEditing: true,
+    onChangeFields: (patch) => fieldPatches.push(patch),
+    onChangeText: (value) => textChanges.push(value),
+  });
+
+  expect(view.container.querySelector(".json-file-compact-name")).toBeTruthy();
+  expect(view.queryByText("Content")).toBeNull();
+
+  const nameInput = view.getByLabelText("JSON file name");
+  nameInput.focus();
+  fireEvent.change(nameInput, { target: { value: "prefs.json" } });
+  expect(fieldPatches).toEqual([{ fileName: "prefs.json" }]);
+
+  const contentInput = view.getByLabelText("JSON content");
+  fireEvent.change(contentInput, { target: { value: '{"compact":false}' } });
+  fireEvent.blur(contentInput);
+  expect(textChanges).toEqual(['{"compact":false}']);
+
+  // Rotating across the compact breakpoint keeps the same input node focused.
+  nameInput.focus();
+  view.rerender(buildJsonFileFields({ compactLayout: false, isEditing: true }));
+  expect(view.getByLabelText("JSON file name")).toBe(nameInput);
+  expect(document.activeElement).toBe(nameInput);
 });
