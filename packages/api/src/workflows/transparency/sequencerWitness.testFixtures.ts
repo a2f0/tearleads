@@ -95,6 +95,7 @@ export interface ProvisionedTestTransparencyLog {
   readonly c2spLogVkey: string | null;
   readonly logId: string;
   readonly logKeyFingerprint: string;
+  readonly mlDsa87Seed: Uint8Array;
   readonly signingKey: TransparencyLogSigningKeyConfig;
 }
 
@@ -107,9 +108,8 @@ export async function provisionTestTransparencyLog(
   } = {},
 ): Promise<ProvisionedTestTransparencyLog> {
   const logId = `transparency.tearleads.com/v1/test/${options.prefix ?? "log"}-${crypto.randomUUID()}`;
-  const mlDsa = generateSigningKeyPair(
-    new Uint8Array(32).fill(options.mlDsaFillByte ?? 0x41),
-  );
+  const mlDsa87Seed = new Uint8Array(32).fill(options.mlDsaFillByte ?? 0x41);
+  const mlDsa = generateSigningKeyPair(mlDsa87Seed);
   const logKeyFingerprint = await toFingerprint(mlDsa.signingPublicKey);
   const c2spKeyPair =
     options.c2spFillByte === null
@@ -138,6 +138,7 @@ export async function provisionTestTransparencyLog(
     c2spLogVkey,
     logId,
     logKeyFingerprint,
+    mlDsa87Seed,
     signingKey: {
       ...(c2spKeyPair === null ? {} : { c2spEd25519Seed: c2spKeyPair.seed }),
       logId,
