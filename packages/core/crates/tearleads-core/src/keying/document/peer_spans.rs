@@ -44,11 +44,12 @@ pub struct DocumentPeerOwner {
     /// Owning user id.
     pub user_id: String,
     /// Canonical device id: `"root"` for the root signing key, a 36-character
-    /// lowercase device UUID for a device key, or `""` for a fail-closed
-    /// migrated row with no known write header.
+    /// lowercase device UUID for a device key, `"user-recovery"` for an
+    /// authorized personal billing-purge recovery claim, or `""` for a
+    /// fail-closed migrated row with no known write header.
     pub device_id: String,
-    /// Signing key fingerprint of the owning key, or `""` for a fail-closed
-    /// migrated row.
+    /// Signing key fingerprint of the owning key, `"user-recovery"` for a
+    /// billing-purge recovery claim, or `""` for a fail-closed migrated row.
     pub key_fingerprint: String,
 }
 

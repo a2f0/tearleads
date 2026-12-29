@@ -3666,7 +3666,7 @@
       "name": "document_peer_owners",
       "kind": "table",
       "source": "packages/api-shared/src/schema/documentPeerOwners.ts",
-      "description": "The signing device (or root signing key) that owns each Loro peer of a\ndocument.\n\nA peer's committed frontier is the highest `end_counter` (exclusive) of its\n`document_update_spans` rows. Under the document head lock, a write may\nre-assert any peer's counters below that frontier, but only the peer's owning\n`(owner_user_id, owner_device_id, owner_key_fingerprint)` triple may extend\nit. `owner_device_id` stores `\"root\"` for the user's root signing key or the\nstable 36-character lowercase device UUID from `user_devices` (stripped of\nany `UserDeviceState` state hash so chain rotations preserve ownership), or\n`\"\"` for a fail-closed migrated row with no known write header.\n\nLike the span rows, these rows carry no foreign keys; a document purge\ndeletes both.",
+      "description": "The signing device (or root signing key) that owns each Loro peer of a\ndocument.\n\nA peer's committed frontier is the highest `end_counter` (exclusive) of its\n`document_update_spans` rows. Under the document head lock, a write may\nre-assert any peer's counters below that frontier, while extending it\nrequires matching the peer's owning `(owner_user_id, owner_device_id,\nowner_key_fingerprint)` triple — except for pre-purge billing-recovery\nclaims whose `owner_device_id` and `owner_key_fingerprint` are both\n`\"user-recovery\"`, which any signing device of `owner_user_id` may extend.\n`owner_device_id` stores `\"root\"` for the user's root signing key, the\nstable 36-character lowercase device UUID from `user_devices` (stripped of\nany `UserDeviceState` state hash so chain rotations preserve ownership),\n`\"user-recovery\"` for an authorized personal billing-purge recovery claim,\nor `\"\"` for a fail-closed migrated row with no known write header.\n\nLike the span rows, these rows carry no foreign keys; a document purge\ndeletes both.",
       "columns": [
         {
           "name": "document_id",
@@ -3706,7 +3706,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Canonical device id that claimed the peer: `\"root\"` for the user's root\nsigning key, the 36-character lowercase UUID of a `user_devices` device,\nor `\"\"` for a fail-closed migrated row whose earliest update lacked a\nstored write header."
+          "description": "Canonical device id that claimed the peer: `\"root\"` for the user's root\nsigning key, the 36-character lowercase UUID of a `user_devices` device,\n`\"user-recovery\"` for an authorized personal billing-purge recovery\nclaim, or `\"\"` for a fail-closed migrated row whose earliest update\nlacked a stored write header."
         },
         {
           "name": "owner_key_fingerprint",
@@ -3716,7 +3716,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Signing key fingerprint of the key that claimed the peer, or `\"\"` for a\nfail-closed migrated row."
+          "description": "Signing key fingerprint of the key that claimed the peer,\n`\"user-recovery\"` for a billing-purge recovery claim, or `\"\"` for a\nfail-closed migrated row."
         },
         {
           "name": "created_at",

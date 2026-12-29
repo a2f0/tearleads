@@ -97,7 +97,7 @@ End(ops, p) ==
 (* `refusal` (the frontier a 409 returned for the request's peers), and    *)
 (* `edits` the edits made. Ghosts: `ownerEnd` is the highest end each      *)
 (* peer's own device has had committed, and `wrongRefusal` is a refusal of *)
-(* an honest request that had no beyond-F span on another user's peer.     *)
+(* an honest request with no beyond-F span on another device's peer. *)
 VARIABLES log, recreations, forges, gen, doc, pending, known, phase,
           refusal, kind, edits, purged, ownerEnd, wrongRefusal
 
@@ -139,13 +139,12 @@ Foreign(w, req) ==
 Uncommitted(declared) ==
   {dep[1] : dep \in {x \in declared : x[2] >= Frontier(x[1])}}
 
-(* The peers a request is refused on as another user's. *)
+(* Peers a request is refused on as another device's. *)
 OwnedRefusal(w, req) ==
   (IF NoOwnership THEN {} ELSE Preempting(w, req)) \cup
     (IF RefuseForeignSpans THEN Foreign(w, req) ELSE {})
 
-(* The peers the server refuses the request on, which a refusal names      *)
-(* with their frontiers. A peer another user owns outranks a dependency.   *)
+(* Refused peers and frontiers; another device's peer outranks deps. *)
 RefusedPeers(w, req, declared) ==
   IF OwnedRefusal(w, req) # {} THEN OwnedRefusal(w, req)
   ELSE IF NoDependencyCheck THEN {} ELSE Uncommitted(declared)

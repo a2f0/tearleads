@@ -24,7 +24,7 @@ use super::document_sync_wire::DocumentPeerFrontier;
 use super::document_write::random_uuid_v4;
 use super::peer_rebase::{
     PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds, plan_peer_refusal_recovery,
-    split_recovery_and_live_relay,
+    split_recovery_and_live_peers,
 };
 use super::remote_reset_plans::RECOVERY_OUTBOX_ID_PREFIX;
 use super::tail_settlement::reconstruct_document_from_storage;
@@ -252,44 +252,41 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
         &[doc_row.pending_base_version.as_deref()],
         &queued_bounds,
     )?;
-    let (snap, end_vv, committed_version, recovery_bytes, live_bytes, salt_opt) = match plan {
+    let mut rebased_fork = None;
+    let (committed_version, update_bytes, excluded_peer, salt_opt) = match plan {
         PeerRefusalRecovery::Rebase {
             committed_version,
             fork,
             update_bytes,
-        } => (
-            export_full_history_snapshot(&fork)?,
-            encode_version_vector(&fork),
-            committed_version,
-            None,
-            update_bytes.to_vec(),
-            Some(new_salt.as_str()),
-        ),
+        } => {
+            rebased_fork = Some(fork);
+            (
+                committed_version,
+                update_bytes,
+                new_peer,
+                Some(new_salt.as_str()),
+            )
+        }
         PeerRefusalRecovery::Relay {
             committed_version,
             update_bytes,
-        } => {
-            let (rec_opt, live) =
-                split_recovery_and_live_relay(&recon.doc, &update_bytes, &queued, current_peer)?;
-            (
-                export_full_history_snapshot(&recon.doc)?,
-                encode_version_vector(&recon.doc),
-                committed_version,
-                rec_opt,
-                live,
-                None,
-            )
-        }
+        } => (committed_version, update_bytes, current_peer, None),
         PeerRefusalRecovery::NothingToCut | PeerRefusalRecovery::NothingToRelay => {
             return Ok(false);
         }
     };
-    let new_rev = random_uuid_v4(rng)?;
-    let recovery_uid = recovery_bytes
+    let active_doc = rebased_fork.as_ref().unwrap_or(&recon.doc);
+    let (recovery_bytes, live_bytes) =
+        split_recovery_and_live_peers(active_doc, &update_bytes, &queued, excluded_peer)?;
+    let (snap, end_vv) = (
+        export_full_history_snapshot(active_doc)?,
+        encode_version_vector(active_doc),
+    );
+    let (new_rev, outbox_uid) = (random_uuid_v4(rng)?, random_uuid_v4(rng)?);
+    let rec_uid = recovery_bytes
         .as_ref()
         .map(|_| random_uuid_v4(rng))
         .transpose()?;
-    let outbox_uid = random_uuid_v4(rng)?;
     commit_peer_recovery_cas(
         storage,
         &mut doc_row,
@@ -300,7 +297,7 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
             new_rev: &new_rev,
             snap: &snap,
             end_vv: &end_vv,
-            recovery_outbox: recovery_uid.as_deref().zip(recovery_bytes.as_deref()),
+            recovery_outbox: rec_uid.as_deref().zip(recovery_bytes.as_deref()),
             outbox_uid: &outbox_uid,
             update_bytes: &live_bytes,
             committed_version: &committed_version,
@@ -312,8 +309,7 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
     )
 }
 
-/// Inputs for an atomic, history-checkpoint-CAS-guarded replacement of a stored history
-/// (a peer-refusal `Relay` sets `new_salt: None`). Without `update_bytes` nothing is queued.
+/// Atomic, checkpoint-CAS-guarded history replacement (`Relay` sets `new_salt: None`).
 pub(super) struct PeerRecoveryCommit<'a> {
     pub(super) app_kind: &'a str,
     pub(super) local_id: &'a str,

@@ -377,45 +377,46 @@ fn map_to_vv(map: &[(PeerID, i32)]) -> VersionVector {
     vv
 }
 
-/// Partitions a relay update blob into `(recovery_bytes, live_bytes)` around
-/// `current_peer` and all peers in non-recovery queued rows so pre-purge peers
-/// stay in a `recovery:` outbox row while live post-purge peers are emitted in
-/// a separate non-recovery `outbox:` row.
+/// Partitions a recovery-refusal update blob into `(recovery_bytes, live_bytes)`
+/// using an explicit allowlist: ONLY peers carried by queued `recovery:` rows
+/// (excluding `excluded_live_peer`, e.g. `current_peer` on `Relay` or the
+/// freshly salted `new_peer` on `Rebase`) stay in a `recovery:` outbox row.
+/// Every other peer — the device's live peer, rebased `new_peer`, non-recovery
+/// queued rows, and post-purge sibling peers — goes in an ordinary `outbox:`
+/// row so no live peer is ever tagged with `recoveryRepublish`.
 ///
-/// Returns `(None, update_bytes.to_vec())` when no recovery row was queued or
-/// if the range cannot be cleanly separated, so a live peer is never tagged
-/// with `recoveryRepublish`.
-pub(super) fn split_recovery_and_live_relay(
+/// Fails closed to `(None, update_bytes.to_vec())` if no recovery row was
+/// queued or if the range cannot be cleanly separated.
+#[inline(never)]
+pub(super) fn split_recovery_and_live_peers(
     doc: &LoroDoc,
     update_bytes: &[u8],
     queued: &[DocumentHistoryUpdate],
-    current_peer: PeerID,
+    excluded_live_peer: PeerID,
 ) -> Result<(Option<Vec<u8>>, Vec<u8>), SyncError> {
-    if !queued.iter().any(|row| is_recovery_outbox_row_id(&row.id)) {
-        return Ok((None, update_bytes.to_vec()));
-    }
-    let mut live_peers = vec![current_peer];
+    let mut recovery_peers: Vec<PeerID> = Vec::new();
     for row in queued {
-        if !is_recovery_outbox_row_id(&row.id) {
+        if is_recovery_outbox_row_id(&row.id) {
             for pid in extract_update_peer_ids(&row.update_data) {
                 if let Ok(p) = pid.parse::<PeerID>()
-                    && !live_peers.contains(&p)
+                    && p != excluded_live_peer
+                    && !recovery_peers.contains(&p)
                 {
-                    live_peers.push(p);
+                    recovery_peers.push(p);
                 }
             }
         }
     }
+    if recovery_peers.is_empty() {
+        return Ok((None, update_bytes.to_vec()));
+    }
     let meta = get_import_blob_metadata(update_bytes)?;
     let start_vv = decode_version_vector(Some(&meta.partial_start_version_vector))?;
     let end_vv = decode_version_vector(Some(&meta.partial_end_version_vector))?;
-    let mut split_vv = end_vv.clone();
-    for &peer in &live_peers {
-        let start_ctr = start_vv.get(&peer).copied().unwrap_or(0);
-        if start_ctr > 0 {
-            split_vv.insert(peer, start_ctr);
-        } else {
-            let _ = split_vv.remove(&peer);
+    let mut split_vv = start_vv.clone();
+    for (&peer, &end_ctr) in end_vv.iter() {
+        if recovery_peers.contains(&peer) && end_ctr > start_vv.get(&peer).copied().unwrap_or(0) {
+            split_vv.insert(peer, end_ctr);
         }
     }
     let split_b64 = encode_encoded_version_vector(&split_vv);
