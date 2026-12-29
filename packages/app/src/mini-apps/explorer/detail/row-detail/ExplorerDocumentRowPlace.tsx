@@ -10,6 +10,14 @@ const ExplorerRoutingContext = createContext<ExplorerRouting | null>(null);
 
 export const ExplorerRoutingProvider = ExplorerRoutingContext.Provider;
 
+export function useExplorerRouting(): ExplorerRouting {
+  const routing = useContext(ExplorerRoutingContext);
+  if (!routing) {
+    throw new Error("Explorer's route is read outside Explorer.");
+  }
+  return routing;
+}
+
 function RoutedDocumentRowPlace({
   children,
   ...params

@@ -13,7 +13,6 @@ import type {
 } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { MouseEvent } from "react";
-import { ContainerDocumentView } from "../../../document-types/container-views/ContainerDocumentView";
 import { ContainerPrimaryDocumentField } from "../../../document-types/container-views/ContainerPrimaryDocumentField";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { LoadContainerInfo } from "../../../stores/explorer/containerInfo";
@@ -49,6 +48,7 @@ import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
 import type { ExplorerDocumentVersionCopy } from "./history/useExplorerDocumentVersionCopy";
 import type { ExplorerDocumentBannerControls } from "./recovery/ExplorerDocumentAttentionBanner";
 import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
+import { ExplorerFolderView } from "./row-detail/ExplorerFolderView";
 import type { ExplorerRefreshRunStatus } from "./sync/ExplorerSyncRefreshStatus";
 import { useExplorerDetailAutoFocus } from "./useExplorerDetailAutoFocus";
 
@@ -399,7 +399,7 @@ function renderExplorerRouteDetail(
 
   if (selectedNode) {
     return (
-      <ContainerDocumentView
+      <ExplorerFolderView
         scope={params.domainScope}
         node={selectedNode}
         revision={params.documentListRevision}
@@ -439,7 +439,7 @@ function renderExplorerRouteDetail(
           showHeaderSyncIndicator={params.showHeaderSyncIndicator}
           visibleSystemSlots={params.visibleSystemSlots}
         />
-      </ContainerDocumentView>
+      </ExplorerFolderView>
     );
   }
 

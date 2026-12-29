@@ -114,6 +114,21 @@ test("a host's route opens a row, and the host's Back leads out of it", () => {
   expect(document.activeElement).toBe(document.body);
 });
 
+test.each([null, "row-2"])(
+  "a row opened again by its link, from %p, takes no focus",
+  (between) => {
+    const view = render(documentOn(routed(null)));
+    const opener = view.getByRole("button", { name: "row-1" });
+    fireEvent.click(opener);
+    view.rerender(documentOn(routed("row-1")));
+    expect(document.activeElement?.textContent).toBe("Detail of row-1");
+    view.rerender(documentOn(routed(between)));
+    expect(document.activeElement).toBe(opener);
+    view.rerender(documentOn(routed("row-1")));
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
 test("a route to a row that is not there shows the document", () => {
   const view = render(documentOn(routed("gone")));
   expect(view.queryByRole("region")).toBeNull();

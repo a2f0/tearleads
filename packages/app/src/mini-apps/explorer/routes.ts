@@ -12,8 +12,13 @@ interface ExplorerInfoPage {
   place?: ExplorerInfoPlace | undefined;
 }
 
+/** What a folder that opens on its own document shows instead, if anything. */
+export type ExplorerFolderPlace =
+  | { view: "contents"; containerId: string }
+  | { view: "row"; containerId: string; rowId: string };
+
 export type ExplorerRoute =
-  | { view: "selection" }
+  | { view: "selection"; folderPlace?: ExplorerFolderPlace | undefined }
   | { view: "blob-browser"; blobId: string | null; storageKey: string | null }
   | { view: "sync-lanes" }
   | ({ view: "sync-lane-detail"; laneKey: string } & ExplorerInfoPage)
@@ -69,6 +74,15 @@ export type ExplorerRouteSetter = (
   options?: ExplorerRouteNavigationOptions,
 ) => void;
 
+/** The folder whose contents are open in place of its own document, if any. */
+export function readExplorerContentsFolderId(
+  route: ExplorerRoute,
+): string | null {
+  return route.view === "selection" && route.folderPlace?.view === "contents"
+    ? route.folderPlace.containerId
+    : null;
+}
+
 /** Where a page of tabs is open; its first tab for any other route. */
 export function readExplorerInfoPlace(route: ExplorerRoute): ExplorerInfoPlace {
   return ("place" in route && route.place) || FIRST_EXPLORER_INFO_PLACE;
@@ -115,6 +129,26 @@ function parseExplorerBlobRoute(
   return {
     route: { blobId: null, storageKey: null, view: "blob-browser" },
   };
+}
+
+function parseExplorerFolderPlace(
+  containerId: string,
+  name: string | undefined,
+  rowId: string | undefined,
+): ExplorerFolderPlace | undefined {
+  if (name === "contents") return { containerId, view: "contents" };
+  return name === "rows" && rowId
+    ? { containerId, rowId, view: "row" }
+    : undefined;
+}
+
+function formatExplorerFolderPlace(
+  place: ExplorerFolderPlace,
+): ReadonlyArray<string> {
+  const folder = ["containers", place.containerId];
+  return place.view === "contents"
+    ? [...folder, "contents"]
+    : [...folder, "rows", place.rowId];
 }
 
 function parseExplorerContainerRoute(
@@ -170,7 +204,13 @@ function parseExplorerContainerRoute(
         };
   }
 
-  return { route: DEFAULT_EXPLORER_ROUTE, selectedId: containerId };
+  const folderPlace = parseExplorerFolderPlace(containerId, third, fourth);
+  return {
+    route: folderPlace
+      ? { folderPlace, view: "selection" }
+      : DEFAULT_EXPLORER_ROUTE,
+    selectedId: containerId,
+  };
 }
 
 function parseExplorerSyncRoute(
@@ -239,6 +279,9 @@ export function formatExplorerRouteSegments(
 ): ReadonlyArray<string> {
   switch (route.view) {
     case "selection":
+      if (route.folderPlace) {
+        return formatExplorerFolderPlace(route.folderPlace);
+      }
       return selectedId ? ["items", selectedId] : [];
     case "blob-browser":
       return formatBlobBrowserSegments(route);
@@ -312,11 +355,13 @@ export function isExplorerRouteAvailable(
 ): boolean {
   // Only container-backed routes can dangle; every other view is always
   // available.
-  if (!("containerId" in route)) {
+  const target = route.view === "selection" ? route.folderPlace : route;
+  if (!target || !("containerId" in target)) {
     return true;
   }
 
-  if (isExplorerOrphanedDocumentsId(route.containerId)) {
+  const { containerId } = target;
+  if (isExplorerOrphanedDocumentsId(containerId)) {
     return (
       route.view === "document-selection" ||
       route.view === "document-info" ||
@@ -324,5 +369,5 @@ export function isExplorerRouteAvailable(
     );
   }
 
-  return nodes.some((node) => node.id === route.containerId);
+  return nodes.some((node) => node.id === containerId);
 }

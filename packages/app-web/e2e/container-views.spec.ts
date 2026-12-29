@@ -190,6 +190,65 @@ async function assertContactEditingSurvivesRefresh(page: Page) {
   );
 }
 
+// An address of the folder's own contact opens in the contact's place, under
+// the contact's name, and is on the folder's route.
+async function assertAddressOpensInFolder(page: Page) {
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: "Add address", exact: true }).click();
+  await page.getByLabel("Label", { exact: true }).fill("Home");
+  await page.getByLabel("Street address", { exact: true }).fill("12 Square");
+  await page.getByRole("button", { name: "Save address", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  const details = page.getByRole("button", { name: "Details / attribution" });
+  await details.click();
+  const address = page.getByRole("region", {
+    name: "Home — attribution",
+    exact: true,
+  });
+  const notes = page.getByRole("region", { name: "Container notes" });
+  await expect(address).toBeVisible();
+  await expect(page).toHaveURL(
+    new RegExp(`/app/explorer/containers/${folderId}/rows/[^/]+$`, "u"),
+  );
+  await page.reload();
+  await expect(address).toBeVisible();
+  await expect(page.locator(".container-document-view h2").first()).toHaveText(
+    "Ada Lovelace",
+  );
+  await expect(notes).toBeHidden();
+  await page.goBack();
+  await expect(details).toBeVisible();
+  await expect(notes).toBeVisible();
+}
+
+// The folder's contents are on its route too, and switching to them and back
+// adds no step to go back through. The count shows an added step only while
+// nothing lies ahead in the history, so this runs before any going back.
+async function assertContentsAreRouted(page: Page) {
+  const files = page
+    .getByRole("button", { name: "Supporting files", exact: true })
+    .last();
+  const steps = await page.evaluate(() => history.length);
+  await page.getByRole("button", { name: "Contents", exact: true }).click();
+  await expect(files).toBeVisible();
+  await expect(page).toHaveURL(
+    new RegExp(`/app/explorer/containers/${folderId}/contents$`, "u"),
+  );
+  await page.reload();
+  await expect(files).toBeVisible();
+  // The folder's own menu opens over its contents, not over its contact.
+  await page.getByRole("button", { name: /^Folder actions: /u }).click();
+  await expect(page.locator(".menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(files).toBeVisible();
+  await expect(page).toHaveURL(/\/contents$/u);
+  await page.getByRole("button", { name: "Contact view", exact: true }).click();
+  await expect(page.locator(".container-document-view h2")).toHaveText(
+    "Ada Lovelace",
+  );
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+}
+
 async function assertDefaultNotesView(page: Page) {
   await openPrimaryDocumentSettings(page);
   await choosePrimaryDocument(page, "Follow-up notes");
@@ -300,15 +359,8 @@ for (const viewport of [
     await choosePrimaryDocument(page, "Ada Lovelace");
     await assertContactAndNotes(page);
     await assertContactEditingSurvivesRefresh(page);
-    await page.getByRole("button", { name: "Contents", exact: true }).click();
-    await expect(
-      page
-        .getByRole("button", { name: "Supporting files", exact: true })
-        .last(),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Contact view", exact: true })
-      .click();
+    await assertContentsAreRouted(page);
+    await assertAddressOpensInFolder(page);
     await page.reload();
     await expect(
       page

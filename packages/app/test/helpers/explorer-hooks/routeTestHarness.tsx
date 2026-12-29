@@ -15,6 +15,7 @@ import {
 import { type ReactNode, useMemo } from "react";
 import { useExplorerRoute } from "../../../src/mini-apps/explorer/hooks/useExplorerRoute";
 import { useExplorerSelection } from "../../../src/mini-apps/explorer/hooks/useExplorerSelection";
+import { useSelectDocumentProjection } from "../../../src/mini-apps/explorer/hooks/useSelectedDocumentStructuralState";
 import type {
   MiniAppDefinition,
   MiniAppId,
@@ -147,9 +148,24 @@ function ExplorerRouteSelectionHarness() {
     selectDocument: selection.selectDocument,
     setSelectedId: selection.setSelectedId,
   });
+  const selectMissingDocument = useSelectDocumentProjection({
+    activateLinkedDocument: async () => null,
+    loadDocumentSummary: async () => null,
+    logError: () => undefined,
+    selectDocument: routeState.selectExplorerDocument,
+    setSelectedId: routeState.selectExplorerItem,
+  });
 
   return (
     <>
+      <button
+        type="button"
+        onClick={() =>
+          selectMissingDocument("missing-document", "contacts-container")
+        }
+      >
+        Missing Document
+      </button>
       <button
         type="button"
         onClick={() => routeState.selectExplorerItem("contacts-container")}
