@@ -71,20 +71,13 @@ copy. Local-only, unlinked, and move-pending documents are refused. Priming
 and container sync re-arming run through the engine sync coordinator
 ([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)).
 
-Document diagnostics keep the default read bounded:
-`loadDocumentEditAttribution(...)` uses at most 2,000 compact effective
-attribution intervals for contributor and local blame derivation (paired with
-`runEngineReadDocumentAccess(...)` in the Rust engine for verified remote
-security and attachment details). An explicitly `truncated` result disables
-partial blame.
-Per-upload provenance is lazy through `loadDocumentAttributionRanges(...)`;
-follow `nextCursor` only while a view that needs every range is open (Edit
-Ranges, or History, which reads when each change was uploaded). Each range
-carries its upload's `createdAt` (when the server stored it) and `signedAt`
-(the time its writer signed). Cursors bind the document incarnation and
-attribution revision, so stale pages fail instead of mixing histories. Both
-reads leave out the updates this device voided for good, so a page may hold
-fewer ranges than its limit (see
+Document attribution is local-first in the Rust engine:
+`listDocumentAttribution` and `inspectDocumentBlame` (alongside the
+`document-session` and `document-history` ViewModel slices) read directly from
+SQLite `document_verified_attribution` plus own-peer `local_uncommitted` spans
+with zero HTTP calls and no segment/range truncation caps, paired with
+`runEngineReadDocumentAccess(...)` when online for verified remote security and
+attachment details (see
 [edit attribution](../../../sync/advisory-op-spans.md#edit-attribution)).
 
 ## Device-first reads, writes, and background reconciliation

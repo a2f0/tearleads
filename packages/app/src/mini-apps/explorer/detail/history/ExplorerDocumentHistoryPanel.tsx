@@ -16,34 +16,32 @@ import { getDocumentTypeDefinition } from "../../../../document-types/registry";
 import { DocumentRowPlace } from "../../../../document-types/shared/DocumentRowPlace";
 import { useTearleads } from "../../../../providers/sdk/TearleadsProvider";
 import { localDocumentHistory } from "../../../../stores/document-history/documentHistoryMachine";
-import type { DocumentHistoryAttributionSegments } from "../../../../stores/document-history/documentHistoryWriter";
 import { DocumentHistoryViewContext } from "../../../../stores/document-history/historicalDocumentView";
-import {
-  type DocumentHistoryControls,
-  useDocumentHistory,
-} from "../../../../stores/document-history/useDocumentHistory";
-import {
-  type DocumentHistoryVerificationControls,
-  useDocumentHistoryVerification,
-} from "../../../../stores/document-history/useDocumentHistoryVerification";
+import { useDocumentHistory } from "../../../../stores/document-history/useDocumentHistory";
+import { useDocumentHistoryVerification } from "../../../../stores/document-history/useDocumentHistoryVerification";
 import { DocumentsProvider } from "../../../../stores/documents/DocumentsProvider";
-import {
-  type DocumentAttributionRanges,
-  useDocumentAttributionRanges,
-} from "../../../../stores/documents/useDocumentAttributionRanges";
-import { useDocumentAttributionSegments } from "../../../../stores/documents/useDocumentRowWriters";
+import { useDocumentAttributionSpans } from "../../../../stores/documents/useDocumentRowWriters";
 import { EXPLORER_LABELS } from "../../labels";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { useExplorerDocumentSummary } from "../document/useExplorerDocumentSummary";
+import { useDocumentHistoryCopyControl } from "./DocumentHistoryCopy";
 import {
-  type DocumentHistoryCopyControl,
-  useDocumentHistoryCopyControl,
-} from "./DocumentHistoryCopy";
-import {
+  type DocumentHistorySharedProps,
   type ReadyHistory,
   SelectedStopTimeline,
 } from "./SelectedStopTimeline";
 import type { ExplorerDocumentVersionCopy } from "./useExplorerDocumentVersionCopy";
+
+function optionalDocumentIds(documentSummary: DocumentSummary) {
+  return {
+    ...(documentSummary.containerId === null
+      ? {}
+      : { containerId: documentSummary.containerId }),
+    ...(documentSummary.documentId === null
+      ? {}
+      : { documentId: documentSummary.documentId }),
+  };
+}
 
 /**
  * The document at the stop on screen, rendered by its own document type. The
@@ -69,12 +67,7 @@ function DocumentAtStop(params: {
           <DocumentApp
             localId={documentSummary.id}
             readOnly
-            {...(documentSummary.containerId === null
-              ? {}
-              : { containerId: documentSummary.containerId })}
-            {...(documentSummary.documentId === null
-              ? {}
-              : { documentId: documentSummary.documentId })}
+            {...optionalDocumentIds(documentSummary)}
           />
         </DocumentRowPlace>
       </DocumentHistoryViewContext.Provider>
@@ -82,24 +75,8 @@ function DocumentAtStop(params: {
   );
 }
 
-interface DocumentHistoryBodyProps {
-  /** Compact server edit-attribution segments for the live document. */
-  attributionSegments: DocumentHistoryAttributionSegments;
-  attributionUserLabelResolver:
-    | ExplorerAttributionUserLabelResolver
-    | undefined;
-  controls: DocumentHistoryControls;
-  copyControl: DocumentHistoryCopyControl;
-  documentSummary: DocumentSummary;
-  /** The live document's upload ranges; null until first read. */
-  uploads: DocumentAttributionRanges | null;
-  /** The check of this device's capture against the signed uploads. */
-  verification: DocumentHistoryVerificationControls;
-  versionCopy: ExplorerDocumentVersionCopy;
-}
-
 function ReadyDocumentHistory(
-  params: DocumentHistoryBodyProps & { state: ReadyHistory },
+  params: DocumentHistorySharedProps & { state: ReadyHistory },
 ) {
   const { documentSummary, state } = params;
   const { shown } = state;
@@ -112,14 +89,13 @@ function ReadyDocumentHistory(
   return (
     <>
       <SelectedStopTimeline
-        attributionSegments={params.attributionSegments}
+        attributionSpans={params.attributionSpans}
         attributionUserLabelResolver={params.attributionUserLabelResolver}
         controls={params.controls}
         copyControl={params.copyControl}
         documentSummary={documentSummary}
         settled={settled}
         state={state}
-        uploads={params.uploads}
         verification={params.verification}
         versionCopy={params.versionCopy}
       />
@@ -138,7 +114,7 @@ function ReadyDocumentHistory(
   );
 }
 
-function DocumentHistoryBody(params: DocumentHistoryBodyProps) {
+function DocumentHistoryBody(params: DocumentHistorySharedProps) {
   const { controls } = params;
   const { state } = controls;
   if (state.status === "failed") {
@@ -165,26 +141,17 @@ function DocumentHistoryBody(params: DocumentHistoryBodyProps) {
   return <ReadyDocumentHistory {...params} state={state} />;
 }
 
-const NO_ATTRIBUTION_SEGMENTS: DocumentHistoryAttributionSegments = [];
-
 /**
- * The body under the live document, with its upload ranges and compact edit
- * attribution read here: above the body's reload, so loading newer edits or
- * restoring a version keeps what was read instead of reading every page again.
+ * The body under the live document, reading its verified attribution spans from
+ * Rust's SQLite-backed ViewModel slice above History's reload so loading newer
+ * edits or restoring a version stays instant and offline-first.
  */
 function LiveDocumentHistoryBody(
-  params: Omit<DocumentHistoryBodyProps, "attributionSegments" | "uploads">,
+  params: Omit<DocumentHistorySharedProps, "attributionSpans">,
 ) {
-  // When the server stored the upload behind each run of operations.
-  const uploads = useDocumentAttributionRanges(true);
-  // Who uploaded each run of operations, shared by the heatmap and caption.
-  const attributionSegments = useDocumentAttributionSegments(true);
+  const attributionSpans = useDocumentAttributionSpans(true);
   return (
-    <DocumentHistoryBody
-      {...params}
-      attributionSegments={attributionSegments}
-      uploads={uploads}
-    />
+    <DocumentHistoryBody {...params} attributionSpans={attributionSpans} />
   );
 }
 
@@ -206,12 +173,7 @@ function LiveDocument(params: {
       }
       localId={documentSummary.id}
       readOnly={params.readOnly}
-      {...(documentSummary.containerId === null
-        ? {}
-        : { containerId: documentSummary.containerId })}
-      {...(documentSummary.documentId === null
-        ? {}
-        : { documentId: documentSummary.documentId })}
+      {...optionalDocumentIds(documentSummary)}
     >
       {params.children}
     </DocumentsProvider>
@@ -313,11 +275,7 @@ function AdmittedDocumentHistory(params: {
           <LiveDocumentHistoryBody {...body} />
         </LiveDocument>
       ) : (
-        <DocumentHistoryBody
-          {...body}
-          attributionSegments={NO_ATTRIBUTION_SEGMENTS}
-          uploads={null}
-        />
+        <DocumentHistoryBody {...body} attributionSpans={null} />
       )}
     </>
   );

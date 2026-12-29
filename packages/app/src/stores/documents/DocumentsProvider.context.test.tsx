@@ -25,6 +25,7 @@ const expectedKeys = [
   "engineSlice",
   "fieldValidationIssues",
   "icon",
+  "localId",
   "ready",
   "relink",
   "removeAttachment",

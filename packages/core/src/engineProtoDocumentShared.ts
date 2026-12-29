@@ -1,17 +1,25 @@
-import { toOptionalBigInt } from "./engineProtoBackupMethods";
+import { toOptionalBigInt, toOptionalUint32 } from "./engineProtoBackupMethods";
 import type {
   EngineDocumentAttachmentCopy,
-  EngineDocumentAttributionInterval,
+  EngineDocumentAttributionAuthorityKind,
   EngineDocumentBlameReport,
   EngineDocumentFieldBlame,
   EngineDocumentSessionAttachment,
   EngineDocumentSessionRow,
   EngineDocumentValidationIssue,
+  EngineDocumentVerifiedAttributionSpan,
+  EnginePeerWriterAttribution,
 } from "./engineSessionTypes";
 import type {
   EngineWasmDocumentAvatar,
   EngineWasmDocumentSummary,
 } from "./engineWasmTypes";
+import type {
+  EngineInspectDocumentBlameInput,
+  EngineInspectDocumentBlameResult,
+  EngineListDocumentAttributionInput,
+  EngineListDocumentAttributionResult,
+} from "./engineWorkflowTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   DocumentAttachmentCopy,
@@ -22,6 +30,10 @@ import {
   type DocumentRowData,
   type DocumentSummary,
   type DocumentValidationIssue,
+  type DocumentVerifiedAttributionSpan,
+  type InspectDocumentBlameResponse,
+  type ListDocumentAttributionResponse,
+  type PeerWriterAttribution,
 } from "./generated/tearleads/engine/v1/documents_pb";
 import type { LoadDocumentSummaryResponse } from "./generated/tearleads/engine/v1/queries_pb";
 import { assertWellFormedString, TearleadsCoreError } from "./rpc";
@@ -39,16 +51,6 @@ export function toRequiredBigInt(
     );
   }
   return out;
-}
-
-function toInt32(value: number, field: string): number {
-  if (!Number.isInteger(value) || value < -0x8000_0000 || value > 0x7fff_ffff) {
-    throw new TearleadsCoreError(
-      ErrorCode.INVALID_ARGUMENT,
-      `'${field}' must be a 32-bit signed integer`,
-    );
-  }
-  return value;
 }
 
 export function encodeWellFormedStringMap(
@@ -82,20 +84,57 @@ export function encodeNullableStringMap(
   return Object.fromEntries(entries);
 }
 
-export function encodeAttributionIntervals(
-  segments?: ReadonlyArray<EngineDocumentAttributionInterval>,
-) {
-  if (!segments) return [];
-  return segments.map((seg) => ({
-    ...(seg.authorityKind !== undefined
-      ? { authorityKind: seg.authorityKind }
-      : {}),
-    endCounter: toInt32(seg.endCounter, "endCounter"),
-    peerId: seg.peerId,
-    startCounter: toInt32(seg.startCounter, "startCounter"),
-    writerKeyFingerprint: seg.writerKeyFingerprint,
-    writerUserId: seg.writerUserId,
-  }));
+function decodeAuthorityKind(
+  value: string,
+): EngineDocumentAttributionAuthorityKind {
+  if (value === "direct" || value === "local_uncommitted") {
+    return value;
+  }
+  throw new TearleadsCoreError(
+    ErrorCode.INTERNAL,
+    `unknown attribution authorityKind '${value}'`,
+  );
+}
+
+export function mapVerifiedAttributionSpan(
+  span: DocumentVerifiedAttributionSpan,
+): EngineDocumentVerifiedAttributionSpan {
+  return {
+    authorityKind: decodeAuthorityKind(span.authorityKind),
+    endCounter: span.endCounter,
+    peerId: span.peerId,
+    receiveOrder: Number(span.receiveOrder),
+    serverCreatedAt: span.serverCreatedAt,
+    signedAt: span.signedAt,
+    startCounter: span.startCounter,
+    transparencyLeafIndex:
+      span.transparencyLeafIndex !== undefined
+        ? Number(span.transparencyLeafIndex)
+        : null,
+    transparencyLogId: span.transparencyLogId ?? null,
+    transparencyTreeSize:
+      span.transparencyTreeSize !== undefined
+        ? Number(span.transparencyTreeSize)
+        : null,
+    updateId: span.updateId,
+    writerDeviceId: span.writerDeviceId,
+    writerKeyFingerprint: span.writerKeyFingerprint,
+    writerUserId: span.writerUserId,
+  };
+}
+
+export function mapPeerWriters(
+  peerWriters: Readonly<Record<string, PeerWriterAttribution>>,
+): Readonly<Record<string, EnginePeerWriterAttribution>> {
+  return Object.fromEntries(
+    Object.entries(peerWriters).map(([peerId, writer]) => [
+      peerId,
+      {
+        writerKeyFingerprint: writer.writerKeyFingerprint,
+        writerUserId: writer.writerUserId,
+      },
+    ]),
+  );
 }
 
 export function mapDocumentRowData(
@@ -254,5 +293,63 @@ export function mapDocumentSummary(
     organizationId: entry.organizationId ?? null,
     title: entry.title,
     updatedAt: entry.updatedAt,
+  };
+}
+
+export function buildInspectDocumentBlameRequest(
+  params: EngineInspectDocumentBlameInput,
+) {
+  return {
+    ...(params.appKind !== undefined ? { appKind: params.appKind } : {}),
+    localId: params.localId,
+    ...(params.maxCharacters !== undefined
+      ? {
+          maxCharacters: toOptionalUint32(
+            params.maxCharacters,
+            "maxCharacters",
+          ),
+        }
+      : {}),
+    ...(params.stopIndex !== undefined
+      ? { stopIndex: toOptionalBigInt(params.stopIndex, "stopIndex", false) }
+      : {}),
+  };
+}
+
+export function mapInspectDocumentBlameResponse(
+  res: InspectDocumentBlameResponse,
+): EngineInspectDocumentBlameResult {
+  if (!res.blame) {
+    throw new Error("Missing blame report in inspectDocumentBlame response");
+  }
+  return {
+    blame: mapBlameReport(res.blame),
+    localId: res.localId,
+    stopCount: Number(res.stopCount),
+    stopIndex: Number(res.stopIndex),
+  };
+}
+
+export function buildListDocumentAttributionRequest(
+  params: EngineListDocumentAttributionInput,
+) {
+  return {
+    ...(params.appKind !== undefined ? { appKind: params.appKind } : {}),
+    localId: params.localId,
+  };
+}
+
+export function mapListDocumentAttributionResponse(
+  res: ListDocumentAttributionResponse,
+): EngineListDocumentAttributionResult {
+  return {
+    contributors: res.contributors.map((c) => ({
+      opCount: Number(c.opCount),
+      writerKeyFingerprint: c.writerKeyFingerprint,
+      writerUserId: c.writerUserId,
+    })),
+    localId: res.localId,
+    peerWriters: mapPeerWriters(res.peerWriters),
+    spans: res.spans.map(mapVerifiedAttributionSpan),
   };
 }

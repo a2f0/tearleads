@@ -28,9 +28,9 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::proto_documents_encode::{
-    decode_attribution_intervals, decode_opt_stop_index, encode_blame_report_proto,
-    encode_founding_update_proto, encode_history_change_proto, encode_history_stop_proto,
-    encode_history_view_proto, encode_session_snapshot_proto, extract_blob_override,
+    decode_opt_stop_index, encode_blame_report_proto, encode_founding_update_proto,
+    encode_history_change_proto, encode_history_stop_proto, encode_history_view_proto,
+    encode_session_snapshot_proto, extract_blob_override,
 };
 use crate::slice_dirty::dirty_slices_for_document_write;
 
@@ -384,11 +384,11 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
         let app_kind = validate_opt_non_empty(request.app_kind.as_deref(), "appKind")?
             .unwrap_or(DOCUMENTS_APP_KIND);
         let stop_index = decode_opt_stop_index(request.stop_index, "stopIndex")?;
-        let segments = decode_attribution_intervals(&request.attribution_segments)?;
-        let include_blame = request.include_blame.unwrap_or(!segments.is_empty());
+        let include_blame = request.include_blame.unwrap_or(false);
 
         let out = inspect_document_history_core(
             self.host,
+            self.state,
             &InspectHistoryCoreInput {
                 local_id,
                 app_kind,
@@ -397,7 +397,6 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
                 include_diff: request.include_diff,
                 include_founding: request.include_founding_update,
                 include_blame,
-                segments: (!segments.is_empty()).then_some(segments.as_slice()),
             },
         )
         .map_err(EngineProtoError::from_cmd_err)?;

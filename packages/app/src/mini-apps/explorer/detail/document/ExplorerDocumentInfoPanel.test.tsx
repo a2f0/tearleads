@@ -64,9 +64,7 @@ test("attribution sections live on their own tab, not the general tab", async ()
   expect(view.queryByText("General Details")).toBeNull();
 });
 
-// A local-only document has no remote info, which every Attribution section
-// reads; the tab says so instead of rendering blank.
-test("attribution tab says remote attribution is unavailable without remote info", async () => {
+test("attribution tab shows local-first attribution even without remote info", async () => {
   const view = renderDocumentInfoPanel({
     fallbackDocumentSummary: documentSummary,
     loadDocumentInfo: async () => ({ ...documentInfo, remoteInfo: null }),
@@ -75,8 +73,26 @@ test("attribution tab says remote attribution is unavailable without remote info
   await view.findByText("General Details");
   openAttributionTab(view);
 
+  expect(await view.findByText("7 ops")).toBeTruthy();
+});
+
+test("attribution tab reports unavailable when local attribution could not be read", async () => {
+  const view = renderDocumentInfoPanel({
+    fallbackDocumentSummary: documentSummary,
+    loadDocumentInfo: async () => ({
+      ...documentInfo,
+      attribution: null,
+      remoteInfo: null,
+    }),
+  });
+
+  await view.findByText("General Details");
+  openAttributionTab(view);
+
   expect(
-    await view.findByText("Remote document attribution info is unavailable."),
+    await view.findByText(
+      "Edit attribution could not be loaded. Try again after the next refresh.",
+    ),
   ).toBeTruthy();
 });
 
@@ -112,66 +128,18 @@ test("document info requests profile hydration for its contributors", async () =
   );
 });
 
-// Edit Ranges is flag-gated, so the truncated-attribution copy must not send
-// viewers to a section most of them cannot see.
-test("truncated attribution never points at the gated edit ranges", async () => {
-  const view = renderDocumentInfoPanel({
-    fallbackDocumentSummary: documentSummary,
-    loadDocumentInfo: async () => ({
-      ...documentInfo,
-      remoteInfo: {
-        ...documentInfo.remoteInfo,
-        attributionStatus: "truncated",
-      },
-    }),
-  });
-
-  openAttributionTab(view);
-  expect(
-    await view.findByText(
-      "Edit attribution is too large for a complete summary.",
-    ),
-  ).toBeTruthy();
-  expect(view.queryByText(/Edit Ranges/)).toBeNull();
-});
-
-test("document info does not load detailed edit ranges until requested", async () => {
-  let rangeRequestCount = 0;
+test("document info expands local SQLite edit ranges without remote pagination", async () => {
   const view = renderDocumentInfoPanel({
     fallbackDocumentSummary: documentSummary,
     showDocumentEditRanges: true,
-    loadDocumentAttributionRanges: async () => {
-      rangeRequestCount += 1;
-      return {
-        attributionRevision: 7,
-        documentId: "document-1",
-        hasMore: false,
-        items: [
-          {
-            authorityKind: "direct",
-            endCounter: 7,
-            peerId: "peer-1",
-            startCounter: 0,
-            createdAt: "2030-01-01T10:00:00.000Z",
-            signedAt: "2030-01-01T09:59:59.000Z",
-            updateId: "update-1",
-            writerKeyFingerprint: "writer-fingerprint-1",
-            writerUserId: "writer-1",
-          },
-        ],
-        nextCursor: null,
-        voidUpdateIds: [],
-      };
-    },
   });
 
   openAttributionTab(view);
   await view.findByRole("button", { name: "Show edit ranges" });
-  expect(rangeRequestCount).toBe(0);
+  expect(view.container.querySelector("table")).toBeNull();
   fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
 
-  await waitFor(() => expect(rangeRequestCount).toBe(1));
-  expect(view.getByText("update-1")).toBeTruthy();
+  expect(await view.findByText("update-1")).toBeTruthy();
 });
 
 test("document info links tab renders linked containers", async () => {

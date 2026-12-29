@@ -381,6 +381,15 @@ describe.if(hasNative)(
             text: "remote blame body",
           },
         });
+        const attr = await client.dispatch({
+          method: "listDocumentAttribution",
+          params: { localId: "doc-r1" },
+        });
+        expect(attr.kind).toBe("documentAttribution");
+        if (attr.kind === "documentAttribution") {
+          expect(attr.result.localId).toBe("doc-r1");
+        }
+
         const blame = await client.dispatch({
           method: "inspectDocumentBlame",
           params: { localId: "doc-r1" },

@@ -300,15 +300,14 @@ organization, and "another organization cannot sync" never showed.
 
 ### 11. Attribution includes rejected updates
 
-**Fixed** (B13): `EngineQueryService/ListDocumentFinalVoidUpdateIds`
+**Fixed** (B13, superseded by #4643): `EngineQueryService/ListDocumentFinalVoidUpdateIds`
 ([`proto_queries.rs`](../../../packages/core/crates/tearleads-runtime/src/proto_queries.rs))
 reads final void verdicts via `list_final_void_update_ids`
-([`verdicts.rs:108`](../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)).
-[`engineRuntimeShellAttribution.ts`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShellAttribution.ts)
-filters `loadDocumentEditAttribution` and `loadDocumentAttributionRanges` (using
-the single compact endpoint when there are no local voids),
-[`documentInfo.ts`](../../../packages/app/src/stores/explorer/documentInfo.ts)
-populates `voidUpdateCount`, and the harness's raw-SQL filter was removed.
+([`verdicts.rs:108`](../../../packages/core/crates/tearleads-client/src/repos/verdicts.rs)),
+and #4643 replaced HTTP `/attribution` filtering with the local SQLite
+`document_verified_attribution` ledger served directly by
+[`proto_documents_attribution.rs`](../../../packages/core/crates/tearleads-runtime/src/proto_documents_attribution.rs)
+and [`documentInfoLocal.ts`](../../../packages/app/src/stores/explorer/documentInfoLocal.ts).
 
 Before (`5eb6eb47f`), the shell returned the server's attribution unfiltered and
 reported `voidUpdateCount: 0`.
@@ -451,7 +450,7 @@ These are the jobs it does that the app does not, or does elsewhere.
 | --- | --- |
 | Fills in the device's signer ([`engineDeviceSecondaryFacades.ts:167`](../../../packages/bob-and-alice/src/harness/engineDeviceSecondaryFacades.ts)) | Nothing. Entry 6 |
 | Installs the credentials again and syncs after two-factor is turned on (`engineDeviceSecondaryFacades.ts:49`) | Removed in B7d; [`enableEngineTwoFactor`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) wakes parked writes directly |
-| Leaves rejected updates out of attribution (`engineDeviceAttribution.ts:37`) | Removed in B13; [`engineRuntimeShellAttribution.ts`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShellAttribution.ts) filters through `ListDocumentFinalVoidUpdateIds` |
+| Leaves rejected updates out of attribution (`engineDeviceAttribution.ts:37`) | Removed in B13 / superseded by #4643: Rust pull/push settlement writes only verified spans to SQLite (`document_verified_attribution`) served by [`proto_documents_attribution.rs`](../../../packages/core/crates/tearleads-runtime/src/proto_documents_attribution.rs) |
 | Installs the credentials again after a login, a new organization or a recovery (`engineDeviceAuthFacade.ts:52`) | [`useEngineLiveSync.ts:175`](../../../packages/app/src/providers/engine/useEngineLiveSync.ts) does |
 | Renews expired sessions ([`engineDeviceSdk.ts:108`](../../../packages/bob-and-alice/src/harness/engineDeviceSdk.ts)) | [`useEngineSessionRenewal.ts:18`](../../../packages/app/src/providers/crypto/useEngineSessionRenewal.ts) does |
 | Tells the engine about the network | `useEngineLiveSync.ts` does |

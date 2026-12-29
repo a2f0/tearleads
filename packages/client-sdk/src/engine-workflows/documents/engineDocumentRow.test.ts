@@ -4,8 +4,6 @@ import {
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
 import type { DocumentRow } from "../../data/documents/documentRowTypes";
-import { writerByPeerId } from "../../data/documents/editAttribution";
-import type { DocumentAttributionInterval } from "../../data/documents/editAttributionTypes";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -94,29 +92,22 @@ async function signedByAdaAndBen() {
   const { history } = await openEngineDocumentHistory(client, LOCAL_ID);
   if (!history) throw new Error("the document has no history");
   const first = history.stops[0]?.peerId;
-  const segments = history.stops.map(
-    (stop): DocumentAttributionInterval => ({
-      authorityKind: "direct",
-      endCounter: stop.endCounter,
-      peerId: stop.peerId,
-      startCounter: stop.startCounter,
-      writerKeyFingerprint: stop.peerId === first ? "key-ada" : "key-ben",
-      writerUserId: stop.peerId === first ? ADA : BEN,
-    }),
-  );
-  expect(new Set(segments.map(({ peerId }) => peerId)).size).toBe(2);
-  return { history, segments };
+  const peerWriters = new Map<string, string>();
+  for (const stop of history.stops) {
+    peerWriters.set(stop.peerId, stop.peerId === first ? ADA : BEN);
+  }
+  expect(peerWriters.size).toBe(2);
+  return { history, peerWriters };
 }
 
 /** Whom the app names for the row and for each of its cells. */
 function writersOf(
   row: DocumentRow | undefined,
-  segments: ReadonlyArray<DocumentAttributionInterval>,
+  peerWriters: ReadonlyMap<string, string>,
 ) {
   if (!row) throw new Error("the document has no row");
-  const byPeer = writerByPeerId(segments);
   const writer = (peer: string | null | undefined) =>
-    byPeer.get(peer ?? "")?.writerUserId ?? null;
+    peerWriters.get(peer ?? "") ?? null;
   return {
     cells: Object.fromEntries(
       Object.keys(row.fields).map((key) => [
@@ -144,14 +135,14 @@ afterEach(() => {
 test("a row names the writer of each cell and of its creation and last change", async () => {
   const added = writeRow("the browser of Ada", ADA, ADDRESS);
   const changed = writeRow("the browser of Ben", CLAIMED, { locality: "Bern" });
-  const { segments } = await signedByAdaAndBen();
+  const { peerWriters } = await signedByAdaAndBen();
 
-  expect(writersOf(added, segments)).toEqual({
+  expect(writersOf(added, peerWriters)).toEqual({
     cells: BY_ADA,
     created: ADA,
     updated: ADA,
   });
-  expect(writersOf(changed, segments)).toEqual({
+  expect(writersOf(changed, peerWriters)).toEqual({
     cells: { ...BY_ADA, locality: BEN },
     created: ADA,
     updated: BEN,
@@ -175,18 +166,18 @@ test("the stored document holds the row as the open one does", () => {
 test("an earlier version names the writers that its cells had then", async () => {
   writeRow("the browser of Ada", ADA, ADDRESS);
   writeRow("the browser of Ben", CLAIMED, { locality: "Bern" });
-  const { history, segments } = await signedByAdaAndBen();
+  const { history, peerWriters } = await signedByAdaAndBen();
 
   const last = history.stops.length - 1;
   await history.ensureStopLoaded?.(last - 1);
   await history.ensureStopLoaded?.(last);
 
-  expect(writersOf(history.viewAt(last).rows[0], segments)).toEqual({
+  expect(writersOf(history.viewAt(last).rows[0], peerWriters)).toEqual({
     cells: { ...BY_ADA, locality: BEN },
     created: ADA,
     updated: BEN,
   });
-  expect(writersOf(history.viewAt(last - 1).rows[0], segments)).toEqual({
+  expect(writersOf(history.viewAt(last - 1).rows[0], peerWriters)).toEqual({
     cells: BY_ADA,
     created: ADA,
     updated: ADA,
@@ -196,8 +187,10 @@ test("an earlier version names the writers that its cells had then", async () =>
 test("nobody is named for a peer that no signed update covers", async () => {
   writeRow("the browser of Ada", ADA, ADDRESS);
   const row = writeRow("the browser of Ben", CLAIMED, { locality: "Bern" });
-  const { segments } = await signedByAdaAndBen();
-  const ofAda = segments.filter((segment) => segment.writerUserId === ADA);
+  const { peerWriters } = await signedByAdaAndBen();
+  const ofAda = new Map(
+    [...peerWriters.entries()].filter(([, userId]) => userId === ADA),
+  );
 
   // The row says who wrote it, but only the device that wrote it says so.
   expect(row).toMatchObject({ createdBy: ADA, updatedBy: CLAIMED });

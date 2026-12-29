@@ -34,7 +34,7 @@ const KIND: &str = "remoteContainerMutation";
 
 /// What is read, and how far the read has come.
 pub(crate) enum SteppedRead {
-    /// Writes no rows of the note.
+    /// Verifies signed history and backfills verified attribution when matched.
     DocumentHistory(VerifyDocumentHistoryStepMachine),
     FolderAccess(Box<ReadFolderAccessStepMachine>),
     DocumentAccess(Box<ReadDocumentAccessStepMachine>),
@@ -46,6 +46,16 @@ impl SteppedRead {
             Self::DocumentHistory(_) => ContainerOperation::VerifyDocumentHistory,
             Self::FolderAccess(_) => ContainerOperation::ReadFolderAccess,
             Self::DocumentAccess(_) => ContainerOperation::ReadDocumentAccess,
+        }
+    }
+
+    fn invalidate_if_verified_history(&self, payload: &Value, effects: &mut Vec<HostEffect>) {
+        if matches!(self, Self::DocumentHistory(_))
+            && payload.get("status").and_then(Value::as_str) == Some("verified")
+        {
+            effects.push(HostEffect::InvalidateSlices {
+                slice_keys: vec!["document-session".to_owned(), "document-history".to_owned()],
+            });
         }
     }
 
@@ -96,6 +106,7 @@ impl WasmSyncRuntime {
         let request = match self.step_read(host, now_ms, &mut read, None) {
             Ok(SyncStepProgress::NeedHttp(request)) => request,
             Ok(SyncStepProgress::Done(payload)) => {
+                read.invalidate_if_verified_history(&payload, &mut effects);
                 self.settle_refuted_role_followups(host, now_ms, &mut effects);
                 return Ok((effects, Some(read.finished(workflow_id, true, payload))));
             }
@@ -164,6 +175,7 @@ impl WasmSyncRuntime {
                 None
             }
             Ok(SyncStepProgress::Done(payload)) => {
+                st.read.invalidate_if_verified_history(&payload, effects);
                 self.settle_refuted_role_followups(host, now_ms, effects);
                 Some(st.read.finished(workflow_id, true, payload))
             }

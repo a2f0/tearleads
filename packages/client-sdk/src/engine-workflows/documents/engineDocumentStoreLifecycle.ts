@@ -1,9 +1,6 @@
 import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
-import type {
-  DocumentAttachmentStatus,
-  DocumentSnapshot,
-} from "../../stores/documents/types";
+import type { DocumentAttachmentStatus } from "../../stores/documents/types";
 import { refreshEngineUnsavedDocuments } from "../engineDocumentWritesRegistry";
 import {
   buildOpenSessionParams,
@@ -364,18 +361,6 @@ async function runWhileSessionClosed<T>(
   }
 }
 
-/** Whether the server may have other signatures of the document than before. */
-function hasNewsOfServer(
-  before: DocumentSnapshot,
-  after: DocumentSnapshot,
-): boolean {
-  return (
-    before.syncing !== after.syncing ||
-    before.hasPendingLocalWrites !== after.hasPendingLocalWrites ||
-    before.versionVector !== after.versionVector
-  );
-}
-
 export function createDocumentStoreLifecycle(
   client: EngineClient,
   localId: string,
@@ -388,17 +373,7 @@ export function createDocumentStoreLifecycle(
     readonly onSyncReady: () => void;
   },
 ) {
-  let published = state.snapshot;
   const emit = () => {
-    const { snapshot } = state;
-    // The API client does not see what the engine syncs. A listener may read the
-    // signatures right away, and an answer from before this would lack some.
-    if (snapshot.documentId && hasNewsOfServer(published, snapshot)) {
-      state.runtime.apiClient.invalidateDocumentAttribution(
-        snapshot.documentId,
-      );
-    }
-    published = snapshot;
     for (const listener of Array.from(state.listeners)) listener();
     refreshEngineUnsavedDocuments(client);
   };

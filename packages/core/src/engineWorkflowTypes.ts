@@ -1,6 +1,7 @@
 import type {
-  EngineDocumentAttributionInterval,
   EngineDocumentBlameReport,
+  EngineDocumentVerifiedAttributionSpan,
+  EnginePeerWriterAttribution,
 } from "./engineSessionTypes";
 import type {
   EngineWasmBackupExportOptions,
@@ -157,7 +158,6 @@ export interface EngineInspectDocumentBlameInput {
   readonly appKind?: string;
   readonly maxCharacters?: number;
   readonly stopIndex?: number;
-  readonly attributionSegments?: ReadonlyArray<EngineDocumentAttributionInterval>;
 }
 
 export interface EngineInspectDocumentBlameResult {
@@ -165,6 +165,20 @@ export interface EngineInspectDocumentBlameResult {
   readonly stopCount: number;
   readonly stopIndex: number;
   readonly blame: EngineDocumentBlameReport;
+}
+
+export interface EngineListDocumentAttributionInput {
+  readonly localId: string;
+  readonly appKind?: string;
+}
+
+export interface EngineListDocumentAttributionResult {
+  readonly localId: string;
+  readonly spans: ReadonlyArray<EngineDocumentVerifiedAttributionSpan>;
+  readonly contributors: ReadonlyArray<
+    EnginePeerWriterAttribution & { readonly opCount: number }
+  >;
+  readonly peerWriters: Readonly<Record<string, EnginePeerWriterAttribution>>;
 }
 
 export interface EngineOrgDeviceDocumentUsageBreakdown {
@@ -381,6 +395,9 @@ export interface EngineWorkflowMethods {
   inspectDocumentBlame(
     params: EngineInspectDocumentBlameInput,
   ): EngineInspectDocumentBlameResult;
+  listDocumentAttribution(
+    params: EngineListDocumentAttributionInput,
+  ): EngineListDocumentAttributionResult;
   measureOrgDeviceDataUsage(
     organizationId: string,
   ): EngineOrgDeviceDataUsageResult;

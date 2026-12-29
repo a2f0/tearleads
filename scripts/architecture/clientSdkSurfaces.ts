@@ -24,7 +24,6 @@ export const documentStoreSurface = [
   `${sdk}/data/documents/documentRowTypes.ts`,
   `${sdk}/data/documents/documentSearchProjection.ts`,
   `${sdk}/data/documents/documentSummary.ts`,
-  `${sdk}/data/documents/editAttribution.ts`,
   `${sdk}/data/documents/envFile.ts`,
   `${sdk}/stores/documents/types.ts`,
   `${sdk}/workflows/documents/attachments/thumbnailDrawLog.ts`,

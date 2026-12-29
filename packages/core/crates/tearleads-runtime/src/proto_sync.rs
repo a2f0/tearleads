@@ -26,7 +26,9 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
-use crate::proto_sync_creds::handle_install_credentials;
+use crate::proto_sync_creds::{
+    SYNC_CREDENTIALS_SLICES, handle_install_credentials, status_after_credential_change,
+};
 pub(crate) use crate::proto_sync_helpers::{
     SYNC_LIFECYCLE_SLICES, decode_http_response_proto, encode_current_status,
     finalize_sync_delta_slices, finalize_sync_workflow_slices, handle_clear_remote_sync_state,
@@ -56,7 +58,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 device_id,
             },
         );
-        let status = status_after_change(self.state)?;
+        let status = status_after_credential_change(self.state)?;
         Ok(SyncInitResponse { status })
     }
 
@@ -84,7 +86,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             },
         )
         .map_err(EngineProtoError::from_cmd_err)?;
-        let status = status_after_change(self.state)?;
+        let status = status_after_credential_change(self.state)?;
         Ok(SyncSetSessionResponse { status })
     }
 
@@ -314,7 +316,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         let revoke = request.revoke_session.unwrap_or(true);
         let (effects, workflow) = require_sync(self.state)?.logout_with_options(self.host, revoke);
         let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
-        self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
+        self.state.bump_slices(SYNC_CREDENTIALS_SLICES);
         Ok(SyncLogoutResponse { status })
     }
 

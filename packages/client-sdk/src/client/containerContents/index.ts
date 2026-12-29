@@ -30,7 +30,18 @@ export type {
   ContainerInfo,
   ContainerShareAccessLevel,
 } from "../../workflows/container-contents/info/containerInfoTypes";
-export type { DocumentInfo } from "../../workflows/container-contents/info/documentInfoTypes";
+export type {
+  DocumentAttributionAuthorityKind,
+  DocumentBlameRange,
+  DocumentCharacterBlame,
+  DocumentCharacterBlameSummary,
+  DocumentContributor,
+  DocumentFieldBlame,
+  DocumentInfo,
+  DocumentInfoAttributionDetails,
+  DocumentPeerWriterAttribution,
+  DocumentVerifiedAttributionSpan,
+} from "../../workflows/container-contents/info/documentInfoTypes";
 export type {
   PendingHeldPlace,
   PendingWriteQueueItem,
@@ -59,8 +70,6 @@ export type {
   ContainerDocumentLinks,
   CopyDocumentToContainerInput,
   CopyDocumentToContainerResult,
-  DocumentAttributionRangesInput,
-  DocumentAttributionRangesPage,
   DocumentSearchBackfillProgress,
   MergeDocumentSummary,
   MoveDocumentToContainerInput,

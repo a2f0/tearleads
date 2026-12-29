@@ -153,7 +153,11 @@ fn decode_vv_spans_from_zero(
 
 /// Decodes any pre-v36 committed attribution coverage baseline stored on
 /// `document_sync_progress.attribution_baseline_version`.
-pub(super) fn read_attribution_baseline_spans<S: StoragePort + ?Sized>(
+///
+/// # Errors
+/// Returns [`RepoError`] if the progress row cannot be read or holds an
+/// invalid version vector.
+pub fn read_attribution_baseline_spans<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
@@ -170,7 +174,7 @@ pub(super) fn read_attribution_baseline_spans<S: StoragePort + ?Sized>(
 /// Decodes all already-committed counters for `(app_kind, local_id)` from
 /// `documents.committed_version` and `document_sync_progress.attribution_baseline_version`
 /// so committed operations are never misclassified as `local_uncommitted`.
-fn read_committed_and_baseline_spans<S: StoragePort + ?Sized>(
+pub(super) fn read_committed_and_baseline_spans<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,

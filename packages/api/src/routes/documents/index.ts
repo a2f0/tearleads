@@ -4,7 +4,6 @@ import type { SessionEnv } from "../../middleware/session";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { createDocumentAttachmentsRoute } from "./attachments";
-import { createDocumentAttributionRoute } from "./attribution";
 import { createDocumentDekLogRoute } from "./dekLog";
 import { createDocumentMutationsRoute } from "./mutations";
 import { createDocumentWriterProjectionRoute } from "./writerProjection";
@@ -25,10 +24,6 @@ export function createDocumentsRouter({
   documentsRouter.route(
     "/",
     createDocumentAttachmentsRoute({ requireAuth, runtime }),
-  );
-  documentsRouter.route(
-    "/",
-    createDocumentAttributionRoute({ requireAuth, runtime }),
   );
   documentsRouter.route(
     "/",

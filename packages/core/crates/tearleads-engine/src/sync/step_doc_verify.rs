@@ -1,12 +1,13 @@
-//! Read-only raw signed-history verification machine delegating pull/DEK/peer-warmup
-//! orchestration to [`super::step_doc_pull::DrainPullPagesStep`].
+//! Signed-history verification machine delegating pull/DEK/peer-warmup
+//! orchestration to [`super::step_doc_pull::DrainPullPagesStep`] and
+//! backfilling `document_verified_attribution` when verification matches.
 
 use std::fmt;
 use tearleads_core::canonical::StringSet;
 
 use loro::LoroDoc;
 use serde_json::Value;
-use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::document_runtime::LoroWindowKind;
 use tearleads_client::repos::verdicts::{DocumentVoidStage, list_recorded_import_voids};
 
@@ -33,6 +34,7 @@ use super::step_doc_pull_dek::{PullPageContext, PulledDocScope};
 pub(super) use super::step_doc_verify_report::VerifyStopReason;
 use super::step_doc_verify_report::{
     VerifyHistoryReportInput, append_credited_page_updates, build_verify_history_report,
+    local_author_from_mutation_author,
 };
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
@@ -370,20 +372,22 @@ impl VerifyDocumentHistoryStepMachine {
         self
     }
 
-    /// Compares the copy of this device with what was read.
-    fn report<S: StoragePort + ?Sized>(
+    fn report<P: StepPorts>(
         &self,
-        storage: &mut S,
+        deps: &mut StepRuntimeDeps<'_, P>,
         scratch: &VerifyScratchState,
     ) -> Result<Value, SyncError> {
+        let local_author = local_author_from_mutation_author(deps.exec.author());
         build_verify_history_report(
-            storage,
+            deps.storage,
             &VerifyHistoryReportInput {
                 app_kind: &self.app_kind,
                 local_id: &self.local_id,
+                document_id: &self.document_id,
                 signed: &scratch.signed,
                 stop_reason: scratch.stop_reason,
                 credited: &scratch.credited,
+                local_author: &local_author,
                 served_update_count: scratch.served_update_count,
                 void_update_count: scratch.void_update_count,
             },
@@ -471,9 +475,7 @@ impl VerifyDocumentHistoryStepMachine {
                         }
                         SyncStepProgress::Done(_) => {
                             let scratch = sub.take_verify_scratch().unwrap_or_default();
-                            return self
-                                .report(deps.storage, &scratch)
-                                .map(SyncStepProgress::Done);
+                            return self.report(deps, &scratch).map(SyncStepProgress::Done);
                         }
                     }
                 }

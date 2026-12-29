@@ -49,6 +49,7 @@ function ContactsDetailRoute({
     enabled:
       model.route === "selection" &&
       selected?.rows?.some(isContactAddressRow) === true,
+    localId: selected?.id ?? null,
     serverCopy: selected?.serverCopy ?? UNOPENED_SERVER_COPY,
   });
   return (

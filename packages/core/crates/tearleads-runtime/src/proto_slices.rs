@@ -35,6 +35,7 @@ use crate::proto_containers_recovery::usize_to_u64;
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, usize_to_u32, validate_opt_limit, validate_opt_non_empty,
 };
+use crate::proto_documents_attribution::read_document_slice_attribution_proto;
 use crate::proto_sync_status::encode_sync_status_proto;
 
 const MAX_FAVORITE_IDS: usize = 500;
@@ -154,6 +155,9 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
                 local_id: None,
                 document: None,
                 container_ids: Vec::new(),
+                attribution_spans: Vec::new(),
+                peer_writers: std::collections::HashMap::new(),
+                attribution_baseline_peers: Vec::new(),
             });
         };
         let document = match self.read_document(ReadDocumentRequest {
@@ -168,10 +172,14 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
                 local_id: local_id.clone(),
             })?
             .container_ids;
+        let attribution = read_document_slice_attribution_proto(self.host, self.state, &local_id)?;
         Ok(DocumentSessionSliceState {
             local_id: Some(local_id),
             document,
             container_ids,
+            attribution_spans: attribution.spans,
+            peer_writers: attribution.peer_writers,
+            attribution_baseline_peers: attribution.baseline_peers,
         })
     }
 
@@ -185,6 +193,7 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
             return Ok(DocumentHistorySliceState {
                 local_id: None,
                 updates: Vec::new(),
+                attribution_spans: Vec::new(),
             });
         };
         let updates = self
@@ -194,9 +203,11 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
                 limit: p.limit,
             })?
             .updates;
+        let attribution = read_document_slice_attribution_proto(self.host, self.state, &local_id)?;
         Ok(DocumentHistorySliceState {
             local_id: Some(local_id),
             updates,
+            attribution_spans: attribution.spans,
         })
     }
 

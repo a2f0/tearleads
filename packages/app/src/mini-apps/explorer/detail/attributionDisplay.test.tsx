@@ -11,6 +11,7 @@ import {
   ExplorerDocumentInfoFieldBlameSection,
 } from "./document/ExplorerDocumentInfoGeneralSections";
 import {
+  createAttributionDetails,
   createDocumentInfo,
   createRemoteInfo,
 } from "./document/ExplorerDocumentInfoSections.testFixtures";
@@ -18,15 +19,12 @@ import {
 afterEach(() => cleanup());
 
 function createAttributionDocumentInfo(
-  remoteOverrides: Partial<NonNullable<DocumentInfo["remoteInfo"]>>,
+  attributionOverrides: Partial<NonNullable<DocumentInfo["attribution"]>>,
 ): DocumentInfo {
   return createDocumentInfo({
     attachments: [],
-    remoteInfo: {
-      ...createRemoteInfo([]),
-      attributionRevision: 1,
-      ...remoteOverrides,
-    },
+    attribution: createAttributionDetails(attributionOverrides),
+    remoteInfo: createRemoteInfo([]),
   });
 }
 

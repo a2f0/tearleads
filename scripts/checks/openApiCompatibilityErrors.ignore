@@ -1,0 +1,6 @@
+# Issue #4643: retire legacy `GET /documents/{documentId}/attribution` and
+# `GET /documents/{documentId}/attribution/ranges` now that attribution is
+# served locally from the Rust SQLite `document_verified_attribution` ledger.
+# Remove these exact diagnostics as soon as main contains the new contract.
+GET /documents/{documentId}/attribution API path removed without deprecation
+GET /documents/{documentId}/attribution/ranges API path removed without deprecation

@@ -1,4 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
+import type { DocumentVerifiedAttributionSpan } from "@tearleads/client-sdk";
 import {
   buildVerifiedDocumentInfoRemoteDetails,
   listEngineDocumentFinalVoidUpdateIds,
@@ -46,28 +47,48 @@ interface CreditedRun {
   readonly writerUserId: string;
 }
 
-interface UploadRun extends CreditedRun {
-  readonly createdAt: string;
-  readonly updateId: string;
+async function readLocalAttribution(device: Device, localId: string) {
+  const res = await device.engine.dispatch({
+    method: "listDocumentAttribution",
+    params: { localId },
+  });
+  if (res.kind !== "documentAttribution") {
+    throw new Error(`Expected documentAttribution, got ${res.kind}`);
+  }
+  return res.result;
 }
 
-/** Every range `device` reads for the document, page by page. */
-async function attributionRanges(device: Device, documentId: string) {
-  const ranges: UploadRun[] = [];
-  const voidUpdateIds = new Set<string>();
-  let cursor: string | null = null;
-  do {
-    const page =
-      await device.sdk.containerContents.loadDocumentAttributionRanges({
-        cursor,
-        documentId,
-        limit: 500,
-      });
-    ranges.push(...page.items);
-    for (const voidId of page.voidUpdateIds) voidUpdateIds.add(voidId);
-    cursor = page.nextCursor;
-  } while (cursor !== null);
-  return { ranges, voidUpdateIds: [...voidUpdateIds] };
+async function readSessionSliceAttribution(device: Device, localId: string) {
+  const res = await device.engine.dispatch({
+    method: "getSliceSnapshot",
+    params: { localId },
+    slice: "document-session",
+  });
+  if (
+    res.kind !== "sliceSnapshot" ||
+    res.snapshot.slice !== "document-session"
+  ) {
+    throw new Error("Expected document-session slice snapshot");
+  }
+  return {
+    peerWriters: res.snapshot.state.peerWriters,
+    spans: res.snapshot.state.attributionSpans,
+  };
+}
+
+async function readHistorySliceSpans(device: Device, localId: string) {
+  const res = await device.engine.dispatch({
+    method: "getSliceSnapshot",
+    params: { localId },
+    slice: "document-history",
+  });
+  if (
+    res.kind !== "sliceSnapshot" ||
+    res.snapshot.slice !== "document-history"
+  ) {
+    throw new Error("Expected document-history slice snapshot");
+  }
+  return res.snapshot.state.attributionSpans;
 }
 
 function covering<T extends CreditedRun>(
@@ -112,6 +133,15 @@ function documentWrites(device: Device, documentId: string, from: number) {
     .slice(from)
     .filter(documentWrite(documentId))
     .map(({ errorCode, status }) => ({ errorCode, status }));
+}
+
+function assertZeroAttributionHttpRequests(devices: readonly Device[]): void {
+  for (const device of devices) {
+    const attributionCalls = device.transport.history.filter((entry) =>
+      entry.path.includes("/attribution"),
+    );
+    expect(attributionCalls).toEqual([]);
+  }
 }
 
 /**
@@ -161,18 +191,13 @@ async function forgeSpanOnPeer(input: {
 }
 
 // A writer signs an update whose declared span claims operations of another
-// writer's peer that the other writer has not made yet. The API credits each
-// operation to the earliest update whose span covers it, so it would credit
-// the other writer's later edit to the false update, and History would bound
-// that edit by the false update's upload time. A reader that voided the
-// false update credits nobody with those operations, in its per-upload
-// ranges (History, Explorer), its compact segments (row writers), and
-// Info's contributors alike.
-//
-// Peer ownership refuses such a span from another user, so the false update
-// here comes from the same user's other device: each device writes on its
-// own peer, and ownership is per user.
-test("a reader credits no void update with another writer's later edit", async () => {
+// device's peer that the peer has not made yet. Every reader's Rust pull judge
+// voids the forged update before writing `document_verified_attribution`. When
+// Bob later uploads his real edit covering those counters, the local SQLite
+// attribution ledger automatically credits Bob's valid update — and bounds
+// History's upload time by Bob's real upload timestamp — with zero HTTP
+// attribution requests, both online and offline.
+test("local attribution ledger ignores void overclaims, credits Bob's later valid update, and makes zero HTTP attribution calls", async () => {
   expect(engineHostForNewDevices()).toBe("wasm");
   world = await World.create();
   const alice = await world.register("alice");
@@ -185,10 +210,16 @@ test("a reader credits no void update with another writer's later edit", async (
   if (!reader) throw new Error("Expected Bob's device");
   await world.editDocument(bob, document, "seed\nbob\n", reader);
 
-  const [bobRun] = (
-    await attributionRanges(reader, document.documentId)
-  ).ranges.filter((run) => run.writerUserId === bob.userId);
-  if (!bobRun) throw new Error("Expected a range of Bob's edit");
+  const localId = await reader.sdk.documents.findLocalIdByDocumentId(
+    document.documentId,
+  );
+  if (!localId) throw new Error("Expected Bob's local record");
+
+  const initialAttribution = await readLocalAttribution(reader, localId);
+  const [bobRun] = initialAttribution.spans.filter(
+    (run) => run.writerUserId === bob.userId,
+  );
+  if (!bobRun) throw new Error("Expected a span of Bob's edit");
   const bobPeer = bobRun.peerId;
   const next = bobRun.endCounter;
 
@@ -219,9 +250,10 @@ test("a reader credits no void update with another writer's later edit", async (
 
   // Bob's other device, on its own peer, makes the same claim. The API
   // stores it, since Bob owns the peer, and every reader voids it.
+  const otherBobDevice = await world.newDevice(bob);
   const forged = await forgeSpanOnPeer({
     document,
-    forger: await world.newDevice(bob),
+    forger: otherBobDevice,
     next,
     peerId: bobPeer,
     text: "seed\nbob\nother device\n",
@@ -231,60 +263,64 @@ test("a reader credits no void update with another writer's later edit", async (
   expect(forged.writes.at(-1)).toEqual({ errorCode: undefined, status: 200 });
   const forgedId = forged.forgedId;
 
-  // Bob voids it, then makes the operations it claimed two minutes on, as a
-  // change of its own in History.
+  // Bob voids the overclaim, then makes the operations it claimed two minutes
+  // on as a valid change of his own.
   expect(await readText(reader, world.documentRef(document))).toBe(
     "seed\nbob\n",
   );
   setSystemTime(new Date(Date.now() + 2 * CLOCK_AHEAD_NOTICE_MS));
   await world.editDocument(bob, document, "seed\nbob\nbob again\n", reader);
 
-  const { ranges, voidUpdateIds } = await attributionRanges(
-    reader,
-    document.documentId,
-  );
-  expect(voidUpdateIds).toContain(forgedId);
-  expect(ranges.some((run) => run.updateId === forgedId)).toBe(false);
-  expect(creditedWith(ranges, bobPeer, next)).toEqual([]);
-
-  const compact =
-    await reader.sdk.containerContents.loadDocumentEditAttribution(
-      document.documentId,
-    );
-  expect(compact?.truncated).toBe(false);
-  expect(creditedWith(compact?.segments ?? [], bobPeer, next)).toEqual([]);
-  expect(creditedWith(compact?.segments ?? [], bobPeer, 0)).toEqual([
-    bob.userId,
-  ]);
-
-  const localId = await reader.sdk.documents.findLocalIdByDocumentId(
-    document.documentId,
-  );
-  if (!localId) throw new Error("Expected Bob's local record");
   const voidIds = await listEngineDocumentFinalVoidUpdateIds(
     reader.engine,
     document.documentId,
   );
-  expect(voidIds).toHaveLength(1);
+  expect(voidIds).toEqual([forgedId]);
+
+  // All local Rust attribution surfaces — ListDocumentAttribution,
+  // InspectDocumentBlame, DocumentSession slice, and DocumentHistory slice —
+  // exclude the voided forged update and automatically credit Bob's valid
+  // update behind it.
+  const attribution = await readLocalAttribution(reader, localId);
+  const sessionSlice = await readSessionSliceAttribution(reader, localId);
+  const historySpans = await readHistorySliceSpans(reader, localId);
+  const blameRes = await reader.engine.dispatch({
+    method: "inspectDocumentBlame",
+    params: { localId },
+  });
+  if (blameRes.kind !== "documentBlame") {
+    throw new Error(`Expected documentBlame, got ${blameRes.kind}`);
+  }
+
+  for (const spans of [
+    attribution.spans,
+    sessionSlice.spans,
+    historySpans,
+  ] as ReadonlyArray<ReadonlyArray<DocumentVerifiedAttributionSpan>>) {
+    expect(spans.some((span) => span.updateId === forgedId)).toBe(false);
+    expect(creditedWith(spans, bobPeer, 0)).toEqual([bob.userId]);
+    expect(creditedWith(spans, bobPeer, next)).toEqual([bob.userId]);
+  }
+  expect(attribution.peerWriters[bobPeer]?.writerUserId).toBe(bob.userId);
+  expect(sessionSlice.peerWriters[bobPeer]?.writerUserId).toBe(bob.userId);
+  expect(blameRes.result.blame.textBlame?.unattributedCharacterCount).toBe(0);
+  expect(
+    blameRes.result.blame.contributors.map((entry) => entry.writerUserId),
+  ).toContain(bob.userId);
+
+  // Remote access read still verifies document manifests without any
+  // attribution HTTP round trip.
   const access = await runEngineReadDocumentAccess(
     reader.engine,
     document.documentId,
   );
   if (access.status !== "read") throw new Error("Expected verified document");
-  const remoteInfo = buildVerifiedDocumentInfoRemoteDetails({
-    access,
-    attribution: compact,
-  });
-  expect(remoteInfo.attributionStatus).toBe("available");
-  const segments = remoteInfo.attributionSegments;
-  expect(creditedWith(segments, bobPeer, next)).toEqual([]);
-  expect(creditedWith(segments, bobPeer, 0)).toEqual([bob.userId]);
+  const remoteInfo = buildVerifiedDocumentInfoRemoteDetails({ access });
+  expect(remoteInfo.currentManifestHash.length).toBeGreaterThan(0);
 
-  // History dates and credits each change by the range covering its first
-  // operation; Info and row writers by the compact segments. They agree on
-  // every change. Bob's new change has no range, so no upload-time bound:
-  // the void update's upload would date it two minutes early and say Bob's
-  // clock ran ahead.
+  // History bounds Bob's post-void change by Bob's real upload timestamp (not
+  // the voided update's two-minutes-earlier timestamp), so Bob's clock is not
+  // falsely flagged as ahead.
   const history = await reader.sdk.documents.openHistory(localId);
   if (!history) throw new Error("Expected Bob's document history");
   try {
@@ -294,22 +330,39 @@ test("a reader credits no void update with another writer's later edit", async (
       ),
     ).toHaveLength(1);
     for (const stop of history.stops) {
-      const [upload] = covering(ranges, stop.peerId, stop.startCounter);
-      if (upload && stop.committedAt !== null) {
-        expect(stop.committedAt - Date.parse(upload.createdAt)).toBeLessThan(
-          CLOCK_AHEAD_NOTICE_MS,
-        );
-      }
-      const credited = creditedWith(ranges, stop.peerId, stop.startCounter);
-      expect(
-        creditedWith(compact?.segments ?? [], stop.peerId, stop.startCounter),
-      ).toEqual(credited);
-      expect(creditedWith(segments, stop.peerId, stop.startCounter)).toEqual(
-        credited,
+      const [upload] = covering(
+        attribution.spans,
+        stop.peerId,
+        stop.startCounter,
       );
+      expect(upload).toBeDefined();
+      if (upload && stop.committedAt !== null) {
+        expect(upload.authorityKind).toBe("direct");
+        expect(
+          stop.committedAt - Date.parse(upload.serverCreatedAt),
+        ).toBeLessThan(CLOCK_AHEAD_NOTICE_MS);
+      }
+      const credited = creditedWith(
+        attribution.spans,
+        stop.peerId,
+        stop.startCounter,
+      );
+      expect(
+        creditedWith(sessionSlice.spans, stop.peerId, stop.startCounter),
+      ).toEqual(credited);
+      expect(
+        creditedWith(historySpans, stop.peerId, stop.startCounter),
+      ).toEqual(credited);
     }
   } finally {
     history.close();
   }
+
+  // Offline reads serve the exact same verified attribution from SQLite.
+  reader.setOnline(false);
+  const offlineAttribution = await readLocalAttribution(reader, localId);
+  expect(offlineAttribution).toEqual(attribution);
+
+  assertZeroAttributionHttpRequests([...alice.devices, ...bob.devices]);
   expectNoSecurityIncidents(world);
 }, 240_000);

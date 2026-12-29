@@ -5,7 +5,6 @@ import type {
 } from "./engineProtoClients";
 import {
   buildCopyDocumentRequest,
-  buildInspectDocumentBlameRequest,
   buildListDocumentHistoryRequest,
   buildPurgeDocumentRequest,
   buildRelinkDocumentRequest,
@@ -16,7 +15,6 @@ import {
   mapCopyDocumentResponse,
   mapDeleteDocumentResponse,
   mapDocumentHistoryItem,
-  mapInspectDocumentBlameResponse,
   mapPurgeDocumentResponse,
   mapReadDocumentResponse,
   mapRelinkDocumentResponse,
@@ -25,7 +23,13 @@ import {
   mapSaveDocumentResponse,
   toProtoLocalCopyCondition,
 } from "./engineProtoDocumentMappers";
-import { mapDocumentSummary } from "./engineProtoDocumentShared";
+import {
+  buildInspectDocumentBlameRequest,
+  buildListDocumentAttributionRequest,
+  mapDocumentSummary,
+  mapInspectDocumentBlameResponse,
+  mapListDocumentAttributionResponse,
+} from "./engineProtoDocumentShared";
 import type { AsyncifyMethods } from "./transport";
 
 export type EngineProtoDocumentMethodKey =
@@ -41,7 +45,8 @@ export type EngineProtoDocumentMethodKey =
   | "relinkDocument"
   | "restoreDocumentContent"
   | "runIndexBackfillBatch"
-  | "inspectDocumentBlame";
+  | "inspectDocumentBlame"
+  | "listDocumentAttribution";
 
 type EngineDocumentMethods = Pick<
   EngineDomainMethods,
@@ -50,11 +55,60 @@ type EngineDocumentMethods = Pick<
 
 type AsyncDocumentMethods = AsyncifyMethods<EngineDocumentMethods>;
 
+function createDocumentAttributionProtoMethods(
+  clients: EngineProtoClients,
+): Pick<
+  EngineDocumentMethods,
+  "inspectDocumentBlame" | "listDocumentAttribution"
+> {
+  return {
+    inspectDocumentBlame(params) {
+      return mapInspectDocumentBlameResponse(
+        clients.documents.inspectDocumentBlame(
+          buildInspectDocumentBlameRequest(params),
+        ),
+      );
+    },
+    listDocumentAttribution(params) {
+      return mapListDocumentAttributionResponse(
+        clients.documents.listDocumentAttribution(
+          buildListDocumentAttributionRequest(params),
+        ),
+      );
+    },
+  };
+}
+
+function createAsyncDocumentAttributionProtoMethods(
+  clients: AsyncEngineProtoClients,
+): Pick<
+  AsyncDocumentMethods,
+  "inspectDocumentBlame" | "listDocumentAttribution"
+> {
+  return {
+    async inspectDocumentBlame(params) {
+      return mapInspectDocumentBlameResponse(
+        await clients.documents.inspectDocumentBlame(
+          buildInspectDocumentBlameRequest(params),
+        ),
+      );
+    },
+    async listDocumentAttribution(params) {
+      return mapListDocumentAttributionResponse(
+        await clients.documents.listDocumentAttribution(
+          buildListDocumentAttributionRequest(params),
+        ),
+      );
+    },
+  };
+}
+
 export function createDocumentProtoMethods(
   clients: EngineProtoClients,
   runtimePeerSeed: string,
 ): EngineDocumentMethods {
   return {
+    ...createDocumentAttributionProtoMethods(clients),
     checkDocumentFiles(localId, files) {
       return clients.documents
         .checkDocumentFiles({ files: [...files], localId })
@@ -75,13 +129,6 @@ export function createDocumentProtoMethods(
           onlyIf: toProtoLocalCopyCondition(options?.onlyIf),
           purgeBlobs: options?.purgeBlobs === true,
         }),
-      );
-    },
-    inspectDocumentBlame(params) {
-      return mapInspectDocumentBlameResponse(
-        clients.documents.inspectDocumentBlame(
-          buildInspectDocumentBlameRequest(params),
-        ),
       );
     },
     listDocumentContainerLinks(localId) {
@@ -146,6 +193,7 @@ export function createAsyncDocumentProtoMethods(
   runtimePeerSeed: string,
 ): AsyncDocumentMethods {
   return {
+    ...createAsyncDocumentAttributionProtoMethods(clients),
     async checkDocumentFiles(localId, files) {
       const checked = await clients.documents.checkDocumentFiles({
         files: [...files],
@@ -168,13 +216,6 @@ export function createAsyncDocumentProtoMethods(
           onlyIf: toProtoLocalCopyCondition(options?.onlyIf),
           purgeBlobs: options?.purgeBlobs === true,
         }),
-      );
-    },
-    async inspectDocumentBlame(params) {
-      return mapInspectDocumentBlameResponse(
-        await clients.documents.inspectDocumentBlame(
-          buildInspectDocumentBlameRequest(params),
-        ),
       );
     },
     async listDocumentContainerLinks(localId) {

@@ -86,20 +86,41 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       expect(hist0.foundingUpdate?.seedTag).toBe("ts-seed-v1");
       const peerId = hist0.stops[0]?.peerId;
       expect(peerId).toBeDefined();
+      if (peerId) {
+        db.exec(
+          `INSERT INTO "document_verified_attribution" (
+             app_kind, local_id, peer_id, start_counter, end_counter,
+             update_id, receive_order, writer_user_id, writer_device_id,
+             writer_key_fingerprint, authority_kind, signed_at, server_created_at
+           ) VALUES (
+             'documents', 'doc-ts-1', '${peerId}', 0, 1000,
+             'upd-1', 1, 'user-1', 'dev-1',
+             'fp-u1', 'direct', '2026-04-10T00:00:00.000Z', '2026-04-10T00:00:01.000Z'
+           )`,
+        );
+      }
+
+      const ledger = host.listDocumentAttribution({ localId: "doc-ts-1" });
+      expect(ledger.spans).toHaveLength(1);
+      expect(ledger.contributors[0]?.writerUserId).toBe("user-1");
+      if (peerId) {
+        expect(ledger.peerWriters[peerId]?.writerUserId).toBe("user-1");
+      }
+      const sessionSlice = host.getSliceSnapshot("document-session", {
+        localId: "doc-ts-1",
+      });
+      expect(sessionSlice.state.attributionSpans).toHaveLength(1);
+      if (peerId) {
+        expect(sessionSlice.state.peerWriters[peerId]?.writerUserId).toBe(
+          "user-1",
+        );
+      }
+      const historySlice = host.getSliceSnapshot("document-history", {
+        localId: "doc-ts-1",
+      });
+      expect(historySlice.state.attributionSpans).toHaveLength(1);
 
       const histFull = host.inspectDocumentHistory({
-        attributionSegments: peerId
-          ? [
-              {
-                authorityKind: "direct",
-                endCounter: 1000,
-                peerId,
-                startCounter: 0,
-                writerKeyFingerprint: "fp-u1",
-                writerUserId: "user-1",
-              },
-            ]
-          : [],
         includeBlame: true,
         includeDiff: true,
         localId: "doc-ts-1",
@@ -248,11 +269,25 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
         backfillChanged: true,
       }),
     ).toEqual(["explorer", "calendar", "system-monitor"]);
-    expect(dirtyEngineSlicesForMethod("syncInstallCredentials")).toEqual([
+    const syncCredentialSlices = [
       "runtime",
       "sync-queues",
       "system-monitor",
-    ]);
+      "document-session",
+      "document-history",
+    ];
+    expect(dirtyEngineSlicesForMethod("syncInstallCredentials")).toEqual(
+      syncCredentialSlices,
+    );
+    expect(dirtyEngineSlicesForMethod("syncLogout")).toEqual(
+      syncCredentialSlices,
+    );
+    expect(dirtyEngineSlicesForMethod("syncSetSession")).toEqual(
+      syncCredentialSlices,
+    );
+    expect(dirtyEngineSlicesForMethod("syncStart")).toEqual(
+      syncCredentialSlices,
+    );
   });
 
   test("syncInstallCredentials sets credentialsInstalled, defaults runtimePeerSeed, and clears on logout", async () => {

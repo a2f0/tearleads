@@ -1,5 +1,3 @@
-import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
-import { summarizeDocumentContributors } from "../../data/documents/editAttribution";
 import {
   readRecordInteger,
   readRecordNullableString,
@@ -177,34 +175,19 @@ export function runEngineReadDocumentAccess(
 }
 
 /**
- * Combines engine-verified document access details with void-filtered edit
- * attribution into the `DocumentInfoRemoteDetails` shape rendered by Get Info.
+ * Maps engine-verified document access details into the
+ * `DocumentInfoRemoteDetails` shape rendered by Get Info.
  */
 export function buildVerifiedDocumentInfoRemoteDetails(input: {
   readonly access: EngineDocumentAccessDetails;
-  readonly attribution: DocumentEditAttributionResponse | null;
 }): DocumentInfoRemoteDetails {
-  const { access, attribution } = input;
-  const attributionComplete = attribution && !attribution.truncated;
-  const attributionSegments = attribution?.segments ?? [];
+  const { access } = input;
   return {
     activeAttachmentBindings: access.activeAttachmentBindings,
-    attributionRevision: attribution?.attributionRevision ?? null,
-    attributionStatus: attribution
-      ? attribution.truncated
-        ? "truncated"
-        : "available"
-      : "unavailable",
-    attributionSegments,
     authorizingContainerPaths: access.authorizingContainerPaths,
-    blameRanges: null,
-    characterBlame: null,
     contentKeyEpoch: access.contentKeyEpoch,
     contentKeyTargetCount: access.contentKeyTargetCount,
     contentKeyTargetHash: access.contentKeyTargetHash,
-    contributors: attributionComplete
-      ? summarizeDocumentContributors(attributionSegments)
-      : [],
     currentManifestHash: access.currentManifestHash,
     documentContainerManifestHistoryCount:
       access.documentContainerManifestHistoryCount,
@@ -213,7 +196,6 @@ export function buildVerifiedDocumentInfoRemoteDetails(input: {
     documentManifestContainerPathCount:
       access.documentManifestContainerPathCount,
     documentManifestHistoryCount: access.documentManifestHistoryCount,
-    fieldBlame: null,
     linkedContainerKeyEpochCount: access.linkedContainerKeyEpochCount,
     linkedContainerManifestCount: access.linkedContainerManifestCount,
     linkSetManifestHash: access.linkSetManifestHash,
