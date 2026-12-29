@@ -227,7 +227,7 @@ client enforcement remain pending under Gate 2 and Gate 3. Even once shipped,
 Merkle proofs prove that a returned leaf is in a logged view and that a newer
 view extends a prior pinned checkpoint; they do not, by themselves, prevent
 withholding or first-contact split views without a prior checkpoint, witness
-quorum, or gossip peer. The accepted (partially implemented) witness-backed
+quorum, or gossip peer. The accepted (not yet implemented) witness-backed
 transparency log architecture is specified in the
 [transparency architecture ADR](../keying-design/transparency-adr.md).
 

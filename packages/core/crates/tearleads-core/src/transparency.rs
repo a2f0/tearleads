@@ -24,6 +24,7 @@ mod leaf;
 mod leaf_parse;
 mod leaf_validate;
 mod lineage;
+mod lineage_transition;
 mod root_identity_pop;
 mod tree;
 mod verify;
@@ -34,6 +35,8 @@ mod bound_tests;
 mod kat_tests;
 #[cfg(test)]
 mod lean_vectors;
+#[cfg(test)]
+mod lineage_slot_tests;
 #[cfg(test)]
 mod lineage_tests;
 #[cfg(test)]

@@ -391,11 +391,12 @@ Each `LogProofBundle` carries:
    of deleted groups so `policyVersion == 1` cannot be replayed on the new log,
    `access_manifest_head`, `document_content_key_bundle`), the latest
    `attachment_binding_event` leaf for every
-   `(organizationId, documentId, slotIdHash)` (whether bound or detached,
-   preventing replay of replaced or detached binds), AND all retained
-   **terminal** client-signed `purge_proof` leaves so client-signed purged
-   objects can never be resurrected on the new `logId` via replayed epoch-1
-   manifests. Clients verify consistency with
+   `(organizationId, documentId, slotIdHash)` of live (non-purged) documents
+   (whether bound or detached, preventing replay of replaced or detached binds),
+   AND all retained **terminal** client-signed `purge_proof` leaves (omitting
+   `dek:`, `attachment-slot:`, and `content:` leaves for purged documents) so
+   client-signed purged objects can never be resurrected on the new `logId` via
+   replayed epoch-1 manifests. Clients verify consistency with
    `(genesisTreeSize, genesisLogRoot)`, and monitors verify imported leaves
    against `sourceCheckpoint` (which proves inclusion on a shared global
    source log; proving no *newer* leaf was omitted requires a complete

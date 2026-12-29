@@ -1,5 +1,5 @@
-//! Lineage state-machine, genesis snapshot, and purge termination tests for
-//! `#3771` Gate 2.
+//! Lineage state-machine, counter/key-epoch, genesis snapshot, and purge
+//! termination tests for `#3771` Gate 2.
 
 use super::kat_tests::{hex64, kat_slot_id_hash};
 use super::*;
@@ -13,7 +13,7 @@ pub(super) fn assert_refused<T: std::fmt::Debug>(
     assert_eq!(result.unwrap_err().verification_code(), Some(expected));
 }
 
-fn slot_leaf(
+pub(super) fn slot_leaf(
     slot_id_hash: &str,
     blob_id: &str,
     binding_id: &str,
@@ -36,7 +36,7 @@ fn slot_leaf(
     })
 }
 
-fn manifest_leaf(
+pub(super) fn manifest_leaf(
     object_kind: TransparencyManifestObjectKind,
     object_id: &str,
     epoch: u64,
@@ -53,7 +53,12 @@ fn manifest_leaf(
     })
 }
 
-fn dek_leaf(doc_id: &str, epoch: u64, prev: Option<char>, hash: char) -> TransparencyLeaf {
+pub(super) fn dek_leaf(
+    doc_id: &str,
+    epoch: u64,
+    prev: Option<char>,
+    hash: char,
+) -> TransparencyLeaf {
     TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
         document_id: doc_id.to_owned(),
         organization_id: "org-1".to_owned(),
@@ -65,14 +70,20 @@ fn dek_leaf(doc_id: &str, epoch: u64, prev: Option<char>, hash: char) -> Transpa
     })
 }
 
-fn device_leaf(version: u64, prev: Option<char>, hash: char) -> TransparencyLeaf {
+fn device_leaf(
+    version: u64,
+    prev: Option<char>,
+    hash: char,
+    key_epoch: u64,
+    key_fp: char,
+) -> TransparencyLeaf {
     TransparencyLeaf::UserDeviceStateHead(UserDeviceStateHeadLeaf {
         user_id: "user-1".to_owned(),
         device_state_version: version,
         prev_hash: prev.map(hex64),
         state_hash: hex64(hash),
-        key_epoch: 1,
-        user_encryption_key_fingerprint: hex64('6'),
+        key_epoch,
+        user_encryption_key_fingerprint: hex64(key_fp),
     })
 }
 
@@ -117,7 +128,7 @@ fn purge_proof(
     }
 }
 
-fn seed_doc_with_dek(tracker: &mut TransparencyLineageTracker) {
+pub(super) fn seed_doc_with_dek(tracker: &mut TransparencyLineageTracker) {
     tracker
         .apply_leaf(
             0,
@@ -132,107 +143,6 @@ fn seed_doc_with_dek(tracker: &mut TransparencyLineageTracker) {
         .unwrap();
     tracker
         .apply_leaf(1, &dek_leaf("doc-1", 1, None, '2'))
-        .unwrap();
-}
-
-#[test]
-fn lineage_enforces_attachment_slot_bind_replace_detach_and_rebind() {
-    use TransparencyAttachmentEventType::{Bind, Detach};
-
-    let slot = kat_slot_id_hash();
-    let mut tracker = TransparencyLineageTracker::new(0);
-    seed_doc_with_dek(&mut tracker);
-
-    tracker
-        .apply_leaf(
-            2,
-            &slot_leaf(&slot, "blob-1", "bind-1", None, Bind, None, '4'),
-        )
-        .unwrap();
-
-    // Replacement citing wrong previousBindingId and detach of non-active bindingId both fail.
-    assert_refused(
-        tracker.apply_leaf(
-            3,
-            &slot_leaf(
-                &slot,
-                "blob-2",
-                "bind-2",
-                Some("bind-wrong"),
-                Bind,
-                Some('4'),
-                '5',
-            ),
-        ),
-        KeyingVerificationCode::StalePredecessor,
-    );
-    assert_refused(
-        tracker.apply_leaf(
-            3,
-            &slot_leaf(&slot, "blob-1", "bind-wrong", None, Detach, Some('4'), '5'),
-        ),
-        KeyingVerificationCode::ObjectMismatch,
-    );
-
-    tracker
-        .apply_leaf(
-            3,
-            &slot_leaf(
-                &slot,
-                "blob-2",
-                "bind-2",
-                Some("bind-1"),
-                Bind,
-                Some('4'),
-                '5',
-            ),
-        )
-        .unwrap();
-    tracker
-        .apply_leaf(
-            4,
-            &slot_leaf(&slot, "blob-2", "bind-2", None, Detach, Some('5'), '6'),
-        )
-        .unwrap();
-
-    // Double detach and post-detach re-bind with non-null previousBindingId both fail.
-    assert_refused(
-        tracker.apply_leaf(
-            5,
-            &slot_leaf(&slot, "blob-2", "bind-2", None, Detach, Some('6'), '7'),
-        ),
-        KeyingVerificationCode::StalePredecessor,
-    );
-    assert_refused(
-        tracker.apply_leaf(
-            5,
-            &slot_leaf(
-                &slot,
-                "blob-3",
-                "bind-3",
-                Some("bind-2"),
-                Bind,
-                Some('6'),
-                '7',
-            ),
-        ),
-        KeyingVerificationCode::InvalidShape,
-    );
-
-    // Post-detach re-bind reusing the detached bindingId must fail with Equivocation.
-    assert_refused(
-        tracker.apply_leaf(
-            5,
-            &slot_leaf(&slot, "blob-3", "bind-2", None, Bind, Some('6'), '7'),
-        ),
-        KeyingVerificationCode::Equivocation,
-    );
-
-    tracker
-        .apply_leaf(
-            5,
-            &slot_leaf(&slot, "blob-3", "bind-3", None, Bind, Some('6'), '7'),
-        )
         .unwrap();
 }
 
@@ -306,7 +216,6 @@ fn document_and_container_purge_proofs_terminate_all_child_lineages() {
         .unwrap();
     assert!(tracker.is_document_purged("org-1", "doc-1"));
 
-    // Document purge terminates dek:, attachment-slot:*, and content: keys.
     for blocked in [
         dek_leaf("doc-1", 2, Some('2'), '9'),
         slot_leaf(
@@ -326,7 +235,6 @@ fn document_and_container_purge_proofs_terminate_all_child_lineages() {
         );
     }
 
-    // Container purge_proof terminates container manifest lineage.
     tracker
         .apply_leaf(4, &manifest_leaf(Container, "container-1", 1, None, 'd'))
         .unwrap();
@@ -346,7 +254,7 @@ fn document_and_container_purge_proofs_terminate_all_child_lineages() {
 }
 
 #[test]
-fn lineage_blocks_root_pop_substitution_counter_rollback_and_counter_gaps() {
+fn lineage_blocks_root_pop_substitution_counter_and_key_epoch_violations() {
     let mut tracker = TransparencyLineageTracker::new(0);
     let pop1 = TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
         user_id: "user-1".to_owned(),
@@ -357,7 +265,6 @@ fn lineage_blocks_root_pop_substitution_counter_rollback_and_counter_gaps() {
     });
     tracker.apply_leaf(0, &pop1).unwrap();
 
-    // Second root_identity_pop for the same user must fail.
     let pop2 = TransparencyLeaf::RootIdentityPop(RootIdentityPopLeaf {
         user_id: "user-1".to_owned(),
         root_signing_key_fingerprint: hex64('9'),
@@ -370,19 +277,28 @@ fn lineage_blocks_root_pop_substitution_counter_rollback_and_counter_gaps() {
         KeyingVerificationCode::Unauthorized,
     );
 
-    tracker.apply_leaf(1, &device_leaf(1, None, '5')).unwrap();
     tracker
-        .apply_leaf(2, &device_leaf(2, Some('5'), '7'))
+        .apply_leaf(1, &device_leaf(1, None, '5', 1, '6'))
+        .unwrap();
+    tracker
+        .apply_leaf(2, &device_leaf(2, Some('5'), '7', 2, '9'))
         .unwrap();
 
     assert_refused(
-        tracker.apply_leaf(3, &device_leaf(2, Some('7'), '8')),
+        tracker.apply_leaf(3, &device_leaf(2, Some('7'), '8', 2, '9')),
         KeyingVerificationCode::Rollback,
     );
     assert_refused(
-        tracker.apply_leaf(3, &device_leaf(4, Some('7'), '8')),
+        tracker.apply_leaf(3, &device_leaf(4, Some('7'), '8', 2, '9')),
         KeyingVerificationCode::StalePredecessor,
     );
+    // Decrease, jump, same-epoch key change, and epoch advance without key change all fail.
+    for (epoch, fp) in [(1, '6'), (4, 'a'), (2, 'a'), (3, '9')] {
+        assert_refused(
+            tracker.apply_leaf(3, &device_leaf(3, Some('7'), '8', epoch, fp)),
+            KeyingVerificationCode::KeyEpochReuse,
+        );
+    }
 
     tracker
         .apply_leaf(3, &content_leaf("doc-live", 5, None, 'd'))
@@ -392,18 +308,29 @@ fn lineage_blocks_root_pop_substitution_counter_rollback_and_counter_gaps() {
         KeyingVerificationCode::Rollback,
     );
 
-    // Non-dense index, first counter > 1, first slot detach, and orphan purge_proof all fail.
+    // Unseen keys must reach the first-post-genesis guards (not prior-tip prevHash).
+    for (leaf, expected_substr) in [
+        (dek_leaf("doc-fresh", 2, Some('1'), '2'), "must start at 1"),
+        (
+            content_leaf("doc-fresh", 5, Some('1'), '2'),
+            "must have null prevHash",
+        ),
+    ] {
+        let err = tracker.apply_leaf(4, &leaf).unwrap_err();
+        assert_eq!(
+            err.verification_code(),
+            Some(KeyingVerificationCode::StalePredecessor)
+        );
+        assert!(err.message.contains(expected_substr), "{}", err.message);
+    }
+
+    // Non-dense index, unseen first slot detach, and unseen orphan purge_proof all fail.
     let slot = kat_slot_id_hash();
-    let fresh_cases = [
+    for (idx, leaf, code) in [
         (
             99,
-            device_leaf(1, None, '1'),
+            device_leaf(1, None, '1', 1, '6'),
             KeyingVerificationCode::InvalidShape,
-        ),
-        (
-            4,
-            device_leaf(2, Some('1'), '2'),
-            KeyingVerificationCode::StalePredecessor,
         ),
         (
             4,
@@ -429,8 +356,7 @@ fn lineage_blocks_root_pop_substitution_counter_rollback_and_counter_gaps() {
             )),
             KeyingVerificationCode::MissingDependency,
         ),
-    ];
-    for (idx, leaf, code) in fresh_cases {
+    ] {
         assert_refused(tracker.apply_leaf(idx, &leaf), code);
     }
 }
@@ -439,7 +365,6 @@ fn lineage_blocks_root_pop_substitution_counter_rollback_and_counter_gaps() {
 fn genesis_snapshot_blocks_duplicates_mixed_live_and_purge_and_resurrection() {
     use TransparencyManifestObjectKind::Document;
 
-    // Mixing live document leaves with a terminal purge_proof in genesis fails.
     let mut mixed = TransparencyLineageTracker::new(2);
     mixed
         .apply_leaf(0, &dek_leaf("doc-mix", 3, Some('1'), '2'))
@@ -452,7 +377,6 @@ fn genesis_snapshot_blocks_duplicates_mixed_live_and_purge_and_resurrection() {
         KeyingVerificationCode::Equivocation,
     );
 
-    // Duplicate objectKey inside genesis fails.
     let group_head = group_leaf(4, Some('1'), '2');
     let mut dup = TransparencyLineageTracker::new(2);
     dup.apply_leaf(0, &group_head).unwrap();
@@ -461,7 +385,6 @@ fn genesis_snapshot_blocks_duplicates_mixed_live_and_purge_and_resurrection() {
         KeyingVerificationCode::DuplicateEntry,
     );
 
-    // Imported deleted-group terminal head & purge_proof block post-genesis resurrection.
     let mut tracker = TransparencyLineageTracker::new(2);
     tracker.apply_leaf(0, &group_head).unwrap();
     tracker
