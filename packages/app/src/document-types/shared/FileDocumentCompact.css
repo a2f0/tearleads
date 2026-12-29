@@ -1,0 +1,143 @@
+/*
+ * Compact mobile layout for file documents (PDF, photo, video, audio, text).
+ *
+ * Companion to FileDocument.css, active on the mobile routed tier. Hands the
+ * full pane edge-to-edge to the file preview and collapses File Name, File
+ * Type, Size, Last Modified, and media dimensions/page count into a single-row
+ * collapsible Details tray at the foot — mirroring NoteAttachmentsCompact.css.
+ */
+
+.file-document-fields.file-document-fields--compact-fill {
+  flex: 1 1 auto;
+  gap: 0;
+  min-height: 0;
+}
+
+.file-document-fields--compact-fill .file-document-preview {
+  flex: 1 1 auto;
+  gap: 0;
+  min-height: 8rem;
+}
+
+.file-document-fields--compact-fill .file-document-preview-frame {
+  flex: 1 1 auto;
+  border: 0;
+  border-radius: 0;
+}
+
+/* Text and audio previews sit directly on the pane surface instead of inside a
+   tinted image stage. */
+.file-document-fields--compact-fill
+  .file-document-preview-frame:has(.file-document-text-preview),
+.file-document-fields--compact-fill
+  .file-document-preview--inline
+  .file-document-preview-frame {
+  background: transparent;
+}
+
+.file-document-fields--compact-fill
+  .file-document-preview--inline
+  .file-document-preview-frame {
+  padding: var(--space-md) var(--mini-app-edge-inset, var(--space-md));
+}
+
+.file-document-fields--compact-fill .file-document-text-preview {
+  padding: var(--space-md) var(--mini-app-edge-inset, var(--space-md));
+}
+
+.file-document-fields--compact-fill .file-document-pdf-toolbar {
+  padding-inline: var(--space-sm);
+}
+
+.file-document-fields--compact-fill .file-document-pdf-pages .pdfViewer {
+  padding-block: var(--space-xs);
+}
+
+.file-document-fields--compact-fill .file-document-notices {
+  flex: 0 0 auto;
+  padding: var(--space-xs) var(--mini-app-edge-inset, var(--space-md));
+  border-block-start: var(--border-width) solid var(--color-hairline);
+}
+
+/* === Collapsible Details footer tray === */
+.file-document-details {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding-block: var(--space-xs);
+  padding-inline: var(--file-tray-padding-inline, var(--space-sm));
+  border-block-start: var(--border-width) solid var(--color-hairline);
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+
+.file-document-details-header {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.file-document-details-title {
+  flex: 0 0 auto;
+  font-size: var(--font-size-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: var(--opacity-heading);
+}
+
+.file-document-details-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: var(--opacity-muted);
+}
+
+.file-document-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-xs);
+  padding-block-start: var(--space-xs);
+  border-block-start: var(--border-width) solid var(--color-hairline);
+  max-block-size: min(40dvh, 16rem);
+  overflow-y: auto;
+  scrollbar-gutter: var(--scrollbar-gutter);
+}
+
+/* Compact metadata grid inside the expanded drawer and on no-preview mobile
+   files: two columns fit on a phone so four short fields land in two rows
+   instead of a tall single-column blob-browser wall. Chained with the base
+   class so it outranks FileDocument.css regardless of import order. */
+.file-document-metadata.file-document-metadata--compact {
+  gap: var(--space-xs) var(--space-sm);
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+}
+
+.file-document-details-body .mini-app-row,
+.file-document-fields--compact-no-preview .mini-app-row {
+  --mini-app-row-block-padding: var(--space-2xs);
+  --mini-app-row-inline-padding: var(--space-xs);
+  min-height: 0;
+}
+
+.file-document-details-body .mini-app-row-stack > strong,
+.file-document-details-body .mini-app-row-stack > label > strong,
+.file-document-fields--compact-no-preview .mini-app-row-stack > strong,
+.file-document-fields--compact-no-preview .mini-app-row-stack > label > strong {
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+  opacity: var(--opacity-muted);
+}
+
+.file-document-details-body .mini-app-row-text,
+.file-document-fields--compact-no-preview .mini-app-row-text {
+  color: inherit;
+  opacity: 1;
+  overflow-wrap: anywhere;
+}
+
+.file-document-fields.file-document-fields--compact-no-preview {
+  gap: var(--space-sm);
+}

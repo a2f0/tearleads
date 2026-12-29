@@ -2,18 +2,18 @@ import {
   JSON_FILE_DOCUMENT_KIND,
   readJsonFileFields,
 } from "@tearleads/app-domain/document-types/json-file/jsonFileDocumentDefinition";
+import { useCompactRoutedMode } from "@tearleads/windowing";
 import {
   type ChangeEvent,
   type RefObject,
   type UIEvent,
   useCallback,
   useContext,
-  useEffect,
   useId,
   useMemo,
   useRef,
-  useState,
 } from "react";
+import { classNames } from "../../components/shared/classNames";
 import {
   DocumentContext,
   useDocument,
@@ -38,105 +38,20 @@ import {
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
 } from "../shared/StructuredDocument";
+import "./JsonFileCompact.css";
 import "./JsonFileDocument.css";
+import { useDebouncedJsonText } from "./useDebouncedJsonText";
 
 type JsonFilePatch = Record<string, string>;
-const JSON_TEXT_COMMIT_DEBOUNCE_MS = 250;
-
-function useDebouncedJsonText(params: {
-  controlsDisabled: boolean;
-  isEditing: boolean;
-  onChangeText: (value: string) => void;
-  text: string;
-}) {
-  const { controlsDisabled, isEditing, onChangeText, text } = params;
-  const [draftText, setDraftText] = useState(text);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestDraftRef = useRef(text);
-  const committedTextRef = useRef(text);
-  const onChangeTextRef = useRef(onChangeText);
-  const canCommitRef = useRef(!controlsDisabled);
-
-  onChangeTextRef.current = onChangeText;
-  canCommitRef.current = !controlsDisabled;
-
-  const clearPendingCommit = useCallback(() => {
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
-    }
-  }, []);
-
-  const commitDraft = useCallback(
-    (value: string) => {
-      clearPendingCommit();
-      if (!canCommitRef.current || value === committedTextRef.current) {
-        return;
-      }
-
-      committedTextRef.current = value;
-      onChangeTextRef.current(value);
-    },
-    [clearPendingCommit],
-  );
-
-  const handleChange = useCallback(
-    (event: ChangeEvent<HTMLTextAreaElement>) => {
-      const nextText = event.currentTarget.value;
-      latestDraftRef.current = nextText;
-      setDraftText(nextText);
-      clearPendingCommit();
-      timeoutRef.current = setTimeout(() => {
-        commitDraft(nextText);
-      }, JSON_TEXT_COMMIT_DEBOUNCE_MS);
-    },
-    [clearPendingCommit, commitDraft],
-  );
-
-  const handleBlur = useCallback(() => {
-    commitDraft(latestDraftRef.current);
-  }, [commitDraft]);
-
-  useEffect(() => {
-    if (!isEditing) {
-      commitDraft(latestDraftRef.current);
-    }
-  }, [commitDraft, isEditing]);
-
-  useEffect(() => {
-    if (text === committedTextRef.current) {
-      return;
-    }
-
-    clearPendingCommit();
-    committedTextRef.current = text;
-    latestDraftRef.current = text;
-    setDraftText(text);
-  }, [clearPendingCommit, text]);
-
-  useEffect(
-    () => () => {
-      clearPendingCommit();
-      if (
-        canCommitRef.current &&
-        latestDraftRef.current !== committedTextRef.current
-      ) {
-        onChangeTextRef.current(latestDraftRef.current);
-      }
-    },
-    [clearPendingCommit],
-  );
-
-  return { draftText, handleBlur, handleChange };
-}
 
 function JsonFileReadFields(params: {
+  compact: boolean;
   fields: ReturnType<typeof readJsonFileFields>;
   find: TextDocumentFindModel;
   preRef: RefObject<HTMLPreElement | null>;
   text: string;
 }) {
-  const { fields, find, preRef, text } = params;
+  const { compact, fields, find, preRef, text } = params;
   const fileName = fields.fileName ?? "";
   const showHighlights = find.isOpen && find.matches.length > 0;
 
@@ -150,11 +65,13 @@ function JsonFileReadFields(params: {
 
   return (
     <div className="json-file-document-fields">
-      <StructuredDocumentReadFields
-        fields={[{ label: "File Name", value: fileName }]}
-      />
+      {compact ? null : (
+        <StructuredDocumentReadFields
+          fields={[{ label: "File Name", value: fileName }]}
+        />
+      )}
       <section className="json-file-content-section">
-        <strong>Content</strong>
+        {compact ? null : <strong>Content</strong>}
         <DocumentFind className="json-file-find-bar" find={find} />
         {text.trim().length === 0 ? (
           <div className="json-file-empty-state">No JSON content</div>
@@ -177,6 +94,7 @@ function JsonFileReadFields(params: {
 }
 
 function JsonFileEditFields(params: {
+  compact: boolean;
   contentInputId: string;
   controlsDisabled: boolean;
   draftText: string;
@@ -190,6 +108,7 @@ function JsonFileEditFields(params: {
   ready: boolean;
 }) {
   const {
+    compact,
     contentInputId,
     controlsDisabled,
     draftText,
@@ -227,25 +146,31 @@ function JsonFileEditFields(params: {
 
   return (
     <div className="json-file-document-fields">
-      <StructuredDocumentFields>
-        <StructuredDocumentField inputId={fileNameInputId} label="File Name">
-          <input
-            id={fileNameInputId}
-            aria-label="JSON file name"
-            value={fileName}
-            onChange={(event) =>
-              onChangeFields({ fileName: event.target.value })
-            }
-            placeholder={ready ? "data.json" : "Loading..."}
-            disabled={controlsDisabled}
-            autoComplete="off"
-          />
-        </StructuredDocumentField>
-      </StructuredDocumentFields>
+      {/* Always render the wrapper so rotating across the compact breakpoint
+          never remounts the File Name input and drops focus/keyboard. */}
+      <div className="json-file-compact-name">
+        <StructuredDocumentFields>
+          <StructuredDocumentField inputId={fileNameInputId} label="File Name">
+            <input
+              id={fileNameInputId}
+              aria-label="JSON file name"
+              value={fileName}
+              onChange={(event) =>
+                onChangeFields({ fileName: event.target.value })
+              }
+              placeholder={ready ? "data.json" : "Loading..."}
+              disabled={controlsDisabled}
+              autoComplete="off"
+            />
+          </StructuredDocumentField>
+        </StructuredDocumentFields>
+      </div>
       <div className="json-file-content-section">
-        <label className="json-file-content-field" htmlFor={contentInputId}>
-          Content
-        </label>
+        {compact ? null : (
+          <label className="json-file-content-field" htmlFor={contentInputId}>
+            Content
+          </label>
+        )}
         <DocumentFind className="json-file-find-bar" find={find} />
         <div className="json-file-content-stage">
           {showBackdrop ? (
@@ -346,6 +271,7 @@ function useJsonFileFindController(params: {
 }
 
 export function JsonFileFields(params: {
+  compactLayout?: boolean | undefined;
   contentInputId: string;
   disabled?: boolean | undefined;
   fields: ReturnType<typeof readJsonFileFields>;
@@ -358,6 +284,7 @@ export function JsonFileFields(params: {
   text: string | null | undefined;
 }) {
   const {
+    compactLayout,
     contentInputId,
     disabled = false,
     fields,
@@ -369,6 +296,8 @@ export function JsonFileFields(params: {
     ready,
     text,
   } = params;
+  const compactRoutedMode = useCompactRoutedMode();
+  const compact = compactLayout ?? compactRoutedMode;
   const controlsDisabled = disabled || !ready;
   useStructuredDocumentEditAction({
     disabled: controlsDisabled,
@@ -396,9 +325,17 @@ export function JsonFileFields(params: {
   });
 
   return (
-    <div ref={containerRef} tabIndex={-1}>
+    <div
+      className={classNames(
+        "json-file-document",
+        compact && "json-file-document--compact",
+      )}
+      ref={containerRef}
+      tabIndex={-1}
+    >
       {isEditing ? (
         <JsonFileEditFields
+          compact={compact}
           contentInputId={contentInputId}
           controlsDisabled={controlsDisabled}
           draftText={draftText}
@@ -413,6 +350,7 @@ export function JsonFileFields(params: {
         />
       ) : (
         <JsonFileReadFields
+          compact={compact}
           fields={fields}
           find={find}
           preRef={preRef}

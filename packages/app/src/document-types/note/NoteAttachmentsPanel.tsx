@@ -5,8 +5,6 @@ import type {
 import { type DragEvent, useId } from "react";
 import {
   ArrowsClockwiseIcon,
-  CaretDownIcon,
-  CaretRightIcon,
   DownloadSimpleIcon,
   FileArrowUpIcon,
   StackIcon,
@@ -21,6 +19,7 @@ import {
   type AttachmentPreviewNoticeSource,
 } from "../shared/AttachmentPreviewNotice";
 import { getAttachmentFileType } from "../shared/attachmentFileType";
+import { CompactDrawerToggle } from "../shared/CompactDrawerToggle";
 import { useAttachmentTileUrl } from "../shared/useAttachmentTileUrl";
 import "./NoteAttachmentsCompact.css";
 import "./NoteDocument.css";
@@ -151,21 +150,14 @@ function CompactAttachmentsHeader({
   const summaryBadge = !expanded
     ? compactSummaryBadgeLabel(attachments, attachmentStatusBySlotId)
     : null;
-  const CaretIcon = expanded ? CaretDownIcon : CaretRightIcon;
   return (
     <div className="note-document-attachments-header">
-      <button
-        aria-controls={expanded ? listId : undefined}
-        aria-expanded={expanded}
+      <CompactDrawerToggle
         className="note-document-attachments-toggle"
-        onClick={onToggleExpanded}
-        type="button"
+        controlsId={listId}
+        expanded={expanded}
+        onToggle={onToggleExpanded}
       >
-        <CaretIcon
-          aria-hidden
-          className="note-document-attachments-toggle-caret"
-          size={16}
-        />
         <span className="note-document-attachments-title">
           {NOTE_DOCUMENT_LABELS.attachmentsCount(attachments.length)}
         </span>
@@ -174,7 +166,7 @@ function CompactAttachmentsHeader({
             {summaryBadge}
           </span>
         ) : null}
-      </button>
+      </CompactDrawerToggle>
       {interactive ? (
         <CompactAttachmentIconActions
           onSelectBlob={onSelectBlob}
