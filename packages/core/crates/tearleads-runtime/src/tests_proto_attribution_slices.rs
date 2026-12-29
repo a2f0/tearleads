@@ -357,7 +357,7 @@ fn call_sync_session(
     h: &mut ProtoHarness,
     user_id: &str,
     token: &str,
-    issued_at_ms: i64,
+    issued_at_ms: u64,
 ) -> TestRes<()> {
     let _: SyncSetSessionResponse = h.call(
         "tearleads.engine.v1.EngineSyncService/SyncSetSession",
