@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { LEGAL_TERMS_VERSION_MAX_LENGTH } from "../legalTerms";
+import { RootIdentityPopSchema } from "../rootIdentityPopSchemas";
 import {
   boundedNonEmptyStringSchema,
   fixedLengthBase64BytesSchema,
@@ -21,6 +22,7 @@ export const RegistrationRequestSchema = loosePlainObject({
     ML_KEM1024_PUBLIC_KEY_BYTES,
   ),
   initialUserDeviceState: CommitUserDeviceStateRequestSchema,
+  rootIdentityPop: RootIdentityPopSchema.optional(),
   signingPublicKey: fixedLengthBase64BytesSchema(ML_DSA87_PUBLIC_KEY_BYTES),
 });
 

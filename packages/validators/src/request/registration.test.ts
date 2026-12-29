@@ -199,6 +199,36 @@ test("isRegistrationRequest", () => {
       }),
     ),
   ).toBe(true);
+  const validRootIdentityPop = {
+    identityBundleFingerprint: "c".repeat(64),
+    identityTrustDomain: "https://api.example.test",
+    rootRecoveryKeyFingerprint: "b".repeat(64),
+    rootSigningKeyFingerprint: "a".repeat(64),
+    signature: base64Bytes(ML_DSA87_SIGNATURE_BYTES),
+    signedAt: "2026-04-07T00:00:00.000Z",
+    suite: "ml-dsa87-root-identity-pop-v1",
+    userId: validRequest.userId,
+    version: 1,
+  };
+  expect(
+    isRegistrationRequest(
+      createValidRequest({ rootIdentityPop: validRootIdentityPop }),
+    ),
+  ).toBe(true);
+  expect(
+    isRegistrationRequest(
+      createValidRequest({
+        rootIdentityPop: { ...validRootIdentityPop, suite: "wrong-suite" },
+      }),
+    ),
+  ).toBe(false);
+  expect(
+    isRegistrationRequest(
+      createValidRequest({
+        rootIdentityPop: { ...validRootIdentityPop, signature: "short" },
+      }),
+    ),
+  ).toBe(false);
 
   const emptySync = {
     ...initialProfileDocument.initialSync,

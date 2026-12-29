@@ -335,12 +335,15 @@ Worker holds one that `worker.env` lacks; restore the file then. A reset that
 wipes the database may rotate it with `TWO_FACTOR_SECRET_KEY_RESET=1`. When a
 tier enables transparency logs, `.secrets/<tier>/worker.env` also holds
 `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` (compact 32-byte ML-DSA-87 and optional
-C2SP Ed25519 seeds) and `TRANSPARENCY_WITNESS_CONFIG_JSON`. Keep an offline
-backup of those signing seeds: losing or rotating them requires retiring the
-affected log and cutting over to a new `logId`. The deploy refuses to drop a
-Worker-held `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` unless
-`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1` (or `TWO_FACTOR_SECRET_KEY_RESET=1`)
-is explicitly set.
+C2SP Ed25519 seeds), `TRANSPARENCY_WITNESS_CONFIG_JSON`, and
+`TRANSPARENCY_ACTIVE_LOG_ID`. Single-quote JSON values in `worker.env` (for
+example `export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON='[...]'`) because bash
+sources the file; `deployApi.sh` validates all three settings before migrations.
+Keep an offline backup of those signing seeds: losing or rotating them requires
+retiring the affected log and cutting over to a new `logId`. The deploy refuses
+to drop a Worker-held `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` unless
+`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1` is explicitly set (independent of
+`TWO_FACTOR_SECRET_KEY_RESET`).
 
 Neither tier deployment applies the downloads stack. After a teardown, apply it
 from a saved plan before publishing a desktop release. The wrapper runs

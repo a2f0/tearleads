@@ -81,6 +81,29 @@ fi
   import { readBillingReturnOrigins } from "./src/billing/returnOrigins";
   readBillingReturnOrigins({ ...process.env, NODE_ENV: "production" });
 ')
+if [[ -n "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}${TRANSPARENCY_WITNESS_CONFIG_JSON:-}${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
+  (cd "$API_DIR" &&
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
+    TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
+    TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}" \
+    bun -e '
+      import { readApiTransparencyLogId } from "./src/apiTransparencyLogId";
+      import {
+        readTransparencySigningConfigFromEnv,
+        readTransparencyWitnessConfigFromEnv,
+      } from "./src/workflows/transparency/config";
+      const signing = readTransparencySigningConfigFromEnv(process.env);
+      readTransparencyWitnessConfigFromEnv(process.env);
+      const activeLogId = readApiTransparencyLogId(process.env);
+      if (activeLogId !== null && !signing.has(activeLogId)) {
+        throw new Error(
+          "TRANSPARENCY_ACTIVE_LOG_ID (" +
+            activeLogId +
+            ") has no matching entry in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
+        );
+      }
+    ')
+fi
 
 # The cursor HMAC key is generated once per tier and kept beside the other
 # tier secrets; rotating it re-verifies every object's history once.
@@ -164,10 +187,10 @@ fi
 # Transparency log signing seeds sign committed checkpoints for active logs, so
 # omitting TRANSPARENCY_LOG_SIGNING_CONFIG_JSON while the Worker already holds
 # it would let the post-deploy stale-secret cleanup delete live log keys.
-# Deleting or rotating them requires a new logId cutover.
+# Deleting or rotating them requires a new logId cutover and its own explicit
+# reset flag (independent of TWO_FACTOR_SECRET_KEY_RESET).
 if [[ -z "${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" ]] &&
-  [[ "${TRANSPARENCY_LOG_SIGNING_CONFIG_RESET:-}" != 1 ]] &&
-  [[ "${TWO_FACTOR_SECRET_KEY_RESET:-}" != 1 ]]; then
+  [[ "${TRANSPARENCY_LOG_SIGNING_CONFIG_RESET:-}" != 1 ]]; then
   if [[ "$WORKER_SECRET_NAMES_LOADED" -eq 0 ]]; then
     if ! WORKER_SECRET_NAMES="$(cd "$API_DIR" && bunx --no-install wrangler secret list --env "$TIER" --config "$DEPLOY_CONFIG" --format json | jq -r '.[].name')"; then
       echo "ERROR: Could not list the $TIER Worker's secrets to confirm it holds no TRANSPARENCY_LOG_SIGNING_CONFIG_JSON. If its API Worker was never published, rerun with TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1." >&2
@@ -240,6 +263,7 @@ jq -n \
       "STRIPE_SYNC_SOLO_PRICE_ID",
       "STRIPE_SYNC_TEAM_5_PRICE_ID",
       "STRIPE_SYNC_TEAM_10_PRICE_ID",
+      "TRANSPARENCY_ACTIVE_LOG_ID",
       "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
       "TRANSPARENCY_WITNESS_CONFIG_JSON"
     ] | map(optional(.)) | add)

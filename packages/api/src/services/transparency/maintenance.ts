@@ -1,12 +1,12 @@
 import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
 import {
-  runTransparencySequenceAndSignSweep,
-  type TransparencySequenceSweepSummary,
-} from "../../workflows/transparency/checkpointSigner";
-import {
   readTransparencySigningConfigFromEnv,
   readTransparencyWitnessConfigFromEnv,
 } from "../../workflows/transparency/config";
+import {
+  runTransparencySequenceAndSignSweep,
+  type TransparencySequenceSweepSummary,
+} from "../../workflows/transparency/sequenceSweep";
 import {
   runTransparencyWitnessSweep,
   type TransparencyWitnessSweepSummary,

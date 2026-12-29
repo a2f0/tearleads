@@ -18,6 +18,7 @@ import { readCommitCheckpoint } from "../../../documents/commitLsn";
 import type { ParsedDocumentVersionFrontier } from "../../../documents/documentUpdateStore";
 import { appendAttachmentBindDocumentSync } from "../../documents/mutations";
 import { loadRequestSignerPublicKey } from "../../signerPublicKey";
+import { enqueueAttachmentBindTransparencyLeaf } from "../../transparency/activeLog";
 import {
   type AttachmentAuthorizationProof,
   applyAttachmentContainerRekeys,
@@ -317,8 +318,14 @@ async function appendCarriedSyncAndFinalizeBind(input: {
   readonly proof: AttachmentAuthorizationProof;
   readonly signingPublicKey: Uint8Array;
   readonly tx: DatabaseTransaction;
+  readonly verifiedBinding: Awaited<ReturnType<typeof verifyBindEvent>>;
 }): Promise<readonly string[] | null> {
   const { documentId, organizationId } = input.proof.documentManifest.state;
+  await enqueueAttachmentBindTransparencyLeaf(input.tx, {
+    activeBinding: input.activeBinding,
+    organizationId,
+    verifiedBinding: input.verifiedBinding,
+  });
   const carriedSync = input.bindInput.request.documentSync
     ? await appendAttachmentBindDocumentSync({
         documentId,
@@ -400,25 +407,20 @@ async function bindBlobAttachmentTransaction(
   await storeVerifiedAttachmentBindingInTransaction(verifiedBinding, tx, {
     bindDocumentVersion: input.documentVersion.frontierJson,
   });
-  // The blob now has an active binding again; clear any prior purge soft-delete
-  // so the GC sweep does not reclaim a blob this bind just re-referenced.
   await reviveBlobIfDereferenced({ blobId: input.blobId, executor: tx });
   const contentKeyBundle = await storeBindingKeys(input, verifiedBinding, tx);
   const { currentTargets } = contentKeyBundle;
-  const writeHeaderHash = await verifyAndStoreStagedBlobWriteHeader({
-    blobId: input.blobId,
-    blobKekTargets: currentTargets,
-    executor: tx,
-    proof,
-    request: input.request,
-    signingPublicKey,
-    stagedBlob,
-    userId: input.userId,
-  });
-  // Intentional verification flag day: a legacy blob without a persisted
-  // signed write header cannot be re-bound because the receiving client would
-  // have no independent proof of who wrote its ciphertext.
-  const storedWriteHeader = await requireBlobWriteHeader(input.blobId, tx);
+  const writeHeaderHash =
+    (await verifyAndStoreStagedBlobWriteHeader({
+      blobId: input.blobId,
+      blobKekTargets: currentTargets,
+      executor: tx,
+      proof,
+      request: input.request,
+      signingPublicKey,
+      stagedBlob,
+      userId: input.userId,
+    })) ?? (await requireBlobWriteHeader(input.blobId, tx)).headerHash;
   await registerAttachmentBlobs({
     blobIds: [verifiedBinding.blobId, activeBinding?.blobId ?? null],
     executor: tx,
@@ -432,6 +434,7 @@ async function bindBlobAttachmentTransaction(
     proof,
     signingPublicKey,
     tx,
+    verifiedBinding,
   });
   return {
     acceptedOutgoingUpdateIds,
@@ -443,7 +446,7 @@ async function bindBlobAttachmentTransaction(
       blobId: input.blobId,
       contentKeyBundle,
       currentTargets,
-      writeHeaderHash: writeHeaderHash ?? storedWriteHeader.headerHash,
+      writeHeaderHash,
     }),
   };
 }

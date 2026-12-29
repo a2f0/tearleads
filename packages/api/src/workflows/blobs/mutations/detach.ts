@@ -17,6 +17,7 @@ import {
   loadRequestSignerPublicKey,
   requestEventSigner,
 } from "../../signerPublicKey";
+import { enqueueAttachmentDetachTransparencyLeaf } from "../../transparency/activeLog";
 import {
   applyAttachmentContainerRekeys,
   assertAttachmentOrganizationCanSync,
@@ -69,6 +70,11 @@ async function commitVerifiedAttachmentDetach(input: {
   }
 
   await storeVerifiedAttachmentDetachInTransaction(verifiedDetach, executor);
+  await enqueueAttachmentDetachTransparencyLeaf(executor, {
+    activeBindingEventHash: lockedActiveBinding.attachmentEventHash,
+    organizationId: proof.documentManifest.state.organizationId,
+    verifiedDetach,
+  });
   await registerAttachmentBlobs({
     blobIds: [verifiedDetach.blobId],
     executor,

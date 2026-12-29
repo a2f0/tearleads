@@ -2,11 +2,21 @@ import type {
   ApiDatabase,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import { userDevices, users } from "@tearleads/api-shared/schema";
 import {
+  userDevices,
+  userRootIdentityPops,
+  users,
+} from "@tearleads/api-shared/schema";
+import {
+  isKeyingCanonicalJson,
   parseArtifactSigner,
+  serializeKeyingCanonicalJson,
   verifyUserDeviceStateBundle,
 } from "@tearleads/crypto";
+import {
+  type VerifiedRootIdentityPop,
+  verifyRootIdentityPop,
+} from "@tearleads/crypto/transparency";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   LEGAL_TERMS_OUTDATED_ERROR_CODE,
@@ -27,6 +37,7 @@ import {
   toOrganizationProvisioningError,
 } from "../organizations/provisionOrganizationError";
 import { validateOrganizationProvisioningInput } from "../organizations/provisionOrganizationValidation";
+import { enqueueRootIdentityPopTransparencyLeaf } from "../transparency/activeLog";
 import { soleDevice } from "./userDevices/commit";
 import {
   insertUserDeviceState,
@@ -158,19 +169,69 @@ async function claimRegistrationSigningKeys(
   }
 }
 
-export async function runRegistrationWorkflow(
-  db: ApiDatabase,
+async function verifyOptionalRegistrationRootIdentityPop(
   input: RegistrationRequest,
   keyMaterial: {
-    readonly encapsulationFingerprint: string;
     readonly encapsulationKeyBytes: Uint8Array;
-    readonly fingerprint: string;
-    readonly ip?: string | null;
-    readonly signingKeyBytes: Uint8Array;
     readonly identityTrustDomain: string;
+    readonly signingKeyBytes: Uint8Array;
+  },
+): Promise<VerifiedRootIdentityPop | null> {
+  if (input.rootIdentityPop === undefined) {
+    return null;
+  }
+  if (!isKeyingCanonicalJson(input.rootIdentityPop)) {
+    throw new OrganizationProvisioningError(
+      "Invalid rootIdentityPop: must be canonical JSON",
+      400,
+    );
+  }
+  const verified = await verifyRootIdentityPop({
+    expectedIdentityTrustDomain: keyMaterial.identityTrustDomain,
+    expectedUserId: input.userId,
+    rootRecoveryPublicKey: keyMaterial.encapsulationKeyBytes,
+    rootSigningPublicKey: keyMaterial.signingKeyBytes,
+    signedJson: serializeKeyingCanonicalJson(input.rootIdentityPop),
+  });
+  if (!verified.ok) {
+    throw new OrganizationProvisioningError(
+      `Invalid rootIdentityPop: ${verified.error.message}`,
+      400,
+    );
+  }
+  return verified.value;
+}
+
+async function storeRegistrationRootIdentityPop(
+  tx: DatabaseTransaction,
+  input: RegistrationRequest,
+  verifiedPop: VerifiedRootIdentityPop | null,
+): Promise<void> {
+  if (verifiedPop === null || input.rootIdentityPop === undefined) {
+    return;
+  }
+  await tx.insert(userRootIdentityPops).values({
+    identityBundleFingerprint: verifiedPop.identityBundleFingerprint,
+    identityTrustDomain: verifiedPop.identityTrustDomain,
+    rootRecoveryKeyFingerprint: verifiedPop.rootRecoveryKeyFingerprint,
+    rootSigningKeyFingerprint: verifiedPop.rootSigningKeyFingerprint,
+    signature: input.rootIdentityPop.signature,
+    signedAt: verifiedPop.signedAt,
+    statementHash: verifiedPop.statementHash,
+    suite: input.rootIdentityPop.suite,
+    userId: verifiedPop.userId,
+    version: input.rootIdentityPop.version,
+  });
+  await enqueueRootIdentityPopTransparencyLeaf(tx, verifiedPop);
+}
+
+async function verifyRegistrationGenesisDeviceState(
+  input: RegistrationRequest,
+  keyMaterial: {
+    readonly encapsulationKeyBytes: Uint8Array;
+    readonly signingKeyBytes: Uint8Array;
   },
 ) {
-  requireCurrentLegalTerms(input);
   const verifiedGenesis = await verifyUserDeviceStateBundle({
     identity: {
       userId: input.userId,
@@ -193,6 +254,26 @@ export async function runRegistrationWorkflow(
       400,
     );
   }
+  return { genesisStateHash, verifiedGenesis: verifiedGenesis.value };
+}
+
+export async function runRegistrationWorkflow(
+  db: ApiDatabase,
+  input: RegistrationRequest,
+  keyMaterial: {
+    readonly encapsulationFingerprint: string;
+    readonly encapsulationKeyBytes: Uint8Array;
+    readonly fingerprint: string;
+    readonly ip?: string | null;
+    readonly signingKeyBytes: Uint8Array;
+    readonly identityTrustDomain: string;
+  },
+) {
+  requireCurrentLegalTerms(input);
+  const verifiedRootIdentityPop =
+    await verifyOptionalRegistrationRootIdentityPop(input, keyMaterial);
+  const { genesisStateHash, verifiedGenesis } =
+    await verifyRegistrationGenesisDeviceState(input, keyMaterial);
   const genesisDeviceName =
     input.initialOrganizationPolicy.state.signerDeviceId;
   if (parseArtifactSigner(genesisDeviceName).kind === "device") {
@@ -208,12 +289,12 @@ export async function runRegistrationWorkflow(
     rootFingerprint: keyMaterial.fingerprint,
     signingPublicKey: keyMaterial.signingKeyBytes,
     userDeviceStateHash: genesisStateHash,
-    userKeyEpoch: verifiedGenesis.value.progress.head.keyEpoch,
+    userKeyEpoch: verifiedGenesis.progress.head.keyEpoch,
     userEncryptionKeyFingerprint:
-      verifiedGenesis.value.progress.head.userEncryptionKeyFingerprint,
+      verifiedGenesis.progress.head.userEncryptionKeyFingerprint,
   };
   await validateOrganizationProvisioningInput(input, signer);
-  const genesisDeviceSigningKeys = verifiedGenesis.value.progress.devices.map(
+  const genesisDeviceSigningKeys = verifiedGenesis.progress.devices.map(
     (device) => device.signingKeyFingerprint,
   );
   try {
@@ -237,16 +318,21 @@ export async function runRegistrationWorkflow(
             signingKeyBytes: keyMaterial.signingKeyBytes,
             userId: input.userId,
           });
+          await storeRegistrationRootIdentityPop(
+            tx,
+            input,
+            verifiedRootIdentityPop,
+          );
           await insertUserDeviceState(tx, {
             link: input.initialUserDeviceState.link,
-            verified: verifiedGenesis.value,
+            verified: verifiedGenesis,
           });
         },
       });
     });
     return {
       enrolledDeviceId:
-        soleDevice(verifiedGenesis.value.progress.devices)?.deviceId ?? null,
+        soleDevice(verifiedGenesis.progress.devices)?.deviceId ?? null,
       userId: input.userId,
       ...provisioned,
       commitCheckpoint: await readRegistrationCommitCheckpoint(db),

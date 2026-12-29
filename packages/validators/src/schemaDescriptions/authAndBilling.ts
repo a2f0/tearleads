@@ -45,6 +45,7 @@ import {
   VerifySuccessResponseSchema,
   WebSocketTicketResponseSchema,
 } from "../response";
+import { RootIdentityPopSchema } from "../rootIdentityPopSchemas";
 
 describeSchema(
   ChallengeRequestSchema,
@@ -100,6 +101,27 @@ describeSchema(VerifyFailureResponseSchema, "A refused sign-in.", {
 });
 
 describeSchema(
+  RootIdentityPopSchema,
+  "Root-signed proof-of-possession statement binding the user's root ML-DSA-87 signing key, root ML-KEM-1024 recovery key, and identity-link v1 bundle commitment.",
+  {
+    identityBundleFingerprint:
+      "SHA-256 identity-link v1 commitment binding `identityTrustDomain`, `userId`, and both root public keys.",
+    identityTrustDomain:
+      "Canonical deployment identity trust domain bound into `identityBundleFingerprint`.",
+    rootRecoveryKeyFingerprint:
+      "SHA-256 fingerprint of the root identity's ML-KEM-1024 recovery key.",
+    rootSigningKeyFingerprint:
+      "SHA-256 fingerprint of the root identity's ML-DSA-87 signing key.",
+    signature:
+      "Base64 ML-DSA-87 signature by the root signing key over the canonical `root_identity_pop` payload.",
+    signedAt: "Canonical UTC ISO-8601 signing timestamp.",
+    suite: "Signing suite (`ml-dsa87-root-identity-pop-v1`).",
+    userId: "Registered user id committed into the proof of possession.",
+    version: "Wire format version (`1`).",
+  },
+);
+
+describeSchema(
   RegistrationRequestSchema,
   "A new identity's public keys plus every signed artifact that bootstraps its personal organization, all created atomically.",
   {
@@ -109,6 +131,8 @@ describeSchema(
       "Base64 ML-KEM-1024 root recovery public key that key epochs are wrapped to for cold recovery.",
     initialUserDeviceState:
       "Genesis signed user device state bundle enrolling the registering install's first device and opening user key epoch 1.",
+    rootIdentityPop:
+      "Optional root-signed proof-of-possession statement stored on the user identity and queued into the transparency log.",
     signingPublicKey:
       "Base64 ML-DSA-87 public key that signs the identity's events and sign-in challenges.",
     initialSystemContainers:
@@ -153,6 +177,8 @@ describeSchema(
     encapsulationKeyFingerprint:
       "SHA-256 fingerprint of `encapsulationPublicKey`.",
     encapsulationPublicKey: "Base64 ML-KEM-1024 public key.",
+    rootIdentityPop:
+      "Root-signed proof-of-possession statement submitted at registration, when present.",
     signingKeyFingerprint: "SHA-256 fingerprint of `signingPublicKey`.",
     signingPublicKey: "Base64 ML-DSA-87 public key.",
   },

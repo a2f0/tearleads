@@ -1,4 +1,4 @@
-import { appendFile, chmod, mkdir, readFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, symlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { commitDeploymentFixture } from "./deploymentGit.testUtils";
 import {
@@ -39,6 +39,9 @@ export async function deployFixture(
     "packages/api/scripts/sentryBuild.sh",
     "packages/api/wrangler.jsonc",
     "packages/api/src/billing/returnOrigins.ts",
+    "packages/api/src/apiTransparencyLogId.ts",
+    "packages/api/src/workflows/transparency/c2spNote.ts",
+    "packages/api/src/workflows/transparency/config.ts",
   ]);
   await chmod(script, 0o755);
   await mkdir(resolve(root, "packages/api-cli"), { recursive: true });
@@ -178,6 +181,22 @@ export async function deployFixture(
     root,
     "checkout",
     "packages/api/scripts/deployApi.sh",
+  );
+  await symlink(
+    resolve(import.meta.dir, "../../../node_modules"),
+    resolve(root, "node_modules"),
+  );
+  await symlink(
+    resolve(import.meta.dir, "../../../packages/api/node_modules"),
+    resolve(root, "packages/api/node_modules"),
+  );
+  await symlink(
+    resolve(import.meta.dir, "../../../packages/validators"),
+    resolve(root, "packages/validators"),
+  );
+  await appendFile(
+    resolve(root, ".git/info/exclude"),
+    "\nnode_modules\npackages/api/node_modules\npackages/validators\n",
   );
   if (options.dirty) await appendFile(script, "\n# fixture change\n");
   const command = options.trace

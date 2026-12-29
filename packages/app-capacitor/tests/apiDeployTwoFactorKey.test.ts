@@ -66,3 +66,54 @@ test("an explicit transparency signing reset allows dropping held signing seeds"
     "secret-delete|TRANSPARENCY_LOG_SIGNING_CONFIG_JSON|staging",
   );
 });
+
+test("TWO_FACTOR_SECRET_KEY_RESET alone still refuses to drop Worker-held transparency signing seeds", async () => {
+  const run = await deployFixture(
+    {
+      API_DEPLOY_TEST_WORKER_SECRETS: `${heldKey}${heldTransparencyKey}`,
+      TWO_FACTOR_SECRET_KEY_RESET: "1",
+    },
+    { generateCursorKey: true },
+  );
+  expect(run.exitCode).toBe(1);
+  expect(run.stderr).toContain(
+    "The staging Worker holds a TRANSPARENCY_LOG_SIGNING_CONFIG_JSON that",
+  );
+  expect(run.calls).toEqual([]);
+});
+
+test("a Worker that cannot be asked refuses a deploy omitting transparency signing seeds", async () => {
+  const run = await deployFixture({
+    API_DEPLOY_TEST_WORKER_SECRETS: "fail",
+  });
+  expect(run.exitCode).toBe(1);
+  expect(run.stderr).toContain(
+    "Could not list the staging Worker's secrets to confirm it holds no TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
+  );
+  expect(run.calls).toEqual([]);
+});
+
+test("malformed transparency signing config stops the deploy before migrations", async () => {
+  const run = await deployFixture({
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: "[{logId:unquoted-bash-json}]",
+  });
+  expect(run.exitCode).toBe(1);
+  expect(run.stderr).toContain("TRANSPARENCY_LOG_SIGNING_CONFIG_JSON");
+  expect(run.calls).toEqual([]);
+});
+
+test("TRANSPARENCY_ACTIVE_LOG_ID without matching signing config stops before migrations", async () => {
+  const seed = Buffer.alloc(32, 0x33).toString("base64");
+  const run = await deployFixture({
+    TRANSPARENCY_ACTIVE_LOG_ID: "transparency.tearleads.com/v1/staging",
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([
+      {
+        logId: "transparency.tearleads.com/v1/other",
+        mlDsa87SeedBase64: seed,
+      },
+    ]),
+  });
+  expect(run.exitCode).toBe(1);
+  expect(run.stderr).toContain("TRANSPARENCY_ACTIVE_LOG_ID");
+  expect(run.calls).toEqual([]);
+});

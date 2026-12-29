@@ -54,7 +54,6 @@ interface SequenceBatchCommon {
   readonly quarantinedEvents: readonly QuarantinedPendingLeafEvent[];
   readonly sequencedLogRoot: string;
   readonly sequencedTreeSize: number;
-  readonly signedCheckpointPresent: boolean;
   readonly signedTreeSize: number;
 }
 
@@ -105,7 +104,6 @@ function skippedOrIdleBatchResult(
     quarantinedEvents: EMPTY_QUARANTINED_EVENTS,
     sequencedLogRoot: log.sequencedLogRoot,
     sequencedTreeSize: log.sequencedTreeSize,
-    signedCheckpointPresent: log.signedCheckpoint !== null,
     signedTreeSize: log.signedTreeSize,
   };
   return status === "sequenced" && log.status === "active"
@@ -453,7 +451,6 @@ async function runSequencerTransaction(input: {
     sequencedCount: evaluated.acceptedLeafHashes.length,
     sequencedLogRoot: nextLogRoot,
     sequencedTreeSize: nextTreeSize,
-    signedCheckpointPresent: log.signedCheckpoint !== null,
     signedTreeSize: log.signedTreeSize,
     status: "sequenced",
   };

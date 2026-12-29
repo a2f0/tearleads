@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   type TransparencyStoredCheckpoint,
   transparencyLogs,
+  transparencyLogTiles,
 } from "@tearleads/api-shared/schema";
 import { signTransparencyCheckpoint } from "@tearleads/crypto/transparency";
 import { eq } from "drizzle-orm";
@@ -22,6 +23,7 @@ import {
   testDocManifestLeaf,
   wrapWorkersFetch,
 } from "./sequencerWitness.testFixtures";
+import { runTransparencySequenceAndSignSweep } from "./sequenceSweep";
 import type { WitnessFetchFn } from "./witnessClient";
 import {
   runTransparencyWitnessSweep,
@@ -244,5 +246,91 @@ describe("transparency witnessing CAS monotonicity, equivocation, and log lifecy
         signingKey: pqOnly.signingKey,
       }),
     ).rejects.toThrow("failed self-verification");
+  });
+
+  test("preserves sequenced totals on signing error and signs committed frontier when later drain batch fails", async () => {
+    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const provisioned = await provisionTestTransparencyLog({
+        prefix: "seq-sign-err",
+      });
+      const orgId = crypto.randomUUID();
+      const docId = crypto.randomUUID();
+      await enqueuePendingTransparencyLeaves(db, {
+        leaves: [
+          testDocManifestLeaf({ docId, epoch: 1, hashLabel: "se-m1", orgId }),
+        ],
+        logId: provisioned.logId,
+      });
+
+      const sweep = await runTransparencySequenceAndSignSweep(db, {
+        logIds: [provisioned.logId],
+        signCheckpoint: async () => {
+          throw new Error("simulated HSM outage");
+        },
+        signingKeysByLogId: new Map([
+          [provisioned.logId, provisioned.signingKey],
+        ]),
+      });
+      expect(sweep).toEqual({
+        failed: 1,
+        logsExamined: 1,
+        quarantinedLeaves: 0,
+        sequencedLeaves: 1,
+        signedLogs: 0,
+      });
+
+      const afterFirst = await runGetTransparencyCheckpointWorkflow(
+        db,
+        provisioned.logId,
+      );
+      expect(afterFirst.sequencedTreeSize).toBe(1);
+      expect(afterFirst.signedTreeSize).toBe(0);
+
+      // Commit batch 1 (sequencedTreeSize = 1), then delete the level-0 tile
+      // before batch 2 so draining throws mid-sweep; verify recovery signing
+      // still signs the committed frontier (treeSize = 1) before rethrowing.
+      const recoveryLog = await provisionTestTransparencyLog({
+        prefix: "seq-drain-err",
+      });
+      await enqueuePendingTransparencyLeaves(db, {
+        leaves: [
+          testDocManifestLeaf({ docId, epoch: 1, hashLabel: "dr-m1", orgId }),
+        ],
+        logId: recoveryLog.logId,
+      });
+      await sequenceTransparencyLogBatch(db, { logId: recoveryLog.logId });
+      await enqueuePendingTransparencyLeaves(db, {
+        leaves: [
+          testDocManifestLeaf({
+            docId,
+            epoch: 2,
+            hashLabel: "dr-m2",
+            orgId,
+            prevHashLabel: "dr-m1",
+          }),
+        ],
+        logId: recoveryLog.logId,
+      });
+      await db
+        .delete(transparencyLogTiles)
+        .where(eq(transparencyLogTiles.logId, recoveryLog.logId));
+
+      await expect(
+        sequenceAndSignTransparencyLog(db, {
+          logId: recoveryLog.logId,
+          signingKey: recoveryLog.signingKey,
+        }),
+      ).rejects.toThrow("tile");
+
+      const afterDrainError = await runGetTransparencyCheckpointWorkflow(
+        db,
+        recoveryLog.logId,
+      );
+      expect(afterDrainError.signedTreeSize).toBe(1);
+      expect(afterDrainError.signedCheckpoint?.treeSize).toBe(1);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

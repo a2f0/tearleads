@@ -1,5 +1,7 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
+import { groups } from "@tearleads/api-shared/schema";
 import type { VerifiedPrincipalPolicyCurrent } from "@tearleads/crypto";
+import { eq } from "drizzle-orm";
 import { listPrincipalMemberEnvelopesForState } from "../../access/read/principalMemberEnvelopes";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { lockUserDeviceChainsShared } from "../../access/read/userDeviceHeads";
@@ -10,6 +12,10 @@ import {
   type StoreVerifiedPrincipalStateOptions,
   storeVerifiedPrincipalStateInTransaction,
 } from "../../access/write/principalStateStore";
+import {
+  enqueuePrincipalPolicyTransparencyLeaf,
+  resolveActiveTransparencyLogId,
+} from "../transparency/activeLog";
 import {
   getVerifiedPrincipalPolicyForStateWithExecutor,
   verifyStoredPrincipalPolicyForStateWithExecutor,
@@ -25,6 +31,34 @@ async function verifyStrictAdminsAuthority(
 ): Promise<void> {
   // Only the history is verified; the current artifacts are not read.
   await getVerifiedPrincipalHistory(tx, state, [], "authority");
+}
+
+async function enqueuePrincipalPolicyIfAdvanced(
+  tx: DatabaseTransaction,
+  previous: StoredPrincipalState | null,
+  state: StoredPrincipalState,
+): Promise<void> {
+  if (
+    resolveActiveTransparencyLogId() === null ||
+    (previous !== null && previous.version >= state.version)
+  ) {
+    return;
+  }
+  let organizationId = state.principalId;
+  if (state.principalType === "group") {
+    const [groupRow] = await tx
+      .select({ organizationId: groups.organizationId })
+      .from(groups)
+      .where(eq(groups.id, state.principalId))
+      .limit(1);
+    if (!groupRow || groupRow.organizationId === null) {
+      throw new Error(
+        `Missing owning organization for group '${state.principalId}'`,
+      );
+    }
+    organizationId = groupRow.organizationId;
+  }
+  await enqueuePrincipalPolicyTransparencyLeaf(tx, { organizationId, state });
 }
 
 /**
@@ -131,6 +165,7 @@ export async function storeVerifiedPrincipalPolicyInTransaction(
     state,
     ciphertext: input.encryptedPayload.ciphertext,
   });
+  await enqueuePrincipalPolicyIfAdvanced(tx, previous, state);
   options.onVerified?.(verifiedPolicy);
   return state;
 }

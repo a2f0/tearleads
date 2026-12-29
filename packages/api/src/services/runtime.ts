@@ -10,6 +10,7 @@ import {
 } from "../adapters/keyValueStore";
 import { publish } from "../adapters/pubSub";
 import { readApiIdentityTrustDomain } from "../apiIdentityTrustDomain";
+import { readApiTransparencyLogId } from "../apiTransparencyLogId";
 import {
   createSession,
   destroyUserSession,
@@ -42,6 +43,7 @@ export interface SessionTokenIssuer {
 
 export interface ApiServiceRuntime {
   readonly identityTrustDomain: string | null;
+  readonly transparencyLogId?: string | null | undefined;
   blobObjectStore: BlobObjectStore;
   db: typeof db;
   documentSyncCursorHmacKey: string;
@@ -51,8 +53,10 @@ export interface ApiServiceRuntime {
 }
 
 function buildDefaultApiServiceRuntime(): ApiServiceRuntime {
+  const transparencyLogId = readApiTransparencyLogId();
   return {
     identityTrustDomain: readApiIdentityTrustDomain(),
+    ...(transparencyLogId === null ? {} : { transparencyLogId }),
     blobObjectStore: createDefaultBlobObjectStore(),
     db,
     documentSyncCursorHmacKey: readDocumentSyncCursorHmacKey(),

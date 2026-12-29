@@ -81,6 +81,26 @@ test("isUserIdentityResponse", () => {
   };
 
   expect(isUserIdentityResponse(response)).toBe(true);
+  const validPop = {
+    identityBundleFingerprint: "c".repeat(64),
+    identityTrustDomain: "https://api.example.test",
+    rootRecoveryKeyFingerprint: "b".repeat(64),
+    rootSigningKeyFingerprint: "a".repeat(64),
+    signature: Buffer.alloc(4627, 0x11).toString("base64"),
+    signedAt: "2026-12-29T00:00:00.000Z",
+    suite: "ml-dsa87-root-identity-pop-v1",
+    userId: "11111111-1111-4111-8111-111111111111",
+    version: 1,
+  };
+  expect(
+    isUserIdentityResponse({ ...response, rootIdentityPop: validPop }),
+  ).toBe(true);
+  expect(
+    isUserIdentityResponse({
+      ...response,
+      rootIdentityPop: { ...validPop, version: 2 },
+    }),
+  ).toBe(false);
   expect(
     isUserIdentityResponse({
       ...response,

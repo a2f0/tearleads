@@ -132,6 +132,7 @@ export async function buildBind(input: {
   readonly contentKeyEpoch?: number;
   readonly document: CreatedDocumentFixture;
   readonly documents?: readonly CreatedDocumentFixture[];
+  readonly expectedBindingId?: string | null;
   readonly owner: TestUser;
   readonly root: StoredRootFixture;
   readonly containerPath?: readonly AccessManifestBundleWire[];
@@ -146,13 +147,14 @@ export async function buildBind(input: {
   const path = (input.containerPath ?? [input.root.bundle]).map(
     asVerifiedContainerManifest,
   );
+  const expectedBindingId = input.expectedBindingId ?? null;
   const body: AttachmentBindAccessEventBody = {
     bindingId: crypto.randomUUID(),
     blobId: input.blobId,
     documentId: manifest.state.documentId,
     documentManifestHash: manifest.manifestHash,
     eventType: "attachment.bind",
-    expectedBindingId: null,
+    expectedBindingId,
     slotId: input.slotId ?? "ownership-regression",
   };
   const event = await createSignedAccessEvent({
@@ -172,7 +174,7 @@ export async function buildBind(input: {
     body: body as unknown as KeyingCanonicalJson,
     documentManifest: manifest,
     event: event.event,
-    expectedPreviousBindingId: null,
+    expectedPreviousBindingId: expectedBindingId,
     principalPolicies: input.root.principalPolicies,
     signerPublicKey: input.owner.signing.signingPublicKey,
   });

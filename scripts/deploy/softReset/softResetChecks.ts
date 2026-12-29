@@ -222,7 +222,7 @@ export function recordResetSummary(
   const retained = [
     "Terraform backend state and immutable R2 download buckets",
     "Code-signing keys, mobile store registrations, and external Stripe/store billing records",
-    `Persistent .secrets/${run.tier}/worker.env keys (DOCUMENT_SYNC_CURSOR_HMAC_KEY, TWO_FACTOR_SECRET_KEY unless rotated separately)`,
+    `Persistent .secrets/${run.tier}/worker.env keys (DOCUMENT_SYNC_CURSOR_HMAC_KEY, TWO_FACTOR_SECRET_KEY, TRANSPARENCY_LOG_SIGNING_CONFIG_JSON, TRANSPARENCY_WITNESS_CONFIG_JSON, and TRANSPARENCY_ACTIVE_LOG_ID unless rotated separately)`,
   ];
   const followUp = [
     "Existing client devices keep local identity-trust pins and must clear local app data before registering or logging in.",

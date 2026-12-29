@@ -439,14 +439,14 @@ no old session can survive the reset. The edge stack apply in those scripts
 changes nothing, because the hostnames stayed attached; a plan that would
 create or replace a custom domain means something detached one. Record
 `dig +short api.<domain> @1.1.1.1` (and the app and demo hostnames) before,
-during, and after the reset. The cursor HMAC and two-factor keys persist in
-`.secrets/<tier>/worker.env`; to rotate them, delete that file and deploy with
-`TWO_FACTOR_SECRET_KEY_RESET=1`.
+during, and after the reset. Cursor HMAC, two-factor, and transparency signing
+keys live in `.secrets/<tier>/worker.env`; rotate only the target key with
+`TWO_FACTOR_SECRET_KEY_RESET=1` or `TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1`,
+and choose a new `logId` after wiping a witnessed log.
 
-Verify current schema initialization and application-table emptiness before any
-test identities are created. Match the latest snapshot and the full migration
-history. Derive read-only SQL probes from the `postgres`
-stack's `api_connection` output in a private shell, with TLS verification.
+Verify schema initialization and empty application tables before creating test
+identities, matching the latest snapshot and full migration history via
+read-only TLS-verified SQL probes from `postgres`'s `api_connection`.
 
 Use `--skip-terraform` only after infrastructure exists. Record completed
 phases and actual live identities; an orchestration failure is not grounds to

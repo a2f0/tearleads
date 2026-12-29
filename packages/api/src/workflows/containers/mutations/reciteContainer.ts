@@ -10,6 +10,7 @@ import {
   appendOrganizationReadModelChangeInTransaction,
   lockOrganizationReadModelHeadForUpdateInTransaction,
 } from "../../organizations/readModelChanges";
+import { enqueueContainerManifestTransparencyLeaf } from "../../transparency/activeLog";
 import { createContainerWriterProjectionContext } from "../writerProjection";
 import { markStoredContainerManifest } from "../writerProjection/markStoredManifest";
 import {
@@ -118,6 +119,7 @@ async function persistRecitation(
   );
   if (manifestHead.manifestHash !== manifest.manifestHash)
     throw mutationStateStale("Container manifest head is stale");
+  await enqueueContainerManifestTransparencyLeaf(context.executor, manifest);
   await markStoredContainerManifest(context.executor, manifest.manifestHash);
   // No KEK, wrap, grant, parent edge, or tombstone changes accompany a re-cite:
   // the new manifest keeps the previous direct grants. The grants listing
