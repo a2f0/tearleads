@@ -65,7 +65,7 @@ export interface AppDocumentContextValue extends DocumentContextValue {
 export const DocumentContext = createContext<DocumentStore | null>(null);
 export const DocumentEngineSliceContext =
   createContext<EngineSliceView<"document-session"> | null>(null);
-const DocumentLocalIdContext = createContext<string | null>(null);
+export const DocumentLocalIdContext = createContext<string | null>(null);
 // Stable across ordinary snapshots, replaced for database/account/key changes.
 export const DocumentWriteScopeContext = createContext<object | null>(null);
 

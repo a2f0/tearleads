@@ -4,7 +4,10 @@ import {
   getStoredDocumentTypeLabel,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import type { CSSProperties } from "react";
+import {
+  BlameProseView,
+  humanizeBlameFieldKey,
+} from "../../../../components/attribution/BlameProseView";
 import {
   MiniAppCopyValue,
   MiniAppInfoSection,
@@ -227,163 +230,39 @@ export function ExplorerDocumentInfoCharacterBlameSection(
   );
 }
 
-type DocumentInfoBlameRange = NonNullable<
-  DocumentInfo["attribution"]
->["blameRanges"];
-
-// Hashing each fingerprint to a hue in isolation gives no guarantee that the two
-// or three writers actually on screen land on *contrasting* colors — two
-// unrelated identities can hash to nearly the same hue (e.g. both green). Instead
-// we assign hues by first-appearance order and step by the golden angle, so the
-// writers present always get well-separated colors while each keeps one stable
-// color across the prose and the legend. Golden-angle stepping also leaves
-// earlier writers' colors put as later writers append.
-const BLAME_GOLDEN_ANGLE = 137.508;
-
-function blameHueForIndex(index: number): number {
-  return Math.round((index * BLAME_GOLDEN_ANGLE) % 360);
-}
-
-// Translucent fill + underline so the tint reads on either theme without
-// fighting the editor text color.
-function blameRunStyle(hue: number): CSSProperties {
-  return {
-    backgroundColor: `hsla(${hue}, 70%, 55%, 0.28)`,
-    borderBottom: `2px solid hsla(${hue}, 70%, 50%, 0.85)`,
-  };
-}
-
-function blameSwatchStyle(hue: number): CSSProperties {
-  return {
-    backgroundColor: `hsla(${hue}, 70%, 50%, 0.85)`,
-  };
-}
-
-function blameRunTitle(
-  range: NonNullable<DocumentInfoBlameRange>[number],
-  resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined,
-): string {
-  if (!range.writerUserId || !range.writerKeyFingerprint) {
-    return EXPLORER_LABELS.documentInfoBlameUnattributedTitle;
-  }
-  return (
-    getExplorerAttributionWriterTitle(range, resolveUserLabel) ??
-    `${range.writerUserId} · ${range.writerKeyFingerprint}`
-  );
-}
-
 export function ExplorerDocumentInfoBlameSection(
   params: ExplorerAttributionLabelParams & {
     documentInfo: DocumentInfo | null;
   },
 ) {
   const ranges = params.documentInfo?.attribution?.blameRanges;
-  // The current prose tinted by who wrote each run — the per-range counterpart to
-  // the per-writer Character Blame rollup. Hidden when ranges could not be
-  // computed (no local snapshot, too large to scan, or unreadable) or the
-  // document is empty; an all-unattributed document keeps the section (every run
-  // renders neutral), surfacing that the attribution feed has not caught up.
   if (!ranges || ranges.length === 0) {
     return null;
   }
-  const legend: Array<{ writerKeyFingerprint: string; writerUserId: string }> =
-    [];
-  const hues = new Map<string, number>();
-  const seenWriters = new Set<string>();
-  let hasUnattributed = false;
-  for (const range of ranges) {
-    if (!range.writerKeyFingerprint) {
-      hasUnattributed = true;
-      continue;
-    }
-    // Prose runs color on fingerprint alone, so give every fingerprinted run a
-    // hue — stepped by the golden angle in first-appearance order so the writers
-    // present stay well separated and each keeps one color across prose + legend.
-    if (!hues.has(range.writerKeyFingerprint)) {
-      hues.set(range.writerKeyFingerprint, blameHueForIndex(hues.size));
-    }
-    if (!range.writerUserId) {
-      hasUnattributed = true;
-      continue;
-    }
-    if (!seenWriters.has(range.writerKeyFingerprint)) {
-      seenWriters.add(range.writerKeyFingerprint);
-      legend.push({
-        writerKeyFingerprint: range.writerKeyFingerprint,
-        writerUserId: range.writerUserId,
-      });
-    }
-  }
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.documentInfoBlameHeading}>
-      <div className="explorer-blame-prose">
-        {ranges.map((range) => (
-          <span
-            className={
-              range.writerKeyFingerprint
-                ? "explorer-blame-run"
-                : "explorer-blame-run explorer-blame-run--unattributed"
-            }
-            key={`${range.startIndex}-${range.endIndex}`}
-            style={
-              range.writerKeyFingerprint
-                ? blameRunStyle(hues.get(range.writerKeyFingerprint) ?? 0)
-                : undefined
-            }
-            title={blameRunTitle(range, params.attributionUserLabelResolver)}
-          >
-            {range.text}
-          </span>
-        ))}
-      </div>
-      <ul className="explorer-blame-legend">
-        {legend.map((writer) => (
-          <li
-            className="explorer-blame-legend-item"
-            key={`${writer.writerUserId}:${writer.writerKeyFingerprint}`}
-            title={getExplorerAttributionWriterTitle(
-              writer,
-              params.attributionUserLabelResolver,
-            )}
-          >
-            <span
-              className="explorer-blame-swatch"
-              style={blameSwatchStyle(
-                hues.get(writer.writerKeyFingerprint) ?? 0,
-              )}
-            />
-            {getExplorerAttributionWriterLabel(
-              writer,
-              params.attributionUserLabelResolver,
-            )}
-          </li>
-        ))}
-        {hasUnattributed ? (
-          <li
-            className="explorer-blame-legend-item"
-            title={EXPLORER_LABELS.documentInfoBlameUnattributedTitle}
-          >
-            <span className="explorer-blame-swatch explorer-blame-swatch--unattributed" />
-            {EXPLORER_LABELS.documentInfoCharacterBlameUnattributed}
-          </li>
-        ) : null}
-      </ul>
+      <BlameProseView
+        proseClassName="explorer-blame-prose"
+        ranges={ranges}
+        renderWriterLabel={(writer) =>
+          getExplorerAttributionWriterLabel(
+            writer,
+            params.attributionUserLabelResolver,
+          )
+        }
+        renderWriterTitle={(writer) =>
+          getExplorerAttributionWriterTitle(
+            writer,
+            params.attributionUserLabelResolver,
+          ) ?? `${writer.writerUserId} · ${writer.writerKeyFingerprint}`
+        }
+        unattributedLabel={
+          EXPLORER_LABELS.documentInfoCharacterBlameUnattributed
+        }
+        unattributedTitle={EXPLORER_LABELS.documentInfoBlameUnattributedTitle}
+      />
     </MiniAppInfoSection>
   );
-}
-
-// camelCase / snake_case / kebab-case field key -> Title Case words for display
-// (firstName -> "First Name", card_number -> "Card Number").
-function humanizeFieldKey(fieldKey: string): string {
-  const words = fieldKey
-    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
-    .split(/[\s_-]+/u)
-    .filter((word) => word.length > 0);
-  return words.length > 0
-    ? words
-        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-        .join(" ")
-    : fieldKey;
 }
 
 export function ExplorerDocumentInfoFieldBlameSection(
@@ -392,9 +271,6 @@ export function ExplorerDocumentInfoFieldBlameSection(
   },
 ) {
   const fieldBlame = params.documentInfo?.attribution?.fieldBlame;
-  // Hidden when field blame could not be
-  // computed or the document has no fields (e.g. a note, whose prose is covered
-  // by the Blame section instead).
   if (!fieldBlame || fieldBlame.length === 0) {
     return null;
   }
@@ -404,7 +280,7 @@ export function ExplorerDocumentInfoFieldBlameSection(
         {fieldBlame.map((field) => (
           <MiniAppKeyValueRow
             key={field.fieldKey}
-            label={humanizeFieldKey(field.fieldKey)}
+            label={humanizeBlameFieldKey(field.fieldKey)}
             title={getExplorerAttributionWriterTitle(
               field,
               params.attributionUserLabelResolver,
@@ -418,6 +294,74 @@ export function ExplorerDocumentInfoFieldBlameSection(
               : EXPLORER_LABELS.documentInfoCharacterBlameUnattributed}
           </MiniAppKeyValueRow>
         ))}
+      </MiniAppKeyValueList>
+    </MiniAppInfoSection>
+  );
+}
+
+function formatRowBlameWriter(
+  writer: {
+    readonly writerKeyFingerprint: string | null;
+    readonly writerUserId: string | null;
+  } | null,
+  resolver: ExplorerAttributionUserLabelResolver | undefined,
+): string {
+  if (!writer?.writerKeyFingerprint) {
+    return EXPLORER_LABELS.documentInfoCharacterBlameUnattributed;
+  }
+  return getExplorerAttributionWriterLabel(writer, resolver);
+}
+
+export function ExplorerDocumentInfoRowBlameSection(
+  params: ExplorerAttributionLabelParams & {
+    documentInfo: DocumentInfo | null;
+  },
+) {
+  const rowBlame = params.documentInfo?.attribution?.rowBlame;
+  if (!rowBlame || rowBlame.length === 0) {
+    return null;
+  }
+  const resolver = params.attributionUserLabelResolver;
+
+  return (
+    <MiniAppInfoSection heading={EXPLORER_LABELS.documentInfoRowBlameHeading}>
+      <MiniAppKeyValueList>
+        {rowBlame.map((row) => {
+          const rowPrefix = compactId(row.rowId);
+          return [
+            <MiniAppKeyValueRow
+              key={`${row.rowId}:created`}
+              label={`${rowPrefix} · ${EXPLORER_LABELS.documentInfoRowBlameCreated}`}
+              title={
+                row.createdBy
+                  ? getExplorerAttributionWriterTitle(row.createdBy, resolver)
+                  : undefined
+              }
+            >
+              {formatRowBlameWriter(row.createdBy, resolver)}
+            </MiniAppKeyValueRow>,
+            <MiniAppKeyValueRow
+              key={`${row.rowId}:updated`}
+              label={`${rowPrefix} · ${EXPLORER_LABELS.documentInfoRowBlameUpdated}`}
+              title={
+                row.updatedBy
+                  ? getExplorerAttributionWriterTitle(row.updatedBy, resolver)
+                  : undefined
+              }
+            >
+              {formatRowBlameWriter(row.updatedBy, resolver)}
+            </MiniAppKeyValueRow>,
+            ...row.fieldBlame.map((cell) => (
+              <MiniAppKeyValueRow
+                key={`${row.rowId}:cell:${cell.fieldKey}`}
+                label={`${rowPrefix} · ${humanizeBlameFieldKey(cell.fieldKey)}`}
+                title={getExplorerAttributionWriterTitle(cell, resolver)}
+              >
+                {formatRowBlameWriter(cell, resolver)}
+              </MiniAppKeyValueRow>
+            )),
+          ];
+        })}
       </MiniAppKeyValueList>
     </MiniAppInfoSection>
   );

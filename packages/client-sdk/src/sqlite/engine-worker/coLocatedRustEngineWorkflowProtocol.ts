@@ -19,8 +19,16 @@ import type {
   EngineCompletedDownloadItem,
   EngineDiscardRecoveryFolderResult,
   EngineDiscardUnreadablePolicyJournalInput,
+  EngineInspectDeletedRegionsInput,
+  EngineInspectDeletedRegionsResult,
+  EngineInspectDeletedRowsInput,
+  EngineInspectDeletedRowsResult,
   EngineInspectDocumentBlameInput,
   EngineInspectDocumentBlameResult,
+  EngineInspectFieldHistoryInput,
+  EngineInspectFieldHistoryResult,
+  EngineInspectRowHistoryInput,
+  EngineInspectRowHistoryResult,
   EngineListDocumentAttributionInput,
   EngineListDocumentAttributionResult,
   EngineOpenIdentityKeyPairsInput,
@@ -125,6 +133,10 @@ export type CoLocatedRustEngineWorkflowRequest =
     }
   | ParamsRequest<"listDocumentAttribution", EngineListDocumentAttributionInput>
   | ParamsRequest<"inspectDocumentBlame", EngineInspectDocumentBlameInput>
+  | ParamsRequest<"inspectFieldHistory", EngineInspectFieldHistoryInput>
+  | ParamsRequest<"inspectRowHistory", EngineInspectRowHistoryInput>
+  | ParamsRequest<"inspectDeletedRegions", EngineInspectDeletedRegionsInput>
+  | ParamsRequest<"inspectDeletedRows", EngineInspectDeletedRowsInput>
   | {
       readonly id: number;
       readonly method: "measureOrgDeviceDataUsage";
@@ -257,6 +269,22 @@ export type CoLocatedRustEngineWorkflowResultPayload =
   | {
       readonly kind: "documentBlame";
       readonly result: EngineInspectDocumentBlameResult;
+    }
+  | {
+      readonly kind: "fieldHistory";
+      readonly result: EngineInspectFieldHistoryResult;
+    }
+  | {
+      readonly kind: "rowHistory";
+      readonly result: EngineInspectRowHistoryResult;
+    }
+  | {
+      readonly kind: "deletedRegions";
+      readonly result: EngineInspectDeletedRegionsResult;
+    }
+  | {
+      readonly kind: "deletedRows";
+      readonly result: EngineInspectDeletedRowsResult;
     }
   | {
       readonly kind: "orgDeviceDataUsage";

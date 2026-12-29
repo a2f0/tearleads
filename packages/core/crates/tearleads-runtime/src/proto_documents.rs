@@ -2,20 +2,21 @@
 
 use tearleads_client::repos::history::list_history_tail_updates_bounded;
 use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
-use tearleads_engine::editing::{
-    DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT,
-};
+use tearleads_engine::editing::{DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND};
 use tearleads_proto::engine::v1::{
     CheckDocumentFilesRequest, CheckDocumentFilesResponse, CopyDocumentRequest,
     CopyDocumentResponse, DeleteDocumentRequest, DeleteDocumentResponse, DocumentHistoryItem,
-    EngineDocumentServiceHandler, InspectDocumentBlameRequest, InspectDocumentBlameResponse,
-    ListDocumentAttributionRequest, ListDocumentAttributionResponse,
-    ListDocumentContainerLinksRequest, ListDocumentContainerLinksResponse,
-    ListDocumentHistoryRequest, ListDocumentHistoryResponse, ListDocumentsRequest,
-    ListDocumentsResponse, LocalCopyCondition, PurgeDocumentRequest, PurgeDocumentResponse,
-    ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest, RelinkDocumentResponse,
-    RestoreDocumentContentRequest, RestoreDocumentContentResponse, RunIndexBackfillBatchRequest,
-    RunIndexBackfillBatchResponse, SaveDocumentRequest, SaveDocumentResponse,
+    EngineDocumentServiceHandler, InspectDeletedRegionsRequest, InspectDeletedRegionsResponse,
+    InspectDeletedRowsRequest, InspectDeletedRowsResponse, InspectDocumentBlameRequest,
+    InspectDocumentBlameResponse, InspectFieldHistoryRequest, InspectFieldHistoryResponse,
+    InspectRowHistoryRequest, InspectRowHistoryResponse, ListDocumentAttributionRequest,
+    ListDocumentAttributionResponse, ListDocumentContainerLinksRequest,
+    ListDocumentContainerLinksResponse, ListDocumentHistoryRequest, ListDocumentHistoryResponse,
+    ListDocumentsRequest, ListDocumentsResponse, LocalCopyCondition, PurgeDocumentRequest,
+    PurgeDocumentResponse, ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest,
+    RelinkDocumentResponse, RestoreDocumentContentRequest, RestoreDocumentContentResponse,
+    RunIndexBackfillBatchRequest, RunIndexBackfillBatchResponse, SaveDocumentRequest,
+    SaveDocumentResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -38,6 +39,10 @@ use crate::proto_documents_encode::{
 use crate::proto_documents_mutations::{
     handle_purge_document, handle_relink_document, handle_restore_document_content,
     handle_save_document,
+};
+use crate::proto_documents_oplog::{
+    handle_inspect_deleted_regions, handle_inspect_deleted_rows, handle_inspect_field_history,
+    handle_inspect_row_history,
 };
 use crate::read_transaction::ReadTransaction;
 
@@ -273,12 +278,15 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         let local_id = require_non_empty(&request.local_id, "localId")?;
         let app_kind = validate_opt_non_empty(request.app_kind.as_deref(), "appKind")?
             .unwrap_or(DOCUMENTS_APP_KIND);
-        let max_characters = validate_opt_limit(
-            request.max_characters,
-            "maxCharacters",
-            MAX_BLAME_CHARACTER_COUNT,
-            MAX_BLAME_CHARACTER_COUNT,
-        )?;
+        let max_characters = match request.max_characters {
+            None => None,
+            Some(0) => {
+                return Err(EngineProtoError::invalid_argument(
+                    "optional 'maxCharacters' must be >= 1",
+                ));
+            }
+            Some(n) => Some(usize::try_from(n).unwrap_or(usize::MAX)),
+        };
         let stop_index = decode_opt_stop_index(request.stop_index, "stopIndex")?;
         let (stop_count, target_index, report) = inspect_document_blame_core(
             self.host,
@@ -302,5 +310,33 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         request: ListDocumentAttributionRequest,
     ) -> Result<ListDocumentAttributionResponse, Self::Error> {
         handle_list_document_attribution(self, &request)
+    }
+
+    fn inspect_field_history(
+        &mut self,
+        request: InspectFieldHistoryRequest,
+    ) -> Result<InspectFieldHistoryResponse, Self::Error> {
+        handle_inspect_field_history(self, &request)
+    }
+
+    fn inspect_row_history(
+        &mut self,
+        request: InspectRowHistoryRequest,
+    ) -> Result<InspectRowHistoryResponse, Self::Error> {
+        handle_inspect_row_history(self, &request)
+    }
+
+    fn inspect_deleted_regions(
+        &mut self,
+        request: InspectDeletedRegionsRequest,
+    ) -> Result<InspectDeletedRegionsResponse, Self::Error> {
+        handle_inspect_deleted_regions(self, &request)
+    }
+
+    fn inspect_deleted_rows(
+        &mut self,
+        request: InspectDeletedRowsRequest,
+    ) -> Result<InspectDeletedRowsResponse, Self::Error> {
+        handle_inspect_deleted_rows(self, &request)
     }
 }

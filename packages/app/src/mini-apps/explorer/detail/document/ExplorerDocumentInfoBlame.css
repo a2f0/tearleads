@@ -1,49 +1,5 @@
 .explorer-blame-prose {
-  margin: 0;
   max-height: 18rem;
   overflow-y: auto;
   scrollbar-gutter: var(--scrollbar-gutter);
-  /* Preserve the note's own whitespace/newlines so the tinted runs line up with
-     the prose as written. */
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: var(--tearleads-font-family);
-  line-height: 1.6;
-}
-
-.explorer-blame-run {
-  border-radius: 2px;
-}
-
-.explorer-blame-run--unattributed {
-  background-color: transparent;
-  border-bottom: calc(var(--border-width) * 2) dotted currentColor;
-  opacity: var(--opacity-heading);
-}
-
-.explorer-blame-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-sm) var(--space-md);
-  margin: var(--space-sm) 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--font-size-sm);
-}
-
-.explorer-blame-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.explorer-blame-swatch {
-  display: inline-block;
-  width: 0.75rem;
-  height: 0.75rem;
-  border-radius: var(--app-radius-control);
-}
-
-.explorer-blame-swatch--unattributed {
-  border: var(--border-width) dotted currentColor;
 }

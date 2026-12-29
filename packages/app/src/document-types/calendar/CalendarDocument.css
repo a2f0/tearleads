@@ -89,6 +89,13 @@
   overflow-wrap: anywhere;
 }
 
+.calendar-doc-event-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
 .calendar-doc-empty {
   margin: 0;
   font-size: var(--font-size-sm);

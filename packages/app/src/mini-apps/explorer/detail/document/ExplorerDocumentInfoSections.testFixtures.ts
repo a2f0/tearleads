@@ -40,6 +40,7 @@ export function createAttributionDetails(
     },
     contributors: [],
     fieldBlame: [],
+    rowBlame: [],
     spans: [],
     ...overrides,
   };

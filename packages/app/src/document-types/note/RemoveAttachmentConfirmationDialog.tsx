@@ -1,5 +1,5 @@
 import type { DocumentAttachment } from "@tearleads/client-sdk";
-import { type FormEvent, useId, useRef } from "react";
+import { type FormEvent, useCallback, useId, useRef, useState } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -10,6 +10,48 @@ import {
   useModalEscapeAndFocusRestore,
 } from "../../components/mini-app/MiniAppLayout";
 import { NOTE_DOCUMENT_LABELS } from "./noteDocumentLabels";
+
+export function useRemoveAttachmentConfirmation(
+  attachments: readonly DocumentAttachment[],
+  removeAttachment: (slotId: string) => void,
+) {
+  const [pendingRemovalSlotId, setPendingRemovalSlotId] = useState<
+    string | null
+  >(null);
+
+  const pendingRemovalAttachment =
+    pendingRemovalSlotId === null
+      ? null
+      : (attachments.find(
+          (attachment) => attachment.slotId === pendingRemovalSlotId,
+        ) ?? null);
+
+  if (pendingRemovalSlotId !== null && pendingRemovalAttachment === null) {
+    setPendingRemovalSlotId(null);
+  }
+
+  const requestRemoveAttachment = useCallback((slotId: string) => {
+    setPendingRemovalSlotId(slotId);
+  }, []);
+
+  const cancelRemoveAttachment = useCallback(() => {
+    setPendingRemovalSlotId(null);
+  }, []);
+
+  const confirmRemoveAttachment = useCallback(() => {
+    if (pendingRemovalSlotId !== null) {
+      removeAttachment(pendingRemovalSlotId);
+    }
+    setPendingRemovalSlotId(null);
+  }, [removeAttachment, pendingRemovalSlotId]);
+
+  return {
+    cancelRemoveAttachment,
+    confirmRemoveAttachment,
+    pendingRemovalAttachment,
+    requestRemoveAttachment,
+  };
+}
 
 // Confirms removal of a single note attachment before the destructive store op
 // runs. The caller renders this only while a removal is pending, so `attachment`

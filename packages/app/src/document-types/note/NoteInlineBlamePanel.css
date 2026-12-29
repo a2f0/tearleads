@@ -1,0 +1,28 @@
+.note-inline-blame {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-sm);
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-sm);
+  border: var(--border);
+  border-radius: var(--app-radius-control);
+}
+
+.note-inline-blame-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.note-inline-blame-title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.note-inline-blame-body {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: var(--scrollbar-gutter);
+}

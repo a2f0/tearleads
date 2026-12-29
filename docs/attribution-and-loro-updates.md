@@ -134,24 +134,27 @@ Each view reads Loro metadata at the granularity that container provides:
   ([blame engine](../packages/core/crates/tearleads-engine/src/editing/blame.rs)).
   Because op totals count historical operations, a contributor remains listed
   even if all of their text was later deleted.
-- **Note text character blame and highlights**: walks every Unicode code point
-  of the `LoroText` container with `getCursor` (advancing by UTF-16 length so
-  astral characters are never split) to obtain the inserting `(peerId, counter)`
-  and binary-searches the per-peer verified spans
-  ([blame engine](../packages/core/crates/tearleads-engine/src/editing/blame.rs)).
+- **Note text character blame and highlights**: walks `LoroText::iter` leaf
+  chunks directly in `O(chunks + intervals)` time with boundary cursor
+  verification and interval splitting — with no artificial character cap
+  ([span text blame](../packages/core/crates/tearleads-engine/src/editing/blame_text.rs),
+  [blame engine](../packages/core/crates/tearleads-engine/src/editing/blame.rs)).
   This yields live character counts for surviving text and contiguous
-  highlighted prose runs.
-- **Structured fields and repeated rows**: contacts, cards, licenses, and
-  row-based trackers store values in `LoroMap` registers, where Loro records
-  only the last-editor `peerId` (`getLastEditor`), not a specific op counter
-  ([field blame](../packages/core/crates/tearleads-engine/src/editing/blame.rs),
-  [row storage](../packages/core/crates/tearleads-engine/src/editing/session_ops.rs),
-  [row writers](../packages/app/src/stores/documents/useDocumentRowWriters.ts)).
-  Rows read `createdByPeer` from `@createdAt` and `updatedByPeer` from
-  `@updatedAt` (never the self-attested `@updatedBy` string). The Rust
-  `document-session` ViewModel slice exposes `peerWriters`, resolving each
-  unambiguous peer to its verified signing identity. A row's writer is in one
-  of three states:
+  highlighted prose runs in both Document Info and inline editor blame mode.
+- **Structured fields, repeated rows, and oplog history**: contacts, calendars,
+  cards, licenses, and row-based trackers resolve counter-exact LWW winning
+  `(peerId, counter)` op IDs directly from the full Loro oplog
+  ([oplog blame](../packages/core/crates/tearleads-engine/src/editing/blame_oplog.rs),
+  [tombstone recovery](../packages/core/crates/tearleads-engine/src/editing/blame_tombstones.rs),
+  [blame engine](../packages/core/crates/tearleads-engine/src/editing/blame.rs)),
+  disambiguating reused peers and mixed pre-/post-v36 histories per exact op
+  counter while matching live rows by `ContainerID` even across row
+  delete-and-recreate. The same oplog layer exposes chronological field history,
+  row history, deleted text regions (author and deleter), and deleted row
+  tombstones. For fast live row summaries, the Rust `document-session`
+  ViewModel slice also exposes peer-level `peerWriters`
+  ([row storage](../packages/core/crates/tearleads-engine/src/editing/session_ops.rs),
+  [row writers](../packages/app/src/stores/documents/useDocumentRowWriters.ts)):
   - **Proven**: every verified (or `local_uncommitted`) span for the peer names
     the same signing identity. The page shows that writer.
   - **Not known yet**: the Rust slice is still loading or lagging behind the
@@ -180,7 +183,6 @@ writers when bounds are reached (see
 
 | Bound | Limit | Behavior past the limit |
 | --- | --- | --- |
-| Character blame scan | 50,000 UTF-16 units ([`MAX_BLAME_CHARACTER_COUNT`](../packages/core/crates/tearleads-engine/src/editing/blame_types.rs)) | [`compute_document_blame_report`](../packages/core/crates/tearleads-engine/src/editing/blame.rs) omits text blame so large notes do not stall opening Document Info; contributor op counts remain available. |
 | Verified raw history | 20,000 updates ([`DEFAULT_MAX_VERIFY_HISTORY_UPDATES`](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs), [`step_doc_verify.rs`](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)) | `verifyHistory` streams across pages until completion and returns `too_large` past the update cap (or `rejected` if the server repeats a pagination cursor). |
 
 When attribution is incomplete, the UI distinguishes two cases:

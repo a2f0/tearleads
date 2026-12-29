@@ -30,13 +30,21 @@ import { DocumentFind } from "./find/DocumentFind";
 import { useDomDocumentFind } from "./find/useDomDocumentFind";
 import "./StructuredDocument.css";
 import {
+  buildStructuredDocumentBlameContext,
+  StructuredDocumentBlameBanner,
+  StructuredDocumentBlameContext,
+  useStructuredDocumentBlameContext,
+} from "./StructuredDocumentBlame";
+import {
   initialStructuredDocumentEditingState,
   transitionStructuredDocumentEditing,
 } from "./structuredDocumentEditingMachine";
+import { useInlineDocumentBlame } from "./useInlineDocumentBlame";
 
 interface StructuredDocumentReadFieldDescriptor {
   readonly action?: ReactNode;
   readonly displayValue?: string | undefined;
+  readonly fieldKey?: string | undefined;
   readonly label: string;
   readonly masked?: boolean | undefined;
   readonly title?: string | undefined;
@@ -112,14 +120,35 @@ export function StructuredDocument(params: StructuredDocumentProps) {
     enabled: findEnabled && !isRowShown,
     toolbarActionId: "structured-document-find",
   });
+  const inlineBlame = useInlineDocumentBlame({
+    enabled: !isRowShown,
+    id: "structured-document-blame",
+  });
+  const blameContext = useMemo(
+    () =>
+      buildStructuredDocumentBlameContext(
+        inlineBlame.state,
+        inlineBlame.currentAuthorId,
+      ),
+    [inlineBlame.currentAuthorId, inlineBlame.state],
+  );
 
   return (
-    <div className="structured-document" ref={rootRef} tabIndex={-1}>
-      <DocumentFind className="structured-document-find-bar" find={find} />
-      {leading ?? null}
-      {fields}
-      {attachments ?? null}
-    </div>
+    <StructuredDocumentBlameContext.Provider value={blameContext}>
+      <div className="structured-document" ref={rootRef} tabIndex={-1}>
+        <DocumentFind className="structured-document-find-bar" find={find} />
+        {inlineBlame.isOpen ? (
+          <StructuredDocumentBlameBanner
+            currentAuthorId={inlineBlame.currentAuthorId}
+            onClose={inlineBlame.close}
+            state={inlineBlame.state}
+          />
+        ) : null}
+        {leading ?? null}
+        {fields}
+        {attachments ?? null}
+      </div>
+    </StructuredDocumentBlameContext.Provider>
   );
 }
 
@@ -183,6 +212,10 @@ export function useStructuredDocumentEditAction(params: {
 function StructuredDocumentReadField(
   params: StructuredDocumentReadFieldDescriptor,
 ) {
+  const blame = useStructuredDocumentBlameContext();
+  const writerBadge = blame.active
+    ? blame.resolveFieldWriter(params.fieldKey, params.label)
+    : null;
   const value = params.value ?? "";
   const trimmed = value.trim();
   const displayValue =
@@ -205,6 +238,14 @@ function StructuredDocumentReadField(
             displayValue
           )}
         </MiniAppRowText>
+        {writerBadge ? (
+          <span
+            className="structured-document-field-writer"
+            title={writerBadge.title}
+          >
+            {writerBadge.label}
+          </span>
+        ) : null}
       </MiniAppRowStack>
       {params.action ?? null}
     </MiniAppRow>
@@ -221,6 +262,7 @@ export function StructuredDocumentReadFields(params: {
           key={field.label}
           action={field.action}
           displayValue={field.displayValue}
+          fieldKey={field.fieldKey}
           label={field.label}
           masked={field.masked}
           title={field.title}

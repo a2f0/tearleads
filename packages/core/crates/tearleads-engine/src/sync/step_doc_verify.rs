@@ -64,7 +64,7 @@ pub(super) struct VerifyScratchState {
     empty_page_streak: u32,
     /// The updates that are judged, of pages of which others were put off.
     judged_ids: StringSet,
-    /// Vouched newcomers carried across pages of this read-only verification pass.
+    /// Vouched newcomers carried across pages of this verification pass.
     pub(super) held: HeldPeople,
     pub(super) credited: Vec<CreditedHistoryUpdate>,
     served_update_count: usize,
@@ -322,7 +322,8 @@ pub(super) enum VerifyPhase {
     Done,
 }
 
-/// Resumable read-only machine draining all signed updates from `localVersionVector: null`.
+/// Resumable machine draining all signed updates from `localVersionVector: null`
+/// and backfilling verified attribution spans on full clean history walks.
 pub struct VerifyDocumentHistoryStepMachine {
     app_kind: String,
     local_id: String,
@@ -343,7 +344,7 @@ impl fmt::Debug for VerifyDocumentHistoryStepMachine {
 }
 
 impl VerifyDocumentHistoryStepMachine {
-    /// Creates a new read-only history verification machine with the default
+    /// Creates a new history verification machine with the default
     /// `20,000`-update bound ([`DEFAULT_MAX_VERIFY_HISTORY_UPDATES`]).
     #[must_use]
     pub fn new(

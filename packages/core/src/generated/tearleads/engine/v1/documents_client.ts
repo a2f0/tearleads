@@ -5,12 +5,13 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CheckDocumentFilesResponse, CopyDocumentResponse, DeleteDocumentResponse, InspectDocumentBlameResponse, ListDocumentAttributionResponse, ListDocumentContainerLinksResponse, ListDocumentHistoryResponse, ListDocumentsResponse, PurgeDocumentResponse, ReadDocumentResponse, RelinkDocumentResponse, RestoreDocumentContentResponse, RunIndexBackfillBatchResponse, SaveDocumentResponse } from "./documents_pb";
 import { CheckDocumentFilesRequestSchema, CheckDocumentFilesResponseSchema, CopyDocumentRequestSchema, CopyDocumentResponseSchema, DeleteDocumentRequestSchema, DeleteDocumentResponseSchema, InspectDocumentBlameRequestSchema, InspectDocumentBlameResponseSchema, ListDocumentAttributionRequestSchema, ListDocumentAttributionResponseSchema, ListDocumentContainerLinksRequestSchema, ListDocumentContainerLinksResponseSchema, ListDocumentHistoryRequestSchema, ListDocumentHistoryResponseSchema, ListDocumentsRequestSchema, ListDocumentsResponseSchema, PurgeDocumentRequestSchema, PurgeDocumentResponseSchema, ReadDocumentRequestSchema, ReadDocumentResponseSchema, RelinkDocumentRequestSchema, RelinkDocumentResponseSchema, RestoreDocumentContentRequestSchema, RestoreDocumentContentResponseSchema, RunIndexBackfillBatchRequestSchema, RunIndexBackfillBatchResponseSchema, SaveDocumentRequestSchema, SaveDocumentResponseSchema } from "./documents_pb";
+import type { InspectDeletedRegionsResponse, InspectDeletedRowsResponse, InspectFieldHistoryResponse, InspectRowHistoryResponse } from "./documents_blame_pb";
+import { InspectDeletedRegionsRequestSchema, InspectDeletedRegionsResponseSchema, InspectDeletedRowsRequestSchema, InspectDeletedRowsResponseSchema, InspectFieldHistoryRequestSchema, InspectFieldHistoryResponseSchema, InspectRowHistoryRequestSchema, InspectRowHistoryResponseSchema } from "./documents_blame_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
 /**
- * Stateful document CRUD, container-link, history, purge, relink, restore,
- * index-backfill, and blame-inspection commands.
+ * Stateful document CRUD, history, restore, backfill, and blame commands.
  *
  * @generated from service tearleads.engine.v1.EngineDocumentService
  */
@@ -28,6 +29,10 @@ export interface EngineDocumentServiceClient {
   readonly runIndexBackfillBatch: (request?: MessageInitShape<typeof RunIndexBackfillBatchRequestSchema>) => RunIndexBackfillBatchResponse;
   readonly inspectDocumentBlame: (request?: MessageInitShape<typeof InspectDocumentBlameRequestSchema>) => InspectDocumentBlameResponse;
   readonly listDocumentAttribution: (request?: MessageInitShape<typeof ListDocumentAttributionRequestSchema>) => ListDocumentAttributionResponse;
+  readonly inspectFieldHistory: (request?: MessageInitShape<typeof InspectFieldHistoryRequestSchema>) => InspectFieldHistoryResponse;
+  readonly inspectRowHistory: (request?: MessageInitShape<typeof InspectRowHistoryRequestSchema>) => InspectRowHistoryResponse;
+  readonly inspectDeletedRegions: (request?: MessageInitShape<typeof InspectDeletedRegionsRequestSchema>) => InspectDeletedRegionsResponse;
+  readonly inspectDeletedRows: (request?: MessageInitShape<typeof InspectDeletedRowsRequestSchema>) => InspectDeletedRowsResponse;
   readonly checkDocumentFiles: (request?: MessageInitShape<typeof CheckDocumentFilesRequestSchema>) => CheckDocumentFilesResponse;
 }
 
@@ -137,6 +142,28 @@ export function createEngineDocumentServiceClient(transport: CoreWasmTransport):
       assertWellFormedString("app kind", request?.appKind);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/ListDocumentAttribution", ListDocumentAttributionRequestSchema, ListDocumentAttributionResponseSchema, request);
     },
+    inspectFieldHistory(request) {
+      assertWellFormedString("local id", request?.localId);
+      assertWellFormedString("field key", request?.fieldKey);
+      assertWellFormedString("app kind", request?.appKind);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/InspectFieldHistory", InspectFieldHistoryRequestSchema, InspectFieldHistoryResponseSchema, request);
+    },
+    inspectRowHistory(request) {
+      assertWellFormedString("local id", request?.localId);
+      assertWellFormedString("row id", request?.rowId);
+      assertWellFormedString("app kind", request?.appKind);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/InspectRowHistory", InspectRowHistoryRequestSchema, InspectRowHistoryResponseSchema, request);
+    },
+    inspectDeletedRegions(request) {
+      assertWellFormedString("local id", request?.localId);
+      assertWellFormedString("app kind", request?.appKind);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/InspectDeletedRegions", InspectDeletedRegionsRequestSchema, InspectDeletedRegionsResponseSchema, request);
+    },
+    inspectDeletedRows(request) {
+      assertWellFormedString("local id", request?.localId);
+      assertWellFormedString("app kind", request?.appKind);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/InspectDeletedRows", InspectDeletedRowsRequestSchema, InspectDeletedRowsResponseSchema, request);
+    },
     checkDocumentFiles(request) {
       assertWellFormedString("local id", request?.localId);
       for (const item of request?.files ?? []) {
@@ -151,8 +178,7 @@ export function createEngineDocumentServiceClient(transport: CoreWasmTransport):
 }
 
 /**
- * Stateful document CRUD, container-link, history, purge, relink, restore,
- * index-backfill, and blame-inspection commands.
+ * Stateful document CRUD, history, restore, backfill, and blame commands.
  *
  * @generated from service tearleads.engine.v1.EngineDocumentService
  */
@@ -170,6 +196,10 @@ export interface AsyncEngineDocumentServiceClient {
   readonly runIndexBackfillBatch: (request?: MessageInitShape<typeof RunIndexBackfillBatchRequestSchema>) => Promise<RunIndexBackfillBatchResponse>;
   readonly inspectDocumentBlame: (request?: MessageInitShape<typeof InspectDocumentBlameRequestSchema>) => Promise<InspectDocumentBlameResponse>;
   readonly listDocumentAttribution: (request?: MessageInitShape<typeof ListDocumentAttributionRequestSchema>) => Promise<ListDocumentAttributionResponse>;
+  readonly inspectFieldHistory: (request?: MessageInitShape<typeof InspectFieldHistoryRequestSchema>) => Promise<InspectFieldHistoryResponse>;
+  readonly inspectRowHistory: (request?: MessageInitShape<typeof InspectRowHistoryRequestSchema>) => Promise<InspectRowHistoryResponse>;
+  readonly inspectDeletedRegions: (request?: MessageInitShape<typeof InspectDeletedRegionsRequestSchema>) => Promise<InspectDeletedRegionsResponse>;
+  readonly inspectDeletedRows: (request?: MessageInitShape<typeof InspectDeletedRowsRequestSchema>) => Promise<InspectDeletedRowsResponse>;
   readonly checkDocumentFiles: (request?: MessageInitShape<typeof CheckDocumentFilesRequestSchema>) => Promise<CheckDocumentFilesResponse>;
 }
 
@@ -278,6 +308,28 @@ export function createAsyncEngineDocumentServiceClient(transport: CoreAsyncTrans
       assertWellFormedString("local id", request?.localId);
       assertWellFormedString("app kind", request?.appKind);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/ListDocumentAttribution", ListDocumentAttributionRequestSchema, ListDocumentAttributionResponseSchema, request);
+    },
+    async inspectFieldHistory(request) {
+      assertWellFormedString("local id", request?.localId);
+      assertWellFormedString("field key", request?.fieldKey);
+      assertWellFormedString("app kind", request?.appKind);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/InspectFieldHistory", InspectFieldHistoryRequestSchema, InspectFieldHistoryResponseSchema, request);
+    },
+    async inspectRowHistory(request) {
+      assertWellFormedString("local id", request?.localId);
+      assertWellFormedString("row id", request?.rowId);
+      assertWellFormedString("app kind", request?.appKind);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/InspectRowHistory", InspectRowHistoryRequestSchema, InspectRowHistoryResponseSchema, request);
+    },
+    async inspectDeletedRegions(request) {
+      assertWellFormedString("local id", request?.localId);
+      assertWellFormedString("app kind", request?.appKind);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/InspectDeletedRegions", InspectDeletedRegionsRequestSchema, InspectDeletedRegionsResponseSchema, request);
+    },
+    async inspectDeletedRows(request) {
+      assertWellFormedString("local id", request?.localId);
+      assertWellFormedString("app kind", request?.appKind);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/InspectDeletedRows", InspectDeletedRowsRequestSchema, InspectDeletedRowsResponseSchema, request);
     },
     async checkDocumentFiles(request) {
       assertWellFormedString("local id", request?.localId);

@@ -24,6 +24,16 @@ import {
   toProtoLocalCopyCondition,
 } from "./engineProtoDocumentMappers";
 import {
+  buildInspectDeletedRegionsRequest,
+  buildInspectDeletedRowsRequest,
+  buildInspectFieldHistoryRequest,
+  buildInspectRowHistoryRequest,
+  mapInspectDeletedRegionsResponse,
+  mapInspectDeletedRowsResponse,
+  mapInspectFieldHistoryResponse,
+  mapInspectRowHistoryResponse,
+} from "./engineProtoDocumentOplog";
+import {
   buildInspectDocumentBlameRequest,
   buildListDocumentAttributionRequest,
   mapDocumentSummary,
@@ -46,7 +56,11 @@ export type EngineProtoDocumentMethodKey =
   | "restoreDocumentContent"
   | "runIndexBackfillBatch"
   | "inspectDocumentBlame"
-  | "listDocumentAttribution";
+  | "listDocumentAttribution"
+  | "inspectFieldHistory"
+  | "inspectRowHistory"
+  | "inspectDeletedRegions"
+  | "inspectDeletedRows";
 
 type EngineDocumentMethods = Pick<
   EngineDomainMethods,
@@ -55,17 +69,50 @@ type EngineDocumentMethods = Pick<
 
 type AsyncDocumentMethods = AsyncifyMethods<EngineDocumentMethods>;
 
+type AttributionMethodKey =
+  | "inspectDocumentBlame"
+  | "listDocumentAttribution"
+  | "inspectFieldHistory"
+  | "inspectRowHistory"
+  | "inspectDeletedRegions"
+  | "inspectDeletedRows";
+
 function createDocumentAttributionProtoMethods(
   clients: EngineProtoClients,
-): Pick<
-  EngineDocumentMethods,
-  "inspectDocumentBlame" | "listDocumentAttribution"
-> {
+): Pick<EngineDocumentMethods, AttributionMethodKey> {
   return {
+    inspectDeletedRegions(params) {
+      return mapInspectDeletedRegionsResponse(
+        clients.documents.inspectDeletedRegions(
+          buildInspectDeletedRegionsRequest(params),
+        ),
+      );
+    },
+    inspectDeletedRows(params) {
+      return mapInspectDeletedRowsResponse(
+        clients.documents.inspectDeletedRows(
+          buildInspectDeletedRowsRequest(params),
+        ),
+      );
+    },
     inspectDocumentBlame(params) {
       return mapInspectDocumentBlameResponse(
         clients.documents.inspectDocumentBlame(
           buildInspectDocumentBlameRequest(params),
+        ),
+      );
+    },
+    inspectFieldHistory(params) {
+      return mapInspectFieldHistoryResponse(
+        clients.documents.inspectFieldHistory(
+          buildInspectFieldHistoryRequest(params),
+        ),
+      );
+    },
+    inspectRowHistory(params) {
+      return mapInspectRowHistoryResponse(
+        clients.documents.inspectRowHistory(
+          buildInspectRowHistoryRequest(params),
         ),
       );
     },
@@ -81,15 +128,40 @@ function createDocumentAttributionProtoMethods(
 
 function createAsyncDocumentAttributionProtoMethods(
   clients: AsyncEngineProtoClients,
-): Pick<
-  AsyncDocumentMethods,
-  "inspectDocumentBlame" | "listDocumentAttribution"
-> {
+): Pick<AsyncDocumentMethods, AttributionMethodKey> {
   return {
+    async inspectDeletedRegions(params) {
+      return mapInspectDeletedRegionsResponse(
+        await clients.documents.inspectDeletedRegions(
+          buildInspectDeletedRegionsRequest(params),
+        ),
+      );
+    },
+    async inspectDeletedRows(params) {
+      return mapInspectDeletedRowsResponse(
+        await clients.documents.inspectDeletedRows(
+          buildInspectDeletedRowsRequest(params),
+        ),
+      );
+    },
     async inspectDocumentBlame(params) {
       return mapInspectDocumentBlameResponse(
         await clients.documents.inspectDocumentBlame(
           buildInspectDocumentBlameRequest(params),
+        ),
+      );
+    },
+    async inspectFieldHistory(params) {
+      return mapInspectFieldHistoryResponse(
+        await clients.documents.inspectFieldHistory(
+          buildInspectFieldHistoryRequest(params),
+        ),
+      );
+    },
+    async inspectRowHistory(params) {
+      return mapInspectRowHistoryResponse(
+        await clients.documents.inspectRowHistory(
+          buildInspectRowHistoryRequest(params),
         ),
       );
     },

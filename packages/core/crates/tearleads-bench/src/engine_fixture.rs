@@ -44,6 +44,7 @@ pub(crate) mod method {
     pub(crate) const SAVE_DOCUMENT: &str = rpc!(Document, SaveDocument);
     pub(crate) const READ_DOCUMENT: &str = rpc!(Document, ReadDocument);
     pub(crate) const LIST_DOCUMENTS: &str = rpc!(Document, ListDocuments);
+    pub(crate) const INSPECT_DOCUMENT_BLAME: &str = rpc!(Document, InspectDocumentBlame);
     pub(crate) const SEARCH_DOCUMENTS: &str = rpc!(Query, SearchDocuments);
     pub(crate) const OPEN_SESSION: &str = rpc!(DocumentSession, OpenDocumentSession);
     pub(crate) const APPLY_SESSION_EDIT: &str = rpc!(DocumentSession, ApplyDocumentSessionEdit);

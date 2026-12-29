@@ -20,6 +20,7 @@ const ROOT_ID: &str = "ctr-bench-root";
 const SMALL_FOLDER_ID: &str = "ctr-bench-small";
 const LARGE_FOLDER_ID: &str = "ctr-bench-large";
 const CALENDAR_ID: &str = "calendar-bench-read";
+const LARGE_BLAME_NOTE_ID: &str = "note-bench-blame-100k";
 const SMALL_FOLDER_NOTES: usize = 20;
 const LARGE_FOLDER_NOTES: usize = 200;
 /// Extra sibling folders, so the container listing is not trivially small.
@@ -37,6 +38,7 @@ pub(crate) const READ_CASES: &[BenchCaseMeta] = &[
     meta("engine.read.list-documents-200", 50),
     meta("engine.read.search-documents-fts5", 100),
     meta("engine.read.read-document", 200),
+    meta("engine.read.inspect-document-blame-100k", 20),
     meta("engine.slice.explorer", 100),
     meta("engine.slice.document-session", 200),
     meta("engine.slice.calendar", 100),
@@ -88,7 +90,23 @@ fn seed_workspace() -> Result<Rc<NativeEngine>, String> {
     }
 
     save_calendar(&engine, CALENDAR_ID, ROOT_ID, CALENDAR_EVENTS)?;
+    seed_large_blame_note(&engine)?;
     Ok(engine)
+}
+
+fn seed_large_blame_note(engine: &NativeEngine) -> Result<(), String> {
+    let part_a = "Alice drafts section alpha with emoji 🚀 and accents é.\n".repeat(1_100);
+    let part_b = "Bob appends section beta with CJK 日本語 prose.\n".repeat(1_100);
+    let mut first = crate::engine_fixture::document_request(LARGE_BLAME_NOTE_ID, ROOT_ID, "note");
+    "bench-blame-peer-a".clone_into(&mut first.runtime_peer_seed);
+    first.text = Some(part_a.clone());
+    let _: pb::SaveDocumentResponse = engine.call(method::SAVE_DOCUMENT, &first)?;
+
+    let mut second = crate::engine_fixture::document_request(LARGE_BLAME_NOTE_ID, ROOT_ID, "note");
+    "bench-blame-peer-b".clone_into(&mut second.runtime_peer_seed);
+    second.text = Some(format!("{part_a}{part_b}"));
+    let _: pb::SaveDocumentResponse = engine.call(method::SAVE_DOCUMENT, &second)?;
+    Ok(())
 }
 
 fn list_documents(
@@ -177,6 +195,31 @@ fn push_query_cases(engine: &Rc<NativeEngine>, cases: &mut Vec<BenchCase>) -> Re
             },
         )?
         .into_case("engine.read.read-document", 200),
+    );
+    cases.push(
+        SteadyCall::new(
+            engine,
+            method::INSPECT_DOCUMENT_BLAME,
+            &pb::InspectDocumentBlameRequest {
+                local_id: LARGE_BLAME_NOTE_ID.to_owned(),
+                app_kind: None,
+                max_characters: None,
+                stop_index: None,
+            },
+            |resp: &pb::InspectDocumentBlameResponse| {
+                let chars = resp
+                    .blame
+                    .as_ref()
+                    .and_then(|b| b.text_blame.as_ref())
+                    .map_or(0, |tb| tb.total_character_count);
+                if chars > 100_000 {
+                    Ok(())
+                } else {
+                    Err(format!("expected >100k blamed chars, got {chars}"))
+                }
+            },
+        )?
+        .into_case("engine.read.inspect-document-blame-100k", 20),
     );
     Ok(())
 }
@@ -284,6 +327,31 @@ fn push_content_slice_cases(
         )?
         .into_case("engine.slice.calendar", 100),
     );
+    cases.push(
+        SteadyCall::new(
+            engine,
+            method::INSPECT_DOCUMENT_BLAME,
+            &pb::InspectDocumentBlameRequest {
+                local_id: LARGE_BLAME_NOTE_ID.to_owned(),
+                app_kind: None,
+                max_characters: None,
+                stop_index: None,
+            },
+            |resp: &pb::InspectDocumentBlameResponse| {
+                let chars = resp
+                    .blame
+                    .as_ref()
+                    .and_then(|b| b.text_blame.as_ref())
+                    .map_or(0, |tb| tb.total_character_count);
+                if chars > 100_000 {
+                    Ok(())
+                } else {
+                    Err(format!("expected >100k blamed chars, got {chars}"))
+                }
+            },
+        )?
+        .into_case("engine.read.inspect-document-blame-100k", 20),
+    );
     Ok(())
 }
 
@@ -328,6 +396,31 @@ fn push_status_slice_cases(
             },
         )?
         .into_case("engine.slice.sync-queues", 200),
+    );
+    cases.push(
+        SteadyCall::new(
+            engine,
+            method::INSPECT_DOCUMENT_BLAME,
+            &pb::InspectDocumentBlameRequest {
+                local_id: LARGE_BLAME_NOTE_ID.to_owned(),
+                app_kind: None,
+                max_characters: None,
+                stop_index: None,
+            },
+            |resp: &pb::InspectDocumentBlameResponse| {
+                let chars = resp
+                    .blame
+                    .as_ref()
+                    .and_then(|b| b.text_blame.as_ref())
+                    .map_or(0, |tb| tb.total_character_count);
+                if chars > 100_000 {
+                    Ok(())
+                } else {
+                    Err(format!("expected >100k blamed chars, got {chars}"))
+                }
+            },
+        )?
+        .into_case("engine.read.inspect-document-blame-100k", 20),
     );
     Ok(())
 }
