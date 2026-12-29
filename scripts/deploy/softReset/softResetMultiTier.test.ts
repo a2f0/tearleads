@@ -29,10 +29,23 @@ test("invalid branch_id charset is rejected without printing provider output, an
 }, 35_000);
 
 test.each([
-  ["maintenance-not-serving", "API maintenance response is not active"],
-  ["maintenance-missing-header", "API maintenance response is not active"],
-  ["maintenance-nxdomain", "curl failed;"],
-  ["maintenance-app-down", "Public health check did not return HTTP 200"],
+  [
+    "maintenance-not-serving",
+    "API maintenance response is not active or hostname did not resolve (https://api.example.test/ returned HTTP 200, x-tearleads-maintenance=missing).",
+  ],
+  [
+    "maintenance-missing-header",
+    "API maintenance response is not active or hostname did not resolve (https://api.example.test/ returned HTTP 503, x-tearleads-maintenance=missing).",
+  ],
+  [
+    "maintenance-wrong-status",
+    "API maintenance response is not active or hostname did not resolve (https://api.example.test/ returned HTTP 200, x-tearleads-maintenance=reset).",
+  ],
+  ["maintenance-nxdomain", "curl failed; exit code 6"],
+  [
+    "maintenance-app-down",
+    "Public health check did not return HTTP 200 (https://app.example.test/ returned HTTP 502).",
+  ],
 ])(
   "post-drain %s aborts at recheck-identities before dropping database objects",
   (fault, message) => {

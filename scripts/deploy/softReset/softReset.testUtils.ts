@@ -43,7 +43,7 @@ export function fixture(tier: "prod" | "staging" = "prod") {
     join(import.meta.dir, "softResetProvider.testUtils.ts"),
     join(root, "provider.ts"),
   );
-  const stub = `#!/bin/sh\nexec '${process.execPath}' '${root}/provider.ts' "$0" "$@"\n`;
+  const stub = `#!/bin/sh\nSOFT_RESET_FIXTURE='${root}' exec '${process.execPath}' '${root}/provider.ts' "$0" "$@"\n`;
   for (const tool of [
     "bun",
     "bunx",

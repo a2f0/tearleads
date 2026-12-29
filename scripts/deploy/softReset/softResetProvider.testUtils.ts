@@ -150,8 +150,11 @@ if (tool === "bun") {
     args[0] === "run" &&
     args[1] === "build:runtime" &&
     fault("fail-runtime-build")
-  )
+  ) {
+    console.log("LOCAL_BUILD_STDOUT_DIAGNOSTIC");
+    console.error("LOCAL_BUILD_STDERR_DIAGNOSTIC");
     process.exit(8);
+  }
   if (args.includes("prepare:devkit") && fault("fail-devkit")) process.exit(8);
   if (
     isWebsite &&
@@ -159,7 +162,7 @@ if (tool === "bun") {
       (fault("fail-after-staging-website") &&
         fault("staging-website-deployed")))
   ) {
-    console.error("Screenshot provenance is incomplete.");
+    console.error("SECRET_CANARY Screenshot provenance is incomplete.");
     process.exit(7);
   }
   if (isWebsite && fault("block-website")) await blockUntilKilled(root);
@@ -167,8 +170,10 @@ if (tool === "bun") {
     args.includes("build") &&
     args.some((arg) => arg.endsWith("/packages/app-web")) &&
     fault("fail-web")
-  )
+  ) {
+    console.error("SECRET_CANARY web build failed.");
     process.exit(8);
+  }
 }
 if (tool === "deployApiMaintenance.sh" && fault("dirty-during-maintenance"))
   writeFileSync(join(root, "repo/package.json"), '{"changed":true}');
@@ -368,6 +373,8 @@ if (tool.startsWith("run-")) {
       console.log("HTTP/2 200\r\n\r\n\n200");
     } else if (fault("maintenance-missing-header")) {
       console.log("HTTP/2 503\r\n\r\n\n503");
+    } else if (fault("maintenance-wrong-status")) {
+      console.log("HTTP/2 200\r\nx-tearleads-maintenance: reset\r\n\r\n\n200");
     } else {
       console.log(
         "HTTP/2 503\r\nretry-after: 120\r\nx-tearleads-maintenance: reset\r\n\r\n\n503",

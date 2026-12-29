@@ -12,7 +12,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { constants, homedir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
+import {
+  buildLocalTailEnv,
+  type CommandOutputVisibility,
+  formatCommandFailure,
+} from "./softResetCommandLog";
 import { DescendantCleanupError, superviseCommand } from "./softResetProcess";
 import type { InterruptPolicy } from "./softResetProcessState";
 
@@ -155,11 +160,23 @@ export class ResetRun {
     interruptPolicy: InterruptPolicy,
     extraEnv: NodeJS.ProcessEnv = {},
     cwd = this.root,
+    visibility: CommandOutputVisibility = "private",
   ): Promise<string> {
     if (this.interrupted)
       throw new Error("Interrupted; manual recovery required.");
+    if (
+      visibility === "local-build-tail" &&
+      (this.cloudStepStarted ||
+        interruptPolicy !== "bounded-command" ||
+        Object.keys(extraEnv).length > 0)
+    ) {
+      throw new Error(
+        "Terminal failure tails are permitted only for secret-free local bounded commands.",
+      );
+    }
     if (interruptPolicy === "terraform-state") this.terraformPolicyUsed = true;
-    const prefix = join(this.privateDir, `command-${++this.sequence}`);
+    const sequence = ++this.sequence;
+    const prefix = join(this.privateDir, `command-${sequence}`);
     writeFileSync(
       `${prefix}.json`,
       JSON.stringify({ args, cwd, interruptPolicy }),
@@ -169,17 +186,21 @@ export class ResetRun {
     );
     const out = openSync(`${prefix}.out`, "wx", 0o600);
     const err = openSync(`${prefix}.err`, "wx", 0o600);
+    let code: number | null;
+    const childEnv =
+      visibility === "local-build-tail"
+        ? buildLocalTailEnv(this.env)
+        : { ...this.env, ...extraEnv };
     try {
       const child = spawn(args[0] ?? "", args.slice(1), {
         cwd,
-        env: { ...this.env, ...extraEnv },
+        env: childEnv,
         detached: true,
         stdio: ["ignore", out, err],
       });
       const command = superviseCommand(child, interruptPolicy);
       this.interruptChild = command.interrupt;
       if (this.interrupted) command.interrupt();
-      let code: number | null;
       try {
         code = await command.completed;
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -190,17 +211,17 @@ export class ResetRun {
       } finally {
         this.interruptChild = undefined;
       }
-      if (this.interrupted)
-        throw new Error("Interrupted; manual recovery required.");
-      if (code !== 0)
-        throw new Error(
-          `${basename(args[0] ?? "")} failed; inspect private command-${this.sequence} logs.`,
-        );
-      return readFileSync(`${prefix}.out`, "utf8").trim();
     } finally {
       closeSync(out);
       closeSync(err);
     }
+    if (this.interrupted)
+      throw new Error("Interrupted; manual recovery required.");
+    if (code !== 0)
+      throw new Error(
+        formatCommandFailure({ args, code, sequence, prefix, visibility }),
+      );
+    return readFileSync(`${prefix}.out`, "utf8").trim();
   }
 
   async source() {
