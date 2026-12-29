@@ -1,5 +1,7 @@
 //! Read queries for `document_history_checkpoints` and `document_history_updates`.
 
+use tearleads_core::canonical::StringSet;
+
 use crate::ports::{SqlValue, StoragePort};
 
 use super::history_types::{
@@ -150,4 +152,31 @@ pub fn has_queued_history_updates<S: StoragePort + ?Sized>(
         scope_bindings(app_kind, local_id),
     )?;
     Ok(!res.rows.is_empty())
+}
+
+/// Lists queued `update_id`s for `(app_kind, local_id)` that have already been
+/// transmitted in an outgoing sync or create request (`push_attempted <> 0`)
+/// and therefore must not be coalesced into a new `update_id`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_push_attempted_history_update_ids<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<StringSet, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT update_id FROM "document_history_updates"
+           WHERE app_kind = ?1 AND local_id = ?2
+             AND update_id IS NOT NULL
+             AND push_attempted <> 0"#,
+        scope_bindings(app_kind, local_id),
+    )?;
+    let ids = res
+        .rows
+        .iter()
+        .map(|row| req_text(row, "document_history_updates", "update_id"))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(StringSet::from_iter(ids))
 }

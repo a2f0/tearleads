@@ -36,6 +36,10 @@ mod containers_session_roots;
 mod device_chain_checkpoints;
 /// User device enrollments and pending personal-org key-epoch rotations.
 pub mod device_enrollments;
+/// Verified local attribution ledger (`document_verified_attribution`) and pure Sans-I/O span reducer.
+pub mod document_attribution;
+mod document_attribution_reducer;
+mod document_attribution_types;
 mod document_avatar_projection;
 mod document_create_targets;
 /// Document discovery sequence, pending discoveries, heads, and listing revalidations.

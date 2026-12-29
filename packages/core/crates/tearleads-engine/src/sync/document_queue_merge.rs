@@ -4,9 +4,10 @@
 use loro::{LoroDoc, VersionVector};
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, list_queued_history_updates,
-    replace_queued_history_updates,
+    DocumentHistoryUpdate, HistoryUpdateState, list_push_attempted_history_update_ids,
+    list_queued_history_updates, replace_queued_history_updates,
 };
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::crdt::{
@@ -91,9 +92,12 @@ fn close_run<'a>(slot: &mut Option<MergeRun<'a>>, out: &mut Vec<MergeGroup<'a>>)
     }
 }
 
-fn collect_merge_groups(queued: &[DocumentHistoryUpdate]) -> Vec<MergeGroup<'_>> {
+fn collect_merge_groups<'a>(
+    queued: &'a [DocumentHistoryUpdate],
+    push_attempted: &StringSet,
+) -> Vec<MergeGroup<'a>> {
     let mut groups = Vec::new();
-    let mut run: Option<MergeRun<'_>> = None;
+    let mut run: Option<MergeRun<'a>> = None;
 
     for row in queued.iter().take(MAX_ROWS_PER_PASS) {
         // Keep seeded initial/addition/owner-merge rows distinct from each
@@ -103,6 +107,7 @@ fn collect_merge_groups(queued: &[DocumentHistoryUpdate]) -> Vec<MergeGroup<'_>>
             continue;
         }
         let HistoryUpdateState::QueuedLocal {
+            update_id,
             partial: Some(partial),
             ..
         } = &row.state
@@ -110,6 +115,13 @@ fn collect_merge_groups(queued: &[DocumentHistoryUpdate]) -> Vec<MergeGroup<'_>>
             close_run(&mut run, &mut groups);
             continue;
         };
+        // Never coalesce a row already transmitted to the server: if the ack
+        // was lost, preserving its `update_id` lets `409` recovery pull its
+        // original `(signed_at, server_created_at)` instead of overwriting it.
+        if push_attempted.contains(update_id.as_str()) {
+            close_run(&mut run, &mut groups);
+            continue;
+        }
         if row.update_data.len() > MAX_MERGED_DATA_CHARS {
             close_run(&mut run, &mut groups);
             continue;
@@ -238,7 +250,8 @@ where
         return Ok(queued);
     };
 
-    let groups = collect_merge_groups(&queued);
+    let push_attempted = list_push_attempted_history_update_ids(storage, app_kind, local_id)?;
+    let groups = collect_merge_groups(&queued, &push_attempted);
     if groups.is_empty() {
         return Ok(queued);
     }

@@ -439,6 +439,7 @@ fn pull_never_pollutes_committed_version_with_unsent_queued_local_ops() {
     let resp = DocumentSyncResponseWire {
         document_id: "doc-q".to_owned(),
         accepted_outgoing_update_ids: Vec::new(),
+        accepted_outgoing_update_created_at: None,
         commit_lsn: Some("0/7".to_owned()),
         commit_lsn_tracked: true,
         content_key_bundles: Vec::new(),

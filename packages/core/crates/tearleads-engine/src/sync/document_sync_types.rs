@@ -199,6 +199,9 @@ pub struct DocumentSyncResponseWire {
     pub document_id: String,
     /// Accepted outgoing update IDs (subset of sent IDs, distinct).
     pub accepted_outgoing_update_ids: Vec<String>,
+    /// Server-recorded ISO-8601 `createdAt` timestamps keyed by accepted outgoing update ID.
+    pub accepted_outgoing_update_created_at:
+        Option<Box<tearleads_core::canonical::StringMap<String>>>,
     /// Server WAL commit LSN (`"0/0"` iff `commit_lsn_tracked == false`).
     pub commit_lsn: Option<String>,
     /// True when `commitLsnMode == "tracked"`.

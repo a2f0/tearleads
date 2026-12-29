@@ -198,7 +198,7 @@ has not sent is outside it. So is an update the device has not pulled, which
 | `not_synced` | The document has no remote record, or the server holds no update of it. |
 | `epoch_key_unreachable` | An older content key cannot be reached from this device. The result carries `contentKeyEpoch` and the [`DocumentRawHistoryUnavailableError`](../../../packages/client-sdk/src/workflows/documents/syncPlan/documentRawHistoryError.ts). |
 | `rejected` | A served page failed a signature or integrity check, or the server repeated a page cursor. |
-| `unsettled` | This device could not finish reading: a Loro runtime failure, an update the judge held behind one, a history that needs more than 64 requests, or a document already reading suspect updates one a page. |
+| `unsettled` | This device could not finish reading: a Loro runtime failure, an update the judge held behind one, consecutive empty non-advancing pages, or a document already reading suspect updates one a page. |
 | `too_large` | The server holds more than 20,000 updates of the document ([limits](../../limits-hard.md#loro-runtime)). |
 | `interrupted` | `options.signal` aborted, the session's scope changed, or a request, or material a check needed, did not arrive. |
 
@@ -223,8 +223,10 @@ for good, stay void.
 
 It is on-demand work, not a background check:
 
-- It makes one request for every 64 updates or 48 MiB of history, and at most
-  64 requests.
+- It makes one request for every 64 updates or 48 MiB of history, up to the
+  20,000-update cap (returning `too_large` above that bound, `rejected` on
+  repeated cursors or signature failure, or `unsettled` on consecutive empty
+  non-advancing pages).
 - The judging, the rebuild, and the final comparison run on the main thread,
   a page at a time.
 - Memory holds the local history, the rebuild, and one page, beside the live

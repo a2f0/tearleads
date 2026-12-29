@@ -5,6 +5,7 @@
 
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::repos::document_attribution::delete_local_uncommitted_attribution;
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState,
@@ -295,6 +296,7 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
             new_salt: salt_opt,
             consumed_row_ids: &consumed_row_ids,
             now_iso,
+            replacement_attribution: None,
         },
     )
 }
@@ -314,6 +316,11 @@ pub(super) struct PeerRecoveryCommit<'a> {
     pub(super) new_salt: Option<&'a str>,
     pub(super) consumed_row_ids: &'a [String],
     pub(super) now_iso: &'a str,
+    /// When `Some`, replaces `document_verified_attribution` atomically inside
+    /// the same savepoint as the history replacement (used by damaged-name
+    /// recovery); when `None`, clears only stale `local_uncommitted` spans.
+    pub(super) replacement_attribution:
+        Option<&'a [tearleads_client::repos::document_attribution::IncomingAttributionUpdate]>,
 }
 
 pub(super) fn apply_peer_recovery_in_tx<S: StoragePort + ?Sized>(
@@ -348,6 +355,17 @@ pub(super) fn apply_peer_recovery_in_tx<S: StoragePort + ?Sized>(
         )?;
     }
     delete_history_updates_by_id(tx, input.app_kind, input.local_id, input.consumed_row_ids)?;
+    if let Some(incoming_attr) = input.replacement_attribution {
+        let _ =
+            tearleads_client::repos::document_attribution::replace_document_verified_attribution(
+                tx,
+                input.app_kind,
+                input.local_id,
+                incoming_attr,
+            )?;
+    } else {
+        let _ = delete_local_uncommitted_attribution(tx, input.app_kind, input.local_id)?;
+    }
     if let Some(salt) = input.new_salt {
         doc_row.peer_salt = Some(salt.to_owned());
     }

@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 use crate::server_access::{authorize_doc_sync_access, user_can_read_document};
 use crate::server_http::{audit_org_access, json_response};
+use crate::server_http_docs_pull::build_sync_pull_response;
 use crate::server_mutations_docs::{
     apply_synced_content_key_bundle, validate_sync_content_key_epoch,
 };
@@ -17,10 +17,6 @@ use crate::server_verify::{
     consume_request_replica_lag, enforce_sync_min_lsn, is_min_lsn_lagging,
     min_lsn_unsatisfied_response, validate_opt_min_lsn, verify_outgoing_updates_auth_and_headers,
 };
-
-/// Most updates one pull page carries, like the real API's count limit. The
-/// real API also ends a page at a byte limit, which the simulator has not.
-const MAX_PULL_PAGE_UPDATES: usize = 64;
 
 pub(crate) fn handle_document_sync(
     srv: &mut SimServer,
@@ -118,6 +114,9 @@ pub(crate) fn handle_document_sync(
     if !pushed.inserted.is_empty() {
         srv.touch_document(doc_id, now_iso);
         srv.hint_document_update(doc_id, &pushed.inserted, device_id);
+        if let Some(dropped) = maybe_drop_committed_doc_sync_response(srv, device_id) {
+            return dropped;
+        }
     }
 
     build_sync_pull_response(
@@ -125,6 +124,7 @@ pub(crate) fn handle_document_sync(
         doc_id,
         &body,
         &pushed.accepted,
+        &pushed.accepted_created_at,
         pushed.commit_lsn.as_deref(),
     )
 }
@@ -133,6 +133,8 @@ pub(crate) fn handle_document_sync(
 pub(crate) struct PushedUpdates {
     /// Updates the response acknowledges, with those of an earlier attempt.
     pub(crate) accepted: Vec<String>,
+    /// Server-recorded `createdAt` timestamps keyed by accepted update ID.
+    pub(crate) accepted_created_at: BTreeMap<String, String>,
     /// Updates this request added, which are the ones peers are hinted about.
     pub(crate) inserted: Vec<String>,
     pub(crate) commit_lsn: Option<String>,
@@ -202,7 +204,8 @@ pub(crate) fn handle_document_pulls(
             }
         }
         non_deferred_count += 1;
-        let pulled = build_sync_pull_response(srv, doc_id, &item, &[], None);
+        let empty_created_at = BTreeMap::new();
+        let pulled = build_sync_pull_response(srv, doc_id, &item, &[], &empty_created_at, None);
         let answer: Value = serde_json::from_slice(&pulled.body).unwrap_or(Value::Null);
         results.push(if pulled.status == 200 {
             json!({ "documentId": doc_id, "sync": answer })
@@ -217,6 +220,27 @@ pub(crate) fn handle_document_pulls(
         return min_lsn_unsatisfied_response();
     }
     json_response(200, &json!({ "results": results }))
+}
+
+fn maybe_drop_committed_doc_sync_response(
+    srv: &mut SimServer,
+    device_id: &str,
+) -> Option<HttpResponse> {
+    let rem = srv
+        .faults
+        .drop_doc_sync_response_after_commit
+        .get_mut(device_id)?;
+    if *rem == 0 {
+        return None;
+    }
+    *rem -= 1;
+    Some(json_response(
+        503,
+        &json!({
+            "code": "service_unavailable",
+            "error": "injected lost ack after commit",
+        }),
+    ))
 }
 
 fn maybe_inject_sync_conflict(
@@ -330,7 +354,14 @@ pub(crate) fn apply_outgoing_updates(
             continue;
         }
         let held = srv.documents.get(doc_id);
-        if held.is_some_and(|document| document.update_ids.contains(uid)) {
+        if let Some(existing) =
+            held.and_then(|document| document.updates.iter().find(|entry| entry.update_id == uid))
+        {
+            if let Some(ts) = existing.wire_json.get("createdAt").and_then(Value::as_str) {
+                pushed
+                    .accepted_created_at
+                    .insert(uid.to_owned(), ts.to_owned());
+            }
             pushed.accepted.push(uid.to_owned());
             continue;
         }
@@ -359,135 +390,12 @@ pub(crate) fn apply_outgoing_updates(
                 writer_device_id: device_id.to_owned(),
             });
         }
+        pushed
+            .accepted_created_at
+            .insert(uid.to_owned(), now_iso.to_owned());
         pushed.accepted.push(uid.to_owned());
         pushed.inserted.push(uid.to_owned());
         pushed.commit_lsn = Some(lsn);
     }
     pushed
-}
-
-fn build_sync_pull_response(
-    srv: &mut SimServer,
-    doc_id: &str,
-    body: &Value,
-    accepted: &[String],
-    commit_lsn: Option<&str>,
-) -> HttpResponse {
-    let cursor_id = body
-        .get("processedThroughUpdateId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty());
-    let Some(doc) = srv.documents.get(doc_id) else {
-        return json_response(404, &json!({ "code": "document_not_found" }));
-    };
-    // A cursor resumes one pull, up to the update that was last when it began.
-    let (start_idx, end_idx) = if let Some(cursor) = body.get("pullCursor").and_then(Value::as_str)
-    {
-        let Some(bounds) = read_pull_cursor(doc_id, cursor, doc.updates.len()) else {
-            return json_response(
-                409,
-                &json!({ "code": "document_sync_state_stale", "error": "stale pull cursor" }),
-            );
-        };
-        bounds
-    } else {
-        let processed = cursor_id
-            .and_then(|cid| doc.updates.iter().position(|u| u.update_id == cid))
-            .map_or(0, |pos| pos + 1);
-        (processed, doc.updates.len())
-    };
-    let page_end = end_idx.min(start_idx.saturating_add(pull_page_limit(body)));
-    let has_more = page_end < end_idx;
-    let mut updates_out: Vec<Value> = doc
-        .updates
-        .get(start_idx..page_end)
-        .unwrap_or_default()
-        .iter()
-        .map(|u| u.wire_json.clone())
-        .collect();
-    if srv.faults.forge_pulled_write_headers > 0
-        && let Some(first) = updates_out.first_mut()
-    {
-        corrupt_write_header_signature(first);
-        srv.faults.forge_pulled_write_headers -= 1;
-        srv.audit.adversarial_attacks_injected =
-            srv.audit.adversarial_attacks_injected.saturating_add(1);
-    }
-    let through_id = end_idx
-        .checked_sub(1)
-        .and_then(|last| doc.updates.get(last))
-        .map(|u| u.update_id.clone());
-    // A page that is not the last needs a position to resume from.
-    let commit_lsn = commit_lsn.map(str::to_owned).or_else(|| {
-        let last = doc.updates.last().filter(|_| has_more)?;
-        Some(format!("0/{:X}", last.lsn))
-    });
-
-    let planned_epoch = body
-        .get("contentKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .unwrap_or(u64::from(doc.content_key_epoch));
-    let historical_bundles =
-        match crate::server_http::cited_historical_bundles(doc, planned_epoch, &updates_out) {
-            Ok(bundles) => bundles,
-            Err(resp) => return resp,
-        };
-
-    json_response(
-        200,
-        &json!({
-            "documentId": doc_id,
-            "commitLsn": commit_lsn,
-            "commitLsnMode": "tracked",
-            "acceptedOutgoingUpdateIds": accepted,
-            "contentKeyBundles": historical_bundles,
-            "updates": updates_out,
-            "pullPage": {
-                "hasMore": has_more,
-                "nextCursor": has_more.then(|| format!("{doc_id}:{page_end}/{end_idx}")),
-                "throughUpdateCount": end_idx,
-                "throughUpdateId": through_id,
-            },
-        }),
-    )
-}
-
-/// Next and last position of a cursor this server handed out for the document,
-/// if the document still holds them.
-fn read_pull_cursor(doc_id: &str, cursor: &str, held: usize) -> Option<(usize, usize)> {
-    let positions = cursor.strip_prefix(doc_id)?.strip_prefix(':')?;
-    let (start, end) = positions.split_once('/')?;
-    let bounds: (usize, usize) = (start.parse().ok()?, end.parse().ok()?);
-    (bounds.0 < bounds.1 && bounds.1 <= held).then_some(bounds)
-}
-
-fn pull_page_limit(body: &Value) -> usize {
-    body.get("maxPageUpdates")
-        .and_then(Value::as_u64)
-        .and_then(|limit| usize::try_from(limit).ok())
-        .map_or(MAX_PULL_PAGE_UPDATES, |limit| {
-            limit.clamp(1, MAX_PULL_PAGE_UPDATES)
-        })
-}
-
-fn corrupt_write_header_signature(update_wire: &mut Value) {
-    if let Some(sig) = update_wire
-        .get("writeHeader")
-        .and_then(|wh| wh.get("signature"))
-        .and_then(Value::as_str)
-        && let Some(mut raw) = decode_canonical_base64(sig)
-        && let Some(first) = raw.first_mut()
-    {
-        *first ^= 0xff;
-        if let Some(wh) = update_wire
-            .get_mut("writeHeader")
-            .and_then(Value::as_object_mut)
-        {
-            wh.insert(
-                "signature".to_owned(),
-                Value::String(encode_canonical_base64(&raw)),
-            );
-        }
-    }
 }

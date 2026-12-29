@@ -199,7 +199,7 @@ writers when bounds are reached (see
 | Range page size | 500, default 100 (`MAX_ATTRIBUTION_RANGE_LIMIT`) | API rejects larger `limit` values with `400`. |
 | Ranges paged by client | 20,000 (`MAX_RANGES`) | Void-filtered compact rebuild stops with `truncated: true`; History treats the document as having no upload-time ranges. |
 | Character blame scan | 50,000 UTF-16 units ([`MAX_BLAME_CHARACTER_COUNT`](../packages/core/crates/tearleads-engine/src/editing/blame_types.rs)) | [`compute_document_blame_report`](../packages/core/crates/tearleads-engine/src/editing/blame.rs) omits text blame so large notes do not stall opening Document Info; contributor op counts remain available. |
-| Verified raw history | 64 pull pages ([`MAX_PULL_PAGES_PER_SYNC`](../packages/core/crates/tearleads-engine/src/sync/step_doc_pull_dek.rs), [`step_doc_verify.rs`](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)) | `verifyHistory` refuses boundedly once pagination reaches the page cap. |
+| Verified raw history | 20,000 updates ([`DEFAULT_MAX_VERIFY_HISTORY_UPDATES`](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs), [`step_doc_verify.rs`](../packages/core/crates/tearleads-engine/src/sync/step_doc_verify.rs)) | `verifyHistory` streams across pages until completion and returns `too_large` past the update cap (or `rejected` if the server repeats a pagination cursor). |
 
 When attribution is incomplete, the UI distinguishes two cases:
 

@@ -6,6 +6,7 @@
 
 use loro::{LoroDoc, VersionVector};
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::document_attribution::IncomingAttributionUpdate;
 use tearleads_client::repos::documents::{DocumentRecord, get_document, get_document_projection};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, get_history_checkpoint,
@@ -27,6 +28,7 @@ use crate::materializer::{DocumentMaterializationInput, materialize_pulled_docum
 use crate::seed::deterministic::SeedProvenance;
 
 use super::super::SyncError;
+use super::super::document_attribution::build_verified_incoming_updates_from_credited;
 use super::super::document_write::random_uuid_v4;
 use super::super::executor_doc_pull::{
     PeerRecoveryCommit, apply_peer_recovery_in_tx, sample_fresh_peer_salt_for_step,
@@ -41,8 +43,6 @@ use super::super::tail_settlement::reconstruct_document_from_storage;
 mod seed_merge;
 
 pub(crate) use seed_merge::carry_or_merge_doc_edits;
-
-const MAX_SEED_VERIFY_CONTINUATIONS: u32 = 128;
 
 enum AdoptedSeedMode {
     PureSeed(DocumentHistoryCheckpoint),
@@ -244,47 +244,34 @@ impl DocumentSyncStepMachine {
         Ok(true)
     }
 
-    /// Completes the read-only remote `seedTag` check. Continues reading across
-    /// pages if the 64-page cap was hit with a forward cursor, refuses to push
+    /// Completes the read-only remote `seedTag` check. Refuses to push
     /// duplicate local seed ops if verification remains incomplete, skips
     /// rewriting if the server already holds this device's own seed lineage,
-    /// and otherwise atomically CAS-installs the verified signed history while
-    /// merging ONLY missing `seed-add:` additions and post-seed local edits.
+    /// and otherwise atomically CAS-installs the verified signed history and
+    /// verified attribution while merging ONLY missing `seed-add:` additions
+    /// and post-seed local edits.
     pub(in crate::sync) fn finish_adopted_seed_reconcile<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         sub: &mut DrainPullPagesStep,
         expected_seed_tag: &str,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
-        let Some(mut verify) = sub.take_verify_scratch() else {
+        let Some(verify) = sub.take_verify_scratch() else {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         };
-        if verify.is_incomplete {
-            if !verify.cursor_stalled
-                && let Some(ref cursor) = verify.page_cursor
-                && verify.continuations < MAX_SEED_VERIFY_CONTINUATIONS
-                && verify.seen_cursors.insert(cursor.clone())
-            {
-                verify.continuations = verify.continuations.saturating_add(1);
-                let proj = self.current_projection()?.clone();
-                let next_sub = DrainPullPagesStep::pull_all(
-                    self.app_kind.clone(),
-                    self.local_id.clone(),
-                    self.document_id.clone(),
-                    proj,
-                )
-                .with_verify_scratch(verify);
-                self.phase = DocSyncPhase::DrainPull {
-                    sub: Box::new(next_sub),
-                    after: PullFinishAction::ReconcileAdoptedSeed {
-                        expected_seed_tag: expected_seed_tag.to_owned(),
-                    },
-                };
-                return Ok(None);
-            }
+        if let Some(reason) = verify.stop_reason {
+            let detail = match reason {
+                super::super::step_doc_verify::VerifyStopReason::TooLarge => {
+                    "exceeded update cap before confirming remote seedTag"
+                }
+                super::super::step_doc_verify::VerifyStopReason::Rejected
+                | super::super::step_doc_verify::VerifyStopReason::Unsettled => {
+                    "stalled before confirming remote seedTag"
+                }
+            };
             return Err(SyncError::Protocol(format!(
-                "adopted seed verification for {} stalled before confirming remote seedTag",
+                "adopted seed verification for {} {detail}",
                 self.document_id
             )));
         }
@@ -332,6 +319,8 @@ impl DocumentSyncStepMachine {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         }
+        let replacement_attribution =
+            build_verified_incoming_updates_from_credited(&verify.credited)?;
         self.apply_adopted_seed_reconcile(
             deps,
             &verify.signed,
@@ -341,6 +330,7 @@ impl DocumentSyncStepMachine {
             state.tail,
             &resolved,
             owner_tag_mismatch.then_some(expected_seed_tag),
+            &replacement_attribution,
         )
     }
 
@@ -355,6 +345,7 @@ impl DocumentSyncStepMachine {
         tail: Vec<DocumentHistoryUpdate>,
         resolved: &ResolvedAdoptedSeed,
         owner_version_tag: Option<&str>,
+        replacement_attribution: &[IncomingAttributionUpdate],
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let local_recon =
             reconstruct_document_from_storage(deps.storage, &self.app_kind, &self.local_id, 1)?;
@@ -418,6 +409,7 @@ impl DocumentSyncStepMachine {
                 new_salt: new_salt.as_deref(),
                 consumed_row_ids: &consumed_row_ids,
                 now_iso: deps.env.now_iso,
+                replacement_attribution: Some(replacement_attribution),
             },
         )?;
         if !replaced {

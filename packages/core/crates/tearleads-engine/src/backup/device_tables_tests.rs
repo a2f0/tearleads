@@ -37,6 +37,9 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
     "document_projection",
     "document_projection_text",
     "document_recorded_attachment_slots",
+    // Paired 1:1 with `document_history_*` / `document_sync_progress` / `document_void_updates`:
+    // never used for key wrapping or authorization, and independently re-verifiable via `verifyHistory`.
+    "document_verified_attribution",
     "document_void_updates",
     "documents",
     "dormant_container_metadata",
@@ -94,6 +97,7 @@ const READ_AND_EMPTIED: &[&str] = &[
 fn value_for(column: &str, kind: &str, whose: &str) -> SqlValue {
     let text = match column {
         "sync_failure_code" => return SqlValue::Null,
+        "authority_kind" => "direct".to_owned(),
         // Of the work in `local_intents`, only what is new stays.
         "lane" => "container.create".to_owned(),
         json if json.ends_with("_json") => "[]".to_owned(),
@@ -226,4 +230,72 @@ fn an_export_leaves_out_the_tables_that_a_restore_ignores() {
             assert_eq!(left_out(table.name), is_local, "{}", table.name);
         }
     }
+}
+
+#[test]
+fn tbu_v19_backup_and_restore_roundtrips_document_verified_attribution() {
+    use tearleads_client::repos::document_attribution::{
+        AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
+        TransparencyProofCoords, list_document_verified_attribution,
+        record_document_verified_attribution,
+    };
+
+    let dir = TempTestDir::new("backup-attribution-roundtrip");
+    let mut source = open_chacha_db(&dir, "source.db", 0x73);
+    let mut target = open_chacha_db(&dir, "target.db", 0x74);
+
+    let coords = TransparencyProofCoords {
+        log_id: Some("global-log-v1".to_owned()),
+        tree_size: Some(128),
+        leaf_index: Some(9),
+    };
+    let updates = vec![
+        IncomingAttributionUpdate {
+            update_id: "u-verified-1".to_owned(),
+            writer_user_id: "user-alice".to_owned(),
+            writer_device_id: "dev-alice-1".to_owned(),
+            writer_key_fingerprint: "fp-alice".to_owned(),
+            authority_kind: AttributionAuthorityKind::Direct,
+            signed_at: "2026-04-10T00:00:00.000Z".to_owned(),
+            server_created_at: "2026-04-10T00:00:01.000Z".to_owned(),
+            transparency: coords.clone(),
+            spans: vec![IncomingAttributionSpan {
+                peer_id: "42".to_owned(),
+                start_counter: 0,
+                end_counter: 5,
+            }],
+        },
+        IncomingAttributionUpdate {
+            update_id: "u-local-2".to_owned(),
+            writer_user_id: "user-alice".to_owned(),
+            writer_device_id: "dev-alice-1".to_owned(),
+            writer_key_fingerprint: "fp-alice".to_owned(),
+            authority_kind: AttributionAuthorityKind::LocalUncommitted,
+            signed_at: String::new(),
+            server_created_at: String::new(),
+            transparency: TransparencyProofCoords::default(),
+            spans: vec![IncomingAttributionSpan {
+                peer_id: "42".to_owned(),
+                start_counter: 5,
+                end_counter: 8,
+            }],
+        },
+    ];
+    let _ =
+        record_document_verified_attribution(&mut source, "documents", "loc-1", &updates).unwrap();
+
+    let archive = PreparedFile::of(&mut source);
+    archive.restore_onto(&mut target).unwrap();
+
+    let restored = list_document_verified_attribution(&mut target, "documents", "loc-1").unwrap();
+    assert_eq!(restored.len(), 2);
+    assert_eq!(restored[0].update_id, "u-verified-1");
+    assert_eq!(restored[0].authority_kind, AttributionAuthorityKind::Direct);
+    assert_eq!(restored[0].transparency, coords);
+    assert_eq!(restored[1].update_id, "u-local-2");
+    assert_eq!(
+        restored[1].authority_kind,
+        AttributionAuthorityKind::LocalUncommitted
+    );
+    assert_eq!(restored[1].transparency, TransparencyProofCoords::default());
 }

@@ -158,14 +158,6 @@ impl DrainPullPagesStep {
         step
     }
 
-    #[must_use]
-    pub(super) fn with_verify_scratch(mut self, mut verify: Box<VerifyScratchState>) -> Self {
-        verify.is_incomplete = false;
-        verify.cursor_stalled = false;
-        self.verify = Some(verify);
-        self
-    }
-
     pub(super) fn take_verify_scratch(&mut self) -> Option<Box<VerifyScratchState>> {
         self.verify.take()
     }

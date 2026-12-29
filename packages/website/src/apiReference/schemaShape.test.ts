@@ -142,6 +142,24 @@ describe("types and constraints in words", () => {
       summary(
         describeFixture({
           type: "object",
+          maxProperties: 64,
+          propertyNames: { type: "string", minLength: 1 },
+          additionalProperties: { type: "string", minLength: 1 },
+        }),
+      ),
+    ).toEqual({
+      type: "map of string to string",
+      nullable: false,
+      constraints: [
+        "at most 64 entries",
+        "each key: not empty",
+        "each value: not empty",
+      ],
+    });
+    expect(
+      summary(
+        describeFixture({
+          type: "object",
           propertyNames: { type: "string" },
           additionalProperties: { $ref: "#/components/schemas/Bundle" },
         }),

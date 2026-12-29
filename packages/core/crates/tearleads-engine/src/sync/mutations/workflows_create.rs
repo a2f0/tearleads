@@ -248,6 +248,7 @@ fn settle_created_metadata_seed<S: StoragePort + ?Sized>(
     if let (Some(seed), Some(cid)) = (meta_seed, container_id)
         && ack.metadata_document.accepted_seed_update_id.as_deref() == Some(seed.update_id.as_str())
     {
+        let seed_attr = seed.to_committed_attribution(&ack.metadata_document.created_at);
         settle_committed_initial_seed_update(
             storage,
             crate::editing::CONTAINER_METADATA_APP_KIND,
@@ -256,6 +257,7 @@ fn settle_created_metadata_seed<S: StoragePort + ?Sized>(
             &seed.update_id,
             &seed.frontier_vv,
             ack.metadata_document.seed_commit_lsn.as_deref(),
+            Some(&seed_attr),
             now_iso,
         )?;
     }

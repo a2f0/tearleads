@@ -4,18 +4,13 @@
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
-    HistoryUpdateState, list_queued_history_updates, rekey_queued_history_update,
-    settle_queued_history_update,
+    HistoryUpdateState, list_queued_history_updates, mark_queued_history_updates_push_attempted,
 };
-use tearleads_client::repos::{RepoError, run_in_savepoint};
-use tearleads_client::sync::settlement::{
-    OutgoingSettlementDecision, OutgoingSettlementPass, settle_outgoing_pass_and_decide_rearm,
-};
+use tearleads_client::sync::settlement::OutgoingSettlementDecision;
 use zeroize::Zeroizing;
 
-use crate::crdt::{decode_base64, get_import_blob_metadata, merge_version_vectors};
+use crate::crdt::{decode_base64, get_import_blob_metadata};
 
 use super::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
 pub use super::document_push_seed::{FrozenInitialSeed, snapshot_initial_seed_for_local_doc};
@@ -23,17 +18,20 @@ pub(crate) use super::document_push_seed::{
     InitialSeedUpdateInput, build_initial_seed_update_for_local_doc,
     settle_committed_initial_seed_update,
 };
+pub(super) use super::document_push_settle::{
+    handle_push_conflict, rekey_sent_updates_after_conflict, settle_push_success,
+};
 use super::document_sync_wire::{
     DocumentOutgoingUpdateWire, DocumentPeerFrontier, DocumentPullFrontier,
     DocumentSyncConflictKind, DocumentSyncResponseWire, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
-    MAX_DOCUMENT_SYNC_REQUEST_BYTES, parse_document_sync_conflict, parse_document_sync_response,
+    MAX_DOCUMENT_SYNC_REQUEST_BYTES,
 };
 pub use super::document_write::{
     DocumentCreateAck, SignedWriteHeader, WriteHeaderSignInput, create_document_on_server,
     random_uuid_v4, sign_write_header,
 };
 use super::http::SyncHttpClient;
-use super::tail_settlement::{PeerRefusalKind, record_accepted_queued_own_peers};
+use super::tail_settlement::PeerRefusalKind;
 use super::{SyncError, validate_path_segment};
 
 /// Maximum per-row rekey attempts before treating an update ID conflict as exhausted.
@@ -92,7 +90,7 @@ pub enum DocumentPushOutcome {
     /// Push succeeded (`200`); accepted updates were settled locally.
     Synced {
         /// Validated response (may also carry pulled peer updates).
-        response: DocumentSyncResponseWire,
+        response: Box<DocumentSyncResponseWire>,
         /// Count of queued rows settled locally.
         settled_count: u32,
         /// Settlement re-arm decision (`OutgoingQueueMerge.tla`).
@@ -126,7 +124,17 @@ pub enum DocumentPushOutcome {
     AuthoritativeNotFound,
 }
 
-pub(super) type SentUpdateMeta = (String, i64, String);
+#[derive(Debug, Clone)]
+pub(super) struct SentUpdateMeta {
+    pub(super) update_id: String,
+    pub(super) rekey_count: i64,
+    pub(super) partial_start_vv: String,
+    pub(super) partial_end_vv: String,
+    pub(super) writer_user_id: String,
+    pub(super) writer_device_id: String,
+    pub(super) writer_key_fingerprint: String,
+    pub(super) signed_at: String,
+}
 
 /// Encrypts, signs, and pushes queued updates for `(app_kind, local_id)` via
 /// `POST /documents/{documentId}/sync`, obeying the 64-update and `16 MiB`
@@ -163,6 +171,8 @@ where
 
     let (outgoing_wires, sent_meta) = encrypt_outgoing_batch(crypto, rng, req, &queued)?;
     let body_val = build_push_body(req, &outgoing_wires)?;
+    let sent_ids: Vec<String> = sent_meta.iter().map(|m| m.update_id.clone()).collect();
+    mark_queued_history_updates_push_attempted(storage, req.app_kind, req.local_id, &sent_ids)?;
     let path = format!("/documents/{}/sync", req.frontier.document_id);
 
     match client.post_json(&path, Some(&body_val), true) {
@@ -253,10 +263,16 @@ pub(super) fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: RngPort + ?S
             },
             &req.writer_secret_key,
         )?;
+        let writer_key_fingerprint = signed_hdr
+            .header_json
+            .get("writerKeyFingerprint")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let wire = DocumentOutgoingUpdateWire {
             id: update_id.clone(),
             dependency_version_vector: blob_meta.dependency_version_vector,
-            partial_start_version_vector: blob_meta.partial_start_version_vector,
+            partial_start_version_vector: blob_meta.partial_start_version_vector.clone(),
             partial_end_version_vector: blob_meta.partial_end_version_vector.clone(),
             plaintext_hash: enc.plaintext_hash,
             encrypted_data: enc.encrypted_data,
@@ -272,7 +288,16 @@ pub(super) fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: RngPort + ?S
         }
         approx_bytes = approx_bytes.saturating_add(wire_size);
         outgoing_wires.push(wire);
-        sent_meta.push((update_id, rekey_count, blob_meta.partial_end_version_vector));
+        sent_meta.push(SentUpdateMeta {
+            update_id,
+            rekey_count,
+            partial_start_vv: blob_meta.partial_start_version_vector,
+            partial_end_vv: blob_meta.partial_end_version_vector,
+            writer_user_id: req.writer_user_id.to_owned(),
+            writer_device_id: req.writer_device_id.to_owned(),
+            writer_key_fingerprint,
+            signed_at: req.now_iso.to_owned(),
+        });
     }
     Ok((outgoing_wires, sent_meta))
 }
@@ -308,178 +333,4 @@ pub(super) fn build_push_body(
         ));
     }
     Ok(body_val)
-}
-
-pub(super) fn settle_push_success<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    req: &DocumentPushRequest<'_>,
-    resp_val: &Value,
-    sent_meta: &[SentUpdateMeta],
-    total_queued: usize,
-) -> Result<DocumentPushOutcome, SyncError> {
-    let response = parse_document_sync_response(
-        resp_val,
-        &req.frontier.document_id,
-        req.frontier.content_key_epoch,
-    )?;
-    let sent_set: tearleads_core::canonical::StringSet =
-        tearleads_core::canonical::StringSet::from_iter(
-            sent_meta.iter().map(|(id, _, _)| id.clone()),
-        );
-    for acc_id in &response.accepted_outgoing_update_ids {
-        if !sent_set.contains(acc_id.as_str()) {
-            return Err(SyncError::Protocol(format!(
-                "server acknowledged unsent outgoing update id {acc_id}"
-            )));
-        }
-    }
-    let settled_count = run_in_savepoint(storage, "settle_push_success", |tx| {
-        record_accepted_queued_own_peers(
-            tx,
-            req.app_kind,
-            req.local_id,
-            &req.frontier.document_id,
-            &response.accepted_outgoing_update_ids,
-        )?;
-        let mut count = 0_u32;
-        let mut committed_vvs: Vec<&str> = Vec::new();
-        for acc_id in &response.accepted_outgoing_update_ids {
-            if settle_queued_history_update(tx, req.app_kind, req.local_id, acc_id)? {
-                count = count.saturating_add(1);
-            }
-            if let Some((_, _, end_vv)) = sent_meta.iter().find(|(id, _, _)| id == acc_id) {
-                committed_vvs.push(end_vv.as_str());
-            }
-        }
-        if let Some(mut doc_row) = get_document(tx, req.app_kind, req.local_id)? {
-            if let Some(bound_doc_id) = doc_row.document_id.as_deref()
-                && bound_doc_id != req.frontier.document_id
-            {
-                return Err(RepoError::InvalidInput(format!(
-                    "refusing to settle push for {} on local row ({}, {}) already bound to {bound_doc_id}",
-                    req.frontier.document_id, req.app_kind, req.local_id
-                )));
-            }
-            if response.commit_lsn_tracked
-                && let Some(ref lsn) = response.commit_lsn
-            {
-                doc_row.last_commit_lsn = Some(lsn.clone());
-            }
-            if !committed_vvs.is_empty() {
-                let mut all_vvs = Vec::with_capacity(committed_vvs.len() + 1);
-                if let Some(prev) = doc_row.committed_version.as_deref() {
-                    all_vvs.push(prev);
-                }
-                all_vvs.extend(committed_vvs);
-                let merged = merge_version_vectors(&all_vvs).map_err(|err| {
-                    RepoError::corrupt_row("documents", "committed_version", err.to_string())
-                })?;
-                doc_row.committed_version = Some(merged);
-            }
-            req.now_iso.clone_into(&mut doc_row.updated_at);
-            let _ = upsert_document(tx, &doc_row)?;
-        }
-        Ok(count)
-    })?;
-    // `OutgoingQueueMerge` requires `outgoing_update_count` to reflect all
-    // queued local updates (`total_queued`, matching `syncRequest.ts`
-    // `queuedUpdateCount`), so a 64-update / 16 MiB capped batch re-arms.
-    let settlement = settle_outgoing_pass_and_decide_rearm(
-        req.rekey_only_pass_count,
-        OutgoingSettlementPass {
-            exhausted_pending_update_count: 0,
-            outgoing_update_count: u32::try_from(total_queued).unwrap_or(u32::MAX),
-            rekeyed_update_count: 0,
-            settled_update_count: settled_count,
-        },
-    );
-    Ok(DocumentPushOutcome::Synced {
-        response,
-        settled_count,
-        settlement,
-    })
-}
-
-#[inline(never)]
-pub(super) fn rekey_sent_updates_after_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-    storage: &mut S,
-    rng: &mut R,
-    app_kind: &str,
-    local_id: &str,
-    rekey_only_pass_count: u32,
-    sent_meta: &[SentUpdateMeta],
-    total_queued: usize,
-) -> Result<(u32, OutgoingSettlementDecision), SyncError> {
-    let mut rekey_plan: Vec<(&str, String)> = Vec::new();
-    let mut exhausted = 0_u32;
-    for (old_id, rekey_count, _) in sent_meta {
-        if *rekey_count >= MAX_PENDING_UPDATE_REKEY_COUNT {
-            exhausted = exhausted.saturating_add(1);
-            continue;
-        }
-        rekey_plan.push((old_id.as_str(), random_uuid_v4(rng)?));
-    }
-    let rekeyed = run_in_savepoint(storage, "rekey_push_conflict", |tx| {
-        let mut rekeyed_count = 0_u32;
-        for (old_id, fresh_id) in &rekey_plan {
-            if rekey_queued_history_update(tx, app_kind, local_id, old_id, fresh_id)? {
-                rekeyed_count = rekeyed_count.saturating_add(1);
-            }
-        }
-        Ok(rekeyed_count)
-    })?;
-    let settlement = settle_outgoing_pass_and_decide_rearm(
-        rekey_only_pass_count,
-        OutgoingSettlementPass {
-            exhausted_pending_update_count: exhausted,
-            outgoing_update_count: u32::try_from(total_queued).unwrap_or(u32::MAX),
-            rekeyed_update_count: rekeyed,
-            settled_update_count: 0,
-        },
-    );
-    Ok((rekeyed, settlement))
-}
-
-pub(super) fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-    storage: &mut S,
-    rng: &mut R,
-    req: &DocumentPushRequest<'_>,
-    sent_meta: &[SentUpdateMeta],
-    total_queued: usize,
-    code: Option<&str>,
-    body: Option<&Value>,
-) -> Result<DocumentPushOutcome, SyncError> {
-    match parse_document_sync_conflict(code, body)? {
-        DocumentSyncConflictKind::UpdateIdConflict => {
-            let (rekeyed, settlement) = rekey_sent_updates_after_conflict(
-                storage,
-                rng,
-                req.app_kind,
-                req.local_id,
-                req.rekey_only_pass_count,
-                sent_meta,
-                total_queued,
-            )?;
-            Ok(DocumentPushOutcome::RekeyedForRetry {
-                rekeyed_count: rekeyed,
-                settlement,
-            })
-        }
-        DocumentSyncConflictKind::PeerOwned { peer_frontiers } => {
-            Ok(DocumentPushOutcome::PeerRefusal {
-                kind: PeerRefusalKind::PeerOwned,
-                peer_frontiers,
-            })
-        }
-        DocumentSyncConflictKind::DependencyUncommitted { peer_frontiers } => {
-            Ok(DocumentPushOutcome::PeerRefusal {
-                kind: PeerRefusalKind::DependencyUncommitted,
-                peer_frontiers,
-            })
-        }
-        DocumentSyncConflictKind::StateStale { principal_heads } => {
-            Ok(DocumentPushOutcome::StateStale { principal_heads })
-        }
-        other => Ok(DocumentPushOutcome::Conflict(other)),
-    }
 }

@@ -280,8 +280,8 @@ fn listed_access_claim_and_v35_migration_preserve_existing_signed_places() {
     assert_eq!(
         before,
         LocalSchemaState::Behind {
-            version: LOCAL_SCHEMA_LATEST_VERSION - 1,
-            pending_versions: vec![LOCAL_SCHEMA_LATEST_VERSION],
+            version: 34,
+            pending_versions: (35..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
         }
     );
     let after = migrate_local_schema(&mut db, 1_775_520_000_200).unwrap();
