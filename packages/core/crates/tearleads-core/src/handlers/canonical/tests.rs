@@ -149,7 +149,7 @@ fn list_keying_hash_domains_returns_every_domain_in_declaration_order() {
         &ListKeyingHashDomainsRequest {},
     )
     .unwrap();
-    assert_eq!(listed.domains.len(), 38);
+    assert_eq!(listed.domains.len(), 41);
     assert_eq!(
         listed.domains.first().map(String::as_str),
         Some("tearleads.document.content-record-ciphertext")

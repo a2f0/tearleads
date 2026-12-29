@@ -92,7 +92,7 @@ describe("Generated CanonicalServiceClient over Rust WASM", () => {
 
   test("the domain list holds each domain once", () => {
     const { domains } = canonical.listKeyingHashDomains();
-    expect(domains).toHaveLength(38);
+    expect(domains).toHaveLength(41);
     expect(new Set(domains).size).toBe(domains.length);
     expect(domains).toContain(DOMAIN);
   });

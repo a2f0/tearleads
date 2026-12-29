@@ -75,7 +75,7 @@ a domain-separated HKDF-SHA-256 seed; signed container events and
 | Sign document content-key bundles | [`packages/crypto/src/keying/documentContentKey/documentContentKeyBundle.ts`](../packages/crypto/src/keying/documentContentKey/documentContentKeyBundle.ts) |
 | Sign access events (grant, revoke, link, bind, ...) | [`packages/crypto/src/keying/access/accessEvent.ts`](../packages/crypto/src/keying/access/accessEvent.ts) |
 | Sign [user device states](./developer/user-device-state.md) | [`packages/crypto/src/keying/userDeviceState/userDeviceState.ts`](../packages/crypto/src/keying/userDeviceState/userDeviceState.ts) |
-| Sign transparency tree heads | [`packages/crypto/src/keying/transparency/transparency.ts`](../packages/crypto/src/keying/transparency/transparency.ts) |
+| Sign root identity proof of possession | [`packages/core/crates/tearleads-core/src/transparency/root_identity_pop.rs`](../packages/core/crates/tearleads-core/src/transparency/root_identity_pop.rs) |
 | Sign auth challenges | [`packages/crypto/src/identity/challenge.ts`](../packages/crypto/src/identity/challenge.ts) |
 | Sign / verify primitives | [`packages/crypto/src/signing/sign.ts`](../packages/crypto/src/signing/sign.ts), [`packages/crypto/src/signing/verify.ts`](../packages/crypto/src/signing/verify.ts) |
 

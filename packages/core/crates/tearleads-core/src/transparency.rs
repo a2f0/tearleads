@@ -1,38 +1,84 @@
-//! The keying transparency log's Merkle tree: roots, inclusion proofs, and
-//! consistency proofs.
+//! The keying transparency log's Merkle tree, canonical `v1` leaves, lineage
+//! validation, and root-identity proof-of-possession statements.
 //!
-//! The tree is the RFC 9162 shape (each node splits at the largest power of
-//! two below its size) over Tearleads domain-separated hashes, so the proofs
-//! are structurally the RFC's but not byte-compatible with them.
+//! Two hash schemes share the same RFC 9162 tree shape and verifier:
 //!
-//! The Lean 4 model in `formal/lean/Tearleads/Transparency` states and proves
-//! completeness and soundness for this tree. Each function here follows its
-//! counterpart in that model check for check, and the `lean_vectors` tests
-//! replay the model's vector file through this module.
+//! - [`MerkleHashScheme::CanonicalJson`]: Tearleads domain-separated JSON node
+//!   hashes (`tearleads.keying.transparency-empty-tree` /
+//!   `tearleads.keying.transparency-node`), retained for
+//!   `principal_history_index_nodes`.
+//! - [`MerkleHashScheme::Rfc6962Binary`]: RFC 6962 / RFC 9162 binary hashing
+//!   (`SHA-256("")`, `SHA-256(0x00 || leaf)`, `SHA-256(0x01 || left || right)`)
+//!   for the C2SP-compatible transparency log.
+//!
+//! The Lean 4 model in `formal/lean/Tearleads/Transparency` proves completeness
+//! and soundness over any collision-free `(empty, leaf, node)` hash triple, and
+//! `lean_vectors` replays all 3,735 model vectors through both schemes.
 //!
 //! Sizes and indexes are `u64`. Every function is total over them: none
 //! panics, and none allocates in proportion to a size it was only told.
 
 mod frame;
+mod json_read;
+mod leaf;
+mod leaf_parse;
+mod leaf_validate;
+mod lineage;
+mod lineage_transition;
+mod root_identity_pop;
 mod tree;
 mod verify;
 
 #[cfg(test)]
 mod bound_tests;
 #[cfg(test)]
+mod kat_tests;
+#[cfg(test)]
 mod lean_vectors;
 #[cfg(test)]
+mod lineage_slot_tests;
+#[cfg(test)]
+mod lineage_tests;
+#[cfg(test)]
 mod refusal_tests;
+#[cfg(test)]
+mod root_identity_pop_tests;
 #[cfg(test)]
 mod tests;
 
 use thiserror::Error;
 
-pub use frame::{digest_from_hex, digest_from_hex_bytes, empty_tree_hash, node_hash};
-pub use tree::{
-    create_consistency_proof, create_inclusion_proof, largest_power_of_two_less_than, merkle_root,
+pub use frame::{
+    MerkleHashScheme, digest_from_hex, digest_from_hex_bytes, empty_tree_hash, node_hash,
+    rfc6962_empty_tree_hash, rfc6962_leaf_hash, rfc6962_node_hash,
 };
-pub use verify::{verify_consistency, verify_inclusion};
+pub use leaf::{
+    AccessManifestHeadLeaf, AttachmentBindingEventLeaf, DocumentContentHeadLeaf,
+    DocumentContentKeyBundleLeaf, MAX_TRANSPARENCY_SAFE_INT, PrincipalPolicyHeadLeaf,
+    PurgeProofLeaf, RootIdentityPopLeaf, TRANSPARENCY_LEAF_VERSION,
+    TransparencyAttachmentEventType, TransparencyLeaf, TransparencyLeafKind,
+    TransparencyManifestObjectKind, UserDeviceStateHeadLeaf, compute_attachment_slot_id_hash,
+};
+pub use leaf_parse::{parse_transparency_leaf, parse_transparency_leaf_frame};
+pub use lineage::{
+    AttachmentSlotState, ObjectLineageTip, TransparencyLineageTracker,
+    verify_container_delete_metadata_purge,
+};
+pub use root_identity_pop::{
+    ROOT_IDENTITY_POP_SUITE, ROOT_IDENTITY_POP_VERSION, SignedRootIdentityPop,
+    UnsignedRootIdentityPop, VerifiedRootIdentityPop, sign_root_identity_pop,
+    verify_root_identity_pop,
+};
+pub use tree::{
+    create_consistency_proof, create_consistency_proof_with_scheme, create_inclusion_proof,
+    create_inclusion_proof_with_scheme, largest_power_of_two_less_than, merkle_root,
+    merkle_root_with_scheme, rfc6962_create_consistency_proof, rfc6962_create_inclusion_proof,
+    rfc6962_merkle_root,
+};
+pub use verify::{
+    rfc6962_verify_consistency, rfc6962_verify_inclusion, verify_consistency,
+    verify_consistency_with_scheme, verify_inclusion, verify_inclusion_with_scheme,
+};
 
 /// Length in bytes of a [`Digest`].
 pub const DIGEST_LEN: usize = 32;

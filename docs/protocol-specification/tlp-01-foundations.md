@@ -74,7 +74,7 @@ distinguish:
 
 ### Standard Keying Domain Frame (`TLP-01-R07`)
 
-All 38 `KeyingHashDomain` operations ([`domain.rs`](../../packages/core/crates/tearleads-core/src/canonical/domain.rs))
+All 41 `KeyingHashDomain` operations ([`domain.rs`](../../packages/core/crates/tearleads-core/src/canonical/domain.rs))
 and auth/HKDF canonical frames serialize as canonical JSON over a two-field
 envelope (`"domain"` sorts before `"payload"`):
 
@@ -92,7 +92,7 @@ envelope (`"domain"` sorts before `"payload"`):
 | **Document link sets & DEKs** | `tearleads.keying.document-link-set-grants`, `tearleads.keying.document-link-set-key-target`, `tearleads.keying.document-link-set-structural`, `tearleads.keying.document-content-key-bundle`, `tearleads.keying.document-content-key-bundle-signing`, `tearleads.keying.document-content-key-keyring`, `tearleads.keying.document-content-key-predecessor-bridge`, `tearleads.keying.document-content-key-targets` |
 | **Content records & blobs** | `tearleads.document.content-record-ciphertext`, `tearleads.document.content-record-metadata`, `tearleads.keying.content-record-nonce-domain`, `tearleads.keying.blob-access-manifest`, `tearleads.keying.blob-content-key-targets`, `tearleads.keying.write-header-signing`, `tearleads.keying.write-header` |
 | **User device chains** | `tearleads.keying.user-device-state-signing`, `tearleads.keying.user-device-state`, `tearleads.keying.user-key-envelopes`, `tearleads.keying.user-keyring` |
-| **Principal history & transparency** | `tearleads.keying.principal-history-leaf`, `tearleads.keying.transparency-empty-tree`, `tearleads.keying.transparency-leaf`, `tearleads.keying.transparency-node`, `tearleads.keying.transparency-tree-head-signing` |
+| **Principal history & transparency** | `tearleads.keying.principal-history-leaf`, `tearleads.keying.root-identity-pop`, `tearleads.keying.root-identity-pop-signing`, `tearleads.keying.transparency-attachment-slot`, `tearleads.keying.transparency-checkpoint-signing`, `tearleads.keying.transparency-empty-tree`, `tearleads.keying.transparency-leaf`, `tearleads.keying.transparency-node` |
 
 ### Flat Principal-State Frame (`TLP-01-R08`)
 
