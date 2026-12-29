@@ -269,3 +269,64 @@ test("rejects negative or non-integer counters before crossing to WASM", () => {
     ]),
   ).toThrow(RangeError);
 });
+
+test("user-recovery claims share across the same user's devices without overriding live device peers", () => {
+  const judgeRecovery = (
+    committedPeers: ReadonlyMap<
+      string,
+      {
+        readonly committedEndCounter: number;
+        readonly owner: DocumentPeerOwner | null;
+      }
+    >,
+    peerId: string,
+    endCounter: number,
+    deviceId: string,
+    keyFingerprint: string,
+  ) =>
+    judgeDocumentPeerSpans({
+      claimAsUserRecovery: true,
+      committedPeers,
+      updates: [{ dependencies: [], spans: [{ endCounter, peerId }] }],
+      writerDeviceName: `device:${deviceId}:${stateHash1}`,
+      writerKeyFingerprint: keyFingerprint,
+      writerUserId: writerUser,
+    });
+
+  const recoveryOwner: DocumentPeerOwner = {
+    deviceId: "user-recovery",
+    keyFingerprint: "user-recovery",
+    userId: writerUser,
+  };
+  expect(judgeRecovery(new Map(), "50", 4, deviceAId, fpDeviceA)).toEqual({
+    claimedPeerIds: ["50"],
+    kind: "accepted",
+    writerOwner: recoveryOwner,
+  });
+
+  const committedPeers = new Map([
+    ["50", { committedEndCounter: 4, owner: recoveryOwner }],
+    [
+      "60",
+      {
+        committedEndCounter: 2,
+        owner: {
+          deviceId: deviceAId,
+          keyFingerprint: fpDeviceA,
+          userId: writerUser,
+        },
+      },
+    ],
+  ]);
+
+  expect(judgeRecovery(committedPeers, "50", 9, deviceBId, fpDeviceB)).toEqual({
+    claimedPeerIds: [],
+    kind: "accepted",
+    writerOwner: recoveryOwner,
+  });
+  expect(judgeRecovery(committedPeers, "60", 5, deviceBId, fpDeviceB)).toEqual({
+    kind: "peer_owned",
+    peerFrontiers: [{ committedEndCounter: 2, peerId: "60" }],
+    writerOwner: recoveryOwner,
+  });
+});

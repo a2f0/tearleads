@@ -51,4 +51,5 @@ FROM (
 WHERE "dpo"."document_id" = "earliest"."document_id"
 	AND "dpo"."peer_id" = "earliest"."peer_id";--> statement-breakpoint
 ALTER TABLE "document_peer_owners" ALTER COLUMN "owner_device_id" SET NOT NULL;--> statement-breakpoint
-ALTER TABLE "document_peer_owners" ALTER COLUMN "owner_key_fingerprint" SET NOT NULL;
+ALTER TABLE "document_peer_owners" ALTER COLUMN "owner_key_fingerprint" SET NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "organization_billing_replacement_org_idx" ON "organization_billing" USING btree ("replacement_organization_id") WHERE "organization_billing"."replacement_organization_id" is not null;

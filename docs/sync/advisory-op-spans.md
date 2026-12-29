@@ -15,21 +15,27 @@ differs from its signed write header, and an envelope that does not name its
 epoch's [content-key commitment](../glossary/keys.md#content-key-commitment). No
 honest client sends any of them. It stores any other span as declared.
 
-It also ties each peer to the user that may extend it (#3194). A peer's
-committed frontier is the highest declared span end on it. Under the document
-lock, the server walks a request's new updates in request order, raising each
-frontier as it goes. A span ending at or below the frontier re-asserts
-committed counters, which any writer may do. A span past it claims an unowned
-peer for the writer's user, who becomes its
-[peer owner](../glossary/sync.md#peer-owner); passes on a peer that user owns;
-and is refused on a peer another user owns. A refusal rolls the whole request
-back with 409 `document_sync_peer_owned`, whose `peerFrontiers` name at most
-64 refused peers in canonical order, each with the frontier committed before
-the request. Update ids the document already holds are retries and are not
-judged again. A purge deletes the owner rows with the spans. Peers committed
-before the rule were backfilled to the user of their first update, or to the
-nil id, which no user has, when that author names no user. The rule is modeled
-in [`PeerOwnership.tla`](../../formal/tla/document-sync/PeerOwnership.md).
+It also ties each peer to the signing device that may extend it (#3194, #4643).
+A peer's committed frontier is the highest declared span end on it. Under the
+document lock, the server walks a request's new updates in request order,
+raising each frontier as it goes. A span ending at or below the frontier
+re-asserts committed counters, which any writer may do. A span past it claims
+an unowned peer for the writer's signing device
+`(owner_user_id, owner_device_id, owner_key_fingerprint)` — or
+`owner_device_id = "user-recovery"` when `recoveryRepublish: true` is
+authorized for the personal owner of a billing-purge replacement organization —
+who becomes its [peer owner](../glossary/sync.md#peer-owner); passes on a peer
+that exact signing device owns (or any device of `owner_user_id` for a
+`"user-recovery"` peer); and is refused on a peer another user or same-user
+sibling device owns. A refusal rolls the whole request back with 409
+`document_sync_peer_owned`, whose `peerFrontiers` name at most 64 refused peers
+in canonical order, each with the frontier committed before the request. Update
+ids the document already holds are retries and are not judged again. A purge
+deletes the owner rows with the spans. Peers committed before per-device
+ownership were backfilled from their earliest update's write header, or to
+empty device/fingerprint strings (failing closed) when that update has no
+matching header. The rule is modeled in
+[`PeerOwnership.tla`](../../formal/tla/document-sync/PeerOwnership.md).
 
 Each update also signs, as `dependencyVersionVector`, the operations its
 payload depends on: its Loro start frontiers, each written as one past the
@@ -38,7 +44,7 @@ checks each of its [dependency frontiers](../glossary/sync.md#dependency-frontie
 against the frontier the walk has reached, which counts earlier updates of the
 request. One past it rolls the request back with 409
 `document_sync_dependency_uncommitted`, whose `peerFrontiers` name the peers
-the same way. A peer another user owns outranks it, so a request refused for
+the same way. A peer another device owns outranks it, so a request refused for
 both carries `document_sync_peer_owned`. A dependency vector that does not
 decode is refused with 400
 ([dependencies](./peer-ownership.md#dependencies)).

@@ -30,7 +30,8 @@ pub use self::js::{Held, ValueSet};
 pub use self::peer_spans::{
     CommittedDocumentPeer, DocumentPeerCounter, DocumentPeerFrontier, DocumentPeerOwner,
     DocumentPeerVerdict, DocumentPeerVerdictOutcome, DocumentUpdatePeers,
-    ROOT_PEER_OWNER_DEVICE_ID, canonical_peer_owner_device_id, judge_document_peer_spans,
+    ROOT_PEER_OWNER_DEVICE_ID, USER_RECOVERY_PEER_OWNER_DEVICE_ID, canonical_peer_owner_device_id,
+    judge_document_peer_spans,
 };
 use super::enums::{
     ContentObjectKind, normalize_content_object_kind, normalize_content_record_encryption_suite,

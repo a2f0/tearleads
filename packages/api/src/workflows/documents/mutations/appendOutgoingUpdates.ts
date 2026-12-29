@@ -1,9 +1,13 @@
 import { Buffer } from "node:buffer";
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import { documentUpdates } from "@tearleads/api-shared/schema";
-import { parseArtifactSigner, type WriteHeader } from "@tearleads/crypto";
+import {
+  documentUpdates,
+  organizationBilling,
+  users,
+} from "@tearleads/api-shared/schema";
+import type { WriteHeader } from "@tearleads/crypto";
 import type { DocumentOutgoingUpdate } from "@tearleads/validators/request";
-import { type AnyColumn, inArray, sql } from "drizzle-orm";
+import { type AnyColumn, and, eq, inArray, sql } from "drizzle-orm";
 import { listDocumentContentWriteHeaders } from "../../../access/read/documentContentKeyStore";
 import { storeDocumentContentWriteHeader } from "../../../access/write/documentContentKeyStore";
 import { claimDocumentPeers } from "../../../documents/documentPeerOwners";
@@ -316,18 +320,12 @@ function resolveConsistentPeerWriterIdentity(input: {
       403,
     );
   }
-  const canonicalDevice = (deviceName: string): string => {
-    const parsed = parseArtifactSigner(deviceName);
-    return parsed.kind === "device" ? parsed.deviceId : "root";
-  };
-  const expectedDeviceId = canonicalDevice(firstHeader.writerDeviceId);
   for (const update of input.newUpdates.slice(1)) {
     const header = input.acceptedHeaderHashes.get(update.id)?.header;
     if (
       !header ||
       header.writerUserId !== input.userId ||
-      header.writerKeyFingerprint !== firstHeader.writerKeyFingerprint ||
-      canonicalDevice(header.writerDeviceId) !== expectedDeviceId
+      header.writerKeyFingerprint !== firstHeader.writerKeyFingerprint
     ) {
       throw new DocumentMutationError(
         "Document sync updates must be signed by a single device key",
@@ -340,6 +338,82 @@ function resolveConsistentPeerWriterIdentity(input: {
     writerKeyFingerprint: firstHeader.writerKeyFingerprint,
     writerUserId: input.userId,
   };
+}
+
+/**
+ * Authorizes `recoveryRepublish: true` only when `organizationId` is the
+ * personal billing-purge replacement organization owned by `userId`.
+ */
+async function isAuthorizedPersonalReplacementOwner(
+  executor: DatabaseTransaction,
+  userId: string,
+  organizationId: string,
+): Promise<boolean> {
+  const [row] = await executor
+    .select({ organizationId: organizationBilling.organizationId })
+    .from(organizationBilling)
+    .innerJoin(
+      users,
+      eq(
+        users.defaultOrganizationId,
+        organizationBilling.replacementOrganizationId,
+      ),
+    )
+    .where(
+      and(
+        eq(organizationBilling.replacementOrganizationId, organizationId),
+        eq(organizationBilling.status, "purged"),
+        eq(users.id, userId),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+async function claimPeersOrThrow(input: {
+  readonly acceptedHeaderHashes: ReadonlyMap<
+    string,
+    { header: WriteHeader; headerHash: string }
+  >;
+  readonly appendInput: AppendDocumentUpdatesInput;
+  readonly newUpdates: readonly DocumentOutgoingUpdate[];
+}): Promise<void> {
+  const { appendInput } = input;
+  const writerIdentity = resolveConsistentPeerWriterIdentity({
+    acceptedHeaderHashes: input.acceptedHeaderHashes,
+    newUpdates: input.newUpdates,
+    userId: appendInput.userId,
+  });
+  const claimAsUserRecovery = appendInput.request.recoveryRepublish === true;
+  if (
+    claimAsUserRecovery &&
+    !(await isAuthorizedPersonalReplacementOwner(
+      appendInput.executor,
+      appendInput.userId,
+      appendInput.organizationId,
+    ))
+  ) {
+    throw new DocumentMutationError(
+      "Recovery republish is only allowed for the owner of a billing-purge replacement organization",
+      403,
+    );
+  }
+  const refusal = writerIdentity
+    ? await claimDocumentPeers(appendInput.executor, {
+        claimAsUserRecovery,
+        documentId: appendInput.documentId,
+        documentInsertedInTransaction:
+          appendInput.documentInsertedInTransaction,
+        updates: input.newUpdates,
+        ...writerIdentity,
+      })
+    : null;
+  if (refusal?.kind === "peer_owned") {
+    throw documentPeerOwned(refusal.peerFrontiers);
+  }
+  if (refusal?.kind === "dependency_uncommitted") {
+    throw documentDependencyUncommitted(refusal.peerFrontiers);
+  }
 }
 
 export async function appendDocumentUpdates(
@@ -384,25 +458,11 @@ export async function appendDocumentUpdates(
   // Retried ids already committed skip the ownership and dependency checks
   // as they skip the insert; the caller's document head lock spans the checks
   // and the insert.
-  const writerIdentity = resolveConsistentPeerWriterIdentity({
+  await claimPeersOrThrow({
     acceptedHeaderHashes,
+    appendInput: input,
     newUpdates,
-    userId: input.userId,
   });
-  const refusal = writerIdentity
-    ? await claimDocumentPeers(input.executor, {
-        documentId: input.documentId,
-        documentInsertedInTransaction: input.documentInsertedInTransaction,
-        updates: newUpdates,
-        ...writerIdentity,
-      })
-    : null;
-  if (refusal?.kind === "peer_owned") {
-    throw documentPeerOwned(refusal.peerFrontiers);
-  }
-  if (refusal?.kind === "dependency_uncommitted") {
-    throw documentDependencyUncommitted(refusal.peerFrontiers);
-  }
 
   const { createdAtById, insertedUpdateIds } = await insertNewDocumentUpdates({
     accessEpoch: input.accessEpoch,

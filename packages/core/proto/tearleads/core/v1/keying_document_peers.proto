@@ -64,12 +64,20 @@ enum DocumentPeerVerdictKind {
 // `writer_device_name` is the verified signer device name (a write header's
 // `writerDeviceId` or an access event's `signerDeviceId`), canonicalized in the
 // core via `parse_artifact_signer`.
+// When `claim_as_user_recovery` is true (authorized only for a billing-purge
+// personal-organization owner republishing pre-purge history), newly claimed
+// unowned peers record `device_id = "user-recovery"` and
+// `key_fingerprint = "user-recovery"` so the owner's sibling devices can
+// converge partially seen pre-purge peers without duplicating ops. Existing
+// device-owned, root-owned, or fail-closed migrated peers still require an
+// exact `(user_id, device_id, key_fingerprint)` match regardless of this flag.
 message JudgeDocumentPeerSpansRequest {
   repeated CommittedDocumentPeer committed_peers = 1;
   repeated DocumentUpdatePeers updates = 2;
   string writer_user_id = 3 [(require_well_formed) = true];
   string writer_device_name = 4 [(require_well_formed) = true];
   string writer_key_fingerprint = 5 [(require_well_formed) = true];
+  bool claim_as_user_recovery = 6;
 }
 
 // `writer_owner` is the canonicalized `(user_id, device_id, key_fingerprint)`

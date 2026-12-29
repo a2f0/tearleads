@@ -31,6 +31,13 @@ use crate::keying::limits::MAX_DOCUMENT_PEER_FRONTIERS;
 /// key (as opposed to an active device in `user_devices`).
 pub const ROOT_PEER_OWNER_DEVICE_ID: &str = "root";
 
+/// Sentinel `owner_device_id` and `owner_key_fingerprint` stored for pre-purge
+/// peers reclaimed during personal-organization billing-purge recovery so any
+/// device of `owner_user_id` can converge partially seen pre-purge peers
+/// without duplicating operations. Live post-purge peers rotate `peer_salt`
+/// and use exact per-device ownership.
+pub const USER_RECOVERY_PEER_OWNER_DEVICE_ID: &str = "user-recovery";
+
 /// Canonical owner identity persisted in `document_peer_owners`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentPeerOwner {
@@ -206,10 +213,23 @@ fn init_peer_states(
     Ok(peers)
 }
 
+fn owner_allows_writer(
+    committed_owner: &DocumentPeerOwner,
+    writer_device_owner: &DocumentPeerOwner,
+) -> bool {
+    if committed_owner.device_id == USER_RECOVERY_PEER_OWNER_DEVICE_ID
+        && committed_owner.key_fingerprint == USER_RECOVERY_PEER_OWNER_DEVICE_ID
+    {
+        committed_owner.user_id == writer_device_owner.user_id
+    } else {
+        committed_owner == writer_device_owner
+    }
+}
+
 fn walk_update_spans(
     spans: &[DocumentPeerCounter],
     committed_peers: &[CommittedDocumentPeer],
-    writer_owner: &DocumentPeerOwner,
+    writer_device_owner: &DocumentPeerOwner,
     peers: &mut StringMap<PeerState>,
     claimed: &mut StringSet,
     foreign_owned: &mut StringSet,
@@ -243,10 +263,13 @@ fn walk_update_spans(
                         reached: span.end_counter,
                         owner_index,
                     };
-                    let committed_owner = committed_peers
+                    let allowed = committed_peers
                         .get(owner_index)
-                        .and_then(|committed_peer| committed_peer.owner.as_ref());
-                    if committed_owner != Some(writer_owner) {
+                        .and_then(|committed_peer| committed_peer.owner.as_ref())
+                        .is_some_and(|committed_owner| {
+                            owner_allows_writer(committed_owner, writer_device_owner)
+                        });
+                    if !allowed {
                         foreign_owned.insert_str(&span.peer_id);
                     }
                 }
@@ -271,6 +294,12 @@ fn walk_update_spans(
 /// without re-canonicalization so fail-closed migrated rows (carrying empty
 /// `device_id` or `key_fingerprint`) never match any live writer.
 ///
+/// When `claim_as_user_recovery` is `true`, newly claimed unowned peers return
+/// `writer_owner` with [`USER_RECOVERY_PEER_OWNER_DEVICE_ID`] for both
+/// `device_id` and `key_fingerprint`; existing device-owned, root-owned, and
+/// fail-closed migrated peers still require an exact
+/// `(user_id, device_id, key_fingerprint)` match.
+///
 /// # Errors
 ///
 /// Returns [`CoreError::InvalidArgument`] if `writer_user_id` or
@@ -282,6 +311,7 @@ pub fn judge_document_peer_spans(
     writer_user_id: &str,
     writer_device_name: &str,
     writer_key_fingerprint: &str,
+    claim_as_user_recovery: bool,
 ) -> Result<DocumentPeerVerdict, CoreError> {
     if writer_user_id.is_empty() {
         return Err(CoreError::InvalidArgument(
@@ -294,10 +324,19 @@ pub fn judge_document_peer_spans(
         ));
     }
 
-    let writer_owner = DocumentPeerOwner {
+    let writer_device_owner = DocumentPeerOwner {
         user_id: writer_user_id.to_owned(),
         device_id: canonical_peer_owner_device_id(writer_device_name).to_owned(),
         key_fingerprint: writer_key_fingerprint.to_owned(),
+    };
+    let writer_owner = if claim_as_user_recovery {
+        DocumentPeerOwner {
+            user_id: writer_user_id.to_owned(),
+            device_id: USER_RECOVERY_PEER_OWNER_DEVICE_ID.to_owned(),
+            key_fingerprint: USER_RECOVERY_PEER_OWNER_DEVICE_ID.to_owned(),
+        }
+    } else {
+        writer_device_owner.clone()
     };
     let mut peers = init_peer_states(committed_peers)?;
     let mut claimed = StringSet::new();
@@ -314,7 +353,7 @@ pub fn judge_document_peer_spans(
         walk_update_spans(
             &update.spans,
             committed_peers,
-            &writer_owner,
+            &writer_device_owner,
             &mut peers,
             &mut claimed,
             &mut foreign_owned,

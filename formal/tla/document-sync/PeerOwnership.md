@@ -77,12 +77,17 @@ forged update.
   and with `PublicPeers` every device's current peer (`Nameable`).
 - A republisher recreates the document from its full committed history
   (`Recreate`), claiming every peer in that history without losing committed
-  operations, or a stale sibling device of owner `u1` recreates the document
-  after a personal-organization billing purge from a strict per-peer prefix of
-  committed history (`OwnerStaleRecreate`, bounded together with `Recreate` by
-  `MaxRecreations`) while non-owner device `2` (`u2`) joins the replacement as
-  a fresh share on a fresh secret peer. Another owner device holding the full
-  pre-purge history may republish it under `u1` (`OwnerRestore`).
+  operations, or a stale sibling device of owner `u1`
+  (`OwnerStaleSibling = << "u1", "d1_stale" >>`) recreates the document after a
+  personal-organization billing purge from a strict per-peer prefix of committed
+  history (`OwnerStaleRecreate`, bounded together with `Recreate` by
+  `MaxRecreations`). `OwnerStaleRecreate` claims pre-purge peers as
+  `RecoveryOwner("u1") = << "u1", "user-recovery" >>` (unless
+  `NoRecoverySharing = TRUE`) and resets non-owner device `2` (`u2`) to join as
+  a fresh share on a fresh secret peer. A third owner
+  sibling holding the full pre-purge history
+  (`OwnerFreshSibling = << "u1", "d1_fresh" >>`) republishes it under
+  `RecoveryOwner("u1")` (`OwnerRestore`).
 - Readers judge the committed log in server order (`Reader`, `JudgeFrom`): an
   entry is void when it reuses a held op id with other content, depends on an
   op id they do not hold, or depends on other op ids than it declares
@@ -205,6 +210,7 @@ named violation on every run:
 | --- | --- |
 | `NoOwnership = TRUE` | `NoPreemption`: after a device's first commit, an attacker commits its next counter and the server stores it |
 | `UserScopedOwnership = TRUE` | `NoPreemption`: after Device 1's first commit, a same-user sibling device (`SiblingDishonest = << "u1", "d_evil" >>`) commits Device 1's next counter and the server stores it because ownership checked only `user_id` |
+| `NoRecoverySharing = TRUE` | `RestoreNeverRefused`: `OwnerStaleSibling` claims pre-purge peers device-exclusively during billing-purge recovery, so `OwnerFreshSibling` is refused when republishing the full pre-purge history |
 | `RefuseForeignSpans = TRUE` | `ReassertionsNeverRefused`: a device that pulled another device's operation is refused for re-asserting it within F alongside its own first edit |
 | `NoRebase = TRUE` | `HonestWorkEventuallyCommitted`: a recreation claims a device's peer, and the device's unsent edit is refused on every retry |
 | `PublicPeers = TRUE` | `HonestUpdatesAccepted`: the dishonest member claims a device's peer at counter 0 before its first commit, so the device's update is a re-assertion within F that every reader voids |
@@ -228,13 +234,17 @@ named violation on every run:
   does not carry, which is that frontier's closure.
 - Overclaims on one's own peer, which
   [VoidUpdateProgress](./VoidUpdateProgress.md) covers.
-- Multi-device same-user billing-purge convergence: in production,
-  `clear_remote_sync_state` clears `committed_version` on a recovering sibling
-  device so that if a stale sibling claimed a peer first on the replacement
-  document, the fresher sibling rebases unsent history onto a fresh peer rather
-  than colliding with `SiblingDishonest`'s preemption rule. The model keeps
-  `OwnerStaleRecreate` and `OwnerRestore` on `ActorOf(1)` to exercise `Relay`
-  and `NoDuplication` directly against a rewound frontier.
+- Pre-purge recovery peer sharing: pre-purge peers seeded with
+  `recoveryRepublish: true` carry `owner_device_id = "user-recovery"` so all
+  devices of the personal owner can converge partially seen pre-purge history
+  without duplicating ops. `SiblingDishonest` is therefore restricted in
+  `Forge` to non-`purged` (live pre-purge and rotated post-purge) peers; another
+  user (`Dishonest`) is still checked against all peers including `purged`.
+  In production, `clear_remote_sync_state` also rotates `documents.peer_salt`
+  (so post-purge live edits use fresh strictly device-owned peers) and clears
+  `committed_version` on recovering owner devices; the model keeps `gen[1]`
+  and `known[1]` across `OwnerStaleRecreate` so `Rebase` (under `NoRelay`) and
+  `Relay`/`NoDuplication` are checked directly within `MaxRecreations = 1`.
 - The in-order walk across several updates of one request, in which an
   update may depend on an earlier one, which the collapse into one update
   leaves out.
@@ -250,7 +260,7 @@ named violation on every run:
 The configuration bounds two edits per device, one recreation (either a
 full-history `Recreate` or a same-user stale `OwnerStaleRecreate`), and one
 forgery by either another user (`Dishonest`) or a compromised same-user sibling
-device (`SiblingDishonest`) (1,288,658 generated and 345,496 distinct states at
+device (`SiblingDishonest`) (1,157,822 generated and 299,882 distinct states at
 depth 19). Within these bounds, per-device peer ownership prevents preemption by
 both other users and sibling devices, secret peers prevent pre-commit squatting,
 signed dependency declarations keep all readers aligned, a full-history

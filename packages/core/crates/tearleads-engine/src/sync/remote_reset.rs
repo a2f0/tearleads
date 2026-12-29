@@ -7,6 +7,7 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_core::canonical::{StringMap, StringSet};
 
+use super::document_write::random_uuid_v4;
 use super::remote_reset_clear::clear_derived_remote_tables;
 use super::remote_reset_plans::{
     build_purge_replacement_id_maps, build_reset_plans, queue_republish_work,
@@ -222,13 +223,15 @@ where
                 && let Some(rep_ids) = replacement_ids
             {
                 let next_rec = rep_ids.document_recovery_ids.get(lid).cloned();
+                let next_salt = random_uuid_v4(rng)?;
                 (
-                    r#""recovery_document_id" = ?4"#,
+                    r#""recovery_document_id" = ?4, "peer_salt" = ?5"#,
                     vec![
                         SqlValue::Text(now_iso.to_owned()),
                         SqlValue::Text(app_kind.clone()),
                         SqlValue::Text(lid.clone()),
                         next_rec.map_or(SqlValue::Null, SqlValue::Text),
+                        SqlValue::Text(next_salt),
                     ],
                 )
             } else {

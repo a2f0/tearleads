@@ -3726,6 +3726,8 @@ export type components = {
         /** @description A create's seed: the one encrypted update a document is born with. The API checks and commits it as the document sync it stands for, made from the create's content-key bundle, expected hashes and target path. */
         DocumentCreateSeedRequest: {
             outgoingUpdates: components["schemas"]["DocumentSyncOutgoingUpdate"][];
+            /** @description When true on a billing-purge replacement personal organization owned by the caller, marks the initial seed's unowned peers as user-scoped recovery peers (`user-recovery`). */
+            recoveryRepublish?: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -4062,6 +4064,8 @@ export type components = {
             processedThroughUpdateId?: string;
             /** @description Continuation cursor from the previous page; a continuation is read-only. */
             pullCursor?: string;
+            /** @description When true on a billing-purge replacement personal organization owned by the caller, newly claimed unowned pre-purge peers are recorded as user-scoped recovery peers (`user-recovery`) so sibling devices can converge partially seen pre-purge history without duplicating operations; existing device-owned peers are never overridden. */
+            recoveryRepublish?: boolean;
             /**
              * @description Always true; every response is paged.
              * @constant

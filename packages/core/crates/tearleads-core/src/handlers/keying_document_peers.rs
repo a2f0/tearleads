@@ -80,6 +80,7 @@ pub(super) fn judge(
         &request.writer_user_id,
         &request.writer_device_name,
         &request.writer_key_fingerprint,
+        request.claim_as_user_recovery,
     )?;
 
     let (kind, claimed_peer_ids, peer_frontiers) = match verdict.outcome {

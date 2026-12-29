@@ -149,6 +149,8 @@ describeSchema(
       "The `throughUpdateId` of the client's last completed pull: it has imported or voided every update committed up to that one, so the response returns only later updates its version vector does not cover. Needs a non-null `localVersionVector`; an id outside this document is ignored.",
     pullCursor:
       "Continuation cursor from the previous page; a continuation is read-only.",
+    recoveryRepublish:
+      "When true on a billing-purge replacement personal organization owned by the caller, newly claimed unowned pre-purge peers are recorded as user-scoped recovery peers (`user-recovery`) so sibling devices can converge partially seen pre-purge history without duplicating operations; existing device-owned peers are never overridden.",
     supportsPullPagination: "Always true; every response is paged.",
   },
 );
@@ -252,6 +254,10 @@ describeSchema(
 describeSchema(
   DocumentCreateSeedRequestSchema,
   "A create's seed: the one encrypted update a document is born with. The API checks and commits it as the document sync it stands for, made from the create's content-key bundle, expected hashes and target path.",
+  {
+    recoveryRepublish:
+      "When true on a billing-purge replacement personal organization owned by the caller, marks the initial seed's unowned peers as user-scoped recovery peers (`user-recovery`).",
+  },
 );
 
 describeSchema(

@@ -65,7 +65,7 @@
     },
     "formal/tla/document-sync/PeerOwnership.tla": {
       "lines": 523,
-      "bytes": 23038
+      "bytes": 22583
     },
     "formal/tla/document-sync/RestartProbeConvergence.tla": {
       "lines": 522,

@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { db } from "@tearleads/api-shared/postgres";
-import { documentPeerOwners } from "@tearleads/api-shared/schema";
+import {
+  documentPeerOwners,
+  organizationBilling,
+  users,
+} from "@tearleads/api-shared/schema";
 import {
   deviceSignerName,
   generateUserDeviceKeys,
@@ -266,5 +271,133 @@ test("fail-closed migrated owner row refuses even the same user's root key", asy
   expect(await refused.response.json()).toMatchObject({
     code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
     peerFrontiers: [{ committedEndCounter: 0, peerId: ownerPeer }],
+  });
+}, 30_000);
+
+test("recoveryRepublish requires a billing-purge replacement owner, shares pre-purge peers across owner devices, and never overrides live device peers", async () => {
+  const fixture = await sharedWriterDocument();
+  const { owner, writer } = fixture;
+
+  // Ordinary organization refuses recoveryRepublish even for the personal owner.
+  const deniedNormal = await syncPeerSpans(
+    fixture,
+    owner,
+    [peerSpan(freshPeer, 0, 2)],
+    undefined,
+    { recoveryRepublish: true },
+  );
+  expect(deniedNormal.response.status).toBe(403);
+
+  // Mark owner's personal organization as a billing-purge replacement target.
+  const [ownerRow] = await db
+    .select({ defaultOrganizationId: users.defaultOrganizationId })
+    .from(users)
+    .where(eq(users.id, owner.userId))
+    .limit(1);
+  if (!ownerRow) throw new Error("Expected registered owner row");
+  await db.insert(organizationBilling).values({
+    organizationId: randomUUID(),
+    replacementOrganizationId: ownerRow.defaultOrganizationId,
+    status: "purged",
+  });
+
+  // Non-owner collaborator is still refused recoveryRepublish on the replacement org.
+  const deniedCollaborator = await syncPeerSpans(
+    fixture,
+    writer,
+    [peerSpan(freshPeer, 0, 2)],
+    undefined,
+    { recoveryRepublish: true },
+  );
+  expect(deniedCollaborator.response.status).toBe(403);
+
+  const deviceA = owner.device;
+  const stateHash1 = owner.userDeviceStateHash;
+  if (!stateHash1) throw new Error("Expected genesis userDeviceStateHash");
+  const deviceAFingerprint = await toFingerprint(
+    deviceA.signingKeyPair.signingPublicKey,
+  );
+  const deviceB = generateUserDeviceKeys();
+  const { stateHash: stateHash2 } = await commitDeviceChange(owner, {
+    add: deviceB,
+    signedAt: "2026-04-28T12:00:00.000Z",
+  });
+  const deviceBFingerprint = await toFingerprint(
+    deviceB.signingKeyPair.signingPublicKey,
+  );
+  const deviceASigner = {
+    deviceName: deviceSignerName({
+      deviceId: deviceA.deviceId,
+      stateHash: stateHash2,
+    }),
+    keyFingerprint: deviceAFingerprint,
+    signingPrivateKey: deviceA.signingKeyPair.signingPrivateKey,
+  };
+  const deviceBSigner = {
+    deviceName: deviceSignerName({
+      deviceId: deviceB.deviceId,
+      stateHash: stateHash2,
+    }),
+    keyFingerprint: deviceBFingerprint,
+    signingPrivateKey: deviceB.signingKeyPair.signingPrivateKey,
+  };
+
+  // Device A republishes a pre-purge peer (`ownerPeer`) with recoveryRepublish: true.
+  const recoveredClaim = await syncPeerSpans(
+    fixture,
+    owner,
+    [peerSpan(ownerPeer, 0, 4)],
+    deviceASigner,
+    { recoveryRepublish: true },
+  );
+  expect(recoveredClaim.response.status).toBe(200);
+  expect(await peerOwnerRecord(fixture.created.id, ownerPeer)).toEqual({
+    ownerDeviceId: "user-recovery",
+    ownerKeyFingerprint: "user-recovery",
+    ownerUserId: owner.userId,
+  });
+
+  // Sibling Device B extends the pre-purge recovery peer cleanly.
+  const siblingExtend = await syncPeerSpans(
+    fixture,
+    owner,
+    [peerSpan(ownerPeer, 4, 9)],
+    deviceBSigner,
+    { recoveryRepublish: true },
+  );
+  expect(siblingExtend.response.status).toBe(200);
+
+  // Another user is still refused on the user-recovery peer.
+  const otherUserRefused = await syncPeerSpans(fixture, writer, [
+    peerSpan(ownerPeer, 9, 10),
+  ]);
+  expect(otherUserRefused.response.status).toBe(409);
+
+  // Device A claims a live post-purge peer (`freshPeer`) WITHOUT recoveryRepublish.
+  const liveClaim = await syncPeerSpans(
+    fixture,
+    owner,
+    [peerSpan(freshPeer, 0, 3)],
+    deviceASigner,
+  );
+  expect(liveClaim.response.status).toBe(200);
+  expect(await peerOwnerRecord(fixture.created.id, freshPeer)).toEqual({
+    ownerDeviceId: deviceA.deviceId,
+    ownerKeyFingerprint: deviceAFingerprint,
+    ownerUserId: owner.userId,
+  });
+
+  // Sibling Device B is STILL refused on Device A's live peer even with recoveryRepublish: true.
+  const livePeerRefused = await syncPeerSpans(
+    fixture,
+    owner,
+    [peerSpan(freshPeer, 3, 5)],
+    deviceBSigner,
+    { recoveryRepublish: true },
+  );
+  expect(livePeerRefused.response.status).toBe(409);
+  expect(await livePeerRefused.response.json()).toMatchObject({
+    code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
+    peerFrontiers: [{ committedEndCounter: 3, peerId: freshPeer }],
   });
 }, 30_000);

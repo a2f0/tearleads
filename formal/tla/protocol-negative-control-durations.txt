@@ -276,6 +276,7 @@
 1 observed-lowers-linked-pin
 1 outgoing-merge-across-checkpoint
 1 outgoing-merge-reuses-update-id
+1 peer-ownership-device-scoped-recovery
 1 peer-ownership-no-dependency-check
 1 peer-ownership-no-relay
 1 peer-ownership-undeclared-dependency

@@ -4357,6 +4357,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "organization_billing_replacement_org_idx": {
+          "name": "organization_billing_replacement_org_idx",
+          "columns": [
+            {
+              "expression": "replacement_organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"organization_billing\".\"replacement_organization_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {},

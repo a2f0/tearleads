@@ -21,6 +21,14 @@ export const PEER_OWNERSHIP_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     why: "When ownership checks only user_id instead of (user_id, device_id, key_fingerprint), a compromised sibling device of the same user can preempt another device's peer counters (#4643).",
   },
   {
+    id: "peer-ownership-device-scoped-recovery",
+    module: MODULE,
+    config: CONFIG,
+    constants: { NoRecoverySharing: "TRUE" },
+    expect: { kind: "invariant", name: "RestoreNeverRefused" },
+    why: "When billing-purge recovery claims pre-purge peers device-exclusively instead of as user-recovery, a stale sibling blocks fresher owner siblings from converging partially seen pre-purge peers (#4643).",
+  },
+  {
     id: "peer-ownership-refuses-reassertion",
     module: MODULE,
     config: CONFIG,

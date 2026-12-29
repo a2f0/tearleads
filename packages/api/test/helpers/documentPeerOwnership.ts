@@ -153,6 +153,7 @@ export async function syncPeerSpans(
   user: TestUser,
   spans: readonly PeerUpdate[],
   signer?: DocumentUpdateSignerOverride,
+  options?: { readonly recoveryRepublish?: boolean },
 ) {
   const { request, updateIds } = await peerSyncRequest(
     fixture,
@@ -160,7 +161,12 @@ export async function syncPeerSpans(
     spans,
     signer,
   );
-  const response = await postDocumentSync(user, fixture.created.id, request);
+  const response = await postDocumentSync(user, fixture.created.id, {
+    ...request,
+    ...(options?.recoveryRepublish === undefined
+      ? {}
+      : { recoveryRepublish: options.recoveryRepublish }),
+  });
   return { response, updateIds };
 }
 

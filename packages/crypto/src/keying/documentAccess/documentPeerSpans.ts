@@ -79,6 +79,7 @@ function toCounterBigInt(value: number, label: string): bigint {
  * uncommitted dependency.
  */
 export function judgeDocumentPeerSpans(input: {
+  readonly claimAsUserRecovery?: boolean;
   readonly committedPeers: ReadonlyMap<string, CommittedDocumentPeer>;
   readonly updates: readonly DocumentUpdatePeers[];
   readonly writerDeviceName: string;
@@ -86,6 +87,7 @@ export function judgeDocumentPeerSpans(input: {
   readonly writerUserId: string;
 }): DocumentPeerVerdict {
   const response = documentKeyingClient.judgeDocumentPeerSpans({
+    claimAsUserRecovery: input.claimAsUserRecovery ?? false,
     committedPeers: [...input.committedPeers.entries()].map(
       ([peerId, peer]) => ({
         committedEndCounter: toCounterBigInt(

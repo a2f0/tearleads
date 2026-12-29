@@ -236,6 +236,7 @@ export const DocumentSyncRequestSchema = registerJsonSchemaRuntimeRefinements(
     pullCursor: boundedNonEmptyStringSchema(
       MAX_DOCUMENT_SYNC_PULL_CURSOR_LENGTH,
     ).optional(),
+    recoveryRepublish: z.boolean().optional(),
     supportsPullPagination: z.literal(true),
   }).superRefine((request, context) => {
     if (!Array.isArray(request.outgoingUpdates)) {
@@ -259,7 +260,8 @@ export const DocumentSyncRequestSchema = registerJsonSchemaRuntimeRefinements(
       hasOutgoingUpdates ||
       hasContainerRekeys ||
       request.contentKeyBundle !== undefined ||
-      request.authorizingContainerPathRefs !== undefined;
+      request.authorizingContainerPathRefs !== undefined ||
+      request.recoveryRepublish === true;
     if (hasContainerRekeys !== (request.inlineRekeyCommitId !== undefined)) {
       context.addIssue({
         code: "custom",

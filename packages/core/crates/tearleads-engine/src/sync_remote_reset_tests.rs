@@ -451,12 +451,21 @@ fn clear_remote_sync_state_folds_pre_hydrated_replacement_rows_without_duplicate
     assert_eq!(
         query_val(
             &mut db,
-            r#"SELECT COUNT(*) AS cnt FROM "document_history_updates" WHERE "local_id" = 'hyd-local-1' AND "origin" = 'outbox'"#,
+            r#"SELECT COUNT(*) AS cnt FROM "document_history_updates" WHERE "local_id" = 'hyd-local-1' AND "origin" = 'outbox' AND "id" LIKE 'recovery:%'"#,
             Vec::new(),
             "cnt"
         ),
         SqlValue::Integer(1)
     );
+    assert!(matches!(
+        query_val(
+            &mut db,
+            r#"SELECT "peer_salt" FROM "documents" WHERE "app_kind" = 'documents' AND "local_id" = 'hyd-local-1'"#,
+            Vec::new(),
+            "peer_salt"
+        ),
+        SqlValue::Text(ref salt) if !salt.is_empty()
+    ));
     assert_eq!(
         query_val(
             &mut db,

@@ -4784,6 +4784,16 @@
           "where": null,
           "method": "btree",
           "description": null
+        },
+        {
+          "name": "organization_billing_replacement_org_idx",
+          "unique": true,
+          "columns": [
+            "replacement_organization_id"
+          ],
+          "where": "\"replacement_organization_id\" is not null",
+          "method": "btree",
+          "description": null
         }
       ],
       "foreignKeys": [],

@@ -15,7 +15,7 @@ use super::document_sync_wire::DocumentPeerFrontier;
 /// Which 409 peer refusal rule triggered recovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeerRefusalKind {
-    /// Request extended a peer owned by another user (`document_sync_peer_owned`).
+    /// Request extended a peer owned by another device (`document_sync_peer_owned`).
     PeerOwned,
     /// Request depended on an uncommitted op (`document_sync_dependency_uncommitted`).
     DependencyUncommitted,
@@ -32,7 +32,7 @@ pub struct QueuedRangeBounds {
 
 /// Planned recovery action for a `409` peer refusal (`PeerOwnership.tla`).
 pub enum PeerRefusalRecovery {
-    /// No refused peer extends past its frontier, or server regressed another user's peer.
+    /// No refused peer extends past its frontier, or server regressed another device's peer.
     NothingToCut,
     /// Server lost committed history, but the queue already starts at or below the drop.
     NothingToRelay,

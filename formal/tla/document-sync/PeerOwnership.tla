@@ -5,74 +5,59 @@ EXTENDS FiniteSets, Naturals, Sequences
 (* Document peer ownership (#3194, #3588, #4643). See PeerOwnership.md.    *)
 (*                                                                         *)
 (* Readers apply updates in server order (earliest-wins on reused op ids). *)
-(* Under the document lock, a span <= F[p] re-asserts committed counters;  *)
-(* one > F[p] claims an unowned peer for its writer's signing device       *)
-(* `(user, device)`, passes on a peer that exact device owns, and refuses  *)
-(* the request on a peer another user or sibling device owns. Peers are    *)
-(* secret per record (B1a). After full-history recreation under another    *)
-(* user, a device holding unsent ops forks at A = min(live, F), rebases    *)
-(* onto a fresh secret peer, and resubmits.                                *)
+(* Under the document lock, spans <= F[p] re-assert committed counters;    *)
+(* spans > F[p] claim unowned peers for `(user, device)`, pass on peers    *)
+(* owned by that exact device, and refuse peers owned by another user or   *)
+(* sibling device. Peers are secret per record (B1a). After full-history   *)
+(* recreation under another user, unsent ops rebase onto a fresh peer.     *)
 (*                                                                         *)
-(* After a billing purge or rewind (`OwnerStaleRecreate`), a device holding*)
-(* later committed ops is refused with `dependency` at the regressed       *)
-(* frontier and relays missing ops under their original ids (`Relay`)      *)
-(* rather than rebasing (avoiding duplicates with `OwnerRestore`).         *)
+(* After billing purge (`OwnerStaleRecreate`), `OwnerStaleSibling` claims  *)
+(* pre-purge peers as `RecoveryOwner("u1")` (unless `NoRecoverySharing`),  *)
+(* while `OwnerFreshSibling` restores `purged` without 409 and Device 1    *)
+(* relays regressed dependencies (`Relay`) without duplicating ops.        *)
+(* Each update signs declared dependencies (B2).                           *)
 (*                                                                         *)
-(* Each update signs its declared dependencies; the server refuses a       *)
-(* declared dependency past F, and readers void updates whose payload      *)
-(* dependencies differ from those declared (B2).                           *)
-(*                                                                         *)
-(* Only honest devices' submit, rebase, relay, and pull steps are fair.    *)
-(* Every queued honest edit is unconditionally committed and accepted.     *)
-(*                                                                         *)
-(* Eight switches each relax one rule, set safe in the registered config:  *)
-(*   NoOwnership         the server skips the owner rule                   *)
-(*   UserScopedOwnership the server checks user only, allowing a same-user *)
-(*                       sibling device to preempt another device's peer   *)
-(*   RefuseForeignSpans  the server refuses any span on a peer another     *)
-(*                       device owns, even one within F                    *)
-(*   NoRebase            a refused device retries without rebasing         *)
-(*   PublicPeers         device-stable peers an attacker can name before   *)
-(*                       their first commit                                *)
-(*   NoDependencyCheck   the server skips the dependency rule              *)
-(*   NoDeclaredJudge     readers do not compare an update's dependencies   *)
-(*                       with those it declares                            *)
-(*   NoRelay             a device refused at a regressed frontier rebases  *)
-(*                       instead of relaying the lost operations           *)
+(* Switches (all FALSE in PeerOwnership.cfg):                              *)
+(*   NoOwnership, UserScopedOwnership, NoRecoverySharing,                  *)
+(*   RefuseForeignSpans, NoRebase, PublicPeers, NoDependencyCheck,         *)
+(*   NoDeclaredJudge, NoRelay                                              *)
 (***************************************************************************)
 
 CONSTANTS MaxEdits, MaxRecreations, MaxForges,
-          NoOwnership, UserScopedOwnership, RefuseForeignSpans, NoRebase,
-          PublicPeers, NoDependencyCheck, NoDeclaredJudge, NoRelay
+          NoOwnership, UserScopedOwnership, NoRecoverySharing,
+          RefuseForeignSpans, NoRebase, PublicPeers, NoDependencyCheck,
+          NoDeclaredJudge, NoRelay
 
 ASSUME /\ MaxEdits \in Nat \ {0}
        /\ MaxRecreations \in Nat
        /\ MaxForges \in Nat
-       /\ NoOwnership \in BOOLEAN
-       /\ UserScopedOwnership \in BOOLEAN
-       /\ RefuseForeignSpans \in BOOLEAN
-       /\ NoRebase \in BOOLEAN
-       /\ PublicPeers \in BOOLEAN
-       /\ NoDependencyCheck \in BOOLEAN
-       /\ NoDeclaredJudge \in BOOLEAN
-       /\ NoRelay \in BOOLEAN
+       /\ {NoOwnership, UserScopedOwnership, NoRecoverySharing,
+           RefuseForeignSpans, NoRebase, PublicPeers, NoDependencyCheck,
+           NoDeclaredJudge, NoRelay} \subseteq BOOLEAN
 
 (* Every actor is a << user, device >> pair modeling (owner_user_id,       *)
-(* owner_device_id, owner_key_fingerprint). Two honest devices have        *)
-(* distinct users; `Dishonest` is another user and `SiblingDishonest` is   *)
-(* another device of Device 1's own user ("u1").                           *)
+(* owner_device_id, owner_key_fingerprint). `RecoveryOwner(u)` models a    *)
+(* `"user-recovery"` pre-purge claim shared across `u`'s devices only.     *)
 Devices == {1, 2}
 UserOf(d) == IF d = 1 THEN "u1" ELSE "u2"
 ActorOf(d) == << UserOf(d), IF d = 1 THEN "d1" ELSE "d2" >>
 Dishonest == << "x", "dx" >>
 SiblingDishonest == << UserOf(1), "d_evil" >>
+OwnerStaleSibling == << UserOf(1), "d1_stale" >>
+OwnerFreshSibling == << UserOf(1), "d1_fresh" >>
+RecoveryOwner(u) == << u, "user-recovery" >>
 Republisher == << "r", "dr" >>
 NoOwner == << "none", "none" >>
 Actors ==
-  {ActorOf(d) : d \in Devices} \cup {Dishonest, SiblingDishonest, Republisher}
+  {ActorOf(d) : d \in Devices} \cup
+  {Dishonest, SiblingDishonest, OwnerStaleSibling, OwnerFreshSibling,
+   Republisher}
 Attackers == {Dishonest, SiblingDishonest}
 
-SameOwner(a, b) == IF UserScopedOwnership THEN a[1] = b[1] ELSE a = b
+OwnerAllows(owner, w) ==
+  IF UserScopedOwnership \/ owner[2] = "user-recovery"
+    THEN owner[1] = w[1]
+    ELSE owner = w
 
 (* Device d's secret peer of generation g. A device rebases at most once  *)
 (* per recreation, so MaxRecreations + 1 generations suffice. The         *)
@@ -130,20 +115,25 @@ LogOps == UNION {log[i].ops : i \in DOMAIN log}
 (* The committed frontier F[p]. *)
 Frontier(p) == End(LogOps, p)
 
-(* The first committed entry carrying peer p claims it for its writer. *)
+(* First committed entry carrying peer p claims it (as `RecoveryOwner` *)
+(* for pre-purge peers on recovery republish unless `NoRecoverySharing`). *)
+ClaimOwner(entry, p) ==
+  IF ~NoRecoverySharing /\ entry.recovery /\ p \in PeersIn(purged)
+    THEN RecoveryOwner(entry.actor[1])
+    ELSE entry.actor
 Owner(p) ==
   LET carriers == {i \in DOMAIN log : p \in PeersIn(log[i].ops)}
-  IN IF carriers = {} THEN NoOwner ELSE log[Min(carriers)].actor
+  IN IF carriers = {} THEN NoOwner ELSE ClaimOwner(log[Min(carriers)], p)
 
 (* The request's beyond-F spans on a peer another device owns. *)
 Preempting(w, req) ==
   {p \in PeersIn(req) : /\ End(req, p) > Frontier(p)
                         /\ Owner(p) # NoOwner
-                        /\ ~SameOwner(Owner(p), w)}
+                        /\ ~OwnerAllows(Owner(p), w)}
 
 (* Every span on a peer another device owns, within F or not. *)
 Foreign(w, req) ==
-  {p \in PeersIn(req) : Owner(p) # NoOwner /\ ~SameOwner(Owner(p), w)}
+  {p \in PeersIn(req) : Owner(p) # NoOwner /\ ~OwnerAllows(Owner(p), w)}
 
 (* The peers of the declared dependencies past F: nobody committed them. *)
 Uncommitted(declared) ==
@@ -249,9 +239,10 @@ Submit(d) ==
                       (wrongRefusal \/ (Preempting(w, req) = {} /\ ~lost))
                  /\ pending' = [pending EXCEPT ![d] = req]
                  /\ UNCHANGED << log, known, ownerEnd >>
-            ELSE /\ log' = Append(log, [actor |-> w, honest |-> TRUE,
-                                        ops |-> req, deps |-> deps,
-                                        declared |-> deps])
+            ELSE /\ log' = Append(log, [actor |-> w,
+                                        recovery |-> (d = 1 /\ (req \cap purged) # {}),
+                                        honest |-> TRUE, ops |-> req,
+                                        deps |-> deps, declared |-> deps])
                  /\ pending' = [pending EXCEPT ![d] = {}]
                  /\ known' = [known EXCEPT ![d] = @ \cup req]
                  /\ phase' = [phase EXCEPT ![d] = "idle"]
@@ -347,14 +338,16 @@ Commit(entry) ==
   /\ UNCHANGED DeviceVars
   /\ UNCHANGED Ghosts
 
-(* Commits forged content at counter c of a nameable peer by attacker `a` *)
-(* (either another user or a same-user sibling device).                   *)
+(* Commits forged content at counter c of a nameable peer by attacker `a`. *)
+(* `SiblingDishonest` targets live (non-purged) peers, including Device 1's *)
+(* rotated post-purge peer; `Dishonest` targets every peer, purged or live. *)
 Forge(a, p, c) ==
   /\ forges < MaxForges
   /\ p \in Nameable
+  /\ ~(a = SiblingDishonest /\ p \in PeersIn(purged))
   /\ c <= Frontier(p)
   /\ ~Refuses(a, {<< p, c, Forged >>}, {})
-  /\ Commit([actor |-> a, honest |-> FALSE,
+  /\ Commit([actor |-> a, recovery |-> FALSE, honest |-> FALSE,
              ops |-> {<< p, c, Forged >>}, deps |-> {}, declared |-> {}])
   /\ forges' = forges + 1
 
@@ -369,8 +362,9 @@ ForgeDependent(p) ==
          deps == {<< p, Frontier(p) >>}
      IN \E declared \in {deps, {}} :
           /\ ~Refuses(Dishonest, {op}, declared)
-          /\ Commit([actor |-> Dishonest, honest |-> FALSE, ops |-> {op},
-                     deps |-> deps, declared |-> declared])
+          /\ Commit([actor |-> Dishonest, recovery |-> FALSE,
+                     honest |-> FALSE, ops |-> {op}, deps |-> deps,
+                     declared |-> declared])
   /\ forges' = forges + 1
 
 (* Recreates the document from its full committed history under another   *)
@@ -379,15 +373,17 @@ Recreate ==
   /\ recreations < MaxRecreations
   /\ LET copy == Reader.held
      IN /\ copy # {}
-        /\ log' = << [actor |-> Republisher, honest |-> TRUE, ops |-> copy,
-                      deps |-> {}, declared |-> {}] >>
+        /\ log' = << [actor |-> Republisher, recovery |-> FALSE,
+                      honest |-> TRUE, ops |-> copy, deps |-> {},
+                      declared |-> {}] >>
   /\ recreations' = recreations + 1
   /\ UNCHANGED << forges, purged >>
   /\ UNCHANGED DeviceVars
   /\ UNCHANGED Ghosts
 
-(* A stale seed by owner device 1 after a rewind/purge carries a strict   *)
-(* per-peer prefix of committed history; non-owner device 2 joins fresh.  *)
+(* A stale sibling (`OwnerStaleSibling`) seeds a strict per-peer prefix   *)
+(* after billing purge under `RecoveryOwner("u1")` (unless                *)
+(* `NoRecoverySharing`); non-owner Device 2 joins as a fresh share.       *)
 PrefixClosed(S) ==
   \A op \in S : \A c \in 0..op[2] : \E o2 \in S : o2[1] = op[1] /\ o2[2] = c
 
@@ -400,8 +396,9 @@ OwnerStaleRecreate ==
   /\ \E copy \in (SUBSET Reader.held) \ {Reader.held} :
        /\ PrefixClosed(copy)
        /\ log' = IF copy = {} THEN << >>
-                 ELSE << [actor |-> ActorOf(1), honest |-> TRUE, ops |-> copy,
-                          deps |-> {}, declared |-> {}] >>
+                 ELSE << [actor |-> OwnerStaleSibling, recovery |-> TRUE,
+                          honest |-> TRUE, ops |-> copy, deps |-> {},
+                          declared |-> {}] >>
   /\ purged' = Reader.held
   /\ recreations' = recreations + 1
   /\ doc' = [doc EXCEPT ![2] = {}]
@@ -413,13 +410,14 @@ OwnerStaleRecreate ==
   /\ UNCHANGED << forges, pending, edits >>
   /\ UNCHANGED Ghosts
 
-(* Owner device 1 republishes the full pre-purge history under its key.   *)
+(* Third sibling (`OwnerFreshSibling`) republishes the full pre-purge     *)
+(* history under `u1` with `recoveryRepublish`.                           *)
 OwnerRestore ==
   /\ purged # {}
   /\ ~(purged \subseteq LogOps)
-  /\ ~Refuses(ActorOf(1), purged, {})
-  /\ Commit([actor |-> ActorOf(1), honest |-> TRUE, ops |-> purged,
-             deps |-> {}, declared |-> {}])
+  /\ ~Refuses(OwnerFreshSibling, purged, {})
+  /\ Commit([actor |-> OwnerFreshSibling, recovery |-> TRUE,
+             honest |-> TRUE, ops |-> purged, deps |-> {}, declared |-> {}])
   /\ UNCHANGED forges
 
 Idle == UNCHANGED vars
@@ -452,8 +450,9 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 (* --- Properties -------------------------------------------------------- *)
 
 TypeOK ==
-  /\ log \in Seq([actor : Actors, honest : BOOLEAN, ops : SUBSET Ops,
-                  deps : SUBSET OpIds, declared : SUBSET OpIds])
+  /\ log \in Seq([actor : Actors, recovery : BOOLEAN, honest : BOOLEAN,
+                  ops : SUBSET Ops, deps : SUBSET OpIds,
+                  declared : SUBSET OpIds])
   /\ recreations \in 0..MaxRecreations
   /\ forges \in 0..MaxForges
   /\ gen \in [Devices -> 0..MaxRecreations]
@@ -505,10 +504,11 @@ NoDuplication ==
   /\ ~Duplicated(Reader.held)
   /\ \A d \in Devices : ~Duplicated(doc[d])
 
-(* After a stale owner recreation, owner device 1 republishing the full   *)
-(* pre-purge history is never refused by peer ownership.                  *)
+(* After a stale sibling recreation, a fresh owner sibling republishing   *)
+(* the full pre-purge history is never refused by peer ownership.         *)
 RestoreNeverRefused ==
-  (purged # {} /\ ~(purged \subseteq LogOps)) => ~Refuses(ActorOf(1), purged, {})
+  (purged # {} /\ ~(purged \subseteq LogOps)) =>
+    ~Refuses(OwnerFreshSibling, purged, {})
 
 Committed(v) == \E op \in Reader.held : op[3] = v
 

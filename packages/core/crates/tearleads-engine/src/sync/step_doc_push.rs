@@ -303,9 +303,9 @@ fn encrypt_and_build_push_request<P: StepPorts>(
         rekey_only_pass_count: rekey_passes,
         now_iso: deps.env.now_iso,
     };
-    let (outgoing_wires, sent_meta) =
+    let (outgoing_wires, sent_meta, recovery_republish) =
         encrypt_outgoing_batch(deps.crypto, deps.rng, &push_req, queued)?;
-    let body_val = match build_push_body(&push_req, &outgoing_wires) {
+    let body_val = match build_push_body(&push_req, &outgoing_wires, recovery_republish) {
         Ok(val) => val,
         Err(err) => {
             if err.to_string().contains("exceeds 16 MiB ceiling") {

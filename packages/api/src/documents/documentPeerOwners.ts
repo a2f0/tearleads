@@ -187,6 +187,7 @@ export async function extendsPeerOwnedByOthers(
 export async function claimDocumentPeers(
   executor: DatabaseSession,
   input: DocumentPeerWriterIdentity & {
+    readonly claimAsUserRecovery?: boolean;
     readonly documentId: string;
     readonly documentInsertedInTransaction: boolean;
     readonly updates: readonly DocumentUpdatePeerSource[];
@@ -213,6 +214,7 @@ export async function claimDocumentPeers(
     ? new Map<string, CommittedDocumentPeer>()
     : await readCommittedDocumentPeers(executor, input.documentId, peerIds);
   const verdict = judgeDocumentPeerSpans({
+    claimAsUserRecovery: input.claimAsUserRecovery ?? false,
     committedPeers,
     updates,
     writerDeviceName: input.writerDeviceName,

@@ -242,10 +242,19 @@ Container metadata follows the same rules.
   that frontier are committed, so any writer may then fill them first, and
   readers void the owner's later operations there. Only a dishonest or broken
   client overclaims, and the cost falls on its own peer.
-- **Same-user devices share ownership.** A peer belongs to a user, not a
-  device. A modified client signed in as the same user can extend the peer of
-  that user's other device, which honest devices never share, and readers void
-  the later operations.
+- **Pre-purge billing-recovery peers are user-scoped.** Live peers belong to
+  one signing device (`owner_user_id`, `owner_device_id`,
+  `owner_key_fingerprint`), so a compromised sibling device of the same user
+  cannot extend another device's live peer. During personal-organization
+  billing-purge recovery, `clear_remote_sync_state` rotates each document's
+  `peer_salt` (so all post-purge live edits use fresh device-owned peers) and
+  tags pre-purge outbox republishes with `recoveryRepublish: true`, which
+  claims unowned pre-purge peers under `owner_device_id = "user-recovery"`
+  (authorized only for the personal owner of a purged organization's
+  replacement). Existing device-owned peers are never overridden by
+  `recoveryRepublish: true`; only those pre-purge peers remain user-scoped so
+  three or more owner devices can converge partially seen pre-purge history
+  without duplicating operations.
 - **A copied browser profile.** Two copies hold the same seed, salts and
   history, so both go on under the same peer ids, and other devices void the
   later operations of one of them. Neither copy can notice it before it edits.
