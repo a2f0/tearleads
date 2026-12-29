@@ -3,14 +3,18 @@
 //! `peerRefusalRecovery.ts`).
 
 use loro::{ID, LoroDoc, PeerID, VersionVector};
+use tearleads_client::repos::history::DocumentHistoryUpdate;
 use zeroize::Zeroizing;
 
 use crate::crdt::{
-    carry_edits, decode_version_vector, encode_encoded_version_vector, export_updates_since,
+    carry_edits, decode_version_vector, encode_encoded_version_vector, export_updates_in_range,
+    export_updates_since, get_import_blob_metadata,
 };
 
 use super::SyncError;
 use super::document_sync_wire::DocumentPeerFrontier;
+use super::remote_reset_plans::is_recovery_outbox_row_id;
+use super::tail_settlement::extract_update_peer_ids;
 
 /// Which 409 peer refusal rule triggered recovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -371,6 +375,71 @@ fn map_to_vv(map: &[(PeerID, i32)]) -> VersionVector {
         }
     }
     vv
+}
+
+/// Partitions a relay update blob into `(recovery_bytes, live_bytes)` around
+/// `current_peer` and all peers in non-recovery queued rows so pre-purge peers
+/// stay in a `recovery:` outbox row while live post-purge peers are emitted in
+/// a separate non-recovery `outbox:` row.
+///
+/// Returns `(None, update_bytes.to_vec())` when no recovery row was queued or
+/// if the range cannot be cleanly separated, so a live peer is never tagged
+/// with `recoveryRepublish`.
+pub(super) fn split_recovery_and_live_relay(
+    doc: &LoroDoc,
+    update_bytes: &[u8],
+    queued: &[DocumentHistoryUpdate],
+    current_peer: PeerID,
+) -> Result<(Option<Vec<u8>>, Vec<u8>), SyncError> {
+    if !queued.iter().any(|row| is_recovery_outbox_row_id(&row.id)) {
+        return Ok((None, update_bytes.to_vec()));
+    }
+    let mut live_peers = vec![current_peer];
+    for row in queued {
+        if !is_recovery_outbox_row_id(&row.id) {
+            for pid in extract_update_peer_ids(&row.update_data) {
+                if let Ok(p) = pid.parse::<PeerID>()
+                    && !live_peers.contains(&p)
+                {
+                    live_peers.push(p);
+                }
+            }
+        }
+    }
+    let meta = get_import_blob_metadata(update_bytes)?;
+    let start_vv = decode_version_vector(Some(&meta.partial_start_version_vector))?;
+    let end_vv = decode_version_vector(Some(&meta.partial_end_version_vector))?;
+    let mut split_vv = end_vv.clone();
+    for &peer in &live_peers {
+        let start_ctr = start_vv.get(&peer).copied().unwrap_or(0);
+        if start_ctr > 0 {
+            split_vv.insert(peer, start_ctr);
+        } else {
+            let _ = split_vv.remove(&peer);
+        }
+    }
+    let split_b64 = encode_encoded_version_vector(&split_vv);
+    let has_recovery = split_vv
+        .iter()
+        .any(|(&p, &e)| e > start_vv.get(&p).copied().unwrap_or(0));
+    let has_live = end_vv
+        .iter()
+        .any(|(&p, &e)| e > split_vv.get(&p).copied().unwrap_or(0));
+    if !has_recovery {
+        return Ok((None, update_bytes.to_vec()));
+    }
+    if !has_live {
+        return Ok((Some(update_bytes.to_vec()), Vec::new()));
+    }
+    let Some(rec) = export_updates_in_range(doc, &meta.partial_start_version_vector, &split_b64)?
+    else {
+        return Ok((None, update_bytes.to_vec()));
+    };
+    let Some(live) = export_updates_in_range(doc, &split_b64, &meta.partial_end_version_vector)?
+    else {
+        return Ok((None, update_bytes.to_vec()));
+    };
+    Ok((Some(rec), live))
 }
 
 fn encode_map_vv(map: &[(PeerID, i32)]) -> String {

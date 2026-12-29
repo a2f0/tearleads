@@ -1,18 +1,15 @@
 import { Buffer } from "node:buffer";
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import {
-  documentUpdates,
-  organizationBilling,
-  users,
-} from "@tearleads/api-shared/schema";
+import { documentUpdates } from "@tearleads/api-shared/schema";
 import type { WriteHeader } from "@tearleads/crypto";
 import type { DocumentOutgoingUpdate } from "@tearleads/validators/request";
-import { type AnyColumn, and, eq, inArray, or, sql } from "drizzle-orm";
+import { type AnyColumn, inArray, sql } from "drizzle-orm";
 import { listDocumentContentWriteHeaders } from "../../../access/read/documentContentKeyStore";
 import { storeDocumentContentWriteHeader } from "../../../access/write/documentContentKeyStore";
 import { claimDocumentPeers } from "../../../documents/documentPeerOwners";
 import { insertDocumentUpdateSpans } from "../../../documents/documentUpdateSpans";
 import { uniqueSortedStrings } from "../../../utils/array";
+import { isAuthorizedPersonalReplacementOwner } from "../../billing/personalOrganizationTarget";
 import { requestHeaderSigner } from "../../signerPublicKey";
 import {
   DocumentMutationError,
@@ -338,35 +335,6 @@ function resolveConsistentPeerWriterIdentity(input: {
     writerKeyFingerprint: firstHeader.writerKeyFingerprint,
     writerUserId: input.userId,
   };
-}
-
-/**
- * Authorizes `recoveryRepublish: true` only when `organizationId` is the
- * personal billing-purge replacement organization owned by `userId` (either
- * before or after `users.defaultOrganizationId` moves from the purged org to
- * the replacement org).
- */
-async function isAuthorizedPersonalReplacementOwner(
-  executor: DatabaseTransaction,
-  userId: string,
-  organizationId: string,
-): Promise<boolean> {
-  const [row] = await executor
-    .select({ organizationId: organizationBilling.organizationId })
-    .from(organizationBilling)
-    .innerJoin(users, eq(users.id, userId))
-    .where(
-      and(
-        eq(organizationBilling.replacementOrganizationId, organizationId),
-        eq(organizationBilling.status, "purged"),
-        or(
-          eq(users.defaultOrganizationId, organizationId),
-          eq(users.defaultOrganizationId, organizationBilling.organizationId),
-        ),
-      ),
-    )
-    .limit(1);
-  return row !== undefined;
 }
 
 async function claimPeersOrThrow(input: {

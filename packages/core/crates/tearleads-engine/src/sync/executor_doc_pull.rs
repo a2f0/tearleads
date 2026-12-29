@@ -24,8 +24,9 @@ use super::document_sync_wire::DocumentPeerFrontier;
 use super::document_write::random_uuid_v4;
 use super::peer_rebase::{
     PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds, plan_peer_refusal_recovery,
+    split_recovery_and_live_relay,
 };
-use super::remote_reset_plans::{RECOVERY_OUTBOX_ID_PREFIX, is_recovery_outbox_row_id};
+use super::remote_reset_plans::RECOVERY_OUTBOX_ID_PREFIX;
 use super::tail_settlement::reconstruct_document_from_storage;
 
 /// Derives the CRDT peer ID using the exact `recordPeerSeed` JSON array layout
@@ -251,7 +252,7 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
         &[doc_row.pending_base_version.as_deref()],
         &queued_bounds,
     )?;
-    let (snap, end_vv, committed_version, update_bytes, salt_opt) = match plan {
+    let (snap, end_vv, committed_version, recovery_bytes, live_bytes, salt_opt) = match plan {
         PeerRefusalRecovery::Rebase {
             committed_version,
             fork,
@@ -260,26 +261,34 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
             export_full_history_snapshot(&fork)?,
             encode_version_vector(&fork),
             committed_version,
-            update_bytes,
+            None,
+            update_bytes.to_vec(),
             Some(new_salt.as_str()),
         ),
         PeerRefusalRecovery::Relay {
             committed_version,
             update_bytes,
-        } => (
-            // Fold full recon.doc into a CAS-protected checkpoint so unsent edits
-            // survive relay failure (paired with `peer_rebase.rs`).
-            export_full_history_snapshot(&recon.doc)?,
-            encode_version_vector(&recon.doc),
-            committed_version,
-            update_bytes,
-            None,
-        ),
+        } => {
+            let (rec_opt, live) =
+                split_recovery_and_live_relay(&recon.doc, &update_bytes, &queued, current_peer)?;
+            (
+                export_full_history_snapshot(&recon.doc)?,
+                encode_version_vector(&recon.doc),
+                committed_version,
+                rec_opt,
+                live,
+                None,
+            )
+        }
         PeerRefusalRecovery::NothingToCut | PeerRefusalRecovery::NothingToRelay => {
             return Ok(false);
         }
     };
     let new_rev = random_uuid_v4(rng)?;
+    let recovery_uid = recovery_bytes
+        .as_ref()
+        .map(|_| random_uuid_v4(rng))
+        .transpose()?;
     let outbox_uid = random_uuid_v4(rng)?;
     commit_peer_recovery_cas(
         storage,
@@ -291,8 +300,9 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
             new_rev: &new_rev,
             snap: &snap,
             end_vv: &end_vv,
+            recovery_outbox: recovery_uid.as_deref().zip(recovery_bytes.as_deref()),
             outbox_uid: &outbox_uid,
-            update_bytes: &update_bytes,
+            update_bytes: &live_bytes,
             committed_version: &committed_version,
             new_salt: salt_opt,
             consumed_row_ids: &consumed_row_ids,
@@ -311,6 +321,8 @@ pub(super) struct PeerRecoveryCommit<'a> {
     pub(super) new_rev: &'a str,
     pub(super) snap: &'a [u8],
     pub(super) end_vv: &'a str,
+    /// Optional pre-purge recovery relay payload queued ahead of `update_bytes`.
+    pub(super) recovery_outbox: Option<(&'a str, &'a [u8])>,
     pub(super) outbox_uid: &'a str,
     pub(super) update_bytes: &'a [u8],
     pub(super) committed_version: &'a str,
@@ -345,18 +357,27 @@ pub(super) fn apply_peer_recovery_in_tx<S: StoragePort + ?Sized>(
         return Ok(false);
     }
     // First, so that the change keeps the place where it was written.
+    if let Some((rec_uid, rec_bytes)) = input.recovery_outbox
+        && !rec_bytes.is_empty()
+    {
+        append_outbox_row(
+            tx,
+            input.app_kind,
+            input.local_id,
+            rec_uid,
+            rec_bytes,
+            true,
+            input.now_iso,
+        )?;
+    }
     if !input.update_bytes.is_empty() {
-        let preserve_recovery = input
-            .consumed_row_ids
-            .iter()
-            .any(|id| is_recovery_outbox_row_id(id));
         append_outbox_row(
             tx,
             input.app_kind,
             input.local_id,
             input.outbox_uid,
             input.update_bytes,
-            preserve_recovery,
+            false,
             input.now_iso,
         )?;
     }
@@ -466,6 +487,10 @@ pub(super) fn append_outbox_row<S: StoragePort + ?Sized>(
         }],
     )
 }
+
+#[cfg(test)]
+#[path = "executor_recovery_split_tests.rs"]
+mod executor_recovery_split_tests;
 
 #[cfg(test)]
 #[path = "restarted_note_number_tests.rs"]
