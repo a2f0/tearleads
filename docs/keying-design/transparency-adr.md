@@ -88,8 +88,8 @@ Option B):
 Every leaf serializes as canonical JSON framed under domain
 `tearleads.keying.transparency-leaf` and hashes into the Merkle tree as
 `SHA-256(0x00 || canonicalLeafFrameBytes)`. Every `v1` leaf carries a
-canonical `objectKey` and explicit `prevHash` (`string | null`, `null` only
-for `root_identity_pop` and first version/epoch entries):
+canonical `objectKey` and explicit `prevHash` (`string | null`, `null` only on
+the first logged leaf for an `objectKey` under the per-kind rule below):
 
 | `leafKind` (`v1`) | Canonical `objectKey` | `prevHash` rule | Additional committed fields (IDs, counters, hashes only) |
 | --- | --- | --- | --- |
@@ -98,7 +98,7 @@ for `root_identity_pop` and first version/epoch entries):
 | `principal_policy_head` | `principal:<principalType>:<organizationId>:<principalId>` | `null` at `policyVersion == 1`; prior `stateHash` otherwise | `organizationId`, `principalType`, `principalId`, `policyVersion`, `keyEpoch`, `stateHash`, `keyFingerprint` |
 | `access_manifest_head` | `manifest:<objectKind>:<organizationId>:<objectId>` | `null` at `epoch == 1`; prior `manifestHash` otherwise | `objectKind` (`"container" \| "document"`), `objectId`, `organizationId`, `epoch`, `manifestHash` |
 | `document_content_key_bundle` | `dek:<organizationId>:<documentId>` | `null` at `contentKeyEpoch == 1`; prior `bundleHash` otherwise | `documentId`, `organizationId`, `contentKeyEpoch`, `bundleHash`, `linkSetManifestHash`, `contentKeyCommitment` |
-| `attachment_binding_event` | `attachment:<organizationId>:<bindingId>` | `null` on `attachment.bind`; prior `bindEventHash` on `attachment.detach` (terminal) | `organizationId`, `documentId`, `blobId`, `bindingId`, `eventType` (`"attachment.bind" \| "attachment.detach"`), `eventHash`, `documentManifestHash` |
+| `attachment_binding_event` | `attachment-slot:<organizationId>:<documentId>:<slotId>` | `null` on first bind in the slot; prior slot event's `eventHash` on replacement bind, detach, or re-bind | `organizationId`, `documentId`, `slotId`, `blobId`, `bindingId`, `previousBindingId` (`string \| null`), `eventType` (`"attachment.bind" \| "attachment.detach"`), `eventHash`, `documentManifestHash` |
 | `purge_proof` | `manifest:<objectKind>:<organizationId>:<objectId>` *(terminal entry on the object's manifest key)* | Non-null last committed `manifestHash` (`terminalManifestHash`) of the purged container or document | `objectKind` (`"container" \| "document"`), `objectId`, `organizationId`, `eventHash` |
 | `document_content_head` *(reserved for `#4643` Phase 5)* | `content:<organizationId>:<documentId>` | `null` on first logged head; prior `writeHeaderHash` otherwise | `documentId`, `organizationId`, `sequence`, `writeHeaderHash`, `committedVersionVectorHash` |
 
@@ -109,18 +109,29 @@ Scope notes:
   for `"group"`, so `(leafKind, organizationId)` routing is self-contained.
 - `access_manifest_head` covers `"container"` and `"document"` manifests
   (`access_manifests`). Because `BlobAccessManifest` is an unsigned derived
-  view with no epoch chain, blob attachment state is logged directly through
-  `attachment_binding_event` (`attachment.bind` creates the key;
-  `attachment.detach` terminates it). Per
+  view with no epoch chain, blob attachment mutations are logged per slot via
+  `attachment_binding_event` (`attachment-slot:<org>:<doc>:<slot>`): an initial
+  `attachment.bind` sets `previousBindingId: null`; a same-slot replacement
+  `attachment.bind` commits `previousBindingId` (from `expectedBindingId`) and
+  chains `prevHash` to the replaced bind's `eventHash`, atomically superseding
+  it on the slot's lineage without a separate `attachment.detach`;
+  `attachment.detach` chains `prevHash` to the detached bind's `eventHash`
+  (leaving the slot empty, and a later re-bind chains `prevHash` off that
+  detach's `eventHash`). Per
   [content keys](./content-keys.md#rewrap-versus-re-encryption), blob key
   rewraps reuse the existing payload epoch and derive targets deterministically
-  from logged manifests and bindings, while replacing or re-encrypting blob
-  bytes creates a new blob write header and attachment binding event.
+  from logged manifests and slot bindings, while replacing or re-encrypting
+  blob bytes creates a new blob write header and attachment binding event.
 - Sharing `manifest:<objectKind>:<organizationId>:<objectId>` between
-  `access_manifest_head` and `purge_proof` makes `purge_proof` terminal on the
-  object's lineage: `prevHash == terminalManifestHash` chains directly to the
-  prior manifest leaf, monitors and Option A+/B maps reject any later leaf for
-  that `objectKey`, and one Option A+/B map lookup proves live vs. purged.
+  `access_manifest_head` and `purge_proof` makes client-signed purges terminal
+  on the object's lineage: `container.delete` emits `purge_proof` leaves
+  citing its signed `eventHash` for both the deleted container and its paired
+  folder metadata document (when present), and `document.purge` emits one for
+  the purged document. In each case `prevHash == terminalManifestHash` chains
+  to the prior manifest leaf, monitors and Option A+/B maps reject any later
+  leaf for that `objectKey`, and one Option A+/B map lookup proves live vs.
+  client-signed purged state (server-initiated billing purges emit no
+  `purge_proof` leaf; see below).
 
 ### Root Identity Proof Of Possession
 
@@ -164,9 +175,12 @@ unauthenticated raw keys.
     1. Freeze org-scoped writes on the source log at `sourceCheckpoint` (the
        **last pre-cutover** witnessed source-log checkpoint, covering up to
        policy `vN - 1`) and construct the shard's genesis snapshot
-       `[0, genesisTreeSize)` over every org-scoped live head and terminal
-       `purge_proof` / detached binding present at `sourceCheckpoint`,
-       yielding `genesisLogRoot`.
+       `[0, genesisTreeSize)` over every org-scoped live head, latest
+       `attachment_binding_event` slot state, and terminal `purge_proof`
+       present at `sourceCheckpoint`, yielding `genesisLogRoot`. If `vN` is
+       not signed within the cutover timeout (or an admin aborts), the
+       source-log write freeze lifts and the unactivated shard draft is
+       discarded without altering source-log authority.
     2. Sign policy `vN` committing the shard tuple (`shardLogId`, ML-DSA-87
        `logKeyFingerprint`, witness keys, quorum `M-of-N`, `genesisTreeSize`,
        `genesisLogRoot`, and `sourceCheckpoint`), append `vN` as the
@@ -174,16 +188,18 @@ unauthenticated raw keys.
        source-log checkpoint), and append `vN` as the **first post-genesis
        leaf** (`leafIndex = genesisTreeSize`) on the shard (chaining cleanly
        from `vN - 1` in genesis, so `vN + 1` chains cleanly from `vN`).
+
     Clients already pinned past an admin's revocation reject backdated
     cutovers signed by that revoked admin; for an unpinned cold-start client,
     closing a colluding revoked-admin backdated cutover (and preventing
     indefinite exposure to pre-cutover global-log views) requires an
     out-of-band organization shard binding (onboarding link or enterprise
-    trust bundle). Once bound, clients accept org-scoped leaves (`principal_policy_head`,
-    `access_manifest_head`, `document_content_key_bundle`,
-    `attachment_binding_event`, `purge_proof`, `document_content_head`)
-    **only** from `shardLogId` and global user leaves (`root_identity_pop`,
-    `user_device_state_head`) **only** from the global identity `logId`.
+    trust bundle). Once bound, clients accept org-scoped leaves
+    (`principal_policy_head`, `access_manifest_head`,
+    `document_content_key_bundle`, `attachment_binding_event`, `purge_proof`,
+    `document_content_head`) **only** from `shardLogId` and global user leaves
+    (`root_identity_pop`, `user_device_state_head`) **only** from the global
+    identity `logId`.
   - Planned rotations and disaster-recovery `/r2` epochs follow the same
     single-authoritative-`logId` cutover rule: after cutover, live reads and
     writes are accepted only from the new `logId`.
@@ -195,7 +211,8 @@ unauthenticated raw keys.
   server-initiated billing purge (`organizationPurge` in
   [`catalog.ts`](../../packages/api/src/jobs/catalog.ts)) has no client-signed
   `AccessEvent` and deletes live rows/ciphertexts without synthesizing an
-  unsigned `purge_proof` leaf.
+  unsigned `purge_proof` leaf (personal org billing purges record
+  `purged_object_reservations`; shared org billing purges write neither).
 
 ## Forward-Compatible Checkpoint, Cosignatures, And Proof Envelope
 
@@ -357,22 +374,23 @@ Each `LogProofBundle` carries:
    recoverable backup checkpoint, marked break-glass DR). The genesis snapshot
    imports BOTH retained live heads (`root_identity_pop`,
    `user_device_state_head`, `principal_policy_head`, `access_manifest_head`,
-   `document_content_key_bundle`, active `attachment_binding_event` bind
-   leaves) AND all retained **terminal** `purge_proof` and detached
-   `attachment_binding_event` leaves so purged objects and detached bindings
-   can never be resurrected on the new `logId` via replayed epoch-1 manifests.
-   Clients verify consistency with `(genesisTreeSize, genesisLogRoot)`, and
-   monitors verify imported leaves against `sourceCheckpoint` (which proves
-   inclusion on a shared global source log; proving no *newer* leaf was
-   omitted requires a complete per-`objectKey` view, rated Partial on a shared
-   global log and Closed when migrating off a dedicated per-org shard).
-   Existing `purged_object_reservations` rows carry only unsigned billing-purge
-   reservations and stay enforced by the reservation table. Non-null
-   genesis-anchor `prevHash` values are valid **only** in
-   `[0, genesisTreeSize)`; for `leafIndex >= genesisTreeSize`, the first leaf
-   per `objectKey` must carry `prevHash == null` (version/epoch 1), and every
-   later leaf must chain `prevHash` to the prior logged leaf (and reject any
-   leaf after a terminal `purge_proof` or `attachment.detach`).
+   `document_content_key_bundle`), the latest `attachment_binding_event` leaf
+   for every `(organizationId, documentId, slotId)` (whether bound or detached,
+   preventing replay of replaced or detached binds), AND all retained
+   **terminal** client-signed `purge_proof` leaves so client-signed purged
+   objects can never be resurrected on the new `logId` via replayed epoch-1
+   manifests. Clients verify consistency with
+   `(genesisTreeSize, genesisLogRoot)`, and monitors verify imported leaves
+   against `sourceCheckpoint` (which proves inclusion on a shared global
+   source log; proving no *newer* leaf was omitted requires a complete
+   per-`objectKey` view, rated Partial on a shared global log and Closed when
+   migrating off a dedicated per-org shard). Server billing purges emit no
+   `purge_proof` leaf and are outside this import. Non-null genesis-anchor
+   `prevHash` values are valid **only** in `[0, genesisTreeSize)`; for
+   `leafIndex >= genesisTreeSize`, the first logged leaf for an `objectKey`
+   must satisfy `prevHash == null` and its per-kind rule in the table above,
+   and every later leaf must chain `prevHash` to the prior logged leaf (and
+   reject any leaf after a terminal `purge_proof`).
 
 ## Log-Key Lifecycle And Disaster Recovery
 
@@ -386,9 +404,9 @@ cutover boundary. Legitimate Postgres backup restore shrinks the tree (rightly
 refused on the old `logId`), so DR provisions a fresh `logId` (e.g.
 `transparency.tearleads.com/v1/prod/r2`) with a witnessed genesis snapshot
 committing `(genesisTreeSize, genesisLogRoot)` and the recovered backup
-`sourceCheckpoint` (including retained terminal `purge_proof` and detached
-binding leaves), authorized via a trust-manifest update and explicit recovery
-UX.
+`sourceCheckpoint` (including latest attachment-slot leaves and retained
+terminal `purge_proof` leaves), authorized via a trust-manifest update and
+explicit recovery UX.
 
 ## Client Verification And Attribution Integration (`#4643`)
 

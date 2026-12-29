@@ -44,8 +44,9 @@ Accepted transparency architecture (mandatory once Gate 3 of
 [transparency-adr.md](./transparency-adr.md)):
 
 - append root identity proofs of possession, user device-state heads, principal
-  policy heads, object manifest heads, document content-key bundles, and
-  client-signed purge proofs to an append-only RFC 9162 Merkle log;
+  policy heads, object manifest heads, document content-key bundles, attachment
+  binding events, and client-signed purge proofs to an append-only RFC 9162
+  Merkle log;
 - return deduplicated inclusion, witness consistency, and client consistency
   proofs with API responses;
 - verify pinned external witness cosignatures and let clients optionally gossip
