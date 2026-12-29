@@ -3,34 +3,39 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { CreateConsistencyProofResponse, CreateInclusionProofResponse, MerkleNodeHashResponse, MerkleRootResponse, VerifyConsistencyProofResponse, VerifyInclusionProofResponse } from "./transparency_pb";
-import { CreateConsistencyProofRequestSchema, CreateConsistencyProofResponseSchema, CreateInclusionProofRequestSchema, CreateInclusionProofResponseSchema, MerkleNodeHashRequestSchema, MerkleNodeHashResponseSchema, MerkleRootRequestSchema, MerkleRootResponseSchema, VerifyConsistencyProofRequestSchema, VerifyConsistencyProofResponseSchema, VerifyInclusionProofRequestSchema, VerifyInclusionProofResponseSchema } from "./transparency_pb";
+import type { CreateConsistencyProofResponse, CreateInclusionProofResponse, MerkleNodeHashResponse, MerkleRootResponse, ParseC2spCosignatureLineResponse, Rfc6962LeafHashResponse, SignRootIdentityPopResponse, SignTransparencyCheckpointResponse, VerifyConsistencyProofResponse, VerifyInclusionProofResponse, VerifyRootIdentityPopResponse, VerifyTransparencyCheckpointResponse } from "./transparency_pb";
+import { CreateConsistencyProofRequestSchema, CreateConsistencyProofResponseSchema, CreateInclusionProofRequestSchema, CreateInclusionProofResponseSchema, MerkleNodeHashRequestSchema, MerkleNodeHashResponseSchema, MerkleRootRequestSchema, MerkleRootResponseSchema, ParseC2spCosignatureLineRequestSchema, ParseC2spCosignatureLineResponseSchema, Rfc6962LeafHashRequestSchema, Rfc6962LeafHashResponseSchema, SignRootIdentityPopRequestSchema, SignRootIdentityPopResponseSchema, SignTransparencyCheckpointRequestSchema, SignTransparencyCheckpointResponseSchema, VerifyConsistencyProofRequestSchema, VerifyConsistencyProofResponseSchema, VerifyInclusionProofRequestSchema, VerifyInclusionProofResponseSchema, VerifyRootIdentityPopRequestSchema, VerifyRootIdentityPopResponseSchema, VerifyTransparencyCheckpointRequestSchema, VerifyTransparencyCheckpointResponseSchema } from "./transparency_pb";
 import type { CoreWasmTransport } from "../../../../transport";
-import { callCoreRpc } from "../../../../rpc";
+import { assertWellFormedString, callCoreRpc } from "../../../../rpc";
 
 /**
- * The keying transparency log's Merkle tree: the RFC 9162 tree shape over
- * Tearleads domain-separated SHA-256 hashes, with inclusion and consistency
- * proofs.
+ * The keying transparency log's Merkle tree, canonical `v1` root-identity
+ * proof-of-possession statements, and C2SP checkpoint/cosignature codecs.
  *
  * A digest is 32 raw bytes and a list of digests is their concatenation, so a
  * `bytes` field holding leaves, an audit path, or proof nodes is a whole
- * number of 32-byte digests. Leaf hashes, node hashes, and roots are public:
- * no message here carries a secret.
+ * number of 32-byte digests.
  *
  * A request the engine refuses on its merits (a proof that does not verify, an
- * index outside the tree) is answered with a `TransparencyRefusal`, not an RPC
- * error. An RPC error means the request itself was malformed.
+ * index outside the tree, a signature or domain mismatch) is answered with a
+ * refusal (`TransparencyRefusal` or `KeyingRefusal`), not an RPC error. An RPC
+ * error means the request itself was malformed.
  *
  * @generated from service tearleads.core.v1.TransparencyService
  */
 export interface TransparencyServiceClient {
   readonly merkleRoot: (request?: MessageInitShape<typeof MerkleRootRequestSchema>) => MerkleRootResponse;
   readonly merkleNodeHash: (request?: MessageInitShape<typeof MerkleNodeHashRequestSchema>) => MerkleNodeHashResponse;
+  readonly rfc6962LeafHash: (request?: MessageInitShape<typeof Rfc6962LeafHashRequestSchema>) => Rfc6962LeafHashResponse;
   readonly createInclusionProof: (request?: MessageInitShape<typeof CreateInclusionProofRequestSchema>) => CreateInclusionProofResponse;
   readonly createConsistencyProof: (request?: MessageInitShape<typeof CreateConsistencyProofRequestSchema>) => CreateConsistencyProofResponse;
   readonly verifyInclusionProof: (request?: MessageInitShape<typeof VerifyInclusionProofRequestSchema>) => VerifyInclusionProofResponse;
   readonly verifyConsistencyProof: (request?: MessageInitShape<typeof VerifyConsistencyProofRequestSchema>) => VerifyConsistencyProofResponse;
+  readonly signRootIdentityPop: (request?: MessageInitShape<typeof SignRootIdentityPopRequestSchema>) => SignRootIdentityPopResponse;
+  readonly verifyRootIdentityPop: (request?: MessageInitShape<typeof VerifyRootIdentityPopRequestSchema>) => VerifyRootIdentityPopResponse;
+  readonly signTransparencyCheckpoint: (request?: MessageInitShape<typeof SignTransparencyCheckpointRequestSchema>) => SignTransparencyCheckpointResponse;
+  readonly verifyTransparencyCheckpoint: (request?: MessageInitShape<typeof VerifyTransparencyCheckpointRequestSchema>) => VerifyTransparencyCheckpointResponse;
+  readonly parseC2spCosignatureLine: (request?: MessageInitShape<typeof ParseC2spCosignatureLineRequestSchema>) => ParseC2spCosignatureLineResponse;
 }
 
 export function createTransparencyServiceClient(transport: CoreWasmTransport): TransparencyServiceClient {
@@ -40,6 +45,9 @@ export function createTransparencyServiceClient(transport: CoreWasmTransport): T
     },
     merkleNodeHash(request) {
       return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/MerkleNodeHash", MerkleNodeHashRequestSchema, MerkleNodeHashResponseSchema, request);
+    },
+    rfc6962LeafHash(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/Rfc6962LeafHash", Rfc6962LeafHashRequestSchema, Rfc6962LeafHashResponseSchema, request);
     },
     createInclusionProof(request) {
       return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/CreateInclusionProof", CreateInclusionProofRequestSchema, CreateInclusionProofResponseSchema, request);
@@ -52,6 +60,33 @@ export function createTransparencyServiceClient(transport: CoreWasmTransport): T
     },
     verifyConsistencyProof(request) {
       return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/VerifyConsistencyProof", VerifyConsistencyProofRequestSchema, VerifyConsistencyProofResponseSchema, request);
+    },
+    signRootIdentityPop(request) {
+      assertWellFormedString("user id", request?.userId);
+      assertWellFormedString("identity trust domain", request?.identityTrustDomain);
+      assertWellFormedString("signed at", request?.signedAt);
+      return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/SignRootIdentityPop", SignRootIdentityPopRequestSchema, SignRootIdentityPopResponseSchema, request);
+    },
+    verifyRootIdentityPop(request) {
+      assertWellFormedString("signed json", request?.signedJson);
+      assertWellFormedString("expected identity trust domain", request?.expectedIdentityTrustDomain);
+      assertWellFormedString("expected user id", request?.expectedUserId);
+      return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/VerifyRootIdentityPop", VerifyRootIdentityPopRequestSchema, VerifyRootIdentityPopResponseSchema, request);
+    },
+    signTransparencyCheckpoint(request) {
+      assertWellFormedString("log id", request?.logId);
+      assertWellFormedString("issued at", request?.issuedAt);
+      return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/SignTransparencyCheckpoint", SignTransparencyCheckpointRequestSchema, SignTransparencyCheckpointResponseSchema, request);
+    },
+    verifyTransparencyCheckpoint(request) {
+      assertWellFormedString("checkpoint json", request?.checkpointJson);
+      return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/VerifyTransparencyCheckpoint", VerifyTransparencyCheckpointRequestSchema, VerifyTransparencyCheckpointResponseSchema, request);
+    },
+    parseC2spCosignatureLine(request) {
+      assertWellFormedString("line", request?.line);
+      assertWellFormedString("note body", request?.noteBody);
+      assertWellFormedString("expected witness id", request?.expectedWitnessId);
+      return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/ParseC2spCosignatureLine", ParseC2spCosignatureLineRequestSchema, ParseC2spCosignatureLineResponseSchema, request);
     },
   };
 }

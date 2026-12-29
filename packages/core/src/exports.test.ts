@@ -15,6 +15,7 @@ describe("@tearleads/core root export surface", () => {
       "createEnvelopeClient",
       "createIdentityClient",
       "createPqcClient",
+      "createTransparencyClient",
     ]) {
       expect(exportedNames.has(hardened)).toBe(true);
     }
@@ -22,6 +23,7 @@ describe("@tearleads/core root export surface", () => {
       "createEnvelopeServiceClient",
       "createIdentityServiceClient",
       "createPqcServiceClient",
+      "createTransparencyServiceClient",
       "callCoreRpc",
     ]) {
       expect(exportedNames.has(blockedRaw)).toBe(false);
@@ -35,6 +37,7 @@ describe("@tearleads/core root export surface", () => {
       "createEnvelopeServiceClient",
       "createIdentityServiceClient",
       "createPqcServiceClient",
+      "createTransparencyServiceClient",
     ]);
     const generatedFactories: string[] = [];
     const statefulEngineFactories: string[] = [];

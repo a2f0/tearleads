@@ -1,5 +1,5 @@
 import {
-  createTransparencyServiceClient,
+  createTransparencyClient,
   type TransparencyServiceClient,
 } from "@tearleads/core";
 import {
@@ -250,7 +250,7 @@ function operations(
 async function prepare({
   transport,
 }: SuiteContext): Promise<readonly OperationSpec[]> {
-  const transparency = createTransparencyServiceClient(transport);
+  const transparency = createTransparencyClient(transport);
   const fixtures = await buildFixtures();
   crossCheck(
     fixtures.head.rootHash === (await independentRoot(fixtures.leaves)) &&

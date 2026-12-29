@@ -125,4 +125,27 @@ fn root_identity_pop_rejects_tampering_wrong_bundle_and_cross_domain_replay() {
     check(&tampered_time, s, r, "tearleads.test", u, SignatureMismatch);
     check(&bad_time, s, r, "tearleads.test", u, InvalidShape);
     check(&zero_version, s, r, "tearleads.test", u, InvalidDomain);
+    check(&json, &s[..32], r, "tearleads.test", u, InvalidShape);
+    check(&json, s, &r[..32], "tearleads.test", u, InvalidShape);
+
+    assert_refused(
+        UnsignedRootIdentityPop::from_root_keys(
+            "user-kat-1",
+            "tearleads.test",
+            &s[..32],
+            r,
+            "2026-12-28T00:00:00.000Z",
+        ),
+        InvalidShape,
+    );
+    assert_refused(
+        UnsignedRootIdentityPop::from_root_keys(
+            "user-kat-1",
+            "tearleads.test",
+            s,
+            &r[..32],
+            "2026-12-28T00:00:00.000Z",
+        ),
+        InvalidShape,
+    );
 }

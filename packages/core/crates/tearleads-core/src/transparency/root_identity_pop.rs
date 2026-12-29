@@ -10,10 +10,11 @@
 
 use super::json_read::{check_version, expect_exact_object, read_hash, read_string};
 use super::leaf::{RootIdentityPopLeaf, TransparencyLeaf};
-use super::leaf_validate::{validate_hex_digest, validate_key_segment, validate_non_empty};
+use super::leaf_validate::{
+    sha256_hex, validate_hex_digest, validate_key_segment, validate_non_empty,
+};
 use crate::canonical::{KeyingHashDomain, parse_canonical_json_within};
 use crate::encode_lower_hex;
-use crate::hash::sha256_bytes;
 use crate::identity::user_identity_bundle_fingerprint;
 use crate::keying::base64::encode_canonical_base64;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_VALUES;
@@ -21,7 +22,9 @@ use crate::keying::{
     Draft, KeyingRefusal, KeyingResult, KeyingVerificationCode, canonical_text,
     decode_canonical_signature, domain_frame, domain_hash, is_canonical_signed_at, refuse,
 };
-use crate::pqc::{ml_dsa87_sign, ml_dsa87_verify};
+use crate::pqc::{
+    ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_dsa87_sign, ml_dsa87_verify,
+};
 
 /// Wire version of `root_identity_pop` statements.
 pub const ROOT_IDENTITY_POP_VERSION: u32 = 1;
@@ -43,8 +46,23 @@ const SIGNED_KEYS: [&str; 9] = [
     "version",
 ];
 
-fn key_fingerprint(public_key: &[u8]) -> String {
-    encode_lower_hex(&sha256_bytes(public_key))
+fn validate_root_public_keys(
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+) -> KeyingResult<()> {
+    if root_signing_public_key.len() != ML_DSA87_PUBLIC_KEY_BYTES {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            format!("{LABEL} root signing public key must be {ML_DSA87_PUBLIC_KEY_BYTES} bytes"),
+        );
+    }
+    if root_recovery_public_key.len() != ML_KEM1024_PUBLIC_KEY_BYTES {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            format!("{LABEL} root recovery public key must be {ML_KEM1024_PUBLIC_KEY_BYTES} bytes"),
+        );
+    }
+    Ok(())
 }
 
 /// Unsigned canonical payload of a `root_identity_pop` statement.
@@ -69,8 +87,8 @@ impl UnsignedRootIdentityPop {
     ///
     /// # Errors
     ///
-    /// Refuses with `invalid_shape` if `user_id`, `identity_trust_domain`, or
-    /// `signed_at` is malformed.
+    /// Refuses with `invalid_shape` if `user_id`, `identity_trust_domain`,
+    /// `signed_at`, or either root public key length is malformed.
     pub fn from_root_keys(
         user_id: impl Into<String>,
         identity_trust_domain: impl Into<String>,
@@ -78,12 +96,13 @@ impl UnsignedRootIdentityPop {
         root_recovery_public_key: &[u8],
         signed_at: impl Into<String>,
     ) -> KeyingResult<Self> {
+        validate_root_public_keys(root_signing_public_key, root_recovery_public_key)?;
         let user_id = user_id.into();
         let identity_trust_domain = identity_trust_domain.into();
         let signed_at = signed_at.into();
         let statement = Self {
-            root_signing_key_fingerprint: key_fingerprint(root_signing_public_key),
-            root_recovery_key_fingerprint: key_fingerprint(root_recovery_public_key),
+            root_signing_key_fingerprint: sha256_hex(root_signing_public_key),
+            root_recovery_key_fingerprint: sha256_hex(root_recovery_public_key),
             identity_bundle_fingerprint: user_identity_bundle_fingerprint(
                 &identity_trust_domain,
                 &user_id,
@@ -288,6 +307,7 @@ pub fn verify_root_identity_pop(
     expected_identity_trust_domain: &str,
     expected_user_id: Option<&str>,
 ) -> KeyingResult<VerifiedRootIdentityPop> {
+    validate_root_public_keys(root_signing_public_key, root_recovery_public_key)?;
     let value = parse_canonical_json_within(signed_json, MAX_KEYING_ARTIFACT_VALUES)?;
     let record = expect_exact_object(&value, &SIGNED_KEYS, LABEL)?;
     check_version(record, ROOT_IDENTITY_POP_VERSION, LABEL)?;
@@ -322,13 +342,13 @@ pub fn verify_root_identity_pop(
             format!("{LABEL}.identityTrustDomain does not match expected trust domain"),
         );
     }
-    if key_fingerprint(root_signing_public_key) != unsigned.root_signing_key_fingerprint {
+    if sha256_hex(root_signing_public_key) != unsigned.root_signing_key_fingerprint {
         return refuse(
             KeyingVerificationCode::SignerMismatch,
             format!("{LABEL}.rootSigningKeyFingerprint does not match root signing public key"),
         );
     }
-    if key_fingerprint(root_recovery_public_key) != unsigned.root_recovery_key_fingerprint {
+    if sha256_hex(root_recovery_public_key) != unsigned.root_recovery_key_fingerprint {
         return refuse(
             KeyingVerificationCode::ObjectMismatch,
             format!("{LABEL}.rootRecoveryKeyFingerprint does not match root recovery public key"),
