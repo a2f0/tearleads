@@ -35,7 +35,7 @@ export interface BindEngineThumbnailsOptions {
   readonly rendererVersion?: number | undefined;
   readonly thumbnailsFacade: Pick<
     Thumbnails,
-    "bindBackend" | "requestBackfill"
+    "backfill" | "bindBackend" | "requestBackfill"
   >;
 }
 
@@ -312,6 +312,9 @@ export function bindEngineThumbnails(
     (storageKey) => {
       unheldKeys.delete(storageKey);
       scheduler.scheduleDrain();
+    },
+    {
+      canRedraw: () => !disposed && thumbnailsFacade.backfill.status !== "off",
     },
   );
   const unbindBackend = thumbnailsFacade.bindBackend(databaseKey, backend);
