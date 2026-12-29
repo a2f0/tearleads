@@ -8,7 +8,9 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::encode_lower_hex;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
-use tearleads_core::transparency::SignedTransparencyCheckpoint;
+use tearleads_core::transparency::{
+    CheckpointSlot, ConflictingCheckpointRef, SignedTransparencyCheckpoint,
+};
 
 use super::types::{
     TransparencyEnforcementContext, TransparencyEnforcementError, TransparencyIncidentReport,
@@ -24,7 +26,7 @@ pub(super) struct ViolationEvidenceAuth {
     pub(super) current_authenticated: bool,
     pub(super) witnessed_authenticated: bool,
     pub(super) bundle_index: Option<usize>,
-    pub(super) conflicting_checkpoint: Option<(usize, bool)>,
+    pub(super) conflicting_pair: Option<(ConflictingCheckpointRef, ConflictingCheckpointRef)>,
 }
 
 impl ViolationEvidenceAuth {
@@ -33,9 +35,37 @@ impl ViolationEvidenceAuth {
             current_authenticated: true,
             witnessed_authenticated: true,
             bundle_index: None,
-            conflicting_checkpoint: None,
+            conflicting_pair: None,
         }
     }
+}
+
+fn resolve_checkpoint_ref<'a>(
+    ctx: &'a TransparencyEnforcementContext<'_>,
+    log_id: &str,
+    cp_ref: ConflictingCheckpointRef,
+) -> Option<&'a SignedTransparencyCheckpoint> {
+    let bundle = ctx
+        .envelope
+        .logs
+        .get(cp_ref.bundle_index)
+        .filter(|b| b.log_id == log_id)?;
+    Some(match cp_ref.slot {
+        CheckpointSlot::Current => &bundle.current_checkpoint,
+        CheckpointSlot::Witnessed => &bundle.witnessed_checkpoint,
+    })
+}
+
+fn checkpoint_canonical_sort_key(
+    cp: &SignedTransparencyCheckpoint,
+) -> (u64, &str, Option<&str>, &str, String) {
+    (
+        cp.unsigned.tree_size,
+        cp.unsigned.log_root.as_str(),
+        cp.unsigned.map_root.as_deref(),
+        cp.unsigned.issued_at.as_str(),
+        encode_lower_hex(&sha256_bytes(cp.signature.as_bytes())),
+    )
 }
 
 fn insert_signed_checkpoint_evidence(
@@ -133,45 +163,50 @@ fn build_violation_evidence(
             let _ = evidence.insert("durablePinReadStatus".to_owned(), status_token.to_owned());
         }
     }
-    let offending_bundle = auth
-        .bundle_index
-        .and_then(|idx| ctx.envelope.logs.get(idx))
-        .filter(|b| b.log_id == log_id)
-        .or_else(|| ctx.envelope.logs.iter().find(|b| b.log_id == log_id));
-    if let Some(bundle) = offending_bundle {
-        // Only hash checkpoint fields into incident evidence once that
-        // checkpoint's ML-DSA-87 log signature was verified, so an attacker
-        // replaying one signed fork/rollback with varying unauthenticated
-        // sibling checkpoint payloads deduplicates to a single incident row
-        // rather than churning unique incident IDs at the 1,000-row cap.
-        if auth.current_authenticated {
-            insert_signed_checkpoint_evidence(
-                &mut evidence,
-                "candidateSeen",
-                &bundle.current_checkpoint,
-            );
-        }
-        if auth.witnessed_authenticated {
-            insert_signed_checkpoint_evidence(
-                &mut evidence,
-                "candidateWitnessed",
-                &bundle.witnessed_checkpoint,
-            );
-        }
-    }
-    if let Some((conflict_idx, conflict_is_witnessed)) = auth.conflicting_checkpoint
-        && let Some(conflict_bundle) = ctx
-            .envelope
-            .logs
-            .get(conflict_idx)
-            .filter(|b| b.log_id == log_id)
+    if let Some((ref_a, ref_b)) = auth.conflicting_pair
+        && let (Some(cp_a), Some(cp_b)) = (
+            resolve_checkpoint_ref(ctx, log_id, ref_a),
+            resolve_checkpoint_ref(ctx, log_id, ref_b),
+        )
     {
-        let conflict_cp = if conflict_is_witnessed {
-            &conflict_bundle.witnessed_checkpoint
-        } else {
-            &conflict_bundle.current_checkpoint
-        };
-        insert_signed_checkpoint_evidence(&mut evidence, "conflicting", conflict_cp);
+        // Order the two authenticated conflicting checkpoints canonically so
+        // replaying `[A, B]` vs `[B, A]` (or attaching unauthenticated sibling
+        // slots) produces identical evidence hashes and deduplicates to 1 row.
+        let (first, second) =
+            if checkpoint_canonical_sort_key(cp_a) <= checkpoint_canonical_sort_key(cp_b) {
+                (cp_a, cp_b)
+            } else {
+                (cp_b, cp_a)
+            };
+        insert_signed_checkpoint_evidence(&mut evidence, "forkCheckpointA", first);
+        insert_signed_checkpoint_evidence(&mut evidence, "forkCheckpointB", second);
+    } else {
+        let offending_bundle = auth
+            .bundle_index
+            .and_then(|idx| ctx.envelope.logs.get(idx))
+            .filter(|b| b.log_id == log_id)
+            .or_else(|| ctx.envelope.logs.iter().find(|b| b.log_id == log_id));
+        if let Some(bundle) = offending_bundle {
+            // Only hash checkpoint fields into incident evidence once that
+            // checkpoint's ML-DSA-87 log signature was verified, so an attacker
+            // replaying one signed fork/rollback with varying unauthenticated
+            // sibling checkpoint payloads deduplicates to a single incident row
+            // rather than churning unique incident IDs at the 1,000-row cap.
+            if auth.current_authenticated {
+                insert_signed_checkpoint_evidence(
+                    &mut evidence,
+                    "candidateSeen",
+                    &bundle.current_checkpoint,
+                );
+            }
+            if auth.witnessed_authenticated {
+                insert_signed_checkpoint_evidence(
+                    &mut evidence,
+                    "candidateWitnessed",
+                    &bundle.witnessed_checkpoint,
+                );
+            }
+        }
     }
     evidence
 }

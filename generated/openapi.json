@@ -16530,6 +16530,42 @@
         "additionalProperties": {},
         "description": "RFC 9162 Merkle consistency proof showing an older transparency tree is a prefix of a newer one."
       },
+      "TransparencyInclusionProofEntry": {
+        "type": "object",
+        "properties": {
+          "auditPath": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "description": "Ordered 64-character lowercase hex RFC 6962 sibling hashes from leaf to root."
+          },
+          "leafHash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string",
+            "description": "64-character lowercase hex RFC 6962 leaf digest."
+          },
+          "leafIndex": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Zero-based dense leaf index in the transparency log."
+          }
+        },
+        "required": [
+          "auditPath",
+          "leafHash",
+          "leafIndex"
+        ],
+        "additionalProperties": {},
+        "description": "One deduplicated RFC 9162 Merkle inclusion proof entry inside a multi-log proof bundle."
+      },
       "TransparencyInclusionProofResponse": {
         "type": "object",
         "properties": {
@@ -16712,6 +16748,77 @@
         "additionalProperties": {},
         "description": "Latest transparency log frontier metadata, log-signed checkpoint, and witness-cosigned checkpoint."
       },
+      "TransparencyLogProofBundle": {
+        "type": "object",
+        "properties": {
+          "clientConsistencyProof": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "maxItems": 65,
+            "description": "RFC 9162 consistency proof binding the client's known seen tree size (or non-empty genesis anchor) to `currentCheckpoint`."
+          },
+          "clientWitnessConsistencyProof": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "maxItems": 65,
+            "description": "RFC 9162 consistency proof binding the client's known witnessed tree size (or non-empty genesis anchor) to `witnessedCheckpoint`."
+          },
+          "currentCheckpoint": {
+            "$ref": "#/components/schemas/TransparencyCheckpointResponse",
+            "description": "Latest ML-DSA-87 log-signed checkpoint covering every included leaf in this bundle."
+          },
+          "inclusions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransparencyInclusionProofEntry"
+            },
+            "maxItems": 1024,
+            "description": "Deduplicated RFC 9162 inclusion proofs for the leaves returned by this response."
+          },
+          "logId": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string",
+            "description": "Authoritative canonical transparency log identifier."
+          },
+          "witnessConsistencyProof": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "maxItems": 65,
+            "description": "RFC 9162 consistency proof binding `witnessedCheckpoint` to `currentCheckpoint`."
+          },
+          "witnessedCheckpoint": {
+            "$ref": "#/components/schemas/TransparencyCheckpointResponse",
+            "description": "Latest quorum-witnessed checkpoint for `logId`."
+          }
+        },
+        "required": [
+          "clientConsistencyProof",
+          "clientWitnessConsistencyProof",
+          "currentCheckpoint",
+          "inclusions",
+          "logId",
+          "witnessConsistencyProof",
+          "witnessedCheckpoint"
+        ],
+        "additionalProperties": {},
+        "description": "Per-log transparency proof bundle binding current and witnessed checkpoints, consistency proofs, and deduplicated leaf inclusion proofs."
+      },
       "TransparencyMonitorEntriesResponse": {
         "type": "object",
         "properties": {
@@ -16790,6 +16897,24 @@
           }
         ],
         "description": "One entry in a tenant-scoped transparency monitor page: either full authorized leaf data or an opaque hash."
+      },
+      "TransparencyProofEnvelope": {
+        "type": "object",
+        "properties": {
+          "logs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransparencyLogProofBundle"
+            },
+            "maxItems": 64,
+            "description": "Distinct per-log proof bundles covering every required transparency leaf in the response."
+          }
+        },
+        "required": [
+          "logs"
+        ],
+        "additionalProperties": {},
+        "description": "Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles."
       },
       "TransparencyRedactedEntryResponse": {
         "type": "object",
@@ -17974,6 +18099,10 @@
           "signingPublicKey": {
             "type": "string",
             "description": "Base64 ML-DSA-87 public key."
+          },
+          "transparencyProof": {
+            "$ref": "#/components/schemas/TransparencyProofEnvelope",
+            "description": "Unified transparency proof envelope proving inclusion of this user's `root_identity_pop` leaf when an active transparency log is configured."
           },
           "userId": {
             "type": "string"
@@ -20108,7 +20237,7 @@
       "get": {
         "operationId": "auth.userIdentity",
         "summary": "Get a complete user identity",
-        "description": "Returns a user's registered signing and encapsulation public keys and fingerprints. Clients never trust the answer alone: they compare it with an identity link or an existing identity pin before using the keys. Any signed-in user may call it; an unknown user returns 404.",
+        "description": "Returns a user's registered signing and encapsulation public keys, fingerprints, required root-identity proof of possession, and an optional unified transparency proof envelope when an active transparency log is configured. Clients may supply `X-Tearleads-Known-Checkpoints` with their pinned per-log tree sizes to receive consistency proofs, and never trust the answer alone before matching an identity link or an existing identity pin. Any signed-in user may call it; an unknown user returns 404.",
         "tags": [
           "Auth"
         ],
@@ -20120,6 +20249,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": false,
+            "in": "header",
+            "name": "x-tearleads-known-checkpoints",
+            "required": false,
+            "schema": {
+              "maxLength": 32768,
+              "minLength": 2,
+              "type": "string",
+              "description": "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints."
             },
             "style": "simple"
           }
@@ -20134,6 +20276,16 @@
               }
             },
             "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -20154,6 +20306,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "500": {
             "content": {
@@ -20179,6 +20341,16 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "X-Tearleads-Known-Checkpoints parses as a JSON object mapping at most 64 valid transparency logIds to { seenTreeSize, witnessedTreeSize } with witnessedTreeSize <= seenTreeSize",
+            "id": "request.transparency-known-checkpoints-header"
+          },
+          {
+            "description": "transparencyProof.logs contains distinct logIds whose checkpoints match each bundle logId and satisfy witnessedCheckpoint.treeSize <= currentCheckpoint.treeSize",
+            "id": "response.transparency-proof-envelope-unique-logs"
           }
         ]
       }

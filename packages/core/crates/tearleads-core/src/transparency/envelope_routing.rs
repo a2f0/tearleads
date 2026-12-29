@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::c2sp::C2spCheckpointNote;
 use super::checkpoint::check_checkpoint_pair_equivocation;
 use super::envelope_parse::{LogProofBundle, MAX_ENVELOPE_LOGS, TransparencyProofEnvelope};
-use super::envelope_types::TransparencyProofError;
+use super::envelope_types::{CheckpointSlot, ConflictingCheckpointRef, TransparencyProofError};
 use super::leaf::TransparencyLeaf;
 use super::manifest::{TransparencyTrustManifest, TrustedTransparencyLog};
 use crate::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -14,7 +14,7 @@ use crate::keying::{KeyingRefusal, KeyingVerificationCode};
 pub(super) fn check_duplicate_bundle_equivocation(
     trusted_log: &TrustedTransparencyLog,
     bundle: &LogProofBundle,
-    seen_notes: &mut Vec<(usize, bool, C2spCheckpointNote)>,
+    seen_notes: &mut Vec<(ConflictingCheckpointRef, C2spCheckpointNote)>,
     bundle_idx: usize,
 ) -> Result<(), TransparencyProofError> {
     let cur_opt = trusted_log
@@ -25,8 +25,16 @@ pub(super) fn check_duplicate_bundle_equivocation(
         .ok();
     let cur_auth = cur_opt.is_some();
     let wit_auth = wit_opt.is_some();
-    for candidate in cur_opt.iter().chain(wit_opt.iter()) {
-        for (prev_idx, prev_is_witnessed, prev) in seen_notes.iter() {
+    let candidates = [
+        cur_opt.as_ref().map(|n| (CheckpointSlot::Current, n)),
+        wit_opt.as_ref().map(|n| (CheckpointSlot::Witnessed, n)),
+    ];
+    for (slot, candidate) in candidates.into_iter().flatten() {
+        let cand_ref = ConflictingCheckpointRef {
+            bundle_index: bundle_idx,
+            slot,
+        };
+        for (prev_ref, prev) in seen_notes.iter() {
             if let Err(err) = check_checkpoint_pair_equivocation(prev, candidate) {
                 return Err(TransparencyProofError::from_refusal(
                     Some(trusted_log.log_id.clone()),
@@ -35,15 +43,27 @@ pub(super) fn check_duplicate_bundle_equivocation(
                 .with_current_authenticated(cur_auth)
                 .with_witnessed_authenticated(wit_auth)
                 .with_bundle_index(bundle_idx)
-                .with_conflicting_checkpoint(*prev_idx, *prev_is_witnessed));
+                .with_conflicting_pair(*prev_ref, cand_ref));
             }
         }
     }
     if let Some(cur) = cur_opt {
-        seen_notes.push((bundle_idx, false, cur));
+        seen_notes.push((
+            ConflictingCheckpointRef {
+                bundle_index: bundle_idx,
+                slot: CheckpointSlot::Current,
+            },
+            cur,
+        ));
     }
     if let Some(wit) = wit_opt {
-        seen_notes.push((bundle_idx, true, wit));
+        seen_notes.push((
+            ConflictingCheckpointRef {
+                bundle_index: bundle_idx,
+                slot: CheckpointSlot::Witnessed,
+            },
+            wit,
+        ));
     }
     Ok(())
 }

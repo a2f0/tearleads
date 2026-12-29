@@ -439,19 +439,19 @@ no old session can survive the reset. The edge stack apply in those scripts
 changes nothing, because the hostnames stayed attached; a plan that would
 create or replace a custom domain means something detached one. Record
 `dig +short api.<domain> @1.1.1.1` (and the app and demo hostnames) before,
-during, and after the reset. To clear a held key, remove its line from
-`.secrets/<tier>/worker.env` first, then pass `TWO_FACTOR_SECRET_KEY_RESET=1`,
-`TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1`, or
-`TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`. Add a signing entry for any new `logId`.
+during, and after the reset. To clear a held key, drop it from `worker.env` and
+pass `TWO_FACTOR_SECRET_KEY_RESET=1`, `TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1`,
+or `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`. Add matching signing (including
+`c2spEd25519SeedBase64`) and witness entries for any new `logId`.
 
 Verify schema initialization and empty application tables before creating test
 identities, matching the latest snapshot and full migration history via
 read-only TLS-verified SQL probes from `postgres`'s `api_connection`.
 
 Use `--skip-terraform` only after infrastructure exists. Record completed
-phases and actual live identities; an orchestration failure is not grounds to
-repeat destructive phases. Once the tier is healthy, rebuild the next selected
-tier before long store uploads.
+phases and actual live identities; an orchestration failure cannot justify
+repeating destructive phases. Once the tier is healthy, rebuild the next tier
+before long store uploads.
 
 ## External and operational state to address
 

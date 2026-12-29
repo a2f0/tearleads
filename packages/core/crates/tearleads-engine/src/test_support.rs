@@ -41,9 +41,14 @@ use crate::sync::hex_lower;
 
 #[path = "test_support_attachments.rs"]
 mod attachments;
+#[path = "test_support_identity.rs"]
+mod identity;
 
 pub(crate) use self::attachments::{
     AttachmentPlace, blob_kek_targets_json, build_signed_attachment_summary_json,
+};
+pub(crate) use self::identity::{
+    test_signed_root_identity_json, test_signed_root_identity_pop, test_signed_user_identity_json,
 };
 
 pub(crate) struct FixedClock(pub(crate) u64);

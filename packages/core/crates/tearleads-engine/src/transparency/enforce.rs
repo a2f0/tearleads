@@ -354,7 +354,7 @@ where
                     current_authenticated: err.current_authenticated,
                     witnessed_authenticated: err.witnessed_authenticated,
                     bundle_index: err.bundle_index,
-                    conflicting_checkpoint: err.conflicting_checkpoint,
+                    conflicting_pair: err.conflicting_pair,
                 },
             ));
         }

@@ -10,6 +10,8 @@ import {
   isDeleteAccountRequest,
   isRegistrationRequest,
   isVerifyRequest,
+  KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
   RegistrationRequestSchema,
   VerifyRequestSchema,
 } from "../request";
@@ -40,6 +42,10 @@ import {
   WebSocketTicketResponseSchema,
 } from "../response";
 import { sha256HexStringSchema } from "../schema";
+import {
+  transparencyKnownCheckpointsHeaderRefinement,
+  transparencyProofEnvelopeUniqueLogsRefinement,
+} from "../transparencyRefinements";
 import { defineJsonOperation, operationFailures } from "./definition";
 
 const AuthPathParamsSchema = z.strictObject({});
@@ -176,17 +182,21 @@ export const destroySessionOperation = defineJsonOperation({
 
 export const userIdentityOperation = defineJsonOperation({
   auth: "session",
-  ...operationFailures([401, 404, 500]),
+  ...operationFailures([400, 401, 404, 409, 500, 503]),
+  headers: OptionalKnownTransparencyCheckpointsHeadersSchema,
   id: "auth.userIdentity",
   summary: "Get a complete user identity",
-  description:
-    "Returns a user's registered signing and encapsulation public keys and fingerprints. Clients never trust the answer alone: they compare it with an identity link or an existing identity pin before using the keys. Any signed-in user may call it; an unknown user returns 404.",
+  description: `Returns a user's registered signing and encapsulation public keys, fingerprints, required root-identity proof of possession, and an optional unified transparency proof envelope when an active transparency log is configured. Clients may supply \`${KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME}\` with their pinned per-log tree sizes to receive consistency proofs, and never trust the answer alone before matching an identity link or an existing identity pin. Any signed-in user may call it; an unknown user returns 404.`,
   method: "GET",
   params: UserIdentityPathParamsSchema,
   path: "/auth/user-identity/{userId}",
   responses: {
     200: UserIdentityResponseSchema,
   },
+  runtimeRefinements: [
+    transparencyKnownCheckpointsHeaderRefinement,
+    transparencyProofEnvelopeUniqueLogsRefinement,
+  ],
 });
 
 export const getAccountDeletionStatusOperation = defineJsonOperation({

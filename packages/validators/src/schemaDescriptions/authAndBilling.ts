@@ -181,6 +181,8 @@ describeSchema(
       "Root-signed proof-of-possession statement submitted at registration.",
     signingKeyFingerprint: "SHA-256 fingerprint of `signingPublicKey`.",
     signingPublicKey: "Base64 ML-DSA-87 public key.",
+    transparencyProof:
+      "Unified transparency proof envelope proving inclusion of this user's `root_identity_pop` leaf when an active transparency log is configured.",
   },
 );
 

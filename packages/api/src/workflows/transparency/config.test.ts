@@ -132,6 +132,21 @@ describe("transparency signing and witness policy config validation", () => {
       }),
     ).toThrow("no matching entry");
 
+    // Active transparency log without a matching witness policy is refused so
+    // deploys cannot silently leave proof-serving endpoints returning 503.
+    expect(() =>
+      validateTransparencyEnvConfig({
+        TRANSPARENCY_ACTIVE_LOG_ID: "transparency.tearleads.com/v1/prod",
+        TRANSPARENCY_LOG_SIGNING_CONFIG_JSON: JSON.stringify([
+          {
+            c2spEd25519SeedBase64: Buffer.alloc(32, 0x12).toString("base64"),
+            logId: "transparency.tearleads.com/v1/prod",
+            mlDsa87SeedBase64: Buffer.alloc(32, 0x11).toString("base64"),
+          },
+        ]),
+      }),
+    ).toThrow("TRANSPARENCY_WITNESS_CONFIG_JSON");
+
     // Non-loopback plaintext http:// URL is refused; vkey format works on https://.
     expect(() =>
       parseTransparencyWitnessConfigJson(

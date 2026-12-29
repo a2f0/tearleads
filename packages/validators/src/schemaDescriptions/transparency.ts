@@ -1,11 +1,19 @@
 import { describeSchema } from "../jsonSchemaAnnotations";
 import {
+  KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY,
+  KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME,
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
+} from "../request";
+import {
   TransparencyCheckpointResponseSchema,
   TransparencyConsistencyProofResponseSchema,
+  TransparencyInclusionProofEntrySchema,
   TransparencyInclusionProofResponseSchema,
   TransparencyLogCheckpointResponseSchema,
+  TransparencyLogProofBundleSchema,
   TransparencyMonitorEntriesResponseSchema,
   TransparencyMonitorEntryResponseSchema,
+  TransparencyProofEnvelopeSchema,
   TransparencyRedactedEntryResponseSchema,
   TransparencySourceCheckpointResponseSchema,
   TransparencyTileResponseSchema,
@@ -178,5 +186,52 @@ describeSchema(
     treeSize: "Signed tree size bounding this page.",
     twoFactorWithheldOrganizationIds:
       "Sorted organization ids where the caller is a verified member whose session lacks required two-factor authentication, so those entries were withheld on this page.",
+  },
+);
+
+describeSchema(
+  OptionalKnownTransparencyCheckpointsHeadersSchema,
+  `Optional request header carrying the client's pinned transparency log tree sizes (\`${KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_NAME}\`).`,
+  {
+    [KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER_KEY]:
+      "JSON object mapping up to 64 transparency logIds to `{ seenTreeSize, witnessedTreeSize }` so the API can attach RFC 9162 consistency proofs from the client's pinned checkpoints.",
+  },
+);
+
+describeSchema(
+  TransparencyInclusionProofEntrySchema,
+  "One deduplicated RFC 9162 Merkle inclusion proof entry inside a multi-log proof bundle.",
+  {
+    auditPath:
+      "Ordered 64-character lowercase hex RFC 6962 sibling hashes from leaf to root.",
+    leafHash: "64-character lowercase hex RFC 6962 leaf digest.",
+    leafIndex: "Zero-based dense leaf index in the transparency log.",
+  },
+);
+
+describeSchema(
+  TransparencyLogProofBundleSchema,
+  "Per-log transparency proof bundle binding current and witnessed checkpoints, consistency proofs, and deduplicated leaf inclusion proofs.",
+  {
+    clientConsistencyProof:
+      "RFC 9162 consistency proof binding the client's known seen tree size (or non-empty genesis anchor) to `currentCheckpoint`.",
+    clientWitnessConsistencyProof:
+      "RFC 9162 consistency proof binding the client's known witnessed tree size (or non-empty genesis anchor) to `witnessedCheckpoint`.",
+    currentCheckpoint:
+      "Latest ML-DSA-87 log-signed checkpoint covering every included leaf in this bundle.",
+    inclusions:
+      "Deduplicated RFC 9162 inclusion proofs for the leaves returned by this response.",
+    logId: "Authoritative canonical transparency log identifier.",
+    witnessConsistencyProof:
+      "RFC 9162 consistency proof binding `witnessedCheckpoint` to `currentCheckpoint`.",
+    witnessedCheckpoint: "Latest quorum-witnessed checkpoint for `logId`.",
+  },
+);
+
+describeSchema(
+  TransparencyProofEnvelopeSchema,
+  "Unified multi-log Gate 3 transparency proof envelope keyed by distinct logId bundles.",
+  {
+    logs: "Distinct per-log proof bundles covering every required transparency leaf in the response.",
   },
 );

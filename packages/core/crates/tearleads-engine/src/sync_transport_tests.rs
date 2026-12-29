@@ -413,7 +413,7 @@ fn ws_codec_round_trips_declarations_and_server_frames() {
 
 #[test]
 fn fetch_and_pin_user_identity_pins_and_refuses_key_equivocation() {
-    use crate::sync::user_identity_step::test_signed_user_identity_json;
+    use crate::test_support::test_signed_user_identity_json;
 
     let dir = TempTestDir::new("sync-id-pin");
     let mut conn = open_chacha_db(&dir, "id.db", 0x15);

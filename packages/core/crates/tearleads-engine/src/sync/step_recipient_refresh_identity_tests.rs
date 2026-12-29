@@ -73,7 +73,7 @@ pub(super) fn identity(
     signing_sk: &[u8],
     recovery: &[u8],
 ) -> Value {
-    let pop = crate::sync::user_identity_step::test_signed_root_identity_pop(
+    let pop = crate::test_support::test_signed_root_identity_pop(
         origin, user_id, signing, signing_sk, recovery,
     );
     json!({

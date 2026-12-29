@@ -59,7 +59,7 @@ export function isValidTransparencyLogId(value: string): boolean {
     .some((segment) => segment === "." || segment === "..");
 }
 
-const transparencyLogIdSchema = registerJsonSchemaFragment(
+export const transparencyLogIdSchema = registerJsonSchemaFragment(
   z.custom<string>(
     (value) => typeof value === "string" && isValidTransparencyLogId(value),
   ),

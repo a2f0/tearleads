@@ -1,0 +1,468 @@
+import type { ApiDatabase } from "@tearleads/api-shared/postgres";
+import {
+  type TransparencyStoredCheckpoint,
+  transparencyLogEntries,
+  transparencyLogPendingLeaves,
+  transparencyLogs,
+} from "@tearleads/api-shared/schema";
+import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
+import type {
+  TransparencyCheckpointResponse,
+  TransparencyInclusionProofEntry,
+  TransparencyLogProofBundle,
+  TransparencyProofEnvelope,
+} from "@tearleads/validators/response";
+import { and, eq, inArray } from "drizzle-orm";
+import { isTransientDatabaseFailure } from "../../utils/databaseErrors";
+import {
+  type SignCheckpointFn,
+  sequenceAndSignTransparencyLog,
+} from "./checkpointSigner";
+import {
+  readTransparencySigningConfigFromEnv,
+  type TransparencyLogSigningKeyConfig,
+} from "./config";
+import { TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY } from "./configValidation";
+import { TransparencyLogError } from "./readLog";
+import {
+  createQuarantinedLeafReporter,
+  type SequenceFailureReporter,
+} from "./sequenceSweep";
+import {
+  buildConsistencyProofFromTiles,
+  buildInclusionProofFromTiles,
+  requiredTilesForConsistencyProof,
+  requiredTilesForInclusionProof,
+  type StoredTransparencyTile,
+  type TransparencyTileCoordinate,
+  tileCoordinateKey,
+} from "./tileEngine";
+import { loadTransparencyTilesByCoordinates } from "./tileStore";
+
+const MAX_ENVELOPE_REQUIRED_LEAVES = 1_024;
+
+export type SigningKeyResolver =
+  | TransparencyLogSigningKeyConfig
+  | (() => TransparencyLogSigningKeyConfig | undefined);
+
+export interface BuildTransparencyProofEnvelopeInput {
+  readonly db: ApiDatabase;
+  readonly knownCheckpoints?: KnownTransparencyCheckpoints | undefined;
+  readonly logId: string;
+  readonly now?: Date | undefined;
+  readonly reportFailure?: SequenceFailureReporter | undefined;
+  readonly requiredLeafHashes: readonly string[];
+  readonly signCheckpoint?: SignCheckpointFn | undefined;
+  readonly signingKey?: SigningKeyResolver | undefined;
+}
+
+function toCheckpointWire(
+  checkpoint: TransparencyStoredCheckpoint,
+): TransparencyCheckpointResponse {
+  return {
+    ...checkpoint,
+    witnessCosignatures: [...checkpoint.witnessCosignatures],
+  };
+}
+
+function resolveFloorSize(
+  knownSize: number | undefined,
+  targetSize: number,
+  genesisTreeSize: number,
+): number {
+  if (knownSize !== undefined && knownSize > 0) {
+    return knownSize <= targetSize ? knownSize : 0;
+  }
+  return genesisTreeSize > 0 && genesisTreeSize <= targetSize
+    ? genesisTreeSize
+    : 0;
+}
+
+async function loadLogAndEntries(
+  db: ApiDatabase,
+  logId: string,
+  uniqueLeafHashes: readonly string[],
+) {
+  const [log] = await db
+    .select()
+    .from(transparencyLogs)
+    .where(eq(transparencyLogs.logId, logId))
+    .limit(1);
+  if (!log || log.status === "draft" || log.status === "aborted") {
+    throw new TransparencyLogError("Transparency log not found", 404);
+  }
+  const entries =
+    uniqueLeafHashes.length === 0
+      ? []
+      : await db
+          .select({
+            leafHash: transparencyLogEntries.leafHash,
+            leafIndex: transparencyLogEntries.leafIndex,
+          })
+          .from(transparencyLogEntries)
+          .where(
+            and(
+              eq(transparencyLogEntries.logId, log.logId),
+              inArray(transparencyLogEntries.leafHash, [...uniqueLeafHashes]),
+            ),
+          );
+  return { entries, log };
+}
+
+function collectTileCoordinates(input: {
+  readonly currentSize: number;
+  readonly leafIndices: readonly number[];
+  readonly seenFloor: number;
+  readonly witnessedFloor: number;
+  readonly witnessedSize: number;
+}): TransparencyTileCoordinate[] {
+  const dedup = new Map<string, TransparencyTileCoordinate>();
+  const add = (coords: readonly TransparencyTileCoordinate[]) => {
+    for (const coord of coords) {
+      dedup.set(tileCoordinateKey(coord), coord);
+    }
+  };
+  if (input.witnessedSize > 0 && input.witnessedSize < input.currentSize) {
+    add(
+      requiredTilesForConsistencyProof(input.witnessedSize, input.currentSize),
+    );
+  }
+  if (input.seenFloor > 0 && input.seenFloor < input.currentSize) {
+    add(requiredTilesForConsistencyProof(input.seenFloor, input.currentSize));
+  }
+  if (input.witnessedFloor > 0 && input.witnessedFloor < input.witnessedSize) {
+    add(
+      requiredTilesForConsistencyProof(
+        input.witnessedFloor,
+        input.witnessedSize,
+      ),
+    );
+  }
+  for (const leafIndex of input.leafIndices) {
+    add(requiredTilesForInclusionProof(leafIndex, input.currentSize));
+  }
+  return [...dedup.values()];
+}
+
+let cachedEnvSigningRaw: string | undefined;
+let cachedEnvSigningKeys:
+  | ReadonlyMap<string, TransparencyLogSigningKeyConfig>
+  | undefined;
+
+/**
+ * Lazily resolves and memoizes the ML-DSA-87 signing key for `logId` from
+ * explicit runtime overrides or `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON` so
+ * read-your-writes draining avoids touching WASM at Worker startup and avoids
+ * re-deriving keys on repeated drains.
+ */
+export function resolveTransparencySigningKey(
+  logId: string,
+  runtimeKeys?:
+    | ReadonlyMap<string, TransparencyLogSigningKeyConfig>
+    | undefined,
+): TransparencyLogSigningKeyConfig | undefined {
+  if (runtimeKeys !== undefined) {
+    return runtimeKeys.get(logId);
+  }
+  const raw = process.env[TRANSPARENCY_LOG_SIGNING_CONFIG_ENV_KEY];
+  if (cachedEnvSigningKeys === undefined || cachedEnvSigningRaw !== raw) {
+    cachedEnvSigningKeys = readTransparencySigningConfigFromEnv();
+    cachedEnvSigningRaw = raw;
+  }
+  return cachedEnvSigningKeys.get(logId);
+}
+
+interface ResolvedLeafEntry {
+  readonly leafHash: string;
+  readonly leafIndex: number;
+}
+
+function resolveInputSigningKey(
+  signingKey: SigningKeyResolver | undefined,
+): TransparencyLogSigningKeyConfig | undefined {
+  return typeof signingKey === "function" ? signingKey() : signingKey;
+}
+
+function needsTransparencyDrain(
+  entries: readonly ResolvedLeafEntry[],
+  uniqueHashes: readonly string[],
+  log: typeof transparencyLogs.$inferSelect,
+): boolean {
+  return (
+    entries.length < uniqueHashes.length ||
+    entries.some((entry) => entry.leafIndex >= log.signedTreeSize) ||
+    log.signedCheckpoint === null
+  );
+}
+
+async function drainTransparencyLogForEnvelope(
+  input: BuildTransparencyProofEnvelopeInput,
+  logId: string,
+  signingKey: TransparencyLogSigningKeyConfig,
+): Promise<void> {
+  try {
+    await sequenceAndSignTransparencyLog(input.db, {
+      logId,
+      ...(input.now === undefined ? {} : { now: input.now }),
+      onQuarantinedLeaf: createQuarantinedLeafReporter(
+        undefined,
+        input.reportFailure,
+      ),
+      ...(input.signCheckpoint === undefined
+        ? {}
+        : { signCheckpoint: input.signCheckpoint }),
+      signingKey,
+    });
+  } catch (error) {
+    if (isTransientDatabaseFailure(error)) {
+      throw error;
+    }
+    throw new TransparencyLogError(
+      "Transparency log sequencing or checkpoint signing failed",
+      503,
+      { cause: error },
+    );
+  }
+}
+
+async function loadAndDrainLogEntries(
+  input: BuildTransparencyProofEnvelopeInput,
+  uniqueHashes: readonly string[],
+) {
+  let { entries, log } = await loadLogAndEntries(
+    input.db,
+    input.logId,
+    uniqueHashes,
+  );
+  if (log.witnessedCheckpoint === null) {
+    throw new TransparencyLogError(
+      "Transparency log has no witnessed checkpoint yet",
+      503,
+    );
+  }
+  const signingKey =
+    log.status === "active" &&
+    needsTransparencyDrain(entries, uniqueHashes, log)
+      ? resolveInputSigningKey(input.signingKey)
+      : undefined;
+
+  if (signingKey !== undefined) {
+    await drainTransparencyLogForEnvelope(input, log.logId, signingKey);
+    ({ entries, log } = await loadLogAndEntries(
+      input.db,
+      input.logId,
+      uniqueHashes,
+    ));
+  }
+
+  if (log.signedCheckpoint === null) {
+    throw new TransparencyLogError(
+      "Transparency log has no signed checkpoint yet",
+      503,
+    );
+  }
+  if (log.witnessedCheckpoint === null) {
+    throw new TransparencyLogError(
+      "Transparency log has no witnessed checkpoint yet",
+      503,
+    );
+  }
+  return {
+    entries,
+    log,
+    signedCheckpoint: log.signedCheckpoint,
+    witnessedCheckpoint: log.witnessedCheckpoint,
+  };
+}
+
+async function classifyMissingLeavesError(
+  db: ApiDatabase,
+  logId: string,
+  missingHashes: readonly string[],
+  hasUnsignedSequencedLeaf: boolean,
+): Promise<TransparencyLogError> {
+  if (hasUnsignedSequencedLeaf) {
+    return new TransparencyLogError(
+      "Required transparency leaf is not yet signed in the log frontier",
+      503,
+    );
+  }
+  const [pendingRow] = await db
+    .select({ pendingSeq: transparencyLogPendingLeaves.pendingSeq })
+    .from(transparencyLogPendingLeaves)
+    .where(
+      and(
+        eq(transparencyLogPendingLeaves.logId, logId),
+        eq(transparencyLogPendingLeaves.status, "pending"),
+        inArray(transparencyLogPendingLeaves.leafHash, [...missingHashes]),
+      ),
+    )
+    .limit(1);
+  if (pendingRow !== undefined) {
+    return new TransparencyLogError(
+      "Required transparency leaf is still pending in the log queue",
+      503,
+    );
+  }
+  return new TransparencyLogError(
+    "Required transparency leaf is not committed in the signed log frontier",
+    409,
+  );
+}
+
+async function resolveCommittedEntries(
+  db: ApiDatabase,
+  logId: string,
+  uniqueHashes: readonly string[],
+  entries: readonly ResolvedLeafEntry[],
+  signedTreeSize: number,
+): Promise<ResolvedLeafEntry[]> {
+  const entryByHash = new Map(
+    entries.map((entry) => [entry.leafHash, entry.leafIndex]),
+  );
+  const resolvedEntries: ResolvedLeafEntry[] = [];
+  const missingHashes: string[] = [];
+  let hasUnsignedSequencedLeaf = false;
+
+  for (const leafHash of uniqueHashes) {
+    const leafIndex = entryByHash.get(leafHash);
+    if (leafIndex === undefined) {
+      missingHashes.push(leafHash);
+    } else if (leafIndex >= signedTreeSize) {
+      hasUnsignedSequencedLeaf = true;
+    } else {
+      resolvedEntries.push({ leafHash, leafIndex });
+    }
+  }
+  if (missingHashes.length > 0 || hasUnsignedSequencedLeaf) {
+    throw await classifyMissingLeavesError(
+      db,
+      logId,
+      missingHashes,
+      hasUnsignedSequencedLeaf,
+    );
+  }
+  resolvedEntries.sort((left, right) => left.leafIndex - right.leafIndex);
+  return resolvedEntries;
+}
+
+function assembleProofBundle(input: {
+  readonly currentSize: number;
+  readonly logId: string;
+  readonly resolvedEntries: readonly ResolvedLeafEntry[];
+  readonly seenFloor: number;
+  readonly signedCheckpoint: TransparencyStoredCheckpoint;
+  readonly tiles: ReadonlyMap<string, StoredTransparencyTile>;
+  readonly witnessedCheckpoint: TransparencyStoredCheckpoint;
+  readonly witnessedFloor: number;
+  readonly witnessedSize: number;
+}): TransparencyLogProofBundle {
+  const { currentSize, seenFloor, tiles, witnessedFloor, witnessedSize } =
+    input;
+  try {
+    const witnessConsistencyProof =
+      witnessedSize > 0 && witnessedSize < currentSize
+        ? buildConsistencyProofFromTiles(witnessedSize, currentSize, tiles)
+        : [];
+    const clientConsistencyProof =
+      seenFloor > 0 && seenFloor < currentSize
+        ? buildConsistencyProofFromTiles(seenFloor, currentSize, tiles)
+        : [];
+    const clientWitnessConsistencyProof =
+      witnessedFloor > 0 && witnessedFloor < witnessedSize
+        ? buildConsistencyProofFromTiles(witnessedFloor, witnessedSize, tiles)
+        : [];
+    const inclusions: TransparencyInclusionProofEntry[] =
+      input.resolvedEntries.map((entry) => ({
+        auditPath: buildInclusionProofFromTiles(
+          entry.leafIndex,
+          currentSize,
+          tiles,
+        ),
+        leafHash: entry.leafHash,
+        leafIndex: entry.leafIndex,
+      }));
+    return {
+      clientConsistencyProof,
+      clientWitnessConsistencyProof,
+      currentCheckpoint: toCheckpointWire(input.signedCheckpoint),
+      inclusions,
+      logId: input.logId,
+      witnessConsistencyProof,
+      witnessedCheckpoint: toCheckpointWire(input.witnessedCheckpoint),
+    };
+  } catch {
+    throw new TransparencyLogError(
+      "Committed transparency tiles are incomplete for proof envelope",
+      500,
+    );
+  }
+}
+
+/**
+ * Builds a unified multi-log Gate 3 [`TransparencyProofEnvelope`] for `logId`,
+ * draining pending leaves / unsigned frontiers for read-your-writes when
+ * `signingKey` is supplied, and fetching all required height-8 Merkle tiles in
+ * one batched database query.
+ */
+export async function buildTransparencyProofEnvelope(
+  input: BuildTransparencyProofEnvelopeInput,
+): Promise<TransparencyProofEnvelope> {
+  const uniqueHashes = [...new Set(input.requiredLeafHashes)].sort();
+  if (uniqueHashes.length > MAX_ENVELOPE_REQUIRED_LEAVES) {
+    throw new TransparencyLogError(
+      "Requested transparency leaf count exceeds proof envelope limit",
+      400,
+    );
+  }
+
+  const { entries, log, signedCheckpoint, witnessedCheckpoint } =
+    await loadAndDrainLogEntries(input, uniqueHashes);
+  const resolvedEntries = await resolveCommittedEntries(
+    input.db,
+    log.logId,
+    uniqueHashes,
+    entries,
+    log.signedTreeSize,
+  );
+
+  const currentSize = log.signedTreeSize;
+  const witnessedSize = log.witnessedTreeSize;
+  const known = input.knownCheckpoints?.[log.logId];
+  const seenFloor = resolveFloorSize(
+    known?.seenTreeSize,
+    currentSize,
+    log.genesisTreeSize,
+  );
+  const witnessedFloor = resolveFloorSize(
+    known?.witnessedTreeSize,
+    witnessedSize,
+    log.genesisTreeSize,
+  );
+
+  const requiredCoords = collectTileCoordinates({
+    currentSize,
+    leafIndices: resolvedEntries.map((entry) => entry.leafIndex),
+    seenFloor,
+    witnessedFloor,
+    witnessedSize,
+  });
+  const tiles = await loadTransparencyTilesByCoordinates(
+    input.db,
+    log.logId,
+    requiredCoords,
+  );
+
+  const bundle = assembleProofBundle({
+    currentSize,
+    logId: log.logId,
+    resolvedEntries,
+    seenFloor,
+    signedCheckpoint,
+    tiles,
+    witnessedCheckpoint,
+    witnessedFloor,
+    witnessedSize,
+  });
+  return { logs: [bundle] };
+}
