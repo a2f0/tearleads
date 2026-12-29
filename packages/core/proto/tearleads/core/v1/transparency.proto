@@ -294,11 +294,14 @@ message VerifyTransparencyCheckpointResponse {
 }
 
 // Parses one C2SP `cosignature/v1` witness signature line and optionally
-// verifies it strictly against `witness_ed25519_public_key` and `note_body`.
+// verifies it strictly against `witness_ed25519_public_key`,
+// `expected_witness_id`, and `note_body` (all three must be set together when
+// verifying so `witness_id` is authenticated against the pinned witness).
 message ParseC2spCosignatureLineRequest {
   string line = 1 [(require_well_formed) = true];
   optional string note_body = 2 [(require_well_formed) = true];
   optional bytes witness_ed25519_public_key = 3;
+  optional string expected_witness_id = 4 [(require_well_formed) = true];
 }
 
 message ParseC2spCosignatureLineSuccess {

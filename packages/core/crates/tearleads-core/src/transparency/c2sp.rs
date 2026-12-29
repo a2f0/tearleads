@@ -415,12 +415,14 @@ pub fn parse_c2sp_cosignature_line(
         raw.get(C2SP_KEY_ID_BYTES + 8..).unwrap_or(&[]),
         "C2SP cosignature signature",
     )?;
-    Ok((
-        witness_name.to_owned(),
-        key_id,
-        u64::from_be_bytes(ts_bytes),
-        sig,
-    ))
+    let timestamp_unix_seconds = u64::from_be_bytes(ts_bytes);
+    if timestamp_unix_seconds > MAX_TRANSPARENCY_SAFE_INT {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "C2SP cosignature timestamp exceeds safe integer bound",
+        );
+    }
+    Ok((witness_name.to_owned(), key_id, timestamp_unix_seconds, sig))
 }
 
 /// Derives the 32-byte Ed25519 verifying public key from a 32-byte secret seed

@@ -16,8 +16,8 @@ use tearleads_proto::v1::{
 use crate::handlers::testing::{assert_malformed, assert_verification_refusal, rpc_call};
 use crate::pqc::ml_dsa87_keygen;
 use crate::transparency::{
-    C2SP_COSIGNATURE_V1_SIG_TYPE, c2sp_key_id, ed25519_public_key_from_seed,
-    format_c2sp_cosignature_line, sign_witness_cosignature_ed25519,
+    C2SP_COSIGNATURE_V1_SIG_TYPE, MAX_TRANSPARENCY_SAFE_INT, c2sp_key_id,
+    ed25519_public_key_from_seed, format_c2sp_cosignature_line, sign_witness_cosignature_ed25519,
 };
 
 const SERVICE: &str = "tearleads.core.v1.TransparencyService";
@@ -306,25 +306,10 @@ fn cosignature_fixture() -> (String, String, [u8; 32], [u8; 4], [u8; 64], String
 }
 
 #[test]
-fn c2sp_cosignature_line_rpc_parses_verifies_and_refuses_invalid_inputs() {
+fn c2sp_cosignature_line_rpc_verifies_and_refuses_tampering_or_relabeling() {
     let (note_body, line, wit_public, key_id, sig_arr, sig_b64) = cosignature_fixture();
     let wrong_public = ed25519_public_key_from_seed(&[0x55u8; 32]);
     let wit_name = "w1.tearleads.com/v1";
-
-    let unverified_resp: ParseC2spCosignatureLineResponse = rpc_call(
-        &format!("{SERVICE}/ParseC2spCosignatureLine"),
-        &ParseC2spCosignatureLineRequest {
-            line: line.clone(),
-            note_body: None,
-            witness_ed25519_public_key: None,
-        },
-    )
-    .unwrap();
-    assert!(matches!(
-        unverified_resp.outcome,
-        Some(parse_c2sp_cosignature_line_response::Outcome::Cosignature(ref c))
-            if c.witness_id == wit_name
-    ));
 
     let verified_resp: ParseC2spCosignatureLineResponse = rpc_call(
         &format!("{SERVICE}/ParseC2spCosignatureLine"),
@@ -332,6 +317,7 @@ fn c2sp_cosignature_line_rpc_parses_verifies_and_refuses_invalid_inputs() {
             line: line.clone(),
             note_body: Some(note_body.clone()),
             witness_ed25519_public_key: Some(wit_public.to_vec()),
+            expected_witness_id: Some(wit_name.to_owned()),
         },
     )
     .unwrap();
@@ -349,8 +335,18 @@ fn c2sp_cosignature_line_rpc_parses_verifies_and_refuses_invalid_inputs() {
     let mut bad_sig = sig_arr;
     bad_sig[0] ^= 0x01;
     let bad_line = format_c2sp_cosignature_line(wit_name, key_id, 1_767_000_000, &bad_sig).unwrap();
+    let spoof_name = "spoof.tearleads.com/v1";
+    let spoof_key_id = c2sp_key_id(spoof_name, C2SP_COSIGNATURE_V1_SIG_TYPE, &wit_public);
+    let relabeled_line =
+        format_c2sp_cosignature_line(spoof_name, spoof_key_id, 1_767_000_000, &sig_arr).unwrap();
 
     for (test_line, pk, code, msg) in [
+        (
+            relabeled_line,
+            wit_public.to_vec(),
+            WireCode::SignerMismatch,
+            "C2SP cosignature witness ID does not match expected witness",
+        ),
         (
             line.clone(),
             weak_pk.to_vec(),
@@ -376,6 +372,7 @@ fn c2sp_cosignature_line_rpc_parses_verifies_and_refuses_invalid_inputs() {
                 line: test_line,
                 note_body: Some(note_body.clone()),
                 witness_ed25519_public_key: Some(pk),
+                expected_witness_id: Some(wit_name.to_owned()),
             },
         )
         .unwrap();
@@ -391,12 +388,60 @@ fn c2sp_cosignature_line_rpc_parses_verifies_and_refuses_invalid_inputs() {
         &ParseC2spCosignatureLineRequest {
             line,
             note_body: Some("x".to_owned()),
-            witness_ed25519_public_key: None,
+            witness_ed25519_public_key: Some(wit_public.to_vec()),
+            expected_witness_id: None,
         },
     )
     .unwrap_err();
     assert_malformed(
         &bad,
-        "note_body and witness_ed25519_public_key must both be set when verifying",
+        "note_body, witness_ed25519_public_key, and expected_witness_id must all be set when verifying",
+    );
+}
+
+#[test]
+fn c2sp_cosignature_line_rpc_parse_only_and_timestamp_bounds() {
+    let (_, line, _, key_id, sig_arr, _) = cosignature_fixture();
+    let wit_name = "w1.tearleads.com/v1";
+    let parse_only = |raw_line: String| -> ParseC2spCosignatureLineResponse {
+        rpc_call(
+            &format!("{SERVICE}/ParseC2spCosignatureLine"),
+            &ParseC2spCosignatureLineRequest {
+                line: raw_line,
+                note_body: None,
+                witness_ed25519_public_key: None,
+                expected_witness_id: None,
+            },
+        )
+        .unwrap()
+    };
+
+    assert!(matches!(
+        parse_only(line).outcome,
+        Some(parse_c2sp_cosignature_line_response::Outcome::Cosignature(ref c))
+            if c.witness_id == wit_name
+    ));
+
+    let at_max =
+        format_c2sp_cosignature_line(wit_name, key_id, MAX_TRANSPARENCY_SAFE_INT, &sig_arr)
+            .unwrap();
+    assert!(matches!(
+        parse_only(at_max).outcome,
+        Some(parse_c2sp_cosignature_line_response::Outcome::Cosignature(ref c))
+            if c.timestamp_unix_seconds == MAX_TRANSPARENCY_SAFE_INT
+    ));
+
+    let over_max =
+        format_c2sp_cosignature_line(wit_name, key_id, MAX_TRANSPARENCY_SAFE_INT + 1, &sig_arr)
+            .unwrap();
+    let parse_c2sp_cosignature_line_response::Outcome::Refusal(refusal) =
+        parse_only(over_max).outcome.unwrap()
+    else {
+        panic!("expected safe-integer refusal");
+    };
+    assert_verification_refusal(
+        &refusal,
+        WireCode::InvalidShape,
+        "C2SP cosignature timestamp exceeds safe integer bound",
     );
 }

@@ -1,5 +1,4 @@
 export {
-  type ParseC2spCosignatureLineInput,
   type ParsedC2spCosignature,
   parseC2spCosignatureLine,
   type SignedRootIdentityPopResult,
@@ -10,8 +9,10 @@ export {
   signTransparencyCheckpoint,
   type VerifiedRootIdentityPop,
   type VerifiedTransparencyCheckpoint,
+  type VerifyC2spCosignatureLineInput,
   type VerifyRootIdentityPopInput,
   type VerifyTransparencyCheckpointInput,
+  verifyC2spCosignatureLine,
   verifyRootIdentityPop,
   verifyTransparencyCheckpoint,
 } from "./transparencyC2spPop";

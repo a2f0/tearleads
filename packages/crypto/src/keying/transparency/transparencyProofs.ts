@@ -18,9 +18,10 @@ import type {
 import type { TransparencyHashSchemeName } from "./transparencyWire";
 
 /**
- * Inclusion and consistency verification for canonical-JSON Merkle trees
- * (retained for `principal_history_index_nodes` proof checks). Both work on
- * tree checkpoints (log id, size, root) rather than signed tree heads.
+ * Inclusion and consistency verification for canonical-JSON
+ * (`principal_history_index_nodes`, default) and RFC 6962 / RFC 9162 binary
+ * (`scheme: "rfc6962_binary"`) Merkle trees. Both work on tree checkpoints
+ * (log id, size, root) rather than signed tree heads.
  *
  * This module reads untyped input into checkpoints and proofs: exact keys,
  * version, integer sizes, and hash strings. The checks on a proof's merits,

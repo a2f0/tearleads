@@ -85,6 +85,7 @@ export function createTransparencyServiceClient(transport: CoreWasmTransport): T
     parseC2spCosignatureLine(request) {
       assertWellFormedString("line", request?.line);
       assertWellFormedString("note body", request?.noteBody);
+      assertWellFormedString("expected witness id", request?.expectedWitnessId);
       return callCoreRpc(transport, "tearleads.core.v1.TransparencyService/ParseC2spCosignatureLine", ParseC2spCosignatureLineRequestSchema, ParseC2spCosignatureLineResponseSchema, request);
     },
   };

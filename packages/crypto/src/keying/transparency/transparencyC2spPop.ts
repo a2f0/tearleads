@@ -1,7 +1,7 @@
 import type { KeyingRefusal } from "@tearleads/core";
 import { bytesToHex } from "../../primitives/hex";
 import { throwCoreRefusal } from "../core/coreRefusal";
-import { runVerifier, throwVerification } from "../core/shared";
+import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import { transparencyClient } from "./transparencyClient";
 import {
@@ -87,10 +87,11 @@ export interface VerifiedTransparencyCheckpoint {
   readonly c2spNoteBody: string;
 }
 
-export interface ParseC2spCosignatureLineInput {
+export interface VerifyC2spCosignatureLineInput {
   readonly line: string;
-  readonly noteBody?: string;
-  readonly witnessEd25519PublicKey?: Uint8Array;
+  readonly noteBody: string;
+  readonly expectedWitnessId: string;
+  readonly witnessEd25519PublicKey: Uint8Array;
 }
 
 export interface ParsedC2spCosignature {
@@ -312,60 +313,79 @@ export async function verifyTransparencyCheckpoint(
   });
 }
 
+function unpackCosignature(cosig: {
+  readonly witnessId: string;
+  readonly keyId: Uint8Array;
+  readonly timestampUnixSeconds: bigint;
+  readonly signature: Uint8Array;
+  readonly signatureBase64: string;
+}): ParsedC2spCosignature {
+  if (cosig.keyId.byteLength !== C2SP_KEY_ID_BYTES) {
+    throw new Error("transparency core returned a malformed C2SP key ID");
+  }
+  if (cosig.signature.byteLength !== ED25519_SIGNATURE_BYTES) {
+    throw new Error("transparency core returned a malformed C2SP signature");
+  }
+  return {
+    witnessId: cosig.witnessId,
+    keyIdHex: bytesToHex(cosig.keyId),
+    timestampUnixSeconds: unpackSafeNonNegativeInteger(
+      cosig.timestampUnixSeconds,
+      "C2SP cosignature timestamp",
+    ),
+    signature: new Uint8Array(cosig.signature),
+    signatureBase64: cosig.signatureBase64,
+  };
+}
+
 /**
- * Parses one C2SP `cosignature/v1` witness signature line and optionally
- * verifies it strictly against `witnessEd25519PublicKey` and `noteBody`.
+ * Parses one C2SP `cosignature/v1` witness signature line without verifying its
+ * Ed25519 signature or witness identity. Call `verifyC2spCosignatureLine` to
+ * authenticate a cosignature against a pinned witness key and checkpoint note.
  */
 export async function parseC2spCosignatureLine(
-  input: ParseC2spCosignatureLineInput,
+  line: string,
 ): Promise<KeyingVerificationResult<ParsedC2spCosignature>> {
-  return runVerifier(async () => {
-    const hasNote = input.noteBody !== undefined;
-    const hasKey = input.witnessEd25519PublicKey !== undefined;
-    if (hasNote !== hasKey) {
-      throwVerification(
-        "invalid_shape",
-        "noteBody and witnessEd25519PublicKey must both be set when verifying",
-      );
-    }
-    const cosig = unwrapOutcome(
-      "cosignature",
-      transparencyClient.parseC2spCosignatureLine({
-        line: wireWellFormedString(input.line, "C2SP cosignature line"),
-        ...(input.noteBody === undefined
-          ? {}
-          : {
-              noteBody: wireWellFormedString(
-                input.noteBody,
-                "C2SP cosignature noteBody",
-              ),
-            }),
-        ...(input.witnessEd25519PublicKey === undefined
-          ? {}
-          : {
-              witnessEd25519PublicKey: wireFixedBytes(
-                input.witnessEd25519PublicKey,
-                ED25519_KEY_BYTES,
-                "C2SP witness Ed25519 public key",
-              ),
-            }),
-      }).outcome,
-    );
-    if (cosig.keyId.byteLength !== C2SP_KEY_ID_BYTES) {
-      throw new Error("transparency core returned a malformed C2SP key ID");
-    }
-    if (cosig.signature.byteLength !== ED25519_SIGNATURE_BYTES) {
-      throw new Error("transparency core returned a malformed C2SP signature");
-    }
-    return {
-      witnessId: cosig.witnessId,
-      keyIdHex: bytesToHex(cosig.keyId),
-      timestampUnixSeconds: unpackSafeNonNegativeInteger(
-        cosig.timestampUnixSeconds,
-        "C2SP cosignature timestamp",
+  return runVerifier(async () =>
+    unpackCosignature(
+      unwrapOutcome(
+        "cosignature",
+        transparencyClient.parseC2spCosignatureLine({
+          line: wireWellFormedString(line, "C2SP cosignature line"),
+        }).outcome,
       ),
-      signature: new Uint8Array(cosig.signature),
-      signatureBase64: cosig.signatureBase64,
-    };
-  });
+    ),
+  );
+}
+
+/**
+ * Parses and strictly verifies one C2SP `cosignature/v1` witness signature line
+ * against `expectedWitnessId`, `witnessEd25519PublicKey`, and `noteBody`.
+ */
+export async function verifyC2spCosignatureLine(
+  input: VerifyC2spCosignatureLineInput,
+): Promise<KeyingVerificationResult<ParsedC2spCosignature>> {
+  return runVerifier(async () =>
+    unpackCosignature(
+      unwrapOutcome(
+        "cosignature",
+        transparencyClient.parseC2spCosignatureLine({
+          line: wireWellFormedString(input.line, "C2SP cosignature line"),
+          noteBody: wireWellFormedString(
+            input.noteBody,
+            "C2SP cosignature noteBody",
+          ),
+          expectedWitnessId: wireWellFormedString(
+            input.expectedWitnessId,
+            "C2SP expectedWitnessId",
+          ),
+          witnessEd25519PublicKey: wireFixedBytes(
+            input.witnessEd25519PublicKey,
+            ED25519_KEY_BYTES,
+            "C2SP witness Ed25519 public key",
+          ),
+        }).outcome,
+      ),
+    ),
+  );
 }

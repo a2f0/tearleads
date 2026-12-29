@@ -127,7 +127,7 @@ pub(super) fn handle_sign_transparency_checkpoint(
         Some(bytes) => Some(digest(bytes, "map_root")?),
         None => None,
     };
-    let c2sp_seed: Option<[u8; ED25519_SECRET_KEY_BYTES]> =
+    let c2sp_seed: Option<&[u8; ED25519_SECRET_KEY_BYTES]> =
         match request.c2sp_ed25519_seed.as_deref() {
             Some(bytes) => Some(
                 bytes
@@ -136,7 +136,7 @@ pub(super) fn handle_sign_transparency_checkpoint(
             ),
             None => None,
         };
-    let outcome = match sign_checkpoint_inner(request, log_root, map_root, c2sp_seed.as_ref()) {
+    let outcome = match sign_checkpoint_inner(request, log_root, map_root, c2sp_seed) {
         Ok(signed) => Outcome::Signed(signed),
         Err(refusal) => Outcome::Refusal(refusal.into()),
     };
@@ -232,25 +232,26 @@ pub(super) fn handle_parse_c2sp_cosignature_line(
     request: &proto::ParseC2spCosignatureLineRequest,
 ) -> Result<proto::ParseC2spCosignatureLineResponse, CoreError> {
     use proto::parse_c2sp_cosignature_line_response::Outcome;
-    let verify_pair = match (
+    let verify_target = match (
         request.note_body.as_deref(),
         request.witness_ed25519_public_key.as_deref(),
+        request.expected_witness_id.as_deref(),
     ) {
-        (None, None) => None,
-        (Some(note), Some(pk_bytes)) => {
-            let pk: [u8; ED25519_PUBLIC_KEY_BYTES] = pk_bytes
+        (None, None, None) => None,
+        (Some(note), Some(pk_bytes), Some(expected_witness_id)) => {
+            let pk: &[u8; ED25519_PUBLIC_KEY_BYTES] = pk_bytes
                 .try_into()
                 .map_err(|_| invalid("witness_ed25519_public_key must be 32 bytes".to_owned()))?;
-            Some((note, pk))
+            Some((note, pk, expected_witness_id))
         }
         _ => {
             return Err(invalid(
-                "note_body and witness_ed25519_public_key must both be set when verifying"
+                "note_body, witness_ed25519_public_key, and expected_witness_id must all be set when verifying"
                     .to_owned(),
             ));
         }
     };
-    let outcome = match parse_cosignature_inner(&request.line, verify_pair) {
+    let outcome = match parse_cosignature_inner(&request.line, verify_target) {
         Ok(cosig) => Outcome::Cosignature(cosig),
         Err(refusal) => Outcome::Refusal(refusal.into()),
     };
@@ -261,18 +262,24 @@ pub(super) fn handle_parse_c2sp_cosignature_line(
 
 fn parse_cosignature_inner(
     line: &str,
-    verify_pair: Option<(&str, [u8; ED25519_PUBLIC_KEY_BYTES])>,
+    verify_target: Option<(&str, &[u8; ED25519_PUBLIC_KEY_BYTES], &str)>,
 ) -> KeyingResult<proto::ParseC2spCosignatureLineSuccess> {
     let (witness_id, key_id, timestamp_unix_seconds, sig) = parse_c2sp_cosignature_line(line)?;
-    if let Some((note_body, pk)) = verify_pair {
-        if !ed25519_is_valid_public_key(&pk) {
+    if let Some((note_body, pk, expected_witness_id)) = verify_target {
+        if witness_id != expected_witness_id {
+            return refuse(
+                KeyingVerificationCode::SignerMismatch,
+                "C2SP cosignature witness ID does not match expected witness",
+            );
+        }
+        if !ed25519_is_valid_public_key(pk) {
             return refuse(
                 KeyingVerificationCode::InvalidShape,
                 "witness Ed25519 public key is invalid or small-order",
             );
         }
         let _ = C2spCheckpointNote::parse(note_body)?;
-        let expected_id = c2sp_key_id(&witness_id, C2SP_COSIGNATURE_V1_SIG_TYPE, &pk);
+        let expected_id = c2sp_key_id(expected_witness_id, C2SP_COSIGNATURE_V1_SIG_TYPE, pk);
         if key_id != expected_id {
             return refuse(
                 KeyingVerificationCode::HashMismatch,
@@ -280,7 +287,7 @@ fn parse_cosignature_inner(
             );
         }
         let msg = c2sp_cosignature_v1_message(timestamp_unix_seconds, note_body);
-        if !ed25519_verify_strict(&pk, msg.as_bytes(), &sig) {
+        if !ed25519_verify_strict(pk, msg.as_bytes(), &sig) {
             return refuse(
                 KeyingVerificationCode::SignatureMismatch,
                 "C2SP cosignature Ed25519 signature verification failed",

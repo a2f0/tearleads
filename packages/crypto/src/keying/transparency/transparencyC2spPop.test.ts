@@ -14,6 +14,7 @@ import {
   parseC2spCosignatureLine,
   signRootIdentityPop,
   signTransparencyCheckpoint,
+  verifyC2spCosignatureLine,
   verifyRootIdentityPop,
   verifyTransparencyCheckpoint,
   verifyTransparencyConsistencyProof,
@@ -271,16 +272,17 @@ describe("@tearleads/crypto/transparency", () => {
     tsBuf.writeBigUInt64BE(BigInt(ts));
     const line = `\u2014 ${witName} ${Buffer.concat([keyId, tsBuf, sig]).toString("base64")}\n`;
 
-    const parseOnly = await parseC2spCosignatureLine({ line });
+    const parseOnly = await parseC2spCosignatureLine(line);
     expect(parseOnly.ok).toBe(true);
     if (parseOnly.ok) {
       expect(parseOnly.value.witnessId).toBe(witName);
       expect(parseOnly.value.timestampUnixSeconds).toBe(ts);
     }
 
-    const verifiedCosig = await parseC2spCosignatureLine({
+    const verifiedCosig = await verifyC2spCosignatureLine({
       line,
       noteBody: signed.c2spNoteBody,
+      expectedWitnessId: witName,
       witnessEd25519PublicKey: wit.publicKey,
     });
     expect(verifiedCosig.ok).toBe(true);
@@ -292,22 +294,45 @@ describe("@tearleads/crypto/transparency", () => {
       expect(verifiedCosig.value.signature).toEqual(sig);
     }
 
-    // Mismatched verification arguments (noteBody without key) refuse cleanly.
-    const partial = await parseC2spCosignatureLine({
-      line,
+    // Relabeling a valid cosignature with another witness name & recomputed key ID is refused.
+    const spoofName = "spoof.tearleads.com/v1";
+    const spoofKeyId = new Uint8Array(
+      createHash("sha256")
+        .update(`${spoofName}\n`)
+        .update(Uint8Array.of(0x04))
+        .update(wit.publicKey)
+        .digest()
+        .subarray(0, 4),
+    );
+    const spoofLine = `\u2014 ${spoofName} ${Buffer.concat([spoofKeyId, tsBuf, sig]).toString("base64")}\n`;
+    const relabeled = await verifyC2spCosignatureLine({
+      line: spoofLine,
       noteBody: signed.c2spNoteBody,
+      expectedWitnessId: witName,
+      witnessEd25519PublicKey: wit.publicKey,
     });
-    expect(partial.ok).toBe(false);
-    if (!partial.ok) {
-      expect(partial.error.code).toBe("invalid_shape");
+    expect(relabeled.ok).toBe(false);
+    if (!relabeled.ok) {
+      expect(relabeled.error.code).toBe("signer_mismatch");
+    }
+
+    // Timestamp above MAX_SAFE_INTEGER refuses cleanly with invalid_shape in Rust.
+    const overSafeBuf = Buffer.alloc(8);
+    overSafeBuf.writeBigUInt64BE(BigInt(Number.MAX_SAFE_INTEGER) + 1n);
+    const overSafeLine = `\u2014 ${witName} ${Buffer.concat([keyId, overSafeBuf, sig]).toString("base64")}\n`;
+    const overSafe = await parseC2spCosignatureLine(overSafeLine);
+    expect(overSafe.ok).toBe(false);
+    if (!overSafe.ok) {
+      expect(overSafe.error.code).toBe("invalid_shape");
     }
 
     // Weak (identity point) Ed25519 public key refuses with invalid_shape.
     const weakKey = new Uint8Array(32);
     weakKey[0] = 1;
-    const weakResult = await parseC2spCosignatureLine({
+    const weakResult = await verifyC2spCosignatureLine({
       line,
       noteBody: signed.c2spNoteBody,
+      expectedWitnessId: witName,
       witnessEd25519PublicKey: weakKey,
     });
     expect(weakResult.ok).toBe(false);

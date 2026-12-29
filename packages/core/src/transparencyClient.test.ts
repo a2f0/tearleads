@@ -448,10 +448,34 @@ describe("Hardened TransparencyServiceClient over Rust WASM", () => {
       line,
       noteBody: body,
       witnessEd25519PublicKey: witEd.publicKey,
+      expectedWitnessId: witName,
     });
     expect(parsedCosig.outcome.case).toBe("cosignature");
     if (parsedCosig.outcome.case !== "cosignature") return;
     expect(parsedCosig.outcome.value.witnessId).toBe(witName);
     expect(parsedCosig.outcome.value.timestampUnixSeconds).toBe(ts);
+
+    // Relabeling a valid cosignature line under another witness name is refused.
+    const spoofName = "spoof.tearleads.com/v1";
+    const spoofKeyId = createHash("sha256")
+      .update(
+        Buffer.concat([Buffer.from(`${spoofName}\n\x04`), witEd.publicKey]),
+      )
+      .digest()
+      .subarray(0, 4);
+    const spoofRaw = Buffer.from(rawCosig);
+    spoofKeyId.copy(spoofRaw, 0);
+    const relabeled = transparency.parseC2spCosignatureLine({
+      line: `\u2014 ${spoofName} ${spoofRaw.toString("base64")}\n`,
+      noteBody: body,
+      witnessEd25519PublicKey: witEd.publicKey,
+      expectedWitnessId: witName,
+    });
+    expect(relabeled.outcome.case).toBe("refusal");
+    if (relabeled.outcome.case === "refusal") {
+      expect(relabeled.outcome.value.code).toBe(
+        KeyingVerificationCode.SIGNER_MISMATCH,
+      );
+    }
   });
 });
