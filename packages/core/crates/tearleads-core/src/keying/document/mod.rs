@@ -8,6 +8,7 @@ mod content_key_bundle_verification;
 mod content_key_keyring;
 pub mod header;
 mod js;
+pub mod peer_spans;
 
 pub use self::content_key_bridge::{
     BridgeBinding, DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
@@ -26,6 +27,11 @@ pub use self::content_key_keyring::{
     expected_sealed_keyring_bytes, sealed_keyring_part_bytes,
 };
 pub use self::js::{Held, ValueSet};
+pub use self::peer_spans::{
+    CommittedDocumentPeer, DocumentPeerCounter, DocumentPeerFrontier, DocumentPeerOwner,
+    DocumentPeerVerdict, DocumentPeerVerdictOutcome, DocumentUpdatePeers,
+    ROOT_PEER_OWNER_DEVICE_ID, canonical_peer_owner_device_id, judge_document_peer_spans,
+};
 use super::enums::{
     ContentObjectKind, normalize_content_object_kind, normalize_content_record_encryption_suite,
 };
@@ -120,5 +126,7 @@ pub fn content_record_nonce_domain_hash(domain: JsValue<'_>) -> KeyingResult<[u8
 
 #[cfg(test)]
 mod content_key_tests;
+#[cfg(test)]
+mod peer_spans_tests;
 #[cfg(test)]
 mod tests;

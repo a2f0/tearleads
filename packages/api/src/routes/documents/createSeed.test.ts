@@ -58,10 +58,20 @@ test("a seeded create commits its seed in the create transaction", async () => {
   expect(await listStoredDocumentUpdateIds(created.id)).toEqual([updateId]);
   // A new document has no committed peers, so the seed claims its own.
   const owners = await db
-    .select({ ownerUserId: documentPeerOwners.ownerUserId })
+    .select({
+      ownerDeviceId: documentPeerOwners.ownerDeviceId,
+      ownerKeyFingerprint: documentPeerOwners.ownerKeyFingerprint,
+      ownerUserId: documentPeerOwners.ownerUserId,
+    })
     .from(documentPeerOwners)
     .where(eq(documentPeerOwners.documentId, created.id));
-  expect(owners).toEqual([{ ownerUserId: owner.userId }]);
+  expect(owners).toEqual([
+    {
+      ownerDeviceId: "root",
+      ownerKeyFingerprint: owner.fingerprint,
+      ownerUserId: owner.userId,
+    },
+  ]);
 });
 
 test("a seed skips its billing check only for the organization the create admitted", async () => {

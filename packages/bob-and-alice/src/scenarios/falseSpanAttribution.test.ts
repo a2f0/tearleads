@@ -185,6 +185,7 @@ async function forgeSpanOnPeer(input: {
   const [forgedId] = sentUpdateIds(liar, sentBefore);
   if (!forgedId) throw new Error("Expected the forged update to be sent");
   return {
+    device: liar,
     forgedId,
     writes: documentWrites(liar, document.documentId, sentBefore),
   };
@@ -248,10 +249,11 @@ test("local attribution ledger ignores void overclaims, credits Bob's later vali
   // update after all, as a second void one.
   primary(alice).setOnline(false);
 
-  // Bob's other device, on its own peer, makes the same claim. The API
-  // stores it, since Bob owns the peer, and every reader voids it.
+  // Bob's sibling device, under the SAME user, attempts the same overclaim on
+  // Bob's first device's peer. Under per-device peer ownership, the API
+  // refuses sibling devices outright with 409 document_sync_peer_owned.
   const otherBobDevice = await world.newDevice(bob);
-  const forged = await forgeSpanOnPeer({
+  const siblingRefused = await forgeSpanOnPeer({
     document,
     forger: otherBobDevice,
     next,
@@ -260,16 +262,75 @@ test("local attribution ledger ignores void overclaims, credits Bob's later vali
     user: bob,
     world,
   });
+  expect(siblingRefused.writes.length).toBeGreaterThan(0);
+  expect(
+    siblingRefused.writes.every(
+      ({ errorCode, status }) =>
+        status === 409 && errorCode === "document_sync_peer_owned",
+    ),
+  ).toBe(true);
+  siblingRefused.device.setOnline(false);
+
+  // Only the owning device itself can submit an overclaim past its peer's
+  // frontier. A third device of Bob establishes its own peer, captures a
+  // pre-forge backup, and uploads a self-overclaiming update on its own peer.
+  // The API stores it, and every reader's Rust pull judge voids it.
+  const thirdBobDevice = await world.newDevice(bob);
+  await world.editDocument(bob, document, "seed\nbob\nthird\n", thirdBobDevice);
+  expect(await readText(reader, world.documentRef(document))).toBe(
+    "seed\nbob\nthird\n",
+  );
+  const afterThirdAttribution = await readLocalAttribution(reader, localId);
+  const [thirdRun] = afterThirdAttribution.spans.filter(
+    (run) => run.writerUserId === bob.userId && run.peerId !== bobPeer,
+  );
+  if (!thirdRun) throw new Error("Expected a span of Bob's third device edit");
+  const thirdPeer = thirdRun.peerId;
+  const thirdNext = thirdRun.endCounter;
+  const [saltRow] = thirdBobDevice.storage.sql.all(
+    "SELECT peer_salt FROM documents WHERE document_id = ?",
+    [document.documentId],
+  );
+  const rawPeerSalt = saltRow ? Reflect.get(saltRow, "peer_salt") : null;
+  const savedPeerSalt = typeof rawPeerSalt === "string" ? rawPeerSalt : null;
+  const preForgeBackup = await thirdBobDevice.exportBackup();
+
+  const forged = await forgeSpanOnPeer({
+    document,
+    forger: thirdBobDevice,
+    next: thirdNext,
+    peerId: thirdPeer,
+    text: "seed\nbob\nthird\noverclaim\n",
+    user: bob,
+    world,
+  });
   expect(forged.writes.at(-1)).toEqual({ errorCode: undefined, status: 200 });
   const forgedId = forged.forgedId;
 
-  // Bob voids the overclaim, then makes the operations it claimed two minutes
-  // on as a valid change of his own.
+  // Bob's first device voids the overclaim; thirdBobDevice rewinds to its
+  // pre-forge state on the same peer (preserving peer_salt as a raw storage
+  // rollback would) and makes the operations it claimed two minutes on as a
+  // valid change covering the exact counters the void update overclaimed.
   expect(await readText(reader, world.documentRef(document))).toBe(
-    "seed\nbob\n",
+    "seed\nbob\nthird\n",
+  );
+  const rewoundThird = await world.reloadDevice(bob, forged.device, false);
+  await rewoundThird.restoreBackup(preForgeBackup);
+  rewoundThird.storage.sql.run(
+    "UPDATE documents SET peer_salt = ? WHERE document_id = ?",
+    [savedPeerSalt, document.documentId],
   );
   setSystemTime(new Date(Date.now() + 2 * CLOCK_AHEAD_NOTICE_MS));
-  await world.editDocument(bob, document, "seed\nbob\nbob again\n", reader);
+  rewoundThird.setOnline(true);
+  await world.editDocument(
+    bob,
+    document,
+    "seed\nbob\nthird\nbob again\n",
+    rewoundThird,
+  );
+  expect(await readText(reader, world.documentRef(document))).toBe(
+    "seed\nbob\nthird\nbob again\n",
+  );
 
   const voidIds = await listEngineDocumentFinalVoidUpdateIds(
     reader.engine,
@@ -299,10 +360,12 @@ test("local attribution ledger ignores void overclaims, credits Bob's later vali
   ] as ReadonlyArray<ReadonlyArray<DocumentVerifiedAttributionSpan>>) {
     expect(spans.some((span) => span.updateId === forgedId)).toBe(false);
     expect(creditedWith(spans, bobPeer, 0)).toEqual([bob.userId]);
-    expect(creditedWith(spans, bobPeer, next)).toEqual([bob.userId]);
+    expect(creditedWith(spans, thirdPeer, 0)).toEqual([bob.userId]);
+    expect(creditedWith(spans, thirdPeer, thirdNext)).toEqual([bob.userId]);
   }
   expect(attribution.peerWriters[bobPeer]?.writerUserId).toBe(bob.userId);
-  expect(sessionSlice.peerWriters[bobPeer]?.writerUserId).toBe(bob.userId);
+  expect(attribution.peerWriters[thirdPeer]?.writerUserId).toBe(bob.userId);
+  expect(sessionSlice.peerWriters[thirdPeer]?.writerUserId).toBe(bob.userId);
   expect(blameRes.result.blame.textBlame?.unattributedCharacterCount).toBe(0);
   expect(
     blameRes.result.blame.contributors.map((entry) => entry.writerUserId),
@@ -326,7 +389,7 @@ test("local attribution ledger ignores void overclaims, credits Bob's later vali
   try {
     expect(
       history.stops.filter(
-        (stop) => stop.peerId === bobPeer && stop.startCounter === next,
+        (stop) => stop.peerId === thirdPeer && stop.startCounter === thirdNext,
       ),
     ).toHaveLength(1);
     for (const stop of history.stops) {

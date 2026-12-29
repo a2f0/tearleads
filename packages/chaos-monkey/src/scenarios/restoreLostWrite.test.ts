@@ -154,7 +154,7 @@ test("while the original writer is offline, collaborators hit document_sync_peer
 
   await expect(
     world.editDocument(bob, document, "seed\nlost\nbob\n", bobDevice),
-  ).rejects.toThrow("Document peer is owned by another user");
+  ).rejects.toThrow("Document peer is owned by another device");
   expect(refusalCodes(bobDevice)).toContain("document_sync_peer_owned");
 
   // Safe explicit recovery if Alice's device is permanently gone: save a copy

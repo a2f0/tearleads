@@ -3822,7 +3822,7 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description A Loro peer the request extended that another user owns, or depends on past its committed frontier. */
+        /** @description A Loro peer the request extended that another device owns, or depends on past its committed frontier. */
         DocumentPeerFrontier: {
             /** @description End (exclusive) of the peer's committed operations; the request may re-assert counters below it. */
             committedEndCounter: number;
@@ -3946,12 +3946,12 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another user's peer or off uncommitted dependencies, or stop. */
+        /** @description A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another device's peer or off uncommitted dependencies, or stop. */
         DocumentSyncErrorResponse: {
             /** @enum {string} */
             code: "document_sync_conflict" | "document_sync_dependency_uncommitted" | "document_sync_descendant_rekeys_required" | "document_sync_peer_owned" | "document_sync_state_stale" | "document_sync_update_id_conflict";
             error: string;
-            /** @description With `document_sync_peer_owned`, up to 64 peers another user owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request. */
+            /** @description With `document_sync_peer_owned`, up to 64 peers another device owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request. */
             peerFrontiers?: components["schemas"]["DocumentPeerFrontier"][];
             /** @description With `document_sync_state_stale` from a carried rekey, up to 16 current principal heads to recover before replanning; advisory only. */
             principalHeads?: components["schemas"]["ReferencedPrincipalStateResponse"][];

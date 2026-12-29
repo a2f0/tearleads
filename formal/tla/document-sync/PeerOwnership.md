@@ -13,13 +13,16 @@ who read a device's peer from history could commit that peer's next counters
 before the device's own update landed, and every reader then voided the
 device's update.
 
-The server now walks a request's spans under the document lock. A span ending
+The server walks a request's spans under the document lock. A span ending
 at or below F re-asserts committed counters, which any writer may do. A span
-past F claims an unowned peer for its writer's user, passes on a peer that
-user owns, and refuses the whole request on a peer another user owns, naming
-the refused peers with their frontiers. Peers are secret per record (part
-B1a), so nobody can name an honest device's peer before that peer's first
-commit, and that first commit claims it.
+past F claims an unowned peer for its writer's signing device
+`(owner_user_id, owner_device_id, owner_key_fingerprint)`, passes on a peer
+that exact signing device owns (preserving ownership across `UserDeviceState`
+state-hash rotations because `owner_device_id` stores the canonical device
+UUID or `"root"`), and refuses the whole request on a peer another user or
+same-user sibling device owns, naming the refused peers with their frontiers.
+Peers are secret per record (part B1a), so nobody can name an honest device's
+peer before that peer's first commit, and that first commit claims it.
 
 If a full copy of a document's history is recreated under another user, that
 recreation claims every peer the copy carries for the republisher. A device
@@ -52,23 +55,26 @@ forged update.
 
 ## Actors
 
-- Two honest devices, each its own user, edit at the next counter of their
-  current peer (`Edit`, at most `MaxEdits` each). They submit their queue,
-  alone or with everything they hold (`Submit`). Carrying everything stands
-  for a lagging delta or a republished history that re-asserts every peer from
-  counter 0, and one the server refuses stays queued. They import the
-  committed log (`Pull`) and record what they saw committed (`known`).
+- Two honest devices (`<< "u1", "d1" >>` and `<< "u2", "d2" >>`) edit at the
+  next counter of their current peer (`Edit`, at most `MaxEdits` each). They
+  submit their queue, alone or with everything they hold (`Submit`). Carrying
+  everything stands for a lagging delta or a republished history that
+  re-asserts every peer from counter 0, and one the server refuses stays
+  queued. They import the committed log (`Pull`) and record what they saw
+  committed (`known`).
 - A refused device forks at `ForkPoint` and rebases its unsent operations onto
   a fresh secret peer (`Rebase`) when the refusal's frontiers cover what it saw
   committed (`SeenCommitted`), or relays the missing committed operations under
   their original op ids (`Relay`) when a stale owner recreation lowered a
   peer's frontier below `SeenCommitted` on a dependency refusal.
-- A dishonest member commits forged content at one counter of a peer it can
-  name (`Forge`): a re-assertion below F, or the peer's next counter. Or it
-  commits an op on its own peer whose payload depends on a nameable peer's
-  next counter, declaring that dependency or none (`ForgeDependent`). It can
-  name peers in the committed log, and with `PublicPeers` every device's
-  current peer (`Nameable`).
+- Two attackers — another user (`Dishonest = << "x", "dx" >>`) and a
+  compromised sibling device of Device 1's own user
+  (`SiblingDishonest = << "u1", "d_evil" >>`) — commit forged content at one
+  counter of a peer they can name (`Forge`): a re-assertion below F, or the
+  peer's next counter. `Dishonest` can also commit an op on its own peer whose
+  payload depends on a nameable peer's next counter, declaring that dependency
+  or none (`ForgeDependent`). Attackers can name peers in the committed log,
+  and with `PublicPeers` every device's current peer (`Nameable`).
 - A republisher recreates the document from its full committed history
   (`Recreate`), claiming every peer in that history without losing committed
   operations, or a stale sibling device of owner `u1` recreates the document
@@ -95,8 +101,8 @@ uncommitted dependencies.
 
 | Model action or predicate | Production implementation |
 | --- | --- |
-| `Submit` / `Refuses` / `Preempting` / `Uncommitted` | [`claimDocumentPeers`](../../../packages/api/src/documents/documentPeerOwners.ts), called from [`appendDocumentUpdates`](../../../packages/api/src/workflows/documents/mutations/appendOutgoingUpdates.ts) with the request's newly verified updates while the document head lock is held; its pure core [`judgeDocumentPeerSpans`](../../../packages/validators/src/documentPeerSpans.ts) (in the validators package) walks each update's declared dependencies, then its spans, in request order and raises each frontier as it goes |
-| `Owner` | a `document_peer_owners` row ([`documentPeerOwners`](../../../packages/api-shared/src/schema/documentPeerOwners.ts)); `claimDocumentPeers` inserts a claim for each unowned peer carrying a span past its committed frontier |
+| `Submit` / `Refuses` / `Preempting` / `Uncommitted` | [`claimDocumentPeers`](../../../packages/api/src/documents/documentPeerOwners.ts), called from [`appendDocumentUpdates`](../../../packages/api/src/workflows/documents/mutations/appendOutgoingUpdates.ts) with the request's newly verified updates and verified signer identity while the document head lock is held; its pure Rust core [`judge_document_peer_spans`](../../../packages/core/crates/tearleads-core/src/keying/document/peer_spans.rs) (exposed via [`judgeDocumentPeerSpans`](../../../packages/crypto/src/keying/documentAccess/documentPeerSpans.ts)) canonicalizes the signer device via [`parse_artifact_signer`](../../../packages/core/crates/tearleads-core/src/canonical/artifact_signer.rs), walks each update's declared dependencies, then its spans, in request order, and raises each frontier as it goes |
+| `Owner` | a `document_peer_owners` row ([`documentPeerOwners`](../../../packages/api-shared/src/schema/documentPeerOwners.ts)) keyed by `document_id` and `peer_id` and storing `owner_user_id`, `owner_device_id`, and `owner_key_fingerprint`; `claimDocumentPeers` inserts a claim for each unowned peer carrying a span past its committed frontier |
 | `Frontier` | [`readCommittedDocumentPeers`](../../../packages/api/src/documents/documentPeerOwners.ts), which reads each named peer's highest committed span end with its owner row |
 | `RefusedPeers` / `refusal` | the 409 `document_sync_peer_owned`, or `document_sync_dependency_uncommitted` when no span is refused, whose `peerFrontiers` name at most [`MAX_DOCUMENT_PEER_FRONTIERS`](../../../packages/validators/src/response/documentSyncError.ts) refused peers with the frontier committed before the request, which rolls back |
 | `deps` and an entry's declared set | the `dependencyVersionVector` that [`encrypt_document_loro_update`](../../../packages/core/crates/tearleads-engine/src/sync/crypto_records.rs) reads from the payload with [`get_import_blob_metadata`](../../../packages/core/crates/tearleads-engine/src/crdt/version_vectors.rs) (mirroring [`getImportBlobMetadata`](../../../packages/loro/src/importMetadata.ts)) and signs in [`computeDocumentContentRecordMetadataHash`](../../../packages/crypto/src/keying/core/canonical.ts); the server stores it in `documentUpdates.dependencyVersionVector` and serves it |
@@ -108,8 +114,10 @@ uncommitted dependencies.
 | `Unreadable` | [`judge_decrypted_update_on_scratch`](../../../packages/core/crates/tearleads-engine/src/sync/document_pull_judge.rs), which voids at stage `loro_metadata` ([`DocumentVoidStage.LoroMetadata`](../../../packages/core/crates/tearleads-client/src/repos/verdicts_types.rs)) an update whose decoded dependencies differ from its declared ones |
 | `Forge` / `ForgeDependent` | a modified client's request, judged by the same `claimDocumentPeers` |
 
-The server rule is `judgeDocumentPeerSpans` in
-[`documentPeerSpans.ts`](../../../packages/validators/src/documentPeerSpans.ts).
+The server rule is `judge_document_peer_spans` in
+[`peer_spans.rs`](../../../packages/core/crates/tearleads-core/src/keying/document/peer_spans.rs),
+wrapped by
+[`documentPeerSpans.ts`](../../../packages/crypto/src/keying/documentAccess/documentPeerSpans.ts).
 [`documentPeerOwners.ts`](../../../packages/api/src/documents/documentPeerOwners.ts)
 reads the committed peers for it and writes the claims, called from
 [`appendOutgoingUpdates.ts`](../../../packages/api/src/workflows/documents/mutations/appendOutgoingUpdates.ts).
@@ -195,7 +203,8 @@ named violation on every run:
 
 | Switch | Expected violation |
 | --- | --- |
-| `NoOwnership = TRUE` | `NoPreemption`: after a device's first commit, the dishonest member commits its next counter and the server stores it |
+| `NoOwnership = TRUE` | `NoPreemption`: after a device's first commit, an attacker commits its next counter and the server stores it |
+| `UserScopedOwnership = TRUE` | `NoPreemption`: after Device 1's first commit, a same-user sibling device (`SiblingDishonest = << "u1", "d_evil" >>`) commits Device 1's next counter and the server stores it because ownership checked only `user_id` |
 | `RefuseForeignSpans = TRUE` | `ReassertionsNeverRefused`: a device that pulled another device's operation is refused for re-asserting it within F alongside its own first edit |
 | `NoRebase = TRUE` | `HonestWorkEventuallyCommitted`: a recreation claims a device's peer, and the device's unsent edit is refused on every retry |
 | `PublicPeers = TRUE` | `HonestUpdatesAccepted`: the dishonest member claims a device's peer at counter 0 before its first commit, so the device's update is a re-assertion within F that every reader voids |
@@ -219,8 +228,13 @@ named violation on every run:
   does not carry, which is that frontier's closure.
 - Overclaims on one's own peer, which
   [VoidUpdateProgress](./VoidUpdateProgress.md) covers.
-- Several devices of one user, which share ownership of each other's peers.
-  Each device here is its own user.
+- Multi-device same-user billing-purge convergence: in production,
+  `clear_remote_sync_state` clears `committed_version` on a recovering sibling
+  device so that if a stale sibling claimed a peer first on the replacement
+  document, the fresher sibling rebases unsent history onto a fresh peer rather
+  than colliding with `SiblingDishonest`'s preemption rule. The model keeps
+  `OwnerStaleRecreate` and `OwnerRestore` on `ActorOf(1)` to exercise `Relay`
+  and `NoDuplication` directly against a rewound frontier.
 - The in-order walk across several updates of one request, in which an
   update may depend on an earlier one, which the collapse into one update
   leaves out.
@@ -235,11 +249,13 @@ named violation on every run:
 
 The configuration bounds two edits per device, one recreation (either a
 full-history `Recreate` or a same-user stale `OwnerStaleRecreate`), and one
-forgery (815,204 generated and 223,607 distinct states at depth 19 in about
-31 seconds). Within these bounds, ordinary peer ownership prevents preemption,
-secret peers prevent pre-commit squatting, signed dependency declarations keep
-all readers aligned, a full-history recreation followed by `Rebase` and a stale
-owner billing-purge recreation followed by `Relay` both land every queued edit
-without duplicating committed operations, `OwnerRestore` is never refused, and
-write liveness holds unconditionally. This is exhaustive bounded model
-checking, not an unbounded proof.
+forgery by either another user (`Dishonest`) or a compromised same-user sibling
+device (`SiblingDishonest`) (1,288,658 generated and 345,496 distinct states at
+depth 19). Within these bounds, per-device peer ownership prevents preemption by
+both other users and sibling devices, secret peers prevent pre-commit squatting,
+signed dependency declarations keep all readers aligned, a full-history
+recreation followed by `Rebase` and a stale owner billing-purge recreation
+followed by `Relay` both land every queued edit without duplicating committed
+operations, `OwnerRestore` is never refused, and write liveness holds
+unconditionally. This is exhaustive bounded model checking, not an unbounded
+proof.

@@ -1,6 +1,9 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
-import { extendsPeerOwnedByOthers } from "../../../documents/documentPeerOwners";
+import {
+  type DocumentPeerWriterIdentity,
+  extendsPeerOwnedByOthers,
+} from "../../../documents/documentPeerOwners";
 import { readProcessedThroughSequence } from "../../../documents/documentProcessedCursor";
 import {
   DocumentUpdateReadError,
@@ -56,7 +59,9 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
   readonly processedThroughUpdateId: string | undefined;
-  readonly rejectForeignUncommittedPeersForUserId?: string | undefined;
+  readonly rejectForeignUncommittedPeersFor?:
+    | DocumentPeerWriterIdentity
+    | undefined;
   readonly version: ParsedDocumentVersionFrontier;
 }): Promise<void> {
   if (
@@ -72,18 +77,18 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
     throw documentChanged();
   }
   if (
-    input.rejectForeignUncommittedPeersForUserId &&
+    input.rejectForeignUncommittedPeersFor &&
     (await extendsPeerOwnedByOthers(input.executor, {
       documentId: input.documentId,
       spans: input.version.spans,
-      userId: input.rejectForeignUncommittedPeersForUserId,
+      ...input.rejectForeignUncommittedPeersFor,
     }))
   ) {
     // Terminal 400 (uncoded per BLOB_MUTATION_ERROR_CODES) rather than a
     // retryable 409 conflict: an honest client never names uncommitted ops
-    // beyond the committed frontier of another user's peer.
+    // beyond the committed frontier of another device's peer.
     throw new BlobMutationError(
-      "Document version names uncommitted operations on another user's peer",
+      "Document version names uncommitted operations on another device's peer",
       400,
     );
   }

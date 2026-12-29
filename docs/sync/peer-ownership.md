@@ -15,16 +15,19 @@ from a seed that never leaves its device, the signed-in user, and the record
 ([`getRuntimePeerSeed`](../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts)).
 Another member therefore cannot read a device's peer id on a document from that
 device's updates to other documents: it first sees the peer id in the device's
-first commit on the document, and by then the device's user owns it. Two
-identities on one device also never write one history under one peer id. The
-first update of a new container's metadata, organization profile, or roster
-profile goes under a fresh peer id that is never reused.
+first commit on the document, and by then that exact signing device owns it
+(under `(owner_user_id, owner_device_id, owner_key_fingerprint)` in
+`document_peer_owners`, stripping any `UserDeviceState` state hash so chain
+rotations preserve ownership while sibling devices of the same user are still
+refused). Two identities on one device also never write one history under one
+peer id. The first update of a new container's metadata, organization profile,
+or roster profile goes under a fresh peer id that is never reused.
 
 A device must also never use one peer id for two histories. The server accepts
-the second one, since both belong to the same user, and every other device then
-voids the later operations. The seed outlives the database, so the record adds a
-random salt (`documents.peer_salt`) whenever its history may start again below
-what the device has sent:
+the second one when it comes from the same signing device, and every other
+device then voids the later operations. The seed outlives the database, so the
+record adds a random salt (`documents.peer_salt`) whenever its history may
+start again below what the device has sent:
 
 - when a listing creates the record, or the first page of a pull does. A folder
   can be renamed before the next page arrives;
@@ -206,7 +209,7 @@ operations for readers that still hold the originals):
   quietly (`peer-relay-already-queued`) without recording a terminal failure
   row so the next pass sends the current queue.
 - **Refusal (`document_sync_peer_owned`).** Because committed history cannot be
-  re-written onto a fresh peer and another user owns the regressed peer,
+  re-written onto a fresh peer and another device owns the regressed peer,
   `planPeerRefusalRecovery` returns `nothing_to_cut` and leaves the refusal
   terminal without cutting or mutating local history.
 

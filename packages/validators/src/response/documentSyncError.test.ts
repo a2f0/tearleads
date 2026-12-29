@@ -35,7 +35,7 @@ test("state-stale sync errors may carry signed policy repair heads", () => {
 test("peer-owned sync errors carry bounded decimal peer frontiers", () => {
   const response = (peerFrontiers: unknown) => ({
     code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
-    error: "Document peer is owned by another user",
+    error: "Document peer is owned by another device",
     peerFrontiers,
   });
   const frontier = { committedEndCounter: 0, peerId: "18446744073709551615" };

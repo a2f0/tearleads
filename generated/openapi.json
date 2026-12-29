@@ -5043,7 +5043,7 @@
           "committedEndCounter"
         ],
         "additionalProperties": {},
-        "description": "A Loro peer the request extended that another user owns, or depends on past its committed frontier."
+        "description": "A Loro peer the request extended that another device owns, or depends on past its committed frontier."
       },
       "DocumentPullBatchFailure": {
         "anyOf": [
@@ -5481,7 +5481,7 @@
               "$ref": "#/components/schemas/DocumentPeerFrontier"
             },
             "maxItems": 64,
-            "description": "With `document_sync_peer_owned`, up to 64 peers another user owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request."
+            "description": "With `document_sync_peer_owned`, up to 64 peers another device owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request."
           },
           "principalHeads": {
             "type": "array",
@@ -5497,7 +5497,7 @@
           "error"
         ],
         "additionalProperties": {},
-        "description": "A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another user's peer or off uncommitted dependencies, or stop."
+        "description": "A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another device's peer or off uncommitted dependencies, or stop."
       },
       "DocumentSyncOutgoingUpdate": {
         "type": "object",

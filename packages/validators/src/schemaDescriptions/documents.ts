@@ -211,10 +211,10 @@ describeSchema(
 
 describeSchema(
   DocumentSyncErrorResponseSchema,
-  "A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another user's peer or off uncommitted dependencies, or stop.",
+  "A refused sync. The code tells the client what to do: commit rekeys first, replan, recover update ids, move ops off another device's peer or off uncommitted dependencies, or stop.",
   {
     peerFrontiers:
-      "With `document_sync_peer_owned`, up to 64 peers another user owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request.",
+      "With `document_sync_peer_owned`, up to 64 peers another device owns that the request extends; with `document_sync_dependency_uncommitted`, up to 64 peers the request depends on past their committed frontier. Each carries the frontier committed before the request.",
     principalHeads:
       "With `document_sync_state_stale` from a carried rekey, up to 16 current principal heads to recover before replanning; advisory only.",
   },
@@ -222,7 +222,7 @@ describeSchema(
 
 describeSchema(
   DocumentPeerFrontierSchema,
-  "A Loro peer the request extended that another user owns, or depends on past its committed frontier.",
+  "A Loro peer the request extended that another device owns, or depends on past its committed frontier.",
   {
     committedEndCounter:
       "End (exclusive) of the peer's committed operations; the request may re-assert counters below it.",

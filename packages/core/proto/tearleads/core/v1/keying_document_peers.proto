@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+import "tearleads/core/v1/rpc.proto";
+
+// Per-device document peer ownership and dependency frontier judgement for
+// `DocumentKeyingService`.
+//
+// Walks a document write request's updates in request order: each update's
+// dependencies must lie within the frontier the walk has reached (committed or
+// written by an earlier update of the request), and each span ending past that
+// frontier either claims an unowned peer for the writer's signing device,
+// extends a peer already owned by that same device, or refuses the request
+// when another device (even of the same user) owns the peer.
+
+// Canonical owner identity persisted in `document_peer_owners`.
+//
+// `device_id` is `"root"` for the user's root signing key, or the canonical
+// lowercase 36-character UUID extracted from `device:<device_id>:<state_hash>`
+// so device-chain state rotations do not displace a device's peer ownership.
+// An empty `device_id` or `key_fingerprint` represents a fail-closed migrated
+// row that matches no live writer and must never be re-canonicalized.
+message DocumentPeerOwner {
+  string user_id = 1 [(require_well_formed) = true];
+  string device_id = 2 [(require_well_formed) = true];
+  string key_fingerprint = 3 [(require_well_formed) = true];
+}
+
+// One peer's committed frontier (exclusive) and optional canonical owner prior
+// to the request.
+message CommittedDocumentPeer {
+  string peer_id = 1 [(require_well_formed) = true];
+  uint64 committed_end_counter = 2;
+  optional DocumentPeerOwner owner = 3;
+}
+
+// One peer counter bound named by an update's dependency vector or span.
+message DocumentPeerCounter {
+  string peer_id = 1 [(require_well_formed) = true];
+  uint64 end_counter = 2;
+}
+
+// One update of a document write request: its dependencies, then its spans.
+message DocumentUpdatePeers {
+  repeated DocumentPeerCounter dependencies = 1;
+  repeated DocumentPeerCounter spans = 2;
+}
+
+// One refused peer and the committed frontier it held before the request.
+message DocumentPeerFrontier {
+  string peer_id = 1;
+  uint64 committed_end_counter = 2;
+}
+
+// Outcome of judging a document write's peer spans and dependencies.
+enum DocumentPeerVerdictKind {
+  DOCUMENT_PEER_VERDICT_KIND_UNSPECIFIED = 0;
+  DOCUMENT_PEER_VERDICT_KIND_ACCEPTED = 1;
+  DOCUMENT_PEER_VERDICT_KIND_PEER_OWNED = 2;
+  DOCUMENT_PEER_VERDICT_KIND_DEPENDENCY_UNCOMMITTED = 3;
+}
+
+// `writer_device_name` is the verified signer device name (a write header's
+// `writerDeviceId` or an access event's `signerDeviceId`), canonicalized in the
+// core via `parse_artifact_signer`.
+message JudgeDocumentPeerSpansRequest {
+  repeated CommittedDocumentPeer committed_peers = 1;
+  repeated DocumentUpdatePeers updates = 2;
+  string writer_user_id = 3 [(require_well_formed) = true];
+  string writer_device_name = 4 [(require_well_formed) = true];
+  string writer_key_fingerprint = 5 [(require_well_formed) = true];
+}
+
+// `writer_owner` is the canonicalized `(user_id, device_id, key_fingerprint)`
+// owner identity derived by the core for the writer.
+// When `kind` is `ACCEPTED`, `claimed_peer_ids` lists every unowned peer the
+// request claims, in canonical UTF-16 code unit order.
+// When `kind` is `PEER_OWNED` or `DEPENDENCY_UNCOMMITTED`, `peer_frontiers`
+// lists at most `MAX_DOCUMENT_PEER_FRONTIERS` refused peers in canonical order
+// with their pre-request committed frontiers.
+message JudgeDocumentPeerSpansResponse {
+  DocumentPeerVerdictKind kind = 1;
+  DocumentPeerOwner writer_owner = 2;
+  repeated string claimed_peer_ids = 3;
+  repeated DocumentPeerFrontier peer_frontiers = 4;
+}

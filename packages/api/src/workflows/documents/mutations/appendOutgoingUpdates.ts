@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { documentUpdates } from "@tearleads/api-shared/schema";
-import type { WriteHeader } from "@tearleads/crypto";
+import { parseArtifactSigner, type WriteHeader } from "@tearleads/crypto";
 import type { DocumentOutgoingUpdate } from "@tearleads/validators/request";
 import { type AnyColumn, inArray, sql } from "drizzle-orm";
 import { listDocumentContentWriteHeaders } from "../../../access/read/documentContentKeyStore";
@@ -295,6 +295,53 @@ async function verifyAndCollectNewOutgoingUpdates(input: {
   return newUpdates;
 }
 
+function resolveConsistentPeerWriterIdentity(input: {
+  readonly acceptedHeaderHashes: ReadonlyMap<
+    string,
+    { header: WriteHeader; headerHash: string }
+  >;
+  readonly newUpdates: readonly DocumentOutgoingUpdate[];
+  readonly userId: string;
+}): {
+  readonly writerDeviceName: string;
+  readonly writerKeyFingerprint: string;
+  readonly writerUserId: string;
+} | null {
+  const [firstUpdate] = input.newUpdates;
+  if (!firstUpdate) return null;
+  const firstHeader = input.acceptedHeaderHashes.get(firstUpdate.id)?.header;
+  if (!firstHeader || firstHeader.writerUserId !== input.userId) {
+    throw new DocumentMutationError(
+      "Document write header signer does not match authenticated user",
+      403,
+    );
+  }
+  const canonicalDevice = (deviceName: string): string => {
+    const parsed = parseArtifactSigner(deviceName);
+    return parsed.kind === "device" ? parsed.deviceId : "root";
+  };
+  const expectedDeviceId = canonicalDevice(firstHeader.writerDeviceId);
+  for (const update of input.newUpdates.slice(1)) {
+    const header = input.acceptedHeaderHashes.get(update.id)?.header;
+    if (
+      !header ||
+      header.writerUserId !== input.userId ||
+      header.writerKeyFingerprint !== firstHeader.writerKeyFingerprint ||
+      canonicalDevice(header.writerDeviceId) !== expectedDeviceId
+    ) {
+      throw new DocumentMutationError(
+        "Document sync updates must be signed by a single device key",
+        403,
+      );
+    }
+  }
+  return {
+    writerDeviceName: firstHeader.writerDeviceId,
+    writerKeyFingerprint: firstHeader.writerKeyFingerprint,
+    writerUserId: input.userId,
+  };
+}
+
 export async function appendDocumentUpdates(
   input: AppendDocumentUpdatesInput,
 ): Promise<AppendDocumentUpdatesResult> {
@@ -337,12 +384,19 @@ export async function appendDocumentUpdates(
   // Retried ids already committed skip the ownership and dependency checks
   // as they skip the insert; the caller's document head lock spans the checks
   // and the insert.
-  const refusal = await claimDocumentPeers(input.executor, {
-    documentId: input.documentId,
-    documentInsertedInTransaction: input.documentInsertedInTransaction,
-    updates: newUpdates,
+  const writerIdentity = resolveConsistentPeerWriterIdentity({
+    acceptedHeaderHashes,
+    newUpdates,
     userId: input.userId,
   });
+  const refusal = writerIdentity
+    ? await claimDocumentPeers(input.executor, {
+        documentId: input.documentId,
+        documentInsertedInTransaction: input.documentInsertedInTransaction,
+        updates: newUpdates,
+        ...writerIdentity,
+      })
+    : null;
   if (refusal?.kind === "peer_owned") {
     throw documentPeerOwned(refusal.peerFrontiers);
   }

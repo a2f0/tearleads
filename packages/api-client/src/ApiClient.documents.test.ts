@@ -142,7 +142,7 @@ testApiClient(
     const peerFrontiers = [{ committedEndCounter: 5, peerId: "900" }];
     const result = await runSyncConflictFailure({
       code: "document_sync_peer_owned",
-      error: "Document peer is owned by another user",
+      error: "Document peer is owned by another device",
       peerFrontiers,
     });
 

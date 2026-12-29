@@ -13,6 +13,14 @@ export const PEER_OWNERSHIP_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     why: "Without the owner rule a member who read a device's peer commits its next counter before the device's own update lands (#3194).",
   },
   {
+    id: "peer-ownership-user-scoped",
+    module: MODULE,
+    config: CONFIG,
+    constants: { UserScopedOwnership: "TRUE" },
+    expect: { kind: "invariant", name: "NoPreemption" },
+    why: "When ownership checks only user_id instead of (user_id, device_id, key_fingerprint), a compromised sibling device of the same user can preempt another device's peer counters (#4643).",
+  },
+  {
     id: "peer-ownership-refuses-reassertion",
     module: MODULE,
     config: CONFIG,

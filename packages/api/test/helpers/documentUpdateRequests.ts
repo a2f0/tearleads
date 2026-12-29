@@ -42,6 +42,13 @@ export interface DeclaredSpan {
   readonly partialStartVersionVector: string;
 }
 
+/** Override signing key and device name for device-signed sync requests. */
+export interface DocumentUpdateSignerOverride {
+  readonly deviceName: string;
+  readonly keyFingerprint: string;
+  readonly signingPrivateKey: Uint8Array;
+}
+
 async function createSignedOrdinaryUpdate(input: {
   readonly authorizingContainerPathRefs: ContainerPathRefs;
   readonly contentKeyCommitment?: string | undefined;
@@ -51,6 +58,7 @@ async function createSignedOrdinaryUpdate(input: {
   /** The dependency vector to sign and send; none when absent. */
   readonly dependencyVersionVector?: string | undefined;
   readonly owner: TestUser;
+  readonly signer?: DocumentUpdateSignerOverride | undefined;
   readonly updateId?: string | undefined;
 }) {
   const dependencyVersionVector =
@@ -109,11 +117,12 @@ async function createSignedOrdinaryUpdate(input: {
         updateId: id,
       }),
       writerUserId: input.owner.userId,
-      writerDeviceId: "test-device",
-      writerKeyFingerprint: input.owner.fingerprint,
+      writerDeviceId: input.signer?.deviceName ?? "test-device",
+      writerKeyFingerprint:
+        input.signer?.keyFingerprint ?? input.owner.fingerprint,
       signedAt: "2026-04-27T12:00:00.000Z",
     },
-    input.owner.signing.signingPrivateKey,
+    input.signer?.signingPrivateKey ?? input.owner.signing.signingPrivateKey,
     input.contentKeyCommitment ?? contentKeyBundle.contentKeyCommitment,
   );
   return {
@@ -148,6 +157,7 @@ export async function createSignedDocumentSyncRequest(input: {
   readonly includeContentKeyBundle?: boolean;
   readonly owner: TestUser;
   readonly root: Pick<StoredRootFixture, "bundle" | "kekState">;
+  readonly signer?: DocumentUpdateSignerOverride | undefined;
   /** Re-signs a queued update under its existing id. */
   readonly updateId?: string | undefined;
 }): Promise<{

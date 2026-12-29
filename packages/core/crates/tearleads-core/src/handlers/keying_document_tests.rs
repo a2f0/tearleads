@@ -1,6 +1,9 @@
 use tearleads_proto::v1::{
-    ContentRecordNonceDomainHashRequest, ContentRecordNonceDomainHashResponse, JsValueKind,
-    KeyingVerificationCode, content_record_nonce_domain_hash_response::Outcome,
+    CommittedDocumentPeer, ContentRecordNonceDomainHashRequest,
+    ContentRecordNonceDomainHashResponse, DocumentPeerCounter, DocumentPeerFrontier,
+    DocumentPeerOwner, DocumentPeerVerdictKind, DocumentUpdatePeers, JsValueKind,
+    JudgeDocumentPeerSpansRequest, JudgeDocumentPeerSpansResponse, KeyingVerificationCode,
+    content_record_nonce_domain_hash_response::Outcome,
 };
 
 use crate::encode_lower_hex;
@@ -73,4 +76,83 @@ fn a_request_that_is_not_well_formed_is_an_rpc_error() {
         &call(Some(misfit)).unwrap_err(),
         "domain has a note that does not fit its JSON text",
     );
+}
+
+const PEER_SPANS_METHOD: &str = "tearleads.core.v1.DocumentKeyingService/JudgeDocumentPeerSpans";
+const DEVICE_A_ID: &str = "11111111-2222-4333-8444-555555555555";
+const DEVICE_B_ID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const STATE_HASH: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+fn call_peer_spans(
+    request: &JudgeDocumentPeerSpansRequest,
+) -> Result<JudgeDocumentPeerSpansResponse, tearleads_proto::v1::ErrorResponse> {
+    rpc_call(PEER_SPANS_METHOD, request)
+}
+
+#[test]
+fn judge_document_peer_spans_rpc_enforces_per_device_ownership() {
+    let accepted = call_peer_spans(&JudgeDocumentPeerSpansRequest {
+        committed_peers: vec![],
+        updates: vec![DocumentUpdatePeers {
+            dependencies: vec![],
+            spans: vec![DocumentPeerCounter {
+                peer_id: "42".to_owned(),
+                end_counter: 3,
+            }],
+        }],
+        writer_user_id: "user-1".to_owned(),
+        writer_device_name: format!("device:{DEVICE_A_ID}:{STATE_HASH}"),
+        writer_key_fingerprint: "fp-a".to_owned(),
+    })
+    .unwrap();
+    assert_eq!(accepted.kind, DocumentPeerVerdictKind::Accepted as i32);
+    assert_eq!(accepted.claimed_peer_ids, vec!["42".to_owned()]);
+    assert_eq!(
+        accepted.writer_owner,
+        Some(DocumentPeerOwner {
+            user_id: "user-1".to_owned(),
+            device_id: DEVICE_A_ID.to_owned(),
+            key_fingerprint: "fp-a".to_owned(),
+        })
+    );
+
+    let sibling_refused = call_peer_spans(&JudgeDocumentPeerSpansRequest {
+        committed_peers: vec![CommittedDocumentPeer {
+            peer_id: "42".to_owned(),
+            committed_end_counter: 3,
+            owner: accepted.writer_owner,
+        }],
+        updates: vec![DocumentUpdatePeers {
+            dependencies: vec![],
+            spans: vec![DocumentPeerCounter {
+                peer_id: "42".to_owned(),
+                end_counter: 4,
+            }],
+        }],
+        writer_user_id: "user-1".to_owned(),
+        writer_device_name: format!("device:{DEVICE_B_ID}:{STATE_HASH}"),
+        writer_key_fingerprint: "fp-b".to_owned(),
+    })
+    .unwrap();
+    assert_eq!(
+        sibling_refused.kind,
+        DocumentPeerVerdictKind::PeerOwned as i32
+    );
+    assert_eq!(
+        sibling_refused.peer_frontiers,
+        vec![DocumentPeerFrontier {
+            peer_id: "42".to_owned(),
+            committed_end_counter: 3,
+        }]
+    );
+
+    let empty_writer = call_peer_spans(&JudgeDocumentPeerSpansRequest {
+        committed_peers: vec![],
+        updates: vec![],
+        writer_user_id: String::new(),
+        writer_device_name: "root".to_owned(),
+        writer_key_fingerprint: "fp-a".to_owned(),
+    })
+    .unwrap_err();
+    assert_malformed(&empty_writer, "writer_user_id must not be empty");
 }

@@ -36,7 +36,8 @@
     "0031_complex_ronan",
     "0032_carried_rekey_stages",
     "0033_blob_deletion_document_provenance",
-    "0034_transparency_log"
+    "0034_transparency_log",
+    "0035_device_scoped_peer_owners"
   ],
   "tables": [
     {
@@ -3665,7 +3666,7 @@
       "name": "document_peer_owners",
       "kind": "table",
       "source": "packages/api-shared/src/schema/documentPeerOwners.ts",
-      "description": "The user that owns each Loro peer of a document.\n\nA peer's committed frontier is the highest `end_counter` (exclusive) of its\n`document_update_spans` rows. Under the document head lock, a write may\nre-assert any peer's counters below that frontier, but only the peer's owner\nmay extend it.\n\nLike the span rows, these rows carry no foreign keys; a document purge\ndeletes both.",
+      "description": "The signing device (or root signing key) that owns each Loro peer of a\ndocument.\n\nA peer's committed frontier is the highest `end_counter` (exclusive) of its\n`document_update_spans` rows. Under the document head lock, a write may\nre-assert any peer's counters below that frontier, but only the peer's owning\n`(owner_user_id, owner_device_id, owner_key_fingerprint)` triple may extend\nit. `owner_device_id` stores `\"root\"` for the user's root signing key or the\nstable 36-character lowercase device UUID from `user_devices` (stripped of\nany `UserDeviceState` state hash so chain rotations preserve ownership), or\n`\"\"` for a fail-closed migrated row with no known write header.\n\nLike the span rows, these rows carry no foreign keys; a document purge\ndeletes both.",
       "columns": [
         {
           "name": "document_id",
@@ -3695,7 +3696,27 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "User whose accepted write claimed the peer while it had no owner; only\nthis user may extend the peer's committed frontier."
+          "description": "User whose accepted write claimed the peer while it had no owner; paired\nwith `ownerDeviceId` and `ownerKeyFingerprint`."
+        },
+        {
+          "name": "owner_device_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical device id that claimed the peer: `\"root\"` for the user's root\nsigning key, the 36-character lowercase UUID of a `user_devices` device,\nor `\"\"` for a fail-closed migrated row whose earliest update lacked a\nstored write header."
+        },
+        {
+          "name": "owner_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Signing key fingerprint of the key that claimed the peer, or `\"\"` for a\nfail-closed migrated row."
         },
         {
           "name": "created_at",
