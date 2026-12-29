@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { PgColumn } from "drizzle-orm/pg-core";
 import {
   bigint,
   boolean,
@@ -11,6 +12,26 @@ import {
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
+
+const TRANSPARENCY_LEAF_KIND_SQL_LIST =
+  "'root_identity_pop', 'user_device_state_head', 'principal_policy_head', 'access_manifest_head', 'document_content_key_bundle', 'attachment_binding_event', 'purge_proof', 'document_content_head'";
+
+const TRANSPARENCY_USER_LEAF_KIND_SQL_LIST =
+  "'root_identity_pop', 'user_device_state_head'";
+
+/** Shared SQL check predicate constraining a column to the 8 `v1` leaf kinds. */
+export function transparencyLeafKindCheckSql(column: PgColumn) {
+  return sql`${column} IN (${sql.raw(TRANSPARENCY_LEAF_KIND_SQL_LIST)})`;
+}
+
+/** Shared SQL check predicate enforcing user-vs-organization leaf scoping. */
+export function transparencyLeafScopeCheckSql(
+  leafKind: PgColumn,
+  userId: PgColumn,
+  organizationId: PgColumn,
+) {
+  return sql`(${leafKind} IN (${sql.raw(TRANSPARENCY_USER_LEAF_KIND_SQL_LIST)}) AND ${userId} IS NOT NULL AND ${organizationId} IS NULL) OR (${leafKind} NOT IN (${sql.raw(TRANSPARENCY_USER_LEAF_KIND_SQL_LIST)}) AND ${organizationId} IS NOT NULL AND ${userId} IS NULL)`;
+}
 
 /** Lifecycle state of one transparency log (`active`, `frozen`, `retired`, `aborted`). */
 export type TransparencyLogStatus = "active" | "frozen" | "retired" | "aborted";
@@ -233,7 +254,7 @@ export const transparencyLogs = pgTable(
     ),
     check(
       "transparency_logs_witnessed_checkpoint_check",
-      sql`(${table.witnessedCheckpoint} IS NOT NULL OR ${table.witnessedTreeSize} = 0) AND (${table.witnessedCheckpoint} IS NULL OR (jsonb_typeof(${table.witnessedCheckpoint}) = 'object' AND ${table.signedCheckpoint} IS NOT NULL))`,
+      sql`(${table.witnessedCheckpoint} IS NOT NULL OR ${table.witnessedTreeSize} = 0) AND ((${table.witnessedCheckpoint} IS NULL) = (${table.witnessedAt} IS NULL)) AND (${table.witnessedCheckpoint} IS NULL OR (jsonb_typeof(${table.witnessedCheckpoint}) = 'object' AND ${table.signedCheckpoint} IS NOT NULL))`,
     ),
     check(
       "transparency_logs_source_checkpoint_check",
@@ -298,7 +319,7 @@ export const transparencyLogObjectTips = pgTable(
     ),
     check(
       "transparency_log_object_tips_kind_check",
-      sql`${table.latestLeafKind} IN ('root_identity_pop', 'user_device_state_head', 'principal_policy_head', 'access_manifest_head', 'document_content_key_bundle', 'attachment_binding_event', 'purge_proof', 'document_content_head')`,
+      transparencyLeafKindCheckSql(table.latestLeafKind),
     ),
     check(
       "transparency_log_object_tips_lineage_hash_hex",
@@ -310,7 +331,7 @@ export const transparencyLogObjectTips = pgTable(
     ),
     check(
       "transparency_log_object_tips_state_object",
-      sql`jsonb_typeof(${table.tipState}) = 'object'`,
+      sql`jsonb_typeof(${table.tipState}) = 'object' AND (${table.tipState}->>'commitmentHash') = ${table.latestLineageHash} AND ${table.isTerminal} = ((${table.tipState}->>'kind') = 'terminal')`,
     ),
   ],
 );

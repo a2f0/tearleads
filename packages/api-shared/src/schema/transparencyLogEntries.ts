@@ -8,10 +8,13 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import {
   type TransparencyLeafKind,
+  transparencyLeafKindCheckSql,
+  transparencyLeafScopeCheckSql,
   transparencyLogs,
 } from "./transparencyLogs";
 
@@ -68,6 +71,8 @@ export type TransparencyPendingLeafStatus =
  *   detect pending leaves for a specific `(logId, objectKey)`.
  * - `transparency_log_pending_leaves_quarantined_idx` backs fail-closed reads
  *   and operator alerts for quarantined `(logId, objectKey)` lineages.
+ * - `transparency_log_pending_leaves_sequenced_leaf_idx` enforces at most one
+ *   sequenced pending row per `(logId, sequencedLeafIndex)`.
  */
 export const transparencyLogPendingLeaves = pgTable(
   "transparency_log_pending_leaves",
@@ -103,9 +108,12 @@ export const transparencyLogPendingLeaves = pgTable(
     index("transparency_log_pending_leaves_quarantined_idx")
       .on(table.logId, table.objectKey, table.pendingSeq)
       .where(sql`${table.status} = 'quarantined'`),
+    uniqueIndex("transparency_log_pending_leaves_sequenced_leaf_idx")
+      .on(table.logId, table.sequencedLeafIndex)
+      .where(sql`${table.status} = 'sequenced'`),
     check(
       "transparency_log_pending_leaves_kind_check",
-      sql`${table.leafKind} IN ('root_identity_pop', 'user_device_state_head', 'principal_policy_head', 'access_manifest_head', 'document_content_key_bundle', 'attachment_binding_event', 'purge_proof', 'document_content_head')`,
+      transparencyLeafKindCheckSql(table.leafKind),
     ),
     check(
       "transparency_log_pending_leaves_object_key_non_empty",
@@ -121,7 +129,11 @@ export const transparencyLogPendingLeaves = pgTable(
     ),
     check(
       "transparency_log_pending_leaves_scope_check",
-      sql`(${table.leafKind} IN ('root_identity_pop', 'user_device_state_head') AND ${table.userId} IS NOT NULL AND ${table.organizationId} IS NULL) OR (${table.leafKind} NOT IN ('root_identity_pop', 'user_device_state_head') AND ${table.organizationId} IS NOT NULL AND ${table.userId} IS NULL)`,
+      transparencyLeafScopeCheckSql(
+        table.leafKind,
+        table.userId,
+        table.organizationId,
+      ),
     ),
     check(
       "transparency_log_pending_leaves_status_check",
@@ -166,8 +178,9 @@ export const transparencyLogPendingLeaves = pgTable(
  * Indexes:
  * - `transparency_log_entries_object_idx` backs per-`objectKey` lineage reads
  *   in leaf-index order.
- * - `transparency_log_entries_leaf_hash_idx` resolves inclusion proof positions
- *   from `(logId, leafHash)`.
+ * - `transparency_log_entries_leaf_hash_idx` enforces unique RFC 6962 leaf
+ *   hashes per log and resolves inclusion proof positions from
+ *   `(logId, leafHash)`.
  * - `transparency_log_entries_org_idx` scopes monitor entry reads to authorized
  *   organizations.
  * - `transparency_log_entries_user_idx` scopes monitor entry reads to
@@ -201,10 +214,9 @@ export const transparencyLogEntries = pgTable(
       table.objectKey,
       table.leafIndex,
     ),
-    index("transparency_log_entries_leaf_hash_idx").on(
+    uniqueIndex("transparency_log_entries_leaf_hash_idx").on(
       table.logId,
       table.leafHash,
-      table.leafIndex,
     ),
     index("transparency_log_entries_org_idx")
       .on(table.logId, table.organizationId, table.leafIndex)
@@ -218,7 +230,7 @@ export const transparencyLogEntries = pgTable(
     ),
     check(
       "transparency_log_entries_kind_check",
-      sql`${table.leafKind} IN ('root_identity_pop', 'user_device_state_head', 'principal_policy_head', 'access_manifest_head', 'document_content_key_bundle', 'attachment_binding_event', 'purge_proof', 'document_content_head')`,
+      transparencyLeafKindCheckSql(table.leafKind),
     ),
     check(
       "transparency_log_entries_object_key_non_empty",
@@ -250,7 +262,11 @@ export const transparencyLogEntries = pgTable(
     ),
     check(
       "transparency_log_entries_scope_check",
-      sql`(${table.leafKind} IN ('root_identity_pop', 'user_device_state_head') AND ${table.userId} IS NOT NULL AND ${table.organizationId} IS NULL) OR (${table.leafKind} NOT IN ('root_identity_pop', 'user_device_state_head') AND ${table.organizationId} IS NOT NULL AND ${table.userId} IS NULL)`,
+      transparencyLeafScopeCheckSql(
+        table.leafKind,
+        table.userId,
+        table.organizationId,
+      ),
     ),
   ],
 );

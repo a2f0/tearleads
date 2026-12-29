@@ -2,12 +2,13 @@
 
 Part of the [keying design](../keying-design.md).
 
-**Status: accepted (not yet implemented)**
+**Status: accepted (Gate 2 in progress)**
 ([#3771](https://github.com/a2f0/tearleads/issues/3771),
 [#4643](https://github.com/a2f0/tearleads/issues/4643)). Locks Gate 1 of
-Security Part C and Phase 0 of the Rust-first attribution roadmap before schema
-or route changes begin. No production transparency tables or client enforcement
-exist yet; see [storage and scaling](./storage-and-scaling.md#storage-state).
+Security Part C and Phase 0 of the Rust-first attribution roadmap. The Rust
+core leaf/PoP primitives and Postgres schema tables are landed; no production
+API writers, witnessing cron, or client enforcement exist yet (see
+[storage and scaling](./storage-and-scaling.md#storage-state)).
 
 ## Decision
 

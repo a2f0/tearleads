@@ -7998,7 +7998,7 @@
       "name": "transparency_log_entries",
       "kind": "table",
       "source": "packages/api-shared/src/schema/transparencyLogEntries.ts",
-      "description": "Dense, immutable append-only Merkle log entries (`0..sequencedTreeSize - 1`)\nfor each transparency log (`#3771`).\n\nEvery row stores the exact canonical `v1` leaf payload (`text`, preserving\nUTF-16 key order and canonical number formatting) alongside its RFC 6962\n`leafHash`, lineage pointers (`prevHash`, `lineageHash`), and tenant-scoping\nforeign identifiers (`organizationId` or `userId`) used by the authenticated\nmonitor feed (`GET /transparency/logs/:logId/entries`). Historical leaves\nremain immutable after object purge because leaves carry only IDs, counters,\nand cryptographic hashes (never cleartext).\n\nIndexes:\n- `transparency_log_entries_object_idx` backs per-`objectKey` lineage reads\n  in leaf-index order.\n- `transparency_log_entries_leaf_hash_idx` resolves inclusion proof positions\n  from `(logId, leafHash)`.\n- `transparency_log_entries_org_idx` scopes monitor entry reads to authorized\n  organizations.\n- `transparency_log_entries_user_idx` scopes monitor entry reads to\n  authorized users.",
+      "description": "Dense, immutable append-only Merkle log entries (`0..sequencedTreeSize - 1`)\nfor each transparency log (`#3771`).\n\nEvery row stores the exact canonical `v1` leaf payload (`text`, preserving\nUTF-16 key order and canonical number formatting) alongside its RFC 6962\n`leafHash`, lineage pointers (`prevHash`, `lineageHash`), and tenant-scoping\nforeign identifiers (`organizationId` or `userId`) used by the authenticated\nmonitor feed (`GET /transparency/logs/:logId/entries`). Historical leaves\nremain immutable after object purge because leaves carry only IDs, counters,\nand cryptographic hashes (never cleartext).\n\nIndexes:\n- `transparency_log_entries_object_idx` backs per-`objectKey` lineage reads\n  in leaf-index order.\n- `transparency_log_entries_leaf_hash_idx` enforces unique RFC 6962 leaf\n  hashes per log and resolves inclusion proof positions from\n  `(logId, leafHash)`.\n- `transparency_log_entries_org_idx` scopes monitor entry reads to authorized\n  organizations.\n- `transparency_log_entries_user_idx` scopes monitor entry reads to\n  authorized users.",
       "columns": [
         {
           "name": "log_id",
@@ -8147,11 +8147,10 @@
         },
         {
           "name": "transparency_log_entries_leaf_hash_idx",
-          "unique": false,
+          "unique": true,
           "columns": [
             "log_id",
-            "leaf_hash",
-            "leaf_index"
+            "leaf_hash"
           ],
           "where": null,
           "method": "btree",
@@ -8392,7 +8391,7 @@
         },
         {
           "name": "transparency_log_object_tips_state_object",
-          "expression": "jsonb_typeof(\"tip_state\") = 'object'",
+          "expression": "jsonb_typeof(\"tip_state\") = 'object' AND (\"tip_state\"->>'commitmentHash') = \"latest_lineage_hash\" AND \"is_terminal\" = ((\"tip_state\"->>'kind') = 'terminal')",
           "description": null
         }
       ]
@@ -8401,7 +8400,7 @@
       "name": "transparency_log_pending_leaves",
       "kind": "table",
       "source": "packages/api-shared/src/schema/transparencyLogEntries.ts",
-      "description": "Lock-free transactional pending-leaf queue for the transparency log (`#3771`).\n\nAuthoritative business transactions (registration, device-state commits,\nprincipal policy commits, access manifest transitions, content-key bundles,\nattachment slot binds/detaches, and client-signed purges) insert validated\ncanonical `v1` leaf preimages here without acquiring a global log lock. A\nseparate short-lived sequencer transaction drains `status = 'pending'` rows\nin strict `pendingSeq` order per `logId`, appending valid leaves to\n`transparency_log_entries` and marking any lineage-violating leaf\n`quarantined` so independent `objectKey`s continue progressing without global\nlog DoS while reads for the quarantined `objectKey` fail closed.\n\nIndexes:\n- `transparency_log_pending_leaves_drain_idx` backs O(batch) sequencer drains\n  over `status = 'pending'` rows in `(logId, pendingSeq)` order.\n- `transparency_log_pending_leaves_object_pending_idx` lets read-your-writes\n  detect pending leaves for a specific `(logId, objectKey)`.\n- `transparency_log_pending_leaves_quarantined_idx` backs fail-closed reads\n  and operator alerts for quarantined `(logId, objectKey)` lineages.",
+      "description": "Lock-free transactional pending-leaf queue for the transparency log (`#3771`).\n\nAuthoritative business transactions (registration, device-state commits,\nprincipal policy commits, access manifest transitions, content-key bundles,\nattachment slot binds/detaches, and client-signed purges) insert validated\ncanonical `v1` leaf preimages here without acquiring a global log lock. A\nseparate short-lived sequencer transaction drains `status = 'pending'` rows\nin strict `pendingSeq` order per `logId`, appending valid leaves to\n`transparency_log_entries` and marking any lineage-violating leaf\n`quarantined` so independent `objectKey`s continue progressing without global\nlog DoS while reads for the quarantined `objectKey` fail closed.\n\nIndexes:\n- `transparency_log_pending_leaves_drain_idx` backs O(batch) sequencer drains\n  over `status = 'pending'` rows in `(logId, pendingSeq)` order.\n- `transparency_log_pending_leaves_object_pending_idx` lets read-your-writes\n  detect pending leaves for a specific `(logId, objectKey)`.\n- `transparency_log_pending_leaves_quarantined_idx` backs fail-closed reads\n  and operator alerts for quarantined `(logId, objectKey)` lineages.\n- `transparency_log_pending_leaves_sequenced_leaf_idx` enforces at most one\n  sequenced pending row per `(logId, sequencedLeafIndex)`.",
       "columns": [
         {
           "name": "pending_seq",
@@ -8569,6 +8568,17 @@
             "pending_seq"
           ],
           "where": "\"status\" = 'quarantined'",
+          "method": "btree",
+          "description": null
+        },
+        {
+          "name": "transparency_log_pending_leaves_sequenced_leaf_idx",
+          "unique": true,
+          "columns": [
+            "log_id",
+            "sequenced_leaf_index"
+          ],
+          "where": "\"status\" = 'sequenced'",
           "method": "btree",
           "description": null
         }
@@ -8980,7 +8990,7 @@
         },
         {
           "name": "transparency_logs_witnessed_checkpoint_check",
-          "expression": "(\"witnessed_checkpoint\" IS NOT NULL OR \"witnessed_tree_size\" = 0) AND (\"witnessed_checkpoint\" IS NULL OR (jsonb_typeof(\"witnessed_checkpoint\") = 'object' AND \"signed_checkpoint\" IS NOT NULL))",
+          "expression": "(\"witnessed_checkpoint\" IS NOT NULL OR \"witnessed_tree_size\" = 0) AND ((\"witnessed_checkpoint\" IS NULL) = (\"witnessed_at\" IS NULL)) AND (\"witnessed_checkpoint\" IS NULL OR (jsonb_typeof(\"witnessed_checkpoint\") = 'object' AND \"signed_checkpoint\" IS NOT NULL))",
           "description": null
         },
         {

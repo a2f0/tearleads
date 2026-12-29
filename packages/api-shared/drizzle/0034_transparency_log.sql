@@ -39,7 +39,7 @@ CREATE TABLE "transparency_log_object_tips" (
 	CONSTRAINT "transparency_log_object_tips_kind_check" CHECK ("transparency_log_object_tips"."latest_leaf_kind" IN ('root_identity_pop', 'user_device_state_head', 'principal_policy_head', 'access_manifest_head', 'document_content_key_bundle', 'attachment_binding_event', 'purge_proof', 'document_content_head')),
 	CONSTRAINT "transparency_log_object_tips_lineage_hash_hex" CHECK ("transparency_log_object_tips"."latest_lineage_hash" ~ '^[0-9a-f]{64}$'),
 	CONSTRAINT "transparency_log_object_tips_terminal_check" CHECK ("transparency_log_object_tips"."is_terminal" = ("transparency_log_object_tips"."latest_leaf_kind" IN ('root_identity_pop', 'purge_proof'))),
-	CONSTRAINT "transparency_log_object_tips_state_object" CHECK (jsonb_typeof("transparency_log_object_tips"."tip_state") = 'object')
+	CONSTRAINT "transparency_log_object_tips_state_object" CHECK (jsonb_typeof("transparency_log_object_tips"."tip_state") = 'object' AND ("transparency_log_object_tips"."tip_state"->>'commitmentHash') = "transparency_log_object_tips"."latest_lineage_hash" AND "transparency_log_object_tips"."is_terminal" = (("transparency_log_object_tips"."tip_state"->>'kind') = 'terminal'))
 );
 --> statement-breakpoint
 CREATE TABLE "transparency_log_pending_leaves" (
@@ -106,7 +106,7 @@ CREATE TABLE "transparency_logs" (
 	CONSTRAINT "transparency_logs_genesis_size_range" CHECK ("transparency_logs"."genesis_tree_size" >= 0 AND "transparency_logs"."genesis_tree_size" <= 9007199254740991),
 	CONSTRAINT "transparency_logs_genesis_root_hex" CHECK ("transparency_logs"."genesis_log_root" ~ '^[0-9a-f]{64}$'),
 	CONSTRAINT "transparency_logs_signed_checkpoint_check" CHECK (("transparency_logs"."signed_checkpoint" IS NOT NULL OR "transparency_logs"."signed_tree_size" = 0) AND ("transparency_logs"."signed_checkpoint" IS NULL OR jsonb_typeof("transparency_logs"."signed_checkpoint") = 'object')),
-	CONSTRAINT "transparency_logs_witnessed_checkpoint_check" CHECK (("transparency_logs"."witnessed_checkpoint" IS NOT NULL OR "transparency_logs"."witnessed_tree_size" = 0) AND ("transparency_logs"."witnessed_checkpoint" IS NULL OR (jsonb_typeof("transparency_logs"."witnessed_checkpoint") = 'object' AND "transparency_logs"."signed_checkpoint" IS NOT NULL))),
+	CONSTRAINT "transparency_logs_witnessed_checkpoint_check" CHECK (("transparency_logs"."witnessed_checkpoint" IS NOT NULL OR "transparency_logs"."witnessed_tree_size" = 0) AND (("transparency_logs"."witnessed_checkpoint" IS NULL) = ("transparency_logs"."witnessed_at" IS NULL)) AND ("transparency_logs"."witnessed_checkpoint" IS NULL OR (jsonb_typeof("transparency_logs"."witnessed_checkpoint") = 'object' AND "transparency_logs"."signed_checkpoint" IS NOT NULL))),
 	CONSTRAINT "transparency_logs_source_checkpoint_check" CHECK ("transparency_logs"."source_checkpoint" IS NULL OR jsonb_typeof("transparency_logs"."source_checkpoint") = 'object')
 );
 --> statement-breakpoint
@@ -139,11 +139,12 @@ ALTER TABLE "transparency_log_pending_leaves" ADD CONSTRAINT "transparency_log_p
 ALTER TABLE "transparency_log_tiles" ADD CONSTRAINT "transparency_log_tiles_log_id_transparency_logs_log_id_fk" FOREIGN KEY ("log_id") REFERENCES "public"."transparency_logs"("log_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "user_root_identity_pops" ADD CONSTRAINT "user_root_identity_pops_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "transparency_log_entries_object_idx" ON "transparency_log_entries" USING btree ("log_id","object_key","leaf_index");--> statement-breakpoint
-CREATE INDEX "transparency_log_entries_leaf_hash_idx" ON "transparency_log_entries" USING btree ("log_id","leaf_hash","leaf_index");--> statement-breakpoint
+CREATE UNIQUE INDEX "transparency_log_entries_leaf_hash_idx" ON "transparency_log_entries" USING btree ("log_id","leaf_hash");--> statement-breakpoint
 CREATE INDEX "transparency_log_entries_org_idx" ON "transparency_log_entries" USING btree ("log_id","organization_id","leaf_index") WHERE "transparency_log_entries"."organization_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "transparency_log_entries_user_idx" ON "transparency_log_entries" USING btree ("log_id","user_id","leaf_index") WHERE "transparency_log_entries"."user_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "transparency_log_pending_leaves_drain_idx" ON "transparency_log_pending_leaves" USING btree ("log_id","pending_seq") WHERE "transparency_log_pending_leaves"."status" = 'pending';--> statement-breakpoint
 CREATE INDEX "transparency_log_pending_leaves_object_pending_idx" ON "transparency_log_pending_leaves" USING btree ("log_id","object_key","pending_seq") WHERE "transparency_log_pending_leaves"."status" = 'pending';--> statement-breakpoint
 CREATE INDEX "transparency_log_pending_leaves_quarantined_idx" ON "transparency_log_pending_leaves" USING btree ("log_id","object_key","pending_seq") WHERE "transparency_log_pending_leaves"."status" = 'quarantined';--> statement-breakpoint
+CREATE UNIQUE INDEX "transparency_log_pending_leaves_sequenced_leaf_idx" ON "transparency_log_pending_leaves" USING btree ("log_id","sequenced_leaf_index") WHERE "transparency_log_pending_leaves"."status" = 'sequenced';--> statement-breakpoint
 CREATE INDEX "transparency_logs_status_idx" ON "transparency_logs" USING btree ("status","log_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "user_root_identity_pops_statement_hash_idx" ON "user_root_identity_pops" USING btree ("statement_hash");
