@@ -166,6 +166,11 @@ test("attachment lookup returns the latest slot binding", () => {
 test("blob attachment helpers identify images and choose a stable name", () => {
   expect(isImageDocumentAttachmentBlob(createBlobInfo())).toBe(true);
   expect(
+    isImageDocumentAttachmentBlob(
+      createBlobInfo({ mimeType: " IMAGE/PNG ; charset=binary " }),
+    ),
+  ).toBe(true);
+  expect(
     isImageDocumentAttachmentBlob(createBlobInfo({ mimeType: "text/plain" })),
   ).toBe(false);
   expect(

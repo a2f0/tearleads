@@ -8,6 +8,7 @@ import type {
   ThemedIcon,
 } from "../../../components/icons/iconGlyph";
 import { MiniAppInfoSection } from "../../../components/mini-app/MiniAppLayout";
+import { classNames } from "../../../components/shared/classNames";
 import { DocumentAvatarImage } from "../../../document-types/shared/avatar/DocumentAvatarImage";
 import { ItemThumbnailImage } from "../../shared/explorer-items/itemVisual";
 import { EXPLORER_LABELS } from "../labels";
@@ -107,7 +108,11 @@ export function ExplorerDocumentInfoHeaderVisual(props: {
   if (props.thumbnailUrl) {
     return (
       <ItemThumbnailImage
-        className="mini-app-item-thumb-image mini-app-item-thumb-image--summary"
+        className={classNames(
+          "mini-app-item-thumb-image",
+          "mini-app-item-thumb-image--summary",
+          props.documentKind === "pdf" && "mini-app-item-thumb-image--pdf",
+        )}
         fallback={fallbackIcon}
         src={props.thumbnailUrl}
       />

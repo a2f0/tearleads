@@ -146,14 +146,18 @@ export async function readDocumentAttachmentUpload(
   };
 }
 
+function normalizeMimeEssence(value: string | null | undefined): string {
+  return value?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+}
+
 export function isImageDocumentAttachmentBlob(
   blob: Pick<BlobInfo, "mimeType">,
 ) {
-  return blob.mimeType?.startsWith("image/") === true;
+  return normalizeMimeEssence(blob.mimeType).startsWith("image/");
 }
 
 export function isPdfMimeType(value: string | null | undefined): boolean {
-  return value?.split(";")[0]?.trim().toLowerCase() === PDF_MIME_TYPE;
+  return normalizeMimeEssence(value) === PDF_MIME_TYPE;
 }
 
 /**

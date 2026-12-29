@@ -132,10 +132,23 @@ export function ItemThumbnailImage(props: {
       alt=""
       aria-hidden="true"
       className={props.className}
+      draggable={false}
       onError={() => setFailedSrc(props.src)}
       src={props.src}
     />
   );
+}
+
+function resolveDocumentThumbnail(
+  row: SharedVisualItem,
+  hasCustomIcon: boolean,
+  avatarUrlByLocalId: AvatarUrlById,
+): { readonly isPdf: boolean; readonly url: string } | null {
+  if (row.itemKind !== "document" || hasCustomIcon) {
+    return null;
+  }
+  const url = getDocumentThumbnailUrl(row, avatarUrlByLocalId);
+  return url ? { isPdf: row.documentKind === "pdf", url } : null;
 }
 
 export function renderSharedItemVisual(
@@ -180,20 +193,22 @@ export function renderSharedItemVisual(
     />
   );
 
-  const thumbnailUrl =
-    row.itemKind === "document" && !itemIcon.hasCustomIcon
-      ? getDocumentThumbnailUrl(row, ctx.avatarUrlByLocalId)
-      : undefined;
+  const thumbnail = resolveDocumentThumbnail(
+    row,
+    itemIcon.hasCustomIcon,
+    ctx.avatarUrlByLocalId,
+  );
 
-  if (thumbnailUrl) {
+  if (thumbnail) {
     return (
       <ItemThumbnailImage
         className={classNames(
           "mini-app-item-thumb-image",
           ITEM_THUMB_IMAGE_SIZE_CLASSES[size],
+          thumbnail.isPdf && "mini-app-item-thumb-image--pdf",
         )}
         fallback={fallbackIcon}
-        src={thumbnailUrl}
+        src={thumbnail.url}
       />
     );
   }

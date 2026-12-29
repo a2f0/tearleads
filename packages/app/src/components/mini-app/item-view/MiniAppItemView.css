@@ -155,6 +155,12 @@
   height: var(--mini-app-item-icon-size-summary);
 }
 
+/* Portrait PDF first pages keep their header/title visible instead of cropping
+   to the center of the page. */
+.mini-app-item-thumb-image--pdf {
+  object-position: top;
+}
+
 /* Hit/tooltip target around a shared per-object sync glyph. */
 .mini-app-item-sync-badge {
   display: inline-flex;

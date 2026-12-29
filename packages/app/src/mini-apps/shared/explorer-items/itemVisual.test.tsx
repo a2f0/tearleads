@@ -130,6 +130,10 @@ describe("renderSharedItemVisual", () => {
       expect(image?.getAttribute("src")).toBe(
         "blob:https://example.test/thumb",
       );
+      expect(image?.getAttribute("draggable")).toBe("false");
+      expect(image?.classList.contains("mini-app-item-thumb-image--pdf")).toBe(
+        documentKind === "pdf",
+      );
       expect(container.querySelector(".document-avatar")).toBeNull();
       if (expectedClass) {
         expect(image?.classList.contains(expectedClass)).toBe(true);
