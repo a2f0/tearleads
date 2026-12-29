@@ -71,9 +71,14 @@ test.each([
     expect(allowed.exitCode, allowed.stderr).toBe(0);
     expect(allowed.calls).toContain(`secret-delete|${secretName}|staging`);
     if (secretName === "TRANSPARENCY_ACTIVE_LOG_ID") {
-      expect(allowed.calls).toContain(
+      const deleteIndex = allowed.calls.indexOf(
+        `secret-delete|${secretName}|staging`,
+      );
+      const freezeIndex = allowed.calls.indexOf(
         "freeze-transparency-log|fixture.pg.psdb.cloud|5432",
       );
+      expect(deleteIndex).toBeGreaterThanOrEqual(0);
+      expect(freezeIndex).toBeGreaterThan(deleteIndex);
     }
   },
 );

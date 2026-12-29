@@ -6,10 +6,11 @@
 #   2. Build the Worker and upload its matching source map to Sentry
 #   3. Run database migrations with the migration login
 #   4. Provision or verify the active transparency log row when configured
-#      (or freeze active rows on explicit TRANSPARENCY_ACTIVE_LOG_ID_RESET=1)
 #   5. Sync the Worker's secrets from those outputs and the tier secrets
 #   6. Publish that exact Worker with its Hyperdrive binding
 #   7. Remove stale Worker secrets after the new code is live
+#   8. On TRANSPARENCY_ACTIVE_LOG_ID_RESET=1 opt-out, drain and freeze active
+#      transparency log rows after TRANSPARENCY_ACTIVE_LOG_ID has been deleted
 #
 # Migrations precede the Worker so the schema is never behind the code that
 # reads it; the previous Worker keeps serving during the migration, so each
@@ -216,37 +217,41 @@ read_connection() {
   jq -r --arg key "$2" '.[$key] // empty' "$CONNECTION_DIR/$1.json"
 }
 
+run_with_migration_postgres() {
+  local workdir="$1"
+  shift
+  (
+    if [[ "$-" == *x* ]]; then set +x; fi
+    # The shared database module prefers a connection URL over the parts, so an
+    # inherited development URL must not steer the migration elsewhere.
+    unset DATABASE_URL POSTGRES_URL PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE
+    export NODE_ENV=production
+    export API_DATABASE=postgres
+    export POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DATABASE
+    POSTGRES_HOST="$(read_connection postgres postgres_host)"
+    POSTGRES_PORT="$(read_connection postgres postgres_migration_port)"
+    POSTGRES_USER="$(read_connection postgres postgres_migration_user)"
+    POSTGRES_PASSWORD="$(read_connection postgres postgres_migration_password)"
+    POSTGRES_DATABASE="$(read_connection postgres postgres_db)"
+    export POSTGRES_SSL=true
+    export POSTGRES_SSL_REJECT_UNAUTHORIZED=true
+    cd "$workdir"
+    "$@"
+  )
+}
+
 BUNDLE_DIR="$CONNECTION_DIR/bundle"
 GIT_DIR="$REPO_ROOT/.git" GIT_WORK_TREE="$REPO_ROOT" build_api_worker "$API_DIR" "$TIER" "$DEPLOY_CONFIG" "$BUNDLE_DIR"
 
 echo "Running $TIER database migrations..."
-(
-  # The shared database module prefers a connection URL over the parts, so an
-  # inherited development URL must not steer the migration elsewhere.
-  unset DATABASE_URL POSTGRES_URL PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE
-  export NODE_ENV=production
-  export API_DATABASE=postgres
-  export POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DATABASE
-  POSTGRES_HOST="$(read_connection postgres postgres_host)"
-  POSTGRES_PORT="$(read_connection postgres postgres_migration_port)"
-  POSTGRES_USER="$(read_connection postgres postgres_migration_user)"
-  POSTGRES_PASSWORD="$(read_connection postgres postgres_migration_password)"
-  POSTGRES_DATABASE="$(read_connection postgres postgres_db)"
-  export POSTGRES_SSL=true
-  export POSTGRES_SSL_REJECT_UNAUTHORIZED=true
-  (cd "$REPO_ROOT/packages/api-cli" && bun src/index.ts migrate)
-  if [[ -n "${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
-    echo "Provisioning and verifying $TIER active transparency log..."
-    export TRANSPARENCY_ACTIVE_LOG_ID
-    export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}"
-    export TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}"
-    (cd "$API_DIR" && bun scripts/ensureTransparencyLog.ts)
-  elif [[ "${TRANSPARENCY_ACTIVE_LOG_ID_RESET:-}" == 1 ]]; then
-    echo "Draining and freezing any active $TIER transparency log rows..."
-    export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}"
-    (cd "$API_DIR" && bun scripts/ensureTransparencyLog.ts --freeze-active)
-  fi
-)
+run_with_migration_postgres "$REPO_ROOT/packages/api-cli" bun src/index.ts migrate
+if [[ -n "${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
+  echo "Provisioning and verifying $TIER active transparency log..."
+  TRANSPARENCY_ACTIVE_LOG_ID="$TRANSPARENCY_ACTIVE_LOG_ID" \
+    TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
+    TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
+    run_with_migration_postgres "$API_DIR" bun scripts/ensureTransparencyLog.ts
+fi
 
 echo "Syncing $TIER Worker secrets..."
 SECRETS_FILE="$CONNECTION_DIR/secrets.json"
@@ -321,5 +326,18 @@ while IFS= read -r deployed_secret; do
     (cd "$API_DIR" && bunx --no-install wrangler secret delete "$deployed_secret" --env "$TIER" --config "$DEPLOY_CONFIG")
   fi
 done <<<"$DEPLOYED_SECRETS"
+
+# Only after TRANSPARENCY_ACTIVE_LOG_ID has been deleted from the live Worker
+# (so no further requests enqueue new leaves) drain, sign, and freeze active
+# rows atomically under FOR UPDATE.
+if [[ -z "${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]] &&
+  [[ "${TRANSPARENCY_ACTIVE_LOG_ID_RESET:-}" == 1 ]]; then
+  echo "Draining and freezing any active $TIER transparency log rows..."
+  (
+    if [[ "$-" == *x* ]]; then set +x; fi
+    export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}"
+    run_with_migration_postgres "$API_DIR" bun scripts/ensureTransparencyLog.ts --freeze-active
+  )
+fi
 
 echo "API Worker deployed ($TIER)."

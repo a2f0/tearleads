@@ -18,6 +18,7 @@ import {
   validateTransparencyEnvConfig,
   validateTransparencyWitnessPolicy,
 } from "./config";
+import { findFirstPendingTransparencyLeafSeq } from "./pendingQueue";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
 
 export interface EnsureActiveTransparencyLogResult {
@@ -210,16 +211,116 @@ export async function ensureActiveTransparencyLogFromEnv(
   });
 }
 
+const MAX_FREEZE_DRAIN_ROUNDS = 64;
+
+async function drainActiveLogFully(
+  database: ApiDatabase,
+  input: {
+    readonly batchSize?: number | undefined;
+    readonly logId: string;
+    readonly maxBatchesPerCall?: number | undefined;
+    readonly signingKey: TransparencyLogSigningKeyConfig;
+  },
+): Promise<void> {
+  for (let pass = 0; pass < MAX_FREEZE_DRAIN_ROUNDS; pass += 1) {
+    const outcome = await sequenceAndSignTransparencyLog(database, {
+      batchSize: input.batchSize,
+      logId: input.logId,
+      maxBatches: input.maxBatchesPerCall,
+      signingKey: input.signingKey,
+    });
+    if (!outcome.hasMorePending) {
+      return;
+    }
+  }
+  throw new Error(
+    `Active transparency log '${input.logId}' still has pending leaves after ${MAX_FREEZE_DRAIN_ROUNDS} drain passes`,
+  );
+}
+
+async function tryFreezeActiveLogUnderLock(
+  database: ApiDatabase,
+  logId: string,
+  hasSigningKey: boolean,
+): Promise<"already_inactive" | "frozen" | "needs_drain"> {
+  return database.transaction(async (tx) => {
+    // FOR UPDATE conflicts with FOR KEY SHARE taken by concurrent pending-leaf
+    // inserts referencing transparency_logs(log_id), preventing in-flight
+    // writes from slipping past the final empty-queue check before freezing.
+    const [locked] = await tx
+      .select()
+      .from(transparencyLogs)
+      .where(eq(transparencyLogs.logId, logId))
+      .for("update");
+    if (locked?.status !== "active") {
+      return "already_inactive";
+    }
+    const pendingExists =
+      (await findFirstPendingTransparencyLeafSeq(tx, logId)) !== null;
+    const unsignedFrontier =
+      locked.sequencedTreeSize > locked.signedTreeSize ||
+      (locked.sequencedTreeSize > 0 && locked.signedCheckpoint === null);
+    if (pendingExists || unsignedFrontier) {
+      if (!hasSigningKey) {
+        throw new Error(
+          `Cannot freeze active transparency log '${logId}' with pending or unsigned leaves without a signing key in TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`,
+        );
+      }
+      return "needs_drain";
+    }
+    await tx
+      .update(transparencyLogs)
+      .set({ status: "frozen", updatedAt: new Date() })
+      .where(eq(transparencyLogs.logId, logId));
+    return "frozen";
+  });
+}
+
+async function freezeSingleActiveLog(
+  database: ApiDatabase,
+  input: {
+    readonly batchSize?: number | undefined;
+    readonly logId: string;
+    readonly maxBatchesPerCall?: number | undefined;
+    readonly signingKey: TransparencyLogSigningKeyConfig | undefined;
+  },
+): Promise<boolean> {
+  for (let round = 0; round < MAX_FREEZE_DRAIN_ROUNDS; round += 1) {
+    if (input.signingKey !== undefined) {
+      await drainActiveLogFully(database, {
+        batchSize: input.batchSize,
+        logId: input.logId,
+        maxBatchesPerCall: input.maxBatchesPerCall,
+        signingKey: input.signingKey,
+      });
+    }
+    const state = await tryFreezeActiveLogUnderLock(
+      database,
+      input.logId,
+      input.signingKey !== undefined,
+    );
+    if (state === "frozen") return true;
+    if (state === "already_inactive") return false;
+  }
+  throw new Error(
+    `Failed to freeze active transparency log '${input.logId}' after ${MAX_FREEZE_DRAIN_ROUNDS} rounds while writes remained active`,
+  );
+}
+
 /**
- * Drains and signs queued pending leaves for each currently `active` row in
- * `transparency_logs` (when its signing key is supplied) and transitions those
- * rows to `frozen` on an explicit `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1` opt-out,
- * preventing both stranded pending leaves and silent re-enablement of the same
- * `logId` after unlogged writes would have created a lineage gap.
+ * Fully drains and signs queued pending leaves for each currently `active` row
+ * in `transparency_logs`, then atomically verifies zero remaining pending or
+ * unsigned state under a `FOR UPDATE` row lock (blocking concurrent FK
+ * pending-leaf inserts) before transitioning the row to `frozen`.
+ *
+ * Refuses to freeze any log that still has pending or unsigned leaves when its
+ * signing key is missing.
  */
 export async function freezeActiveTransparencyLogs(
   database: ApiDatabase,
   options: {
+    readonly batchSize?: number | undefined;
+    readonly maxBatchesPerCall?: number | undefined;
     readonly signingConfigs?:
       | ReadonlyMap<string, TransparencyLogSigningKeyConfig>
       | undefined;
@@ -230,17 +331,17 @@ export async function freezeActiveTransparencyLogs(
     .from(transparencyLogs)
     .where(eq(transparencyLogs.status, "active"));
 
+  const frozenIds: string[] = [];
   for (const { logId } of activeRows) {
-    const signingKey = options.signingConfigs?.get(logId);
-    if (signingKey) {
-      await sequenceAndSignTransparencyLog(database, { logId, signingKey });
+    const froze = await freezeSingleActiveLog(database, {
+      batchSize: options.batchSize,
+      logId,
+      maxBatchesPerCall: options.maxBatchesPerCall,
+      signingKey: options.signingConfigs?.get(logId),
+    });
+    if (froze) {
+      frozenIds.push(logId);
     }
   }
-
-  const updated = await database
-    .update(transparencyLogs)
-    .set({ status: "frozen", updatedAt: new Date() })
-    .where(eq(transparencyLogs.status, "active"))
-    .returning({ logId: transparencyLogs.logId });
-  return updated.map((row) => row.logId);
+  return frozenIds;
 }

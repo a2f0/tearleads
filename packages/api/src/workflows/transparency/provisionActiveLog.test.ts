@@ -156,7 +156,7 @@ describe("ensureActiveTransparencyLog", () => {
     });
   });
 
-  test("freezeActiveTransparencyLogs drains and signs queued leaves, skips witness alerts on frozen opt-out, and alerts on stranded pending rows", async () => {
+  test("freezeActiveTransparencyLogs loops multi-batch drains before freezing, refuses freezing pending leaves without a key, skips witness alerts on frozen opt-out, and alerts on stranded pending rows", async () => {
     await withFreshMigratedDb(async (isolatedDb) => {
       const logId = "transparency.tearleads.com/v1/test/opt-out";
       const env = makeSigningEnv({
@@ -167,21 +167,42 @@ describe("ensureActiveTransparencyLog", () => {
       await ensureActiveTransparencyLogFromEnv(isolatedDb, env);
       const orgId = crypto.randomUUID();
       const docId = crypto.randomUUID();
+      // Enqueue 5 chained leaves (exceeds batchSize=1 * maxBatchesPerCall=2).
       await enqueuePendingTransparencyLeaves(isolatedDb, {
-        leaves: [
-          testDocManifestLeaf({ docId, epoch: 1, hashLabel: "frz-1", orgId }),
-        ],
+        leaves: Array.from({ length: 5 }, (_, index) =>
+          testDocManifestLeaf({
+            docId,
+            epoch: index + 1,
+            hashLabel: `frz-${index + 1}`,
+            orgId,
+            ...(index > 0 ? { prevHashLabel: `frz-${index}` } : {}),
+          }),
+        ),
         logId,
       });
 
+      // Missing signing key while pending leaves exist must refuse and keep log active.
+      await expect(
+        freezeActiveTransparencyLogs(isolatedDb, { signingConfigs: new Map() }),
+      ).rejects.toThrow("without a signing key");
+      const [stillActive] = await isolatedDb
+        .select({ status: transparencyLogs.status })
+        .from(transparencyLogs)
+        .where(eq(transparencyLogs.logId, logId));
+      expect(stillActive?.status).toBe("active");
+
       const signingConfigs = readTransparencySigningConfigFromEnv(env);
       expect(
-        await freezeActiveTransparencyLogs(isolatedDb, { signingConfigs }),
+        await freezeActiveTransparencyLogs(isolatedDb, {
+          batchSize: 1,
+          maxBatchesPerCall: 2,
+          signingConfigs,
+        }),
       ).toEqual([logId]);
 
       const cp = await runGetTransparencyCheckpointWorkflow(isolatedDb, logId);
-      expect(cp.sequencedTreeSize).toBe(1);
-      expect(cp.signedTreeSize).toBe(1);
+      expect(cp.sequencedTreeSize).toBe(5);
+      expect(cp.signedTreeSize).toBe(5);
 
       await expect(
         ensureActiveTransparencyLogFromEnv(isolatedDb, env),
@@ -200,10 +221,10 @@ describe("ensureActiveTransparencyLog", () => {
         leaves: [
           testDocManifestLeaf({
             docId,
-            epoch: 2,
-            hashLabel: "frz-2",
+            epoch: 6,
+            hashLabel: "frz-6",
             orgId,
-            prevHashLabel: "frz-1",
+            prevHashLabel: "frz-5",
           }),
         ],
         logId,

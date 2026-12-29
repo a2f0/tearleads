@@ -6,7 +6,7 @@ import {
   transparencyLogObjectTips,
   transparencyLogPendingLeaves,
 } from "@tearleads/api-shared/schema";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, min, sql } from "drizzle-orm";
 import { parseCanonicalTransparencyLeaf } from "./leafParser";
 import {
   type CanonicalTransparencyLeaf,
@@ -63,6 +63,22 @@ export function documentManifestKeyFromObjectKey(
     return documentManifestObjectKey(parts[1], parts[2]);
   }
   return null;
+}
+
+export async function findFirstPendingTransparencyLeafSeq(
+  executor: DatabaseSession,
+  logId: string,
+): Promise<number | null> {
+  const [row] = await executor
+    .select({ firstSeq: min(transparencyLogPendingLeaves.pendingSeq) })
+    .from(transparencyLogPendingLeaves)
+    .where(
+      and(
+        eq(transparencyLogPendingLeaves.logId, logId),
+        eq(transparencyLogPendingLeaves.status, "pending"),
+      ),
+    );
+  return row?.firstSeq ?? null;
 }
 
 /**

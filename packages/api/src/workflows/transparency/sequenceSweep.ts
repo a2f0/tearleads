@@ -1,16 +1,16 @@
 import type { ApiDatabase } from "@tearleads/api-shared/postgres";
 import {
   type TransparencyStoredCheckpoint,
-  transparencyLogPendingLeaves,
   transparencyLogs,
 } from "@tearleads/api-shared/schema";
 import type { ApiDiagnosticOperation } from "@tearleads/diagnostics/server";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, inArray } from "drizzle-orm";
 import {
   type SignCheckpointFn,
   sequenceAndSignTransparencyLog,
 } from "./checkpointSigner";
 import type { TransparencyLogSigningKeyConfig } from "./config";
+import { findFirstPendingTransparencyLeafSeq } from "./pendingQueue";
 import type { QuarantinedPendingLeafEvent } from "./sequencer";
 
 export type SequenceFailureReporter = (
@@ -31,21 +31,15 @@ async function checkFrozenLogStrandedPending(input: {
   readonly logId: string;
   readonly report?: SequenceFailureReporter | undefined;
 }): Promise<number> {
-  const [stranded] = await input.db
-    .select({ pendingSeq: transparencyLogPendingLeaves.pendingSeq })
-    .from(transparencyLogPendingLeaves)
-    .where(
-      and(
-        eq(transparencyLogPendingLeaves.logId, input.logId),
-        eq(transparencyLogPendingLeaves.status, "pending"),
-      ),
-    )
-    .limit(1);
-  if (!stranded) {
+  const pendingSeq = await findFirstPendingTransparencyLeafSeq(
+    input.db,
+    input.logId,
+  );
+  if (pendingSeq === null) {
     return 0;
   }
   const error = new Error(
-    `Frozen transparency log '${input.logId}' has stranded pending leaves starting at pendingSeq=${stranded.pendingSeq}`,
+    `Frozen transparency log '${input.logId}' has stranded pending leaves starting at pendingSeq=${pendingSeq}`,
   );
   console.error(`[transparency.sequence] ${error.message}`);
   input.report?.(error, "transparency.sequence");
