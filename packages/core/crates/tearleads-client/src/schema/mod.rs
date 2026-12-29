@@ -1,9 +1,9 @@
 //! Canonical client SQLite schema catalog, migrations runner, and table ensure
 //! primitives over [`StoragePort`].
 //!
-//! Owns the 92 canonical client SQLite table definitions (84 regular client-SDK
+//! Owns the 93 canonical client SQLite table definitions (85 regular client-SDK
 //! tables, 6 external-content FTS5 virtual tables, `local_schema_migrations`,
-//! and `contact_projection`) and the append-only v1–v36 local schema migration
+//! and `contact_projection`) and the append-only v1–v37 local schema migration
 //! runner. All operations execute synchronously over [`StoragePort`] inside
 //! SQLite `SAVEPOINT` boundaries so native (`tearleads-sqlite`) and browser
 //! co-located worker hosts share one zero-drift storage contract.
@@ -86,7 +86,7 @@ pub struct TableDefinition {
 
 const ENSURE_TABLES_SAVEPOINT: &str = "ensure_sql_tables";
 
-/// Returns every canonical SQLite table definition (all 92 tables in
+/// Returns every canonical SQLite table definition (all 93 tables in
 /// `generated/database/sqlite.json`), sorted canonically by table name.
 #[must_use]
 pub fn all_tables() -> Vec<&'static TableDefinition> {
@@ -96,7 +96,7 @@ pub fn all_tables() -> Vec<&'static TableDefinition> {
     tables
 }
 
-/// Returns all 84 regular client-SDK tables (`TableCategory::ClientSdk`),
+/// Returns all 85 regular client-SDK tables (`TableCategory::ClientSdk`),
 /// sorted canonically by table name.
 #[must_use]
 pub fn client_sdk_tables() -> Vec<&'static TableDefinition> {
@@ -222,7 +222,7 @@ pub fn ensure_tables<S: StoragePort + ?Sized>(
     })
 }
 
-/// Migrates the local database and ensures all 84 regular client-SDK tables and
+/// Migrates the local database and ensures all 85 regular client-SDK tables and
 /// their 47 secondary indexes exist.
 ///
 /// # Errors
@@ -236,7 +236,7 @@ pub fn ensure_all_client_tables<S: StoragePort + ?Sized>(
     ensure_tables(storage, &tables, now_ms)
 }
 
-/// Migrates the local database and ensures every canonical table (all 84
+/// Migrates the local database and ensures every canonical table (all 85
 /// client-SDK tables, 6 external-content FTS5 virtual tables, and host
 /// projections) and index exists.
 ///

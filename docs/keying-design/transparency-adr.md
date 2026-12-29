@@ -438,11 +438,12 @@ explicit recovery UX.
 
 - **`tearleads-core`:** RFC 6962 binary tree hashing, leaf framing, C2SP
   checkpoint/cosignature verification, and Lean-verified proof verification.
-- **`tearleads-client`:** durable `logId`-keyed pins
-  (`latest_seen_checkpoint`, `latest_witnessed_checkpoint`,
-  `unwitnessed_checkpoints`) in SQLite, integrated into backup anchor merge
-  ([`anchors.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors.rs))
-  and `.tbu` v19 backup/restore.
+- **`tearleads-client`:** durable `logId`-keyed pins (`transparency_log_pins`:
+  `latest_seen_checkpoint_json`, `latest_witnessed_checkpoint_json`,
+  `unwitnessed_checkpoints_json`) in SQLite schema v37 via
+  [`transparency_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/transparency_pins.rs),
+  integrated into `.tbu` v19 backup security-anchor merge
+  ([`anchors_transparency.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_transparency.rs)).
 - **`tearleads-engine`:** atomic scope-to-`logId`, proof, quorum, dual-timer
   freshness, and dual-pin CAS enforcement before key unwrap, decryption,
   wrapping, mutation publication, or retained-cache publication.
